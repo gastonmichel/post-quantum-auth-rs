@@ -16,23 +16,23 @@
 <header class="page-head">
   <p class="eyebrow">07 · Foundation</p>
   <h1>Storage</h1>
-  <p class="lede">sqlx runs Postgres, MySQL and SQLite. Cloudflare D1 has its own driver. Repositories are written once against a small executor port so both paths run the same SQL.</p>
+  <p class="lede">The sqlx crate runs Postgres, MySQL and SQLite. Cloudflare D1 has its own driver. We write each repository one time, against a small executor port. Thus both paths run the same SQL.</p>
 </header>
 
 <h2>Decisions</h2>
 
 <article class="decision" id="STO-1">
   <header><span class="id">STO-1</span><span class="chip agreed">Agreed</span><h3>sqlx is the database engine on native targets</h3></header>
-  <p><code>pqauth-store-sqlx</code> wraps <code>sqlx</code> pools for Postgres, MySQL and SQLite: connection pooling, wire protocols, TLS and type conversion come from sqlx. It is confined to that one crate.</p>
+  <p><code>pqauth-store-sqlx</code> wraps the <code>sqlx</code> pools for Postgres, MySQL and SQLite. The sqlx crate supplies connection pooling, the wire protocols, TLS and type conversion. Only that one crate uses sqlx.</p>
   <ul>
-    <li>Features enabled: <code>runtime-tokio</code> and the chosen database. Not enabled: <code>macros</code>, <code>migrate</code>, <code>any</code>, <code>json</code>, <code>chrono</code>, <code>time</code>, <code>uuid</code>. Queries are run with the runtime API, so no database is needed at compile time.</li>
-    <li>The TLS backend is the application's choice, passed through as a feature (<code>tls-rustls-aws-lc-rs</code>, <code>tls-rustls-ring</code> or <code>tls-native-tls</code>). We enable none by default. Note that sqlx's plain <code>tls-rustls</code> is an alias for the ring variant.</li>
-    <li>sqlx does not run on Workers, so D1 gets <code>pqauth-store-d1</code>, built on the <code>worker</code> crate's D1 binding.</li>
+    <li>Features that we enable: <code>runtime-tokio</code>, <code>uuid</code> and the selected database. Features that we do not enable: <code>macros</code>, <code>migrate</code>, <code>any</code>, <code>json</code>, <code>chrono</code>, <code>time</code>. The library runs queries with the runtime API. Thus a database is not necessary at compile time.</li>
+    <li>The application selects the TLS implementation and passes it through as a feature (<code>tls-rustls-aws-lc-rs</code>, <code>tls-rustls-ring</code> or <code>tls-native-tls</code>). By default, we enable none. Note: the plain <code>tls-rustls</code> feature of sqlx is an alias for the ring variant.</li>
+    <li>The sqlx crate does not run on Workers. Thus D1 gets <code>pqauth-store-d1</code>, which uses the D1 binding of the <code>worker</code> crate.</li>
   </ul>
 </article>
 
 <article class="decision" id="STO-2">
-  <header><span class="id">STO-2</span><span class="chip proposed">Proposed</span><h3>A small executor port sits between repositories and drivers</h3></header>
+  <header><span class="id">STO-2</span><span class="chip proposed">Proposed</span><h3>A small executor port is between the repositories and the drivers</h3></header>
 <pre><code>pub enum Dialect { Postgres, MySql, Sqlite }          // D1 reports Sqlite
 
 pub enum Value&lt;'a&gt; { Null, Int(i64), Bool(bool), Text(Cow&lt;'a, str&gt;), Bytes(Cow&lt;'a, [u8]&gt;), Uuid([u8; 16]) }
@@ -47,19 +47,23 @@ pub trait SqlExecutor: MaybeSend + MaybeSync {
     /// All steps commit together or none do. Any error, including a constraint violation, aborts the batch.
     fn batch&lt;'a&gt;(&amp;'a self, steps: &amp;'a [Step&lt;'a&gt;]) -&gt; BoxFuture&lt;'a, Result&lt;Vec&lt;u64&gt;, StoreError&gt;&gt;;
 }</code></pre>
-  <p>Each feature writes its repository functions once, in SQL, against this port. A statement macro generates the three dialect strings from one source where they differ only in placeholders, and accepts explicit per-dialect text where they differ in syntax (upserts, <code>RETURNING</code>).</p>
-  <p class="why"><b>Why</b> Without it, every feature would need a separate implementation per driver (features × databases). With it, adding a feature costs one set of SQL and adding a database costs one driver. It also keeps sqlx types out of feature crates, so they compile for wasm32.</p>
-  <p class="alt"><b>Trade-off</b> Rows are decoded by hand (<code>row.text("email")?</code>) instead of through sqlx's compile-time checked macros. The store conformance suite runs every repository against every dialect to catch mistakes.</p>
+  <p>Each feature writes its repository functions one time, in SQL, against this port. A statement macro makes the three dialect strings:</p>
+  <ul>
+    <li>If the dialects are different only in placeholders, the macro generates the three strings from one source.</li>
+    <li>If the dialects are different in syntax (upserts, <code>RETURNING</code>), the macro accepts explicit text for each dialect.</li>
+  </ul>
+  <p class="why"><b>Why</b> Without the port, each feature must have a different implementation for each driver (features × databases). With the port, a new feature costs one set of SQL, and a new database costs one driver. The port also keeps sqlx types out of the feature crates. Thus the feature crates compile for wasm32.</p>
+  <p class="alt"><b>Trade-off</b> The code decodes rows by hand (<code>row.text("email")?</code>), not through the compile-time checked macros of sqlx. To find mistakes, the store conformance suite runs each repository against each dialect.</p>
 </article>
 
 <article class="decision" id="STO-3">
   <header><span class="id">STO-3</span><span class="chip agreed">Agreed</span><h3>No interactive transactions in the kernel or milestone 1 features</h3></header>
-  <p>D1 has no interactive transactions, only atomic batches. So the whole library is written with two patterns that work everywhere:</p>
+  <p>D1 has no interactive transactions. It has only atomic batches. Thus we write all of the library with two patterns that work on all targets:</p>
   <ul>
-    <li><strong>Atomic batch.</strong> A list of writes that commit together. Invariants are enforced by unique and foreign-key constraints, whose violation aborts the batch. Example: create user, password credential and session in one batch; a duplicate email aborts all three.</li>
-    <li><strong>Claim, then act.</strong> A single conditional update claims a resource and the affected-row count tells the caller whether it won: <code>UPDATE challenges SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND expires_at &gt; ?</code>. If the follow-up batch fails, the claim is burned and the user retries. Failure is always in the safe direction.</li>
+    <li><strong>Atomic batch.</strong> A list of writes that commit together. Unique and foreign-key constraints enforce the invariants. A constraint violation aborts the batch. Example: one batch creates the user, the password credential and the session. A duplicate email aborts all three writes.</li>
+    <li><strong>Claim, then act.</strong> One conditional update claims a resource. The count of affected rows tells the caller if it won the claim: <code>UPDATE challenges SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND expires_at &gt; ?</code>. If the next batch fails, the claim stays in effect and no other request can use the resource. Then the user tries again. A failure always goes in the safe direction.</li>
   </ul>
-  <p>On sqlx a batch is a database transaction; on D1 it is <code>db.batch()</code>. Upstream's generic adapter silently runs "transactions" sequentially without rollback when the adapter lacks them.</p>
+  <p>On sqlx, a batch is a database transaction. On D1, a batch is <code>db.batch()</code>. If an adapter has no transactions, the generic adapter of upstream runs the "transactions" one step after the other, without rollback and without a warning.</p>
 </article>
 
 <article class="decision" id="STO-4">
@@ -67,39 +71,41 @@ pub trait SqlExecutor: MaybeSend + MaybeSync {
   <div class="scroll"><table>
   <thead><tr><th>Logical type</th><th>Postgres</th><th>MySQL</th><th>SQLite and D1</th></tr></thead>
   <tbody>
-  <tr><td>Identifier (UUIDv7)</td><td><code>uuid</code></td><td><code>binary(16)</code> (milestone 2, to confirm against sqlx's MySQL mapping)</td><td><code>TEXT</code>, 36 characters, lowercase hyphenated</td></tr>
+  <tr><td>Identifier (UUIDv7)</td><td><code>uuid</code></td><td><code>binary(16)</code> (milestone 2, we must make sure that it agrees with the MySQL mapping of sqlx)</td><td><code>TEXT</code>, 36 characters, lowercase with hyphens</td></tr>
   <tr><td>Timestamp</td><td><code>bigint</code></td><td><code>bigint</code></td><td><code>INTEGER</code></td></tr>
   <tr><td>Digest, sealed blob, public key</td><td><code>bytea</code></td><td><code>varbinary</code> / <code>blob</code></td><td><code>BLOB</code></td></tr>
   <tr><td>Boolean</td><td><code>boolean</code></td><td><code>tinyint(1)</code></td><td><code>INTEGER</code></td></tr>
   <tr><td>Structured data</td><td><code>text</code> (JSON)</td><td><code>text</code> (JSON)</td><td><code>TEXT</code> (JSON)</td></tr>
   </tbody></table></div>
-  <p><strong>Identifiers (agreed).</strong> Postgres uses its native <code>uuid</code> type. <code>pqauth-store-sqlx</code> enables sqlx's <code>uuid</code> feature for typed binding, so the <code>uuid</code> crate is linked by that one crate and by nothing else; the core generates and formats UUIDs itself (<a href="#STO-5">STO-5</a>). SQLite and D1 have no UUID type and store the text form, so the same statements run on both. Timestamps are Unix milliseconds in UTC as 64-bit integers. This avoids every dialect's date-time quirks and means no time crate is needed in the storage path. JSON columns are opaque text to the database; nothing queries inside them.</p>
+  <p><strong>Identifiers (agreed).</strong> Postgres uses its native <code>uuid</code> type. <code>pqauth-store-sqlx</code> enables the <code>uuid</code> feature of sqlx for typed binding. The core also uses the <code>uuid</code> crate to build and format UUIDs (<a href="#STO-5">STO-5</a>, <a href="03-dependencies.html#DEP-2">DEP-2</a>). SQLite and D1 have no UUID type and store the text form. Thus the same statements run on SQLite and D1.</p>
+  <p>A timestamp is a count of Unix milliseconds in UTC, as a 64-bit integer. Thus the unusual date-time behavior of each dialect cannot cause problems. Also, a time crate is not necessary in the storage path. To the database, a JSON column is opaque text. No query looks inside a JSON column.</p>
 </article>
 
 <article class="decision" id="STO-5">
   <header><span class="id">STO-5</span><span class="chip agreed">Agreed</span><h3>Identifiers are UUID version 7, with no type prefix</h3></header>
-  <p>Every identifier is an RFC 9562 UUIDv7: 48 bits of millisecond time, the version and variant bits, and 74 random bits, written in the usual lowercase form, for example <code>0193a5e2-7c3b-7d4e-8f1a-2b3c4d5e6f70</code>. Generated in the library, so no database sequences and no round trip to learn an id. Time ordering keeps primary-key inserts local in B-tree indexes. Identifiers are not secrets; nothing relies on them being unguessable.</p>
+  <p>Each identifier is an RFC 9562 UUIDv7. It contains 48 bits of millisecond time, the version and variant bits, and 74 random bits. We write it in the usual lowercase form, for example <code>0193a5e2-7c3b-7d4e-8f1a-2b3c4d5e6f70</code>. The library generates the identifier. Thus there are no database sequences and no round trip to learn an id. Because of the time order, primary-key inserts stay local in B-tree indexes.</p>
+  <p>Identifiers are not secrets. No part of the system uses the fact that an attacker cannot guess an identifier.</p>
   <ul>
-    <li><strong>Type safety moves into Rust.</strong> Without a prefix the wire value does not say what it identifies, so <code>UserId</code>, <code>SessionId</code> and the rest are distinct newtypes in <code>pqauth-types</code> and cannot be mixed up in code. A wrong-kind id sent by a client is simply not found.</li>
-    <li><strong>Secrets keep their prefixes.</strong> <code>pqs_</code>, <code>pqk_</code> and the other bearer-token prefixes (<a href="04-cryptography.html#CRY-5">CRY-5</a>) are unchanged; they exist for secret scanners, not for identification.</li>
-    <li><strong>Generation is first-party.</strong> Building a UUIDv7 is a few lines over the clock and entropy ports and needs no crate.</li>
+    <li><strong>Type safety moves into Rust.</strong> Without a prefix, the wire value does not tell what it identifies. Thus <code>UserId</code>, <code>SessionId</code> and the other identifier types are different newtypes in <code>pqauth-types</code>. The code cannot mix them up. If a client sends an id of the wrong kind, the server does not find it.</li>
+    <li><strong>Secrets keep their prefixes.</strong> <code>pqs_</code>, <code>pqk_</code> and the other bearer-token prefixes (<a href="04-cryptography.html#CRY-5">CRY-5</a>) do not change. They are for secret scanners, not for identification.</li>
+    <li><strong>Generation uses our ports.</strong> pqauth builds each UUIDv7 with the <code>uuid</code> crate, from the clock port and the entropy port. Changed on 2026-12-07 (<a href="03-dependencies.html#DEP-2">DEP-2</a>). Before this change, first-party code built the value.</li>
   </ul>
-  <p class="alt"><b>Rejected</b> A type prefix with a 26-character time-ordered value (<code>usr_01JE…</code>, the recommendation); a prefixed UUIDv7.</p>
+  <p class="alt"><b>Rejected</b> A type prefix with a 26-character time-ordered value (<code>usr_01JE…</code>, the recommendation). A prefixed UUIDv7.</p>
 </article>
 
 <article class="decision" id="STO-6">
-  <header><span class="id">STO-6</span><span class="chip proposed">Proposed</span><h3>Features own their tables and never alter kernel tables</h3></header>
-  <p>Upstream plugins add columns to <code>user</code> and <code>session</code> (<code>twoFactorEnabled</code>, <code>activeOrganizationId</code>, <code>role</code>, <code>banned</code>). Here a feature keeps its data in its own tables keyed by <code>user_id</code> or <code>session_id</code> with cascading deletes, and exposes it to the rest of the system through the contracts in <a href="05-architecture.html#ARC-5">ARC-5</a>. Enabling or disabling a feature never changes the shape of a kernel table.</p>
+  <header><span class="id">STO-6</span><span class="chip proposed">Proposed</span><h3>Features own their tables and never change kernel tables</h3></header>
+  <p>Upstream plugins add columns to <code>user</code> and <code>session</code> (<code>twoFactorEnabled</code>, <code>activeOrganizationId</code>, <code>role</code>, <code>banned</code>). In pqauth, a feature keeps its data in its own tables. The key of these tables is <code>user_id</code> or <code>session_id</code>, with cascading deletes. The feature gives its data to the rest of the system through the contracts in <a href="05-architecture.html#ARC-5">ARC-5</a>. When you enable or disable a feature, the shape of a kernel table never changes.</p>
 </article>
 
 <article class="decision" id="STO-7">
-  <header><span class="id">STO-7</span><span class="chip agreed">Agreed</span><h3>Migrations: first-party runner, forward-only, namespaced per feature</h3></header>
+  <header><span class="id">STO-7</span><span class="chip agreed">Agreed</span><h3>Migrations: a first-party runner, forward only, with a namespace for each feature</h3></header>
   <ul>
-    <li>Each crate embeds an ordered list of <code>Migration { version, name, statement }</code>. The runner records <code>(namespace, version, checksum, applied_at)</code> in <code>pqauth_migrations</code>.</li>
-    <li>The same runner works over sqlx and D1, which is why sqlx's own migrator is not used.</li>
-    <li>Migrations never run implicitly. The application calls <code>auth.migrate().await</code> or runs <code>pqauth migrate</code>; <code>pqauth migrate --plan</code> prints the SQL for review or for use with an external migration tool.</li>
-    <li>At startup the library compares applied versions with embedded ones and refuses to serve if the schema is behind.</li>
-    <li>Table names carry a configurable prefix, default <code>pqauth_</code>.</li>
+    <li>Each crate contains an ordered list of <code>Migration { version, name, statement }</code>. The runner records <code>(namespace, version, checksum, applied_at)</code> in <code>pqauth_migrations</code>.</li>
+    <li>The same runner works over sqlx and D1. That is why we do not use the migrator of sqlx.</li>
+    <li>Migrations never run without an explicit call. The application calls <code>auth.migrate().await</code> or runs <code>pqauth migrate</code>. The command <code>pqauth migrate --plan</code> prints the SQL for review or for use with an external migration tool.</li>
+    <li>At startup, the library compares the applied versions with the embedded versions. If the schema is older than the embedded versions, the library does not serve requests.</li>
+    <li>Table names have a prefix that you can configure. The default is <code>pqauth_</code>.</li>
   </ul>
 </article>
 
@@ -116,41 +122,46 @@ pub trait SqlExecutor: MaybeSend + MaybeSync {
   <thead><tr><th>Implementation</th><th>Use</th><th>Milestone</th></tr></thead>
   <tbody>
   <tr><td>In-memory (kernel, bounded size)</td><td>Single-instance deployments and tests</td><td><span class="chip ms">M1</span></td></tr>
-  <tr><td>SQL-backed (upsert on a counters table)</td><td>Multi-instance deployments without Redis; D1</td><td><span class="chip ms">M1</span></td></tr>
-  <tr><td>Workers (Durable Object or rate-limit binding; KV for cache entries only, since Workers KV has no atomic increment)</td><td>Cloudflare</td><td><span class="chip ms">M1</span></td></tr>
+  <tr><td>SQL-backed (upsert on a counters table)</td><td>Multi-instance deployments without Redis, and D1</td><td><span class="chip ms">M1</span></td></tr>
+  <tr><td>Workers (Durable Object or rate-limit binding). KV only for cache entries, because Workers KV has no atomic increment.</td><td>Cloudflare</td><td><span class="chip ms">M1</span></td></tr>
   <tr><td>Redis</td><td>High-volume rate limiting, session cache</td><td><span class="chip later">M2</span></td></tr>
   </tbody></table></div>
-  <p>Nothing security-critical lives only in the key-value store. Sessions, challenges and known-device records are always in the primary SQL database. This port is what upstream calls secondary storage, with a narrower job: upstream lets it hold the sessions themselves.</p>
+  <p>No security-critical data is only in the key-value store. Sessions, challenges and known-device records are always in the primary SQL database. Upstream calls this port secondary storage, but our port has a smaller job. Upstream lets the port hold the sessions.</p>
   <ul>
-    <li><strong>Reference server.</strong> The Redis implementation needs only get, set with expiry, delete and atomic increment, so any Redis-protocol server works. CI tests against Valkey.</li>
-    <li><strong>A separate SQL target.</strong> The SQL-backed implementation takes its own executor, which may point at a different database from the primary, for example a Postgres unlogged table or a separate SQLite file, so counter writes stay off the main database.</li>
-    <li><strong>When the store is unreachable</strong> each instance falls back to its own in-memory counters until it returns, and emits an alert event. Sign-in keeps working; limits weaken by the number of instances but are never absent. Refusing requests was rejected because anyone able to take the store down could then lock every user out; allowing them unthrottled was rejected outright. Cache reads treat an outage as a miss.</li>
-    <li><strong>No other backends from us.</strong> DynamoDB, MongoDB and the like are left to applications; the port is four methods.</li>
+    <li><strong>Reference server.</strong> The Redis implementation uses only get, set with expiry, delete and atomic increment. Thus each server that uses the Redis protocol works. CI tests against Valkey.</li>
+    <li><strong>A separate SQL target.</strong> The SQL-backed implementation has its own executor. This executor can point at a database that is not the primary database. Examples: a Postgres unlogged table, or a separate SQLite file. Thus the counter writes do not go to the main database.</li>
+    <li><strong>When the server cannot connect to the store,</strong> each instance uses its own in-memory counters until the store is available again. The instance also emits an alert event. Sign-in continues to work. The limits become weaker by a factor equal to the number of instances, but the limits are always present.
+      <ul>
+        <li>We rejected the option to refuse requests. With that option, a person who can stop the store can then lock out all users.</li>
+        <li>We also rejected the option to accept requests without limits.</li>
+        <li>Cache reads count an outage as a miss.</li>
+      </ul></li>
+    <li><strong>No other backends from us.</strong> We leave DynamoDB, MongoDB and similar stores to the applications. The port has only four methods.</li>
   </ul>
 </article>
 
 <article class="decision" id="STO-9">
-  <header><span class="id">STO-9</span><span class="chip agreed">Agreed</span><h3>Expired rows are removed by an explicit maintenance call</h3></header>
-  <p>The library starts no background threads. <code>auth.maintenance().await</code> deletes expired sessions, challenges and counters in bounded batches. The tokio runtime crate offers an optional interval task; on Workers it is called from a scheduled handler. Expiry is always enforced at read time, so skipped maintenance costs disk space, not security.</p>
+  <header><span class="id">STO-9</span><span class="chip agreed">Agreed</span><h3>An explicit maintenance call removes expired rows</h3></header>
+  <p>The library starts no background threads. <code>auth.maintenance().await</code> deletes expired sessions, challenges and counters in bounded batches. The tokio runtime crate gives an optional interval task. On Workers, a scheduled handler calls the maintenance function. The library always enforces expiry when it reads a row. Thus if maintenance does not run, the cost is disk space, not security.</p>
 </article>
 
 <article class="decision" id="STO-10">
-  <header><span class="id">STO-10</span><span class="chip agreed">Agreed</span><h3>Postgres, SQLite and D1 in milestone 1; MySQL in milestone 2</h3></header>
-  <p>MySQL and MariaDB lack <code>RETURNING</code> and have different upsert and index-length rules, so they need their own statement variants and CI service. They arrive in milestone 2. The <code>MySql</code> dialect and the <code>mysql</code> statement slot exist from the start so that adding the variants changes no Postgres or SQLite statement; until then selecting MySQL is a build-time error.</p>
-  <p class="alt"><b>Rejected</b> MySQL at the first release; dropping MySQL altogether.</p>
+  <header><span class="id">STO-10</span><span class="chip agreed">Agreed</span><h3>Postgres, SQLite and D1 in milestone 1, and MySQL in milestone 2</h3></header>
+  <p>MySQL and MariaDB do not have <code>RETURNING</code>, and they have different rules for upserts and index length. Thus they must have their own statement variants and their own CI service. They come in milestone 2. The <code>MySql</code> dialect and the <code>mysql</code> statement slot exist from the start. Thus the new variants will not change a Postgres or SQLite statement. Until milestone 2, if you select MySQL, the build fails with an error.</p>
+  <p class="alt"><b>Rejected</b> MySQL at the first release. No MySQL support at all.</p>
 </article>
 
 <h2>Kernel schema</h2>
-<p>Column types are the logical types from <a href="#STO-4">STO-4</a>. Feature tables are specified on each feature page.</p>
+<p>The column types are the logical types from <a href="#STO-4">STO-4</a>. Each feature page specifies the tables of that feature.</p>
 
 <h3><code>pqauth_users</code></h3>
 <div class="scroll"><table>
 <thead><tr><th>Column</th><th>Type</th><th>Notes</th></tr></thead>
 <tbody>
 <tr><td><code>id</code></td><td>identifier, primary key</td><td>UUIDv7</td></tr>
-<tr><td><code>email</code></td><td>text, nullable</td><td>As entered. Nullable: a provider may return no address (<a href="features/oauth-client.html#OAC-8">OAC-8</a>), and milestone 2 may add anonymous and username-only users. Upstream requires an email and invents placeholder addresses.</td></tr>
-<tr><td><code>email_normalized</code></td><td>text, nullable, unique</td><td>Lower-cased form used for lookup</td></tr>
-<tr><td><code>email_verified_at</code></td><td>timestamp, nullable</td><td>When, not just whether</td></tr>
+<tr><td><code>email</code></td><td>text, nullable</td><td>The address as the user typed it. The column is nullable because a provider can return no address (<a href="features/oauth-client.html#OAC-8">OAC-8</a>). Also, milestone 2 can add anonymous users and users with only a username. Upstream makes an email necessary and makes up placeholder addresses.</td></tr>
+<tr><td><code>email_normalized</code></td><td>text, nullable, unique</td><td>The lowercase form, for lookup</td></tr>
+<tr><td><code>email_verified_at</code></td><td>timestamp, nullable</td><td>The time of verification, not only a yes or no value</td></tr>
 <tr><td><code>name</code>, <code>image_url</code></td><td>text, nullable</td><td></td></tr>
 <tr><td><code>created_at</code>, <code>updated_at</code></td><td>timestamp</td><td></td></tr>
 </tbody></table></div>
@@ -159,16 +170,16 @@ pub trait SqlExecutor: MaybeSend + MaybeSync {
 <div class="scroll"><table>
 <thead><tr><th>Column</th><th>Type</th><th>Notes</th></tr></thead>
 <tbody>
-<tr><td><code>id</code></td><td>identifier, primary key</td><td>UUIDv7; safe to show to the user</td></tr>
+<tr><td><code>id</code></td><td>identifier, primary key</td><td>UUIDv7. It is safe to show it to the user.</td></tr>
 <tr><td><code>user_id</code></td><td>identifier, indexed, cascade</td><td></td></tr>
-<tr><td><code>token_digest</code></td><td>bytes, unique</td><td>Digest of the bearer token. The token itself is never stored.</td></tr>
-<tr><td><code>created_at</code>, <code>last_seen_at</code></td><td>timestamp</td><td><code>last_seen_at</code> is written at most once per configured interval</td></tr>
-<tr><td><code>idle_expires_at</code>, <code>absolute_expires_at</code></td><td>timestamp</td><td>Sliding and hard limits</td></tr>
-<tr><td><code>authenticated_at</code></td><td>timestamp</td><td>Last time the user proved presence; drives "fresh"</td></tr>
-<tr><td><code>methods</code></td><td>JSON text</td><td>Ordered list of <code>{method, strength, at}</code></td></tr>
-<tr><td><code>assurance</code></td><td>integer</td><td>1 single factor, 2 multi-factor</td></tr>
+<tr><td><code>token_digest</code></td><td>bytes, unique</td><td>The digest of the bearer token. The server never stores the token itself.</td></tr>
+<tr><td><code>created_at</code>, <code>last_seen_at</code></td><td>timestamp</td><td>The server writes <code>last_seen_at</code> one time in each configured interval, at most</td></tr>
+<tr><td><code>idle_expires_at</code>, <code>absolute_expires_at</code></td><td>timestamp</td><td>The sliding limit and the hard limit</td></tr>
+<tr><td><code>authenticated_at</code></td><td>timestamp</td><td>The last time that the user proved presence. This value controls "fresh".</td></tr>
+<tr><td><code>methods</code></td><td>JSON text</td><td>An ordered list of <code>{method, strength, at}</code></td></tr>
+<tr><td><code>assurance</code></td><td>integer</td><td>1 for a single factor, 2 for more than one factor</td></tr>
 <tr><td><code>persistent</code></td><td>boolean</td><td>False for "do not remember me"</td></tr>
-<tr><td><code>ip</code>, <code>user_agent</code></td><td>text, nullable</td><td>Truncated; address collection can be disabled</td></tr>
+<tr><td><code>ip</code>, <code>user_agent</code></td><td>text, nullable</td><td>Truncated. pqauth records them by default (<a href="08-adapters.html#ADP-8">ADP-8</a>). You can disable the collection.</td></tr>
 </tbody></table></div>
 
 <h3><code>pqauth_challenges</code></h3>
@@ -176,10 +187,10 @@ pub trait SqlExecutor: MaybeSend + MaybeSync {
 <thead><tr><th>Column</th><th>Type</th><th>Notes</th></tr></thead>
 <tbody>
 <tr><td><code>id</code></td><td>identifier, primary key</td><td>UUIDv7</td></tr>
-<tr><td><code>purpose</code></td><td>text</td><td>Closed set: <code>email_verification</code>, <code>password_reset</code>, <code>magic_link</code>, <code>email_otp</code>, <code>oauth_state</code>, <code>webauthn</code>, <code>sign_in_pending</code>, <code>device_confirmation</code>, <code>authorization_code</code>, …</td></tr>
-<tr><td><code>subject</code></td><td>text, indexed, nullable</td><td>User id, or a digest of the target email for pre-account flows</td></tr>
-<tr><td><code>secret_digest</code></td><td>bytes, unique, nullable</td><td>Token digest or code MAC</td></tr>
-<tr><td><code>payload</code></td><td>text, nullable</td><td>JSON, sealed when it contains secrets (PKCE verifier, provider nonce)</td></tr>
+<tr><td><code>purpose</code></td><td>text</td><td>A closed set: <code>email_verification</code>, <code>password_reset</code>, <code>magic_link</code>, <code>email_otp</code>, <code>oauth_state</code>, <code>webauthn</code>, <code>sign_in_pending</code>, <code>device_confirmation</code>, <code>authorization_code</code>, …</td></tr>
+<tr><td><code>subject</code></td><td>text, indexed, nullable</td><td>The user id, or a digest of the target email for flows that occur before the account exists</td></tr>
+<tr><td><code>secret_digest</code></td><td>bytes, unique, nullable</td><td>The digest of a token, or the MAC of a code</td></tr>
+<tr><td><code>payload</code></td><td>text, nullable</td><td>JSON. The server seals it when it contains secrets (PKCE verifier, provider nonce).</td></tr>
 <tr><td><code>attempts</code>, <code>max_attempts</code></td><td>integer</td><td></td></tr>
 <tr><td><code>expires_at</code>, <code>consumed_at</code>, <code>created_at</code></td><td>timestamp</td><td></td></tr>
 </tbody></table></div>
@@ -188,16 +199,22 @@ pub trait SqlExecutor: MaybeSend + MaybeSync {
 <div class="scroll"><table>
 <thead><tr><th>Table</th><th>Purpose</th></tr></thead>
 <tbody>
-<tr><td><code>pqauth_migrations</code></td><td>Applied migrations per namespace</td></tr>
-<tr><td><code>pqauth_devices</code></td><td>Known browsers (<a href="features/sessions.html#SES-10">SES-10</a>): id, user id (cascade, indexed), token digest (unique), label from the user agent, created, last used, expiry, and the optional "skip second factor until" time used by <a href="features/two-factor.html#TFA-5">TFA-5</a></td></tr>
-<tr><td><code>pqauth_counters</code></td><td>SQL-backed key-value port: key, count, window end</td></tr>
+<tr><td><code>pqauth_migrations</code></td><td>The applied migrations for each namespace</td></tr>
+<tr><td><code>pqauth_devices</code></td><td>Known browsers (<a href="features/sessions.html#SES-10">SES-10</a>). The columns: id, user id (cascade, indexed), token digest (unique), label from the user agent, client address at the last use, created, last used, expiry. Also the optional "skip second factor until" time, which <a href="features/two-factor.html#TFA-5">TFA-5</a> uses.</td></tr>
+<tr><td><code>pqauth_counters</code></td><td>The SQL-backed key-value port: key, count, window end</td></tr>
 </tbody></table></div>
 
 <div class="note upstream"><b class="tag">Compared with upstream</b>
-<p>Upstream has four core tables (<code>user</code>, <code>session</code>, <code>account</code>, <code>verification</code>). Differences here: the session token is stored as a digest, not plaintext; there is no general <code>account</code> table (passwords live with the credentials feature, provider links with the oauth-client feature, each with proper unique constraints); verification rows are single-use by construction and never keyed by a plaintext token; plugin columns do not land on core tables.</p>
+<p>Upstream has four core tables (<code>user</code>, <code>session</code>, <code>account</code>, <code>verification</code>). The differences in pqauth:</p>
+<ul>
+  <li>The server stores the session token as a digest, not as plaintext.</li>
+  <li>There is no general <code>account</code> table. Passwords are in the credentials feature, and provider links are in the oauth-client feature. Each has correct unique constraints.</li>
+  <li>The design makes each verification row single-use. The key of a verification row is never a plaintext token.</li>
+  <li>Features do not add their columns to core tables, as upstream plugins do.</li>
+</ul>
 </div>
 
-<p class="foot"><span>pqauth architecture spec · draft 6 · 2026-12-07</span><a href="08-adapters.html">Next: adapters and runtimes</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 9 · 2026-12-07</span><a href="08-adapters.html">Next: adapters and runtimes</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

@@ -37,7 +37,7 @@ WORDS = {
     r"allows?|allowed": "let / permit", r"whether": "if", r"however": "but",
     r"therefore": "thus / as a result", r"whilst": "while", r"upon": "on", r"via": "through / with",
     r"prior": "before", r"commences?|commenced": "start", r"begins?|began|begun": "start",
-    r"terminates?|terminated": "stop", r"attempts?|attempted": "try (v) / use TN 'attempt' as a noun only",
+    r"terminates?|terminated": "stop", r"attempted": "try ('attempt' is a technical noun only)",
     r"assists?|assisted": "help", r"numerous": "many", r"accomplish(es|ed)?": "do",
     r"achieves?|achieved": "get", r"indicates?|indicated": "show", r"demonstrates?|demonstrated": "show",
     r"chooses?|chose|chosen": "select", r"picks?|picked": "select", r"avoids?|avoided": "prevent",
@@ -143,7 +143,7 @@ def sentences(block):
     """Divide a block into sentences. Text in parentheses is one word (rule 8.5) and its own sentence."""
     inner = re.findall(r"\(([^()]*)\)", block)
     outer = re.sub(r"\([^()]*\)", " PAREN ", block)
-    parts = re.split(r"(?<=[.?!])[\"'”’)]*\s+(?=[A-Z\"'“‘(]|CODE\b)|:\s+(?=[A-Z])|:\s*$", outer)
+    parts = re.split(r"(?<=[.?!])[\"'”’)]*\s+(?=[A-Z\"'“‘(]|CODE\b|pqauth\b)|:\s+(?=[A-Z])|:\s*$", outer)
     return [p.strip() for p in parts if p and p.strip()], [i.strip() for i in inner if i.strip()]
 
 

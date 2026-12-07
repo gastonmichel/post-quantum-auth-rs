@@ -16,13 +16,13 @@
 <header class="page-head">
   <p class="eyebrow">08 · Foundation</p>
   <h1>Adapters and runtimes</h1>
-  <p class="lede">The HTTP binding is one <code>tower::Service</code>. axum, actix-web and Cloudflare Workers each get a thin crate that mounts it and supplies the ports that depend on the host.</p>
+  <p class="lede">The HTTP binding is one <code>tower::Service</code>. axum, actix-web and Cloudflare Workers each get a thin crate. This crate mounts the service and supplies the ports that depend on the host.</p>
 </header>
 
 <h2>The service</h2>
 
 <article class="decision" id="ADP-1">
-  <header><span class="id">ADP-1</span><span class="chip agreed">Agreed</span><h3><code>pqauth-http</code> exposes a <code>tower::Service</code> over <code>http</code> types</h3></header>
+  <header><span class="id">ADP-1</span><span class="chip agreed">Agreed</span><h3><code>pqauth-http</code> gives a <code>tower::Service</code> over <code>http</code> types</h3></header>
 <pre><code>impl&lt;B&gt; tower_service::Service&lt;http::Request&lt;B&gt;&gt; for AuthService
 where
     B: http_body::Body + MaybeSend + 'static,
@@ -35,25 +35,25 @@ where
     …
 }</code></pre>
   <ul>
-    <li>Dependencies of this crate: <code>http</code>, <code>http-body</code>, <code>bytes</code>, <code>tower-service</code>, <code>tower-layer</code>. No tokio, no hyper, no axum.</li>
-    <li>The request body is read with a hard size limit inside the service, so a missing outer limit layer cannot cause unbounded buffering.</li>
-    <li>The service is always ready and holds no per-connection state.</li>
-    <li><code>AuthLayer</code> is a companion <code>tower::Layer</code> that resolves the session for the application's own routes and stores it in request extensions.</li>
+    <li>The dependencies of this crate are <code>http</code>, <code>http-body</code>, <code>bytes</code>, <code>tower-service</code> and <code>tower-layer</code>. The crate does not depend on tokio, hyper or axum.</li>
+    <li>The service reads the request body with a hard size limit. Thus, if there is no outer limit layer, the buffer still cannot grow without a limit.</li>
+    <li>The service is always ready. It keeps no state for each connection.</li>
+    <li><code>AuthLayer</code> is a companion <code>tower::Layer</code>. It finds the session for the routes of the application and stores the session in the request extensions.</li>
   </ul>
 </article>
 
 <article class="decision" id="ADP-2">
-  <header><span class="id">ADP-2</span><span class="chip proposed">Proposed</span><h3>tower-http supplies the cross-cutting HTTP concerns</h3></header>
-  <p>The library does not reimplement what <code>tower-http</code> already does well. The axum adapter has an optional <code>tower-http</code> feature that returns preconfigured layers:</p>
+  <header><span class="id">ADP-2</span><span class="chip proposed">Proposed</span><h3>tower-http supplies the HTTP layers that all routes share</h3></header>
+  <p>The library does not implement again what <code>tower-http</code> already does well. The axum adapter has an optional <code>tower-http</code> feature. This feature returns preconfigured layers:</p>
   <div class="scroll"><table>
-  <thead><tr><th>Concern</th><th>tower-http layer</th><th>Configured from</th></tr></thead>
+  <thead><tr><th>Task</th><th>tower-http layer</th><th>Configuration source</th></tr></thead>
   <tbody>
-  <tr><td>CORS</td><td><code>CorsLayer</code></td><td>Trusted origins; credentials allowed; exact origins only</td></tr>
+  <tr><td>CORS</td><td><code>CorsLayer</code></td><td>Trusted origins, credentials permitted, exact origins only</td></tr>
   <tr><td>Hide secrets in logs</td><td><code>SetSensitiveHeadersLayer</code></td><td><code>Authorization</code>, <code>Cookie</code>, <code>Set-Cookie</code></td></tr>
-  <tr><td>Outer body limit</td><td><code>RequestBodyLimitLayer</code></td><td>The service's own limit</td></tr>
-  <tr><td>Request ids, tracing</td><td><code>SetRequestIdLayer</code>, <code>TraceLayer</code></td><td>Application's choice; the service reuses an incoming request id</td></tr>
+  <tr><td>Outer body limit</td><td><code>RequestBodyLimitLayer</code></td><td>The limit of the service</td></tr>
+  <tr><td>Request ids, tracing</td><td><code>SetRequestIdLayer</code>, <code>TraceLayer</code></td><td>The application selects the configuration. If a request comes with a request id, the service uses that id again.</td></tr>
   </tbody></table></div>
-  <p>Security checks that must not be skippable (origin validation, rate limits, size limits) stay inside the service and do not rely on these layers being installed.</p>
+  <p>Some security checks must always run (origin validation, rate limits, size limits). These checks stay in the service. They also work when these layers are not installed.</p>
 </article>
 
 <h2>Framework adapters</h2>
@@ -69,7 +69,7 @@ where
 async fn me(session: pqauth_axum::Session) -&gt; Json&lt;Me&gt; { … }                     // 401 problem if absent
 async fn home(session: pqauth_axum::OptionalSession) -&gt; Html&lt;String&gt; { … }
 async fn billing(_: pqauth_axum::Fresh, session: pqauth_axum::Session) -&gt; … { … }  // 403 if not fresh</code></pre>
-  <p>The crate contains the nest helper, the extractors and their rejection types, and the client-address extractor from <code>ConnectInfo</code>. Rejections are the same problem documents the auth routes return.</p>
+  <p>The crate contains the nest helper, the extractors and their rejection types, and the extractor that gets the client address from <code>ConnectInfo</code>. A rejection is the same problem document that the auth routes return.</p>
 </article>
 
 <article class="decision" id="ADP-4">
@@ -83,9 +83,9 @@ async fn billing(_: pqauth_axum::Fresh, session: pqauth_axum::Session) -&gt; …
 
 async fn me(session: pqauth_actix::Session) -&gt; impl Responder { … }</code></pre>
   <ul>
-    <li>actix-web is not tower-based and uses its own HTTP types. The adapter converts the request head and buffered payload into an <code>http::Request&lt;Bytes&gt;</code>, calls the same <code>AuthService</code>, and converts the response back. The conversion is a few dozen lines and is the whole integration.</li>
-    <li>Extractors implement <code>FromRequest</code> with the same names and semantics as the axum ones.</li>
-    <li>actix workers run a single-threaded tokio runtime each, so <code>pqauth-runtime-tokio</code> and <code>pqauth-store-sqlx</code> work unchanged.</li>
+    <li>actix-web does not use tower, and it has its own HTTP types. The adapter converts the request head and the buffered payload into an <code>http::Request&lt;Bytes&gt;</code>. Then it calls the same <code>AuthService</code> and converts the response back to the actix-web types. The conversion is some tens of lines of code, and it is all of the integration.</li>
+    <li>The extractors implement <code>FromRequest</code>. They have the same names and the same semantics as the axum extractors.</li>
+    <li>Each actix worker runs a single-threaded tokio runtime. Thus, <code>pqauth-runtime-tokio</code> and <code>pqauth-store-sqlx</code> work without changes.</li>
   </ul>
 </article>
 
@@ -105,21 +105,35 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
   <tr><td><code>Clock</code></td><td><code>Date.now()</code></td></tr>
   <tr><td><code>Entropy</code></td><td><code>crypto.getRandomValues</code> through getrandom's <code>wasm_js</code> backend</td></tr>
   <tr><td><code>Spawner</code></td><td><code>ctx.wait_until</code></td></tr>
-  <tr><td><code>Blocking</code></td><td>Runs inline; there are no threads</td></tr>
+  <tr><td><code>Blocking</code></td><td>Runs inline, because there are no threads</td></tr>
   <tr><td><code>HttpClient</code></td><td><code>fetch</code> with <code>redirect: "manual"</code></td></tr>
-  <tr><td><code>SqlExecutor</code></td><td>D1 (<code>pqauth-store-d1</code>); Hyperdrive to Postgres is a later option</td></tr>
-  <tr><td><code>KeyValue</code></td><td>Durable Object counter or the rate-limiting binding; KV for cache entries</td></tr>
-  <tr><td>Client address</td><td><code>CF-Connecting-IP</code>, trusted because the platform sets it</td></tr>
+  <tr><td><code>SqlExecutor</code></td><td>D1 (<code>pqauth-store-d1</code>). Hyperdrive to Postgres is an option for a later time.</td></tr>
+  <tr><td><code>KeyValue</code></td><td>A Durable Object counter or the rate-limiting binding. KV for cache entries.</td></tr>
+  <tr><td>Client address</td><td><code>CF-Connecting-IP</code>. The adapter trusts this header because the platform sets it.</td></tr>
   </tbody></table></div>
-  <p>Constraints the design already honours: no <code>Send</code> bound on wasm32 (<a href="05-architecture.html#ARC-3">ARC-3</a>), no interactive transactions (<a href="07-storage.html#STO-3">STO-3</a>), no system clock, pure-Rust crypto only, and a build small enough for the Workers bundle limit (a CI job tracks the compressed size).</p>
-  <div class="note risk"><b class="tag">Risk</b>Password hashing cost on Workers (<a href="04-cryptography.html#CRY-9">CRY-9</a>) and the secret store: root keys come from Workers Secrets, and the <code>Auth</code> handle is rebuilt per isolate, so construction must stay cheap (no I/O in <code>build</code>).</div>
+  <p>The design already obeys these constraints:</p>
+  <ul>
+    <li>No <code>Send</code> bound on wasm32 (<a href="05-architecture.html#ARC-3">ARC-3</a>).</li>
+    <li>No interactive transactions (<a href="07-storage.html#STO-3">STO-3</a>).</li>
+    <li>No system clock.</li>
+    <li>Pure-Rust crypto only.</li>
+    <li>A build that is small enough for the bundle limit of Workers. A CI job monitors the compressed size.</li>
+  </ul>
+  <div class="note risk"><b class="tag">Risk</b>The risks are the cost of password hashing on Workers (<a href="04-cryptography.html#CRY-9">CRY-9</a>) and the secret store. The root keys come from Workers Secrets. Each isolate builds the <code>Auth</code> handle again. Thus, the construction of the handle must cost little (no I/O in <code>build</code>).</div>
 </article>
 
 <h2>Runtime crates</h2>
 
 <article class="decision" id="ADP-6">
-  <header><span class="id">ADP-6</span><span class="chip agreed">Agreed</span><h3>Tokio is opt-in</h3></header>
-  <p>The kernel and features have no runtime dependency. <code>pqauth-runtime-tokio</code> provides <code>Clock</code> (system time), <code>Blocking</code> (<code>spawn_blocking</code> with a concurrency cap so password hashing cannot exhaust the blocking pool), <code>Spawner</code> (<code>tokio::spawn</code>) and an optional periodic maintenance task. An application on another executor implements the same four small traits.</p>
+  <header><span class="id">ADP-6</span><span class="chip agreed">Agreed</span><h3>Tokio is optional</h3></header>
+  <p>The kernel and the features do not depend on a runtime. <code>pqauth-runtime-tokio</code> gives these items:</p>
+  <ul>
+    <li><code>Clock</code> (system time).</li>
+    <li><code>Blocking</code> (<code>spawn_blocking</code> with a concurrency cap). The cap makes sure that password hashing cannot use all of the blocking pool.</li>
+    <li><code>Spawner</code> (<code>tokio::spawn</code>).</li>
+    <li>An optional periodic maintenance task.</li>
+  </ul>
+  <p>An application on a different executor implements the same four small traits.</p>
 </article>
 
 <article class="decision" id="ADP-7">
@@ -128,104 +142,122 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
     fn send&lt;'a&gt;(&amp;'a self, req: OutboundRequest) -&gt; BoxFuture&lt;'a, Result&lt;OutboundResponse, HttpClientError&gt;&gt;;
 }</code></pre>
   <ul>
-    <li>Used for OAuth token and userinfo calls, JWKS fetches, client metadata documents, CAPTCHA verification and breach checks.</li>
-    <li>The contract every implementation must meet: HTTPS only, redirects not followed, a response size cap, a total timeout, and no requests to private, loopback or link-local addresses when the URL came from outside configuration (client metadata documents, dynamic registration).</li>
-    <li><code>pqauth-http-reqwest</code> implements it with <code>reqwest</code> built with <code>rustls-no-provider</code>; the application installs the TLS provider. reqwest's default provider is aws-lc-rs, which would add a C toolchain to every build, so we do not enable it for you.</li>
-    <li>A testkit conformance suite checks the contract against any implementation.</li>
+    <li>pqauth uses this port to call the OAuth token and userinfo endpoints and to fetch JWKS and client metadata documents. It also uses the port for CAPTCHA verification and breach checks.</li>
+    <li>Each implementation must obey this contract:
+      <ul>
+        <li>HTTPS only.</li>
+        <li>The client does not follow redirects.</li>
+        <li>A cap on the response size.</li>
+        <li>A total timeout.</li>
+        <li>No requests to private, loopback or link-local addresses if the URL came from outside the configuration (client metadata documents, dynamic registration).</li>
+      </ul>
+    </li>
+    <li><code>pqauth-http-hyper</code> implements the port with <code>hyper</code>, <code>hyper-util</code> and <code>hyper-rustls</code> (decided on 2026-12-07). It is a small client that we write: a connection, TLS, a timeout and a limit on the body size. It has no redirects, no cookies and no proxies, because the port does not permit them.</li>
+    <li>The application installs the TLS provider and the root certificates. We do not select a provider for you. The aws-lc-rs provider adds a C toolchain to each build. One person maintains the <code>ring</code> crate, and thus it is not on our allowlist.</li>
+    <li>Rejected: <code>reqwest</code>, because one person maintains it (<a href="03-dependencies.html#DEP-1">DEP-1</a>). Also rejected: no native client in pqauth, with examples in the documentation.</li>
+    <li>A conformance suite in the testkit can check any implementation against the contract.</li>
   </ul>
 </article>
 
 <article class="decision" id="ADP-8">
-  <header><span class="id">ADP-8</span><span class="chip proposed">Proposed</span><h3>Client address comes from the adapter, and proxy headers are trusted only by configuration</h3></header>
+  <header><span class="id">ADP-8</span><span class="chip agreed">Agreed</span><h3>The adapter supplies the client address, and pqauth trusts proxy headers only by configuration</h3></header>
   <ul>
-    <li>Each adapter puts the socket peer address in a request extension. With no proxy configuration, that is the client address.</li>
-    <li><code>trusted_proxies</code> lists networks whose forwarding header is believed. The chain is walked from the right, skipping trusted hops; a malformed entry fails closed.</li>
-    <li>IPv6 addresses are grouped by /64 for rate limiting; IPv4-mapped addresses are unwrapped.</li>
-    <li>Address recording on sessions and events can be turned off.</li>
+    <li>Each adapter puts the socket peer address in a request extension. If there is no proxy configuration, this address is the client address.</li>
+    <li><code>trusted_proxies</code> lists the networks whose forwarding header pqauth believes. pqauth reads the chain from the right and skips the trusted hops. If an entry has an incorrect format, the check fails closed.</li>
+    <li>For rate limiting, pqauth puts IPv6 addresses into groups by /64. pqauth converts IPv4-mapped addresses to plain IPv4 addresses.</li>
+    <li>By default, pqauth records the client address and the user agent on each session and on each known device (decided on 2026-12-07). Events also carry them. You can configure pqauth to not record them.</li>
   </ul>
 </article>
 
 <article class="decision" id="ADP-9">
   <header><span class="id">ADP-9</span><span class="chip later">Later</span><h3>gRPC with tonic</h3></header>
-  <p>Reserved as <code>crates/adapters/tonic</code>. It will bind operations directly (<a href="06-http-api.html#API-12">API-12</a>), not wrap the HTTP service. No work in milestone 1 beyond keeping operations free of HTTP concepts.</p>
+  <p>We reserved <code>crates/adapters/tonic</code> for this adapter. It will bind operations directly (<a href="06-http-api.html#API-12">API-12</a>). It will not wrap the HTTP service. In milestone 1, the only work is to keep operations free of HTTP concepts.</p>
 </article>
 
 <h2>Rust framework integrations (milestone 2)</h2>
-<p>You asked for integrations with the major Rust web frameworks, Topcoat first. Topcoat is server-rendered, so its integration is a fourth host adapter. Leptos and Dioxus run their servers on axum or actix-web, which milestone 1 already covers, so their crates add the framework-side glue. Tauri is a client.</p>
+<p>You asked for integrations with the major Rust web frameworks, with Topcoat first. Topcoat renders on the server. Thus, its integration is a fourth host adapter. Leptos and Dioxus run their servers on axum or actix-web, and milestone 1 already covers these frameworks. Thus, their crates add the code that connects pqauth to the framework side. Tauri is a client.</p>
 
 <div class="note upstream"><b class="tag">Topcoat as read</b>
-<p>Checked against Topcoat 0.12.1 (<code>tokio-rs/topcoat</code>, commit <code>f749336</code>, 2026-12-01; MSRV 1.99). Its session token is 32 random bytes, sent as padded URL-safe base64 in the cookie <code>__Host-session</code> (<code>Secure</code>, <code>HttpOnly</code>, <code>SameSite=Lax</code>, <code>Path=/</code>). The cookie is <strong>not signed</strong>; the application stores the SHA-256 hash of the raw bytes and Topcoat keeps no session table of its own. The transport is a pluggable <code>TokenStore</code> trait with <code>read</code>, <code>write</code> and <code>delete</code>. Separately, its signed and private cookie jars come from the <code>cookie</code> crate with a 64-byte <code>Key</code>.</p>
+<p>We examined Topcoat 0.12.1 (<code>tokio-rs/topcoat</code>, commit <code>f749336</code>, 2026-12-01, MSRV 1.99). Its session token is 32 random bytes. Topcoat sends the token as padded URL-safe base64 in the cookie <code>__Host-session</code> (<code>Secure</code>, <code>HttpOnly</code>, <code>SameSite=Lax</code>, <code>Path=/</code>). The cookie is <strong>not signed</strong>. The application stores the SHA-256 digest of the raw bytes, and Topcoat keeps no session table of its own.</p>
+<p>The transport is a <code>TokenStore</code> trait that the application can replace. The trait has <code>read</code>, <code>write</code> and <code>delete</code>. Also, Topcoat gives signed and private cookie jars. These jars come from the <code>cookie</code> crate and use a 64-byte <code>Key</code>.</p>
 </div>
 
 <article class="decision" id="ADP-10">
   <header><span class="id">ADP-10</span><span class="chip agreed">Agreed</span><h3><code>pqauth-topcoat</code>: a Topcoat host adapter, in milestone 2</h3></header>
-  <p>It ships in milestone 2 with the other framework integrations and does not depend on the Rust client crate. Proposed contents:</p>
+  <p>It ships in milestone 2 with the other framework integrations. It does not depend on the Rust client crate. These are the proposed contents:</p>
   <ul>
-    <li><strong>Routes.</strong> One call registers the <code>/auth/v1</code> subtree as a native Topcoat catch-all route that hands the request to the pqauth service. Topcoat's request and response are <code>http</code> types, so there is no conversion layer and no need for Topcoat's <code>tower</code> feature. On native targets <code>TowerRoute</code> works as well.</li>
-    <li><strong>In-process operations.</strong> Server-rendered forms call operations directly, for example <code>pqauth_topcoat::sign_in_with_password(cx, form)</code>, with no HTTP hop. The adapter applies the resulting effects through Topcoat's cookie jar, which has to happen before the response starts streaming.</li>
-    <li><strong>Reading the session.</strong> <code>current_session(cx)</code>, <code>current_user(cx)</code> and <code>require_user(cx)</code>, memoised per request in the style Topcoat's own documentation recommends.</li>
-    <li><strong>Optional pieces.</strong> A notifier backed by <code>topcoat-mail</code>; sign-in views installable through Topcoat's UI registry. Neither is committed yet.</li>
+    <li><strong>Routes.</strong> One call registers the <code>/auth/v1</code> subtree as a native Topcoat catch-all route. This route sends the request to the pqauth service. The request and the response of Topcoat are <code>http</code> types. Thus, there is no conversion layer, and it is not necessary to use the <code>tower</code> feature of Topcoat. On native targets, <code>TowerRoute</code> also works.</li>
+    <li><strong>In-process operations.</strong> Forms that render on the server call operations directly, with no HTTP hop. An example is <code>pqauth_topcoat::sign_in_with_password(cx, form)</code>. The adapter applies the effects of the operation through the cookie jar of Topcoat. This must occur before the response starts to stream.</li>
+    <li><strong>Session access.</strong> <code>current_session(cx)</code>, <code>current_user(cx)</code> and <code>require_user(cx)</code>. These functions cache their result for each request, in the style that the Topcoat documentation recommends.</li>
+    <li><strong>Optional parts.</strong> A notifier that uses <code>topcoat-mail</code>. Sign-in views that you can install through the UI registry of Topcoat. We did not decide on these two parts yet.</li>
   </ul>
-  <p>Topcoat has its own origin check for unsafe methods. pqauth keeps its own inside the service (<a href="#ADP-2">ADP-2</a>); both run, and the adapter builds pqauth's trusted origins from the same list.</p>
+  <p>Topcoat has its own origin check for unsafe methods. pqauth keeps its own origin check in the service (<a href="#ADP-2">ADP-2</a>). Both checks run. The adapter builds the trusted origins of pqauth from the same list.</p>
 </article>
 
 <article class="decision" id="ADP-11">
-  <header><span class="id">ADP-11</span><span class="chip agreed">Agreed</span><h3>Topcoat sessions: one shared token, pqauth creates it, Topcoat can read it</h3></header>
-  <p><code>pqauth-topcoat</code> implements Topcoat's <code>TokenStore</code> over the pqauth cookie. <code>read</code> takes <code>__Host-pqauth.session</code>, strips <code>pqs_</code> and returns the 32 bytes as a Topcoat <code>Token</code>; <code>write</code> and <code>delete</code> emit the pqauth form. Because the stored digest is SHA-256 of the raw bytes (<a href="04-cryptography.html#CRY-5">CRY-5</a>), <code>topcoat::session::token_hash(cx)</code> returns exactly the key of the row in <code>pqauth_sessions</code>.</p>
+  <header><span class="id">ADP-11</span><span class="chip agreed">Agreed</span><h3>Topcoat sessions use one shared token that pqauth creates and Topcoat can read</h3></header>
+  <p><code>pqauth-topcoat</code> implements Topcoat's <code>TokenStore</code> over the pqauth cookie. <code>read</code> takes <code>__Host-pqauth.session</code>, removes <code>pqs_</code> and returns the 32 bytes as a Topcoat <code>Token</code>. <code>write</code> and <code>delete</code> emit the pqauth form. Because the stored digest is the SHA-256 digest of the raw bytes (<a href="04-cryptography.html#CRY-5">CRY-5</a>), <code>topcoat::session::token_hash(cx)</code> returns exactly the key of the row in <code>pqauth_sessions</code>.</p>
   <div class="scroll"><table>
   <thead><tr><th>Topcoat function</th><th>In a pqauth application</th></tr></thead>
   <tbody>
-  <tr><td><code>session::token_hash</code></td><td>Works. Equal to the pqauth session key in the default suite.</td></tr>
-  <tr><td><code>session::start</code>, <code>rotate</code></td><td>Not used. Only pqauth creates sessions, because it records the user, the second-factor state and the authentication strength (<a href="05-architecture.html#ARC-5">ARC-5</a>). A token minted by Topcoat alone has no row and authenticates nobody.</td></tr>
-  <tr><td><code>session::stop</code>, <code>refresh</code></td><td>Use the pqauth sign-out and let pqauth's idle clock extend the session. Calling <code>stop</code> alone clears the cookie but leaves the row until it expires.</td></tr>
+  <tr><td><code>session::token_hash</code></td><td>Works. In the default suite, it is equal to the pqauth session key.</td></tr>
+  <tr><td><code>session::start</code>, <code>rotate</code></td><td>Not used. Only pqauth creates sessions, because pqauth records the user, the second-factor state and the authentication strength (<a href="05-architecture.html#ARC-5">ARC-5</a>). If Topcoat alone creates a token, that token has no row and authenticates no user.</td></tr>
+  <tr><td><code>session::stop</code>, <code>refresh</code></td><td>Use the pqauth sign-out. Let the idle clock of pqauth extend the session. If you call <code>stop</code> alone, it clears the cookie, but the row stays until it expires.</td></tr>
   </tbody></table></div>
-  <p><strong>CNSA 2.0 builds.</strong> Topcoat's <code>TokenHash</code> is fixed at SHA-256 and pqauth stores SHA-384 there, so <code>token_hash</code> is not the session key. The adapter's own functions still work, because the <code>TokenStore</code> gives them the raw token.</p>
-  <p class="why"><b>Why this is post-quantum safe</b> Nothing here uses public-key cryptography. The token has 256 bits of entropy and only a hash is stored; a quantum search against SHA-256 still costs about 2<sup>128</sup> operations.</p>
-  <p class="alt"><b>Rejected</b> Writing Topcoat's default cookie verbatim (loses the <code>pqs_</code> prefix and makes Topcoat differ from every other host); keeping the two session systems fully separate.</p>
+  <p><strong>CNSA 2.0 builds.</strong> Topcoat's <code>TokenHash</code> is always SHA-256, but pqauth stores a SHA-384 digest there. Thus, <code>token_hash</code> is not equal to the session key. The functions of the adapter still work, because the <code>TokenStore</code> gives them the raw token.</p>
+  <p class="why"><b>Why this is post-quantum safe</b> Nothing here uses public-key cryptography. The token has 256 bits of entropy, and the server stores only a digest of the token. A quantum search against SHA-256 still costs approximately 2<sup>128</sup> operations.</p>
+  <p class="alt"><b>Rejected</b> Topcoat's default cookie, written exactly as Topcoat writes it (this loses the <code>pqs_</code> prefix and makes Topcoat different from all other hosts). Also rejected: two session systems that stay fully separate.</p>
 </article>
 
 <article class="decision" id="ADP-12">
-  <header><span class="id">ADP-12</span><span class="chip proposed">Proposed</span><h3>Topcoat's signed and private cookies coexist with pqauth's; pqauth does not use them</h3></header>
-  <p>Topcoat's signed and private jars authenticate and encrypt with symmetric keys (HMAC-SHA-256 and AES-256-GCM in the <code>cookie</code> crate). Symmetric algorithms at this size are not broken by a quantum computer, so an application may keep using them for its own cookies. pqauth's own cookies stay in the pqauth formats (<a href="04-cryptography.html#CRY-5">CRY-5</a>, <a href="04-cryptography.html#CRY-6">CRY-6</a>), which carry a key version and can be rotated; the <code>cookie</code> crate's <code>Key</code> has no versioning.</p>
+  <header><span class="id">ADP-12</span><span class="chip proposed">Proposed</span><h3>Topcoat's signed and private cookies work next to pqauth's, but pqauth does not use them</h3></header>
+  <p>Topcoat's signed and private jars authenticate and encrypt with symmetric keys (HMAC-SHA-256 and AES-256-GCM in the <code>cookie</code> crate). A quantum computer cannot break symmetric algorithms at this size. Thus, an application can continue to use them for its own cookies.</p>
+  <p>pqauth's own cookies stay in the pqauth formats (<a href="04-cryptography.html#CRY-5">CRY-5</a>, <a href="04-cryptography.html#CRY-6">CRY-6</a>). These formats carry a key version, and pqauth can rotate their keys. The <code>Key</code> of the <code>cookie</code> crate has no version.</p>
   <ul>
-    <li><strong>One secret to manage.</strong> An optional helper derives the 64-byte Topcoat <code>Key</code> from the pqauth root key with HKDF under the label <code>pqauth/v1/host/topcoat-cookie-key</code>, pinned to one key version. Rotating that version invalidates the application's signed cookies, which the helper's documentation says.</li>
-    <li><strong>CNSA 2.0.</strong> HMAC-SHA-256 is outside the CNSA list. That concerns the application's own cookies, not anything pqauth issues, and is documented.</li>
+    <li><strong>One secret to manage.</strong> An optional helper derives the 64-byte Topcoat <code>Key</code> from the pqauth root key with HKDF. The helper uses the label <code>pqauth/v1/host/topcoat-cookie-key</code> and one pinned key version. If you rotate that version, the signed cookies of the application become invalid. The documentation of the helper tells you this.</li>
+    <li><strong>CNSA 2.0.</strong> HMAC-SHA-256 is not on the CNSA list. This applies to the cookies of the application, not to the items that pqauth issues. The documentation tells you this.</li>
   </ul>
-  <p class="alt"><b>To confirm when implementing</b> The algorithm names above are from the <code>cookie</code> crate's documented behaviour; verify them against the pinned version.</p>
+  <p class="alt"><b>To confirm when implementing</b> The algorithm names above come from the documented behavior of the <code>cookie</code> crate. Verify them against the pinned version.</p>
 </article>
 
 <article class="decision" id="ADP-13">
-  <header><span class="id">ADP-13</span><span class="chip agreed">Agreed</span><h3>Topcoat on Cloudflare Workers is supported from the adapter's first release</h3></header>
-  <p>Topcoat requires every handler future to be <code>Send</code> on all targets. pqauth's wasm32 build is not <code>Send</code>, because D1 and KV handles are JavaScript objects (<a href="05-architecture.html#ARC-3">ARC-3</a>). On wasm32 the adapter wraps each pqauth future in <code>worker::send::SendFuture</code> from Cloudflare's <code>worker</code> crate, which is sound because a Worker runs on one thread. The <code>unsafe</code> code is theirs; our crates stay <code>#![forbid(unsafe_code)]</code>.</p>
-  <p><strong>First task: a prototype.</strong> A Topcoat application on Workers with <code>pqauth-store-d1</code> that signs a user in and reads the session through Topcoat's router. This is not verified yet. If it fails, the fallback is native-only Topcoat support and the question comes back to you.</p>
-  <p class="alt"><b>Rejected</b> Native first with Workers later; native only.</p>
+  <header><span class="id">ADP-13</span><span class="chip agreed">Agreed</span><h3>The adapter supports Topcoat on Cloudflare Workers from its first release</h3></header>
+  <p>On all targets, each handler future in Topcoat must be <code>Send</code>. The wasm32 build of pqauth is not <code>Send</code>, because D1 and KV handles are JavaScript objects (<a href="05-architecture.html#ARC-3">ARC-3</a>). On wasm32, the adapter wraps each pqauth future in <code>worker::send::SendFuture</code> from Cloudflare's <code>worker</code> crate. This is sound because a Worker runs on one thread. The <code>unsafe</code> code is in the Cloudflare crate. Our crates stay <code>#![forbid(unsafe_code)]</code> (<a href="02-workspace.html#WS-5">WS-5</a>).</p>
+  <p>We read the source of <code>worker</code> 0.9.0 on 2026-12-07:</p>
+  <ul>
+    <li>The attribute <code>#[worker::send]</code> changes the body of an <code>async fn</code> to <code>worker::send::SendFuture::new(async { … }).await</code>. The expansion contains no <code>unsafe</code> keyword. Thus our crates compile with the <code>forbid</code> lint.</li>
+    <li>The attribute accepts only free <code>async fn</code> items. In trait methods, the adapter calls <code>SendFuture::new</code> directly. This call is also safe code.</li>
+    <li>The <code>unsafe impl Send</code> lines in the <code>worker</code> crate have no bounds. They are sound only on a target with one thread. Thus we use these items only in code that we compile for wasm32.</li>
+  </ul>
+  <p><strong>First task: a prototype.</strong> The prototype is a Topcoat application on Workers with <code>pqauth-store-d1</code>. It signs a user in and reads the session through Topcoat's router. We did not verify this yet. If the prototype fails, the fallback is Topcoat support on native targets only. Then we will ask you the question again.</p>
+  <p class="alt"><b>Rejected</b> Native first, with Workers later. Also rejected: native only.</p>
 </article>
 
 <article class="decision" id="ADP-14">
-  <header><span class="id">ADP-14</span><span class="chip agreed">Agreed</span><h3>Rust client crate and Leptos, Dioxus and Tauri integrations, in milestone 2</h3></header>
-  <p>The scope is agreed; the shapes below are an outline, and each crate gets its own decision records before work starts.</p>
+  <header><span class="id">ADP-14</span><span class="chip agreed">Agreed</span><h3>A Rust client crate and integrations for Leptos, Dioxus and Tauri, in milestone 2</h3></header>
+  <p>We agreed on the scope. The shapes below are an outline. Each crate gets its own decision records before work starts.</p>
   <div class="scroll"><table>
   <thead><tr><th>Crate</th><th>Framework checked</th><th>What it does</th></tr></thead>
   <tbody>
-  <tr><td><code>pqauth-client</code></td><td>none</td><td>Typed HTTP client generated from the route table by the same <code>xtask</code> as the TypeScript client (<a href="06-http-api.html#API-11">API-11</a>). Cookie or bearer transport over the <code>HttpClient</code> port.</td></tr>
-  <tr><td><code>pqauth-leptos</code></td><td>Leptos 0.8.23</td><td>The server runs on <code>pqauth-axum</code> or <code>pqauth-actix</code>. Adds session access inside server functions and a reactive session resource for hydrated and client-rendered apps.</td></tr>
-  <tr><td><code>pqauth-dioxus</code></td><td>Dioxus 0.7.10</td><td>Fullstack servers run on axum. Adds session hooks, and bearer-token use through <code>pqauth-client</code> on desktop and mobile.</td></tr>
-  <tr><td><code>pqauth-tauri</code></td><td>Tauri 2.13.0</td><td>A Tauri plugin over <code>pqauth-client</code>: bearer token kept in the operating system's credential store, commands for the webview, sign-in through the system browser using session handoff (<a href="features/passwordless.html#PWL-7">PWL-7</a>).</td></tr>
+  <tr><td><code>pqauth-client</code></td><td>none</td><td>A typed HTTP client. The same <code>xtask</code> that makes the TypeScript client generates it from the route table (<a href="06-http-api.html#API-11">API-11</a>). It uses cookie or bearer transport over the <code>HttpClient</code> port.</td></tr>
+  <tr><td><code>pqauth-leptos</code></td><td>Leptos 0.8.23</td><td>The server runs on <code>pqauth-axum</code> or <code>pqauth-actix</code>. The crate adds session access in server functions. It also adds a reactive session resource for hydrated and client-rendered applications.</td></tr>
+  <tr><td><code>pqauth-dioxus</code></td><td>Dioxus 0.7.10</td><td>Fullstack servers run on axum. The crate adds session hooks. On desktop and mobile, it also lets the application use a bearer token through <code>pqauth-client</code>.</td></tr>
+  <tr><td><code>pqauth-tauri</code></td><td>Tauri 2.13.0</td><td>A Tauri plugin over <code>pqauth-client</code>. It keeps the bearer token in the credential store of the operating system. It gives commands for the webview. It signs the user in through the system browser with session handoff (<a href="features/passwordless.html#PWL-7">PWL-7</a>).</td></tr>
   </tbody></table></div>
-  <p>Each integration lives in its own crate, so an application that uses none of these frameworks never compiles them. Their dependencies are the framework's own and sit outside the core allowlist (<a href="03-dependencies.html#DEP-1">DEP-1</a>).</p>
+  <p>Each integration is in its own crate. Thus, an application that uses none of these frameworks never compiles them. Their dependencies come from the framework, and these dependencies are outside the core allowlist (<a href="03-dependencies.html#DEP-1">DEP-1</a>).</p>
 </article>
 
-<h2>Dependency view by deployment</h2>
+<h2>Dependencies for each deployment</h2>
 <div class="scroll"><table>
-<thead><tr><th>Deployment</th><th>Crates the application adds</th><th>Brings in</th></tr></thead>
+<thead><tr><th>Deployment</th><th>Crates the application adds</th><th>Other dependencies</th></tr></thead>
 <tbody>
-<tr><td>axum + Postgres</td><td><code>pqauth</code>, <code>pqauth-axum</code>, <code>pqauth-store-sqlx</code>, <code>pqauth-runtime-tokio</code>, <code>pqauth-http-reqwest</code> (if OAuth sign-in is used)</td><td>axum, tokio, sqlx, optionally tower-http and reqwest</td></tr>
+<tr><td>axum + Postgres</td><td><code>pqauth</code>, <code>pqauth-axum</code>, <code>pqauth-store-sqlx</code>, <code>pqauth-runtime-tokio</code>, <code>pqauth-http-hyper</code> (if the application uses OAuth sign-in)</td><td>axum, tokio, sqlx, and optional tower-http, hyper and rustls</td></tr>
 <tr><td>actix-web + SQLite</td><td><code>pqauth</code>, <code>pqauth-actix</code>, <code>pqauth-store-sqlx</code>, <code>pqauth-runtime-tokio</code></td><td>actix-web, tokio, sqlx with bundled SQLite</td></tr>
 <tr><td>Topcoat + Postgres (milestone 2)</td><td><code>pqauth</code>, <code>pqauth-topcoat</code>, <code>pqauth-store-sqlx</code>, <code>pqauth-runtime-tokio</code></td><td>Topcoat (already in the application), tokio, sqlx</td></tr>
-<tr><td>Cloudflare Workers + D1</td><td><code>pqauth</code>, <code>pqauth-workers</code>, <code>pqauth-store-d1</code>, <code>pqauth-kv-workers</code></td><td><code>worker</code> only; no tokio, sqlx or reqwest</td></tr>
+<tr><td>Cloudflare Workers + D1</td><td><code>pqauth</code>, <code>pqauth-workers</code>, <code>pqauth-store-d1</code>, <code>pqauth-kv-workers</code></td><td><code>worker</code> only, with no tokio, sqlx or hyper</td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 6 · 2026-12-07</span><a href="09-assurance.html">Next: assurance and testing</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 9 · 2026-12-07</span><a href="09-assurance.html">Next: assurance and testing</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

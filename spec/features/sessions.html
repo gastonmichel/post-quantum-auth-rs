@@ -16,19 +16,19 @@
 <header class="page-head">
   <p class="eyebrow">Feature · kernel · milestone 1</p>
   <h1>Sessions</h1>
-  <p class="lede">A session is a row in the database reached through a 256-bit bearer token. It records how the user proved who they are, so later decisions can depend on it.</p>
+  <p class="lede">A session is a row in the database. A 256-bit bearer token gives access to this row. The session records how the user proved their identity. Thus, later decisions can depend on this record.</p>
 </header>
 
 <div class="note upstream"><b class="tag">Upstream</b>
-<p>better-auth stores a 32-character token in plaintext, signs the cookie with HMAC-SHA-256 under a secret that does not rotate, and optionally caches the session in a second cookie (three formats). A database-free mode keeps the whole session in an encrypted cookie. Freshness defaults to one day and guards two endpoints. Bearer tokens, multiple sessions per browser and custom session payloads are separate plugins.</p>
+<p>better-auth stores a 32-character token in plaintext. It signs the cookie with HMAC-SHA-256 and a secret that does not rotate. It can also cache the session in a second cookie (three formats). A mode without a database keeps the full session in an encrypted cookie. By default, a session stays fresh for one day, and freshness protects two endpoints. Bearer tokens, more than one session in one browser, and custom session payloads are separate plugins.</p>
 </div>
 
 <h2>Decisions</h2>
 
 <article class="decision" id="SES-1">
-  <header><span class="id">SES-1</span><span class="chip proposed">Proposed</span><h3>Opaque tokens, digest at rest, no signed cookies</h3></header>
-  <p>The token is <code>pqs_</code> plus 32 random bytes (<a href="../04-cryptography.html#CRY-5">CRY-5</a>). The database holds only its digest. The same token works as a cookie value or a bearer header (<a href="../06-http-api.html#API-4">API-4</a>). A database leak does not yield usable sessions, which is not true upstream.</p>
-  <p>The digest is taken over the 32 raw bytes. In the default suite that makes the session key equal to Topcoat's <code>TokenHash</code> for the same token (<a href="../08-adapters.html#ADP-11">ADP-11</a>).</p>
+  <header><span class="id">SES-1</span><span class="chip proposed">Proposed</span><h3>Opaque tokens, only a digest in storage, and no signed cookies</h3></header>
+  <p>The token is <code>pqs_</code> plus 32 random bytes (<a href="../04-cryptography.html#CRY-5">CRY-5</a>). The database keeps only the digest of the token. The same token works as a cookie value or as a bearer header (<a href="../06-http-api.html#API-4">API-4</a>). A leak of the database does not give usable sessions. In upstream, this is not true.</p>
+  <p>The server calculates the digest over the 32 raw bytes. Thus, in the default suite, the session key is equal to the <code>TokenHash</code> of Topcoat for the same token (<a href="../08-adapters.html#ADP-11">ADP-11</a>).</p>
 </article>
 
 <article class="decision" id="SES-2">
@@ -36,144 +36,172 @@
   <div class="scroll"><table>
   <thead><tr><th>Setting</th><th>Default</th><th>Meaning</th></tr></thead>
   <tbody>
-  <tr><td><code>idle_timeout</code></td><td class="num">7 days</td><td>The session ends after this long without use. Each use extends it.</td></tr>
-  <tr><td><code>absolute_timeout</code></td><td class="num">30 days</td><td>The session ends this long after creation no matter how active. Upstream has no hard limit.</td></tr>
-  <tr><td><code>fresh_for</code></td><td class="num">15 minutes</td><td>How long after proving presence the session may perform sensitive operations. Upstream: one day.</td></tr>
-  <tr><td><code>touch_interval</code></td><td class="num">5 minutes</td><td>Minimum gap between writes of <code>last_seen_at</code>, so reads do not become writes.</td></tr>
-  <tr><td>Non-persistent sign-in</td><td class="num">24 hours idle</td><td>"Do not remember me": a session cookie with no <code>Max-Age</code> and a shorter idle timeout.</td></tr>
+  <tr><td><code>idle_timeout</code></td><td class="num">7 days</td><td>The session ends after this period with no use. Each use extends the session.</td></tr>
+  <tr><td><code>absolute_timeout</code></td><td class="num">30 days</td><td>The session ends this period after its creation, even if the session is in use. Upstream has no hard limit.</td></tr>
+  <tr><td><code>fresh_for</code></td><td class="num">15 minutes</td><td>After the user proves presence, the session can do sensitive operations for this period. Upstream uses one day.</td></tr>
+  <tr><td><code>touch_interval</code></td><td class="num">5 minutes</td><td>This is the minimum time between two writes of <code>last_seen_at</code>. Thus, reads do not become writes.</td></tr>
+  <tr><td>Sign-in without persistence</td><td class="num">24 hours idle</td><td>For "Do not remember me", the server uses a session cookie with no <code>Max-Age</code> and a shorter idle timeout.</td></tr>
   </tbody></table></div>
 </article>
 
 <article class="decision" id="SES-3">
-  <header><span class="id">SES-3</span><span class="chip proposed">Proposed</span><h3>The token changes whenever privilege changes</h3></header>
-  <p>A new token is issued and the old digest removed, in one batch, when: a pending sign-in completes a second factor, a session is reauthenticated, the password changes, or an anonymous user becomes a real one. A token set before authentication is never promoted, which closes session fixation.</p>
+  <header><span class="id">SES-3</span><span class="chip proposed">Proposed</span><h3>The token changes each time the privilege changes</h3></header>
+  <p>In one batch, the server creates a new token and removes the old digest. It does this when one of these events occurs:</p>
+  <ul>
+    <li>A pending sign-in completes a second factor.</li>
+    <li>The user authenticates again in a session.</li>
+    <li>The password changes.</li>
+    <li>An anonymous user becomes a real user.</li>
+  </ul>
+  <p>The server never gives more privilege to a token that it set before authentication. This prevents session fixation.</p>
 </article>
 
 <article class="decision" id="SES-4">
-  <header><span class="id">SES-4</span><span class="chip proposed">Proposed</span><h3>Sessions record authentication methods, their strength, and an assurance level</h3></header>
+  <header><span class="id">SES-4</span><span class="chip agreed">Agreed</span><h3>Sessions record authentication methods, their strength, and an assurance level</h3></header>
 <pre><code>"methods": [
   { "method": "password", "strength": "symmetric",    "at": "2026-12-05T14:03:11Z" },
   { "method": "totp",     "strength": "symmetric",    "at": "2026-12-05T14:03:19Z" }
 ],
 "assurance": 2</code></pre>
   <ul>
-    <li><code>strength</code> is <code>symmetric</code> (password, TOTP, email code), <code>post_quantum</code> (an ML-DSA provider, or an ML-DSA passkey once passkeys exist) or <code>classical</code> (anything verified through an interop crate; none ships in milestone 1).</li>
-    <li><code>assurance</code> is 1 for a single factor and 2 for two independent factors (and, once passkeys exist, a user-verified passkey).</li>
-    <li>Routes and application code can require a minimum: <code>Requirement::Assurance(2)</code>, or "no classical method" for administrative roles.</li>
-    <li>These values feed the <code>amr</code> and <code>acr</code> claims of issued tokens.</li>
+    <li><code>strength</code> is <code>symmetric</code> for a password, a TOTP code or an email code. It is <code>post_quantum</code> for an ML-DSA provider, or for an ML-DSA passkey when passkeys exist. It is <code>classical</code> for a sign-in through a provider in the redirect flow (<a href="oauth-client.html#OAC-2">OAC-2</a>), and for all methods that an interop crate verifies. No interop crate ships in milestone 1.</li>
+    <li><code>assurance</code> is 1 for a single factor. It is 2 for two independent factors and, when passkeys exist, for a user-verified passkey.</li>
+    <li>Routes and application code can make a minimum necessary. Examples are <code>Requirement::Assurance(2)</code>, or "no classical method".</li>
+    <li>By default, a session that contains a <code>classical</code> method cannot use the admin routes (decided on 2026-12-07). Thus an administrator signs in with a password and a TOTP code, or with a post-quantum passkey from milestone 2. The application can remove this rule. The rule looks only at the methods of the session, not at the providers that the account has.</li>
+    <li>These values go into the <code>amr</code> and <code>acr</code> claims of issued tokens.</li>
   </ul>
-  <p class="why"><b>Why</b> This is what makes quarantined interop honest. Accepting a classically signed ID token is a choice; the session says so, and policy can act on it.</p>
+  <p class="why"><b>Why</b> This record makes the use of quarantined interop visible. To accept an ID token with a classical signature is a choice. The session records this choice, and policy can act on it.</p>
+  <p class="alt"><b>Rejected</b> No default rule against classical methods for administrators (the earlier draft).</p>
 </article>
 
 <article class="decision" id="SES-5">
-  <header><span class="id">SES-5</span><span class="chip proposed">Proposed</span><h3>Step-up is one endpoint, required uniformly</h3></header>
-  <p>Operations marked <code>FreshSession</code> return <code>403 reauthentication_required</code> with the factors the user can use. The client calls <code>POST /v1/reauthenticate</code> with a password or a TOTP code; success updates <code>authenticated_at</code> and rotates the token.</p>
-  <p>Fresh session is required for: changing or setting a password, changing email, adding or removing any factor or passkey, unlinking a provider, creating API keys, listing and revoking other sessions, and all administrative and organization-owner actions. Upstream applies freshness to listing sessions and unlinking only.</p>
+  <header><span class="id">SES-5</span><span class="chip agreed">Agreed</span><h3>Step-up uses one endpoint and the methods that the account has</h3></header>
+  <p>Operations marked <code>FreshSession</code> return <code>403 reauthentication_required</code> with the factors that the user can use. The client calls <code>POST /v1/reauthenticate</code>. If the step-up succeeds, the server updates <code>authenticated_at</code> and rotates the token.</p>
+  <p>Step-up accepts the methods that the account has (decided on 2026-12-07):</p>
+  <ul>
+    <li>A password or a TOTP code. A user who has a password or a second factor must use one of them.</li>
+    <li>An email link, for an account that has no password and no second factor. The link completes only in the browser that asked for it, as in <a href="passwordless.html#PWL-2">PWL-2</a>.</li>
+    <li>A new round trip to the provider, for an account that signed in with a provider and has no password and no second factor. pqauth sends <code>max_age=0</code>. The flow record holds the session id, because the callback request carries no session cookie (<a href="../06-http-api.html#API-4">API-4</a>).</li>
+  </ul>
+  <p>Some providers have no parameter that forces a new authentication. For such a provider, the round trip shows only that the provider session is still active.</p>
+  <p>A fresh session is necessary for these operations:</p>
+  <ul>
+    <li>Change or set a password.</li>
+    <li>Change the email.</li>
+    <li>Add or remove a factor or a passkey.</li>
+    <li>Unlink a provider.</li>
+    <li>Create API keys.</li>
+    <li>List and revoke other sessions.</li>
+    <li>All administrative actions, and all actions of an organization owner.</li>
+  </ul>
+  <p>Upstream applies freshness only when the user lists sessions or unlinks a provider.</p>
+  <p class="alt"><b>Rejected</b> The email link as a fallback for all users. No step-up without a password or a second factor.</p>
 </article>
 
 <article class="decision" id="SES-6">
-  <header><span class="id">SES-6</span><span class="chip proposed">Proposed</span><h3>Revocation is immediate and never needs a token</h3></header>
+  <header><span class="id">SES-6</span><span class="chip proposed">Proposed</span><h3>Revocation is immediate, and a token is never necessary</h3></header>
   <ul>
-    <li>Sessions are listed and revoked by <code>ses_</code> identifier. Upstream's list endpoint returns every session's token and revokes by token.</li>
-    <li>Password change and password reset revoke all other sessions by default (upstream: off by default for reset).</li>
-    <li>Account disablement, ban and deletion revoke everything through the kernel event.</li>
-    <li>Revocation deletes the row. History lives in the audit events the application chose to keep (<a href="platform.html#PLT-2">PLT-2</a>).</li>
+    <li>The client lists and revokes sessions by their <code>ses_</code> identifier. The list endpoint of upstream returns the token of each session, and upstream revokes by token.</li>
+    <li>By default, a password change and a password reset revoke all other sessions. In upstream, this behavior is off by default for reset.</li>
+    <li>When an account is disabled, banned or deleted, the kernel event revokes everything.</li>
+    <li>Revocation deletes the row. The history is in the audit events that the application selected to keep (<a href="platform.html#PLT-2">PLT-2</a>).</li>
   </ul>
 </article>
 
 <article class="decision" id="SES-10">
-  <header><span class="id">SES-10</span><span class="chip agreed">Agreed</span><h3>A sign-in from an unknown browser must be confirmed by a same-browser email link</h3></header>
-  <p>On by default, links only. This is the milestone 1 defence against phishing pages that relay what the user types. It uses random tokens and hashes only, so it adds no classical cryptography.</p>
+  <header><span class="id">SES-10</span><span class="chip agreed">Agreed</span><h3>An email link in the same browser must confirm a sign-in from an unknown browser</h3></header>
+  <p>Device confirmation is on by default, and it uses links only. In milestone 1, it is the defense against phishing pages that relay what the user types. It uses only random tokens and hash functions. Thus, it adds no classical cryptography.</p>
   <ol>
-    <li>Every browser that completes a sign-in receives a <strong>known-device token</strong>: 256 random bits in the cookie <code>__Host-pqauth.device</code> (<code>HttpOnly</code>, <code>Secure</code>), stored server-side as a digest with the user id.</li>
-    <li>When a first factor succeeds in a browser that holds no known-device token for that user, the kernel does not create a session. It returns <code>challenge_required</code> with the method <code>device_confirmation</code> and emails a link.</li>
-    <li>The link completes only in the browser that started the sign-in: the pending challenge is bound to a short-lived <code>__Host-</code> cookie set in step 2. There is <strong>no typeable code</strong>.</li>
-    <li>TOTP codes and recovery codes never authorise a new browser on their own. A user with a second factor does both steps on a new browser.</li>
+    <li>Each browser that completes a sign-in gets a <strong>known-device token</strong>. This token is 256 random bits in the cookie <code>__Host-pqauth.device</code> (<code>HttpOnly</code>, <code>Secure</code>). The server stores the token as a digest with the user id.</li>
+    <li>A first factor can succeed in a browser that has no known-device token for that user. In this case, the kernel does not create a session. It returns <code>challenge_required</code> with the method <code>device_confirmation</code>, and it sends a link by email.</li>
+    <li>The link completes the sign-in only in the browser that started it. The pending challenge is bound to a <code>__Host-</code> cookie with a short lifetime. The server sets this cookie in step 2. There is <strong>no code that the user can type</strong>.</li>
+    <li>TOTP codes and recovery codes alone never authorize a new browser. On a new browser, a user with a second factor does both steps.</li>
   </ol>
-  <p class="why"><b>Why this stops relay phishing</b> The attacker's browser is always unknown. The confirmation link points at the real site and opens in the victim's browser, which does not hold the binding cookie, so it fails there, and the victim has nothing to type into the fake page.</p>
+  <p class="why"><b>Why this stops relay phishing</b> The browser of the attacker is always unknown. The confirmation link goes to the real site and opens in the browser of the victim. This browser does not have the binding cookie, so the link fails there. Also, the victim has nothing to type into the fake page.</p>
   <div class="note risk"><b class="tag">Limits</b>
   <ul>
-    <li><strong>Not passkey-grade.</strong> A victim can still be talked into copying the link from the email and pasting it into a phishing page. That is much harder than asking for a code, but possible. Second-factor passkeys in milestone 2 close it (<a href="passkeys.html#PKY-8">PKY-8</a>).</li>
-    <li><strong>The mailbox is the root of trust.</strong> Someone who controls the user's email and knows the password gets in. That was already true through password reset.</li>
-    <li><strong>Usability.</strong> The email must be opened in the browser that is signing in. Reading mail on a phone while signing in on a laptop does not work.</li>
-    <li>A stolen device cookie (malware on the user's machine) is outside what this defends against.</li>
+    <li><strong>Not as strong as a passkey.</strong> If an attacker tells the victim to do it, the victim can still copy the link from the email into a phishing page. This attack is much more difficult than an attack that asks for a code, but it is possible. Second-factor passkeys in milestone 2 remove this risk (<a href="passkeys.html#PKY-8">PKY-8</a>).</li>
+    <li><strong>The mailbox is the root of trust.</strong> A person who controls the email of the user and knows the password can sign in. This was already true because of password reset.</li>
+    <li><strong>Usability.</strong> The user must open the email in the browser that does the sign-in. If the user reads email on a phone and signs in on a laptop, the confirmation does not work.</li>
+    <li>This defense does not protect against a stolen device cookie (malware on the computer of the user).</li>
   </ul>
   </div>
-  <p><strong>Relaxing it.</strong> An application may allow a typed code as a fallback, or turn confirmation off. The builder requires this to be stated explicitly and warns that either choice reopens relay phishing; the capabilities document reports the setting.</p>
+  <p><strong>How to relax it.</strong> An application can permit a typed code as a fallback, or it can disable confirmation. The application must state this setting explicitly in the builder. The builder then gives a warning that each of these two settings opens relay phishing again. If the capabilities document is enabled (<a href="../06-http-api.html#API-9">API-9</a>), it shows the setting.</p>
 </article>
 
 <article class="decision" id="SES-11">
-  <header><span class="id">SES-11</span><span class="chip proposed">Proposed</span><h3>Device confirmation: details</h3></header>
+  <header><span class="id">SES-11</span><span class="chip proposed">Proposed</span><h3>Details of device confirmation</h3></header>
   <div class="scroll"><table>
-  <thead><tr><th>Case</th><th>Behaviour</th></tr></thead>
+  <thead><tr><th>Case</th><th>Behavior</th></tr></thead>
   <tbody>
-  <tr><td>Password sign-in</td><td>Confirmation required on an unknown browser.</td></tr>
-  <tr><td>Email-link sign-in</td><td>The sign-in link is itself browser-bound, so completing it both signs in and marks the browser known. With links only, the six-digit code is not offered for sign-in (<a href="passwordless.html#PWL-2">PWL-2</a>).</td></tr>
-  <tr><td>Social sign-in</td><td>Exempt by default; see <a href="#SES-12">SES-12</a>.</td></tr>
-  <tr><td>Sign-up</td><td>Completing the verification link in the browser that signed up marks it known. Completing it elsewhere verifies the address only.</td></tr>
-  <tr><td>Password reset</td><td>Clears all known-device tokens, as it clears sessions. The next sign-in is confirmed again.</td></tr>
-  <tr><td>Accounts with no verified email</td><td>Cannot be confirmed by link. The builder demands an explicit policy for them: refuse sign-in on unknown browsers, or accept a second factor instead and say so in the capabilities document.</td></tr>
-  <tr><td>Clients without cookies (bearer transport)</td><td>Sign in through the system browser and session handoff; see <a href="#SES-12">SES-12</a>.</td></tr>
+  <tr><td>Password sign-in</td><td>On an unknown browser, confirmation is necessary.</td></tr>
+  <tr><td>Email-link sign-in</td><td>The sign-in link itself is bound to the browser. Thus, when the user completes the link, the server signs the user in and marks the browser as known. In the links-only mode, the six-digit code is not available for sign-in (<a href="passwordless.html#PWL-2">PWL-2</a>).</td></tr>
+  <tr><td>Social sign-in</td><td>Exempt by default. Refer to <a href="#SES-12">SES-12</a>.</td></tr>
+  <tr><td>Sign-up</td><td>If the user completes the verification link in the browser that signed up, the server marks this browser as known. If the user completes the link in a different browser, the server only verifies the address.</td></tr>
+  <tr><td>Password reset</td><td>A password reset clears all known-device tokens, and it also clears sessions. The browser that completes the reset becomes a known device (<a href="credentials.html#CRD-5">CRD-5</a>). On each other browser, the user must confirm the next sign-in again.</td></tr>
+  <tr><td>Accounts with no verified email</td><td>A link cannot confirm these accounts. Thus, the application must set an explicit policy for them in the builder. The policy can reject sign-in on unknown browsers. Or, the policy can accept a second factor in place of the link, and the capabilities document then shows this.</td></tr>
+  <tr><td>Clients without cookies (bearer transport)</td><td>These clients sign in through the system browser and session handoff. Refer to <a href="#SES-12">SES-12</a>.</td></tr>
   </tbody></table></div>
   <ul>
-    <li><strong>Lifetime.</strong> A known-device token lasts 90 days from last use. Users see their known devices and can revoke them.</li>
-    <li><strong>One device record.</strong> The kernel owns the record; "do not ask for a second factor on this device" (<a href="two-factor.html#TFA-5">TFA-5</a>) becomes a flag on it with its own 30-day expiry, not a second cookie.</li>
-    <li><strong>The email</strong> names the browser and approximate location that asked, and says not to click if the reader did not start a sign-in, because someone then knows their password.</li>
-    <li><strong>Link opened in the wrong browser.</strong> The page says the sign-in was started elsewhere and offers "this was not me", which kills the pending challenge and emits an audit event.</li>
-    <li><strong>Abuse.</strong> Confirmation emails count against the per-account limits (<a href="../05-architecture.html#ARC-7">ARC-7</a>); they are only sent after a correct first factor.</li>
-    <li><strong>Wire token prefix</strong> <code>pqd_</code>, following <a href="../04-cryptography.html#CRY-5">CRY-5</a>.</li>
+    <li><strong>Lifetime.</strong> A known-device token lasts 90 days after its last use (agreed on 2026-12-07). There is no absolute maximum. Users can see their known devices and can revoke them.</li>
+    <li><strong>One device record.</strong> The kernel owns the record. The option "do not ask for a second factor on this device" (<a href="two-factor.html#TFA-5">TFA-5</a>) becomes a flag on this record, with its own 30-day expiry. It is not a second cookie.</li>
+    <li><strong>The email</strong> shows the browser and the approximate location that sent the request. It tells the reader not to click the link if the reader did not start a sign-in. In that case, another person knows the password of the reader.</li>
+    <li><strong>Link opened in the wrong browser.</strong> The page tells the user that the sign-in started in a different browser. It also shows a "this was not me" option. This option cancels the pending challenge and emits an audit event.</li>
+    <li><strong>Abuse.</strong> Confirmation emails count against the limits for each account (<a href="../05-architecture.html#ARC-7">ARC-7</a>). The server sends them only after a correct first factor.</li>
+    <li><strong>Wire token prefix.</strong> The prefix is <code>pqd_</code>, which agrees with <a href="../04-cryptography.html#CRY-5">CRY-5</a>.</li>
   </ul>
 </article>
 
 <article class="decision" id="SES-12">
-  <header><span class="id">SES-12</span><span class="chip agreed">Agreed</span><h3>Device confirmation: social sign-in is exempt, and non-browser clients use session handoff</h3></header>
+  <header><span class="id">SES-12</span><span class="chip agreed">Agreed</span><h3>Device confirmation exempts social sign-in, and non-browser clients use session handoff</h3></header>
   <ul>
-    <li><strong>Social sign-in</strong> on an unknown browser needs no email step by default. The provider authenticated the user, and the callback completes only in the browser that started the flow, so a phishing page cannot relay it. What remains is an attacker who controls the user's account at the provider; an application can turn confirmation on for social sign-in to cover that.</li>
-    <li><strong>Non-browser clients</strong> (mobile and desktop apps, CLIs, scripts) do not send a password over bearer transport. They open the system browser, the user signs in there under the normal rules, and the session reaches the client through handoff (<a href="passwordless.html#PWL-7">PWL-7</a>), which is therefore in milestone 1. Machine-to-machine callers use API keys or the client credentials grant.</li>
-    <li>A direct password sign-in that asks for bearer transport from an unknown device is refused with a problem code that names handoff as the way in. Proposed detail: an application may switch this to an emailed code, under the same explicit warning as relaxing <a href="#SES-10">SES-10</a>.</li>
+    <li>By default, <strong>social sign-in</strong> on an unknown browser does not use an email step. The provider authenticated the user. Also, the callback completes only in the browser that started the flow. Thus, a phishing page cannot relay it. One risk remains: an attacker who controls the account of the user at the provider. To cover that risk, an application can enable confirmation for social sign-in.</li>
+    <li><strong>Non-browser clients</strong> (mobile and desktop applications, CLIs, scripts) do not send a password over bearer transport. They open the system browser, and the user signs in there under the normal rules. Then the session goes to the client through handoff (<a href="passwordless.html#PWL-7">PWL-7</a>). For this reason, handoff is in milestone 1. Machine-to-machine callers use API keys or the client credentials grant.</li>
+    <li>A direct password sign-in can ask for bearer transport from an unknown device. The server rejects this sign-in with a problem code that names handoff as the correct method. Proposed detail: an application can change this to a code sent by email. The same explicit warning then applies as for an application that relaxes <a href="#SES-10">SES-10</a>.</li>
   </ul>
-  <p class="alt"><b>Rejected</b> Confirming social sign-in on new browsers by default; a typed code for bearer clients by default.</p>
+  <p class="alt"><b>Rejected</b> Confirmation of social sign-in on new browsers by default. Also rejected: a typed code for bearer clients by default.</p>
 </article>
 
 <article class="decision" id="SES-7">
-  <header><span class="id">SES-7</span><span class="chip later">Milestone 2</span><h3>Optional sealed session cache</h3></header>
-  <p>For read-heavy deployments: a second cookie holding a sealed snapshot of session and user, valid for a short time (default 60 seconds), so most requests skip the database. Off by default. The trade-off is explicit in configuration: revocation takes up to the cache lifetime to apply, and sensitive routes always bypass the cache. One format (the sealed envelope), not upstream's three.</p>
+  <header><span class="id">SES-7</span><span class="chip later">Milestone 2</span><h3>An optional sealed cache for sessions</h3></header>
+  <p>This cache is for deployments with many reads. A second cookie holds a sealed snapshot of the session and the user. The snapshot is valid for a short time (60 seconds by default). Thus, most requests do not go to the database. The cache is off by default.</p>
+  <p>The configuration makes the trade-off explicit. Revocation can take up to the lifetime of the cache to apply. Sensitive routes never use the cache. There is one format (the sealed envelope), not the three formats of upstream.</p>
 </article>
 
 <article class="decision" id="SES-8">
-  <header><span class="id">SES-8</span><span class="chip agreed">Agreed</span><h3>No database-free ("stateless") sessions</h3></header>
-  <p>Upstream can run with no database, keeping the session in an encrypted cookie; revocation then only works by invalidating every session at once. pqauth does not port this mode. Every session has a server-side row.</p>
-  <p class="why"><b>Why</b> Revoking one session, listing devices and signing out everywhere are core properties. SQLite and D1 cover the case of wanting no database infrastructure.</p>
-  <p class="alt"><b>Rejected</b> Porting it, and keeping it as a later labelled mode.</p>
+  <header><span class="id">SES-8</span><span class="chip agreed">Agreed</span><h3>No sessions without a database ("stateless" sessions)</h3></header>
+  <p>Upstream can run with no database and keep the session in an encrypted cookie. In that mode, the only method of revocation is to make all sessions invalid at the same time. pqauth does not port this mode. Each session has a row on the server.</p>
+  <p class="why"><b>Why</b> The revocation of one session, the list of devices and sign-out on all devices are core properties. SQLite and D1 cover deployments that have no database infrastructure.</p>
+  <p class="alt"><b>Rejected</b> A port of this mode. Also rejected: to keep this mode for later, with a label.</p>
 </article>
 
 <article class="decision" id="SES-9">
   <header><span class="id">SES-9</span><span class="chip later">Milestone 2</span><h3>Several signed-in accounts in one browser</h3></header>
-  <p>Upstream's multi-session plugin adds one signed cookie per extra session. Planned design: a single additional <code>__Host-</code> cookie holding up to N session tokens, with the active one selected by index; switching is a POST. Deferred because it touches cookie size limits and the sign-out semantics.</p>
+  <p>The multi-session plugin of upstream adds one signed cookie for each additional session. Our planned design uses one additional <code>__Host-</code> cookie that holds up to N session tokens. An index selects the active token. A POST request changes the active account. We moved this item to a later milestone because it affects the cookie size limits and the sign-out semantics.</p>
 </article>
 
 <h2>How a request finds its session</h2>
 <ol>
-  <li>Read <code>Authorization: Bearer pqs_…</code>, else the session cookie. Any other prefix is handed to feature credential resolvers (API keys, access tokens).</li>
-  <li>Reject values that are not exactly the expected length and alphabet without touching storage.</li>
-  <li>Compute the digest and look it up with the user in one query.</li>
-  <li>Not found, idle-expired or absolute-expired: treat as anonymous and clear the cookie.</li>
-  <li>If <code>last_seen_at</code> is older than <code>touch_interval</code>, update it and <code>idle_expires_at</code> with a conditional write, and refresh the cookie's <code>Max-Age</code>.</li>
-  <li>Run session enrichers (active organization) and attach the result to the request context.</li>
+  <li>Read <code>Authorization: Bearer pqs_…</code>. If it is not there, read the session cookie. Send any other prefix to the credential resolvers of the features (API keys, access tokens).</li>
+  <li>If a value does not have exactly the expected length and alphabet, reject it. Do not access storage for this check.</li>
+  <li>Calculate the digest. Find the digest and the user in one query.</li>
+  <li>The session can be missing, or it can be past its idle or absolute timeout. In that case, treat the request as anonymous. Then clear the cookie.</li>
+  <li>If <code>last_seen_at</code> is older than <code>touch_interval</code>, update it and <code>idle_expires_at</code> with a conditional write. Then update the <code>Max-Age</code> of the cookie.</li>
+  <li>Run the session enrichers (active organization). Attach the result to the request context.</li>
 </ol>
 
 <h2>Routes</h2>
-<p>Listed under kernel routes in <a href="../06-http-api.html">HTTP API</a>: <code>GET</code> and <code>DELETE /v1/session</code>, <code>GET /v1/sessions</code>, <code>DELETE /v1/sessions/{id}</code>, <code>POST /v1/sessions/revoke</code>, <code>POST /v1/reauthenticate</code>. Added for device confirmation (<a href="#SES-10">SES-10</a>): <code>GET /v1/devices</code>, <code>DELETE /v1/devices/{id}</code>, and the <code>device_confirmation</code> method of <code>POST /v1/challenges/{id}/verify</code>, which takes the link token.</p>
+<p>The <a href="../06-http-api.html">HTTP API</a> page lists these routes under kernel routes: <code>GET</code> and <code>DELETE /v1/session</code>, <code>GET /v1/sessions</code>, <code>DELETE /v1/sessions/{id}</code>, <code>POST /v1/sessions/revoke</code>, <code>POST /v1/reauthenticate</code>. Device confirmation (<a href="#SES-10">SES-10</a>) adds <code>GET /v1/devices</code>, <code>DELETE /v1/devices/{id}</code>, and the <code>device_confirmation</code> method of <code>POST /v1/challenges/{id}/verify</code>. This method takes the link token.</p>
 
-<h2>Upstream behaviours we deliberately drop</h2>
+<h2>Upstream behaviors that we remove on purpose</h2>
 <ul>
-  <li>The <code>disableCookieCache</code> and <code>disableRefresh</code> query flags, where the string <code>"false"</code> is parsed as true.</li>
-  <li>A POST variant of get-session for deferred refresh; refresh is a throttled side effect of normal use.</li>
-  <li>The <code>dont_remember</code> signed cookie; persistence is a column on the session.</li>
-  <li>The custom-session plugin; applications enrich their own responses using the session extractor.</li>
+  <li>The <code>disableCookieCache</code> and <code>disableRefresh</code> query flags. Upstream parses the string <code>"false"</code> in these flags as true.</li>
+  <li>A POST variant of get-session for deferred refresh. In pqauth, refresh is a throttled side effect of normal use.</li>
+  <li>The <code>dont_remember</code> signed cookie. In pqauth, persistence is a column on the session.</li>
+  <li>The custom-session plugin. In pqauth, applications use the session extractor to add data to their own responses.</li>
 </ul>
 
-<p class="foot"><span>pqauth architecture spec · draft 6 · 2026-12-07</span><a href="credentials.html">Next: passwords and email</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 9 · 2026-12-07</span><a href="credentials.html">Next: passwords and email</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>

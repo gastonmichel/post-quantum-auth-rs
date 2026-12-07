@@ -16,7 +16,7 @@
 <header class="page-head">
   <p class="eyebrow">09 · Foundation</p>
   <h1>Assurance and testing</h1>
-  <p class="lede">How we earn confidence in a library whose most important dependencies are new. Each layer has a named test strategy and a CI gate.</p>
+  <p class="lede">The most important dependencies of this library are new. This page tells how we get confidence in the library. Each layer has a test strategy with a name, and a CI gate.</p>
 </header>
 
 <h2>Test layers</h2>
@@ -26,104 +26,114 @@
   <div class="scroll"><table>
   <thead><tr><th>Test</th><th>Source</th><th>Runs</th></tr></thead>
   <tbody>
-  <tr><td>ML-DSA known-answer tests</td><td>NIST ACVP vectors for key generation, signing and verification. ML-KEM vectors join when ML-KEM code does (<a href="04-cryptography.html#CRY-11">CRY-11</a>)</td><td>Every build, both backends, native and wasm32</td></tr>
-  <tr><td>Edge-case vectors</td><td>Project Wycheproof (malformed signatures, boundary hints, wrong lengths)</td><td>Every build</td></tr>
-  <tr><td>Cross-backend agreement</td><td>Same seed gives the same public key; each backend verifies the other's signatures</td><td>Every build on native</td></tr>
-  <tr><td>JOSE interoperability</td><td>Tokens we sign are verified by <code>jose</code> (npm, ML-DSA since 6.1) on Node 24.7 or later and by Go 1.27's standard library; tokens they sign are verified by us</td><td>Every build</td></tr>
-  <tr><td>Argon2id, HKDF, HMAC, AEAD</td><td>RFC test vectors</td><td>Every build</td></tr>
-  <tr><td>Envelope and token formats</td><td>Golden files; a change to any stored or issued format must be a deliberate version bump</td><td>Every build</td></tr>
+  <tr><td>ML-DSA known-answer tests</td><td>NIST ACVP vectors for key generation, signatures and verification. We add ML-KEM vectors when we add ML-KEM code (<a href="04-cryptography.html#CRY-11">CRY-11</a>).</td><td>Each build, the two backends, native and wasm32</td></tr>
+  <tr><td>Edge-case vectors</td><td>Project Wycheproof (malformed signatures, boundary hints, incorrect lengths)</td><td>Each build</td></tr>
+  <tr><td>Cross-backend agreement</td><td>The same seed gives the same public key. Each backend verifies the signatures of the other backend.</td><td>Each build on native targets</td></tr>
+  <tr><td>JOSE interoperability</td><td><code>jose</code> (npm, ML-DSA from version 6.1) on Node 24.7 or later verifies the tokens that we sign. The standard library of Go 1.27 also verifies them. We verify the tokens that these two sign.</td><td>Each build</td></tr>
+  <tr><td>Argon2id, HKDF, HMAC, AEAD</td><td>RFC test vectors</td><td>Each build</td></tr>
+  <tr><td>Envelope and token formats</td><td>Golden files. A change to a stored or issued format must be an intentional version increase.</td><td>Each build</td></tr>
   </tbody></table></div>
-  <p class="why"><b>Why this much</b> The ML-DSA regressions found in both RustCrypto and libcrux during 2026 were caught by exactly this class of vector test.</p>
+  <p class="why"><b>Why this much</b> During 2026, people found ML-DSA regressions in RustCrypto and in libcrux. Vector tests of exactly this class found them.</p>
 </article>
 
 <article class="decision" id="QA-2">
-  <header><span class="id">QA-2</span><span class="chip proposed">Proposed</span><h3>Parsers are fuzzed</h3></header>
-  <p><code>cargo-fuzz</code> targets, run briefly on every pull request and continuously on a schedule, with a committed corpus:</p>
+  <header><span class="id">QA-2</span><span class="chip proposed">Proposed</span><h3>Fuzz tests for the parsers</h3></header>
+  <p>We use <code>cargo-fuzz</code> targets with a committed corpus. They run for a short time on each pull request, and continuously on a schedule. The targets are:</p>
   <ul>
     <li>Cookie header, <code>Set-Cookie</code>, form bodies, percent-decoding.</li>
-    <li>Origin and redirect-target validation (the property: an accepted target always resolves to a trusted origin).</li>
-    <li>Compact JWS and JWK parsing.</li>
+    <li>Validation of origins and redirect targets. The property: an accepted target always resolves to a trusted origin.</li>
+    <li>The parsers for compact JWS and JWK.</li>
     <li>CBOR, attestation objects and authenticator data for passkeys, in milestone 2 (<a href="features/passkeys.html#PKY-7">PKY-7</a>).</li>
-    <li>RFC 3339 and identifier parsing (round-trip properties).</li>
-    <li>Sealed-envelope parsing.</li>
+    <li>The parsers for RFC 3339 and identifiers (round-trip properties).</li>
+    <li>The parser for sealed envelopes.</li>
   </ul>
 </article>
 
 <article class="decision" id="QA-3">
-  <header><span class="id">QA-3</span><span class="chip proposed">Proposed</span><h3>One store conformance suite, run against every database</h3></header>
-  <p><code>pqauth-testkit</code> contains a suite that exercises every repository function, including the concurrency properties the design depends on: a challenge is consumed by exactly one of N racing callers; attempt counters never under-count; a batch with a constraint violation leaves no partial writes; cascades remove dependent rows.</p>
+  <header><span class="id">QA-3</span><span class="chip proposed">Proposed</span><h3>One conformance suite for the store runs against each database</h3></header>
+  <p><code>pqauth-testkit</code> contains a suite that tests each repository function. The suite also tests the concurrency properties that the design depends on:</p>
+  <ul>
+    <li>When N callers try to consume a challenge at the same time, exactly one of them consumes it.</li>
+    <li>The attempt counters never count too low.</li>
+    <li>A batch with a constraint violation leaves no partial writes.</li>
+    <li>Cascades remove dependent rows.</li>
+  </ul>
   <div class="scroll"><table>
   <thead><tr><th>Target</th><th>How</th></tr></thead>
   <tbody>
-  <tr><td>SQLite</td><td>In-memory, every test run</td></tr>
+  <tr><td>SQLite</td><td>In memory, on each test run</td></tr>
   <tr><td>Postgres, MySQL</td><td>Service containers in CI</td></tr>
   <tr><td>D1</td><td>The local Workers runtime in CI</td></tr>
   </tbody></table></div>
 </article>
 
 <article class="decision" id="QA-4">
-  <header><span class="id">QA-4</span><span class="chip proposed">Proposed</span><h3>Behaviour tests run through the real HTTP service with fake ports</h3></header>
+  <header><span class="id">QA-4</span><span class="chip proposed">Proposed</span><h3>Behavior tests use the real HTTP service with fake ports</h3></header>
   <ul>
-    <li>Scenario tests drive <code>AuthService</code> directly with <code>http::Request</code> values: no sockets, deterministic clock and entropy, an in-memory mail outbox that tests read links and codes from.</li>
-    <li>Every route has at least one success test and one test per documented error code; a coverage check compares the tested codes with the route table.</li>
-    <li>The same scenarios run once per adapter (axum, actix-web, Workers) to prove the adapters are equivalent.</li>
-    <li>Security scenarios are first-class: account enumeration (responses compared byte for byte), cross-site requests, session fixation, token replay, redirect abuse, factor bypass, privilege escalation in organizations.</li>
+    <li>Scenario tests send <code>http::Request</code> values directly to <code>AuthService</code>. They use no sockets, and the clock and the entropy are deterministic. The tests read links and codes from a mail outbox in memory.</li>
+    <li>Each route has a minimum of one success test, and one test for each documented error code. A coverage check compares the tested codes with the route table.</li>
+    <li>The same scenarios run one time for each adapter (axum, actix-web, Workers). This shows that the adapters are equivalent.</li>
+    <li>Security scenarios have the same importance as all other tests. They include account enumeration (the tests compare responses byte for byte), cross-site requests, session fixation, token replay, redirect abuse, factor bypass, and privilege escalation in organizations.</li>
   </ul>
 </article>
 
 <article class="decision" id="QA-5">
   <header><span class="id">QA-5</span><span class="chip proposed">Proposed</span><h3>Protocol conformance</h3></header>
   <ul>
-    <li><strong>OIDC and OAuth:</strong> the OpenID Foundation conformance suite against the provider feature, with a documented list of expected deviations (ML-DSA instead of RS256; see <a href="features/oauth-provider.html#OAP-3">OAP-3</a>).</li>
-    <li><strong>WebAuthn</strong> (milestone 2, with passkeys): the W3C test vectors plus recorded real ceremonies, including ML-DSA credentials from a software authenticator.</li>
-    <li><strong>TOTP:</strong> RFC 6238 appendix vectors.</li>
+    <li><strong>OIDC and OAuth:</strong> the conformance suite of the OpenID Foundation runs against the provider feature. A documented list gives the expected deviations (ML-DSA instead of RS256, refer to <a href="features/oauth-provider.html#OAP-3">OAP-3</a>).</li>
+    <li><strong>WebAuthn</strong> (milestone 2, with passkeys): the W3C test vectors, and recorded real ceremonies. These ceremonies include ML-DSA credentials from a software authenticator.</li>
+    <li><strong>TOTP:</strong> the vectors in the appendix of RFC 6238.</li>
   </ul>
 </article>
 
 <article class="decision" id="QA-6">
-  <header><span class="id">QA-6</span><span class="chip proposed">Proposed</span><h3>Static guarantees checked in CI</h3></header>
+  <header><span class="id">QA-6</span><span class="chip proposed">Proposed</span><h3>CI checks the static guarantees</h3></header>
   <div class="scroll"><table>
   <thead><tr><th>Guarantee</th><th>Check</th></tr></thead>
   <tbody>
-  <tr><td>No first-party unsafe</td><td><code>forbid(unsafe_code)</code> in workspace lints</td></tr>
-  <tr><td>Tier direction and classical quarantine</td><td><code>xtask check-graph</code> over <code>cargo metadata</code>; <code>cargo deny</code> bans</td></tr>
-  <tr><td>Kernel and features build without HTTP, tokio or sqlx</td><td>Per-crate builds with minimal features, native and wasm32</td></tr>
-  <tr><td>No secret in logs or errors</td><td><code>Secret&lt;T&gt;</code> has no <code>Display</code> or <code>Serialize</code>; a test serialises every public error and event type and scans for token prefixes</td></tr>
-  <tr><td>OpenAPI and client match the server</td><td>Generated files are compared with committed ones</td></tr>
-  <tr><td>Every decision in this spec that names a default is a constant with a test</td><td>Reviewed at each milestone</td></tr>
+  <tr><td>No first-party unsafe code</td><td><code>forbid(unsafe_code)</code> in the workspace lints</td></tr>
+  <tr><td>Tier direction and classical quarantine</td><td><code>xtask check-graph</code> on the output of <code>cargo metadata</code>. Bans in <code>cargo deny</code>.</td></tr>
+  <tr><td>The kernel and the features build without HTTP, tokio or sqlx</td><td>A build for each crate with minimal features, native and wasm32</td></tr>
+  <tr><td>No secret in logs or errors</td><td><code>Secret&lt;T&gt;</code> has no <code>Display</code> or <code>Serialize</code>. A test serializes each public error type and event type, and searches the output for token prefixes.</td></tr>
+  <tr><td>The OpenAPI document and the client agree with the server</td><td>CI compares the generated files with the committed files</td></tr>
+  <tr><td>Each decision in this spec that gives a default is a constant with a test</td><td>We examine this at each milestone</td></tr>
   </tbody></table></div>
 </article>
 
 <article class="decision" id="QA-7">
-  <header><span class="id">QA-7</span><span class="chip proposed">Proposed</span><h3>Timing discipline</h3></header>
+  <header><span class="id">QA-7</span><span class="chip proposed">Proposed</span><h3>Rules against timing attacks</h3></header>
   <ul>
-    <li>All secret comparisons go through <code>pqauth_crypto::ct_eq</code>; a lint-style test forbids <code>==</code> on secret types by not implementing <code>PartialEq</code> for them.</li>
-    <li>Most lookups are by digest in an index, so there is no comparison to time.</li>
-    <li>Unknown-user paths do the same expensive work as known-user paths (dummy password hash, same number of storage calls).</li>
-    <li>A scheduled statistical timing job (dudect style) covers signing and password verification on the default backend. It is advisory, since it is noisy on shared CI hardware.</li>
+    <li>All comparisons of secrets use <code>pqauth_crypto::ct_eq</code>. Secret types do not implement <code>PartialEq</code>. Thus, a lint-style test prevents <code>==</code> on secret types.</li>
+    <li>Most lookups find a digest in an index. Thus, these lookups do no comparison that an attacker can time.</li>
+    <li>The paths for unknown users do the same expensive work as the paths for known users (a dummy password hash, the same number of storage calls).</li>
+    <li>A scheduled job does statistical timing tests (dudect style) on the default backend. It tests signatures and password verification. Its results are only advisory, because the job gives noisy results on shared CI hardware.</li>
   </ul>
 </article>
 
 <h2>Release gates</h2>
 
 <article class="decision" id="QA-8">
-  <header><span class="id">QA-8</span><span class="chip agreed">Agreed</span><h3>What must be true before 1.0</h3></header>
+  <header><span class="id">QA-8</span><span class="chip agreed">Agreed</span><h3>The conditions for 1.0</h3></header>
   <ol>
-    <li>An independent security review of the kernel, crypto crate, sessions, credentials, tokens and provider.</li>
-    <li>For the default backend: either the RustCrypto <code>ml-dsa</code> crate has had an independent audit, or the 1.0 documentation recommends <code>backend-aws-lc</code> for native production use and says why.</li>
-    <li>All formats (tokens, envelopes, schema) frozen at version 1 with golden tests.</li>
-    <li>A published security policy with a private reporting channel and a supported-versions table.</li>
-    <li>Six months of pre-release use without a format-breaking change.</li>
+    <li>An independent security review of the kernel, the crypto crate, sessions, credentials, tokens and the provider.</li>
+    <li>For the default backend, one of these two conditions:
+      <ul>
+        <li>The <code>ml-dsa</code> crate of RustCrypto got an independent audit.</li>
+        <li>The 1.0 documentation recommends <code>backend-aws-lc</code> for production use on native targets, and gives the reason.</li>
+      </ul></li>
+    <li>All formats (tokens, envelopes, schema) are frozen at version 1, with golden tests.</li>
+    <li>A published security policy with a private channel for reports, and a table of the supported versions.</li>
+    <li>Six months of pre-release use with no change that breaks a format.</li>
   </ol>
-  <p>Until then every release is <code>0.x</code> and the README says the cryptographic dependencies are unaudited.</p>
+  <p>Until then, each release is <code>0.x</code>. The README tells that nobody audited the cryptographic dependencies.</p>
 </article>
 
 <article class="decision" id="QA-9">
-  <header><span class="id">QA-9</span><span class="chip proposed">Proposed</span><h3>Tracking upstream</h3></header>
-  <p>We are not wire-compatible, but we want to learn from upstream's security fixes. A scheduled job diffs better-auth release notes and security advisories against the <a href="upstream-map.html">feature map</a> and opens an issue for anything touching a feature we have ported. The spec pins the reference version it was written against: <strong>better-auth 1.7.29</strong> (commit <code>e87420a</code>, 2026-12-04).</p>
+  <header><span class="id">QA-9</span><span class="chip proposed">Proposed</span><h3>We monitor upstream</h3></header>
+  <p>We are not compatible with upstream on the wire. But we intend to learn from the security fixes of upstream. A scheduled job compares the release notes and security advisories of better-auth with the <a href="upstream-map.html">feature map</a>. It opens an issue for each change that has an effect on a feature that we ported. The spec pins the reference version that we used when we wrote it: <strong>better-auth 1.7.29</strong> (commit <code>e87420a</code>, 2026-12-04).</p>
 </article>
 
-<p class="foot"><span>pqauth architecture spec · draft 6 · 2026-12-07</span><a href="features/sessions.html">Next: sessions</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 9 · 2026-12-07</span><a href="features/sessions.html">Next: sessions</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

@@ -16,65 +16,69 @@
 <header class="page-head">
   <p class="eyebrow">Feature · pqauth-sso, pqauth-scim · milestone 3</p>
   <h1>Enterprise SSO and SCIM</h1>
-  <p class="lede">Per-organization identity providers and directory provisioning. Specified now so earlier milestones leave room for it; built last. Enterprise SSO is OIDC only; SAML is not built.</p>
+  <p class="lede">These features give identity providers for each organization and directory provisioning. We specify them now so that earlier milestones leave room for them. We build them last. Enterprise SSO uses only OIDC. We do not build SAML.</p>
 </header>
 
 <div class="note upstream"><b class="tag">Upstream</b>
-<p><code>@better-auth/sso</code> (about 10,000 lines): per-tenant OIDC and SAML 2.0 providers, domain verification by DNS TXT record, SAML through <code>samlify</code> with RSA and ECDSA XML signatures, optional service-provider signing and assertion decryption with an operator-supplied RSA key. <code>@better-auth/scim</code> (about 13,000 lines): SCIM 2.0 Users and Groups with bearer credentials stored as HMAC digests.</p>
+<p><code>@better-auth/sso</code> (about 10,000 lines) gives OIDC and SAML 2.0 providers for each tenant. It verifies domains with a DNS TXT record. It does SAML through <code>samlify</code>, with RSA and ECDSA XML signatures. Options are service-provider signing and assertion decryption with an RSA key that the operator supplies. <code>@better-auth/scim</code> (about 13,000 lines) gives SCIM 2.0 Users and Groups. It stores the bearer credentials as HMAC digests.</p>
 </div>
 
 <h2>Decisions</h2>
 
 <article class="decision" id="ENT-1">
-  <header><span class="id">ENT-1</span><span class="chip proposed">Proposed</span><h3>Enterprise OIDC is the oauth-client engine with a per-organization registry</h3></header>
+  <header><span class="id">ENT-1</span><span class="chip proposed">Proposed</span><h3>Enterprise OIDC is the oauth-client engine with a registry for each organization</h3></header>
   <ul>
-    <li>An SSO connection is an OIDC provider definition stored in the database and owned by an organization, instead of one compiled into configuration.</li>
-    <li>Sign-in starts from an email domain or an organization slug and proceeds exactly as in <a href="oauth-client.html#OAC-1">OAC-1</a> and <a href="oauth-client.html#OAC-2">OAC-2</a>: code flow, PKCE, identity from the token endpoint over TLS. No classical crypto in our code.</li>
-    <li>Users arriving through a connection are added to its organization with a default role; the connection can be made the only permitted sign-in method for that organization's verified domains.</li>
-    <li>Discovery documents and endpoints come from tenant administrators, so every fetch goes through the outbound rules for untrusted URLs (<a href="../08-adapters.html#ADP-7">ADP-7</a>).</li>
-    <li>Client secrets for connections are sealed at rest.</li>
+    <li>An SSO connection is an OIDC provider definition. The database stores it and an organization owns it. It is not a definition that we compile into the configuration.</li>
+    <li>Sign-in starts from an email domain or an organization slug. Then it continues exactly as in <a href="oauth-client.html#OAC-1">OAC-1</a> and <a href="oauth-client.html#OAC-2">OAC-2</a>: code flow, PKCE, and identity from the token endpoint over TLS. Our code contains no classical cryptography.</li>
+    <li>pqauth adds the users who arrive through a connection to the organization of that connection, with a default role. It is possible to make the connection the only permitted sign-in method for the verified domains of that organization.</li>
+    <li>Tenant administrators supply the discovery documents and the endpoints. Thus each fetch goes through the outbound rules for untrusted URLs (<a href="../08-adapters.html#ADP-7">ADP-7</a>).</li>
+    <li>pqauth seals the client secrets of connections at rest.</li>
   </ul>
 </article>
 
 <article class="decision" id="ENT-2">
   <header><span class="id">ENT-2</span><span class="chip proposed">Proposed</span><h3>Domain verification</h3></header>
-  <p>An organization proves control of a domain by publishing a TXT record containing a random value. Checking it needs DNS, which the kernel does not have: a small <code>DnsTxt</code> port is implemented with DNS-over-HTTPS through <code>HttpClient</code> (works on Workers) or the system resolver on native targets. Verification is re-checked periodically and a domain that stops verifying loses its routing.</p>
+  <p>To prove control of a domain, an organization publishes a TXT record with a random value. The check uses DNS, but the kernel does not have DNS. Thus a small <code>DnsTxt</code> port does the DNS query.</p>
+  <p>One implementation of the port uses DNS-over-HTTPS through <code>HttpClient</code>. This implementation operates on Workers. On native targets, an implementation can use the system resolver.</p>
+  <p>pqauth does the verification again at regular intervals. If the verification of a domain fails, that domain loses its routing.</p>
 </article>
 
 <article class="decision" id="ENT-3">
-  <header><span class="id">ENT-3</span><span class="chip out">Out</span><h3>SAML is not built</h3></header>
-  <p>Decided in <a href="#ENT-4">ENT-4</a>. For the record, this is what supporting it would have required, and why it was the worst fit in the project:</p>
+  <header><span class="id">ENT-3</span><span class="chip out">Out</span><h3>We do not build SAML</h3></header>
+  <p>The decision is in <a href="#ENT-4">ENT-4</a>. The list below is for reference. It shows what SAML support makes necessary, and why SAML was the worst fit in the project:</p>
   <ul>
-    <li>SAML assertions are signed with RSA or ECDSA XML signatures, and there is no post-quantum profile for SAML or XML-DSig. It would have been a third classical interop crate.</li>
-    <li>It needs an XML parser, exclusive canonicalisation and XML-DSig verification, an area with a long history of signature-wrapping and parser-differential vulnerabilities.</li>
-    <li>Request signing and assertion decryption need an RSA or EC private key on our side, which <a href="../01-principles.html#POL-5">POL-5</a> forbids, so some identity providers could not have been connected anyway.</li>
+    <li>Identity providers sign SAML assertions with RSA or ECDSA XML signatures. No post-quantum profile exists for SAML or XML-DSig. Thus SAML support makes a third classical interop crate necessary.</li>
+    <li>SAML support must have an XML parser, exclusive canonicalization and XML-DSig verification. This area has a long history of signature-wrapping and parser-differential vulnerabilities.</li>
+    <li>Request signing and assertion decryption must have an RSA or EC private key on our side. <a href="../01-principles.html#POL-5">POL-5</a> forbids this key. Thus, even with SAML support, we cannot connect some identity providers.</li>
   </ul>
 </article>
 
 <article class="decision" id="ENT-4">
-  <header><span class="id">ENT-4</span><span class="chip agreed">Agreed</span><h3>Enterprise SSO is OIDC only</h3></header>
-  <p>Enterprise connections are OIDC connections. There is no SAML code, no XML signature handling and no <code>pqauth-interop-classical-saml</code> crate. Every major enterprise identity provider (Entra ID, Okta, Google Workspace, Ping, OneLogin) also offers OIDC.</p>
-  <p>For a customer limited to SAML, the documentation describes placing a SAML-to-OIDC bridge in front of pqauth. The bridge is the customer's component and its classical signatures stay outside our code; sessions that arrive through an OIDC connection are labelled by how that connection's ID token was verified, as for any other provider (<a href="oauth-client.html#OAC-2">OAC-2</a>, <a href="oauth-client.html#OAC-3">OAC-3</a>).</p>
-  <p class="alt"><b>Rejected</b> SAML in milestone 3 as an opt-in verify-only crate; leaving the question open.</p>
+  <header><span class="id">ENT-4</span><span class="chip agreed">Agreed</span><h3>Enterprise SSO uses only OIDC</h3></header>
+  <p>Enterprise connections are OIDC connections. pqauth has no SAML code, no code for XML signatures and no <code>pqauth-interop-classical-saml</code> crate. Each major enterprise identity provider (Entra ID, Okta, Google Workspace, Ping, OneLogin) also supports OIDC.</p>
+  <p>Some customers can use only SAML. For these customers, the documentation tells how to put a SAML-to-OIDC bridge in front of pqauth. The bridge is a component of the customer. Thus its classical signatures stay outside our code.</p>
+  <p>A session that arrives through an OIDC connection gets a label. The label shows how pqauth verified the ID token of that connection. This is the same for all other providers (<a href="oauth-client.html#OAC-2">OAC-2</a>, <a href="oauth-client.html#OAC-3">OAC-3</a>).</p>
+  <p class="alt"><b>Rejected</b> SAML in milestone 3, as an opt-in crate that only verifies. A decision that keeps the question open.</p>
 </article>
 
 <article class="decision" id="ENT-5">
   <header><span class="id">ENT-5</span><span class="chip proposed">Proposed</span><h3>SCIM 2.0 provisioning</h3></header>
   <ul>
-    <li>Endpoints under <code>/scim/v2</code> for <code>Users</code>, <code>Groups</code>, <code>ServiceProviderConfig</code>, <code>Schemas</code> and <code>ResourceTypes</code>, with <code>application/scim+json</code> and SCIM's own error format.</li>
-    <li>Each connection belongs to an organization and authenticates with a bearer token of the standard form (<code>pqk_</code>-style, digest at rest, shown once, rotatable).</li>
-    <li>SCIM users map to users plus a membership in the connection's organization; SCIM groups map to teams. Deprovisioning removes the membership and revokes sessions; whether it deletes the user is configurable.</li>
-    <li>The filter grammar and PATCH operations are parsed by a first-party parser, limited in depth and length, and fuzzed.</li>
-    <li>Symmetric-only: no asymmetric cryptography is involved.</li>
+    <li>pqauth has endpoints under <code>/scim/v2</code> for <code>Users</code>, <code>Groups</code>, <code>ServiceProviderConfig</code>, <code>Schemas</code> and <code>ResourceTypes</code>. The endpoints use <code>application/scim+json</code> and the error format of SCIM.</li>
+    <li>Each connection belongs to an organization. It authenticates with a bearer token of the standard form (<code>pqk_</code>-style, digest at rest, shown one time, can rotate).</li>
+    <li>A SCIM user maps to a user and a membership in the organization of the connection. A SCIM group maps to a team.</li>
+    <li>When SCIM deprovisions a user, pqauth removes the membership and revokes the sessions of the user. A configuration setting controls if pqauth also deletes the user.</li>
+    <li>A first-party parser parses the filter grammar and the PATCH operations. The parser has limits on depth and length. We test it with fuzzing.</li>
+    <li>SCIM uses only symmetric cryptography. It uses no asymmetric cryptography.</li>
   </ul>
 </article>
 
 <h2>What earlier milestones must leave room for</h2>
 <ul>
-  <li>Provider definitions in oauth-client must be loadable from storage, not only from constants. Milestone 1 keeps the definition type serialisable.</li>
-  <li>The sign-in gate must be able to say "this email domain must use connection X".</li>
-  <li>Memberships need a <code>source</code> (manual, invitation, SSO, SCIM) so provisioning can tell which ones it manages. The column is added in milestone 1.</li>
-  <li>Teams must be able to carry an external id.</li>
+  <li>oauth-client must be able to load provider definitions from storage, not only from constants. In milestone 1, the definition type stays serializable.</li>
+  <li>The sign-in gate must be able to apply the rule "this email domain must use connection X".</li>
+  <li>Each membership must have a <code>source</code> (manual, invitation, SSO, SCIM). Thus provisioning can find the memberships that it manages. Milestone 1 adds this column.</li>
+  <li>A team must be able to hold an external identifier.</li>
 </ul>
 
 <h2>Routes (outline)</h2>
@@ -83,12 +87,12 @@
 <tbody>
 <tr><td><code>/v1/organizations/{org}/sso/connections</code>, <code>/{id}</code></td><td>Manage connections</td></tr>
 <tr><td><code>/v1/organizations/{org}/domains</code>, <code>/{id}/verify</code></td><td>Claim and verify domains</td></tr>
-<tr><td><code>POST /v1/sign-in/sso</code></td><td>Resolve an email or slug to a connection and start the flow</td></tr>
+<tr><td><code>POST /v1/sign-in/sso</code></td><td>Find the connection for an email or slug, and start the flow</td></tr>
 <tr><td><code>/v1/organizations/{org}/scim/connections</code></td><td>Manage SCIM connections and tokens</td></tr>
 <tr><td><code>/scim/v2/*</code></td><td>The SCIM protocol</td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 6 · 2026-12-07</span><a href="platform.html">Next: platform features</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 9 · 2026-12-07</span><a href="platform.html">Next: platform features</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>

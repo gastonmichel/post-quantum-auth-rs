@@ -16,17 +16,18 @@
 <header class="page-head">
   <p class="eyebrow">Feature · pqauth-access, pqauth-organizations, pqauth-admin · milestone 1</p>
   <h1>Organizations, roles and admin</h1>
-  <p class="lede">Multi-tenant organizations with members, invitations and teams; a role-based access engine; and operator tools for managing users. No special cryptography, a great deal of authorisation logic.</p>
+  <p class="lede">This page covers multi-tenant organizations with members, invitations and teams. It also covers a role-based access engine and operator tools to manage users. These features use no special cryptography, but they contain much authorization logic.</p>
 </header>
 
 <div class="note upstream"><b class="tag">Upstream</b>
-<p>organization (about 11,000 lines, 37 endpoints) with optional teams and dynamic roles; admin (15 endpoints); a shared 233-line access engine. Member roles are a comma-separated string. The active organization and team are columns added to the session table; role, ban state and impersonator are columns added to user and session. Permission checks also exist client-side as a synchronous helper.</p>
+<p>The upstream organization plugin has about 11,000 lines and 37 endpoints, with optional teams and dynamic roles. The admin plugin has 15 endpoints. The two plugins share a 233-line access engine. Upstream keeps member roles in a comma-separated string.</p>
+<p>Upstream adds the active organization and team as columns to the session table. It adds role, ban state and impersonator as columns to the user and session tables. Permission checks also exist on the client, as a synchronous helper.</p>
 </div>
 
 <h2>Access engine</h2>
 
 <article class="decision" id="ACC-1">
-  <header><span class="id">ACC-1</span><span class="chip proposed">Proposed</span><h3>Permissions are typed <code>resource:action</code> pairs; roles are sets of them</h3></header>
+  <header><span class="id">ACC-1</span><span class="chip proposed">Proposed</span><h3>Permissions are typed <code>resource:action</code> pairs, and roles are sets of permissions</h3></header>
 <pre><code>pub struct Permission { resource: Resource, action: Action }      // interned, validated names
 pub struct Role { name: RoleName, grants: PermissionSet }
 
@@ -37,106 +38,114 @@ let ac = AccessControl::builder()
     .role("member", |r| r.allow("project", ["read"]))
     .build()?;                                                     // unknown names are build errors</code></pre>
   <ul>
-    <li>Built-in resources for organizations (<code>organization</code>, <code>member</code>, <code>invitation</code>, <code>team</code>, <code>role</code>, <code>api_key</code>) and admin (<code>user</code>, <code>session</code>) match upstream's statements.</li>
-    <li>A check is a pure function of the caller's role set and the permission. Deny by default; there are no negative grants.</li>
-    <li>The engine is its own crate with no storage, used by organizations, admin and API-key scopes.</li>
-    <li>The capabilities document exposes role definitions, so the client can hide controls. Client-side checks are advisory; the server always decides.</li>
+    <li>The built-in resources for organizations (<code>organization</code>, <code>member</code>, <code>invitation</code>, <code>team</code>, <code>role</code>, <code>api_key</code>) and for admin (<code>user</code>, <code>session</code>) are the same as the upstream statements.</li>
+    <li>A check is a pure function of the role set of the caller and the permission. The default result is deny. There are no negative grants.</li>
+    <li>The engine is a separate crate with no storage. The organizations feature, the admin feature and API-key scopes use it.</li>
+    <li>The capabilities document shows the role definitions. Thus the client can hide controls. Checks on the client are only advice. The server always makes the decision.</li>
   </ul>
 </article>
 
 <h2>Organizations</h2>
 
 <article class="decision" id="ORG-1">
-  <header><span class="id">ORG-1</span><span class="chip proposed">Proposed</span><h3>Data model with real relations</h3></header>
+  <header><span class="id">ORG-1</span><span class="chip proposed">Proposed</span><h3>A data model with real relations</h3></header>
   <ul>
-    <li><strong>Organization:</strong> name, unique slug, logo URL. No metadata (<a href="../05-architecture.html#ARC-12">ARC-12</a>).</li>
-    <li><strong>Membership:</strong> one row per user and organization. Roles are rows in a membership-roles table, not a delimited string, so "who has role X" is a query and a role name cannot be smuggled in with a comma.</li>
-    <li><strong>Invitation:</strong> email-bound, with roles, optional team, inviter, expiry (7 days) and status.</li>
-    <li><strong>Team</strong> (optional sub-feature, in milestone 1): a named group of members inside one organization.</li>
-    <li><strong>Custom roles per organization</strong> (upstream "dynamic access control"): milestone 2. Milestone 1 roles are defined in code.</li>
+    <li><strong>Organization:</strong> a name, a unique slug and a logo URL. There is no metadata (<a href="../05-architecture.html#ARC-12">ARC-12</a>).</li>
+    <li><strong>Membership:</strong> one row for each user and organization. Roles are rows in a table of membership roles, not a delimited string. Thus "who has role X" is a query. Also, nobody can add a hidden role name with a comma.</li>
+    <li><strong>Invitation:</strong> bound to an email address. It has roles, an optional team, the inviter, an expiry (7 days) and a status.</li>
+    <li><strong>Team</strong> (optional sub-feature, in milestone 1): a named group of members in one organization.</li>
+    <li><strong>Custom roles for each organization</strong> (upstream "dynamic access control"): milestone 2. In milestone 1, the code defines the roles.</li>
   </ul>
 </article>
 
 <article class="decision" id="ORG-2">
-  <header><span class="id">ORG-2</span><span class="chip proposed">Proposed</span><h3>The organization is named in the path; "active organization" is a convenience</h3></header>
-  <p>Every organization route carries the organization id: <code>/v1/organizations/{org}/members</code>. Authorisation never depends on hidden session state, which makes requests self-describing and safe to issue from several tabs working in different organizations.</p>
-  <p>A session can still remember a preferred organization (<code>PUT /v1/session/organization</code>), stored in a feature-owned side table and returned with the session. It is a default for user interfaces and a claim source for tokens, not an input to permission checks on organization routes.</p>
+  <header><span class="id">ORG-2</span><span class="chip proposed">Proposed</span><h3>The path names the organization, and "active organization" is only a convenience</h3></header>
+  <p>Each organization route contains the organization id: <code>/v1/organizations/{org}/members</code>. Authorization never depends on hidden session state. Thus each request contains all of its context. It is also safe to send requests from several tabs that operate in different organizations.</p>
+  <p>A session can still keep a preferred organization (<code>PUT /v1/session/organization</code>). The feature stores it in its own side table and returns it with the session. User interfaces use it as a default, and tokens use it as a source of claims. Permission checks on organization routes do not use it as an input.</p>
 </article>
 
 <article class="decision" id="ORG-3">
-  <header><span class="id">ORG-3</span><span class="chip proposed">Proposed</span><h3>Invitations</h3></header>
+  <header><span class="id">ORG-3</span><span class="chip agreed">Agreed</span><h3>Invitations</h3></header>
   <ul>
-    <li>An invitation carries a <code>pqc_</code> token (digest at rest) sent to the invited address.</li>
-    <li>Accepting requires a signed-in user whose <em>verified</em> email equals the invited address. A person who receives a forwarded invitation cannot join with a different account.</li>
-    <li>If the invited address has no account, the link leads to sign-up; accepting completes after verification.</li>
-    <li>Inviting never reveals whether the address has an account.</li>
-    <li>Limits: pending invitations per organization, and invitation emails count against the <code>send</code> rate class per inviter.</li>
-    <li>An inviter cannot grant a role with permissions they do not hold themselves.</li>
+    <li>An invitation has a <code>pqc_</code> token (the server stores its digest at rest). The server sends the token to the invited address.</li>
+    <li>To accept, the user must be signed in, and the <em>verified</em> email of the user must be the same as the invited address. A person who gets a forwarded invitation cannot join with a different account.</li>
+    <li>If the invited address has no account, the link goes to sign-up. The acceptance completes after verification.</li>
+    <li>An invitation never shows if the address has an account.</li>
+    <li>Limits: there is a limit on pending invitations for each organization. Invitation emails also count against the <code>send</code> rate class of each inviter.</li>
+    <li>An inviter cannot give a role with permissions that the inviter does not have.</li>
   </ul>
+  <p class="alt"><b>Rejected</b> A link that each signed-in user can accept. An option that lets the inviter open one invitation to all persons with the link.</p>
 </article>
 
 <article class="decision" id="ORG-4">
-  <header><span class="id">ORG-4</span><span class="chip proposed">Proposed</span><h3>Invariants enforced in one place</h3></header>
+  <header><span class="id">ORG-4</span><span class="chip proposed">Proposed</span><h3>The server enforces the invariants in one place</h3></header>
   <ul>
-    <li>An organization always has at least one owner. Removing or demoting the last owner, or the last owner leaving, is refused. Checked with a conditional write, not a read followed by a write.</li>
-    <li>Role changes obey the same "cannot grant what you do not hold" rule as invitations.</li>
-    <li>Slugs: 3 to 48 characters, lower-case letters, digits and hyphens, with a reserved list.</li>
-    <li>Deleting an organization requires a fresh session and cascades to memberships, invitations, teams and organization-owned API keys.</li>
-    <li>Who may create organizations is configurable: anyone, verified users, or holders of a global permission; with an optional per-user limit.</li>
-    <li>Deleting a user removes their memberships; if that would leave an organization without an owner, the deletion is blocked until ownership is transferred.</li>
+    <li>An organization always has a minimum of one owner. The server refuses to remove or demote the last owner. It also refuses when the last owner tries to leave. A conditional write does this check, not a read followed by a write.</li>
+    <li>Role changes follow the same rule as invitations: "cannot grant what you do not hold".</li>
+    <li>Slugs: 3 to 48 characters of lower-case letters, digits and hyphens. A list of reserved slugs applies.</li>
+    <li>To delete an organization, the user must have a fresh session. The deletion cascades to memberships, invitations, teams and the API keys that the organization owns.</li>
+    <li>The application can configure the users that can create organizations: any user, verified users, or users with a global permission. <strong>Agreed on 2026-12-07:</strong> by default, a user with a verified email can create organizations, and a user can own a maximum of 5 organizations. The application can change the two settings.</li>
+    <li>When the server deletes a user, it also removes the memberships of the user. If this deletion leaves an organization without an owner, the server blocks the deletion. The block stays until a person transfers the ownership.</li>
   </ul>
 </article>
 
 <article class="decision" id="ORG-5">
   <header><span class="id">ORG-5</span><span class="chip later">Milestone 2</span><h3>Organization policies</h3></header>
-  <p>Through the sign-in gate and session requirements: require a second factor for members, restrict sign-in methods, require post-quantum credentials for chosen roles, cap session lifetime. Enterprise SSO binding to an organization is in <a href="enterprise.html">enterprise</a>.</p>
+  <p>These policies use the sign-in gate and the conditions on sessions. An organization policy can do these things:</p>
+  <ul>
+    <li>Make a second factor necessary for members.</li>
+    <li>Restrict the sign-in methods.</li>
+    <li>Make post-quantum credentials necessary for selected roles.</li>
+    <li>Set a maximum session lifetime.</li>
+  </ul>
+  <p>The binding of enterprise SSO to an organization is on the <a href="enterprise.html">enterprise</a> page.</p>
 </article>
 
 <h3>Organization routes</h3>
 <div class="scroll"><table>
 <thead><tr><th>Path under <code>/v1</code></th><th>Methods</th><th>Notes</th></tr></thead>
 <tbody>
-<tr><td><code>/organizations</code></td><td>GET, POST</td><td>The caller's organizations; create</td></tr>
+<tr><td><code>/organizations</code></td><td>GET, POST</td><td>GET lists the organizations of the caller. POST creates an organization.</td></tr>
 <tr><td><code>/organizations/slug-check</code></td><td>POST</td><td></td></tr>
-<tr><td><code>/organizations/{org}</code></td><td>GET, PATCH, DELETE</td><td>Delete needs a fresh session</td></tr>
-<tr><td><code>/organizations/{org}/members</code></td><td>GET</td><td>Cursor-paginated</td></tr>
-<tr><td><code>/organizations/{org}/members/{user}</code></td><td>GET, PATCH, DELETE</td><td>Change roles; remove</td></tr>
+<tr><td><code>/organizations/{org}</code></td><td>GET, PATCH, DELETE</td><td>DELETE must have a fresh session.</td></tr>
+<tr><td><code>/organizations/{org}/members</code></td><td>GET</td><td>Pagination with a cursor</td></tr>
+<tr><td><code>/organizations/{org}/members/{user}</code></td><td>GET, PATCH, DELETE</td><td>PATCH changes the roles. DELETE removes the member.</td></tr>
 <tr><td><code>/organizations/{org}/leave</code></td><td>POST</td><td></td></tr>
 <tr><td><code>/organizations/{org}/invitations</code></td><td>GET, POST</td><td></td></tr>
-<tr><td><code>/organizations/{org}/invitations/{id}</code></td><td>GET, DELETE</td><td>Cancel</td></tr>
-<tr><td><code>/invitations</code></td><td>GET</td><td>Invitations addressed to the caller</td></tr>
+<tr><td><code>/organizations/{org}/invitations/{id}</code></td><td>GET, DELETE</td><td>DELETE cancels the invitation.</td></tr>
+<tr><td><code>/invitations</code></td><td>GET</td><td>The invitations to the caller</td></tr>
 <tr><td><code>/invitations/accept</code>, <code>/invitations/reject</code></td><td>POST</td><td>By token or id</td></tr>
 <tr><td><code>/organizations/{org}/teams</code>, <code>/teams/{team}</code>, <code>/teams/{team}/members</code></td><td>GET, POST, PATCH, DELETE</td><td>When teams are enabled</td></tr>
-<tr><td><code>/organizations/{org}/permissions/check</code></td><td>POST</td><td>Does the caller hold these permissions here</td></tr>
-<tr><td><code>/session/organization</code></td><td>PUT, DELETE</td><td>Preferred organization for this session</td></tr>
+<tr><td><code>/organizations/{org}/permissions/check</code></td><td>POST</td><td>Shows if the caller has these permissions in this organization</td></tr>
+<tr><td><code>/session/organization</code></td><td>PUT, DELETE</td><td>The preferred organization for this session</td></tr>
 </tbody></table></div>
 
 <h2>Admin</h2>
 
 <article class="decision" id="ADM-1">
-  <header><span class="id">ADM-1</span><span class="chip proposed">Proposed</span><h3>Operator actions are permissions on a global role, all audited</h3></header>
+  <header><span class="id">ADM-1</span><span class="chip proposed">Proposed</span><h3>Operator actions are permissions on a global role, with an audit of each action</h3></header>
   <ul>
-    <li>Global roles live in a feature table (<code>user_id</code>, <code>role</code>). The first administrator is created with the CLI, never through the API.</li>
-    <li>Every admin route requires a fresh session at assurance 2 by default, and holders of a global admin role must have a second factor (<a href="two-factor.html#TFA-8">TFA-8</a>, agreed).</li>
-    <li>Every admin action emits an audit event with actor, target and before-and-after summary.</li>
-    <li>Administrators cannot read secrets: there is no route that returns a password hash, token, TOTP seed or recovery code.</li>
+    <li>Global roles are in a table of the feature (<code>user_id</code>, <code>role</code>). The operator creates the first administrator with the CLI, never through the API.</li>
+    <li>By default, each admin route must have a fresh session at assurance 2. Users with a global admin role must have a second factor (<a href="two-factor.html#TFA-8">TFA-8</a>, agreed). By default, the session must also contain no classical method (<a href="sessions.html#SES-4">SES-4</a>, agreed).</li>
+    <li>Each admin action emits an audit event. The event contains the actor, the target and a summary of the state before and after the action.</li>
+    <li>Administrators cannot read secrets. No route returns a password hash, a token, a TOTP seed or a recovery code.</li>
   </ul>
 </article>
 
 <article class="decision" id="ADM-2">
   <header><span class="id">ADM-2</span><span class="chip proposed">Proposed</span><h3>Bans go through the sign-in gate and revoke sessions</h3></header>
-  <p>A ban has a reason and an optional end time. It is enforced at the sign-in gate for every method and revokes existing sessions when applied. Banned users get a distinct <code>account_disabled</code> error only after authenticating successfully, so ban state is not an account-existence oracle.</p>
+  <p>A ban has a reason and an optional end time. The sign-in gate enforces the ban for each method. When an administrator applies a ban, the ban revokes the sessions that exist. A banned user gets a distinct <code>account_disabled</code> error only after the user authenticates successfully. Thus the ban state does not tell an attacker if an account exists.</p>
 </article>
 
 <article class="decision" id="ADM-3">
   <header><span class="id">ADM-3</span><span class="chip out">Out</span><h3>No impersonation</h3></header>
-  <p>pqauth has no way for an administrator to obtain a session for another user's account. Nobody but the user ever holds a session for it. Upstream's impersonation routes, its <code>impersonatedBy</code> session column and the stop-impersonating flow are not ported. Support staff work from audit events and what the user shows them.</p>
-  <p class="alt"><b>Rejected</b> A time-boxed, marked and restricted impersonation session (the recommendation); impersonation with the user's consent; read-only impersonation.</p>
+  <p>In pqauth, an administrator cannot get a session for the account of a different user. Only the user ever has a session for the account. We do not port the upstream impersonation routes, the <code>impersonatedBy</code> session column or the flow that stops impersonation. Support staff use audit events and the information that the user shows them.</p>
+  <p class="alt"><b>Rejected</b> An impersonation session with a time limit, a mark and restrictions (the recommendation). Impersonation with the consent of the user. Read-only impersonation.</p>
 </article>
 
 <article class="decision" id="ADM-4">
   <header><span class="id">ADM-4</span><span class="chip agreed">Agreed</span><h3>No "set user password" route</h3></header>
-  <p>Upstream lets an administrator set any user's password. Here an administrator can trigger a reset message, revoke sessions, or remove factors after an out-of-band identity check; they never choose a credential the user will then use. Creating a user sends an invitation to set a password.</p>
+  <p>Upstream lets an administrator set the password of any user. In pqauth, an administrator can send a reset message and can revoke sessions. After an out-of-band identity check, an administrator can also remove factors. The administrator never selects a credential that the user then uses. When an administrator creates a user, the server sends an invitation to set a password.</p>
 </article>
 
 <h3>Admin routes</h3>
@@ -160,13 +169,13 @@ let ac = AccessControl::builder()
 <tr><td><code>pqauth_memberships</code></td><td><code>organization_id</code>, <code>user_id</code> (composite primary key, both cascade), <code>source</code> (manual, invitation, and later SSO or SCIM), <code>created_at</code></td></tr>
 <tr><td><code>pqauth_membership_roles</code></td><td><code>organization_id</code>, <code>user_id</code>, <code>role</code> (composite primary key)</td></tr>
 <tr><td><code>pqauth_invitations</code></td><td><code>id</code>, <code>organization_id</code>, <code>email_normalized</code>, <code>roles</code>, <code>team_id</code>, <code>inviter_id</code>, <code>token_digest</code> (unique), <code>status</code>, <code>expires_at</code>, <code>created_at</code></td></tr>
-<tr><td><code>pqauth_teams</code>, <code>pqauth_team_members</code></td><td>Team id, organization, name; team and user</td></tr>
+<tr><td><code>pqauth_teams</code>, <code>pqauth_team_members</code></td><td>Teams: team id, organization, name. Team members: team, user.</td></tr>
 <tr><td><code>pqauth_session_organizations</code></td><td><code>session_id</code> (primary key, cascade), <code>organization_id</code>, <code>team_id</code></td></tr>
 <tr><td><code>pqauth_global_roles</code></td><td><code>user_id</code>, <code>role</code> (composite primary key)</td></tr>
 <tr><td><code>pqauth_bans</code></td><td><code>user_id</code> (primary key), <code>reason</code>, <code>banned_by</code>, <code>created_at</code>, <code>expires_at</code></td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 6 · 2026-12-07</span><a href="oauth-provider.html">Next: OAuth and OIDC provider</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 9 · 2026-12-07</span><a href="oauth-provider.html">Next: OAuth and OIDC provider</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>

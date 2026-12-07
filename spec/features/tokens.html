@@ -16,17 +16,18 @@
 <header class="page-head">
   <p class="eyebrow">Feature · pqauth-tokens, pqauth-api-keys · milestone 1</p>
   <h1>Tokens and API keys</h1>
-  <p class="lede">ML-DSA-signed JWTs that other services can verify offline, the key set that lets them, and long-lived API keys for programs.</p>
+  <p class="lede">This page tells about JWTs that ML-DSA signs and that other services can verify offline. It also tells about the key set that these services use to verify the JWTs, and about API keys with a long life for programs.</p>
 </header>
 
 <div class="note upstream"><b class="tag">Upstream</b>
-<p>The jwt plugin defaults to EdDSA and also offers ES256, ES512, PS256 and RS256; no post-quantum algorithm. Its default payload is the whole user object. It sets a JWT on every get-session response in a <code>set-auth-jwt</code> header. Private keys are stored encrypted, or in plaintext if configured. The api-key package stores SHA-256 digests, reads keys from <code>x-api-key</code>, and can fabricate a session from a key. The bearer plugin re-signs cookie values.</p>
+<p>The upstream jwt plugin uses EdDSA by default. It also gives ES256, ES512, PS256 and RS256. It gives no post-quantum algorithm. Its default payload is the full user object. It sets a JWT in a <code>set-auth-jwt</code> header on each get-session response. It stores private keys encrypted, or in plaintext if the operator configures this.</p>
+<p>The upstream api-key package stores SHA-256 digests and reads keys from <code>x-api-key</code>. It can also make a false session from a key. The upstream bearer plugin signs cookie values again.</p>
 </div>
 
 <h2>Signed tokens</h2>
 
 <article class="decision" id="TOK-1">
-  <header><span class="id">TOK-1</span><span class="chip proposed">Proposed</span><h3>JWTs are minted on request, for a named audience, with minimal claims</h3></header>
+  <header><span class="id">TOK-1</span><span class="chip proposed">Proposed</span><h3>The server makes a JWT on request, for a named audience, with minimum claims</h3></header>
 <pre><code>POST /v1/token        { "audience": "https://api.example.com" }
 
 { "token": "eyJhbGciOiJNTC1EU0EtNjUi…", "expires_in": 300 }
@@ -35,27 +36,32 @@ header   { "alg": "ML-DSA-65", "kid": "…", "typ": "at+jwt" }
 payload  { "iss": "https://app.example.com/auth", "sub": "0193a5e2-7c3b-7d4e-8f1a-2b3c4d5e6f70", "aud": "https://api.example.com",
            "iat": 1796479391, "exp": 1796479691, "jti": "…", "sid": "0193a5e3-…", "amr": ["pwd","otp"], "acr": "2" }</code></pre>
   <ul>
-    <li>Audiences must be on a configured allowlist. A token without an audience is never issued.</li>
-    <li>Lifetime five minutes by default, maximum one hour. Short lifetimes are the revocation story for offline-verifiable tokens.</li>
-    <li>No profile data by default. A <code>ClaimsProvider</code> callback adds application claims; it cannot override the registered ones.</li>
-    <li>Nothing is attached to session responses automatically.</li>
-    <li>Server-side minting for service identities: <code>auth.tokens().mint(subject, audience, claims, ttl)</code>.</li>
+    <li>Each audience must be on an allowlist that the operator configures. The server never issues a token without an audience.</li>
+    <li>The life of a token is five minutes by default and one hour at maximum. A service can verify these tokens offline. Thus the short life is what limits the use of a token after a revocation.</li>
+    <li>By default, a token contains no profile data. A <code>ClaimsProvider</code> callback adds application claims. This callback cannot replace the registered claims.</li>
+    <li>The server does not automatically attach a token to session responses.</li>
+    <li>For service identities, code on the server can make a token with <code>auth.tokens().mint(subject, audience, claims, ttl)</code>.</li>
   </ul>
 </article>
 
 <article class="decision" id="TOK-2">
-  <header><span class="id">TOK-2</span><span class="chip proposed">Proposed</span><h3>Key set publication and rotation</h3></header>
+  <header><span class="id">TOK-2</span><span class="chip proposed">Proposed</span><h3>How the server publishes and rotates the key set</h3></header>
   <ul>
-    <li><code>GET /v1/jwks</code>, also served at <code>/.well-known/jwks.json</code> under the mount. <code>Cache-Control: public, max-age=300</code>; this is the one cacheable response in the API.</li>
-    <li>Entries are RFC 9964 <code>AKP</code> keys (<a href="../04-cryptography.html#CRY-8">CRY-8</a>). The set contains ML-DSA keys only.</li>
-    <li>Lifecycle and rotation per <a href="../04-cryptography.html#CRY-4">CRY-4</a>: a new key is published one cache lifetime before it starts signing; a retiring key stays published until every token it signed has expired.</li>
-    <li>Rotation is triggered by maintenance or by <code>pqauth keys rotate</code>. Emergency revocation removes a key from the set immediately.</li>
-    <li>With several instances, the signing key is in the shared database (sealed), so all instances sign with the same active key.</li>
+    <li>The server publishes the key set at <code>GET /v1/jwks</code>. It also publishes the key set at <code>/.well-known/jwks.json</code> under the mount.</li>
+    <li>The response has the header <code>Cache-Control: public, max-age=300</code>. This is the only response in the API that a client can cache.</li>
+    <li>The entries are RFC 9964 <code>AKP</code> keys (<a href="../04-cryptography.html#CRY-8">CRY-8</a>). The set contains only ML-DSA keys.</li>
+    <li>The life of a key and its rotation follow <a href="../04-cryptography.html#CRY-4">CRY-4</a>:
+      <ul>
+        <li>The server publishes a new key one cache lifetime before the key starts to sign.</li>
+        <li>A key that the server retires stays in the set until all tokens that it signed are expired.</li>
+      </ul></li>
+    <li>A maintenance task or the <code>pqauth keys rotate</code> command starts a rotation. An emergency revocation removes a key from the set immediately.</li>
+    <li>If there are several instances, the signing key is in the shared database (sealed). Thus all instances sign with the same active key.</li>
   </ul>
 </article>
 
 <article class="decision" id="TOK-3">
-  <header><span class="id">TOK-3</span><span class="chip proposed">Proposed</span><h3><code>pqauth-jose</code> is a standalone verifier for resource servers</h3></header>
+  <header><span class="id">TOK-3</span><span class="chip proposed">Proposed</span><h3><code>pqauth-jose</code> is a separate verifier for resource servers</h3></header>
 <pre><code>let verifier = pqauth_jose::Verifier::builder()
     .issuer("https://app.example.com/auth")
     .audience("https://api.example.com")
@@ -63,70 +69,75 @@ payload  { "iss": "https://app.example.com/auth", "sub": "0193a5e2-7c3b-7d4e-8f1
     .build()?;
 let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
   <ul>
-    <li>Depends on <code>pqauth-crypto</code>, <code>pqauth-codec</code> and serde only. A service that just verifies tokens does not link the kernel.</li>
-    <li>Required checks cannot be switched off: signature, <code>kid</code> present and known, issuer, audience, expiry with bounded skew.</li>
-    <li>The algorithm comes from the key's <code>alg</code>; a header that disagrees is an error.</li>
-    <li>Token size is capped (16 KiB) before any parsing.</li>
+    <li>The crate has dependencies only on <code>pqauth-crypto</code>, <code>pqauth-codec</code> and serde. A service that only verifies tokens does not link the kernel.</li>
+    <li>You cannot disable the necessary checks. These checks are the signature, a <code>kid</code> that is present and known, the issuer, the audience, and the expiry with a limited clock skew.</li>
+    <li>The algorithm comes from the <code>alg</code> of the key. If the header has a different algorithm, the verifier returns an error.</li>
+    <li>The verifier limits the size of a token (16 KiB) before it parses the token.</li>
   </ul>
 </article>
 
 <article class="decision" id="TOK-4">
-  <header><span class="id">TOK-4</span><span class="chip proposed">Proposed</span><h3>Document who can verify ML-DSA JWTs today</h3></header>
+  <header><span class="id">TOK-4</span><span class="chip proposed">Proposed</span><h3>Record the software that can verify ML-DSA JWTs at this time</h3></header>
   <div class="scroll"><table>
-  <thead><tr><th>Verifier</th><th>ML-DSA JWT support (as researched 2026-12-05)</th></tr></thead>
+  <thead><tr><th>Verifier</th><th>Support for ML-DSA JWTs (from our research on 2026-12-05)</th></tr></thead>
   <tbody>
-  <tr><td><code>jose</code> (npm)</td><td>Yes, since 6.1.0</td></tr>
-  <tr><td>Node.js WebCrypto</td><td>Yes, since 24.7 (marked as under active development)</td></tr>
-  <tr><td>Go</td><td>Standard-library ML-DSA in 1.27; common JWT libraries not confirmed</td></tr>
-  <tr><td>Rust</td><td><code>pqauth-jose</code>; <code>jwt-simple</code> 0.13 lists ML-DSA</td></tr>
+  <tr><td><code>jose</code> (npm)</td><td>Yes, from version 6.1.0</td></tr>
+  <tr><td>Node.js WebCrypto</td><td>Yes, from version 24.7. Node.js labels this support "under active development".</td></tr>
+  <tr><td>Go</td><td>The standard library has ML-DSA in 1.27. We did not confirm support in the common JWT libraries.</td></tr>
+  <tr><td>Rust</td><td><code>pqauth-jose</code>. Also, <code>jwt-simple</code> 0.13 lists ML-DSA.</td></tr>
   <tr><td>Java (Nimbus)</td><td>On the roadmap, no release</td></tr>
-  <tr><td>Python (PyJWT, Authlib)</td><td>Not found</td></tr>
-  <tr><td>Browsers</td><td>Chrome experimenting; not generally available</td></tr>
+  <tr><td>Python (PyJWT, Authlib)</td><td>We did not find support.</td></tr>
+  <tr><td>Browsers</td><td>Chrome has experimental support. This support is not generally available.</td></tr>
   </tbody></table></div>
-  <p>Where a consumer cannot verify ML-DSA, the supported alternative is an opaque token checked by introspection (<a href="oauth-provider.html">provider</a>) or a call to <code>GET /v1/session</code>. We do not offer a classical signing fallback.</p>
-  <div class="note risk"><b class="tag">Interop</b>A 2026 study of 110 JWT libraries found that 19 of the 46 with a key-set parser reject an entire JWKS when it contains one key type they do not know. Our set is ML-DSA only, so a library without support fails cleanly at "no usable key" and cannot be half-working.</div>
+  <p>If a consumer cannot verify ML-DSA, we support two alternatives. The consumer can use an opaque token and check it with introspection (<a href="oauth-provider.html">provider</a>). Or the consumer can call <code>GET /v1/session</code>. We do not give a classical signing algorithm as a fallback.</p>
+  <div class="note risk"><b class="tag">Interop</b>A 2026 study examined 110 JWT libraries. Of these, 46 have a parser for key sets. Of the 46 libraries, 19 reject a full JWKS if it contains one key type that they do not know. Our set contains only ML-DSA keys. Thus a library without support stops clearly with the error "no usable key". It cannot operate only partially.</div>
 </article>
 
 <article class="decision" id="TOK-5">
-  <header><span class="id">TOK-5</span><span class="chip proposed">Proposed</span><h3>Size guidance is part of the API contract</h3></header>
+  <header><span class="id">TOK-5</span><span class="chip proposed">Proposed</span><h3>The API contract includes guidance about token size</h3></header>
   <ul>
-    <li>A level 3 token is about 5 KB; CNSA about 7 KB. Many proxies cap total request headers at 8 KB, some at 4 KB.</li>
-    <li>Tokens are returned in bodies and sent in the <code>Authorization</code> header. They are never placed in cookies or URLs.</li>
-    <li>The documentation lists the header-size settings to raise for common proxies, and the CLI can print the exact size of a sample token for the active configuration.</li>
-    <li>For first-party browser-to-backend calls, the session cookie is the recommended credential; JWTs are for service boundaries that need offline verification.</li>
+    <li>A level 3 token is approximately 5 KB. A CNSA token is approximately 7 KB. Many proxies limit the total size of request headers to 8 KB, and some proxies limit it to 4 KB.</li>
+    <li>The server returns tokens in response bodies. Clients send tokens in the <code>Authorization</code> header. Tokens are never in cookies or URLs.</li>
+    <li>The documentation lists the header-size settings that you must increase for common proxies.</li>
+    <li>The CLI can print the exact size of a sample token for the active configuration.</li>
+    <li>For first-party calls from the browser to the server, the recommended credential is the session cookie. JWTs are for service boundaries where offline verification is necessary.</li>
   </ul>
 </article>
 
 <h2>API keys</h2>
 
 <article class="decision" id="AKY-1">
-  <header><span class="id">AKY-1</span><span class="chip proposed">Proposed</span><h3>API keys are bearer secrets that resolve to a principal, not a fake session</h3></header>
+  <header><span class="id">AKY-1</span><span class="chip agreed">Agreed</span><h3>An API key is a bearer secret for a principal, and it expires after 90 days by default</h3></header>
   <ul>
-    <li>Format <code>pqk_</code> plus 32 random bytes; digest at rest; shown once. The first eight characters are stored separately so users can recognise a key in a list.</li>
-    <li>Presented as <code>Authorization: Bearer pqk_…</code>. The prefix routes it to this feature's <code>CredentialResolver</code>. One header for every credential type; no <code>x-api-key</code>.</li>
-    <li>A request authenticated by a key has <code>Principal::ApiKey { key_id, owner, scopes }</code>. Routes that require a session (changing a password, managing factors) reject it. Upstream can mock a full session from a key.</li>
-    <li>Owner is a user or an organization. Organization keys require the organizations feature and a permission to manage them.</li>
-    <li>Each key has a name, optional expiry, a list of scopes (<code>resource:action</code> strings checked by the access engine), and optional per-key rate limit.</li>
-    <li><code>last_used_at</code> is updated at most once a minute.</li>
-    <li>Creating a key requires a fresh session. Revoking is immediate.</li>
+    <li>The format is <code>pqk_</code> plus 32 random bytes. The server stores only a digest of the key. The server shows the key one time only.</li>
+    <li>The server stores the first eight characters separately. Thus users can identify a key in a list.</li>
+    <li>The client sends the key in the header <code>Authorization: Bearer pqk_…</code>. The prefix sends the key to the <code>CredentialResolver</code> of this feature. All credential types use one header. There is no <code>x-api-key</code> header.</li>
+    <li>A request that a key authenticates has <code>Principal::ApiKey { key_id, owner, scopes }</code>. Some routes must have a session, for example the routes that change a password or manage factors. These routes reject a key. Upstream can make a false full session from a key.</li>
+    <li>The owner is a user or an organization. Organization keys are possible only with the organizations feature. The user must also have a permission to manage these keys.</li>
+    <li>Each key has a name, an expiry, a list of scopes, and an optional rate limit for the key. The scopes are <code>resource:action</code> strings that the access engine checks.</li>
+    <li>Expiry (decided on 2026-12-07). A new key expires after 90 days, unless the user who creates it selects a different time. The application sets the maximum time that a user can select. The application also decides if the option "no expiry" is available. By default, this option is not available.</li>
+    <li>The server sends a notice by email 7 days before a key expires. The maintenance call sends these notices (<a href="../07-storage.html#STO-9">STO-9</a>). For a key that an organization owns, the notice goes to the user who created the key. We propose the recipient for organization keys, but we did not ask you about it.</li>
+    <li>The server updates <code>last_used_at</code> one time in each minute at maximum.</li>
+    <li>A user must have a fresh session to create a key. A revocation has an immediate effect.</li>
   </ul>
+  <p class="alt"><b>Rejected</b> No expiry by default (the earlier draft). A mandatory expiry with a maximum of 1 year that the application cannot remove.</p>
 </article>
 
 <article class="decision" id="AKY-2">
-  <header><span class="id">AKY-2</span><span class="chip later">Milestone 2</span><h3>Usage quotas with refill</h3></header>
-  <p>Upstream keys can carry a remaining-request budget that refills on an interval. That is metering, not authentication; it is deferred and will be built on the key-value port so it does not write to SQL on every request.</p>
+  <header><span class="id">AKY-2</span><span class="chip later">Milestone 2</span><h3>Usage quotas that refill</h3></header>
+  <p>In upstream, a key can have a budget of requests. Each request uses one part of the budget, and the budget refills at an interval. This function measures usage and is not authentication. We moved it to a later milestone. We will build it on the key-value port. Thus it will not write to SQL on each request.</p>
 </article>
 
 <h2>Routes</h2>
 <div class="scroll"><table>
-<thead><tr><th>Method and path</th><th>Requires</th><th>Result</th></tr></thead>
+<thead><tr><th>Method and path</th><th>Necessary access</th><th>Result</th></tr></thead>
 <tbody>
 <tr><td><code>POST /v1/token</code></td><td>session</td><td>A signed token for the requested audience</td></tr>
 <tr><td><code>GET /v1/jwks</code>, <code>GET /.well-known/jwks.json</code></td><td>none</td><td>The public key set</td></tr>
-<tr><td><code>POST /v1/api-keys</code></td><td>fresh session</td><td>The key record and, once, the secret</td></tr>
-<tr><td><code>GET /v1/api-keys</code></td><td>session</td><td>List without secrets</td></tr>
-<tr><td><code>GET /v1/api-keys/{id}</code>, <code>PATCH</code>, <code>DELETE</code></td><td>session; fresh for delete</td><td>Read, rename or change scopes and expiry, revoke</td></tr>
-<tr><td><code>GET /v1/principal</code></td><td>any credential</td><td>Who this credential is: useful for a service to validate a key it was handed</td></tr>
+<tr><td><code>POST /v1/api-keys</code></td><td>fresh session</td><td>The key record and, one time only, the secret</td></tr>
+<tr><td><code>GET /v1/api-keys</code></td><td>session</td><td>A list without secrets</td></tr>
+<tr><td><code>GET /v1/api-keys/{id}</code>, <code>PATCH</code>, <code>DELETE</code></td><td>session. Delete must have a fresh session.</td><td>Read, rename or change scopes and expiry, revoke</td></tr>
+<tr><td><code>GET /v1/principal</code></td><td>any credential</td><td>The identity of this credential. A service can use this route to validate a key that it got from a different party.</td></tr>
 </tbody></table></div>
 
 <h2>Data</h2>
@@ -137,7 +148,7 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
 <tr><td><code>pqauth_api_keys</code></td><td><code>id</code>, <code>owner_user_id</code> or <code>owner_organization_id</code>, <code>name</code>, <code>display_prefix</code>, <code>key_digest</code> (unique), <code>scopes</code>, <code>rate_limit</code>, <code>expires_at</code>, <code>last_used_at</code>, <code>created_at</code>, <code>created_by</code></td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 6 · 2026-12-07</span><a href="organizations.html">Next: organizations and admin</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 9 · 2026-12-07</span><a href="organizations.html">Next: organizations and admin</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>

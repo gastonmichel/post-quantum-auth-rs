@@ -16,52 +16,68 @@
 <header class="page-head">
   <p class="eyebrow">03 · Foundation</p>
   <h1>Dependency policy</h1>
-  <p class="lede">Every third-party crate is on an allowlist with a reason and a tier. Anything not listed fails CI. Versions below are the latest stable releases seen on crates.io on 2026-12-05.</p>
+  <p class="lede">Each third-party crate is on an allowlist, with a reason and a tier. If a crate is not on the allowlist, the CI build fails. The versions on this page are the latest stable releases that we found on crates.io on 2026-12-05.</p>
 </header>
 
 <h2>Rules</h2>
 
 <article class="decision" id="DEP-1">
-  <header><span class="id">DEP-1</span><span class="chip proposed">Proposed</span><h3>Allowlist, enforced by cargo-deny</h3></header>
-  <p><code>deny.toml</code> lists every permitted crate (direct and transitive) per tier. Adding a dependency needs a change to this page and to <code>deny.toml</code> in the same pull request, stating what it replaces and why writing it ourselves is worse.</p>
-  <p>A dependency is acceptable when it meets all of these:</p>
+  <header><span class="id">DEP-1</span><span class="chip agreed">Agreed</span><h3>cargo-deny checks all crates against an allowlist</h3></header>
+  <p><code>deny.toml</code> lists each permitted crate (direct and transitive) for each tier. A pull request that adds a dependency must change this page and <code>deny.toml</code>. The same pull request must tell what the dependency replaces. It must also tell why it is worse to write that code ourselves.</p>
+  <p>We accept a dependency only if all these conditions are true:</p>
   <ul>
-    <li>It does something we should not write ourselves (cryptographic primitives, database drivers, the HTTP type vocabulary).</li>
-    <li>It is maintained by an organisation or group with a track record (RustCrypto, hyperium, tokio-rs, serde-rs, Cloudflare, AWS).</li>
-    <li>Its default features can be switched off and the features we enable are listed here.</li>
-    <li>It adds no C toolchain requirement to the default build.</li>
+    <li>It does a task that we must not write ourselves (cryptographic primitives, database drivers, the HTTP type vocabulary).</li>
+    <li>An organization or a group with a known history of good work maintains it (RustCrypto, hyperium, tokio-rs, serde-rs, Cloudflare, AWS, Servo, chronotope, uuid-rs). This condition has no exceptions (decided on 2026-12-07). A crate that one person maintains does not qualify, also when many projects use it. To apply this condition, we read the list of owners of the crate on crates.io. If only one person can publish the crate, one person maintains it. A repository in an organization does not change this result.</li>
+    <li>You can disable its default features. This page lists the features that we enable.</li>
+    <li>It does not make a C toolchain necessary for the default build.</li>
   </ul>
+  <p><strong>Open point: transitive dependencies.</strong> We did not ask you about this point. The condition about maintainers applies without doubt to the crates that we depend on directly. But some crates that qualify depend on crates that one person maintains. For example, we believe that <code>serde_json</code> depends on <code>itoa</code>, <code>ryu</code> and <code>memchr</code>, and we did not examine their maintainers again. If the condition also applies to transitive crates, almost no Rust dependency qualifies.</p>
+  <p>We propose that the condition applies to direct dependencies, and that <code>cargo vet</code> audits each transitive crate.</p>
 </article>
 
 <article class="decision" id="DEP-2">
-  <header><span class="id">DEP-2</span><span class="chip proposed">Proposed</span><h3>We write small, well-specified things ourselves</h3></header>
-  <p>Where a format is small, stable and easy to test exhaustively, a first-party implementation in <code>pqauth-codec</code> beats a dependency:</p>
+  <header><span class="id">DEP-2</span><span class="chip agreed">Agreed</span><h3>Established crates for standard formats, and in-house error types</h3></header>
+  <p>Decided on 2026-12-07. For a standard format, an established crate is better than our own parser. Such a crate has more users and more review than code that we write. Thus the core uses these crates:</p>
   <ul>
-    <li>RFC 3339 UTC timestamps (format and parse), so no <code>time</code>, <code>chrono</code> or <code>jiff</code>.</li>
-    <li>UUIDv7 generation and formatting (<a href="07-storage.html#STO-5">STO-5</a>), so the core needs no <code>uuid</code> crate.</li>
-    <li>Cookie and <code>Set-Cookie</code> handling, form encoding, percent-decoding.</li>
-    <li>Origin and redirect-target validation on <code>http::Uri</code>, so no <code>url</code> crate (which brings IDNA and Unicode tables).</li>
-    <li>Error types, so no <code>thiserror</code> or <code>anyhow</code>.</li>
-    <li>Boxed async trait methods written by hand, so no <code>async-trait</code>.</li>
+    <li><code>chrono</code> for RFC 3339 UTC timestamps (format and parse). pqauth reads the current time only from the <code>Clock</code> port. We do not use <code>time</code>, because one person maintains it (<a href="#DEP-1">DEP-1</a>).</li>
+    <li><code>uuid</code> for UUIDv7 values (<a href="07-storage.html#STO-5">STO-5</a>). pqauth builds each value with <code>Builder::from_unix_timestamp_millis</code>, from the <code>Clock</code> port and the <code>Entropy</code> port. Thus the random number generator of the crate is not in the build.</li>
+    <li><code>form_urlencoded</code> and <code>percent-encoding</code> for form bodies and percent-decoding.</li>
+    <li><code>url</code> for the validation of origins and redirect targets. This crate obeys the WHATWG URL standard, which browsers also use.</li>
   </ul>
+  <p>We write these items ourselves:</p>
+  <ul>
+    <li><code>Cookie</code> and <code>Set-Cookie</code> headers. The repository of the <code>cookie</code> crate is in the organization of the Rocket Web Framework Foundation. But only one person can publish the crate on crates.io, and that person published the last 8 versions. Thus it does not qualify (<a href="#DEP-1">DEP-1</a>). The first-party code is in <code>pqauth-codec</code>, with property tests and fuzz tests. These tests also use the test cases of <code>cookie-rs</code>, with its license notice.</li>
+    <li>Error types. All errors are in-house enums. We do not use <code>thiserror</code> or <code>anyhow</code> (<a href="01-principles.html#POL-8">POL-8</a>).</li>
+    <li>Boxed async trait methods that we write by hand. Thus, we do not use <code>async-trait</code>.</li>
+    <li>Hex, and the strict CBOR decoder for WebAuthn (<a href="features/passkeys.html#PKY-5">PKY-5</a>). Your answer did not include these two items, and they stay in-house.</li>
+  </ul>
+  <p>We examined the <code>cookie</code> crate again on 2026-12-07, and you confirmed the first-party code. Version 0.18.3 has a mandatory dependency on <code>time</code>. Version 0.19.0-rc.0 has no dependencies when its default features are off, but it is a pre-release. If a second person or a team becomes an owner of the crate on crates.io, examine this decision again.</p>
+  <p><code>pqauth-codec</code> stays. It contains the strict rules of pqauth on top of these crates: the cookie attributes that we set, and the redirect targets that we accept. We continue to test this code with a fuzzer.</p>
   <p>We do not write our own cryptographic primitives, database protocols, TLS or JSON parser.</p>
+  <p><strong>Costs to know:</strong></p>
+  <ul>
+    <li><code>url</code> has a mandatory dependency on <code>idna</code>. Thus the core links Unicode data tables.</li>
+    <li><code>chrono</code> has a mandatory dependency on <code>num-traits</code>.</li>
+    <li>We did not count the transitive crates of these additions. <code>deny.toml</code> will list each of them (<a href="#DEP-1">DEP-1</a>).</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> First-party code for all these formats in <code>pqauth-codec</code> (the earlier draft, and the recommendation). First-party code for all formats but not for URLs. The <code>time</code> crate and the <code>cookie</code> crate as named exceptions to <a href="#DEP-1">DEP-1</a> (this was the recommendation for that rule). The <code>cookie</code> crate 0.18.3 now, because it brings <code>time</code>. The <code>cookie</code> crate 0.19 after its stable release.</p>
 </article>
 
 <article class="decision" id="DEP-3">
-  <header><span class="id">DEP-3</span><span class="chip agreed">Agreed</span><h3>Supply-chain gates in CI</h3></header>
+  <header><span class="id">DEP-3</span><span class="chip agreed">Agreed</span><h3>CI applies supply-chain gates</h3></header>
   <div class="scroll"><table>
-  <thead><tr><th>Gate</th><th>Tool</th><th>Fails the build when</th></tr></thead>
+  <thead><tr><th>Gate</th><th>Tool</th><th>The build fails when</th></tr></thead>
   <tbody>
-  <tr><td>Allowlist, licences, sources</td><td><code>cargo deny check</code></td><td>An unlisted crate, a non-permissive licence, a git or alternate-registry source, or a duplicate major version appears</td></tr>
-  <tr><td>Advisories</td><td><code>cargo deny check advisories</code>, scheduled daily</td><td>A RustSec advisory matches the lockfile</td></tr>
-  <tr><td>Review record</td><td><code>cargo vet</code></td><td>A new or updated crate has no audit entry or trusted import</td></tr>
-  <tr><td>Classical quarantine</td><td><code>cargo deny</code> bans with <code>wrappers</code></td><td><code>rsa</code>, <code>p256</code>, <code>p384</code>, <code>k256</code>, <code>ed25519-dalek</code>, <code>x25519-dalek</code>, <code>ecdsa</code> are reachable from anything other than an <code>interop-classical-*</code> crate</td></tr>
-  <tr><td>Unsafe inventory</td><td><code>cargo geiger</code> report, diffed</td><td>First-party unsafe appears (already forbidden by lint); third-party unsafe count changes without a note</td></tr>
-  <tr><td>Cooldown</td><td>Cargo publish-age setting</td><td>A version younger than 14 days is selected. Exception: a version that fixes a published security advisory may be adopted at once, after review, with the advisory id recorded in the commit. Rust 1.100 is reported to ship a <code>min-publish-age</code> option; to be confirmed against the Cargo book before relying on it</td></tr>
-  <tr><td>Lockfile</td><td><code>cargo build --locked</code></td><td>The committed lockfile is out of date</td></tr>
-  <tr><td>API stability</td><td><code>cargo semver-checks</code></td><td>A published crate breaks semver</td></tr>
+  <tr><td>Allowlist, licenses, sources</td><td><code>cargo deny check</code></td><td>The dependency tree contains a crate that is not on the allowlist, or a license that is not permissive. The build also fails when the tree contains a git source, an alternative-registry source, or a duplicate major version.</td></tr>
+  <tr><td>Advisories</td><td><code>cargo deny check advisories</code>, one time each day</td><td>A RustSec advisory matches the lockfile.</td></tr>
+  <tr><td>Review record</td><td><code>cargo vet</code></td><td>A new or updated crate has no audit entry and no trusted import.</td></tr>
+  <tr><td>Classical quarantine</td><td><code>cargo deny</code> bans with <code>wrappers</code></td><td>A crate that is not an <code>interop-classical-*</code> crate can reach one of these crates: <code>rsa</code>, <code>p256</code>, <code>p384</code>, <code>k256</code>, <code>ed25519-dalek</code>, <code>x25519-dalek</code>, <code>ecdsa</code>.</td></tr>
+  <tr><td>Unsafe inventory</td><td><code>cargo geiger</code> report, compared with the last report</td><td>Unsafe code appears in first-party code (a lint already forbids this). The build also fails when the count of unsafe code in third-party crates changes without a note.</td></tr>
+  <tr><td>Cooldown</td><td>Cargo publish-age setting</td><td>The build selects a version that is less than 14 days old. Exception: you can use a version that fixes a published security advisory immediately. But you must review it first, and the commit must record the advisory id. Reports say that Rust 1.100 ships a <code>min-publish-age</code> option. Before we use the option, we must make sure that the Cargo book shows it.</td></tr>
+  <tr><td>Lockfile</td><td><code>cargo build --locked</code></td><td>The committed lockfile is not current.</td></tr>
+  <tr><td>API stability</td><td><code>cargo semver-checks</code></td><td>A published crate breaks semver.</td></tr>
   </tbody></table></div>
-  <p>Release binaries of the CLI are built with <code>cargo auditable</code>. Publishing uses crates.io trusted publishing from CI; no long-lived registry token exists.</p>
+  <p>We build the release binaries of the CLI with <code>cargo auditable</code>. We publish from CI with crates.io trusted publishing. There is no long-lived registry token.</p>
 </article>
 
 <h2>Allowlist</h2>
@@ -70,51 +86,55 @@
 <div class="scroll"><table>
 <thead><tr><th>Crate</th><th>Version</th><th>Used by</th><th>Why, and features</th></tr></thead>
 <tbody>
-<tr><td><code>serde</code></td><td class="num">1.0</td><td>types, core, http</td><td>Wire and storage shapes. <code>derive</code> only.</td></tr>
-<tr><td><code>serde_json</code></td><td class="num">1.0</td><td>http, jose, features</td><td>JSON. Default features off except <code>std</code>.</td></tr>
-<tr><td><code>zeroize</code></td><td class="num">1.9</td><td>types, crypto</td><td>Wipes secrets on drop.</td></tr>
-<tr><td><code>getrandom</code></td><td class="num">0.4</td><td>crypto</td><td>Operating-system randomness; <code>wasm_js</code> backend on Workers. No <code>rand</code>.</td></tr>
-<tr><td><code>ml-dsa</code></td><td class="num">0.1.2</td><td>crypto</td><td>FIPS 204 signatures. Pinned exactly. Unaudited; see <a href="04-cryptography.html#CRY-1">CRY-1</a>.</td></tr>
-<tr><td><code>sha2</code>, <code>hmac</code>, <code>hkdf</code></td><td class="num">0.11, 0.13, 0.13</td><td>crypto</td><td>Digest, MAC and KDF for both suites.</td></tr>
-<tr><td><code>chacha20poly1305</code></td><td class="num">0.11</td><td>crypto</td><td>XChaCha20-Poly1305 sealing in the default suite. NCC-audited lineage.</td></tr>
-<tr><td><code>argon2</code></td><td class="num">0.6</td><td>crypto</td><td>Argon2id password hashing, PHC strings.</td></tr>
-<tr><td><code>ctutils</code></td><td class="num">0.4</td><td>crypto</td><td>Constant-time equality. RustCrypto is moving from <code>subtle</code> (no release since 2024) to this.</td></tr>
+<tr><td><code>serde</code></td><td class="num">1.0</td><td>types, core, http</td><td>Shapes of data on the wire and in storage. Only the <code>derive</code> feature.</td></tr>
+<tr><td><code>serde_json</code></td><td class="num">1.0</td><td>http, jose, features</td><td>JSON. All default features are off, except <code>std</code>.</td></tr>
+<tr><td><code>zeroize</code></td><td class="num">1.9</td><td>types, crypto</td><td>Erases secrets on drop.</td></tr>
+<tr><td><code>getrandom</code></td><td class="num">0.4</td><td>crypto</td><td>Randomness from the operating system. On Workers, it uses the <code>wasm_js</code> backend. We do not use <code>rand</code>.</td></tr>
+<tr><td><code>ml-dsa</code></td><td class="num">0.1.2</td><td>crypto</td><td>FIPS 204 signatures. We pin the exact version. The crate has no audit. Refer to <a href="04-cryptography.html#CRY-1">CRY-1</a>.</td></tr>
+<tr><td><code>sha2</code>, <code>hmac</code>, <code>hkdf</code></td><td class="num">0.11, 0.13, 0.13</td><td>crypto</td><td>Digest, MAC and KDF for the two suites.</td></tr>
+<tr><td><code>chacha20poly1305</code></td><td class="num">0.11</td><td>crypto</td><td>Seals data with XChaCha20-Poly1305 in the default suite. The crate comes from a code line that NCC audited.</td></tr>
+<tr><td><code>argon2</code></td><td class="num">0.6</td><td>crypto</td><td>Argon2id password hashes and PHC strings.</td></tr>
+<tr><td><code>ctutils</code></td><td class="num">0.4</td><td>crypto</td><td>Constant-time equality. RustCrypto moves from <code>subtle</code> (no release since 2024) to this crate.</td></tr>
 <tr><td><code>base64ct</code></td><td class="num">1.8</td><td>codec</td><td>Constant-time base64url for secret material.</td></tr>
+<tr><td><code>chrono</code></td><td class="num">0.4.45</td><td>types, codec</td><td>RFC 3339 timestamps. All default features are off. We enable <code>std</code>. Thus <code>clock</code> and <code>wasmbind</code> are off. It adds <code>num-traits</code>. Before we use it, we must make sure that <code>std</code> is sufficient for the RFC 3339 functions.</td></tr>
+<tr><td><code>uuid</code></td><td class="num">1.29.3</td><td>types, core</td><td>UUIDv7 values. Only the <code>std</code> feature. We do not enable <code>v7</code> or <code>rng</code>. Its minimum Rust version is 1.89.</td></tr>
+<tr><td><code>url</code></td><td class="num">2.5.9</td><td>codec</td><td>Origins and redirect targets. It adds <code>idna</code>, <code>form_urlencoded</code> and <code>percent-encoding</code>.</td></tr>
+<tr><td><code>form_urlencoded</code>, <code>percent-encoding</code></td><td class="num">1.2.3, 2.3.2</td><td>codec, http</td><td>Form bodies and percent-decoding. The <code>url</code> crate already links them.</td></tr>
 <tr><td><code>http</code>, <code>bytes</code>, <code>http-body</code></td><td class="num">1.6, 1.12, 1.1</td><td>http</td><td>The shared HTTP vocabulary of the Rust ecosystem.</td></tr>
-<tr><td><code>tower-service</code>, <code>tower-layer</code></td><td class="num">0.3</td><td>http</td><td>The <code>Service</code> and <code>Layer</code> traits only. Unchanged since 2024.</td></tr>
+<tr><td><code>tower-service</code>, <code>tower-layer</code></td><td class="num">0.3</td><td>http</td><td>Only the <code>Service</code> and <code>Layer</code> traits. No change since 2024.</td></tr>
 </tbody></table></div>
 
-<h3>Optional, behind a cargo feature</h3>
+<h3>Optional, enabled by a cargo feature</h3>
 <div class="scroll"><table>
 <thead><tr><th>Crate</th><th>Version</th><th>Enabled by</th><th>Why</th></tr></thead>
 <tbody>
-<tr><td><code>aes-gcm</code></td><td class="num">0.11.1</td><td><code>suite-cnsa2</code></td><td>AES-256-GCM, required by CNSA 2.0.</td></tr>
-<tr><td><code>aws-lc-rs</code></td><td class="num">1.19</td><td><code>backend-aws-lc</code></td><td>Audited C and assembly backend. Needs a C compiler; FIPS mode also needs CMake and Go.</td></tr>
-<tr><td><code>sha1</code></td><td class="num">0.11</td><td><code>breach-check</code> (milestone 2)</td><td>Only as the lookup key the breach-check service dictates (<a href="features/credentials.html#CRD-7">CRD-7</a>). Not used by TOTP (<a href="features/two-factor.html#TFA-2">TFA-2</a>).</td></tr>
+<tr><td><code>aes-gcm</code></td><td class="num">0.11.1</td><td><code>suite-cnsa2</code></td><td>AES-256-GCM. CNSA 2.0 makes this algorithm necessary.</td></tr>
+<tr><td><code>aws-lc-rs</code></td><td class="num">1.19</td><td><code>backend-aws-lc</code></td><td>Audited C and assembly backend. A C compiler is necessary. For FIPS mode, CMake and Go are also necessary.</td></tr>
+<tr><td><code>sha1</code></td><td class="num">0.11</td><td>The separate crate <code>pqauth-breach-hibp</code> (milestone 2)</td><td>We use it only for the lookup key that the breach-check service sets (<a href="features/credentials.html#CRD-7">CRD-7</a>). No other crate links it. TOTP does not use it (<a href="features/two-factor.html#TFA-2">TFA-2</a>).</td></tr>
 <tr><td><code>unicode-normalization</code></td><td class="num">0.1</td><td><code>credentials</code></td><td>NFKC for passwords (<a href="features/credentials.html#CRD-3">CRD-3</a>).</td></tr>
 <tr><td><code>tracing</code></td><td class="num">0.1</td><td><code>tracing</code></td><td>Instrumentation for applications that already use it.</td></tr>
 </tbody></table></div>
 
-<h3>Runtime, storage and adapters (chosen by the application)</h3>
+<h3>Runtime, storage and adapters (the application selects them)</h3>
 <div class="scroll"><table>
 <thead><tr><th>Crate</th><th>Version</th><th>In crate</th><th>Notes</th></tr></thead>
 <tbody>
-<tr><td><code>tokio</code></td><td class="num">1.54</td><td>runtime-tokio</td><td><code>rt</code> and <code>time</code> features only.</td></tr>
-<tr><td><code>sqlx</code></td><td class="num">0.9.1</td><td>store-sqlx</td><td>Default features off. <code>runtime-tokio</code>, <code>uuid</code>, plus one of <code>postgres</code>, <code>mysql</code>, <code>sqlite</code>. No <code>macros</code>, <code>migrate</code>, <code>any</code>, <code>json</code>, <code>chrono</code>, <code>time</code>. TLS feature is the application's choice.</td></tr>
-<tr><td><code>uuid</code></td><td class="num">1</td><td>store-sqlx, through sqlx</td><td>Typed binding to the native Postgres <code>uuid</code> column (<a href="07-storage.html#STO-4">STO-4</a>). Not linked by the core, which generates UUIDv7 values itself.</td></tr>
-<tr><td><code>worker</code></td><td class="num">0.9</td><td>workers, store-d1, kv-workers</td><td>Cloudflare's SDK, <code>http</code> and <code>d1</code> features.</td></tr>
-<tr><td><code>axum</code></td><td class="num">0.8.9</td><td>axum</td><td>Default features off; extractors and routing only.</td></tr>
-<tr><td><code>actix-web</code></td><td class="num">4.21</td><td>actix</td><td>Default features off.</td></tr>
-<tr><td><code>tower-http</code></td><td class="num">0.7</td><td>axum (optional)</td><td><code>cors</code>, <code>limit</code>, <code>sensitive-headers</code> helpers preconfigured for the auth routes.</td></tr>
-<tr><td><code>reqwest</code></td><td class="num">0.13</td><td>http-reqwest</td><td>Default features off, <code>rustls-no-provider</code>. The application installs a TLS provider.</td></tr>
-<tr><td><code>redis</code></td><td class="num">to choose</td><td>kv-redis</td><td>Milestone 2. Client crate to be evaluated then.</td></tr>
+<tr><td><code>tokio</code></td><td class="num">1.54</td><td>runtime-tokio</td><td>Only the <code>rt</code> and <code>time</code> features.</td></tr>
+<tr><td><code>sqlx</code></td><td class="num">0.9.1</td><td>store-sqlx</td><td>All default features are off. We enable <code>runtime-tokio</code>, <code>uuid</code>, and one of <code>postgres</code>, <code>mysql</code>, <code>sqlite</code>. We do not enable <code>macros</code>, <code>migrate</code>, <code>any</code>, <code>json</code>, <code>chrono</code>, <code>time</code>. The application selects the TLS feature.</td></tr>
+<tr><td><code>uuid</code></td><td class="num">1.29.3</td><td>store-sqlx, through sqlx</td><td>Typed binding to the native Postgres <code>uuid</code> column (<a href="07-storage.html#STO-4">STO-4</a>). This is the same crate that the core uses (<a href="#DEP-2">DEP-2</a>).</td></tr>
+<tr><td><code>worker</code></td><td class="num">0.9</td><td>workers, store-d1, kv-workers</td><td>The SDK from Cloudflare, with the <code>http</code> and <code>d1</code> features.</td></tr>
+<tr><td><code>axum</code></td><td class="num">0.8.9</td><td>axum</td><td>All default features are off. Only extractors and routing.</td></tr>
+<tr><td><code>actix-web</code></td><td class="num">4.21</td><td>actix</td><td>All default features are off.</td></tr>
+<tr><td><code>tower-http</code></td><td class="num">0.7</td><td>axum (optional)</td><td>The <code>cors</code>, <code>limit</code> and <code>sensitive-headers</code> helpers, with a ready configuration for the auth routes.</td></tr>
+<tr><td><code>hyper</code>, <code>hyper-util</code>, <code>hyper-rustls</code></td><td class="num">not selected</td><td>http-hyper</td><td>The HTTP client and TLS for outbound calls. The hyperium organization and the rustls organization maintain these crates. We will select the versions when we make the lockfile. The application installs the TLS provider. We do not use <code>reqwest</code>, because one person maintains it (<a href="#DEP-1">DEP-1</a>).</td></tr>
+<tr><td><code>redis</code></td><td class="num">not selected</td><td>kv-redis</td><td>Milestone 2. We will examine client crates at that time.</td></tr>
 </tbody></table></div>
 
-<h3>Quarantined (interop crates only)</h3>
+<h3>Quarantined (only in interop crates)</h3>
 <div class="scroll"><table>
 <thead><tr><th>Crate</th><th>In crate</th><th>Capability used</th></tr></thead>
 <tbody>
-<tr><td><code>rsa</code></td><td>interop-classical-jose (milestone 2)</td><td>PKCS#1 v1.5 and PSS verification with public keys. The known timing advisory on this crate concerns private-key operations, which we never perform.</td></tr>
+<tr><td><code>rsa</code></td><td>interop-classical-jose (milestone 2)</td><td>PKCS#1 v1.5 and PSS verification with public keys. The known timing advisory for this crate is about private-key operations. We never do these operations.</td></tr>
 <tr><td><code>p256</code></td><td>interop-classical-jose (milestone 2)</td><td>ECDSA P-256 verification.</td></tr>
 <tr><td><code>ed25519-dalek</code></td><td>interop-classical-jose (milestone 2)</td><td>Ed25519 verification.</td></tr>
 </tbody></table></div>
@@ -123,25 +143,32 @@
 <div class="scroll"><table>
 <thead><tr><th>Crate</th><th>Reason</th></tr></thead>
 <tbody>
-<tr><td><code>openssl</code>, <code>native-tls</code></td><td>C library and system dependency; nothing first-party may require them.</td></tr>
-<tr><td><code>ring</code></td><td>Not required by any first-party crate. It may still enter through the application's own TLS choice.</td></tr>
-<tr><td><code>jsonwebtoken</code>, <code>josekit</code>, <code>openidconnect</code>, <code>oauth2</code></td><td>Closed sets of classical algorithms; we need ML-DSA and a smaller surface.</td></tr>
-<tr><td><code>webauthn-rs</code>, <code>passkey</code></td><td>No ML-DSA support (webauthn-rs issue 617 opened 2026-12-05, in backlog).</td></tr>
-<tr><td><code>libcrux-ml-dsa</code>, <code>pqcrypto-*</code>, <code>oqs</code></td><td>Four RUSTSEC advisories in 2026 and still 0.0.x; unmaintained PQClean bindings; a prototyping library with a C build.</td></tr>
-<tr><td><code>sea-orm</code>, <code>diesel</code></td><td>ORM layers we do not need above sqlx.</td></tr>
-<tr><td><code>wasmtime</code> and other Wasm hosts</td><td>No runtime plugins (<a href="01-principles.html#POL-3">POL-3</a>).</td></tr>
-<tr><td><code>lazy_static</code>, <code>once_cell</code></td><td>Covered by <code>std::sync::LazyLock</code>.</td></tr>
+<tr><td><code>openssl</code>, <code>native-tls</code></td><td>C library and system dependency. A first-party crate must not make them necessary.</td></tr>
+<tr><td><code>ring</code></td><td>No first-party crate makes it necessary. But it can still come into the build through the TLS library that the application selects.</td></tr>
+<tr><td><code>jsonwebtoken</code>, <code>josekit</code>, <code>openidconnect</code>, <code>oauth2</code></td><td>Each one supports only a closed set of classical algorithms. We must have ML-DSA and a smaller surface.</td></tr>
+<tr><td><code>webauthn-rs</code>, <code>passkey</code></td><td>They do not support ML-DSA (webauthn-rs issue 617, opened 2026-12-05, is in the backlog).</td></tr>
+<tr><td><code>libcrux-ml-dsa</code>, <code>pqcrypto-*</code>, <code>oqs</code></td><td><code>libcrux-ml-dsa</code> had four RUSTSEC advisories in 2026, and its version is still 0.0.x. <code>pqcrypto-*</code> are PQClean bindings that nobody maintains. <code>oqs</code> is a library for prototypes, with a C build.</td></tr>
+<tr><td><code>sea-orm</code>, <code>diesel</code></td><td>ORM layers above sqlx. They are not necessary for us.</td></tr>
+<tr><td><code>wasmtime</code> and other Wasm hosts</td><td>We do not permit runtime plugins (<a href="01-principles.html#POL-3">POL-3</a>).</td></tr>
+<tr><td><code>lazy_static</code>, <code>once_cell</code></td><td><code>std::sync::LazyLock</code> does the same work.</td></tr>
 </tbody></table></div>
 
 <h2>Known weak points</h2>
 <div class="note risk"><b class="tag">Risk</b>
-<p>The post-quantum primitives are the least mature part of the tree. <code>ml-dsa</code> is pre-1.0 and its README states it has never been independently audited. The same is true of <code>ml-kem</code>, which is why it is not a dependency until a feature needs it (<a href="04-cryptography.html#CRY-11">CRY-11</a>). <code>ml-dsa</code> had three advisories during its release-candidate phase (a timing side channel, signature malleability, and a verification bug), all fixed before 0.1.0. The mitigations are in <a href="04-cryptography.html#CRY-1">CRY-1</a> and <a href="09-assurance.html">assurance</a>: exact pins, known-answer tests on every build, a second backend to compare against, and an external audit as a 1.0 gate.</p>
+<p>The post-quantum primitives are the least mature part of the dependency tree. The version of <code>ml-dsa</code> is before 1.0. Its README states that no independent party audited it. The same is true for <code>ml-kem</code>. For this reason, <code>ml-kem</code> is not a dependency until a feature must use it (<a href="04-cryptography.html#CRY-11">CRY-11</a>).</p>
+<p><code>ml-dsa</code> had three advisories in its release-candidate phase: a timing side channel, signature malleability, and a verification bug. Its maintainers fixed all three before 0.1.0. <a href="04-cryptography.html#CRY-1">CRY-1</a> and <a href="09-assurance.html">assurance</a> give the mitigations:</p>
+<ul>
+<li>Exact pins.</li>
+<li>Known-answer tests on each build.</li>
+<li>A second backend for comparison.</li>
+<li>An external audit, which is necessary before 1.0.</li>
+</ul>
 </div>
 <div class="note"><b class="tag">Note</b>
-<p><code>sqlx</code> is the largest dependency we accept. It is confined to <code>pqauth-store-sqlx</code>; the kernel and every feature crate compile without it, and the Workers build never sees it.</p>
+<p><code>sqlx</code> is the largest dependency that we accept. Only <code>pqauth-store-sqlx</code> uses it. The kernel and each feature crate compile without it. The Workers build never contains it.</p>
 </div>
 
-<p class="foot"><span>pqauth architecture spec · draft 6 · 2026-12-07</span><a href="04-cryptography.html">Next: cryptography</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 9 · 2026-12-07</span><a href="04-cryptography.html">Next: cryptography</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>
