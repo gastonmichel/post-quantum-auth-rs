@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workspace layout · pqauth spec</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="assets/spec.css">
+</head>
+<body>
+<div class="shell">
+<aside class="side"><div id="nav"><noscript><a href="index.html">Spec index</a></noscript></div></aside>
+<main>
+
+<header class="page-head">
+  <p class="eyebrow">02 · Foundation</p>
+  <h1>Workspace layout</h1>
+  <p class="lede">One cargo workspace, crates grouped in nested folders by role. Dependencies point downward only, and each tier has a rule about what it may link.</p>
+</header>
+
+<h2>Tiers</h2>
+<div class="layers">
+  <div class="layer"><div class="name">Facade</div><div class="crates"><span class="crate">pqauth</span><span class="crate">pqauth-cli</span><span class="crate">pqauth-testkit</span></div></div>
+  <div class="layer"><div class="name">Adapters</div><div class="crates"><span class="crate">pqauth-axum</span><span class="crate">pqauth-actix</span><span class="crate">pqauth-workers</span><span class="crate opt">pqauth-tonic (reserved)</span></div></div>
+  <div class="layer"><div class="name">Runtime and storage</div><div class="crates"><span class="crate">pqauth-runtime-tokio</span><span class="crate">pqauth-http-reqwest</span><span class="crate">pqauth-store-sqlx</span><span class="crate">pqauth-store-d1</span><span class="crate">pqauth-kv-redis</span><span class="crate">pqauth-kv-workers</span></div></div>
+  <div class="layer"><div class="name">Features</div><div class="crates"><span class="crate">credentials</span><span class="crate">oauth-client</span><span class="crate">passwordless</span><span class="crate">two-factor</span><span class="crate opt">passkeys</span><span class="crate">tokens</span><span class="crate">api-keys</span><span class="crate">access</span><span class="crate">organizations</span><span class="crate">admin</span><span class="crate">oauth-provider</span><span class="crate opt">sso</span><span class="crate opt">scim</span></div></div>
+  <div class="layer"><div class="name">Interop (quarantine)</div><div class="crates"><span class="crate q opt">interop-classical-jose</span><span class="crate q opt">interop-classical-webauthn</span></div></div>
+  <div class="layer"><div class="name">Kernel</div><div class="crates"><span class="crate">pqauth-core</span><span class="crate">pqauth-http</span><span class="crate">pqauth-store-sql</span></div></div>
+  <div class="layer"><div class="name">Foundation</div><div class="crates"><span class="crate">pqauth-types</span><span class="crate">pqauth-codec</span><span class="crate">pqauth-crypto</span><span class="crate">pqauth-jose</span></div></div>
+</div>
+<p class="layers-caption">A crate may depend on crates in tiers below it, never above or sideways within Features. Dashed crates arrive after milestone 1. Red crates link classical verification code; none ships in milestone 1.</p>
+
+<h2>Folder tree</h2>
+<pre><code>post-quantum-auth-rs/
+├─ Cargo.toml                 # [workspace], [workspace.dependencies], [workspace.lints]
+├─ Cargo.lock                 # committed
+├─ rust-toolchain.toml        # pinned stable
+├─ deny.toml                  # cargo-deny: licences, bans, sources, advisories
+├─ supply-chain/              # cargo-vet audits and imports
+├─ crates/
+│  ├─ foundation/
+│  │  ├─ types/               # pqauth-types   ids, newtypes, Timestamp, Secret&lt;T&gt;, error codes
+│  │  ├─ codec/               # pqauth-codec   base64url, hex, RFC 3339, cookies, form encoding
+│  │  ├─ crypto/              # pqauth-crypto  the only crate that names algorithm crates
+│  │  └─ jose/                # pqauth-jose    ML-DSA JWS, AKP JWK, JWKS, claim validation
+│  ├─ kernel/
+│  │  ├─ core/                # pqauth-core    domain, ports, operations, pipeline, sessions
+│  │  ├─ http/                # pqauth-http    route table, tower::Service, OpenAPI document
+│  │  └─ store-sql/           # pqauth-store-sql  SqlExecutor port, dialects, migration runner
+│  ├─ features/
+│  │  ├─ credentials/         # password sign-up/in, email verification, reset (username: M2)
+│  │  ├─ oauth-client/        # social and generic OAuth 2 / OIDC sign-in, account linking
+│  │  ├─ passwordless/        # magic link, email OTP, (phone OTP, anonymous later)
+│  │  ├─ two-factor/          # TOTP, recovery codes, trusted devices
+│  │  ├─ passkeys/            # milestone 2: WebAuthn relying party, ML-DSA first
+│  │  ├─ tokens/              # ML-DSA JWT issuance, JWKS, signing-key rotation
+│  │  ├─ api-keys/
+│  │  ├─ access/              # RBAC statement engine shared by organizations and admin
+│  │  ├─ organizations/
+│  │  ├─ admin/
+│  │  ├─ oauth-provider/      # OAuth 2.1 / OIDC provider, MCP authorization
+│  │  ├─ sso/                 # milestone 3
+│  │  └─ scim/                # milestone 3
+│  ├─ interop/
+│  │  ├─ classical-jose/      # milestone 2: verify-only RS256 / ES256 / EdDSA for third-party ID tokens
+│  │  └─ classical-webauthn/  # milestone 2: verify-only, second factor only
+│  ├─ storage/
+│  │  ├─ sqlx/                # pqauth-store-sqlx   Postgres, MySQL, SQLite
+│  │  ├─ d1/                  # pqauth-store-d1     Cloudflare D1
+│  │  ├─ kv-redis/
+│  │  └─ kv-workers/          # Workers KV, Durable Objects, rate-limit binding
+│  ├─ runtime/
+│  │  ├─ tokio/               # pqauth-runtime-tokio  Spawner, Blocking, Clock
+│  │  └─ http-reqwest/        # pqauth-http-reqwest   outbound HTTP port
+│  ├─ signers/
+│  │  ├─ aws-kms/             # pqauth-signer-aws-kms   thin client, in-house SigV4
+│  │  ├─ gcp-kms/             # pqauth-signer-gcp-kms   thin client, token callback
+│  │  ├─ aws-credentials/     # optional: AWS SDK credential providers for the callback
+│  │  └─ gcp-credentials/     # optional: Google SDK token sources for the callback
+│  ├─ adapters/
+│  │  ├─ axum/
+│  │  ├─ actix/
+│  │  ├─ workers/
+│  │  └─ topcoat/             # milestone 2: Topcoat host adapter (native and Workers)
+│  ├─ integrations/           # milestone 2
+│  │  ├─ client/              # pqauth-client: generated Rust HTTP client
+│  │  ├─ leptos/
+│  │  ├─ dioxus/
+│  │  └─ tauri/
+│  ├─ pqauth/                 # facade: builder, cargo features, re-exports
+│  └─ tools/
+│     ├─ cli/                 # migrate, keys, openapi export
+│     ├─ testkit/             # fakes for ports, fixtures, store conformance suite
+│     └─ xtask/               # CI entry points, client generation
+├─ clients/
+│  └─ ts/                     # generated TypeScript client; framework bindings in milestone 2
+├─ fuzz/                      # cargo-fuzz targets
+├─ tests/                     # cross-crate conformance and interop tests
+└─ spec/                      # this folder</code></pre>
+
+<h2>Decisions</h2>
+
+<article class="decision" id="WS-1">
+  <header><span class="id">WS-1</span><span class="chip agreed">Agreed</span><h3>Cargo workspace with nested folders by role</h3></header>
+  <p>Folders group crates by tier; crate names are flat with a common prefix (<code>pqauth-*</code>). All versions come from one <code>[workspace.dependencies]</code> table, so a dependency version is stated once.</p>
+</article>
+
+<article class="decision" id="WS-2">
+  <header><span class="id">WS-2</span><span class="chip proposed">Proposed</span><h3>Dependency direction is enforced by a CI check</h3></header>
+  <p>An <code>xtask</code> reads <code>cargo metadata</code> and fails if any crate depends upward, if a feature crate depends on another feature crate outside the allowed pairs below, or if anything outside <code>crates/interop/</code> links a classical primitive.</p>
+  <p>Allowed feature-to-feature edges: <code>organizations → access</code>, <code>admin → access</code>, <code>oauth-provider → tokens</code>, <code>scim → organizations</code>. Everything else communicates through kernel contracts (<a href="05-architecture.html#ARC-5">ARC-5</a>).</p>
+</article>
+
+<article class="decision" id="WS-3">
+  <header><span class="id">WS-3</span><span class="chip proposed">Proposed</span><h3>One facade crate carries the cargo features</h3></header>
+  <p>Applications depend on <code>pqauth</code> plus one adapter. Features map one to one to feature crates; none of the larger areas is on by default.</p>
+<pre><code>[dependencies]
+pqauth = { version = "0.1", features = ["credentials", "two-factor", "tokens"] }
+pqauth-axum = "0.1"
+pqauth-store-sqlx = { version = "0.1", features = ["postgres"] }
+pqauth-runtime-tokio = "0.1"</code></pre>
+  <div class="scroll"><table>
+  <thead><tr><th>Facade feature</th><th>Pulls in</th><th>Default</th></tr></thead>
+  <tbody>
+  <tr><td><code>credentials</code></td><td>pqauth-credentials</td><td>on</td></tr>
+  <tr><td><code>oauth-client</code>, <code>passwordless</code>, <code>two-factor</code>, <code>tokens</code>, <code>api-keys</code>, <code>organizations</code>, <code>admin</code>, <code>oauth-provider</code></td><td>the matching feature crate</td><td>off</td></tr>
+  <tr><td><code>suite-cnsa2</code></td><td>switches pqauth-crypto to the CNSA 2.0 suite</td><td>off</td></tr>
+  <tr><td><code>backend-aws-lc</code></td><td>aws-lc-rs for ML-DSA, SHA-2, HMAC, HKDF, AES-GCM (native only)</td><td>off</td></tr>
+  <tr><td><code>interop-classical-jose</code>, <code>interop-classical-webauthn</code> (both milestone 2)</td><td>the quarantined verify-only crates</td><td>off</td></tr>
+  <tr><td><code>tracing</code></td><td>span and event instrumentation</td><td>off</td></tr>
+  </tbody></table></div>
+</article>
+
+<article class="decision" id="WS-4">
+  <header><span class="id">WS-4</span><span class="chip agreed">Agreed</span><h3>Edition 2024; the MSRV is the latest stable release minus two</h3></header>
+  <p>Edition 2024 throughout. The minimum supported Rust version is a rolling policy: the current stable release and the two before it. With stable at 1.100 that is <strong>1.98</strong> today. Each pqauth minor release may raise it to the then-current stable minus two; CI builds on the MSRV and on stable.</p>
+  <p>The floor set by dependencies is lower and leaves room: <code>sqlx</code> 0.9 reports 1.94, <code>sha2</code> 0.11.3 needs 1.88, <code>actix-web</code> 4.21 reports 1.89 (crates.io metadata, 2026-12-05; to be re-checked when the lockfile is first generated).</p>
+  <p><strong>Exception for framework crates.</strong> An adapter or integration crate may declare a higher <code>rust-version</code> when its framework requires one. Topcoat 0.12 requires 1.99, so <code>pqauth-topcoat</code> does too until the rolling floor passes it at the next stable release. Leptos 0.8 (1.88), Dioxus 0.7 (1.83) and Tauri 2.13 (1.92) are under the floor.</p>
+  <p class="alt"><b>Rejected</b> A fixed 1.94 set by the most demanding dependency (the recommendation); 1.99 everywhere.</p>
+</article>
+
+<article class="decision" id="WS-5">
+  <header><span class="id">WS-5</span><span class="chip proposed">Proposed</span><h3>Workspace-wide lints</h3></header>
+<pre><code>[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unreachable_pub = "warn"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+todo = "deny"
+await_holding_lock = "deny"
+large_futures = "warn"
+pedantic = { level = "warn", priority = -1 }</code></pre>
+  <p>Test code relaxes the unwrap and panic lints with a crate-level <code>cfg_attr(test, allow(...))</code>.</p>
+</article>
+
+<article class="decision" id="WS-6">
+  <header><span class="id">WS-6</span><span class="chip proposed">Proposed</span><h3>Target matrix</h3></header>
+  <div class="scroll"><table>
+  <thead><tr><th>Target</th><th>Tiers built</th><th>Crypto backend</th><th>CI</th></tr></thead>
+  <tbody>
+  <tr><td><code>x86_64-unknown-linux-gnu</code>, <code>aarch64-unknown-linux-gnu</code></td><td>all</td><td>RustCrypto; aws-lc-rs optional</td><td>build, test, both backends</td></tr>
+  <tr><td><code>aarch64-apple-darwin</code>, <code>x86_64-pc-windows-msvc</code></td><td>all except Workers adapters</td><td>RustCrypto; aws-lc-rs optional</td><td>build, test</td></tr>
+  <tr><td><code>wasm32-unknown-unknown</code></td><td>foundation, kernel, features, interop, Workers adapters, D1 and KV stores</td><td>RustCrypto only (<code>backend-aws-lc</code> is a compile error)</td><td>build; integration tests under a local Workers runtime</td></tr>
+  </tbody></table></div>
+</article>
+
+<article class="decision" id="WS-7">
+  <header><span class="id">WS-7</span><span class="chip agreed">Agreed</span><h3>The project and its crates are named pqauth</h3></header>
+  <p>The facade crate is <code>pqauth</code> and every other crate is <code>pqauth-*</code>. The names <code>pqauth</code>, <code>pqauth-core</code> and <code>pq-auth</code> were unregistered on crates.io on 2026-12-05; registering them is a milestone 0 task. The repository stays <code>post-quantum-auth-rs</code>.</p>
+  <p class="why"><b>Why</b> Short, describes the library, and the whole name family is available.</p>
+</article>
+
+<h2>What each foundation and kernel crate owns</h2>
+<div class="scroll"><table>
+<thead><tr><th>Crate</th><th>Owns</th><th>Must not contain</th></tr></thead>
+<tbody>
+<tr><td><code>pqauth-types</code></td><td>Identifier newtypes (<code>UserId</code>, <code>SessionId</code>), <code>Email</code>, <code>Timestamp</code>, <code>Secret&lt;T&gt;</code>, the stable error-code enum</td><td>I/O, crypto, HTTP types</td></tr>
+<tr><td><code>pqauth-codec</code></td><td>Strict parsers and encoders: base64url, hex, RFC 3339 UTC, <code>Cookie</code> and <code>Set-Cookie</code>, form encoding, origin and redirect-target parsing</td><td>Anything stateful</td></tr>
+<tr><td><code>pqauth-crypto</code></td><td>Suites, signatures, AEAD, MAC, KDF, password hashing, secret tokens, constant-time comparison, key ring</td><td>Protocol formats (those live in <code>pqauth-jose</code> and features)</td></tr>
+<tr><td><code>pqauth-jose</code></td><td>Compact JWS with ML-DSA, <code>AKP</code> JWK and JWKS, claim validation. Usable on its own by resource servers.</td><td>Any algorithm other than ML-DSA</td></tr>
+<tr><td><code>pqauth-core</code></td><td>Users, sessions, challenges, sign-in completion, rate limiting, hooks, events, the ports, the internal feature contract</td><td><code>http</code> types, SQL text, runtime crates</td></tr>
+<tr><td><code>pqauth-http</code></td><td>Route table to handler dispatch, cookie and bearer transport, origin checks, problem responses, OpenAPI generation, the <code>tower::Service</code> impl</td><td>Business rules</td></tr>
+<tr><td><code>pqauth-store-sql</code></td><td>The <code>SqlExecutor</code> port, dialect handling, statement helpers, the migration runner, kernel repositories</td><td>Database drivers</td></tr>
+</tbody></table></div>
+
+<p class="foot"><span>pqauth architecture spec · draft 6 · 2026-12-07</span><a href="03-dependencies.html">Next: dependency policy</a></p>
+</main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OAuth and OIDC provider · pqauth spec</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="../assets/spec.css">
+</head>
+<body>
+<div class="shell">
+<aside class="side"><div id="nav"><noscript><a href="../index.html">Spec index</a></noscript></div></aside>
+<main>
+
+<header class="page-head">
+  <p class="eyebrow">Feature · pqauth-oauth-provider · milestone 1</p>
+  <h1>OAuth 2.1 and OpenID Connect provider</h1>
+  <p class="lede">Acting as the identity provider for other applications, MCP servers and machine clients, with ML-DSA-signed ID tokens. The largest feature, and the one where post-quantum choices meet the most third-party code.</p>
+</header>
+
+<div class="note upstream"><b class="tag">Upstream</b>
+<p>In 1.7 the old oidcProvider and in-core mcp plugins were removed in favour of <code>@better-auth/oauth-provider</code> (about 22,000 lines) and a thin <code>@better-auth/mcp</code> wrapper. Grants: authorization code, client credentials, refresh. PKCE S256 only. Tokens signed with the jwt plugin's classical keys, or HS256 with the client secret when that plugin is disabled. Client authentication: secret basic and post, <code>private_key_jwt</code> (RS, PS, ES, EdDSA), none. DPoP, dynamic registration, client-ID metadata documents (cimd), resource indicators, back-channel logout, a device-grant extension.</p>
+</div>
+
+<h2>Scope</h2>
+
+<article class="decision" id="OAP-1">
+  <header><span class="id">OAP-1</span><span class="chip agreed">Agreed</span><h3>What is in milestone 1 and what follows</h3></header>
+  <div class="scroll"><table>
+  <thead><tr><th>Capability</th><th>Specification</th><th>When</th></tr></thead>
+  <tbody>
+  <tr><td>Authorization code grant with mandatory PKCE (S256)</td><td>OAuth 2.1 draft, RFC 7636</td><td><span class="chip ms">M1</span></td></tr>
+  <tr><td>Refresh tokens with rotation and reuse detection</td><td>OAuth 2.1 draft, RFC 9700</td><td><span class="chip ms">M1</span></td></tr>
+  <tr><td>Client credentials grant</td><td>RFC 6749</td><td><span class="chip ms">M1</span></td></tr>
+  <tr><td>ID tokens, userinfo, discovery</td><td>OpenID Connect Core and Discovery</td><td><span class="chip ms">M1</span></td></tr>
+  <tr><td>Authorization server metadata</td><td>RFC 8414</td><td><span class="chip ms">M1</span></td></tr>
+  <tr><td>Introspection and revocation</td><td>RFC 7662, RFC 7009</td><td><span class="chip ms">M1</span></td></tr>
+  <tr><td>Resource indicators and JWT access tokens</td><td>RFC 8707, RFC 9068</td><td><span class="chip ms">M1</span></td></tr>
+  <tr><td>Consent records and management</td><td></td><td><span class="chip ms">M1</span></td></tr>
+  <tr><td>Protected resource metadata, for MCP</td><td>RFC 9728</td><td><span class="chip ms">M1</span></td></tr>
+  <tr><td>RP-initiated logout</td><td>OpenID Connect RP-Initiated Logout</td><td><span class="chip ms">M1</span></td></tr>
+  <tr><td>Dynamic client registration</td><td>RFC 7591</td><td><span class="chip later">M2</span></td></tr>
+  <tr><td>Client-ID metadata documents</td><td>OAuth draft, MCP profile</td><td><span class="chip later">M2</span></td></tr>
+  <tr><td>Device authorization grant</td><td>RFC 8628</td><td><span class="chip later">M2</span></td></tr>
+  <tr><td>Back-channel logout</td><td>OpenID Connect Back-Channel Logout</td><td><span class="chip later">M2</span></td></tr>
+  <tr><td>DPoP sender-constrained tokens</td><td>RFC 9449</td><td><span class="chip later">M3</span></td></tr>
+  <tr><td>Implicit and password grants</td><td>Removed in OAuth 2.1</td><td><span class="chip out">Never</span></td></tr>
+  </tbody></table></div>
+</article>
+
+<h2>Tokens</h2>
+
+<article class="decision" id="OAP-2">
+  <header><span class="id">OAP-2</span><span class="chip proposed">Proposed</span><h3>Token formats and lifetimes</h3></header>
+  <div class="scroll"><table>
+  <thead><tr><th>Artefact</th><th>Form</th><th>Default lifetime</th><th>Storage</th></tr></thead>
+  <tbody>
+  <tr><td>Authorization code</td><td><code>pqc_</code> opaque</td><td class="num">60 seconds</td><td>Challenge store, digest, single-use, bound to client, redirect URI and PKCE challenge</td></tr>
+  <tr><td>Access token, default</td><td><code>pqa_</code> opaque</td><td class="num">1 hour</td><td>Digest; validated by introspection</td></tr>
+  <tr><td>Access token, for a resource that asks for JWT</td><td>ML-DSA JWT, <code>typ: at+jwt</code></td><td class="num">10 minutes</td><td>Not stored; <code>jti</code> recorded for revocation lists if enabled</td></tr>
+  <tr><td>Refresh token</td><td><code>pqr_</code> opaque</td><td class="num">30 days, sliding; 90 days absolute</td><td>Digest, with a family id</td></tr>
+  <tr><td>ID token</td><td>ML-DSA JWT</td><td class="num">10 minutes</td><td>Not stored</td></tr>
+  </tbody></table></div>
+  <ul>
+    <li>Refresh rotation: each use issues a new refresh token and marks the old one used. Presenting a used token revokes the whole family and emits a security event. A short grace window (default 10 seconds) lets a retried network request return the same successor once.</li>
+    <li>Tokens are tied to the user session that granted them; ending the session or revoking consent revokes them.</li>
+    <li>JWT access tokens are short because they cannot be revoked before expiry without a deny list.</li>
+  </ul>
+</article>
+
+<article class="decision" id="OAP-3">
+  <header><span class="id">OAP-3</span><span class="chip proposed">Proposed</span><h3>ID tokens are signed with ML-DSA, which knowingly departs from one OIDC requirement</h3></header>
+  <p>OpenID Connect Discovery says <code>id_token_signing_alg_values_supported</code> must include <code>RS256</code>. Ours lists <code>ML-DSA-65</code> (or <code>ML-DSA-87</code>) only. This is a deliberate, documented non-conformance that follows from <a href="../01-principles.html#POL-5">POL-5</a>.</p>
+  <p>What it means for relying parties:</p>
+  <ul>
+    <li>A client library with ML-DSA support (see <a href="tokens.html#TOK-4">TOK-4</a>) works normally.</li>
+    <li>A client using the code flow may, per OIDC Core, trust the ID token because it came from the token endpoint over TLS, and skip signature validation. Many libraries validate regardless and will fail.</li>
+    <li>A client that only needs OAuth (access token plus userinfo) is unaffected.</li>
+    <li>The OpenID Foundation is working on algorithm agility for exactly this transition; the conformance run records this as an expected deviation (<a href="../09-assurance.html#QA-5">QA-5</a>).</li>
+  </ul>
+</article>
+
+<article class="decision" id="OAP-4">
+  <header><span class="id">OAP-4</span><span class="chip agreed">Agreed</span><h3>ID tokens are ML-DSA signed only; there is no symmetric fallback</h3></header>
+  <p>Every ID token is signed with the deployment's ML-DSA key. The <code>HS256</code> mode that OIDC allows and upstream offers is not implemented, so client secrets are always stored as digests and never recoverably.</p>
+  <p><strong>For relying parties whose libraries cannot verify ML-DSA yet:</strong> exchange the code at the token endpoint over TLS and read claims from the userinfo endpoint, or use opaque access tokens with introspection. The documentation carries a table of libraries that verify ML-DSA JWTs.</p>
+  <p class="why"><b>Why</b> One signing path and one posture. It also removes the only reason to keep a client secret in recoverable form.</p>
+  <p class="alt"><b>Rejected</b> Per-client <code>HS256</code> ID tokens, off by default. It was the recommendation; the cost of rejecting it is that some relying parties cannot validate ID tokens locally until their libraries catch up.</p>
+</article>
+
+<h2>Clients</h2>
+
+<article class="decision" id="OAP-5">
+  <header><span class="id">OAP-5</span><span class="chip proposed">Proposed</span><h3>Client types and authentication</h3></header>
+  <div class="scroll"><table>
+  <thead><tr><th>Method</th><th>Support</th></tr></thead>
+  <tbody>
+  <tr><td><code>none</code> (public client)</td><td>Yes, with PKCE and exact redirect URI match</td></tr>
+  <tr><td><code>client_secret_basic</code>, <code>client_secret_post</code></td><td>Yes. Secrets are generated by us (256 bits), shown once, stored as a digest. Clients cannot choose their secret.</td></tr>
+  <tr><td><code>private_key_jwt</code></td><td>With ML-DSA client keys only, registered as an <code>AKP</code> JWKS or a JWKS URI. Assertion <code>jti</code> values are recorded to prevent replay.</td></tr>
+  <tr><td>Mutual TLS</td><td>No</td></tr>
+  </tbody></table></div>
+  <ul>
+    <li>Redirect URIs are compared exactly, with the loopback-port exception for native apps.</li>
+    <li>Clients are created by administrators or, for user-owned clients, by users with a permission. Each has allowed grants, scopes, resources and a consent policy (first-party clients may skip consent).</li>
+    <li>Subject identifiers can be pairwise per client: <code>HMAC(mac/pairwise-subject, sector ‖ user_id)</code>.</li>
+  </ul>
+</article>
+
+<article class="decision" id="OAP-6">
+  <header><span class="id">OAP-6</span><span class="chip later">Milestone 3</span><h3>DPoP is deferred because post-quantum proofs are large</h3></header>
+  <p>A DPoP proof is a JWT carrying the client's public key and a signature, sent on every request. With ML-DSA-65 that is about 2.6 KB of key plus 4.4 KB of signature per request, next to an access token that may itself be 5 KB. That exceeds common header limits. We will not accept classical DPoP proofs as a default (they would need the interop crate and provide classical-strength binding). Revisit when there is a profile for post-quantum sender constraint.</p>
+</article>
+
+<h2>Interaction</h2>
+
+<article class="decision" id="OAP-7">
+  <header><span class="id">OAP-7</span><span class="chip agreed">Agreed</span><h3>pqauth is headless: the application renders login and consent; the server holds the request</h3></header>
+  <p><strong>This holds for the whole library.</strong> pqauth serves JSON and redirects, never HTML. Sign-in, consent, the page an emailed link opens (<a href="passwordless.html#PWL-2">PWL-2</a>) and password reset are the application's pages, at URLs it configures. The library therefore has no template engine, no styling and no HTML-injection surface. Ready-made views may come later as framework components (<a href="../08-adapters.html#ADP-10">ADP-10</a>), not from the core.</p>
+  <ol>
+    <li><code>GET /oauth2/authorize</code> validates the request, stores it in the challenge store as an authorization request, and redirects the browser to the application's authorization page with the request id. It makes no decision about the user, because the session cookie is <code>SameSite=Strict</code> and is not sent on a navigation that started at the relying party (<a href="../06-http-api.html#API-4">API-4</a>).</li>
+    <li>The page calls <code>POST /v1/oauth/requests/{id}/continue</code>, a same-site request that carries the session. The answer is one of <code>sign_in_required</code> (not signed in, or <code>prompt</code> or <code>max_age</code> demand reauthentication), <code>consent_required</code> with the request details, or <code>redirect</code> with the URL that returns the code to the client.</li>
+    <li>The page shows sign-in or consent as needed, using the normal API, and calls <code>continue</code> again.</li>
+    <li>For <code>prompt=none</code> the same call answers <code>redirect</code> with either the code or the <code>login_required</code> / <code>consent_required</code> error; the page follows it without showing anything.</li>
+  </ol>
+  <p><strong>Amended 2026-12-07</strong> for the Strict session cookie. Earlier, <code>authorize</code> itself decided whether to go to sign-in, consent or straight back to the client. The cost of the change is one extra page load for a user who is already signed in and has already consented.</p>
+  <p>The request id is an opaque reference bound to the browser by cookie. Upstream instead round-trips the whole query string through the page with a signature appended.</p>
+</article>
+
+<article class="decision" id="OAP-8">
+  <header><span class="id">OAP-8</span><span class="chip proposed">Proposed</span><h3>Open registration is off by default and tightly bounded when on</h3></header>
+  <ul>
+    <li>Dynamic registration (milestone 2) requires an initial access token unless the application explicitly allows anonymous registration, in which case only public clients with PKCE are created and they are rate limited and expire if unused.</li>
+    <li>Client-ID metadata documents (milestone 2): fetched through the <code>HttpClient</code> port under its outbound rules (<a href="../08-adapters.html#ADP-7">ADP-7</a>), cached per HTTP caching headers, with <code>none</code> or ML-DSA <code>private_key_jwt</code> as the only allowed authentication methods.</li>
+  </ul>
+</article>
+
+<article class="decision" id="OAP-9">
+  <header><span class="id">OAP-9</span><span class="chip proposed">Proposed</span><h3>MCP authorization is a configuration of this feature plus a resource-server helper</h3></header>
+  <ul>
+    <li>Declaring an MCP server registers it as a resource and serves <code>/.well-known/oauth-protected-resource</code> for it.</li>
+    <li>MCP servers written in Rust use <code>pqauth-jose</code> to verify the access token and a helper that produces the RFC 9728 <code>WWW-Authenticate</code> challenge on failure.</li>
+    <li>MCP clients are usually public clients using PKCE; they become practical at scale with client-ID metadata documents in milestone 2.</li>
+  </ul>
+  <div class="note risk"><b class="tag">Interop</b>MCP clients verify nothing about the access token themselves, so ML-DSA does not affect them. MCP servers in other languages need an ML-DSA-capable JWT library or must use opaque tokens with introspection.</div>
+</article>
+
+<h2>Routes</h2>
+<div class="scroll"><table>
+<thead><tr><th>Method and path (under the mount)</th><th>Purpose</th></tr></thead>
+<tbody>
+<tr><td><code>GET /.well-known/openid-configuration</code>, <code>/.well-known/oauth-authorization-server</code></td><td>Discovery</td></tr>
+<tr><td><code>GET /.well-known/oauth-protected-resource[/…]</code></td><td>Resource metadata</td></tr>
+<tr><td><code>GET, POST /oauth2/authorize</code></td><td>Start authorization. Browser-only.</td></tr>
+<tr><td><code>POST /oauth2/token</code></td><td>Code, refresh and client-credentials grants. Form-encoded per the RFC.</td></tr>
+<tr><td><code>GET, POST /oauth2/userinfo</code></td><td>Claims for the access token's subject</td></tr>
+<tr><td><code>POST /oauth2/introspect</code>, <code>POST /oauth2/revoke</code></td><td>Token introspection and revocation, client-authenticated</td></tr>
+<tr><td><code>GET /oauth2/end-session</code></td><td>RP-initiated logout</td></tr>
+<tr><td><code>POST /v1/oauth/requests/{id}/continue</code>, <code>GET /v1/oauth/requests/{id}</code>, <code>POST /v1/oauth/requests/{id}/decision</code></td><td>For the application's authorization and consent pages</td></tr>
+<tr><td><code>GET /v1/oauth/consents</code>, <code>DELETE /v1/oauth/consents/{id}</code></td><td>The user's granted consents</td></tr>
+<tr><td><code>/v1/oauth/clients</code>, <code>/v1/oauth/clients/{id}</code>, <code>/rotate-secret</code></td><td>Client management, permission-gated</td></tr>
+<tr><td><code>/v1/admin/oauth/resources</code></td><td>Resource servers: identifier, token format, lifetimes, allowed scopes</td></tr>
+</tbody></table></div>
+<p>Errors on the <code>/oauth2/*</code> endpoints use the OAuth error format (<code>{"error": "invalid_grant", "error_description": "…"}</code>) as the RFCs require; the <code>/v1/*</code> routes use problem documents.</p>
+
+<h2>Data</h2>
+<div class="scroll"><table>
+<thead><tr><th>Table</th><th>Contents</th></tr></thead>
+<tbody>
+<tr><td><code>pqauth_oauth_clients</code></td><td>Identifier, name, type, secret digest, redirect URIs, post-logout URIs, grants, scopes, authentication method, JWKS or JWKS URI, consent policy, subject type, owner, timestamps</td></tr>
+<tr><td><code>pqauth_oauth_resources</code>, <code>pqauth_oauth_client_resources</code></td><td>Resource identifier, token format and lifetimes, allowed scopes; which clients may request which resources</td></tr>
+<tr><td><code>pqauth_oauth_grants</code></td><td>One row per user, client and consent: scopes, resources, session id, created, revoked</td></tr>
+<tr><td><code>pqauth_oauth_access_tokens</code></td><td>Digest, grant id, scopes, resource, expiry</td></tr>
+<tr><td><code>pqauth_oauth_refresh_tokens</code></td><td>Digest, grant id, family id, used-at, successor, expiry</td></tr>
+<tr><td><code>pqauth_oauth_assertion_ids</code></td><td>Seen <code>jti</code> values for client assertions, with expiry</td></tr>
+</tbody></table></div>
+<p>Signing keys are shared with the tokens feature (<code>pqauth_signing_keys</code>); the provider depends on it.</p>
+
+<p class="foot"><span>pqauth architecture spec · draft 6 · 2026-12-07</span><a href="enterprise.html">Next: enterprise SSO and SCIM</a></p>
+</main>
+</div>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

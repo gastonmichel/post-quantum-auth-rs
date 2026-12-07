@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Upstream feature map · pqauth spec</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="assets/spec.css">
+</head>
+<body>
+<div class="shell">
+<aside class="side"><div id="nav"><noscript><a href="index.html">Spec index</a></noscript></div></aside>
+<main>
+
+<header class="page-head">
+  <p class="eyebrow">Reference</p>
+  <h1>Upstream feature map</h1>
+  <p class="lede">Every feature, plugin and package in better-auth 1.7.29 (commit <code>e87420a</code>), with what happens to it here. Inventory taken from the upstream source tree on 2026-12-05.</p>
+</header>
+
+<h2>How to read the disposition column</h2>
+<div class="scroll"><table>
+<thead><tr><th>Disposition</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><strong>Kernel</strong></td><td>Always present; not optional</td></tr>
+<tr><td><strong>Feature</strong></td><td>A first-party feature crate behind a cargo feature</td></tr>
+<tr><td><strong>Merged</strong></td><td>Folded into another feature or replaced by a general mechanism</td></tr>
+<tr><td><strong>Interop</strong></td><td>Needs a quarantined classical verification crate to be useful today</td></tr>
+<tr><td><strong>Client</strong></td><td>Handled in the client SDK, no server component</td></tr>
+<tr><td><strong>Out</strong></td><td>Not ported</td></tr>
+</tbody></table></div>
+<p>Crypto class: <strong>S</strong> symmetric or hash only; <strong>P</strong> asymmetric we produce (becomes ML-DSA); <strong>T</strong> asymmetric dictated by a third party.</p>
+
+<h2>Core</h2>
+<div class="scroll"><table>
+<thead><tr><th>Upstream feature</th><th>Crypto</th><th>Disposition</th><th>Where</th><th>When</th></tr></thead>
+<tbody>
+<tr><td>Sessions, cookies, freshness, revocation</td><td>S</td><td>Kernel, redesigned</td><td><a href="features/sessions.html">Sessions</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>Cookie cache (compact, JWT, JWE)</td><td>S</td><td>Merged into one sealed format</td><td><a href="features/sessions.html#SES-7">SES-7</a></td><td><span class="chip later">M2</span></td></tr>
+<tr><td>Stateless (no database) mode</td><td>S</td><td>Not ported</td><td><a href="features/sessions.html#SES-8">SES-8</a></td><td><span class="chip out">Out</span></td></tr>
+<tr><td>Email and password sign-up and sign-in</td><td>S</td><td>Feature</td><td><a href="features/credentials.html">Passwords and email</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>Email verification</td><td>S</td><td>Feature, stored single-use tokens</td><td><a href="features/credentials.html#CRD-4">CRD-4</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>Password reset, change, set</td><td>S</td><td>Feature</td><td><a href="features/credentials.html#CRD-5">CRD-5</a>, <a href="features/credentials.html#CRD-6">CRD-6</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>Change email, delete user, update user</td><td>S</td><td>Feature and kernel</td><td><a href="features/credentials.html#CRD-6">CRD-6</a>, <a href="features/credentials.html#CRD-10">CRD-10</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>Social sign-in, 35 providers</td><td>T</td><td>Feature; redirect flow needs no classical code</td><td><a href="features/oauth-client.html">Social and OAuth</a></td><td><span class="chip ms">M1</span> six, rest <span class="chip later">M2</span></td></tr>
+<tr><td>Client-submitted ID tokens</td><td>T</td><td>Interop</td><td><a href="features/oauth-client.html#OAC-3">OAC-3</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>Account linking, list and unlink accounts</td><td>S</td><td>Feature</td><td><a href="features/oauth-client.html#OAC-5">OAC-5</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>Provider access-token retrieval and refresh</td><td>S</td><td>Feature, server-side API first</td><td><a href="features/oauth-client.html#OAC-6">OAC-6</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>Rate limiting</td><td>none</td><td>Kernel</td><td><a href="05-architecture.html#ARC-7">ARC-7</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>Origin and CSRF checks, trusted origins</td><td>none</td><td>Kernel</td><td><a href="06-http-api.html#API-5">API-5</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>Request hooks, database hooks</td><td>none</td><td>Merged into typed hooks and events</td><td><a href="05-architecture.html#ARC-8">ARC-8</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>Additional fields on user and session</td><td>none</td><td>Not ported; application data lives in the application's own tables</td><td><a href="05-architecture.html#ARC-12">ARC-12</a></td><td><span class="chip out">Out</span></td></tr>
+<tr><td>Secondary storage (sessions, rate limits)</td><td>none</td><td>Key-value port; sessions stay in SQL</td><td><a href="07-storage.html#STO-8">STO-8</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>Secret rotation</td><td>S</td><td>Kernel key ring</td><td><a href="04-cryptography.html#CRY-3">CRY-3</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>Generic database adapter with joins and where clauses</td><td>none</td><td>Replaced by SQL repositories</td><td><a href="07-storage.html#STO-2">STO-2</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>Plugin interface</td><td>none</td><td>Out</td><td><a href="01-principles.html#POL-3">POL-3</a></td><td><span class="chip out">Out</span></td></tr>
+</tbody></table></div>
+
+<h2>Plugins in the main package</h2>
+<div class="scroll"><table>
+<thead><tr><th>Plugin</th><th>Upstream size</th><th>Crypto</th><th>Disposition</th><th>Where</th><th>When</th></tr></thead>
+<tbody>
+<tr><td>jwt</td><td class="num">1,605</td><td>P</td><td>Feature, ML-DSA only</td><td><a href="features/tokens.html">Tokens</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>bearer</td><td class="num">162</td><td>S</td><td>Kernel</td><td><a href="06-http-api.html#API-4">API-4</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>two-factor</td><td class="num">2,845</td><td>S</td><td>Feature</td><td><a href="features/two-factor.html">Two-factor</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>username</td><td class="num">856</td><td>S</td><td>Merged into credentials</td><td><a href="features/credentials.html#CRD-9">CRD-9</a></td><td><span class="chip later">M2</span></td></tr>
+<tr><td>magic-link</td><td class="num">539</td><td>S</td><td>Feature</td><td><a href="features/passwordless.html#PWL-1">PWL-1</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>email-otp</td><td class="num">1,900</td><td>S</td><td>Merged with magic-link</td><td><a href="features/passwordless.html#PWL-1">PWL-1</a>, <a href="features/passwordless.html#PWL-4">PWL-4</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>generic-oauth</td><td class="num">2,074</td><td>T, P</td><td>Merged into oauth-client</td><td><a href="features/oauth-client.html#OAC-4">OAC-4</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>organization</td><td class="num">11,080</td><td>none</td><td>Feature</td><td><a href="features/organizations.html">Organizations</a></td><td><span class="chip ms">M1</span>; custom roles <span class="chip later">M2</span></td></tr>
+<tr><td>admin</td><td class="num">2,476</td><td>none</td><td>Feature</td><td><a href="features/organizations.html#ADM-1">ADM-1</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>access</td><td class="num">233</td><td>none</td><td>Feature crate</td><td><a href="features/organizations.html#ACC-1">ACC-1</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>open-api</td><td class="num">1,313</td><td>none</td><td>Kernel</td><td><a href="06-http-api.html#API-10">API-10</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>custom-session, additional-fields</td><td class="num">235</td><td>none</td><td>Merged</td><td><a href="05-architecture.html#ARC-8">ARC-8</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>test-utils</td><td class="num">518</td><td>none</td><td>Testkit crate</td><td><a href="features/platform.html#PLT-1">PLT-1</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>phone-number</td><td class="num">1,403</td><td>S</td><td>Feature</td><td><a href="features/passwordless.html#PWL-5">PWL-5</a></td><td><span class="chip later">M2</span></td></tr>
+<tr><td>anonymous</td><td class="num">569</td><td>none</td><td>Feature</td><td><a href="features/passwordless.html#PWL-6">PWL-6</a></td><td><span class="chip later">M2</span></td></tr>
+<tr><td>one-time-token</td><td class="num">283</td><td>S</td><td>Merged into handoff</td><td><a href="features/passwordless.html#PWL-7">PWL-7</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>multi-session</td><td class="num">450</td><td>S</td><td>Kernel option</td><td><a href="features/sessions.html#SES-9">SES-9</a></td><td><span class="chip later">M2</span></td></tr>
+<tr><td>device-authorization</td><td class="num">1,586</td><td>S</td><td>Merged into provider</td><td><a href="features/oauth-provider.html#OAP-1">OAP-1</a></td><td><span class="chip later">M2</span></td></tr>
+<tr><td>captcha</td><td class="num">718</td><td>none</td><td>Port plus built-ins</td><td><a href="features/platform.html#PLT-4">PLT-4</a></td><td><span class="chip later">M2</span></td></tr>
+<tr><td>haveibeenpwned</td><td class="num">158</td><td>S (SHA-1 lookup)</td><td>Credentials option</td><td><a href="features/credentials.html#CRD-7">CRD-7</a></td><td><span class="chip later">M2</span></td></tr>
+<tr><td>last-login-method</td><td class="num">326</td><td>none</td><td>Client</td><td><a href="features/platform.html#PLT-6">PLT-6</a></td><td><span class="chip later">M2</span></td></tr>
+<tr><td>one-tap</td><td class="num">699</td><td>T</td><td>Interop</td><td><a href="features/oauth-client.html#OAC-9">OAC-9</a></td><td><span class="chip later">M2</span></td></tr>
+<tr><td>oauth-proxy</td><td class="num">829</td><td>S</td><td>On request</td><td><a href="features/oauth-client.html#OAC-9">OAC-9</a></td><td><span class="chip later">M3</span></td></tr>
+<tr><td>oauth-popup (experimental)</td><td class="num">788</td><td>S</td><td>Out</td><td><a href="features/platform.html#PLT-8">PLT-8</a></td><td><span class="chip out">Out</span></td></tr>
+<tr><td>siwe</td><td class="num">689</td><td>T (secp256k1)</td><td>Out</td><td><a href="features/platform.html#PLT-8">PLT-8</a></td><td><span class="chip out">Out</span></td></tr>
+</tbody></table></div>
+
+<h2>Sibling packages</h2>
+<div class="scroll"><table>
+<thead><tr><th>Package</th><th>Upstream size</th><th>Crypto</th><th>Disposition</th><th>Where</th><th>When</th></tr></thead>
+<tbody>
+<tr><td>passkey</td><td class="num">2,199</td><td>T</td><td>Feature, ML-DSA first; classical as a second factor only</td><td><a href="features/passkeys.html#PKY-8">PKY-8</a></td><td><span class="chip later">M2</span></td></tr>
+<tr><td>api-key</td><td class="num">4,870</td><td>S</td><td>Feature</td><td><a href="features/tokens.html#AKY-1">AKY-1</a></td><td><span class="chip ms">M1</span>; quotas <span class="chip later">M2</span></td></tr>
+<tr><td>oauth-provider</td><td class="num">22,333</td><td>P, T, S</td><td>Feature</td><td><a href="features/oauth-provider.html">Provider</a></td><td><span class="chip ms">M1</span> core; rest <span class="chip later">M2, M3</span></td></tr>
+<tr><td>mcp</td><td class="num">597</td><td>P</td><td>Merged into provider</td><td><a href="features/oauth-provider.html#OAP-9">OAP-9</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>cimd</td><td class="num">2,445</td><td>T</td><td>Merged into provider</td><td><a href="features/oauth-provider.html#OAP-8">OAP-8</a></td><td><span class="chip later">M2</span></td></tr>
+<tr><td>sso</td><td class="num">10,399</td><td>T, P</td><td>Feature, OIDC only; SAML not ported</td><td><a href="features/enterprise.html">Enterprise</a></td><td><span class="chip later">M3</span></td></tr>
+<tr><td>scim</td><td class="num">13,060</td><td>S</td><td>Feature</td><td><a href="features/enterprise.html#ENT-5">ENT-5</a></td><td><span class="chip later">M3</span></td></tr>
+<tr><td>i18n</td><td class="num">1,385</td><td>none</td><td>Client, optional catalogue</td><td><a href="features/platform.html#PLT-5">PLT-5</a></td><td><span class="chip later">M2</span></td></tr>
+<tr><td>redis-storage</td><td class="num">193</td><td>none</td><td>Key-value implementation</td><td><a href="07-storage.html#STO-8">STO-8</a></td><td><span class="chip later">M2</span></td></tr>
+<tr><td>expo, electron</td><td class="num">3,961</td><td>S</td><td>Client plus handoff</td><td><a href="features/platform.html#PLT-7">PLT-7</a></td><td><span class="chip later">M2</span></td></tr>
+<tr><td>stripe</td><td class="num">4,235</td><td>S</td><td>Out</td><td><a href="features/platform.html#PLT-8">PLT-8</a></td><td><span class="chip out">Out</span></td></tr>
+<tr><td>telemetry</td><td class="num">960</td><td>none</td><td>Out</td><td><a href="features/platform.html#PLT-8">PLT-8</a></td><td><span class="chip out">Out</span></td></tr>
+<tr><td>drizzle, kysely, prisma, mongo, memory adapters</td><td class="num">9,159</td><td>none</td><td>Replaced by sqlx and D1</td><td><a href="07-storage.html">Storage</a></td><td><span class="chip ms">M1</span></td></tr>
+<tr><td>cli</td><td class="num">not measured</td><td>none</td><td>Own CLI</td><td><a href="features/platform.html#PLT-3">PLT-3</a></td><td><span class="chip ms">M1</span></td></tr>
+</tbody></table></div>
+<p>Sizes are non-test TypeScript lines in the upstream plugin or package, as counted during the inventory.</p>
+
+<h2>Where classical cryptography appears upstream, and what we do</h2>
+<div class="scroll"><table>
+<thead><tr><th>Upstream use</th><th>Algorithm</th><th>Here</th></tr></thead>
+<tbody>
+<tr><td>jwt plugin signing keys; everything built on them (provider tokens, logout tokens, MCP)</td><td>EdDSA default; ES256, ES512, PS256, RS256</td><td>ML-DSA-65 or ML-DSA-87</td></tr>
+<tr><td>Passkey credentials</td><td>EdDSA, ES256, RS256 from authenticators</td><td>ML-DSA requested first; classical only with <code>interop-classical-webauthn</code> and only as a second factor, milestone 2 (<a href="features/passkeys.html#PKY-8">PKY-8</a>)</td></tr>
+<tr><td>ID tokens from Google, Apple, Microsoft, Cognito, Facebook, Kakao (client-submitted)</td><td>RS256</td><td>Only with <code>interop-classical-jose</code>, milestone 2</td></tr>
+<tr><td>ID tokens in the redirect flow</td><td>RS256, not verified upstream</td><td>Not verified by default either; TLS to the token endpoint is the trust anchor</td></tr>
+<tr><td><code>private_key_jwt</code> client assertions, outgoing and incoming</td><td>RS, PS, ES, EdDSA</td><td>ML-DSA only</td></tr>
+<tr><td>DPoP proofs</td><td>EdDSA, ES256, ES512, PS256, RS256</td><td>Deferred</td></tr>
+<tr><td>SAML assertions</td><td>RSA and ECDSA XML signatures</td><td>Not ported (<a href="features/enterprise.html#ENT-4">ENT-4</a>)</td></tr>
+<tr><td>SAML request signing and assertion decryption</td><td>RSA service-provider key</td><td>Not ported</td></tr>
+<tr><td>Apple client secret</td><td>ES256 JWT, supplied by the operator upstream too</td><td>Supplied by the operator</td></tr>
+<tr><td>Wallet sign-in</td><td>secp256k1, verified in an application callback</td><td>Out</td></tr>
+</tbody></table></div>
+
+<h2>Where symmetric cryptography changes</h2>
+<div class="scroll"><table>
+<thead><tr><th>Use</th><th>Upstream</th><th>Here</th></tr></thead>
+<tbody>
+<tr><td>Password hashing</td><td>scrypt N=16384, r=16, p=1</td><td>Argon2id, PHC string, rehash on sign-in</td></tr>
+<tr><td>Session token at rest</td><td>Plaintext</td><td>Digest</td></tr>
+<tr><td>Session cookie integrity</td><td>HMAC-SHA-256 signature, key does not rotate</td><td>None needed; 256-bit token looked up by digest</td></tr>
+<tr><td>Encryption at rest</td><td>XChaCha20-Poly1305, key is SHA-256 of the secret string</td><td>Same cipher (level 3), HKDF purpose keys, versioned envelope with associated data</td></tr>
+<tr><td>Email verification token</td><td>HS256 JWT, not single-use</td><td>Stored random token, single-use</td></tr>
+<tr><td>One-time codes at rest</td><td>Plaintext by default</td><td>Keyed MAC, always</td></tr>
+<tr><td>Cookie cache</td><td>Three formats, including <code>A256CBC-HS512</code> JWE</td><td>One sealed format, optional</td></tr>
+<tr><td>TOTP</td><td>HMAC-SHA-1</td><td>HMAC-SHA-256 only, no SHA-1 mode (<a href="features/two-factor.html#TFA-2">TFA-2</a>)</td></tr>
+</tbody></table></div>
+
+<p class="foot"><span>pqauth architecture spec · draft 6 · 2026-12-07</span><a href="10-roadmap.html">Next: roadmap</a></p>
+</main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pqauth architecture spec</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="assets/spec.css">
+</head>
+<body>
+<div class="shell">
+<aside class="side"><div id="nav"><noscript><p><a href="decisions.html">Decisions</a> · <a href="upstream-map.html">Upstream map</a> · <a href="10-roadmap.html">Roadmap</a></p></noscript></div></aside>
+<main>
+
+<header class="page-head">
+  <p class="eyebrow">Architecture spec · draft 6 · 2026-12-07</p>
+  <h1>A post-quantum authentication library for Rust</h1>
+  <p class="lede">The feature set of better-auth, redesigned as a Rust cargo workspace that issues only post-quantum signatures, keeps a small audited-by-policy dependency tree, and runs on axum, actix-web and Cloudflare Workers. Working name: <code>pqauth</code>.</p>
+</header>
+
+<h2>Where this draft stands</h2>
+<p>This is a design to argue with, not a finished plan. Three kinds of statement appear throughout, each marked with a chip:</p>
+<ul>
+  <li><span class="chip agreed">Agreed</span> what you decided in the brief and in six rounds of questions.</li>
+  <li><span class="chip proposed">Proposed</span> my recommendation, written concretely so it can be judged. Any of these can be overturned.</li>
+  <li><span class="chip open">Open</span> points that need your answer. There are none at the moment: the twelve from draft 1 were settled on 2026-12-06 and are listed on the <a href="decisions.html">decisions page</a>.</li>
+</ul>
+<p>No code has been written. The repository contains this folder only.</p>
+
+<h2>What you have decided so far</h2>
+<div class="scroll"><table>
+<thead><tr><th>Topic</th><th>Decision</th><th>Record</th></tr></thead>
+<tbody>
+<tr><td>Post-quantum boundary</td><td>The core and everything we issue is post-quantum only. Classical algorithms appear solely as verify-only code in separately named, opt-in interop crates.</td><td><a href="01-principles.html#POL-1">POL-1</a></td></tr>
+<tr><td>API</td><td>Our own versioned API and our own client. better-auth is the feature reference, not the wire contract.</td><td><a href="01-principles.html#POL-2">POL-2</a></td></tr>
+<tr><td>Plugins</td><td>First-party features only. No public plugin interface, no runtime loading.</td><td><a href="01-principles.html#POL-3">POL-3</a>, <a href="05-architecture.html#ARC-4">ARC-4</a></td></tr>
+<tr><td>Hosts</td><td>tower-based; axum, actix-web and Cloudflare Workers from the start; tokio opt-in; room for gRPC later.</td><td><a href="01-principles.html#POL-4">POL-4</a></td></tr>
+<tr><td>Crypto implementation</td><td>Pure-Rust RustCrypto by default, with an opt-in aws-lc-rs backend on native targets.</td><td><a href="04-cryptography.html#CRY-1">CRY-1</a></td></tr>
+<tr><td>Security level</td><td>ML-DSA-65 by default; a build-time CNSA 2.0 suite with ML-DSA-87. ML-KEM-768 and ML-KEM-1024 are reserved names with no code yet.</td><td><a href="04-cryptography.html#CRY-2">CRY-2</a></td></tr>
+<tr><td>Storage</td><td>sqlx for Postgres and SQLite, plus a separate driver for Cloudflare D1, in milestone 1; MySQL in milestone 2.</td><td><a href="07-storage.html#STO-1">STO-1</a>, <a href="07-storage.html#STO-10">STO-10</a></td></tr>
+<tr><td>Milestone 1</td><td>The baseline plus ML-DSA tokens and API keys, organizations and admin, and the OAuth/OIDC provider. Passkeys move to milestone 2; milestone 1 contains no classical code.</td><td><a href="10-roadmap.html#RM-1">RM-1</a>, <a href="features/passkeys.html#PKY-7">PKY-7</a></td></tr>
+<tr><td>Structure</td><td>A cargo workspace with nested folders by role, named <code>pqauth</code>.</td><td><a href="02-workspace.html#WS-1">WS-1</a>, <a href="02-workspace.html#WS-7">WS-7</a></td></tr>
+<tr><td>Passwords</td><td>Argon2id in every suite, including CNSA 2.0; NFKC-normalised first; 15 characters minimum by default; no administrator set-password route. Hashing defaults: 64 MiB and 3 passes on native, 19 MiB and 2 passes on Workers.</td><td><a href="04-cryptography.html#CRY-12">CRY-12</a>, <a href="features/credentials.html#CRD-3">CRD-3</a>, <a href="features/credentials.html#CRD-2">CRD-2</a>, <a href="features/organizations.html#ADM-4">ADM-4</a></td></tr>
+<tr><td>Sign-up and linking</td><td>Email verification first, and sign-up never reveals whether an address is registered. A provider is linked automatically only when both sides have a verified email and the provider is trusted.</td><td><a href="features/credentials.html#CRD-1">CRD-1</a>, <a href="features/oauth-client.html#OAC-5">OAC-5</a></td></tr>
+<tr><td>Sessions</td><td>Defaults: 7 days idle, 30 days absolute, 15 minutes fresh.</td><td><a href="features/sessions.html#SES-2">SES-2</a></td></tr>
+<tr><td>Phishing</td><td>Milestone 1: an unknown browser must be confirmed by a same-browser email link, on by default, with no typeable code. Milestone 2: passkeys, classical ones as a second factor only.</td><td><a href="features/sessions.html#SES-10">SES-10</a>, <a href="features/passkeys.html#PKY-8">PKY-8</a></td></tr>
+<tr><td>Signing keys</td><td>Sealed in the database by default; AWS KMS and Google Cloud KMS signers in milestone 1 as first-party thin clients.</td><td><a href="04-cryptography.html#CRY-4">CRY-4</a>, <a href="04-cryptography.html#CRY-13">CRY-13</a></td></tr>
+<tr><td>Secondary storage</td><td>A key-value port for rate-limit counters and caches only; local fallback when it is unreachable.</td><td><a href="07-storage.html#STO-8">STO-8</a></td></tr>
+<tr><td>Application data</td><td>None in pqauth tables. No impersonation. Account deletion is a server-side call, not a user route.</td><td><a href="05-architecture.html#ARC-12">ARC-12</a>, <a href="features/organizations.html#ADM-3">ADM-3</a>, <a href="features/credentials.html#CRD-10">CRD-10</a></td></tr>
+<tr><td>Identifiers</td><td>UUIDv7 with no type prefix; native <code>uuid</code> column on Postgres.</td><td><a href="07-storage.html#STO-5">STO-5</a>, <a href="07-storage.html#STO-4">STO-4</a></td></tr>
+<tr><td>User interface</td><td>None. pqauth is headless; the application renders every page.</td><td><a href="features/oauth-provider.html#OAP-7">OAP-7</a></td></tr>
+<tr><td>Toolchain and release</td><td>MSRV is the latest stable minus two. An independent security review is required before 1.0.</td><td><a href="02-workspace.html#WS-4">WS-4</a>, <a href="09-assurance.html#QA-8">QA-8</a></td></tr>
+<tr><td>Wire details</td><td><code>snake_case</code> fields; an anonymous session read returns 200 with null.</td><td><a href="06-http-api.html#API-13">API-13</a></td></tr>
+<tr><td>Clients</td><td>Generated TypeScript client in milestone 1 from our own generator. Framework bindings, a Rust client, and Topcoat, Leptos, Dioxus and Tauri integrations in milestone 2.</td><td><a href="06-http-api.html#API-11">API-11</a>, <a href="08-adapters.html#ADP-14">ADP-14</a></td></tr>
+<tr><td>Topcoat</td><td>A host adapter whose session token Topcoat can read natively; native and Workers from its first release.</td><td><a href="08-adapters.html#ADP-10">ADP-10</a> to <a href="08-adapters.html#ADP-13">ADP-13</a></td></tr>
+<tr><td>Database behaviour</td><td>One code path with no interactive transactions. Migrations run only when asked, and the server refuses to serve an outdated schema. Expired rows are removed by an explicit call.</td><td><a href="07-storage.html#STO-3">STO-3</a>, <a href="07-storage.html#STO-7">STO-7</a>, <a href="07-storage.html#STO-9">STO-9</a></td></tr>
+<tr><td>Audit</td><td>Typed events for every security-relevant action. pqauth does not store them; the application's sink does.</td><td><a href="features/platform.html#PLT-2">PLT-2</a></td></tr>
+<tr><td>Cookies</td><td>The session cookie is <code>SameSite=Strict</code>; Lax is an option.</td><td><a href="06-http-api.html#API-4">API-4</a></td></tr>
+<tr><td>Email and identifiers</td><td>An email change needs approval from both addresses. Emailed sign-in links do not create accounts by default. Usernames wait for milestone 2.</td><td><a href="features/credentials.html#CRD-6">CRD-6</a>, <a href="features/passwordless.html#PWL-3">PWL-3</a>, <a href="features/credentials.html#CRD-9">CRD-9</a></td></tr>
+<tr><td>Second factor</td><td>Optional for users, required for administrators. "Do not ask again on this device" lasts 30 days and is never offered to administrators.</td><td><a href="features/two-factor.html#TFA-8">TFA-8</a>, <a href="features/two-factor.html#TFA-5">TFA-5</a></td></tr>
+<tr><td>Strictness</td><td>TOTP is HMAC-SHA-256 only. ID tokens are ML-DSA only. No stateless sessions. No SAML. No import from better-auth.</td><td><a href="features/two-factor.html#TFA-2">TFA-2</a>, <a href="features/oauth-provider.html#OAP-4">OAP-4</a>, <a href="features/sessions.html#SES-8">SES-8</a>, <a href="features/enterprise.html#ENT-4">ENT-4</a>, <a href="features/credentials.html#CRD-8">CRD-8</a></td></tr>
+</tbody></table></div>
+
+<h2>The design in one page</h2>
+<div class="layers">
+  <div class="layer"><div class="name">Application</div><div class="crates"><span class="crate">your axum / actix-web / Workers app</span><span class="crate">your sign-in pages, emails, hooks</span></div></div>
+  <div class="layer"><div class="name">Adapters</div><div class="crates"><span class="crate">pqauth-axum</span><span class="crate">pqauth-actix</span><span class="crate">pqauth-workers</span><span class="crate">store-sqlx</span><span class="crate">store-d1</span><span class="crate">runtime-tokio</span></div></div>
+  <div class="layer"><div class="name">Features</div><div class="crates"><span class="crate">credentials</span><span class="crate">oauth-client</span><span class="crate">passwordless</span><span class="crate">two-factor</span><span class="crate">tokens</span><span class="crate">api-keys</span><span class="crate">organizations</span><span class="crate">admin</span><span class="crate">oauth-provider</span></div></div>
+  <div class="layer"><div class="name">Quarantine</div><div class="crates"><span class="crate q">interop-classical-jose (milestone 2)</span><span class="crate q">interop-classical-webauthn (milestone 2)</span></div></div>
+  <div class="layer"><div class="name">Kernel</div><div class="crates"><span class="crate">operations</span><span class="crate">sessions</span><span class="crate">challenges</span><span class="crate">sign-in gate</span><span class="crate">rate limits</span><span class="crate">events</span><span class="crate">HTTP binding</span></div></div>
+  <div class="layer"><div class="name">Foundation</div><div class="crates"><span class="crate">types</span><span class="crate">codec</span><span class="crate">crypto: ML-DSA, Argon2id, AEAD, HKDF</span><span class="crate">jose: RFC 9964</span></div></div>
+</div>
+<p class="layers-caption">Dependencies point downward. The red tier is the only place classical verification code may be linked. It is empty in milestone 1.</p>
+
+<p>The ideas that shape everything else:</p>
+<ul>
+  <li><strong>Sessions are opaque 256-bit tokens</strong> stored as digests. ML-DSA signatures are 3.3 KB, too large for cookies, so signed tokens are reserved for service-to-service use.</li>
+  <li><strong>Logic is written as transport-neutral operations</strong> that return effects. HTTP is one binding; gRPC can be another.</li>
+  <li><strong>One challenge store</strong> holds every short-lived, single-use secret, with consumption that is atomic on every database.</li>
+  <li><strong>Every sign-in ends in one kernel function</strong> that runs gates (second factor, bans, policies) and records how strong the authentication was, including whether a classical algorithm was involved.</li>
+  <li><strong>No interactive transactions</strong>, so the same code runs on D1.</li>
+  <li><strong>The route table is data</strong>, and it generates the OpenAPI document and the TypeScript client.</li>
+</ul>
+
+<h2>Findings from the research that you should know</h2>
+<div class="note risk"><b class="tag">Maturity</b>
+<p>Every pure-Rust ML-DSA and ML-KEM implementation is unaudited today. RustCrypto's <code>ml-dsa</code> is at 0.1.2 and had three advisories during its release candidates, all fixed. The spec treats this as the main technical risk and answers it with pinned versions, standard test vectors on every build, a second backend to compare against, and an external audit before 1.0.</p>
+</div>
+<ul>
+  <li><strong>ML-DSA in JWTs is a finished standard</strong> (RFC 9964, May 2026). Encryption (JWE with ML-KEM), SLH-DSA and composite signatures for JOSE are still drafts, so the design uses none of them.</li>
+  <li><strong>No large identity provider signs with a post-quantum algorithm.</strong> Google, Apple and Microsoft advertise RS256 only. The redirect flow still works without classical code, because OIDC lets a client trust an ID token that came straight from the token endpoint over TLS.</li>
+  <li><strong>Post-quantum passkeys barely exist.</strong> One password manager creates them; no platform authenticator or certified security key does. Milestone 1 therefore answers phishing with same-browser device confirmation, and milestone 2 adds passkeys, with classical ones accepted only as a second factor.</li>
+  <li><strong>Our provider will not be strictly OIDC-conformant</strong>, because the specification requires RS256 support. This is recorded as a deliberate deviation.</li>
+  <li><strong>Two Rust ports of better-auth already exist</strong>, both wire-compatible with the JS client and both using classical cryptography. Neither is post-quantum, which is the reason for this project.</li>
+</ul>
+
+<h2>Pages</h2>
+<div class="grid2">
+  <div class="card"><h3><a href="decisions.html">Decisions and open questions</a></h3><p>Every decision by status. Start here for what needs your answer.</p></div>
+  <div class="card"><h3><a href="upstream-map.html">Upstream feature map</a></h3><p>Each better-auth feature and plugin, and what happens to it.</p></div>
+  <div class="card"><h3><a href="01-principles.html">Principles and PQ policy</a></h3><p>Goals, the exact post-quantum line, non-goals, threat model.</p></div>
+  <div class="card"><h3><a href="02-workspace.html">Workspace layout</a></h3><p>Crate tiers, folder tree, cargo features, lints, targets.</p></div>
+  <div class="card"><h3><a href="03-dependencies.html">Dependency policy</a></h3><p>The allowlist, what we write ourselves, supply-chain gates.</p></div>
+  <div class="card"><h3><a href="04-cryptography.html">Cryptography</a></h3><p>Suites, backends, keys, token and envelope formats.</p></div>
+  <div class="card"><h3><a href="05-architecture.html">Kernel architecture</a></h3><p>Operations, effects, ports, the feature contract, the pipeline.</p></div>
+  <div class="card"><h3><a href="06-http-api.html">HTTP API and client</a></h3><p>Conventions, errors, transports, OpenAPI, the client SDK.</p></div>
+  <div class="card"><h3><a href="07-storage.html">Storage</a></h3><p>sqlx and D1, the executor port, schema, migrations.</p></div>
+  <div class="card"><h3><a href="08-adapters.html">Adapters and runtimes</a></h3><p>tower service, axum, actix-web, Workers, tokio, outbound HTTP.</p></div>
+  <div class="card"><h3><a href="09-assurance.html">Assurance and testing</a></h3><p>Vector tests, fuzzing, conformance, release gates.</p></div>
+  <div class="card"><h3><a href="10-roadmap.html">Roadmap</a></h3><p>Milestones, the six slices of milestone 1, standing risks.</p></div>
+</div>
+
+<h3>Features</h3>
+<div class="grid2">
+  <div class="card"><h3><a href="features/sessions.html">Sessions</a></h3><p>Tokens, lifetimes, step-up, revocation.</p></div>
+  <div class="card"><h3><a href="features/credentials.html">Passwords and email</a></h3><p>Sign-up, verification, reset. Usernames in milestone 2.</p></div>
+  <div class="card"><h3><a href="features/oauth-client.html">Social and OAuth sign-in</a></h3><p>Providers, linking, the interop boundary.</p></div>
+  <div class="card"><h3><a href="features/passwordless.html">Passwordless</a></h3><p>Magic links, codes, anonymous users, handoff.</p></div>
+  <div class="card"><h3><a href="features/two-factor.html">Two-factor</a></h3><p>TOTP, recovery codes, trusted devices.</p></div>
+  <div class="card"><h3><a href="features/passkeys.html">Passkeys</a></h3><p>Milestone 2; classical ones as a second factor only.</p></div>
+  <div class="card"><h3><a href="features/tokens.html">Tokens and API keys</a></h3><p>ML-DSA JWTs, JWKS, key rotation, API keys.</p></div>
+  <div class="card"><h3><a href="features/organizations.html">Organizations and admin</a></h3><p>Tenancy, roles, invitations, operator tools.</p></div>
+  <div class="card"><h3><a href="features/oauth-provider.html">OAuth and OIDC provider</a></h3><p>Being an identity provider; MCP.</p></div>
+  <div class="card"><h3><a href="features/enterprise.html">Enterprise SSO and SCIM</a></h3><p>Milestone 3; OIDC connections only.</p></div>
+  <div class="card"><h3><a href="features/platform.html">Platform features</a></h3><p>Audit events, CLI, smaller plugins, what is out.</p></div>
+</div>
+
+<h2>Reference points</h2>
+<div class="scroll"><table>
+<thead><tr><th>Item</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>Upstream reference</td><td>better-auth 1.7.29, commit <code>e87420a</code>, 2026-12-04</td></tr>
+<tr><td>Toolchain at time of writing</td><td>Rust 1.100, edition 2024</td></tr>
+<tr><td>Standards relied on</td><td>FIPS 203, FIPS 204, RFC 9964 (ML-DSA for JOSE and COSE), RFC 9106 (Argon2), OAuth 2.1 draft, OpenID Connect Core, WebAuthn Level 3, RFC 9457 (problem details)</td></tr>
+<tr><td>Crate versions quoted</td><td>As listed on crates.io on 2026-12-05; re-check when the lockfile is first generated</td></tr>
+<tr><td>Licence</td><td>MIT, as in the repository</td></tr>
+</tbody></table></div>
+
+<p class="foot"><span>pqauth architecture spec · draft 6 · 2026-12-07</span><a href="decisions.html">Next: decisions and open questions</a></p>
+</main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

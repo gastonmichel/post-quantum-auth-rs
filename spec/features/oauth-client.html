@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Social and OAuth sign-in · pqauth spec</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="../assets/spec.css">
+</head>
+<body>
+<div class="shell">
+<aside class="side"><div id="nav"><noscript><a href="../index.html">Spec index</a></noscript></div></aside>
+<main>
+
+<header class="page-head">
+  <p class="eyebrow">Feature · pqauth-oauth-client · milestone 1</p>
+  <h1>Social and OAuth sign-in</h1>
+  <p class="lede">Signing in through someone else's identity provider, and linking those identities to a local user. This is where the post-quantum line meets a classical world.</p>
+</header>
+
+<div class="note upstream"><b class="tag">Upstream</b>
+<p>35 built-in providers in core plus a generic-oauth plugin with OIDC discovery. In the redirect flow no built-in provider verifies the ID token signature; it is decoded and trusted because it arrived over TLS from the token endpoint. Signatures are verified only for ID tokens the client submits directly (seven providers, all RS256). State is a signed cookie plus a verification row. Access and refresh tokens can be encrypted at rest; the ID token is stored in plaintext even then.</p>
+</div>
+
+<h2>Decisions</h2>
+
+<article class="decision" id="OAC-1">
+  <header><span class="id">OAC-1</span><span class="chip proposed">Proposed</span><h3>Authorization code with PKCE, always</h3></header>
+  <ul>
+    <li>PKCE S256 on every flow, including providers that do not require it. SHA-256 here is mandated by RFC 7636.</li>
+    <li><code>state</code> is a random value whose digest keys a challenge row holding the sealed PKCE verifier, nonce, redirect targets and (for linking) the initiating user. The row is single-use and expires after 10 minutes.</li>
+    <li>A <code>__Host-</code> cookie binds the flow to the browser that started it; the callback requires both. It is <code>SameSite=Lax</code>, or <code>None</code> for a provider that answers with <code>form_post</code> (<a href="../06-http-api.html#API-4">API-4</a>).</li>
+    <li>For OIDC providers a <code>nonce</code> is always sent and checked. The <code>iss</code> response parameter (RFC 9207) is checked when the provider sends it.</li>
+    <li>Token and userinfo requests never follow redirects.</li>
+  </ul>
+</article>
+
+<article class="decision" id="OAC-2">
+  <header><span class="id">OAC-2</span><span class="chip proposed">Proposed</span><h3>The redirect flow needs no classical cryptography in our code</h3></header>
+  <p>Identity comes from the provider's userinfo endpoint, or from the ID token returned by the token endpoint. OpenID Connect Core (section 3.1.3.7) allows a client to rely on TLS server validation instead of checking the ID token signature when the token came directly from the token endpoint. We take that option: the claims (<code>iss</code>, <code>aud</code>, <code>exp</code>, <code>nonce</code>, <code>azp</code>) are validated; the RS256 signature is not, unless an interop verifier is installed, in which case it is checked as well.</p>
+  <p>So Google, Microsoft, Apple, GitHub and the rest work with every interop feature off. The trust anchor in this flow is the TLS connection to the provider, which is classical on the provider's side today regardless of what we do. The resulting session method is recorded with strength <code>classical</code>.</p>
+</article>
+
+<article class="decision" id="OAC-3">
+  <header><span class="id">OAC-3</span><span class="chip agreed">Agreed</span><h3>ID tokens submitted by the client require the interop crate, which is built in milestone 2</h3></header>
+  <p><strong>Timing.</strong> <code>pqauth-interop-classical-jose</code> and this route are milestone 2, alongside Google One Tap and native SDK sign-in. Milestone 1 offers social sign-in through the redirect flow only (<a href="#OAC-2">OAC-2</a>), on the web and, through the system browser, on mobile.</p>
+  <p>Native Google and Apple SDKs and Google One Tap hand an ID token to the app, which posts it to the server. Nothing but the signature vouches for such a token. The route <code>POST /v1/sign-in/oauth/{provider}/id-token</code> exists only when <code>interop-classical-jose</code> is enabled (or the provider signs with ML-DSA). Without it the capabilities document does not list the method.</p>
+  <ul>
+    <li>Algorithms are taken from the provider definition, never from the token header.</li>
+    <li>Checks: issuer, audience, expiry, maximum age, nonce (required, not optional as upstream), and provider-specific claims such as Google's hosted domain.</li>
+    <li>JWKS documents are cached with a bounded lifetime and refetched once on an unknown key id.</li>
+    <li>Access or refresh tokens supplied by the client alongside the ID token are ignored. Upstream stores them unverified.</li>
+  </ul>
+</article>
+
+<article class="decision" id="OAC-4">
+  <header><span class="id">OAC-4</span><span class="chip agreed">Agreed</span><h3>Providers are data on top of two generic engines</h3></header>
+  <p>Two engines: generic OpenID Connect (configured by discovery URL) and generic OAuth 2 (explicit endpoints plus a profile mapping). A built-in provider is a constant definition: endpoints, default scopes, client authentication method, and a function from the profile JSON to <code>{subject, email, email_verified, name, picture}</code>.</p>
+  <div class="scroll"><table>
+  <thead><tr><th>Milestone</th><th>Providers</th></tr></thead>
+  <tbody>
+  <tr><td><span class="chip ms">M1</span></td><td>Generic OIDC, generic OAuth 2, Google, Microsoft, Apple, GitHub, GitLab, Discord</td></tr>
+  <tr><td><span class="chip later">M2</span></td><td>The rest of upstream's list as data-only additions: Atlassian, Cloudflare, Cognito, Dropbox, Facebook, Figma, Hugging Face, Kakao, Kick, Linear, LINE, LinkedIn, Naver, Notion, PayPal, Polar, Railway, Reddit, Roblox, Salesforce, Slack, Spotify, TikTok, Twitch, Twitter/X, Vercel, VK, Zoom, plus Auth0, Keycloak, Okta, Entra ID helpers</td></tr>
+  <tr><td><span class="chip out">Out</span></td><td>WeChat (secret in query string, non-standard flow) unless requested</td></tr>
+  </tbody></table></div>
+</article>
+
+<article class="decision" id="OAC-5">
+  <header><span class="id">OAC-5</span><span class="chip agreed">Agreed</span><h3>Linking a provider to an existing account</h3></header>
+  <ul>
+    <li><strong>Explicit linking</strong> (a signed-in user adds a provider) requires a fresh session. The link is recorded against the initiating user only if that session still exists at callback time. The flow record holds the session id and the server looks it up, because the callback request carries no session cookie (<a href="../06-http-api.html#API-4">API-4</a>).</li>
+    <li><strong>Implicit linking</strong> (signing in with a provider whose email matches an existing account) happens only when all hold: the provider asserts the email is verified, the provider is on the application's trusted list, and the local account's email is verified. Otherwise the response is <code>account_link_required</code>: the user signs in with an existing method first and links from there.</li>
+    <li>An identity is unique on <code>(provider, subject)</code>, enforced by the database. Upstream has no such constraint and detects duplicates by fetching two rows.</li>
+    <li>Unlinking the last sign-in method is refused (<code>409 last_sign_in_method</code>).</li>
+  </ul>
+</article>
+
+<article class="decision" id="OAC-6">
+  <header><span class="id">OAC-6</span><span class="chip proposed">Proposed</span><h3>Provider tokens are sealed or not stored</h3></header>
+  <ul>
+    <li>Storing provider access and refresh tokens is off by default. Applications that call provider APIs turn it on per provider.</li>
+    <li>When stored, tokens are sealed under <code>seal/oauth-tokens</code> with the identity row id as associated data. There is no plaintext mode.</li>
+    <li>ID tokens are never stored.</li>
+    <li>Refresh happens server-side through <code>auth.provider_token(user, provider)</code>; an HTTP route for it is optional and off by default.</li>
+  </ul>
+</article>
+
+<article class="decision" id="OAC-7">
+  <header><span class="id">OAC-7</span><span class="chip proposed">Proposed</span><h3>How we authenticate to the provider</h3></header>
+  <div class="scroll"><table>
+  <thead><tr><th>Method</th><th>Support</th></tr></thead>
+  <tbody>
+  <tr><td>Client secret, basic or post</td><td>Yes. Secrets are supplied through configuration as <code>Secret&lt;String&gt;</code>.</td></tr>
+  <tr><td>None (public client with PKCE)</td><td>Yes</td></tr>
+  <tr><td><code>private_key_jwt</code></td><td>With ML-DSA keys only (<a href="../01-principles.html#POL-5">POL-5</a>). Upstream supports RS, PS, ES and EdDSA.</td></tr>
+  <tr><td>Apple's ES256 client-secret JWT</td><td>The application supplies the JWT (valid up to six months) and rotates it; a CLI reminder reports its expiry. We do not sign it.</td></tr>
+  </tbody></table></div>
+</article>
+
+<article class="decision" id="OAC-8">
+  <header><span class="id">OAC-8</span><span class="chip proposed">Proposed</span><h3>No invented email addresses</h3></header>
+  <p>Upstream fabricates addresses such as <code>id@reddit.placeholder.invalid</code> for providers that return none. Our users may have no email (<a href="../07-storage.html">kernel schema</a>), so the identity is stored as is. Applications that require an email set <code>require_email</code> on the provider and the flow ends with <code>email_required</code>.</p>
+</article>
+
+<article class="decision" id="OAC-9">
+  <header><span class="id">OAC-9</span><span class="chip later">Later</span><h3>Related upstream plugins</h3></header>
+  <div class="scroll"><table>
+  <thead><tr><th>Upstream plugin</th><th>Plan</th></tr></thead>
+  <tbody>
+  <tr><td>one-tap</td><td>Milestone 2. A thin route over <a href="#OAC-3">OAC-3</a>; needs the interop crate.</td></tr>
+  <tr><td>oauth-proxy (preview deployments sharing one redirect URI)</td><td>Milestone 3 if requested. It needs two instances to share a key and exchange sealed profiles.</td></tr>
+  <tr><td>oauth-popup</td><td>Out of scope as a server feature; a client-side concern, experimental upstream.</td></tr>
+  <tr><td>Sign-In with Ethereum</td><td>Out of scope. secp256k1 verification is delegated to an application callback upstream; it would need its own interop crate here.</td></tr>
+  </tbody></table></div>
+</article>
+
+<h2>Routes</h2>
+<div class="scroll"><table>
+<thead><tr><th>Method and path</th><th>Requires</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td><code>POST /v1/sign-in/oauth/{provider}</code></td><td>none</td><td><code>{"authorization_url": "…"}</code>; sets the flow-binding cookie. Body: <code>redirect_to</code>, <code>error_redirect_to</code>, optional <code>scopes</code>, <code>login_hint</code>.</td></tr>
+<tr><td><code>GET /v1/oauth/callback/{provider}</code></td><td>flow cookie</td><td>Browser redirect to <code>redirect_to</code>, or to the error target with <code>?error=code</code>. Browser-only.</td></tr>
+<tr><td><code>POST /v1/oauth/callback/{provider}</code></td><td>flow cookie</td><td>Same, for providers that use <code>form_post</code> (Apple). The provider's origin is allowed for this route only.</td></tr>
+<tr><td><code>POST /v1/sign-in/oauth/{provider}/id-token</code></td><td>none; interop feature, milestone 2</td><td>Sign-in result</td></tr>
+<tr><td><code>POST /v1/user/identities/{provider}/link</code></td><td>fresh session</td><td><code>{"authorization_url": "…"}</code></td></tr>
+<tr><td><code>GET /v1/user/identities</code></td><td>session</td><td>Linked providers: id, provider, email at provider, linked at</td></tr>
+<tr><td><code>DELETE /v1/user/identities/{id}</code></td><td>fresh session</td><td><code>204</code></td></tr>
+</tbody></table></div>
+<p>If a second factor is required, the callback redirects to the application's challenge page with the challenge id; the flow then continues as in <a href="../06-http-api.html#API-7">API-7</a>.</p>
+
+<h2>Data</h2>
+<div class="scroll"><table>
+<thead><tr><th>Table</th><th>Columns</th></tr></thead>
+<tbody>
+<tr><td><code>pqauth_identities</code></td><td><code>id</code>, <code>user_id</code> (cascade), <code>provider</code>, <code>subject</code>, unique <code>(provider, subject)</code>, <code>email</code>, <code>email_verified</code>, <code>access_token_sealed</code>, <code>refresh_token_sealed</code>, <code>access_expires_at</code>, <code>scopes</code>, <code>created_at</code>, <code>updated_at</code></td></tr>
+</tbody></table></div>
+
+<p class="foot"><span>pqauth architecture spec · draft 6 · 2026-12-07</span><a href="passwordless.html">Next: passwordless</a></p>
+</main>
+</div>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

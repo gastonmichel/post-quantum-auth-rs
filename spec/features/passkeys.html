@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Passkeys · pqauth spec</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="../assets/spec.css">
+</head>
+<body>
+<div class="shell">
+<aside class="side"><div id="nav"><noscript><a href="../index.html">Spec index</a></noscript></div></aside>
+<main>
+
+<header class="page-head">
+  <p class="eyebrow">Feature · pqauth-passkeys · milestone 2</p>
+  <h1>Passkeys</h1>
+  <p class="lede">A small first-party WebAuthn relying party, in milestone 2. It asks for ML-DSA credentials first and accepts classical ones only as a second factor, never alone.</p>
+</header>
+
+<div class="note upstream"><b class="tag">Upstream</b>
+<p>A separate package built on SimpleWebAuthn (server and browser). Attestation <code>none</code>, resident key and user verification <code>preferred</code>, algorithm list left to the library default (EdDSA, ES256, RS256). Challenge id in a signed cookie, challenge in the verification table. Seven endpoints.</p>
+</div>
+
+<div class="note risk"><b class="tag">State of the world, 2026-12-05</b>
+<p>ML-DSA has registered COSE identifiers (-48, -49, -50 in RFC 9964), and WebAuthn itself is algorithm-agnostic. But the only shipping authenticator reported to create ML-DSA passkeys is 1Password 8.12.44 on desktop. Chrome, Safari, Android and Windows platform authenticators create ES256; no certified security key supports ML-DSA; Google and Microsoft point to 2029. None of the Rust WebAuthn crates supports ML-DSA. In practice a deployment that wants passkeys for ordinary users today must enable the classical interop crate.</p>
+</div>
+
+<h2>Decisions</h2>
+
+<article class="decision" id="PKY-7">
+  <header><span class="id">PKY-7</span><span class="chip agreed">Agreed</span><h3>Passkeys are not in milestone 1; they arrive in milestone 2</h3></header>
+  <p>Neither <code>pqauth-passkeys</code> nor <code>pqauth-interop-classical-webauthn</code> is built in milestone 1, which therefore contains no classical verification code. Milestone 1 answers phishing with device confirmation instead (<a href="sessions.html#SES-10">SES-10</a>).</p>
+  <p><strong>History.</strong> Passkeys were first in milestone 1, then deferred with no date because accepting classical credentials was the only way to make them usable. On review of the phishing gap you brought them back for milestone 2 under the restriction in <a href="#PKY-8">PKY-8</a>.</p>
+  <p><strong>Kept in the milestone 1 kernel so that adding the feature changes no existing code:</strong> the <code>webauthn</code> challenge purpose, the <code>passkey</code> method name in session records, and the <code>FactorVerifier</code> contract.</p>
+</article>
+
+<article class="decision" id="PKY-8">
+  <header><span class="id">PKY-8</span><span class="chip agreed">Agreed</span><h3>Classical passkeys are a second factor only, never the only factor</h3></header>
+  <p>In milestone 2 the opt-in <code>pqauth-interop-classical-webauthn</code> crate verifies ES256 and Ed25519 passkeys, the only kind today's phones, laptops and security keys create. Such a credential can answer a second-factor challenge after a password or an email link. It can never start a sign-in or complete one alone.</p>
+  <div class="scroll"><table>
+  <thead><tr><th>Credential</th><th>May be the only factor</th><th>May be a second factor</th><th>Session strength label</th></tr></thead>
+  <tbody>
+  <tr><td>ML-DSA passkey with user verification</td><td>Yes</td><td>Yes</td><td><code>post_quantum</code></td></tr>
+  <tr><td>Classical passkey (ES256, Ed25519)</td><td><strong>No</strong></td><td>Yes, with the interop crate</td><td><code>classical</code> for that method</td></tr>
+  </tbody></table></div>
+  <p class="why"><b>Why this is safe to add</b> A sign-in signature has to be forged at the moment of sign-in, so traffic recorded today is of no use to a future quantum attacker. If such an attacker later forges the passkey, they still need the first factor, which is quantum-safe. A factor that is never sufficient alone cannot make an account weaker than it was without it, and against today's attacker it makes relayed and pasted credentials useless, because the signature is bound to the site's origin.</p>
+  <ul>
+    <li>Recovery codes and TOTP remain typeable. On an unknown browser they still need device confirmation (<a href="sessions.html#SES-10">SES-10</a>), and a user or an application policy can switch them off once a passkey is enrolled. Proposed.</li>
+    <li>The interop crate stays opt-in and quarantined (<a href="../01-principles.html#POL-1">POL-1</a>); a deployment that does not enable it accepts ML-DSA passkeys only.</li>
+    <li>This amends <a href="#PKY-2">PKY-2</a> and <a href="#PKY-3">PKY-3</a> below, which were written when a classical passkey could be a sole factor.</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> Passkeys only when authenticators create ML-DSA credentials; classical passkeys as a full sign-in method; both protections in milestone 1.</p>
+</article>
+
+<p>The records below are the milestone 2 design, to be read with the restriction in <a href="#PKY-8">PKY-8</a>.</p>
+
+<article class="decision" id="PKY-1">
+  <header><span class="id">PKY-1</span><span class="chip later">Milestone 2</span><h3>First-party relying-party implementation, deliberately narrow</h3></header>
+  <p>We implement the two ceremonies ourselves because no existing crate verifies ML-DSA and the ones that exist bring classical crypto into the default tree. Scope is kept small to make that reasonable:</p>
+  <ul>
+    <li>Registration with attestation conveyance <code>none</code>. Any attestation statement an authenticator sends is ignored, not verified.</li>
+    <li>Authentication with assertion verification, origin and relying-party-id checks, user presence and user verification flags, signature counter handling.</li>
+    <li>No attestation formats (packed, TPM, Android key, Apple), no metadata service, no enterprise attestation, no extensions beyond reading <code>credProps</code>.</li>
+  </ul>
+  <p>What we parse: client data JSON, the attestation object (a CBOR map), authenticator data (a fixed binary layout) and the COSE public key (a CBOR map). All four are fuzzed (<a href="../09-assurance.html#QA-2">QA-2</a>).</p>
+</article>
+
+<article class="decision" id="PKY-2">
+  <header><span class="id">PKY-2</span><span class="chip later">Milestone 2</span><h3>Algorithm preference order</h3></header>
+  <div class="scroll"><table>
+  <thead><tr><th>Order</th><th>COSE id</th><th>Algorithm</th><th>Offered when</th><th>Recorded strength</th></tr></thead>
+  <tbody>
+  <tr><td class="num">1</td><td class="num">-49</td><td>ML-DSA-65</td><td>Always</td><td>post_quantum</td></tr>
+  <tr><td class="num">2</td><td class="num">-50</td><td>ML-DSA-87</td><td>Always</td><td>post_quantum</td></tr>
+  <tr><td class="num">3</td><td class="num">-48</td><td>ML-DSA-44</td><td>Always</td><td>post_quantum</td></tr>
+  <tr><td class="num">4</td><td class="num">-8</td><td>EdDSA (Ed25519)</td><td><code>interop-classical-webauthn</code></td><td>classical</td></tr>
+  <tr><td class="num">5</td><td class="num">-7</td><td>ES256</td><td><code>interop-classical-webauthn</code></td><td>classical</td></tr>
+  <tr><td class="num">6</td><td class="num">-257</td><td>RS256</td><td><code>interop-classical-webauthn</code>, off unless configured</td><td>classical</td></tr>
+  </tbody></table></div>
+  <p>WebAuthn authenticators pick the first algorithm in the list they support, so a capable authenticator creates an ML-DSA credential automatically. ML-DSA verification uses the kernel verifier; classical verification goes through the <code>ForeignVerifier</code> port (<a href="../04-cryptography.html#CRY-10">CRY-10</a>).</p>
+</article>
+
+<article class="decision" id="PKY-3">
+  <header><span class="id">PKY-3</span><span class="chip later">Milestone 2</span><h3>Classical passkeys are labelled, and policy can refuse them</h3></header>
+  <ul>
+    <li>Each credential stores its algorithm. A sign-in with it records <code>strength: classical</code> or <code>post_quantum</code> on the session (<a href="sessions.html#SES-4">SES-4</a>).</li>
+    <li><code>passkeys.require_post_quantum_for</code> lets an application demand an ML-DSA credential for chosen roles or operations.</li>
+    <li>The capabilities document says whether classical passkeys are accepted, so the client can explain a failed registration.</li>
+    <li>The user's passkey list shows which credentials are classical, giving applications a way to prompt an upgrade as authenticators gain support.</li>
+  </ul>
+</article>
+
+<article class="decision" id="PKY-4">
+  <header><span class="id">PKY-4</span><span class="chip later">Milestone 2</span><h3>Ceremony rules</h3></header>
+  <ul>
+    <li>Challenges are 32 random bytes in the kernel challenge store, purpose-tagged so a registration challenge cannot be answered by an assertion. Five-minute lifetime. Bound to the browser with a <code>__Host-</code> cookie.</li>
+    <li>Relying-party id and allowed origins come from configuration, never from the request.</li>
+    <li>Discoverable credentials are required at registration, so sign-in needs no username and works with browser autofill.</li>
+    <li>User verification: <code>preferred</code> by default. A sign-in where the authenticator reports user verification gets assurance 2; without it, assurance 1 and the second-factor gate applies.</li>
+    <li>Signature counter: a counter that goes backwards is logged as a possible clone and, by default, the sign-in is refused. Counters fixed at zero (synced passkeys) are accepted.</li>
+    <li>Backup-eligible and backed-up flags are stored and shown.</li>
+    <li>Registration requires a fresh session. Pre-session registration (sign-up with a passkey as the only credential) is a configuration option that creates the user at verification time.</li>
+    <li>A passkey can also answer a second-factor challenge or a reauthentication request.</li>
+  </ul>
+</article>
+
+<article class="decision" id="PKY-5">
+  <header><span class="id">PKY-5</span><span class="chip agreed">Agreed</span><h3>CBOR is decoded by a first-party strict subset decoder</h3></header>
+  <p>WebAuthn needs two small maps decoded and the end of one CBOR item found inside the authenticator data. A decoder of about 200 lines in <code>pqauth-codec</code> accepts only definite-length, canonical forms and the types WebAuthn uses (unsigned and negative integers, byte strings, text strings, arrays, maps) and rejects everything else, including duplicate map keys and trailing bytes. Nothing else in pqauth uses CBOR.</p>
+  <p class="why"><b>Why</b> No dependency, and a decoder this small can be fuzzed to exhaustion. It has its own fuzz target and property tests (<a href="../09-assurance.html#QA-2">QA-2</a>), and that commitment is a condition of this choice.</p>
+  <p class="alt"><b>Rejected</b> <code>minicbor</code> 2.3: maintained and small, but a general decoder accepts more input shapes than we want and is one more crate to audit.</p>
+</article>
+
+<article class="decision" id="PKY-6">
+  <header><span class="id">PKY-6</span><span class="chip later">Milestone 2</span><h3>The client uses the browser's own JSON helpers</h3></header>
+  <p>The server sends and receives the standard JSON forms of the WebAuthn options and responses. The TypeScript client uses <code>PublicKeyCredential.parseCreationOptionsFromJSON</code>, <code>parseRequestOptionsFromJSON</code> and <code>credential.toJSON()</code>, with a small fallback for browsers that lack them. No SimpleWebAuthn dependency on either side.</p>
+</article>
+
+<h2>Routes</h2>
+<div class="scroll"><table>
+<thead><tr><th>Method and path</th><th>Requires</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td><code>POST /v1/passkeys/registration/options</code></td><td>fresh session</td><td>Creation options JSON; sets the ceremony cookie</td></tr>
+<tr><td><code>POST /v1/passkeys/registration/verify</code></td><td>fresh session</td><td>The stored passkey record</td></tr>
+<tr><td><code>POST /v1/sign-in/passkey/options</code></td><td>none</td><td>Request options JSON (no credential list: discoverable)</td></tr>
+<tr><td><code>POST /v1/sign-in/passkey/verify</code></td><td>none</td><td>Sign-in result</td></tr>
+<tr><td><code>GET /v1/passkeys</code></td><td>session</td><td>List: id, name, algorithm, strength, backed up, created, last used</td></tr>
+<tr><td><code>PATCH /v1/passkeys/{id}</code></td><td>session</td><td>Rename</td></tr>
+<tr><td><code>DELETE /v1/passkeys/{id}</code></td><td>fresh session</td><td><code>204</code>; refused if it is the last sign-in method</td></tr>
+</tbody></table></div>
+
+<h2>Data</h2>
+<div class="scroll"><table>
+<thead><tr><th>Table</th><th>Columns</th></tr></thead>
+<tbody>
+<tr><td><code>pqauth_passkeys</code></td><td><code>id</code>, <code>user_id</code> (cascade, indexed), <code>credential_id</code> (bytes, unique), <code>public_key</code> (COSE bytes), <code>algorithm</code> (COSE id), <code>sign_count</code>, <code>user_verified_at_registration</code>, <code>backup_eligible</code>, <code>backed_up</code>, <code>transports</code>, <code>aaguid</code>, <code>name</code>, <code>created_at</code>, <code>last_used_at</code></td></tr>
+</tbody></table></div>
+<p>An ML-DSA-65 public key is 1,952 bytes and its signature 3,309 bytes, so assertion requests are a few kilobytes larger than with ES256. The body limit on the passkey routes is raised accordingly.</p>
+
+<p class="foot"><span>pqauth architecture spec · draft 6 · 2026-12-07</span><a href="tokens.html">Next: tokens and API keys</a></p>
+</main>
+</div>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

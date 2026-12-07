@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two-factor · pqauth spec</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="../assets/spec.css">
+</head>
+<body>
+<div class="shell">
+<aside class="side"><div id="nav"><noscript><a href="../index.html">Spec index</a></noscript></div></aside>
+<main>
+
+<header class="page-head">
+  <p class="eyebrow">Feature · pqauth-two-factor · milestone 1</p>
+  <h1>Two-factor authentication</h1>
+  <p class="lede">Authenticator-app codes, recovery codes and trusted devices, attached to sign-in through a kernel gate instead of response rewriting.</p>
+</header>
+
+<div class="note upstream"><b class="tag">Upstream</b>
+<p>The two-factor plugin hooks the responses of three sign-in endpoints and replaces them with <code>{twoFactorRedirect: true}</code>, tracking the pending state in a signed cookie. TOTP uses a 32-character secret as raw key bytes, six digits, 30 seconds; the HMAC hash is SHA-1 per the documentation. Backup codes are ten 10-character codes kept together in one encrypted JSON array. Email OTP codes are stored in plaintext by default. A trusted-device cookie holds an HMAC over user id and identifier.</p>
+</div>
+
+<h2>Decisions</h2>
+
+<article class="decision" id="TFA-1">
+  <header><span class="id">TFA-1</span><span class="chip proposed">Proposed</span><h3>Second factors plug into the kernel sign-in gate</h3></header>
+  <p>The feature registers a <code>SignInGate</code> and <code>FactorVerifier</code>s (<a href="../05-architecture.html#ARC-5">ARC-5</a>). After any first factor succeeds (password, email link, OAuth, and future methods without extra work), the gate checks whether the user has an active second factor and whether this device is trusted. If a factor is needed, the kernel stores a <code>sign_in_pending</code> challenge and returns <code>challenge_required</code>. No session exists until the challenge is answered.</p>
+  <p>Device confirmation (<a href="sessions.html#SES-10">SES-10</a>) is a separate kernel gate that runs for unknown browsers whether or not the user has a second factor. From milestone 2 a passkey is one of the second factors (<a href="passkeys.html#PKY-8">PKY-8</a>).</p>
+</article>
+
+<article class="decision" id="TFA-2">
+  <header><span class="id">TFA-2</span><span class="chip agreed">Agreed</span><h3>TOTP uses HMAC-SHA-256 only; there is no SHA-1 mode</h3></header>
+  <p>RFC 6238 allows SHA-1, SHA-256 and SHA-512, and nearly every deployed service uses SHA-1. pqauth implements SHA-256 only (SHA-512 can be added without a new dependency). There is no <code>totp-sha1</code> feature and TOTP never links the <code>sha1</code> crate.</p>
+  <div class="note risk"><b class="tag">Known cost</b>
+  <p>Some authenticator apps ignore the <code>algorithm</code> parameter in the enrolment QR code and always compute SHA-1. Their codes will not verify, so those users cannot enrol TOTP. Enrolment requires a valid code before the factor activates (<a href="#TFA-3">TFA-3</a>), so the failure happens at set-up and nobody is locked out later. The enrolment error should say that the app does not support SHA-256 and point to another factor (passkey, or an app that does). A list of tested authenticator apps belongs in the documentation and has not been compiled yet.</p>
+  </div>
+  <p class="why"><b>Why</b> The strictest reading of the no-legacy rule: no SHA-1 code in any authentication path.</p>
+  <p class="alt"><b>Rejected</b> SHA-256 by default with SHA-1 behind a cargo feature; SHA-1 by default.</p>
+</article>
+
+<article class="decision" id="TFA-3">
+  <header><span class="id">TFA-3</span><span class="chip proposed">Proposed</span><h3>TOTP details</h3></header>
+  <ul>
+    <li>Secret: 32 random bytes, base32 in the <code>otpauth://</code> URI, sealed at rest under <code>seal/totp-seed</code>.</li>
+    <li>Six digits, 30-second step, one step of drift accepted either side.</li>
+    <li>Enrolment is two calls: <code>enroll</code> returns the URI and stores the factor as pending; <code>confirm</code> with a valid code activates it and returns recovery codes. A pending factor is never used at sign-in and expires after 10 minutes.</li>
+    <li>Replay protection: the last accepted time step is stored and a code for that step or earlier is refused, using a conditional update.</li>
+    <li>Importing existing secrets (migration from another system) is a server-side API, not an HTTP route.</li>
+  </ul>
+</article>
+
+<article class="decision" id="TFA-4">
+  <header><span class="id">TFA-4</span><span class="chip proposed">Proposed</span><h3>Recovery codes are separate single-use rows</h3></header>
+  <ul>
+    <li>Ten codes of 60 random bits each, shown as <code>xxxx-xxxx-xxxx</code> in Crockford base32.</li>
+    <li>Each stored as its own row holding a keyed MAC and a <code>used_at</code> marker. Using one is a conditional update, so two racing requests cannot both spend it. Upstream decrypts the whole array, removes one and rewrites it.</li>
+    <li>Shown once, at generation. Regenerating replaces the set and requires a fresh session.</li>
+    <li>Using a recovery code signs in at assurance 2, emails the user, and reports how many codes remain.</li>
+  </ul>
+</article>
+
+<article class="decision" id="TFA-5">
+  <header><span class="id">TFA-5</span><span class="chip agreed">Agreed</span><h3>"Do not ask again on this device": available for 30 days, never for administrators</h3></header>
+  <p>A user who answers a second factor may tick "do not ask again on this device". That sets a "skip second factor until" time on the kernel's known-device record (<a href="sessions.html#SES-11">SES-11</a>); there is no second cookie and no second table.</p>
+  <ul>
+    <li>On by default for ordinary users. The skip lasts 30 days from when it was set and is not extended by use. The application can change the period or remove the option.</li>
+    <li>Holders of a global admin role are never offered it and any skip already on their devices is ignored (<a href="#TFA-8">TFA-8</a>). The same applies to anyone covered by an application policy that requires a second factor at every sign-in.</li>
+    <li>Users see which devices skip the second factor and can clear the flag or revoke the device. Password reset and any factor change clear every skip.</li>
+    <li>The skip never satisfies a step-up: reauthentication for a sensitive action still asks for a factor (<a href="sessions.html#SES-5">SES-5</a>).</li>
+  </ul>
+  <p class="why"><b>Why</b> Without it, people with a second factor answer it at every sign-in and many remove the factor. The cost is stated: while the skip is set, a stolen password together with that browser's device cookie signs in at assurance 1.</p>
+  <p class="alt"><b>Rejected</b> Off by default; not offered at all. Upstream's cookie carries an HMAC and a verification-row id, and has no user-visible list.</p>
+</article>
+
+<article class="decision" id="TFA-6">
+  <header><span class="id">TFA-6</span><span class="chip agreed">Agreed</span><h3>Email or SMS code as a second factor is allowed but off by default</h3></header>
+  <p>It reuses the passwordless challenge machinery. It is weaker than TOTP (an attacker who controls the inbox usually controls password reset too), so enabling it is an explicit choice, and it never satisfies a policy that demands a phishing-resistant factor.</p>
+</article>
+
+<article class="decision" id="TFA-7">
+  <header><span class="id">TFA-7</span><span class="chip proposed">Proposed</span><h3>Attempt limits at two levels</h3></header>
+  <ul>
+    <li>Five wrong answers kill the pending challenge; the user starts again from the first factor.</li>
+    <li>A per-user counter across challenges: ten failures in 15 minutes pause second-factor verification for that user for 15 minutes and send a notification. This bounds guessing regardless of how many sign-ins the attacker starts.</li>
+  </ul>
+</article>
+
+<article class="decision" id="TFA-8">
+  <header><span class="id">TFA-8</span><span class="chip agreed">Agreed</span><h3>Managing factors; who must have one</h3></header>
+  <p><strong>Default policy.</strong> A second factor is optional for ordinary users and required for every holder of a global admin role (<a href="organizations.html#ADM-1">ADM-1</a>). The application can widen the requirement to everyone, to an organization, or to other roles. Device confirmation (<a href="sessions.html#SES-10">SES-10</a>) stays the default protection for users without a factor.</p>
+  <ul>
+    <li>Adding, removing or regenerating anything requires a fresh session and sends a notification email.</li>
+    <li>Removing the last second factor is refused while a policy requires one.</li>
+    <li>The feature exposes "user has second factor" and "second factor required" to the kernel. Organizations and admin use it to enforce a requirement; a user who must enrol gets the sign-in result <code>enrollment_required</code> with a restricted session that can only reach the enrolment routes.</li>
+    <li>An administrator without a factor, including the first one created by the CLI, gets <code>enrollment_required</code> at sign-in and cannot reach any admin route until enrolled. Granting a global role to a user without a factor is allowed; the requirement bites at their next sign-in, and their current sessions lose admin access at once because admin routes need assurance 2.</li>
+    <li>Enabling the admin feature without the two-factor feature is a build error unless the application sets <code>admin.require_second_factor(false)</code>, which the builder reports as a warning.</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> Optional for everyone by default (the recommendation); required for every password account by default.</p>
+</article>
+
+<h2>Routes</h2>
+<div class="scroll"><table>
+<thead><tr><th>Method and path</th><th>Requires</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td><code>GET /v1/two-factor</code></td><td>session</td><td>Enrolled factors, recovery codes remaining, trusted devices</td></tr>
+<tr><td><code>POST /v1/two-factor/totp/enroll</code></td><td>fresh session</td><td><code>{"otpauth_uri", "secret"}</code></td></tr>
+<tr><td><code>POST /v1/two-factor/totp/confirm</code></td><td>fresh session</td><td><code>{"recovery_codes": […]}</code></td></tr>
+<tr><td><code>DELETE /v1/two-factor/totp</code></td><td>fresh session</td><td><code>204</code></td></tr>
+<tr><td><code>POST /v1/two-factor/recovery-codes</code></td><td>fresh session</td><td>A new set</td></tr>
+<tr><td><code>DELETE /v1/two-factor/trusted-devices/{id}</code></td><td>session</td><td><code>204</code></td></tr>
+<tr><td><code>POST /v1/challenges/{id}/verify</code> (kernel)</td><td>none</td><td>Body <code>{"method": "totp" | "recovery_code" | "email_code", "code", "trust_device"}</code>; returns a sign-in result</td></tr>
+</tbody></table></div>
+
+<h2>Data</h2>
+<div class="scroll"><table>
+<thead><tr><th>Table</th><th>Columns</th></tr></thead>
+<tbody>
+<tr><td><code>pqauth_totp</code></td><td><code>user_id</code> (primary key, cascade), <code>secret_sealed</code>, <code>algorithm</code>, <code>status</code> (pending or active), <code>last_step</code>, <code>created_at</code>, <code>confirmed_at</code></td></tr>
+<tr><td><code>pqauth_recovery_codes</code></td><td><code>id</code>, <code>user_id</code> (cascade, indexed), <code>code_mac</code> (unique), <code>used_at</code>, <code>created_at</code></td></tr>
+<tr><td>(kernel) <code>pqauth_devices</code></td><td>Replaces the separate trusted-devices table: the "skip second factor until" time is a column on the kernel device record (<a href="sessions.html#SES-11">SES-11</a>)</td></tr>
+</tbody></table></div>
+
+<p class="foot"><span>pqauth architecture spec · draft 6 · 2026-12-07</span><a href="passkeys.html">Next: passkeys</a></p>
+</main>
+</div>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

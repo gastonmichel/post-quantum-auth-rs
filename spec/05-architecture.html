@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kernel architecture · pqauth spec</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="assets/spec.css">
+</head>
+<body>
+<div class="shell">
+<aside class="side"><div id="nav"><noscript><a href="index.html">Spec index</a></noscript></div></aside>
+<main>
+
+<header class="page-head">
+  <p class="eyebrow">05 · Foundation</p>
+  <h1>Kernel architecture</h1>
+  <p class="lede">The kernel is a set of typed operations over ports. Features add operations. Bindings (HTTP now, gRPC later) translate requests into operation calls and effects into wire details.</p>
+</header>
+
+<h2>The five building blocks</h2>
+<div class="scroll"><table>
+<thead><tr><th>Block</th><th>What it is</th><th>Lives in</th></tr></thead>
+<tbody>
+<tr><td><strong>Operation</strong></td><td>A typed async function: caller context plus input gives output plus effects, or an error</td><td>core and feature crates</td></tr>
+<tr><td><strong>Effect</strong></td><td>A transport-neutral instruction: issue this session, clear the session, redirect the browser, remember this small value on the client</td><td>core</td></tr>
+<tr><td><strong>Port</strong></td><td>A trait for something outside the library: storage, clock, entropy, mail, outbound HTTP, task spawning</td><td>core (traits), outer tiers (implementations)</td></tr>
+<tr><td><strong>Feature</strong></td><td>A first-party crate that contributes operations, routes, migrations and reactions to kernel events</td><td>feature crates</td></tr>
+<tr><td><strong>Binding</strong></td><td>A mapping from a wire protocol to operations and from effects back to the wire</td><td>pqauth-http; pqauth-tonic later</td></tr>
+</tbody></table></div>
+
+<h2>Operations and effects</h2>
+
+<article class="decision" id="ARC-1">
+  <header><span class="id">ARC-1</span><span class="chip proposed">Proposed</span><h3>Business logic is written as transport-neutral operations</h3></header>
+<pre><code>pub trait Operation: 'static {
+    const ID: OperationId;                         // e.g. "credentials.sign_in"
+    type Input: DeserializeOwned + Describe;
+    type Output: Serialize + Describe;
+}
+
+pub struct Reply&lt;T&gt; { pub body: T, pub effects: Effects }
+
+// a handler, as written in a feature crate
+pub async fn sign_in(cx: &amp;Cx&lt;'_&gt;, input: SignInInput) -&gt; Result&lt;Reply&lt;SignInOutput&gt;, AuthError&gt; { … }</code></pre>
+  <p><code>Cx</code> carries the caller (presented credential, client address, user agent, origin, locale), the resolved session if any, the ports and the configuration. It contains no <code>http</code> types.</p>
+  <p class="why"><b>Why</b> You asked to stay open to gRPC. If handlers read headers and write cookies, a second transport means rewriting them. With operations, a tonic service is a second projection of the same table. It also makes server-side calls (<code>auth.call::&lt;SignIn&gt;(cx, input)</code>) go through the same code path as HTTP, which upstream does not do: its direct API calls skip hooks and rate limits.</p>
+</article>
+
+<article class="decision" id="ARC-2">
+  <header><span class="id">ARC-2</span><span class="chip proposed">Proposed</span><h3>Handlers return effects; bindings decide how to express them</h3></header>
+<pre><code>pub struct Effects {
+    pub session: SessionEffect,          // Keep | Issue(IssuedSession) | Clear
+    pub redirect: Option&lt;Redirect&gt;,      // validated target, browser flows only
+    pub client_state: Vec&lt;ClientState&gt;,  // small named values bound to this client, with a lifetime
+}</code></pre>
+  <p>The HTTP binding turns <code>Issue</code> into a <code>Set-Cookie</code> header or a token in the response body depending on the client's requested transport, and <code>client_state</code> into short-lived cookies. A gRPC binding would return the same things as response metadata. No feature crate ever builds a header.</p>
+</article>
+
+<h2>Ports</h2>
+
+<article class="decision" id="ARC-3">
+  <header><span class="id">ARC-3</span><span class="chip proposed">Proposed</span><h3>Ports are object-safe traits with hand-written boxed futures</h3></header>
+<pre><code>// pqauth-core::rt: the only place that knows about the Send split
+#[cfg(not(target_arch = "wasm32"))]
+pub type BoxFuture&lt;'a, T&gt; = Pin&lt;Box&lt;dyn Future&lt;Output = T&gt; + Send + 'a&gt;&gt;;
+#[cfg(target_arch = "wasm32")]
+pub type BoxFuture&lt;'a, T&gt; = Pin&lt;Box&lt;dyn Future&lt;Output = T&gt; + 'a&gt;&gt;;
+
+// MaybeSend / MaybeSync: equal to Send / Sync on native, empty on wasm32
+pub trait Mailer: MaybeSend + MaybeSync {
+    fn send&lt;'a&gt;(&amp;'a self, message: &amp;'a OutboundEmail) -&gt; BoxFuture&lt;'a, Result&lt;(), DeliveryError&gt;&gt;;
+}</code></pre>
+  <p><code>Auth</code> holds each port as <code>Arc&lt;dyn Port&gt;</code> and is itself a cheap-to-clone, non-generic handle.</p>
+  <p class="why"><b>Why</b> Native <code>dyn</code> async traits and return-type notation are still unstable on Rust 1.100. The choices are a proc-macro dependency (<code>async-trait</code>), generics everywhere, or writing the boxed signature by hand. Hand-writing costs one allocation per port call, which is noise next to a database round trip or an Argon2 hash, and keeps <code>Auth</code> free of type parameters so extractors and application state stay simple. The <code>cfg</code> split is needed because axum requires <code>Send</code> futures while Workers futures hold JavaScript values and cannot be <code>Send</code>.</p>
+  <p class="alt"><b>Rejected</b> <code>Auth&lt;E: Env&gt;</code> with associated types and static dispatch: no boxing, but one type parameter spreads through every public signature and every feature crate is recompiled per application.</p>
+</article>
+
+<div class="scroll"><table>
+<thead><tr><th>Port</th><th>Purpose</th><th>Implementations</th></tr></thead>
+<tbody>
+<tr><td><code>SqlExecutor</code></td><td>Durable storage (see <a href="07-storage.html">storage</a>)</td><td>store-sqlx, store-d1</td></tr>
+<tr><td><code>KeyValue</code></td><td>Counters and short-lived cache entries with expiry</td><td>in-memory (built in), SQL-backed, kv-redis, kv-workers</td></tr>
+<tr><td><code>Clock</code></td><td>Current time. <code>SystemTime::now</code> panics on wasm32, so the kernel never calls it.</td><td>runtime-tokio (std), workers</td></tr>
+<tr><td><code>Entropy</code></td><td>Cryptographic random bytes</td><td>getrandom (built in); deterministic in testkit</td></tr>
+<tr><td><code>Blocking</code></td><td>Run a CPU-heavy closure off the async executor</td><td>runtime-tokio (<code>spawn_blocking</code>), workers (inline)</td></tr>
+<tr><td><code>Spawner</code></td><td>Run a task after the response is sent</td><td>runtime-tokio (<code>spawn</code>), workers (<code>wait_until</code>)</td></tr>
+<tr><td><code>HttpClient</code></td><td>Outbound HTTPS to identity providers and webhooks; redirects are never followed</td><td>http-reqwest, workers (<code>fetch</code>)</td></tr>
+<tr><td><code>Mailer</code>, <code>SmsSender</code></td><td>Deliver a typed message (verification link, code, invitation)</td><td>application</td></tr>
+<tr><td><code>Signer</code></td><td>Sign with a key held elsewhere</td><td>built-in (sealed seeds); signer-aws-kms, signer-gcp-kms</td></tr>
+<tr><td><code>ForeignVerifier</code></td><td>Verify third-party signatures</td><td>built-in (ML-DSA); interop crates (classical)</td></tr>
+<tr><td><code>EventSink</code></td><td>Receive audit events</td><td>application; <code>tracing</code> bridge</td></tr>
+</tbody></table></div>
+
+<h2>Features</h2>
+
+<article class="decision" id="ARC-4">
+  <header><span class="id">ARC-4</span><span class="chip agreed">Agreed</span><h3>The feature contract is internal, and the facade offers no way to register one</h3></header>
+<pre><code>#[doc(hidden)]                                   // not part of the supported API
+pub trait Feature: MaybeSend + MaybeSync + 'static {
+    fn id(&amp;self) -&gt; FeatureId;                   // closed enum owned by the kernel
+    fn routes(&amp;self) -&gt; &amp;'static [Route];        // data, not closures
+    fn migrations(&amp;self) -&gt; &amp;'static [Migration];
+    fn contracts(&amp;self, reg: &amp;mut Contracts);    // gates, resolvers, listeners (ARC-5)
+    fn call&lt;'a&gt;(&amp;'a self, cx: &amp;'a Cx&lt;'a&gt;, op: OperationId, input: RawInput&lt;'a&gt;)
+        -&gt; BoxFuture&lt;'a, Result&lt;RawReply, AuthError&gt;&gt;;
+}</code></pre>
+  <p>How "first-party only" is enforced, stated without overclaiming:</p>
+  <ul>
+    <li>The facade builder has one concrete method per feature (<code>.two_factor(cfg)</code>, <code>.tokens(cfg)</code>). There is no <code>.plugin(impl Feature)</code>.</li>
+    <li><code>FeatureId</code> is a closed enum. A crate outside the workspace cannot introduce a new identity, routes namespace or migration namespace.</li>
+    <li>The trait is hidden from documentation and excluded from semver guarantees.</li>
+    <li>Rust cannot seal a trait across crate boundaries, so a determined third party could implement the hidden trait against an exact kernel version. That is unsupported and breaks on any release; it is not a security boundary we rely on, because anything linked into the process is trusted anyway.</li>
+  </ul>
+  <p class="alt"><b>Alternative considered</b> Put all features in one crate as modules, where a private supertrait gives true sealing. It loses per-feature dependency isolation and parallel compilation, and you asked for separation by crate.</p>
+</article>
+
+<article class="decision" id="ARC-5">
+  <header><span class="id">ARC-5</span><span class="chip proposed">Proposed</span><h3>Features cooperate through kernel-owned contracts, never by calling each other</h3></header>
+  <p>Upstream plugins interact by matching on other plugins' paths in after-hooks and rewriting their responses (two-factor intercepts <code>/sign-in/email</code> this way). We replace that with a small set of typed contracts:</p>
+  <div class="scroll"><table>
+  <thead><tr><th>Contract</th><th>Registered by</th><th>Called when</th></tr></thead>
+  <tbody>
+  <tr><td><code>SignInGate</code></td><td>two-factor, admin (bans), organizations (membership policy)</td><td>A first factor succeeded. A gate may allow, deny, or require a further challenge.</td></tr>
+  <tr><td><code>FactorVerifier</code></td><td>two-factor (TOTP, recovery code), passwordless (email OTP); passkeys when they are built</td><td>A pending challenge is answered.</td></tr>
+  <tr><td><code>CredentialResolver</code></td><td>api-keys, tokens, oauth-provider</td><td>A request presents a non-session credential (API key, JWT, access token).</td></tr>
+  <tr><td><code>SessionEnricher</code></td><td>organizations (active organization)</td><td>A session is resolved, to attach feature-owned context.</td></tr>
+  <tr><td><code>Listener</code></td><td>any</td><td>A kernel event occurs: user created, user deleted, email verified, session revoked, password changed.</td></tr>
+  </tbody></table></div>
+  <p>Every sign-in method ends by calling one kernel function, which runs the gates and either issues a session or returns a challenge:</p>
+<pre><code>pub enum SignInOutcome {
+    Complete(IssuedSession),
+    ChallengeRequired { challenge: ChallengeId, methods: Vec&lt;FactorKind&gt;, expires_at: Timestamp },
+}
+kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -&gt; Result&lt;SignInOutcome, AuthError&gt;</code></pre>
+</article>
+
+<h2>Request pipeline</h2>
+<p>The order is fixed in the kernel. Features cannot insert steps.</p>
+<ol>
+  <li><strong>Route match</strong> against the static table. Unknown paths and disabled operations return 404.</li>
+  <li><strong>Size and media-type check.</strong> Body limit (default 64 KiB) and <code>application/json</code> unless the route declares otherwise.</li>
+  <li><strong>Client address</strong> resolved from the adapter-supplied peer address and trusted-proxy configuration.</li>
+  <li><strong>Rate limit</strong> by address and route class, before any parsing of secrets.</li>
+  <li><strong>Credential resolution.</strong> Session cookie, bearer session token, or a feature-registered credential. Yields <code>Anonymous</code>, <code>Session</code> or <code>Principal</code>.</li>
+  <li><strong>Origin check</strong> for cookie-authenticated unsafe methods.</li>
+  <li><strong>Authorisation requirement</strong> declared on the route: anonymous, session, fresh session, or a permission.</li>
+  <li><strong>Input decoding</strong> into the operation's input type; per-identifier rate limit where the route declares an identifier field.</li>
+  <li><strong>Application hooks, before.</strong></li>
+  <li><strong>Operation.</strong></li>
+  <li><strong>Events and application hooks, after.</strong> Listeners run inside the same unit of work when they write; notifications are spawned.</li>
+  <li><strong>Effects applied</strong> by the binding; response serialised with <code>Cache-Control: no-store</code>.</li>
+</ol>
+
+<h2>Shared kernel services</h2>
+
+<article class="decision" id="ARC-6">
+  <header><span class="id">ARC-6</span><span class="chip proposed">Proposed</span><h3>One challenge store for every short-lived, single-use secret</h3></header>
+  <p>Email verification tokens, password-reset tokens, magic links, one-time codes, OAuth state, WebAuthn challenges, pending two-factor sign-ins and authorization codes all use the kernel <code>challenges</code> table: a purpose, an owner, a token digest or code MAC, a payload sealed if sensitive, an attempt counter, an expiry and a consumed marker.</p>
+  <ul>
+    <li>Consumption is a conditional update that succeeds for exactly one caller, which works on every supported database.</li>
+    <li>Attempts are counted with the same pattern, so a code cannot be brute-forced by racing requests.</li>
+    <li>Upstream spreads this across signed cookies, stateless JWTs that are not single-use, and a verification table keyed by plaintext identifiers.</li>
+  </ul>
+</article>
+
+<article class="decision" id="ARC-7">
+  <header><span class="id">ARC-7</span><span class="chip proposed">Proposed</span><h3>Rate limiting is a kernel service with two keys</h3></header>
+  <ul>
+    <li><strong>By client address and route class</strong>, checked before the body is parsed. Classes: <code>credential</code> (5 per minute), <code>send</code> (anything that sends mail or SMS, 3 per minute), <code>token</code>, <code>default</code> (100 per 10 seconds). All configurable.</li>
+    <li><strong>By target identifier</strong> (email, username, user id) on sign-in and code verification, so a distributed attack on one account is throttled even when each address stays under its limit. Upstream limits by address and path only.</li>
+    <li>Fixed-window counters over the <code>KeyValue</code> port. Responses carry <code>Retry-After</code>.</li>
+    <li>If no client address can be determined, requests share one bucket per route class (fail closed), as upstream does.</li>
+  </ul>
+</article>
+
+<article class="decision" id="ARC-8">
+  <header><span class="id">ARC-8</span><span class="chip proposed">Proposed</span><h3>How applications extend behaviour without plugins</h3></header>
+  <div class="scroll"><table>
+  <thead><tr><th>Need</th><th>Mechanism</th><th>Limits</th></tr></thead>
+  <tbody>
+  <tr><td>Reject or adjust a sign-up, block a sign-in</td><td><code>Hooks</code>: typed callbacks per lifecycle point (<code>user_creating</code>, <code>sign_in_completing</code>, <code>session_creating</code>, <code>user_deleting</code>)</td><td>Receive read-only views plus a small set of settable fields. Never see passwords, tokens or key material.</td></tr>
+  <tr><td>Audit log, analytics, webhooks</td><td><code>EventSink</code>: a stream of typed events with actor, subject, method and outcome</td><td>Observation only.</td></tr>
+  <tr><td>Extra data on users</td><td>The application's own table keyed by <code>UserId</code> (<a href="#ARC-12">ARC-12</a>)</td><td>pqauth stores no application data: no metadata objects and no dynamic columns.</td></tr>
+  <tr><td>Extra claims in tokens</td><td>A <code>ClaimsProvider</code> callback on the tokens and provider features</td><td>Cannot override registered claims.</td></tr>
+  <tr><td>Own endpoints that need the signed-in user</td><td>Adapter extractors (<code>Session</code>, <code>OptionalSession</code>, <code>RequirePermission</code>) in the application's own router</td><td>Outside the auth route table.</td></tr>
+  <tr><td>Custom emails and SMS</td><td>The <code>Mailer</code> and <code>SmsSender</code> ports receive a typed message enum</td><td>Rendering and delivery are the application's.</td></tr>
+  </tbody></table></div>
+  <p>This replaces upstream's request hooks, database hooks, <code>additionalFields</code>, <code>customSession</code> and the plugin interface.</p>
+</article>
+
+<article class="decision" id="ARC-12">
+  <header><span class="id">ARC-12</span><span class="chip agreed">Agreed</span><h3>pqauth tables hold no application data</h3></header>
+  <p>The user row holds only what pqauth itself needs: identifier, email and its verification state, name, image, timestamps and status. There are no metadata JSON objects and no application-declared columns. A plan, a preference or a company name lives in the application's own table, keyed by the user id.</p>
+  <ul>
+    <li>The schema, the migrations and the generated clients are identical in every deployment.</li>
+    <li>No request can write free-form data into pqauth's tables, which removes a class of size, injection and privilege questions (which fields may a user set about themselves?).</li>
+    <li>To keep an application table in step, the <code>user_creating</code> and <code>user_deleted</code> hooks and the event sink (<a href="#ARC-8">ARC-8</a>) tell the application when to create or remove its row.</li>
+    <li>Applied by the same reasoning to organizations, which lose their <code>metadata</code> column. This goes one step beyond what you were asked; say so if organizations should keep it.</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> Two JSON metadata objects on the user, one user-writable and one server-only (the recommendation); typed extra columns as upstream has.</p>
+</article>
+
+<article class="decision" id="ARC-9">
+  <header><span class="id">ARC-9</span><span class="chip proposed">Proposed</span><h3>One error type with stable codes</h3></header>
+<pre><code>pub struct AuthError { code: ErrorCode, detail: Option&lt;Cow&lt;'static, str&gt;&gt;, fields: Vec&lt;FieldError&gt;, source: Option&lt;BoxError&gt; }
+
+#[non_exhaustive]
+pub enum ErrorCode { InvalidCredentials, EmailNotVerified, ReauthenticationRequired, RateLimited, /* … */ }</code></pre>
+  <ul>
+    <li><code>ErrorCode</code> is the contract with clients: a lower-snake string on the wire, documented in OpenAPI, never renamed.</li>
+    <li>Each code has a fixed category (invalid input, unauthenticated, forbidden, not found, conflict, rate limited, internal) that bindings map to an HTTP status or a gRPC code.</li>
+    <li><code>source</code> is logged and never serialised. Internal errors reach the client as an opaque code plus a request id.</li>
+    <li>Features define their codes in their own module of the same enum namespace (<code>two_factor.invalid_code</code>).</li>
+  </ul>
+</article>
+
+<article class="decision" id="ARC-10">
+  <header><span class="id">ARC-10</span><span class="chip proposed">Proposed</span><h3>Configuration is a validated builder; the library reads no environment variables</h3></header>
+<pre><code>let auth = pqauth::Auth::builder()
+    .base_url("https://app.example.com")?            // required, typestate
+    .keyring(Keyring::new([RootKey::from_base64url(3, &amp;key3)?, RootKey::from_base64url(2, &amp;key2)?])?)
+    .store(SqlxStore::postgres(pool))                 // required
+    .runtime(TokioRuntime::new())
+    .mailer(mailer)
+    .trusted_origins(["https://app.example.com"])
+    .credentials(CredentialsConfig::default())
+    .two_factor(TwoFactorConfig::default())
+    .tokens(TokensConfig::default())
+    .build()?;                                        // reports every problem found, not just the first</code></pre>
+  <p>Required ports are enforced at compile time with typestate. Everything else is validated in <code>build</code>, which returns all problems at once: a feature that needs a mailer without one configured, an HTTP base URL outside localhost, a key shorter than 32 bytes. Upstream reads a dozen environment variables implicitly and falls back to a built-in secret outside production.</p>
+</article>
+
+<article class="decision" id="ARC-11">
+  <header><span class="id">ARC-11</span><span class="chip agreed">Agreed</span><h3>Notifications are best-effort in milestone 1, with an outbox planned</h3></header>
+  <p>Emails and SMS are sent through <code>Spawner</code> after the unit of work commits, so the response time does not reveal whether a message was sent. If the process dies between commit and send, the message is lost and the user asks again. A transactional outbox table with retries is planned for milestone 2 for deployments that need delivery guarantees.</p>
+</article>
+
+<p class="foot"><span>pqauth architecture spec · draft 6 · 2026-12-07</span><a href="06-http-api.html">Next: HTTP API and client</a></p>
+</main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>
