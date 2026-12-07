@@ -14,7 +14,7 @@
 <main>
 
 <header class="page-head">
-  <p class="eyebrow">Architecture spec · draft 9 · 2026-12-07</p>
+  <p class="eyebrow">Architecture spec · draft 11 · 2026-12-07</p>
   <h1>A post-quantum authentication library for Rust</h1>
   <p class="lede">This library gives the feature set of better-auth. Its new design is a Rust cargo workspace. It issues only post-quantum signatures. It keeps a small dependency tree, and a policy controls the audit of that tree. It runs on axum, actix-web and Cloudflare Workers. The temporary name is <code>pqauth</code>.</p>
 </header>
@@ -22,7 +22,7 @@
 <h2>The status of this draft</h2>
 <p>This is a design for discussion. It is not a finished plan. The pages contain three types of statement. A chip shows the type of each statement:</p>
 <ul>
-  <li><span class="chip agreed">Agreed</span> a decision that you made in the brief and in eight rounds of questions.</li>
+  <li><span class="chip agreed">Agreed</span> a decision that you made in the brief and in ten rounds of questions.</li>
   <li><span class="chip proposed">Proposed</span> my recommendation. I wrote it with specific details, so that you can examine it. You can reject any of these.</li>
   <li><span class="chip open">Open</span> a point that you must decide. At this time, no open points exist. You made decisions on the twelve open points from draft 1 on 2026-12-06. The <a href="decisions.html">decisions page</a> lists them.</li>
 </ul>
@@ -35,7 +35,7 @@
 <tr><td>Post-quantum boundary</td><td>The core and all items that we issue are only post-quantum. Classical algorithms occur only as verify-only code. This code is in opt-in interop crates that have separate names.</td><td><a href="01-principles.html#POL-1">POL-1</a></td></tr>
 <tr><td>API</td><td>We have our own versioned API and our own client. better-auth is the reference for features. It is not the contract for the wire format.</td><td><a href="01-principles.html#POL-2">POL-2</a></td></tr>
 <tr><td>Plugins</td><td>Only first-party features. No public plugin interface. No plugins that the server loads at runtime.</td><td><a href="01-principles.html#POL-3">POL-3</a>, <a href="05-architecture.html#ARC-4">ARC-4</a></td></tr>
-<tr><td>Hosts</td><td>The design uses tower. It supports axum, actix-web and Cloudflare Workers from the start. tokio is opt-in. We can add gRPC later.</td><td><a href="01-principles.html#POL-4">POL-4</a></td></tr>
+<tr><td>Hosts</td><td>The design uses tower. It supports axum, actix-web and Cloudflare Workers from the start. tokio is opt-in. A gRPC binding is in milestone 2.</td><td><a href="01-principles.html#POL-4">POL-4</a></td></tr>
 <tr><td>Crypto implementation</td><td>Pure-Rust RustCrypto by default. An opt-in aws-lc-rs backend is available on native targets.</td><td><a href="04-cryptography.html#CRY-1">CRY-1</a></td></tr>
 <tr><td>Security level</td><td>ML-DSA-65 by default. A CNSA 2.0 suite with ML-DSA-87 is available as a build-time option. ML-KEM-768 and ML-KEM-1024 are reserved names that have no code yet.</td><td><a href="04-cryptography.html#CRY-2">CRY-2</a></td></tr>
 <tr><td>Storage</td><td>Milestone 1 has sqlx for Postgres and SQLite, and a separate driver for Cloudflare D1. MySQL comes in milestone 2.</td><td><a href="07-storage.html#STO-1">STO-1</a>, <a href="07-storage.html#STO-10">STO-10</a></td></tr>
@@ -59,17 +59,22 @@
 <tr><td>Cookies</td><td>The session cookie is <code>SameSite=Strict</code>. Lax is an option.</td><td><a href="06-http-api.html#API-4">API-4</a></td></tr>
 <tr><td>Email and identifiers</td><td>An email change must get approval from the two addresses. By default, sign-in links in email do not create accounts. Usernames come in milestone 2.</td><td><a href="features/credentials.html#CRD-6">CRD-6</a>, <a href="features/passwordless.html#PWL-3">PWL-3</a>, <a href="features/credentials.html#CRD-9">CRD-9</a></td></tr>
 <tr><td>Second factor</td><td>Optional for users. Mandatory for administrators. The option "Do not ask again on this device" lasts 30 days. The server never offers it to administrators.</td><td><a href="features/two-factor.html#TFA-8">TFA-8</a>, <a href="features/two-factor.html#TFA-5">TFA-5</a></td></tr>
-<tr><td>Dependencies and unsafe code</td><td>Established crates for timestamps, UUIDs, form encoding and URLs. In-house error types and cookie code. A group must maintain each dependency, with no exceptions. Thus the native HTTP client uses hyper, not reqwest. No first-party crate contains unsafe code.</td><td><a href="03-dependencies.html#DEP-1">DEP-1</a>, <a href="03-dependencies.html#DEP-2">DEP-2</a>, <a href="02-workspace.html#WS-5">WS-5</a></td></tr>
-<tr><td>Provider tokens</td><td>When pqauth is an OAuth provider, access tokens are ML-DSA JWTs by default. Opaque tokens are an option.</td><td><a href="features/oauth-provider.html#OAP-2">OAP-2</a></td></tr>
+<tr><td>Dependencies and unsafe code</td><td>Established crates for timestamps, UUIDs, form encoding and URLs. In-house error types and cookie code. A group must maintain each crate in the tree. A direct dependency has no exceptions, and a transitive crate can be a named exception. Thus the native HTTP client uses hyper, not reqwest. No first-party crate contains unsafe code.</td><td><a href="03-dependencies.html#DEP-1">DEP-1</a>, <a href="03-dependencies.html#DEP-2">DEP-2</a>, <a href="02-workspace.html#WS-5">WS-5</a></td></tr>
+<tr><td>Provider tokens</td><td>When pqauth is an OAuth provider, access tokens are ML-DSA JWTs by default. Opaque tokens are an option. ID tokens use only ML-DSA. pqauth stores the tokens of upstream providers sealed by default.</td><td><a href="features/oauth-provider.html#OAP-2">OAP-2</a>, <a href="features/oauth-provider.html#OAP-3">OAP-3</a>, <a href="features/oauth-client.html#OAC-6">OAC-6</a></td></tr>
 <tr><td>Guessed passwords</td><td>After 10 failures in 15 minutes, the kernel locks password sign-in for that account on unknown browsers for 15 minutes.</td><td><a href="05-architecture.html#ARC-7">ARC-7</a></td></tr>
 <tr><td>Step-up and API keys</td><td>Step-up accepts the methods that the account has. An API key expires after 90 days by default.</td><td><a href="features/sessions.html#SES-5">SES-5</a>, <a href="features/tokens.html#AKY-1">AKY-1</a></td></tr>
-<tr><td>Built-in providers</td><td>Google, Microsoft, GitHub, GitLab and Discord in milestone 1. Apple moves to milestone 2.</td><td><a href="features/oauth-client.html#OAC-4">OAC-4</a></td></tr>
+<tr><td>Built-in providers</td><td>GitHub and Discord in milestone 1. Google, Microsoft, GitLab, Apple and generic OIDC are in milestone 2, because pqauth always checks the signature of an ID token.</td><td><a href="features/oauth-client.html#OAC-2">OAC-2</a>, <a href="features/oauth-client.html#OAC-4">OAC-4</a></td></tr>
 <tr><td>Capabilities document</td><td>Off by default.</td><td><a href="06-http-api.html#API-9">API-9</a></td></tr>
 <tr><td>Account creation</td><td>One sign-up mode for all methods: open (default), invitation only, or closed. A provider identity without an email is refused by default. Only the invited address can accept an invitation.</td><td><a href="05-architecture.html#ARC-13">ARC-13</a>, <a href="features/oauth-client.html#OAC-8">OAC-8</a>, <a href="features/organizations.html#ORG-3">ORG-3</a></td></tr>
 <tr><td>Recovery</td><td>The browser that completes a password reset becomes a known device. A user cannot remove a lost second factor alone. Verification and reset emails use links by default.</td><td><a href="features/credentials.html#CRD-5">CRD-5</a>, <a href="features/two-factor.html#TFA-4">TFA-4</a>, <a href="features/passwordless.html#PWL-4">PWL-4</a></td></tr>
 <tr><td>Administrators</td><td>By default, a session with a classical method cannot use the admin routes.</td><td><a href="features/sessions.html#SES-4">SES-4</a></td></tr>
 <tr><td>Breach check</td><td>A port in the kernel. The SHA-1 client is a separate crate in milestone 2.</td><td><a href="features/credentials.html#CRD-7">CRD-7</a></td></tr>
 <tr><td>Strictness</td><td>TOTP uses only HMAC-SHA-256. ID tokens use only ML-DSA. No stateless sessions. No SAML. No import from better-auth.</td><td><a href="features/two-factor.html#TFA-2">TFA-2</a>, <a href="features/oauth-provider.html#OAP-4">OAP-4</a>, <a href="features/sessions.html#SES-8">SES-8</a>, <a href="features/enterprise.html#ENT-4">ENT-4</a>, <a href="features/credentials.html#CRD-8">CRD-8</a></td></tr>
+<tr><td>Requests and lists</td><td>No CSRF token: the server reads <code>Sec-Fetch-Site</code> and <code>Origin</code>, and it refuses a cookie request with neither. Each organization route names the organization. Lists use cursors, and two lists have a count route.</td><td><a href="06-http-api.html#API-5">API-5</a>, <a href="features/organizations.html#ORG-2">ORG-2</a>, <a href="06-http-api.html#API-8">API-8</a></td></tr>
+<tr><td>Operation</td><td>The command-line tool is a library that the application embeds. A hook failure stops the operation. A password change or reset always revokes the other sessions.</td><td><a href="features/platform.html#PLT-3">PLT-3</a>, <a href="05-architecture.html#ARC-8">ARC-8</a>, <a href="features/sessions.html#SES-6">SES-6</a></td></tr>
+<tr><td>Storage and build</td><td>Postgres stores a timestamp as <code>timestamptz</code>. The other databases store integer microseconds. No cargo feature is on by default.</td><td><a href="07-storage.html#STO-4">STO-4</a>, <a href="02-workspace.html#WS-3">WS-3</a></td></tr>
+<tr><td>Limits and lifetimes</td><td>A JWT on request and a JWT access token of the provider last 5 minutes by default. The minimum is 1 minute and the maximum is 1 hour. The second-factor lock applies to each browser. A banned user learns about the ban only after correct credentials.</td><td><a href="features/tokens.html#TOK-1">TOK-1</a>, <a href="features/oauth-provider.html#OAP-2">OAP-2</a>, <a href="features/two-factor.html#TFA-7">TFA-7</a>, <a href="features/organizations.html#ADM-2">ADM-2</a></td></tr>
+<tr><td>Scope</td><td>Teams are in milestone 2. Enterprise OIDC, domain verification and SCIM stay in milestone 3.</td><td><a href="features/organizations.html#ORG-1">ORG-1</a>, <a href="10-roadmap.html">roadmap</a></td></tr>
 </tbody></table></div>
 
 <h2>The design in one page</h2>
@@ -105,7 +110,7 @@
 </div>
 <ul>
   <li><strong>ML-DSA in JWTs is a finished standard</strong> (RFC 9964, May 2026). Encryption (JWE with ML-KEM), SLH-DSA and composite signatures for JOSE are only drafts at this time. Thus, the design uses none of them.</li>
-  <li><strong>No large identity provider signs with a post-quantum algorithm.</strong> Google, Apple and Microsoft advertise only RS256. But the redirect flow works without classical code. OIDC lets a client trust an ID token that came directly from the token endpoint through TLS.</li>
+  <li><strong>No large identity provider signs with a post-quantum algorithm.</strong> Google, Apple and Microsoft advertise only RS256. pqauth always checks the signature of an ID token. Thus these providers operate only with the classical interop crate, in milestone 2. Milestone 1 has GitHub and Discord, which return no ID token.</li>
   <li><strong>Post-quantum passkeys almost do not exist.</strong> One password manager creates them. No platform authenticator or certified security key creates them. Thus, milestone 1 uses device confirmation in the same browser against phishing. Milestone 2 adds passkeys. The server accepts classical passkeys only as a second factor.</li>
   <li><strong>Our provider will not fully conform to OIDC</strong>, because the specification makes RS256 support mandatory. We record this as an intentional deviation.</li>
   <li><strong>Two Rust ports of better-auth exist already.</strong> The two ports are compatible on the wire with the JS client, and the two ports use classical cryptography. Neither port is post-quantum. That is the reason for this project.</li>
@@ -153,7 +158,7 @@
 <tr><td>License</td><td>MIT, the same as the repository</td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 9 · 2026-12-07</span><a href="decisions.html">Next: decisions and open questions</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="decisions.html">Next: decisions and open questions</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

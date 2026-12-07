@@ -22,7 +22,7 @@
 <h2>Tiers</h2>
 <div class="layers">
   <div class="layer"><div class="name">Facade</div><div class="crates"><span class="crate">pqauth</span><span class="crate">pqauth-cli</span><span class="crate">pqauth-testkit</span></div></div>
-  <div class="layer"><div class="name">Adapters</div><div class="crates"><span class="crate">pqauth-axum</span><span class="crate">pqauth-actix</span><span class="crate">pqauth-workers</span><span class="crate opt">pqauth-tonic (reserved)</span></div></div>
+  <div class="layer"><div class="name">Adapters</div><div class="crates"><span class="crate">pqauth-axum</span><span class="crate">pqauth-actix</span><span class="crate">pqauth-workers</span><span class="crate opt">pqauth-tonic (milestone 2)</span></div></div>
   <div class="layer"><div class="name">Runtime and storage</div><div class="crates"><span class="crate">pqauth-runtime-tokio</span><span class="crate">pqauth-http-hyper</span><span class="crate">pqauth-store-sqlx</span><span class="crate">pqauth-store-d1</span><span class="crate">pqauth-kv-redis</span><span class="crate">pqauth-kv-workers</span></div></div>
   <div class="layer"><div class="name">Features</div><div class="crates"><span class="crate">credentials</span><span class="crate">oauth-client</span><span class="crate">passwordless</span><span class="crate">two-factor</span><span class="crate opt">passkeys</span><span class="crate">tokens</span><span class="crate">api-keys</span><span class="crate">access</span><span class="crate">organizations</span><span class="crate">admin</span><span class="crate">oauth-provider</span><span class="crate opt">sso</span><span class="crate opt">scim</span></div></div>
   <div class="layer"><div class="name">Interop (quarantine)</div><div class="crates"><span class="crate q opt">interop-classical-jose</span><span class="crate q opt">interop-classical-webauthn</span></div></div>
@@ -90,7 +90,7 @@
 │  │  └─ tauri/
 │  ├─ pqauth/                 # facade: builder, cargo features, re-exports
 │  └─ tools/
-│     ├─ cli/                 # migrate, keys, openapi export
+│     ├─ cli/                 # pqauth-cli: commands that the application embeds
 │     ├─ testkit/             # fakes for ports, fixtures, store conformance suite
 │     └─ xtask/               # CI entry points, client generation
 ├─ clients/
@@ -107,7 +107,7 @@
 </article>
 
 <article class="decision" id="WS-2">
-  <header><span class="id">WS-2</span><span class="chip proposed">Proposed</span><h3>A CI check makes sure that dependencies go in the correct direction</h3></header>
+  <header><span class="id">WS-2</span><span class="chip agreed">Agreed</span><h3>A CI check makes sure that dependencies go in the correct direction</h3></header>
   <p>An <code>xtask</code> reads <code>cargo metadata</code>. It fails if one of these conditions is true:</p>
   <ul>
     <li>A crate depends on a crate in a higher tier.</li>
@@ -118,8 +118,9 @@
 </article>
 
 <article class="decision" id="WS-3">
-  <header><span class="id">WS-3</span><span class="chip proposed">Proposed</span><h3>One facade crate has the cargo features</h3></header>
-  <p>An application depends on <code>pqauth</code> and on one adapter. Each facade feature enables one feature crate, and each feature crate has one facade feature. By default, none of the larger areas is on.</p>
+  <header><span class="id">WS-3</span><span class="chip agreed">Agreed</span><h3>One facade crate has the cargo features</h3></header>
+  <p>An application depends on <code>pqauth</code> and on one adapter. Each facade feature enables one feature crate, and each feature crate has one facade feature.</p>
+  <p>No feature is on by default (decided on 2026-12-07). The application lists each feature that it uses. Thus <code>Cargo.toml</code> shows the full surface, and an application without passwords compiles no password code. If the application configures an area and its feature is off, the code does not compile. If no sign-in method is enabled, <code>build</code> returns an error that names the features.</p>
 <pre><code>[dependencies]
 pqauth = { version = "0.1", features = ["credentials", "two-factor", "tokens"] }
 pqauth-axum = "0.1"
@@ -128,13 +129,14 @@ pqauth-runtime-tokio = "0.1"</code></pre>
   <div class="scroll"><table>
   <thead><tr><th>Facade feature</th><th>Adds</th><th>Default</th></tr></thead>
   <tbody>
-  <tr><td><code>credentials</code></td><td>pqauth-credentials</td><td>on</td></tr>
+  <tr><td><code>credentials</code></td><td>pqauth-credentials</td><td>off</td></tr>
   <tr><td><code>oauth-client</code>, <code>passwordless</code>, <code>two-factor</code>, <code>tokens</code>, <code>api-keys</code>, <code>organizations</code>, <code>admin</code>, <code>oauth-provider</code></td><td>the feature crate with the same name</td><td>off</td></tr>
   <tr><td><code>suite-cnsa2</code></td><td>Changes pqauth-crypto to the CNSA 2.0 suite.</td><td>off</td></tr>
   <tr><td><code>backend-aws-lc</code></td><td>aws-lc-rs for ML-DSA, SHA-2, HMAC, HKDF, AES-GCM (native only)</td><td>off</td></tr>
   <tr><td><code>interop-classical-jose</code>, <code>interop-classical-webauthn</code> (both in milestone 2)</td><td>the quarantined verify-only crates</td><td>off</td></tr>
   <tr><td><code>tracing</code></td><td>instrumentation for spans and events</td><td>off</td></tr>
   </tbody></table></div>
+  <p class="alt"><b>Rejected</b> <code>credentials</code> on by default (the earlier draft). A default set of <code>credentials</code>, <code>two-factor</code> and <code>passwordless</code>.</p>
 </article>
 
 <article class="decision" id="WS-4">
@@ -201,7 +203,7 @@ pedantic = { level = "warn", priority = -1 }</code></pre>
 <tr><td><code>pqauth-store-sql</code></td><td>The <code>SqlExecutor</code> port, support for SQL dialects, statement helpers, the migration runner, kernel repositories</td><td>Database drivers</td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 9 · 2026-12-07</span><a href="03-dependencies.html">Next: dependency policy</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="03-dependencies.html">Next: dependency policy</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

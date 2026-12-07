@@ -79,7 +79,7 @@
 <tr><td>TLS between the browser, the server and the identity providers</td><td>The TLS configuration of the deployment</td><td>Hybrid X25519MLKEM768 key exchange where the two ends support it. The certificates are still classical.</td><td>Out of scope. We document it as a deployment requirement.</td></tr>
 </tbody></table></div>
 
-<div class="note"><b class="tag">Plain statement</b>The post-quantum security of a deployment is equal to the security of its weakest enabled path. If no interop crate is enabled, an attacker with a quantum computer cannot forge an item that this library accepts. If <code>interop-classical-jose</code> is enabled (milestone 2), such an attacker can forge an RS256 ID token that a client sends. The server marks the session from that token, so the policy can operate differently for it (<a href="features/sessions.html#SES-4">SES-4</a>).</div>
+<div class="note"><b class="tag">Plain statement</b>The post-quantum security of a deployment is equal to the security of its weakest enabled path. If no interop crate is enabled, an attacker with a quantum computer cannot forge an item that this library accepts. If <code>interop-classical-jose</code> is enabled (milestone 2), such an attacker can forge an RS256 ID token. The server marks the session from that token, so the policy can operate differently for it (<a href="features/sessions.html#SES-4">SES-4</a>).</div>
 
 <h2>Rules that come from this policy</h2>
 
@@ -161,7 +161,7 @@
   <li>Side channels on shared hardware, other than the constant-time practices of the selected cryptographic backends.</li>
 </ul>
 
-<p class="foot"><span>pqauth architecture spec · draft 9 · 2026-12-07</span><a href="02-workspace.html">Next: workspace layout</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="02-workspace.html">Next: workspace layout</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

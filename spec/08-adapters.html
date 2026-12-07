@@ -105,6 +105,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
   <tr><td><code>Clock</code></td><td><code>Date.now()</code></td></tr>
   <tr><td><code>Entropy</code></td><td><code>crypto.getRandomValues</code> through getrandom's <code>wasm_js</code> backend</td></tr>
   <tr><td><code>Spawner</code></td><td><code>ctx.wait_until</code></td></tr>
+  <tr><td><code>Timer</code></td><td>A timer of the JavaScript runtime. The exact API is not selected.</td></tr>
   <tr><td><code>Blocking</code></td><td>Runs inline, because there are no threads</td></tr>
   <tr><td><code>HttpClient</code></td><td><code>fetch</code> with <code>redirect: "manual"</code></td></tr>
   <tr><td><code>SqlExecutor</code></td><td>D1 (<code>pqauth-store-d1</code>). Hyperdrive to Postgres is an option for a later time.</td></tr>
@@ -131,6 +132,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
     <li><code>Clock</code> (system time).</li>
     <li><code>Blocking</code> (<code>spawn_blocking</code> with a concurrency cap). The cap makes sure that password hashing cannot use all of the blocking pool.</li>
     <li><code>Spawner</code> (<code>tokio::spawn</code>).</li>
+    <li><code>Timer</code> (<code>tokio::time::sleep</code>).</li>
     <li>An optional periodic maintenance task.</li>
   </ul>
   <p>An application on a different executor implements the same four small traits.</p>
@@ -170,8 +172,8 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
 </article>
 
 <article class="decision" id="ADP-9">
-  <header><span class="id">ADP-9</span><span class="chip later">Later</span><h3>gRPC with tonic</h3></header>
-  <p>We reserved <code>crates/adapters/tonic</code> for this adapter. It will bind operations directly (<a href="06-http-api.html#API-12">API-12</a>). It will not wrap the HTTP service. In milestone 1, the only work is to keep operations free of HTTP concepts.</p>
+  <header><span class="id">ADP-9</span><span class="chip later">Milestone 2</span><h3>gRPC with tonic</h3></header>
+  <p><code>crates/adapters/tonic</code> contains this adapter, and it is in milestone 2 (decided on 2026-12-07). It will bind operations directly (<a href="06-http-api.html#API-12">API-12</a>). It will not wrap the HTTP service. In milestone 1, the only work is to keep operations free of HTTP concepts.</p>
 </article>
 
 <h2>Rust framework integrations (milestone 2)</h2>
@@ -257,7 +259,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
 <tr><td>Cloudflare Workers + D1</td><td><code>pqauth</code>, <code>pqauth-workers</code>, <code>pqauth-store-d1</code>, <code>pqauth-kv-workers</code></td><td><code>worker</code> only, with no tokio, sqlx or hyper</td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 9 · 2026-12-07</span><a href="09-assurance.html">Next: assurance and testing</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="09-assurance.html">Next: assurance and testing</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

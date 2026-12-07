@@ -63,15 +63,28 @@
 </article>
 
 <article class="decision" id="PLT-3">
-  <header><span class="id">PLT-3</span><span class="chip proposed">Proposed</span><h3>Command-line tool</h3></header>
-  <p>The tool is <code>pqauth-cli</code>. It is a separate binary crate, thus its dependencies never get into applications. It has these commands:</p>
+  <header><span class="id">PLT-3</span><span class="chip agreed">Agreed</span><h3>The command-line tool is a library that the application embeds</h3></header>
+  <p>Decided on 2026-12-07. <code>pqauth-cli</code> is a library crate. pqauth publishes no <code>pqauth</code> binary. The application adds the commands to its own binary, and each command uses the <code>Auth</code> value that the application configured. Thus a command always sees the same features, tables and settings as the server.</p>
+<pre><code>// A sketch. In the main function of the application, after it builds `auth`:
+let args = std::env::args_os().skip(1);                  // myapp auth migrate --plan
+if let Some(command) = pqauth_cli::Command::parse(args)? {
+    return pqauth_cli::run(command, &amp;auth).await;
+}</code></pre>
+  <p>The application selects the name of its binary and the prefix of the commands. This spec writes the commands with the prefix <code>auth</code>:</p>
   <ul>
-    <li><code>pqauth migrate [--plan]</code>: apply or print the migrations.</li>
-    <li><code>pqauth keys generate-root</code>, <code>keys rotate</code>, <code>keys list</code>, <code>keys revoke</code>.</li>
-    <li><code>pqauth admin create</code>: create the first administrator.</li>
-    <li><code>pqauth openapi</code>: write the OpenAPI document for a specified set of features.</li>
-    <li><code>pqauth doctor</code>: check the configuration, measure the time that Argon2 uses, and print the size of a sample token.</li>
+    <li><code>auth migrate [--plan]</code>: apply or print the migrations.</li>
+    <li><code>auth keys generate-root</code>, <code>keys add</code>, <code>keys rotate</code>, <code>keys list</code>, <code>keys revoke</code>.</li>
+    <li><code>auth admin create</code>: create the first administrator.</li>
+    <li><code>auth openapi</code>: write the OpenAPI document for the features that the application enabled.</li>
+    <li><code>auth doctor</code>: check the configuration, measure the time that Argon2 uses, and print the size of a sample token.</li>
   </ul>
+  <ul>
+    <li><code>pqauth-cli</code> parses its arguments with first-party code. It does not use <code>clap</code>.</li>
+    <li>The crate reads no environment variables and no configuration file (<a href="../05-architecture.html#ARC-10">ARC-10</a>). The application supplies the arguments.</li>
+    <li>An application that does not add the crate does not compile it.</li>
+    <li><code>keys generate-root</code> prints new key bytes. The application must be able to run this command before it has a root key. Thus this command does not use the <code>Auth</code> value.</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> A separate <code>pqauth</code> binary that gets the database URL and the feature list as flags (the earlier draft). The embedded library and also a small separate binary. No command-line code, with only library calls.</p>
 </article>
 
 <h2>Later milestones</h2>
@@ -116,7 +129,7 @@
   </tbody></table></div>
 </article>
 
-<p class="foot"><span>pqauth architecture spec · draft 9 · 2026-12-07</span><a href="../upstream-map.html">Next: upstream feature map</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="../upstream-map.html">Next: upstream feature map</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>

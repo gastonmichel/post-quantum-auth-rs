@@ -33,7 +33,7 @@
 <h2>Operations and effects</h2>
 
 <article class="decision" id="ARC-1">
-  <header><span class="id">ARC-1</span><span class="chip proposed">Proposed</span><h3>We write the business logic as operations that do not depend on a transport</h3></header>
+  <header><span class="id">ARC-1</span><span class="chip agreed">Agreed</span><h3>We write the business logic as operations that do not depend on a transport</h3></header>
 <pre><code>pub trait Operation: 'static {
     const ID: OperationId;                         // e.g. "credentials.sign_in"
     type Input: DeserializeOwned + Describe;
@@ -55,7 +55,7 @@ pub async fn sign_in(cx: &amp;Cx&lt;'_&gt;, input: SignInInput) -&gt; Result&lt;
 </article>
 
 <article class="decision" id="ARC-2">
-  <header><span class="id">ARC-2</span><span class="chip proposed">Proposed</span><h3>Handlers return effects, and bindings decide how to show them</h3></header>
+  <header><span class="id">ARC-2</span><span class="chip agreed">Agreed</span><h3>Handlers return effects, and bindings decide how to show them</h3></header>
 <pre><code>pub struct Effects {
     pub session: SessionEffect,          // Keep | Issue(IssuedSession) | Clear
     pub redirect: Option&lt;Redirect&gt;,      // validated target, browser flows only
@@ -67,7 +67,7 @@ pub async fn sign_in(cx: &amp;Cx&lt;'_&gt;, input: SignInInput) -&gt; Result&lt;
 <h2>Ports</h2>
 
 <article class="decision" id="ARC-3">
-  <header><span class="id">ARC-3</span><span class="chip proposed">Proposed</span><h3>Ports are object-safe traits with boxed futures that we write by hand</h3></header>
+  <header><span class="id">ARC-3</span><span class="chip agreed">Agreed</span><h3>Ports are object-safe traits with boxed futures that we write by hand</h3></header>
 <pre><code>// pqauth-core::rt: the only place that knows about the Send split
 #[cfg(not(target_arch = "wasm32"))]
 pub type BoxFuture&lt;'a, T&gt; = Pin&lt;Box&lt;dyn Future&lt;Output = T&gt; + Send + 'a&gt;&gt;;
@@ -98,6 +98,7 @@ pub trait Mailer: MaybeSend + MaybeSync {
 <tr><td><code>Entropy</code></td><td>Cryptographic random bytes</td><td>getrandom (built in), deterministic in testkit</td></tr>
 <tr><td><code>Blocking</code></td><td>Run a closure that uses much CPU time outside the async executor</td><td>runtime-tokio (<code>spawn_blocking</code>), workers (inline)</td></tr>
 <tr><td><code>Spawner</code></td><td>Run a task after the server sends the response</td><td>runtime-tokio (<code>spawn</code>), workers (<code>wait_until</code>)</td></tr>
+<tr><td><code>Timer</code></td><td>Wait for a duration. The kernel uses it for the time limit of a hook (<a href="#ARC-8">ARC-8</a>).</td><td>runtime-tokio (<code>tokio::time::sleep</code>), workers (a timer of the JavaScript runtime). We did not examine the Workers API for this.</td></tr>
 <tr><td><code>HttpClient</code></td><td>Outbound HTTPS to identity providers and webhooks. The client never follows redirects.</td><td>http-hyper, workers (<code>fetch</code>)</td></tr>
 <tr><td><code>Mailer</code>, <code>SmsSender</code></td><td>Send a typed message (verification link, code, invitation)</td><td>application</td></tr>
 <tr><td><code>Signer</code></td><td>Sign with a key that a different system holds</td><td>built-in (sealed seeds), signer-aws-kms, signer-gcp-kms</td></tr>
@@ -129,7 +130,7 @@ pub trait Feature: MaybeSend + MaybeSync + 'static {
 </article>
 
 <article class="decision" id="ARC-5">
-  <header><span class="id">ARC-5</span><span class="chip proposed">Proposed</span><h3>Features operate together through kernel contracts, never through direct calls</h3></header>
+  <header><span class="id">ARC-5</span><span class="chip agreed">Agreed</span><h3>Features operate together through kernel contracts, never through direct calls</h3></header>
   <p>Upstream plugins interact in this procedure: an after-hook of one plugin matches the paths of other plugins and changes their responses. For example, two-factor intercepts <code>/sign-in/email</code> this way. We replace this with a small set of typed contracts:</p>
   <div class="scroll"><table>
   <thead><tr><th>Contract</th><th>Registered by</th><th>Called when</th></tr></thead>
@@ -168,7 +169,7 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
 <h2>Shared kernel services</h2>
 
 <article class="decision" id="ARC-6">
-  <header><span class="id">ARC-6</span><span class="chip proposed">Proposed</span><h3>One challenge store for all single-use secrets with a short life</h3></header>
+  <header><span class="id">ARC-6</span><span class="chip agreed">Agreed</span><h3>One challenge store for all single-use secrets with a short life</h3></header>
   <p>These items all use the kernel <code>challenges</code> table:</p>
   <ul>
     <li>Email verification tokens and password-reset tokens.</li>
@@ -211,7 +212,7 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
 </article>
 
 <article class="decision" id="ARC-8">
-  <header><span class="id">ARC-8</span><span class="chip proposed">Proposed</span><h3>How applications extend the behavior without plugins</h3></header>
+  <header><span class="id">ARC-8</span><span class="chip agreed">Agreed</span><h3>How applications extend the behavior without plugins</h3></header>
   <div class="scroll"><table>
   <thead><tr><th>Necessary function</th><th>Mechanism</th><th>Limits</th></tr></thead>
   <tbody>
@@ -223,6 +224,10 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
   <tr><td>Custom emails and SMS</td><td>The <code>Mailer</code> and <code>SmsSender</code> ports receive a typed message enum</td><td>The application renders and sends the messages.</td></tr>
   </tbody></table></div>
   <p>This replaces these upstream items: request hooks, database hooks, <code>additionalFields</code>, <code>customSession</code> and the plugin interface.</p>
+  <p><strong>When a hook fails.</strong> Decided on 2026-12-07. A hook is an async function, and it can call other services. Each hook has a time limit. The default limit is 2 seconds, and the application can change it.</p>
+  <p>If a hook returns an error or does not answer in the time limit, the operation stops. The server sends a 503 problem response with the code <code>hook_unavailable</code>, and it emits an event.</p>
+  <p>Thus a broken service behind a hook stops sign-in and sign-up until it operates again. But a hook failure never lets a user in. The time limit uses the <code>Timer</code> port.</p>
+  <p class="alt"><b>Rejected</b> A mode for each hook, which the application sets to "necessary" or "advisory". Hooks that are plain functions and cannot wait for a network call.</p>
 </article>
 
 <article class="decision" id="ARC-12">
@@ -250,14 +255,14 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
   <ul>
     <li>The responses stay uniform. In each mode, password sign-up sends the same <code>202</code> response (<a href="features/credentials.html#CRD-1">CRD-1</a>). Thus the mode does not show if an address has an account.</li>
     <li>The <code>user_creating</code> hook runs after the mode check (<a href="#ARC-8">ARC-8</a>).</li>
-    <li>We propose these two points, but we did not ask you about them. The server-side API and the CLI command <code>pqauth admin create</code> ignore the mode. A first sign-in through a provider that the mode does not permit stops with <code>sign_up_not_permitted</code>.</li>
+    <li>We propose these two points, but we did not ask you about them. The server-side API and the CLI command <code>auth admin create</code> ignore the mode. A first sign-in through a provider that the mode does not permit stops with <code>sign_up_not_permitted</code>.</li>
   </ul>
   <p class="why"><b>Why</b> Internal tools, products for companies and private tests do not have open registration. With only a hook, each application writes its own rule and can forget one sign-in method.</p>
   <p class="alt"><b>Rejected</b> The same setting with Closed as the default. No setting, and the application uses the <code>user_creating</code> hook.</p>
 </article>
 
 <article class="decision" id="ARC-9">
-  <header><span class="id">ARC-9</span><span class="chip proposed">Proposed</span><h3>One error type with stable codes</h3></header>
+  <header><span class="id">ARC-9</span><span class="chip agreed">Agreed</span><h3>One error type with stable codes</h3></header>
 <pre><code>pub struct AuthError { code: ErrorCode, detail: Option&lt;Cow&lt;'static, str&gt;&gt;, fields: Vec&lt;FieldError&gt;, source: Option&lt;BoxError&gt; }
 
 #[non_exhaustive]
@@ -271,7 +276,7 @@ pub enum ErrorCode { InvalidCredentials, EmailNotVerified, ReauthenticationRequi
 </article>
 
 <article class="decision" id="ARC-10">
-  <header><span class="id">ARC-10</span><span class="chip proposed">Proposed</span><h3>The builder validates the configuration, and the library reads no environment variables</h3></header>
+  <header><span class="id">ARC-10</span><span class="chip agreed">Agreed</span><h3>The builder validates the configuration, and the library reads no environment variables</h3></header>
 <pre><code>let auth = pqauth::Auth::builder()
     .base_url("https://app.example.com")?            // required, typestate
     .keyring(Keyring::new([RootKey::from_base64url(3, &amp;key3)?, RootKey::from_base64url(2, &amp;key2)?])?)
@@ -297,7 +302,7 @@ pub enum ErrorCode { InvalidCredentials, EmailNotVerified, ReauthenticationRequi
   <p>After the unit of work commits, the kernel sends emails and SMS through <code>Spawner</code>. Thus the response time does not show if the kernel sent a message. If the process stops between the commit and the send, the message is lost and the user asks again. For milestone 2, we plan a transactional outbox table with retries, for deployments that must have delivery guarantees.</p>
 </article>
 
-<p class="foot"><span>pqauth architecture spec · draft 9 · 2026-12-07</span><a href="06-http-api.html">Next: HTTP API and client</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="06-http-api.html">Next: HTTP API and client</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

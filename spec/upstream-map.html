@@ -48,7 +48,7 @@
 <tr><td>Email verification</td><td>S</td><td>Feature, with stored tokens that the server accepts only one time</td><td><a href="features/credentials.html#CRD-4">CRD-4</a></td><td><span class="chip ms">M1</span></td></tr>
 <tr><td>Password reset, change, set</td><td>S</td><td>Feature</td><td><a href="features/credentials.html#CRD-5">CRD-5</a>, <a href="features/credentials.html#CRD-6">CRD-6</a></td><td><span class="chip ms">M1</span></td></tr>
 <tr><td>Change email, delete user, update user</td><td>S</td><td>Feature and kernel</td><td><a href="features/credentials.html#CRD-6">CRD-6</a>, <a href="features/credentials.html#CRD-10">CRD-10</a></td><td><span class="chip ms">M1</span></td></tr>
-<tr><td>Social sign-in, 35 providers</td><td>T</td><td>Feature. The redirect flow does not use classical code.</td><td><a href="features/oauth-client.html">Social and OAuth</a></td><td><span class="chip ms">M1</span> five, the other providers <span class="chip later">M2</span></td></tr>
+<tr><td>Social sign-in, 35 providers</td><td>T</td><td>Feature. pqauth always checks the signature of an ID token.</td><td><a href="features/oauth-client.html">Social and OAuth</a></td><td><span class="chip ms">M1</span> GitHub and Discord, the other providers <span class="chip later">M2</span></td></tr>
 <tr><td>Client-submitted ID tokens</td><td>T</td><td>Interop</td><td><a href="features/oauth-client.html#OAC-3">OAC-3</a></td><td><span class="chip ms">M1</span></td></tr>
 <tr><td>Account linking, list and unlink accounts</td><td>S</td><td>Feature</td><td><a href="features/oauth-client.html#OAC-5">OAC-5</a></td><td><span class="chip ms">M1</span></td></tr>
 <tr><td>Provider access-token retrieval and refresh</td><td>S</td><td>Feature, with a server-side API first</td><td><a href="features/oauth-client.html#OAC-6">OAC-6</a></td><td><span class="chip ms">M1</span></td></tr>
@@ -121,7 +121,7 @@
 <tr><td>Signing keys of the jwt plugin, and all items that use them (provider tokens, logout tokens, MCP)</td><td>EdDSA by default. Also ES256, ES512, PS256, RS256.</td><td>ML-DSA-65 or ML-DSA-87</td></tr>
 <tr><td>Passkey credentials</td><td>EdDSA, ES256, RS256 from authenticators</td><td>The server requests ML-DSA first. Classical passkeys are possible only with <code>interop-classical-webauthn</code>, and only as a second factor, in milestone 2 (<a href="features/passkeys.html#PKY-8">PKY-8</a>).</td></tr>
 <tr><td>ID tokens from Google, Apple, Microsoft, Cognito, Facebook, Kakao (client-submitted)</td><td>RS256</td><td>Only with <code>interop-classical-jose</code>, in milestone 2</td></tr>
-<tr><td>ID tokens in the redirect flow</td><td>RS256. Upstream does not verify them.</td><td>By default, we also do not verify them. TLS to the token endpoint is the trust anchor.</td></tr>
+<tr><td>ID tokens in the redirect flow</td><td>RS256. Upstream does not verify them.</td><td>We always verify them (<a href="features/oauth-client.html#OAC-2">OAC-2</a>). Thus OIDC providers are in milestone 2, with <code>interop-classical-jose</code>.</td></tr>
 <tr><td><code>private_key_jwt</code> client assertions, outgoing and incoming</td><td>RS, PS, ES, EdDSA</td><td>ML-DSA only</td></tr>
 <tr><td>DPoP proofs</td><td>EdDSA, ES256, ES512, PS256, RS256</td><td>Postponed</td></tr>
 <tr><td>SAML assertions</td><td>RSA and ECDSA XML signatures</td><td>Not ported (<a href="features/enterprise.html#ENT-4">ENT-4</a>)</td></tr>
@@ -144,7 +144,7 @@
 <tr><td>TOTP</td><td>HMAC-SHA-1</td><td>Only HMAC-SHA-256. No SHA-1 mode (<a href="features/two-factor.html#TFA-2">TFA-2</a>)</td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 9 · 2026-12-07</span><a href="10-roadmap.html">Next: roadmap</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="10-roadmap.html">Next: roadmap</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

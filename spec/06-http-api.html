@@ -95,7 +95,7 @@ Content-Type: application/problem+json
 </article>
 
 <article class="decision" id="API-5">
-  <header><span class="id">API-5</span><span class="chip proposed">Proposed</span><h3>Protection against cross-site requests</h3></header>
+  <header><span class="id">API-5</span><span class="chip agreed">Agreed</span><h3>Protection against cross-site requests</h3></header>
   <p>These rules apply to requests with an unsafe method that the server authenticates by cookie. They also apply to requests that can set a cookie (sign-in, sign-up):</p>
   <ol>
     <li>If <code>Sec-Fetch-Site</code> is present, it must be <code>same-origin</code>. Or it must be <code>same-site</code> / <code>cross-site</code> with an <code>Origin</code> in the trusted list.</li>
@@ -104,6 +104,8 @@ Content-Type: application/problem+json
   </ol>
   <p>Requests that use bearer authentication do not get this check. By default, a trusted origin must match exactly. Wildcard patterns for subdomains are opt-in. Each URL that the client supplies as a redirect target must be a same-origin relative path or match the trusted list. <code>pqauth-codec</code> contains this validation, and we test it with a fuzzer.</p>
   <p>CORS headers are not the job of the library. The axum adapter supplies a preconfigured <code>tower-http</code> <code>CorsLayer</code>, which it builds from the trusted origins. The other adapters document the equivalent.</p>
+  <p>pqauth has no CSRF token (decided on 2026-12-07). If a request has a cookie and has neither header, the server refuses it. A browser that sends neither header cannot sign in.</p>
+  <p class="alt"><b>Rejected</b> A double-submit token as an option for clients behind a proxy that removes <code>Origin</code>. A token on each request that changes state.</p>
 </article>
 
 <article class="decision" id="API-6">
@@ -126,8 +128,10 @@ Content-Type: application/problem+json
 </article>
 
 <article class="decision" id="API-8">
-  <header><span class="id">API-8</span><span class="chip proposed">Proposed</span><h3>Lists use opaque cursors</h3></header>
-  <p><code>GET /v1/…?limit=50&amp;cursor=…</code> returns <code>{ "items": […], "next_cursor": "…" }</code>. The maximum <code>limit</code> is 200. By default, there is no offset pagination and there are no total counts.</p>
+  <header><span class="id">API-8</span><span class="chip agreed">Agreed</span><h3>Lists use opaque cursors, and two lists have a count route</h3></header>
+  <p><code>GET /v1/…?limit=50&amp;cursor=…</code> returns <code>{ "items": […], "next_cursor": "…" }</code>. The maximum <code>limit</code> is 200. There is no offset pagination, and a list response contains no total.</p>
+  <p>Two lists have a separate count route (decided on 2026-12-07). These lists are the user list for administrators and the member list of an organization. The route has the path of the list with <code>/count</code> at its end, and it returns <code>{ "count": 1204 }</code>. It accepts the same filters as the list. The caller must have the same permission as for the list. Thus an interface can show a number, and a list request does not pay for a count.</p>
+  <p class="alt"><b>Rejected</b> Cursors with no count (the earlier draft). <code>limit</code>, <code>offset</code> and a <code>total</code> in each list response, as upstream does. With offsets, deep pages are slow, and rows can repeat while the data changes.</p>
 </article>
 
 <article class="decision" id="API-9">
@@ -198,13 +202,16 @@ Content-Type: application/problem+json
 </article>
 
 <article class="decision" id="API-12">
-  <header><span class="id">API-12</span><span class="chip proposed">Proposed</span><h3>gRPC is a second binding over the same operations, for a later release</h3></header>
+  <header><span class="id">API-12</span><span class="chip later">Milestone 2</span><h3>gRPC is a second binding over the same operations</h3></header>
   <ul>
-    <li>A future <code>pqauth-tonic</code> crate maps each operation to an RPC. The crate generates Protobuf messages from the same <code>Describe</code> data that makes the OpenAPI document.</li>
+    <li>The <code>pqauth-tonic</code> crate is in milestone 2 (decided on 2026-12-07). It maps each operation to an RPC. The crate generates Protobuf messages from the same <code>Describe</code> data that makes the OpenAPI document.</li>
     <li>Session credentials go as call metadata. <code>Issue</code> and <code>Clear</code> effects become response metadata.</li>
     <li>The gRPC binding does not expose routes with the <code>browser_only</code> mark (OAuth redirects, authorize pages).</li>
     <li>A rule for the work in milestone 1: an operation must not depend on concepts that exist only in HTTP. To keep this rule true, a CI check compiles the feature crates without <code>pqauth-http</code>.</li>
+    <li>The binding adds <code>tonic</code> and <code>prost</code> only to the <code>pqauth-tonic</code> crate. We did not examine the owners or the transitive crates of these two crates. They must pass <a href="03-dependencies.html#DEP-1">DEP-1</a> before the work starts.</li>
+    <li>The gRPC messages become a second public interface. Thus the rules for stable names and for versions apply to them as they apply to the HTTP routes.</li>
   </ul>
+  <p class="alt"><b>Rejected</b> gRPC as possible later work with no milestone (this was the recommendation). gRPC out of scope.</p>
 </article>
 
 <article class="decision" id="API-13">
@@ -216,7 +223,7 @@ Content-Type: application/problem+json
   <p class="alt"><b>Rejected</b> <code>401</code> for anonymous session reads. <code>camelCase</code> fields.</p>
 </article>
 
-<p class="foot"><span>pqauth architecture spec · draft 9 · 2026-12-07</span><a href="07-storage.html">Next: storage</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="07-storage.html">Next: storage</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

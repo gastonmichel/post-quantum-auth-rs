@@ -90,11 +90,13 @@
 </article>
 
 <article class="decision" id="TFA-7">
-  <header><span class="id">TFA-7</span><span class="chip proposed">Proposed</span><h3>Limits on wrong answers at two levels</h3></header>
+  <header><span class="id">TFA-7</span><span class="chip agreed">Agreed</span><h3>Limits on wrong answers at two levels</h3></header>
   <ul>
     <li>After five wrong answers, the server cancels the pending challenge. Then the user starts again from the first factor.</li>
     <li>Each user has one counter for all challenges. After ten failures in 15 minutes, the server stops second-factor verification for that user for 15 minutes. It also sends a notification. Thus the number of guesses has a limit, and the number of sign-ins that the attacker starts does not change this limit.</li>
   </ul>
+  <p><strong>Cost that you accepted</strong> (decided on 2026-12-07). The limit for each user applies to each browser, also to a known device. Thus a person who knows the password can stop the sign-in of the real user. This condition stays until that person stops or the user changes the password. The notification tells the user to change the password.</p>
+  <p class="alt"><b>Rejected</b> An exemption for a browser with a valid known-device token, as in <a href="../05-architecture.html#ARC-7">ARC-7</a> (this was the recommendation). A delay that increases after each wrong answer, with no fixed stop.</p>
 </article>
 
 <article class="decision" id="TFA-8">
@@ -133,7 +135,7 @@
 <tr><td>(kernel) <code>pqauth_devices</code></td><td>This table replaces the separate table for trusted devices. The "skip second factor until" time is a column in the device record of the kernel (<a href="sessions.html#SES-11">SES-11</a>).</td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 9 · 2026-12-07</span><a href="passkeys.html">Next: passkeys</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="passkeys.html">Next: passkeys</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>

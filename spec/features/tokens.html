@@ -27,7 +27,7 @@
 <h2>Signed tokens</h2>
 
 <article class="decision" id="TOK-1">
-  <header><span class="id">TOK-1</span><span class="chip proposed">Proposed</span><h3>The server makes a JWT on request, for a named audience, with minimum claims</h3></header>
+  <header><span class="id">TOK-1</span><span class="chip agreed">Agreed</span><h3>The server makes a JWT on request, for a named audience, with minimum claims</h3></header>
 <pre><code>POST /v1/token        { "audience": "https://api.example.com" }
 
 { "token": "eyJhbGciOiJNTC1EU0EtNjUi…", "expires_in": 300 }
@@ -37,11 +37,32 @@ payload  { "iss": "https://app.example.com/auth", "sub": "0193a5e2-7c3b-7d4e-8f1
            "iat": 1796479391, "exp": 1796479691, "jti": "…", "sid": "0193a5e3-…", "amr": ["pwd","otp"], "acr": "2" }</code></pre>
   <ul>
     <li>Each audience must be on an allowlist that the operator configures. The server never issues a token without an audience.</li>
-    <li>The life of a token is five minutes by default and one hour at maximum. A service can verify these tokens offline. Thus the short life is what limits the use of a token after a revocation.</li>
+    <li>The life of a token is five minutes by default. The minimum is one minute and the maximum is one hour (decided on 2026-12-07). The application sets the life for each audience, and <code>build</code> refuses a value outside these limits. A service can verify these tokens offline. Thus the short life is what limits the use of a token after a revocation.</li>
     <li>By default, a token contains no profile data. A <code>ClaimsProvider</code> callback adds application claims. This callback cannot replace the registered claims.</li>
     <li>The server does not automatically attach a token to session responses.</li>
     <li>For service identities, code on the server can make a token with <code>auth.tokens().mint(subject, audience, claims, ttl)</code>.</li>
   </ul>
+  <p><strong>Why these values.</strong> You first selected one minute by default and five minutes at maximum. Then we calculated the cost with a KMS signer, and you selected the values above. With the default signer, the key is a sealed seed in the database, and a token costs no KMS call (<a href="../04-cryptography.html#CRY-4">CRY-4</a>). With a KMS signer, each token is one call to the KMS (<a href="../04-cryptography.html#CRY-13">CRY-13</a>).</p>
+  <p>This table shows the cost with a KMS signer. Each client has one audience, is active 8 hours each day, and gets a new token when the old token expires. The price is $0.15 for 10,000 signatures. AWS gives this price in an example for an ECC key. We did not find the price for ML-DSA, and we did not find the price of Google Cloud.</p>
+  <div class="scroll"><table>
+  <thead><tr><th>Life of a JWT</th><th>Signatures in one month, 10,000 clients</th><th>Cost in one month</th></tr></thead>
+  <tbody>
+  <tr><td>1 minute</td><td class="num">144 million</td><td class="num">$2,160</td></tr>
+  <tr><td>5 minutes</td><td class="num">28.8 million</td><td class="num">$432</td></tr>
+  <tr><td>15 minutes</td><td class="num">9.6 million</td><td class="num">$144</td></tr>
+  <tr><td>1 hour</td><td class="num">2.4 million</td><td class="num">$36</td></tr>
+  </tbody></table></div>
+  <p>The KMS also limits the rate. AWS permits 1,000 ML-DSA calls in each second for one account and Region, and this limit is adjustable. At a life of 5 minutes, 300,000 clients that are active together reach this limit.</p>
+  <p><strong>Other costs and limits.</strong></p>
+  <ul>
+    <li>An application with a KMS signer can set a longer life. An application with the default signer can set one minute.</li>
+    <li>A longer life makes the time after a revocation longer. A resource server that cannot accept this time uses the deny list or introspection (<a href="oauth-provider.html#OAP-2">OAP-2</a>).</li>
+    <li>The clock skew that a verifier accepts makes the life of a token longer in practice. The spec did not give a value for this skew. We propose 10 seconds for <code>pqauth-jose</code> (<a href="#TOK-3">TOK-3</a>), but we did not ask you about it.</li>
+    <li>We applied the same limits to <code>auth.tokens().mint</code> for service identities. We did not ask you about this point.</li>
+    <li>The JWT access tokens of the OAuth provider use the same default and the same limits (<a href="oauth-provider.html#OAP-2">OAP-2</a>).</li>
+    <li>We propose a limit on requests, but we did not ask you about it. One session gets a new token for the same audience only after half of the life of the last token. Before that time, the server sends <code>429</code>. This stops a client that asks for a token on each request.</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> One minute by default and five minutes at maximum (your first answer, before the cost calculation). 15 minutes by default with a minimum of five minutes. A default that is different for each signer. No maximum.</p>
 </article>
 
 <article class="decision" id="TOK-2">
@@ -55,7 +76,7 @@ payload  { "iss": "https://app.example.com/auth", "sub": "0193a5e2-7c3b-7d4e-8f1
         <li>The server publishes a new key one cache lifetime before the key starts to sign.</li>
         <li>A key that the server retires stays in the set until all tokens that it signed are expired.</li>
       </ul></li>
-    <li>A maintenance task or the <code>pqauth keys rotate</code> command starts a rotation. An emergency revocation removes a key from the set immediately.</li>
+    <li>A maintenance task or the <code>auth keys rotate</code> command starts a rotation. An emergency revocation removes a key from the set immediately.</li>
     <li>If there are several instances, the signing key is in the shared database (sealed). Thus all instances sign with the same active key.</li>
   </ul>
 </article>
@@ -148,7 +169,7 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
 <tr><td><code>pqauth_api_keys</code></td><td><code>id</code>, <code>owner_user_id</code> or <code>owner_organization_id</code>, <code>name</code>, <code>display_prefix</code>, <code>key_digest</code> (unique), <code>scopes</code>, <code>rate_limit</code>, <code>expires_at</code>, <code>last_used_at</code>, <code>created_at</code>, <code>created_by</code></td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 9 · 2026-12-07</span><a href="organizations.html">Next: organizations and admin</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="organizations.html">Next: organizations and admin</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>

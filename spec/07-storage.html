@@ -32,11 +32,13 @@
 </article>
 
 <article class="decision" id="STO-2">
-  <header><span class="id">STO-2</span><span class="chip proposed">Proposed</span><h3>A small executor port is between the repositories and the drivers</h3></header>
+  <header><span class="id">STO-2</span><span class="chip agreed">Agreed</span><h3>A small executor port is between the repositories and the drivers</h3></header>
 <pre><code>pub enum Dialect { Postgres, MySql, Sqlite }          // D1 reports Sqlite
 
-pub enum Value&lt;'a&gt; { Null, Int(i64), Bool(bool), Text(Cow&lt;'a, str&gt;), Bytes(Cow&lt;'a, [u8]&gt;), Uuid([u8; 16]) }
+pub enum Value&lt;'a&gt; { Null, Int(i64), Bool(bool), Text(Cow&lt;'a, str&gt;), Bytes(Cow&lt;'a, [u8]&gt;), Uuid([u8; 16]),
+                      Timestamp(i64) }                  // Unix microseconds (STO-4)
                                                         // Uuid binds natively on Postgres, as text on SQLite and D1
+                                                        // Timestamp binds as timestamptz on Postgres, as an integer on the others
 
 pub struct Statement { pub postgres: &amp;'static str, pub mysql: &amp;'static str, pub sqlite: &amp;'static str }
 
@@ -72,13 +74,22 @@ pub trait SqlExecutor: MaybeSend + MaybeSync {
   <thead><tr><th>Logical type</th><th>Postgres</th><th>MySQL</th><th>SQLite and D1</th></tr></thead>
   <tbody>
   <tr><td>Identifier (UUIDv7)</td><td><code>uuid</code></td><td><code>binary(16)</code> (milestone 2, we must make sure that it agrees with the MySQL mapping of sqlx)</td><td><code>TEXT</code>, 36 characters, lowercase with hyphens</td></tr>
-  <tr><td>Timestamp</td><td><code>bigint</code></td><td><code>bigint</code></td><td><code>INTEGER</code></td></tr>
+  <tr><td>Timestamp</td><td><code>timestamptz</code></td><td><code>bigint</code>, Unix microseconds</td><td><code>INTEGER</code>, Unix microseconds</td></tr>
   <tr><td>Digest, sealed blob, public key</td><td><code>bytea</code></td><td><code>varbinary</code> / <code>blob</code></td><td><code>BLOB</code></td></tr>
   <tr><td>Boolean</td><td><code>boolean</code></td><td><code>tinyint(1)</code></td><td><code>INTEGER</code></td></tr>
   <tr><td>Structured data</td><td><code>text</code> (JSON)</td><td><code>text</code> (JSON)</td><td><code>TEXT</code> (JSON)</td></tr>
   </tbody></table></div>
   <p><strong>Identifiers (agreed).</strong> Postgres uses its native <code>uuid</code> type. <code>pqauth-store-sqlx</code> enables the <code>uuid</code> feature of sqlx for typed binding. The core also uses the <code>uuid</code> crate to build and format UUIDs (<a href="#STO-5">STO-5</a>, <a href="03-dependencies.html#DEP-2">DEP-2</a>). SQLite and D1 have no UUID type and store the text form. Thus the same statements run on SQLite and D1.</p>
-  <p>A timestamp is a count of Unix milliseconds in UTC, as a 64-bit integer. Thus the unusual date-time behavior of each dialect cannot cause problems. Also, a time crate is not necessary in the storage path. To the database, a JSON column is opaque text. No query looks inside a JSON column.</p>
+  <p><strong>Timestamps (agreed on 2026-12-07).</strong> Postgres uses its native <code>timestamptz</code> type. Thus an operator reads dates in the tables, and the date functions of Postgres operate on them. The other databases store a count of Unix microseconds in UTC, as a 64-bit integer. The precision is one microsecond in all databases, which is the precision of <code>timestamptz</code>.</p>
+  <ul>
+    <li>The kernel removes the digits below one microsecond before it stores a time. Thus a value that the kernel reads back is equal to the value that it stored.</li>
+    <li>pqauth never uses the clock of the database. Each time in a statement is a parameter from the <code>Clock</code> port. Thus the statements are the same for all databases, and only the type of the parameter is different.</li>
+    <li><code>pqauth-store-sqlx</code> enables the <code>chrono</code> feature of sqlx for the Postgres type. This is a second feature of sqlx that the earlier draft did not enable.</li>
+    <li>The clock of Workers gives milliseconds. On D1, the three last digits of a stored value are thus zero.</li>
+    <li>D1 gives integers to the Worker as JavaScript numbers. A JavaScript number is exact up to 2<sup>53</sup>. A count of microseconds stays below this limit until the year 2255. We calculated this limit, but we did not test D1.</li>
+  </ul>
+  <p>To the database, a JSON column is opaque text. No query looks inside a JSON column.</p>
+  <p class="alt"><b>Rejected</b> Integer milliseconds in all databases (the earlier draft, and the recommendation). RFC 3339 text in all databases.</p>
 </article>
 
 <article class="decision" id="STO-5">
@@ -94,7 +105,7 @@ pub trait SqlExecutor: MaybeSend + MaybeSync {
 </article>
 
 <article class="decision" id="STO-6">
-  <header><span class="id">STO-6</span><span class="chip proposed">Proposed</span><h3>Features own their tables and never change kernel tables</h3></header>
+  <header><span class="id">STO-6</span><span class="chip agreed">Agreed</span><h3>Features own their tables and never change kernel tables</h3></header>
   <p>Upstream plugins add columns to <code>user</code> and <code>session</code> (<code>twoFactorEnabled</code>, <code>activeOrganizationId</code>, <code>role</code>, <code>banned</code>). In pqauth, a feature keeps its data in its own tables. The key of these tables is <code>user_id</code> or <code>session_id</code>, with cascading deletes. The feature gives its data to the rest of the system through the contracts in <a href="05-architecture.html#ARC-5">ARC-5</a>. When you enable or disable a feature, the shape of a kernel table never changes.</p>
 </article>
 
@@ -103,7 +114,7 @@ pub trait SqlExecutor: MaybeSend + MaybeSync {
   <ul>
     <li>Each crate contains an ordered list of <code>Migration { version, name, statement }</code>. The runner records <code>(namespace, version, checksum, applied_at)</code> in <code>pqauth_migrations</code>.</li>
     <li>The same runner works over sqlx and D1. That is why we do not use the migrator of sqlx.</li>
-    <li>Migrations never run without an explicit call. The application calls <code>auth.migrate().await</code> or runs <code>pqauth migrate</code>. The command <code>pqauth migrate --plan</code> prints the SQL for review or for use with an external migration tool.</li>
+    <li>Migrations never run without an explicit call. The application calls <code>auth.migrate().await</code> or runs the <code>auth migrate</code> command (<a href="features/platform.html#PLT-3">PLT-3</a>). The command <code>auth migrate --plan</code> prints the SQL for review or for use with an external migration tool.</li>
     <li>At startup, the library compares the applied versions with the embedded versions. If the schema is older than the embedded versions, the library does not serve requests.</li>
     <li>Table names have a prefix that you can configure. The default is <code>pqauth_</code>.</li>
   </ul>
@@ -214,7 +225,7 @@ pub trait SqlExecutor: MaybeSend + MaybeSync {
 </ul>
 </div>
 
-<p class="foot"><span>pqauth architecture spec · draft 9 · 2026-12-07</span><a href="08-adapters.html">Next: adapters and runtimes</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="08-adapters.html">Next: adapters and runtimes</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

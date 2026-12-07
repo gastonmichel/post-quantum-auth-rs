@@ -99,13 +99,14 @@
 </article>
 
 <article class="decision" id="SES-6">
-  <header><span class="id">SES-6</span><span class="chip proposed">Proposed</span><h3>Revocation is immediate, and a token is never necessary</h3></header>
+  <header><span class="id">SES-6</span><span class="chip agreed">Agreed</span><h3>Revocation is immediate, and a token is never necessary</h3></header>
   <ul>
     <li>The client lists and revokes sessions by their <code>ses_</code> identifier. The list endpoint of upstream returns the token of each session, and upstream revokes by token.</li>
-    <li>By default, a password change and a password reset revoke all other sessions. In upstream, this behavior is off by default for reset.</li>
+    <li>A password change and a password reset always revoke all other sessions (decided on 2026-12-07). The current browser stays signed in with a new token (<a href="#SES-3">SES-3</a>). No setting and no client flag disables this behavior. In upstream, the client selects this behavior for a change, and it is off by default for a reset.</li>
     <li>When an account is disabled, banned or deleted, the kernel event revokes everything.</li>
     <li>Revocation deletes the row. The history is in the audit events that the application selected to keep (<a href="platform.html#PLT-2">PLT-2</a>).</li>
   </ul>
+  <p class="alt"><b>Rejected</b> A setting that lets a password change keep the other sessions. A flag in the request, which the client sets.</p>
 </article>
 
 <article class="decision" id="SES-10">
@@ -201,7 +202,7 @@
   <li>The custom-session plugin. In pqauth, applications use the session extractor to add data to their own responses.</li>
 </ul>
 
-<p class="foot"><span>pqauth architecture spec · draft 9 · 2026-12-07</span><a href="credentials.html">Next: passwords and email</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="credentials.html">Next: passwords and email</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>

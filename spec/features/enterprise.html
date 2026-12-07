@@ -29,7 +29,7 @@
   <header><span class="id">ENT-1</span><span class="chip proposed">Proposed</span><h3>Enterprise OIDC is the oauth-client engine with a registry for each organization</h3></header>
   <ul>
     <li>An SSO connection is an OIDC provider definition. The database stores it and an organization owns it. It is not a definition that we compile into the configuration.</li>
-    <li>Sign-in starts from an email domain or an organization slug. Then it continues exactly as in <a href="oauth-client.html#OAC-1">OAC-1</a> and <a href="oauth-client.html#OAC-2">OAC-2</a>: code flow, PKCE, and identity from the token endpoint over TLS. Our code contains no classical cryptography.</li>
+    <li>Sign-in starts from an email domain or an organization slug. Then it continues exactly as in <a href="oauth-client.html#OAC-1">OAC-1</a> and <a href="oauth-client.html#OAC-2">OAC-2</a>: code flow, PKCE, and an ID token from the token endpoint. pqauth verifies the signature of the ID token. Thus a connection to a provider that signs with a classical algorithm operates only with <code>interop-classical-jose</code>.</li>
     <li>pqauth adds the users who arrive through a connection to the organization of that connection, with a default role. It is possible to make the connection the only permitted sign-in method for the verified domains of that organization.</li>
     <li>Tenant administrators supply the discovery documents and the endpoints. Thus each fetch goes through the outbound rules for untrusted URLs (<a href="../08-adapters.html#ADP-7">ADP-7</a>).</li>
     <li>pqauth seals the client secrets of connections at rest.</li>
@@ -92,7 +92,7 @@
 <tr><td><code>/scim/v2/*</code></td><td>The SCIM protocol</td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 9 · 2026-12-07</span><a href="platform.html">Next: platform features</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="platform.html">Next: platform features</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>

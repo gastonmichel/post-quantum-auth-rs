@@ -64,7 +64,7 @@
   <thead><tr><th>Artifact</th><th>Form</th><th>Default lifetime</th><th>Storage</th></tr></thead>
   <tbody>
   <tr><td>Authorization code</td><td><code>pqc_</code> opaque</td><td class="num">60 seconds</td><td>Challenge store, digest, single-use, bound to client, redirect URI and PKCE challenge</td></tr>
-  <tr><td>Access token, default</td><td>ML-DSA JWT, <code>typ: at+jwt</code></td><td class="num">10 minutes</td><td>Not stored. If revocation lists are enabled, pqauth records the <code>jti</code> for them.</td></tr>
+  <tr><td>Access token, default</td><td>ML-DSA JWT, <code>typ: at+jwt</code></td><td class="num">5 minutes (1 minute to 1 hour)</td><td>Not stored. If revocation lists are enabled, pqauth records the <code>jti</code> for them.</td></tr>
   <tr><td>Access token, for a client or a resource that is configured for opaque tokens</td><td><code>pqa_</code> opaque</td><td class="num">1 hour</td><td>Digest. Introspection validates the token.</td></tr>
   <tr><td>Refresh token</td><td><code>pqr_</code> opaque</td><td class="num">30 days sliding, 90 days absolute</td><td>Digest, with a family id</td></tr>
   <tr><td>ID token</td><td>ML-DSA JWT</td><td class="num">10 minutes</td><td>Not stored</td></tr>
@@ -74,18 +74,21 @@
     <li>Each token is tied to the user session that granted it. If the session ends or the consent is revoked, pqauth revokes the token.</li>
     <li>JWT access tokens have a short lifetime. Without a deny list, pqauth cannot revoke them before they expire.</li>
   </ul>
+  <p><strong>The life of a JWT access token</strong> (decided on 2026-12-07). The default is five minutes, the minimum is one minute and the maximum is one hour. These are the same values as for the JWT that the server makes on request, and <a href="tokens.html#TOK-1">TOK-1</a> shows the cost calculation. The application sets the life for each client or resource, and <code>build</code> refuses a value outside these limits.</p>
+  <p>Two lifetimes did not change, and we did not ask you about them. An opaque access token stays at one hour, because introspection revokes it immediately. An ID token stays at 10 minutes, because a client reads it one time at sign-in and does not send it to an API.</p>
   <p><strong>Costs of the JWT default</strong> (decided on 2026-12-07):</p>
   <ul>
     <li>Size. An ML-DSA-65 signature is 3,309 bytes before the base64url encoding. Thus each request to a resource server carries a large header (<a href="tokens.html#TOK-5">TOK-5</a>).</li>
-    <li>Revocation. After the session ends or the user revokes the consent, a JWT can stay valid for a maximum of 10 minutes. A resource server that must stop sooner uses the deny list or introspection.</li>
+    <li>Revocation. After the session ends or the user revokes the consent, a JWT can stay valid until it expires. This time is five minutes by default and one hour at maximum. A resource server that must stop sooner uses the deny list or introspection.</li>
     <li>Verification. Each resource server must have a library that verifies ML-DSA. For Rust, this library is <code>pqauth-jose</code> (<a href="tokens.html#TOK-3">TOK-3</a>).</li>
-    <li>Load. A client gets a new access token every 10 minutes. Each new token is one ML-DSA signature, and one KMS call when a KMS signer is in use (<a href="../04-cryptography.html#CRY-13">CRY-13</a>).</li>
+    <li>Load. A client that is active all the time gets a new access token one time in each five minutes. Each new token is one ML-DSA signature, and one KMS call when a KMS signer is in use (<a href="../04-cryptography.html#CRY-13">CRY-13</a>). Each refresh also rotates the refresh token, which is two database writes.</li>
+    <li>Clients of other parties. Some OAuth libraries refresh only after a 401 response from the resource server. With a short life, these clients send more of their requests two times.</li>
   </ul>
-  <p class="alt"><b>Rejected</b> Opaque tokens by default, and a JWT only for a resource that asks for it (this was the recommendation). Opaque tokens only.</p>
+  <p class="alt"><b>Rejected</b> Opaque tokens by default, and a JWT only for a resource that asks for it (this was the recommendation). Opaque tokens only. A life of 10 minutes for the JWT access token (the earlier value). A life of one minute with a maximum of five minutes, before the cost calculation.</p>
 </article>
 
 <article class="decision" id="OAP-3">
-  <header><span class="id">OAP-3</span><span class="chip proposed">Proposed</span><h3>We sign ID tokens with ML-DSA, a known deviation from one OIDC rule</h3></header>
+  <header><span class="id">OAP-3</span><span class="chip agreed">Agreed</span><h3>We sign ID tokens with ML-DSA, a known deviation from one OIDC rule</h3></header>
   <p>OpenID Connect Discovery says that <code>id_token_signing_alg_values_supported</code> must include <code>RS256</code>. Our value lists only <code>ML-DSA-65</code> (or <code>ML-DSA-87</code>). We do not conform to the standard here on purpose, and we document this. This decision follows from <a href="../01-principles.html#POL-5">POL-5</a>.</p>
   <p>This has these results for relying parties:</p>
   <ul>
@@ -94,6 +97,7 @@
     <li>This decision has no effect on a client that uses only OAuth (access token and userinfo).</li>
     <li>At this time, the OpenID Foundation works on algorithm agility for exactly this transition. The conformance run records this as an expected deviation (<a href="../09-assurance.html#QA-5">QA-5</a>).</li>
   </ul>
+  <p class="alt"><b>Rejected</b> No OpenID Connect in milestone 1, with only OAuth 2.1 and userinfo. A setting for each client that stops the ID token for that client. A classical signature was never an option (<a href="../01-principles.html#POL-5">POL-5</a>).</p>
 </article>
 
 <article class="decision" id="OAP-4">
@@ -193,7 +197,7 @@
 </tbody></table></div>
 <p>The provider uses the same signing keys as the tokens feature (<code>pqauth_signing_keys</code>). Thus the provider depends on that feature.</p>
 
-<p class="foot"><span>pqauth architecture spec · draft 9 · 2026-12-07</span><a href="enterprise.html">Next: enterprise SSO and SCIM</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="enterprise.html">Next: enterprise SSO and SCIM</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>
