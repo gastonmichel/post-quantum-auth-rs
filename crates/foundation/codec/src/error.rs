@@ -16,6 +16,14 @@ pub enum CodecError {
     MalformedForm,
     /// A form body has the same name two times.
     DuplicateFormField,
+    /// A `Cookie` header does not obey the grammar of RFC 6265.
+    MalformedCookieHeader,
+    /// A `Cookie` header has the same name two times.
+    DuplicateCookie,
+    /// A `Set-Cookie` header does not obey the grammar, or it has an unknown or a duplicate attribute.
+    MalformedSetCookie,
+    /// The attributes of a cookie do not obey the rules of its name prefix or of `SameSite=None`.
+    InvalidCookieAttributes,
 }
 
 impl fmt::Display for CodecError {
@@ -25,6 +33,10 @@ impl fmt::Display for CodecError {
             Self::InvalidUtf8 => "decoded bytes are not valid UTF-8",
             Self::MalformedForm => "malformed form body",
             Self::DuplicateFormField => "duplicate form field",
+            Self::MalformedCookieHeader => "malformed Cookie header",
+            Self::DuplicateCookie => "duplicate cookie name",
+            Self::MalformedSetCookie => "malformed Set-Cookie header",
+            Self::InvalidCookieAttributes => "cookie attributes do not obey the prefix rules",
         };
         f.write_str(text)
     }

@@ -18,6 +18,7 @@
     )
 )]
 
+pub mod cookie;
 mod error;
 pub mod form;
 pub mod percent;
