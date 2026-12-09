@@ -20,6 +20,7 @@ mod backend;
 mod ct;
 mod invalid;
 mod keyring;
+pub mod mac;
 pub mod seal;
 pub mod sig;
 mod suite;
