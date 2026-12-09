@@ -1,0 +1,73 @@
+# CI runs only on Linux (WS-6). Each job gets its tools only from the Nix flake (QA-16).
+#
+# The repository uses SHA-256 object IDs, and the Git library of Nix cannot read them.
+# Thus each command uses the flake reference "path:.". The Cargo target directory is
+# outside the checkout, because Nix copies the full directory of a "path:" flake.
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flake:
+    name: Nix flake check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: nix flake check path:.
+
+  stable:
+    name: Stable (x86_64-unknown-linux-gnu)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
+      - run: nix develop path:. -c rustc --version
+      - run: nix develop path:. -c cargo fmt --check
+      - run: nix develop path:. -c cargo build --workspace --locked
+      - run: nix develop path:. -c cargo test --workspace --locked
+      - run: nix develop path:. -c cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: nix develop path:. -c cargo xtask check-graph
+
+  msrv:
+    name: MSRV (x86_64-unknown-linux-gnu)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
+      - run: nix develop path:.#msrv -c rustc --version
+      - run: nix develop path:.#msrv -c cargo build --workspace --locked
+      - run: nix develop path:.#msrv -c cargo test --workspace --locked
+
+  wasm32:
+    name: wasm32-unknown-unknown (${{ matrix.shell }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [default, msrv]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
+      - run: nix develop path:.#${{ matrix.shell }} -c cargo build --workspace --exclude xtask --target wasm32-unknown-unknown --locked
