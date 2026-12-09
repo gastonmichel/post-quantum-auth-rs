@@ -79,6 +79,89 @@ pub trait Clock: MaybeSend + MaybeSync {
     fn now(&self) -> core::time::Duration;
 }
 
+/// The port for outbound HTTPS (ADP-7).
+///
+/// Each implementation must obey this contract:
+///
+/// - HTTPS only.
+/// - The client does not follow redirects.
+/// - A cap on the response size.
+/// - A total timeout.
+/// - If the URL came from outside the configuration, no requests to private,
+///   loopback or link-local addresses. The check applies to the address that
+///   the client connects to, after the DNS lookup.
+pub trait HttpClient: MaybeSend + MaybeSync {
+    /// Sends one request and returns the response.
+    fn send(
+        &self,
+        req: OutboundRequest,
+    ) -> BoxFuture<'_, Result<OutboundResponse, HttpClientError>>;
+}
+
+/// The method of an outbound request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OutboundMethod {
+    /// The GET method.
+    Get,
+    /// The POST method.
+    Post,
+}
+
+/// An outbound request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboundRequest {
+    /// The method.
+    pub method: OutboundMethod,
+    /// The absolute URL.
+    pub url: String,
+    /// The header names and values, in sequence.
+    pub headers: Vec<(String, String)>,
+    /// The body.
+    pub body: Vec<u8>,
+}
+
+/// The response to an outbound request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboundResponse {
+    /// The status code.
+    pub status: u16,
+    /// The header names and values, in sequence.
+    pub headers: Vec<(String, String)>,
+    /// The body.
+    pub body: Vec<u8>,
+}
+
+/// The reason why an outbound request failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum HttpClientError {
+    /// The URL does not use HTTPS.
+    NotHttps,
+    /// The address is private, loopback or link-local.
+    ForbiddenAddress,
+    /// The response is larger than the cap.
+    ResponseTooLarge,
+    /// The request did not complete before the timeout.
+    Timeout,
+    /// The connection, the TLS handshake or the HTTP exchange failed.
+    Transport,
+}
+
+impl core::fmt::Display for HttpClientError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::NotHttps => "the URL does not use HTTPS",
+            Self::ForbiddenAddress => "the address is private, loopback or link-local",
+            Self::ResponseTooLarge => "the response is larger than the cap",
+            Self::Timeout => "the request did not complete before the timeout",
+            Self::Transport => "the outbound request failed",
+        })
+    }
+}
+
+impl std::error::Error for HttpClientError {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,7 +236,7 @@ mod tests {
 
     #[test]
     fn arc_3_clock_is_an_object_safe_port() {
-        let since_epoch = core::time::Duration::from_micros(1_796_479_391_000_000);
+        let since_epoch = core::time::Duration::from_micros(1_796_479_391_123_456);
         let clock: std::sync::Arc<dyn Clock> = std::sync::Arc::new(FixedClock(since_epoch));
         assert_eq!(clock.now(), since_epoch);
     }
@@ -163,6 +246,94 @@ mod tests {
     fn arc_3_a_clock_port_is_send_and_sync_on_native_targets() {
         is_send::<dyn Clock>();
         is_sync::<dyn Clock>();
+    }
+
+    fn ready<T>(mut future: BoxFuture<'_, T>) -> T {
+        let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+        match future.as_mut().poll(&mut cx) {
+            core::task::Poll::Ready(value) => value,
+            core::task::Poll::Pending => panic!("the future of the fake port is not ready"),
+        }
+    }
+
+    struct RecordedHttpClient;
+
+    impl HttpClient for RecordedHttpClient {
+        fn send(
+            &self,
+            req: OutboundRequest,
+        ) -> BoxFuture<'_, Result<OutboundResponse, HttpClientError>> {
+            Box::pin(async move {
+                if !req.url.starts_with("https://") {
+                    return Err(HttpClientError::NotHttps);
+                }
+                Ok(OutboundResponse {
+                    status: 200,
+                    headers: vec![("content-type".to_owned(), "application/json".to_owned())],
+                    body: req.body,
+                })
+            })
+        }
+    }
+
+    fn token_request(url: &str) -> OutboundRequest {
+        OutboundRequest {
+            method: OutboundMethod::Post,
+            url: url.to_owned(),
+            headers: Vec::new(),
+            body: b"grant_type=authorization_code".to_vec(),
+        }
+    }
+
+    #[test]
+    fn adp_7_http_client_is_an_object_safe_port() {
+        let client: std::sync::Arc<dyn HttpClient> = std::sync::Arc::new(RecordedHttpClient);
+        let response = ready(client.send(token_request("https://idp.example/token"))).unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, b"grant_type=authorization_code");
+    }
+
+    #[test]
+    fn adp_7_http_client_returns_an_error_value_for_a_url_that_is_not_https() {
+        let client: &dyn HttpClient = &RecordedHttpClient;
+        let result = ready(client.send(token_request("http://idp.example/token")));
+        assert_eq!(result, Err(HttpClientError::NotHttps));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn adp_7_an_http_client_port_is_send_and_sync_on_native_targets() {
+        is_send::<dyn HttpClient>();
+        is_sync::<dyn HttpClient>();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    struct WorkersHttpClient(std::rc::Rc<u16>);
+
+    #[cfg(target_arch = "wasm32")]
+    impl HttpClient for WorkersHttpClient {
+        fn send(
+            &self,
+            req: OutboundRequest,
+        ) -> BoxFuture<'_, Result<OutboundResponse, HttpClientError>> {
+            let status = std::rc::Rc::clone(&self.0);
+            Box::pin(async move {
+                Ok(OutboundResponse {
+                    status: *status,
+                    headers: Vec::new(),
+                    body: req.body,
+                })
+            })
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    #[test]
+    fn adp_7_an_http_client_with_a_value_that_is_not_send_is_a_port_on_wasm32() {
+        let client: std::rc::Rc<dyn HttpClient> =
+            std::rc::Rc::new(WorkersHttpClient(std::rc::Rc::new(204)));
+        let response = ready(client.send(token_request("https://idp.example/token"))).unwrap();
+        assert_eq!(response.status, 204);
     }
 
     #[cfg(target_arch = "wasm32")]
