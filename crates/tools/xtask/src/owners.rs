@@ -227,12 +227,39 @@ pub enum Status {
     Proposed,
 }
 
+/// Returns true if `text` is a calendar date in the form `YYYY-MM-DD` (proleptic Gregorian).
+fn is_date(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let digits = |range: std::ops::Range<usize>| {
+        bytes
+            .get(range)
+            .filter(|part| part.iter().all(u8::is_ascii_digit))
+            .and_then(|part| std::str::from_utf8(part).ok())
+            .and_then(|part| part.parse::<u32>().ok())
+    };
+    if bytes.len() != 10 || bytes.get(4) != Some(&b'-') || bytes.get(7) != Some(&b'-') {
+        return false;
+    }
+    let (Some(year), Some(month), Some(day)) = (digits(0..4), digits(5..7), digits(8..10)) else {
+        return false;
+    };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let last = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=last).contains(&day)
+}
+
 /// Reads the rows of the exceptions file.
 ///
 /// # Errors
 ///
 /// Returns a message if a row has no crate name, if its status is not `accepted` or
-/// `proposed`, or if an accepted row has no decision date (DEP-1).
+/// `proposed`, or if an accepted row has no valid decision date in the form `YYYY-MM-DD` (DEP-1).
 pub fn parse_exceptions(file: &Value) -> Result<Vec<Exception>, String> {
     let rows = file
         .get("exceptions")
@@ -243,8 +270,12 @@ pub fn parse_exceptions(file: &Value) -> Result<Vec<Exception>, String> {
             let field = |key: &str| row.get(key).and_then(Value::as_str);
             let name = field("crate").ok_or("a row has no \"crate\" name")?;
             let status = match field("status") {
-                Some("accepted") if field("decided").is_some() => Status::Accepted,
-                Some("accepted") => return Err(format!("the accepted row {name} has no date")),
+                Some("accepted") if field("decided").is_some_and(is_date) => Status::Accepted,
+                Some("accepted") => {
+                    return Err(format!(
+                        "the accepted row {name} has no valid date (YYYY-MM-DD)"
+                    ));
+                }
                 Some("proposed") => Status::Proposed,
                 _ => return Err(format!("the row {name} has an unknown status")),
             };
@@ -376,6 +407,48 @@ mod tests {
     fn dep_1_an_accepted_row_without_a_decision_date_is_an_error() {
         let file = json!({ "exceptions": [{ "crate": "itoa", "status": "accepted" }] });
         assert!(parse_exceptions(&file).is_err());
+    }
+
+    /// Makes an exceptions file with one accepted row and the given decision date.
+    fn accepted_on(date: &str) -> Value {
+        json!({ "exceptions": [{ "crate": "itoa", "status": "accepted", "decided": date }] })
+    }
+
+    #[test]
+    fn dep_1_an_accepted_row_with_a_blank_date_is_an_error() {
+        assert!(parse_exceptions(&accepted_on("")).is_err());
+        assert!(parse_exceptions(&accepted_on("  ")).is_err());
+    }
+
+    #[test]
+    fn dep_1_an_accepted_row_with_a_malformed_date_is_an_error() {
+        for date in [
+            "today",
+            "2026-12-1",
+            "2026/12/10",
+            "2026-12-10x",
+            "+026-12-10",
+        ] {
+            assert!(parse_exceptions(&accepted_on(date)).is_err(), "{date}");
+        }
+    }
+
+    #[test]
+    fn dep_1_an_accepted_row_with_an_impossible_date_is_an_error() {
+        for date in [
+            "2026-02-30",
+            "2026-13-01",
+            "2026-00-10",
+            "2026-12-00",
+            "2026-02-29",
+        ] {
+            assert!(parse_exceptions(&accepted_on(date)).is_err(), "{date}");
+        }
+    }
+
+    #[test]
+    fn dep_1_an_accepted_row_on_a_leap_day_is_valid() {
+        assert!(parse_exceptions(&accepted_on("2028-02-29")).is_ok());
     }
 
     #[test]
