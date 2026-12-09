@@ -142,10 +142,13 @@ fn members(metadata: &Value) -> Vec<Member<'_>> {
 }
 
 /// Gives the folder of a manifest, relative to the workspace root.
+/// The result uses `/` as the separator, also for a Windows path.
 fn folder(root: &str, manifest_path: &str) -> String {
+    let root = root.replace('\\', "/");
+    let manifest_path = manifest_path.replace('\\', "/");
     let relative = manifest_path
-        .strip_prefix(root)
-        .unwrap_or(manifest_path)
+        .strip_prefix(root.as_str())
+        .unwrap_or(&manifest_path)
         .trim_start_matches('/');
     relative
         .strip_suffix("Cargo.toml")
@@ -595,5 +598,35 @@ mod tests {
             &[("p256", &[])],
         );
         assert_eq!(check(&metadata), vec![]);
+    }
+
+    #[test]
+    fn ws_1_windows_paths_give_the_correct_tiers() {
+        let metadata = json!({
+            "packages": [
+                {
+                    "name": "pqauth-core",
+                    "id": "pqauth-core 0.0.0",
+                    "manifest_path": "C:\\w\\crates\\kernel\\core\\Cargo.toml",
+                    "dependencies": [{ "name": "pqauth-credentials", "kind": null }],
+                },
+                {
+                    "name": "pqauth-credentials",
+                    "id": "pqauth-credentials 0.0.0",
+                    "manifest_path": "C:\\w\\crates\\features\\credentials\\Cargo.toml",
+                    "dependencies": [],
+                },
+            ],
+            "workspace_members": ["pqauth-core 0.0.0", "pqauth-credentials 0.0.0"],
+            "workspace_root": "C:\\w",
+            "resolve": { "nodes": [] },
+        });
+        assert_eq!(
+            check(&metadata),
+            vec![Violation::HigherTier {
+                from: "pqauth-core".into(),
+                to: "pqauth-credentials".into(),
+            }]
+        );
     }
 }
