@@ -16,11 +16,18 @@ fn binaries() -> Binaries {
     .unwrap_or_else(|error| panic!("{error}"))
 }
 
-/// Makes an empty root directory for one test.
+/// Makes a new empty root directory for one test, with mode 0700.
 fn root(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("xtask-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    use std::os::unix::fs::DirBuilderExt;
+    static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let counter = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("xtask-{name}-{}-{counter}", std::process::id()));
+    // `create` fails if the directory exists. Thus the test never uses a directory
+    // that a different user made first.
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .unwrap_or_else(|error| panic!("cannot create {}: {error}", dir.display()));
     dir
 }
 

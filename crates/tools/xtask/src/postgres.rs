@@ -534,11 +534,21 @@ mod tests {
         assert_eq!(url, "postgresql:///db?host=%2Fa%20b%25&port=5432");
     }
 
-    /// Makes an empty directory for one unit test. The test deletes it.
+    /// Makes a new empty directory for one unit test, with mode 0700. The test deletes it.
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("xtask-unit-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        use std::os::unix::fs::DirBuilderExt;
+        static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let counter = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "xtask-unit-{name}-{}-{counter}",
+            std::process::id()
+        ));
+        // `create` fails if the directory exists. Thus the test never uses a directory
+        // that a different user made first.
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&dir)
+            .unwrap_or_else(|error| panic!("cannot create {}: {error}", dir.display()));
         dir
     }
 

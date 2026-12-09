@@ -8,7 +8,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use xtask::postgres::{self, Binaries};
@@ -26,15 +26,27 @@ fn binaries() -> Binaries {
     .unwrap_or_else(|error| panic!("{error}"))
 }
 
-/// Makes an empty root directory for one test, with the fake `cargo` in it.
-/// The xtask gets the root as its temporary directory.
+/// Makes a new empty root directory for one test, with mode 0700 and the fake `cargo`
+/// in it. The xtask gets the root as its temporary directory.
 fn root(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("xtask-cmd-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let cargo = dir.join("fake-cargo");
-    std::fs::write(&cargo, FAKE_CARGO).unwrap();
-    std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
+    use std::os::unix::fs::DirBuilderExt;
+    static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let counter = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir =
+        std::env::temp_dir().join(format!("xtask-cmd-{name}-{}-{counter}", std::process::id()));
+    // `create` fails if the directory exists. Thus the test never uses a directory
+    // that a different user made first.
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .unwrap_or_else(|error| panic!("cannot create {}: {error}", dir.display()));
+    let mut cargo = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o700)
+        .open(dir.join("fake-cargo"))
+        .unwrap();
+    cargo.write_all(FAKE_CARGO.as_bytes()).unwrap();
     dir
 }
 
