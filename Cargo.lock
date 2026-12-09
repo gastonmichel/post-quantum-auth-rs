@@ -423,6 +423,7 @@ version = "0.0.0"
 name = "pqauth-codec"
 version = "0.0.0"
 dependencies = [
+ "base64ct",
  "form_urlencoded",
  "percent-encoding",
  "url",
