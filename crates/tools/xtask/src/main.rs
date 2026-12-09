@@ -3,11 +3,17 @@
 //! Commands:
 //!
 //! - `check-graph`: examines the dependency graph of the workspace (WS-2).
+//! - `check-records`: each Agreed decision record has a test with its name (QA-15).
+
+mod records_command;
 
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
 fn main() -> ExitCode {
+    if let Some(code) = records_command::dispatch() {
+        return code;
+    }
     if std::env::args().nth(1).as_deref() == Some("check-graph") {
         check_graph()
     } else {

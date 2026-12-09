@@ -43,6 +43,7 @@ jobs:
       - run: nix develop path:. -c cargo test --workspace --locked
       - run: nix develop path:. -c cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: nix develop path:. -c cargo xtask check-graph
+      - run: nix develop path:. -c cargo xtask check-records
 
   msrv:
     name: MSRV (x86_64-unknown-linux-gnu)
