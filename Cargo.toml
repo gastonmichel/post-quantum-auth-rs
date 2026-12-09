@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/foundation/types",
+    "crates/foundation/rt",
     "crates/kernel/core",
     "crates/features/credentials",
     "crates/storage/d1",
