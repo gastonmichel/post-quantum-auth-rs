@@ -129,7 +129,7 @@ pub fn connection_url(socket_directory: &Path, database: &str) -> String {
 
 /// Tells if a name is a valid name for a test database: a lower-case letter or an
 /// underscore, then lower-case letters, digits and underscores, with a maximum of 63
-/// characters. Thus the name needs no quotes.
+/// characters. Thus Postgres accepts the name with no quotes.
 #[must_use]
 pub fn database_name_is_valid(name: &str) -> bool {
     let mut bytes = name.bytes();

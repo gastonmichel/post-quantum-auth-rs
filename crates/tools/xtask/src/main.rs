@@ -3,11 +3,17 @@
 //! Commands:
 //!
 //! - `check-graph`: examines the dependency graph of the workspace (WS-2).
+//! - `test` and `db prepare`: start the Postgres server of the tests (QA-16, STO-18).
+
+mod postgres_commands;
 
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
 fn main() -> ExitCode {
+    if let Some(code) = postgres_commands::dispatch() {
+        return code;
+    }
     if std::env::args().nth(1).as_deref() == Some("check-graph") {
         check_graph()
     } else {
