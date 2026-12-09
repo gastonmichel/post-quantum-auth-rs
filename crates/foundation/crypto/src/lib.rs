@@ -1,0 +1,14 @@
+//! The cryptographic suite of pqauth (CRY-1, CRY-2).
+//!
+//! This crate is the only crate that names algorithm crates. A feature tells
+//! this crate the purpose. A feature never selects a primitive.
+//!
+//! No function of this crate reads the entropy of the operating system or the
+//! clock. The caller gives the entropy source as a `&dyn Entropy`.
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
+mod ct;
+mod suite;
+
+pub use ct::ct_eq;
+pub use suite::Suite;
