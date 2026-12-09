@@ -74,6 +74,21 @@ jobs:
       - run: nix develop path:.#postgres${{ matrix.postgres }} -c postgres --version
       - run: nix develop path:.#postgres${{ matrix.postgres }} -c cargo xtask test --workspace --locked
 
+  # Tokens go in the two directions with jose on Node and with Go (QA-1). Only "npm ci"
+  # uses the network. It installs from the lockfile, with no install scripts.
+  interop-jose:
+    name: JOSE interoperation (Node and Go)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
+      - run: nix develop path:. -c sh -c 'node --version && go version'
+      - run: nix develop path:. -c npm ci --prefix tests/interop/node
+      - run: nix develop path:. -c tests/interop/run.sh
+
   wasm32:
     name: wasm32-unknown-unknown (${{ matrix.shell }})
     runs-on: ubuntu-24.04

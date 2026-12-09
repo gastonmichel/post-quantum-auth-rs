@@ -1,0 +1,11 @@
+{
+  "name": "pqauth-interop-node",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.7.0"
+  },
+  "dependencies": {
+    "jose": "6.2.18"
+  }
+}
