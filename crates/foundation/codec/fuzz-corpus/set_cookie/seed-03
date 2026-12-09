@@ -1,0 +1,1 @@
+__Host-pqauth.device=d; path=/; secure; httponly; samesite=lax

@@ -4,6 +4,7 @@ members = [
     "crates/foundation/types",
     "crates/foundation/rt",
     "crates/foundation/crypto",
+    "crates/foundation/codec",
     "crates/kernel/core",
     "crates/features/credentials",
     "crates/storage/d1",
@@ -32,6 +33,9 @@ hmac = { version = "0.13", default-features = false }
 hkdf = { version = "0.13", default-features = false }
 chacha20poly1305 = { version = "0.11", default-features = false }
 ctutils = { version = "0.4", default-features = false }
+url = { version = "2.5.9", default-features = false, features = ["std"] }
+form_urlencoded = { version = "1.2.3", default-features = false, features = ["std"] }
+percent-encoding = { version = "2.3.2", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

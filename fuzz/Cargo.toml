@@ -1,0 +1,63 @@
+# The cargo-fuzz targets of the parsers (QA-2). They need a nightly compiler.
+# This package has its own workspace. Thus the stable build of the main workspace does not include it.
+# The corpus is in the codec package, at crates/foundation/codec/fuzz-corpus/<target>. Give it to each run:
+#   cargo +nightly fuzz run <target> <new-input directory> ../crates/foundation/codec/fuzz-corpus/<target> -- -max_total_time=60
+[package]
+name = "pqauth-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+pqauth-codec = { path = "../crates/foundation/codec" }
+url = { version = "2.5.9", default-features = false, features = ["std"] }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "cookie_header"
+path = "fuzz_targets/cookie_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "set_cookie"
+path = "fuzz_targets/set_cookie.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "form_body"
+path = "fuzz_targets/form_body.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "percent_decode"
+path = "fuzz_targets/percent_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "origin"
+path = "fuzz_targets/origin.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "redirect_target"
+path = "fuzz_targets/redirect_target.rs"
+test = false
+doc = false
+bench = false
