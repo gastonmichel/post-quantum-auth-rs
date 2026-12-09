@@ -184,7 +184,7 @@ impl KeySet {
     }
 }
 
-/// Encodes a text as a JSON string, with the escapes that JSON needs.
+/// Encodes a text as a JSON string, with the JSON escapes.
 pub(crate) fn json_string(text: &str) -> String {
     Value::String(text.to_owned()).to_string()
 }

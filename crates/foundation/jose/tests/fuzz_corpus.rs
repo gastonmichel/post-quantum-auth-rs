@@ -1,6 +1,6 @@
 //! Runs each fuzz oracle on each file of the committed corpus in `fuzz-corpus/` (QA-2).
 //!
-//! The fuzz targets need a nightly compiler. This test runs the same checks on the stable compiler.
+//! The fuzz targets must have a nightly compiler. This test runs the same checks on the stable compiler.
 #![allow(clippy::panic, clippy::expect_used)]
 
 mod oracles;
