@@ -1,6 +1,6 @@
 //! A deterministic number generator for the round-trip tests.
 //!
-//! The tests must not use real entropy. This generator is SplitMix64 with a
+//! The tests must not use real entropy. This generator is `SplitMix64` with a
 //! fixed seed. Thus each run of a test gets the same values.
 
 pub(crate) struct TestRng(u64);

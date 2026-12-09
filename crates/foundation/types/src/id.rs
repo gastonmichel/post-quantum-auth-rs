@@ -1,6 +1,6 @@
 //! The identifier types (STO-5) and their text form (API-2).
 //!
-//! Each identifier is an RFC 9562 UUIDv7 in a different newtype. Thus the code
+//! Each identifier is an RFC 9562 `UUIDv7` in a different newtype. Thus the code
 //! cannot use a `UserId` where it must use a `SessionId`. To add an identifier
 //! type, add one line to the `identifiers!` call at the end of this file.
 
@@ -47,7 +47,7 @@ macro_rules! identifiers {
             /// # Errors
             ///
             /// Returns [`IdError::BeforeUnixEpoch`] if `created` is before
-            /// 1970-01-01T00:00:00Z. A UUIDv7 cannot hold such a time.
+            /// 1970-01-01T00:00:00Z. A `UUIDv7` cannot hold such a time.
             pub fn new(created: Timestamp, random: [u8; 10]) -> Result<Self, IdError> {
                 new_v7(created, random).map(Self)
             }
@@ -74,7 +74,7 @@ macro_rules! identifiers {
 /// The error of an identifier operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IdError {
-    /// The text is not a UUIDv7 in lowercase form with hyphens.
+    /// The text is not a `UUIDv7` in lowercase form with hyphens.
     Malformed,
     /// The time of creation is before the Unix epoch.
     BeforeUnixEpoch,
