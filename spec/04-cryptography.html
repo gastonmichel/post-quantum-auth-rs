@@ -112,6 +112,21 @@ pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
              └──────► "pqauth/v1/mac/refresh-successor"  the next refresh token (OAP-2, proposed)</code></pre>
   <p class="why"><b>Why</b> Upstream derives some keys with HKDF and uses the raw secret string for other keys. Its HMAC and HS256 uses do not follow secret rotation. Thus, a rotation breaks cookies and email links that are still in use. In pqauth, each use goes through one derivation path. Each artifact records the version of the key that pqauth used to make it.</p>
   <p>The application gets the key bytes from its own secret store and gives them to the builder. pqauth does not read the key from an environment variable, a file or a KMS. The documentation shows patterns for the common secret stores.</p>
+  <p><strong>After a rotation (proposed on 2026-12-09, not decided).</strong> A rotation must have an end. If old versions stay in the key ring permanently, a leaked old key continues to open old rows. These four rules are a proposal:</p>
+  <ul>
+    <li>The server seals a blob again under the current key at the next write of its row.</li>
+    <li>A maintenance task seals again all the rows that still use an old version. The task works in small batches, and it is safe to run again.</li>
+    <li>The command <code>auth keys status</code> shows, for each root key version, the number of rows that still use it.</li>
+    <li><code>build</code> refuses a key ring that does not have a version that the configuration names. <code>subject_key_version</code> is an example (<a href="features/oauth-provider.html#OAP-5">OAP-5</a>). At start, the server also refuses a key ring that does not have a version that the data still uses.</li>
+  </ul>
+  <p>The server cannot calculate a MAC value again without the original secret. Thus these values keep their version:</p>
+  <ul>
+    <li>A one-time code expires in minutes, and its challenge row records the version.</li>
+    <li>A recovery code stays on its version until the user makes new codes.</li>
+    <li>A password pepper changes at the next sign-in of the user (<a href="#CRY-9">CRY-9</a>).</li>
+    <li>The MAC key <code>mac/pairwise-subject</code> stays on a fixed version by design.</li>
+  </ul>
+  <p>An operator can remove an old version when <code>auth keys status</code> shows zero rows for it and no configuration value names it.</p>
   <p class="alt"><b>Rejected</b> A helper in the KMS crates that unwraps a root key at start, in milestone 1 or in milestone 2.</p>
 </article>
 
@@ -181,8 +196,9 @@ pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
 </article>
 
 <article class="decision" id="CRY-7">
-  <header><span class="id">CRY-7</span><span class="chip proposed">Proposed</span><h3>pqauth stores low-entropy secrets as keyed MACs, and an attempt counter limits each challenge</h3></header>
+  <header><span class="id">CRY-7</span><span class="chip agreed">Agreed</span><h3>pqauth stores low-entropy secrets as keyed MACs, and an attempt counter limits each challenge</h3></header>
   <p>pqauth stores six-digit codes (email OTP, phone OTP) as <code>HMAC(mac/otp, challenge_id ‖ code)</code>. It never stores them in plaintext or as a bare hash. Each challenge has an attempt counter. A conditional database update applies the limit of this counter. Upstream stores OTPs in plaintext by default.</p>
+  <p>You confirmed this record on 2026-12-09.</p>
 </article>
 
 <article class="decision" id="CRY-8">
@@ -270,7 +286,7 @@ pub trait ForeignVerifier: MaybeSend + MaybeSync {
   <p class="alt"><b>Rejected</b> An opt-in PBKDF2-HMAC-SHA-512 mode. We can add it later as a new suite revision. This does not change stored Argon2id hashes, because PHC strings name their algorithm.</p>
 </article>
 
-<p class="foot"><span>pqauth architecture spec · draft 13 · 2026-12-09</span><a href="05-architecture.html">Next: kernel architecture</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="05-architecture.html">Next: kernel architecture</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

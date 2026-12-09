@@ -249,6 +249,112 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
   <p>Each integration is in its own crate. Thus, an application that uses none of these frameworks never compiles them. Their dependencies come from the framework, and these dependencies are in the second zone of the dependency policy (<a href="03-dependencies.html#DEP-1">DEP-1</a>).</p>
 </article>
 
+<h2>Email delivery</h2>
+<p>The kernel has a <code>Mailer</code> port, and it gives a typed message to this port (<a href="05-architecture.html#ARC-3">ARC-3</a>). The records in this section add first-party crates that implement the port. The application can use them, or it can implement <code>Mailer</code> itself.</p>
+
+<article class="decision" id="ADP-15">
+  <header><span class="id">ADP-15</span><span class="chip agreed">Agreed</span><h3><code>pqauth-mail</code> divides email into a renderer and a transport</h3></header>
+<pre><code>kernel ──► Mailer port (typed message, not changed)
+              │
+        pqauth-mail
+              ├─ EmailRenderer    typed message ─► RenderedEmail { subject, text, html: Option&lt;..&gt; }
+              └─ EmailTransport   RenderedEmail ─► one connector crate</code></pre>
+  <ul>
+    <li><code>EmailRenderer</code> makes the content. It is a pure function with no input and output operations.</li>
+    <li><code>EmailTransport</code> sends a <code>RenderedEmail</code>. Each connector is a crate that implements this trait.</li>
+    <li><code>pqauth-mail</code> joins one renderer and one transport into one <code>Mailer</code>.</li>
+    <li>Plain text is mandatory in a <code>RenderedEmail</code>, and HTML is optional. A message with only text is always valid.</li>
+  </ul>
+  <p>The kernel and the feature crates get no new dependency, and the <code>Mailer</code> port does not change. An application can replace only the renderer, only the transport, or the full <code>Mailer</code>. You decided this structure on 2026-12-09.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) One trait, where each connector implements <code>Mailer</code> directly. The content logic then repeats in each connector. A renderer in the kernel. The kernel then owns message text, which belongs to the application.</p>
+</article>
+
+<article class="decision" id="ADP-16">
+  <header><span class="id">ADP-16</span><span class="chip agreed">Agreed</span><h3>pqauth has no template engine, and the application owns the content</h3></header>
+  <ul>
+    <li><code>EmailRenderer</code> is a trait with one function for each message type (<a href="#ADP-20">ADP-20</a>). The typed message has public fields, for example the link, the code, the expiry time and the locale.</li>
+    <li><code>pqauth-mail</code> supplies one default renderer. It makes short plain text in English, and it is written as usual Rust functions.</li>
+    <li>For other content or style, the application implements the trait in its own crate. It can use askama, minijinja or <code>format!</code>.</li>
+    <li>The documentation has a full example for askama and for minijinja.</li>
+  </ul>
+  <p class="why"><b>Why</b> askama compiles each template into the crate that owns the context struct. Templates in a pqauth crate are thus fixed, and the application cannot replace them. In the crate of the application, the compiler checks each template against the message types of pqauth. When a new pqauth version changes a field, the application gets a compile error and not a broken email. For a new message type, see <a href="#ADP-20">ADP-20</a>.</p>
+  <p>Do not put a message field into HTML without escaping. Some fields contain data from users, for example a display name or the name of an organization, and such data can contain markup. The default renderer makes only text. The documentation tells the application to keep the automatic HTML escaping of its template engine on.</p>
+  <p>You decided this record on 2026-12-09. It agrees with the rule that the library has no template engine (<a href="features/oauth-provider.html#OAP-7">OAP-7</a>) and with <a href="features/platform.html#PLT-5">PLT-5</a>.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) An optional <code>pqauth-mail-minijinja</code> crate with templates that load at start. An incorrect template then fails at run time. askama in pqauth with built-in HTML templates. It adds a proc-macro dependency, and the application cannot change the templates.</p>
+</article>
+
+<article class="decision" id="ADP-17">
+  <header><span class="id">ADP-17</span><span class="chip agreed">Agreed</span><h3>pqauth has no SMTP crate, and the documentation shows an SMTP transport</h3></header>
+  <p>The documentation shows an <code>EmailTransport</code> that uses the <code>lettre</code> crate, in approximately 30 lines. The application copies this code, and it owns the code and the version of <code>lettre</code>. pqauth gets no SMTP code and no new dependency. You decided this on 2026-12-09.</p>
+  <p>The example obeys these rules:</p>
+  <ul>
+    <li>It uses <code>lettre</code> 0.11.24 or later. Three advisories that we read are corrected in that version (RUSTSEC-2026-0560, RUSTSEC-2026-0561 and RUSTSEC-2026-0563).</li>
+    <li>It uses TLS from the first byte (port 465) by default. If the server has only STARTTLS, the example uses the mode that fails without TLS.</li>
+    <li>It never sends a message in plaintext.</li>
+    <li>It uses the feature <code>rustls-no-provider</code>. Thus the application installs the TLS provider, as it does for outbound HTTP (<a href="#ADP-7">ADP-7</a>).</li>
+  </ul>
+  <p class="why"><b>Why</b> We read the owners of the <code>lettre</code> tree on crates.io on 2026-12-09. <code>lettre</code> has a team owner. But seven crates in its tree have one owner and no team: <code>email_address</code>, <code>quoted_printable</code>, <code>nom</code>, <code>mime</code>, <code>httpdate</code>, <code>async-trait</code> and <code>web-time</code>. In a pqauth crate, each of them fails the owner rule (<a href="03-dependencies.html#DEP-1">DEP-1</a>).</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) A <code>pqauth-mail-smtp</code> crate that wraps <code>lettre</code>, in the second zone (this was the recommendation). A small first-party SMTP client. We then own a network protocol client and its tests against real servers.</p>
+</article>
+
+<article class="decision" id="ADP-18">
+  <header><span class="id">ADP-18</span><span class="chip agreed">Agreed</span><h3>Three email connectors in milestone 1: Resend, AWS SES and Cloudflare</h3></header>
+  <p>Each connector is a small first-party client that sends one JSON <code>POST</code> through the <code>HttpClient</code> port (<a href="#ADP-7">ADP-7</a>). The connectors bring no new dependency, and they operate on Workers. They are in the core zone (<a href="03-dependencies.html#DEP-1">DEP-1</a>). You decided this on 2026-12-09.</p>
+  <div class="scroll"><table>
+  <thead><tr><th>Crate</th><th>Request</th><th>Notes</th></tr></thead>
+  <tbody>
+  <tr><td><code>pqauth-mail-resend</code></td><td><code>POST https://api.resend.com/emails</code> with a bearer key</td><td>The crate sends an <code>Idempotency-Key</code> header. Thus a retry does not send a second message. The API refuses a request that has no <code>User-Agent</code> header.</td></tr>
+  <tr><td><code>pqauth-mail-ses</code></td><td><code>POST /v2/email/outbound-emails</code> with SigV4</td><td>The crate uses <code>Content.Simple</code>, thus MIME is not necessary. This call has no idempotency field.</td></tr>
+  <tr><td><code>pqauth-mail-cloudflare</code></td><td>Cloudflare Email Sending (<a href="#ADP-19">ADP-19</a>)</td><td>The product was in beta on 2026-12-09, and its API can change. The documentation of the crate says this.</td></tr>
+  </tbody></table></div>
+  <ul>
+    <li><strong>Shared SigV4.</strong> The KMS signer already has our SigV4 code (<a href="04-cryptography.html#CRY-13">CRY-13</a>). This code moves to a small crate, <code>pqauth-aws-sigv4</code>, that the signer and the SES connector use.</li>
+    <li><strong>Errors.</strong> A connector returns a <code>DeliveryError</code>. The error says if a retry can help (a rate limit, a server error) or cannot help (a rejected address, a domain that is not verified).</li>
+    <li><strong>Keys.</strong> The application gives the API key to the connector, as it gives the root key to the builder. pqauth reads no environment variable.</li>
+    <li><strong>Logs.</strong> A connector never writes a message body to a log, because the body contains a sign-in link or a code.</li>
+  </ul>
+  <p>Not confirmed: that Resend accepts <code>text</code> with no <code>html</code> (its page implies this), the SigV4 service name of SES, and the maximum message size of SES.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) Resend and SES first, and Cloudflare when it is not in beta. Only Resend in milestone 1.</p>
+</article>
+
+<article class="decision" id="ADP-19">
+  <header><span class="id">ADP-19</span><span class="chip agreed">Agreed</span><h3>Cloudflare email has a REST client and a transport for the Workers binding</h3></header>
+  <ul>
+    <li><code>pqauth-mail-cloudflare</code> has the REST client. It sends <code>POST /client/v4/accounts/{account_id}/email/sending/send</code> with an API token, through the <code>HttpClient</code> port. It operates on each host.</li>
+    <li><code>pqauth-workers</code> has a second <code>EmailTransport</code> that uses the <code>send_email</code> binding. This crate already depends on the <code>worker</code> crate, thus no new dependency comes (<a href="#ADP-5">ADP-5</a>).</li>
+    <li>On Workers, we recommend the binding. The Worker then holds no token, and a token that does not exist cannot leak. The binding configuration can also limit the sender addresses and the recipient addresses.</li>
+  </ul>
+  <p>You decided this on 2026-12-09. The <code>worker</code> crate 0.9 has the types <code>SendEmail</code> and <code>SendEmailBuilder</code>. Not confirmed: the exact signature of its <code>send</code> function. We must examine it before the code of this transport starts.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) Only the REST API. A Worker must then hold a long-lived token. Only the binding. An application on a usual server then cannot use Cloudflare for email through pqauth.</p>
+</article>
+
+<article class="decision" id="ADP-20">
+  <header><span class="id">ADP-20</span><span class="chip agreed">Agreed</span><h3>The renderer has one function for each message type, and each function has a default</h3></header>
+<pre><code>pub trait EmailRenderer: MaybeSend + MaybeSync {
+    fn verify_email(&amp;self, m: &amp;VerifyEmail) -&gt; RenderedEmail { default_text::verify_email(m) }
+    fn password_reset(&amp;self, m: &amp;PasswordReset) -&gt; RenderedEmail { default_text::password_reset(m) }
+    fn sign_in_link(&amp;self, m: &amp;SignInLink) -&gt; RenderedEmail { default_text::sign_in_link(m) }
+    // one function for each message type
+}</code></pre>
+  <ul>
+    <li>The application writes only the functions that it changes. Each other function uses the default plain text in English (<a href="#ADP-16">ADP-16</a>).</li>
+    <li>A new message type in a later version is a new function with a default. The build of the application does not break, and the user gets the default text.</li>
+    <li><code>pqauth-testkit</code> has a check that lists the message types that still use the default. Thus an application can find a message that it did not style.</li>
+  </ul>
+  <p>Each message has these fields:</p>
+  <ul>
+    <li>The recipient address, as the validated address type of pqauth.</li>
+    <li>The locale of the user, if pqauth knows it (<a href="features/platform.html#PLT-5">PLT-5</a>).</li>
+    <li>The complete link. pqauth makes it from the page URL that the application configured (<a href="06-http-api.html#API-6">API-6</a>). The message does not give the bare token.</li>
+    <li>The code, for the message types that have one.</li>
+    <li>The expiry time.</li>
+    <li>A message identifier that does not change on a retry. The Resend connector uses it as the idempotency key (<a href="#ADP-18">ADP-18</a>).</li>
+    <li>Display data for some message types, for example the name of the organization in an invitation.</li>
+  </ul>
+  <p>You decided this on 2026-12-09. The complete list of message types and the exact fields of each type are not written yet. Each feature page will name the messages that its feature sends.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) One function with a closed enum. Each new message type is then a breaking release. One function with an open enum. The application then writes the fallback arm before it knows the message.</p>
+</article>
+
 <h2>Dependencies for each deployment</h2>
 <div class="scroll"><table>
 <thead><tr><th>Deployment</th><th>Crates the application adds</th><th>Other dependencies</th></tr></thead>
@@ -259,7 +365,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
 <tr><td>Cloudflare Workers + D1</td><td><code>pqauth</code> with the <code>d1</code> feature, <code>pqauth-workers</code>, <code>pqauth-kv-workers</code></td><td><code>worker</code> only, with no tokio, sqlx or hyper</td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 13 · 2026-12-09</span><a href="09-assurance.html">Next: assurance and testing</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="09-assurance.html">Next: assurance and testing</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

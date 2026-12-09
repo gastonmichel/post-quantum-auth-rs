@@ -22,25 +22,27 @@
 <h2>Conventions</h2>
 
 <article class="decision" id="API-1">
-  <header><span class="id">API-1</span><span class="chip proposed">Proposed</span><h3>Paths have a version, and you can mount them at any path</h3></header>
+  <header><span class="id">API-1</span><span class="chip agreed">Agreed</span><h3>Paths have a version, and you can mount them at any path</h3></header>
   <p>The routes are relative to a mount point that the application selects (the examples use <code>/auth</code>). The version is the first segment: <code>/auth/v1/sign-in/password</code>. Paths that a protocol specifies keep their standard names under the mount: <code>/auth/oauth2/token</code>, <code>/auth/.well-known/openid-configuration</code>.</p>
   <p>Changes that break clients go to <code>/v2</code>. During a deprecation period, the server serves both versions together. Changes that only add items (new fields, new routes, new error codes) do not change the version. Clients must ignore unknown fields.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) A version in a request header. Paths with no version.</p>
 </article>
 
 <article class="decision" id="API-2">
-  <header><span class="id">API-2</span><span class="chip proposed">Proposed</span><h3>Wire format</h3></header>
+  <header><span class="id">API-2</span><span class="chip agreed">Agreed</span><h3>Wire format</h3></header>
   <ul>
-    <li>JSON request and response bodies, and <code>snake_case</code> field names.</li>
+    <li>JSON request and response bodies, and <code>snake_case</code> field names. You decided the field names on 2026-12-07 (<a href="#API-13">API-13</a>) and confirmed them on 2026-12-09.</li>
     <li>Timestamps are RFC 3339 UTC strings (<code>2026-12-05T14:03:11Z</code>). Durations are integer seconds, with an <code>_in</code> or <code>_seconds</code> suffix.</li>
     <li>Identifiers are UUIDv7 strings in lowercase form with hyphens, with no type prefix (<a href="07-storage.html#STO-5">STO-5</a>). The server rejects a malformed identifier when it parses the request.</li>
     <li>Booleans are JSON booleans. The server parses query parameters strictly: only <code>true</code> or <code>false</code>.</li>
     <li>If an optional field has no value, the message does not contain the field. The sender does not send it as <code>null</code>. The exception is a PATCH where <code>null</code> means "clear this value".</li>
     <li>Each response has an <code>X-Request-Id</code>. Each response also has <code>Cache-Control: no-store</code>, but the key set is an exception (<a href="features/tokens.html#TOK-2">TOK-2</a>).</li>
   </ul>
+  <p>You confirmed this record on 2026-12-09.</p>
 </article>
 
 <article class="decision" id="API-3">
-  <header><span class="id">API-3</span><span class="chip proposed">Proposed</span><h3>Errors are RFC 9457 problem documents with a stable code</h3></header>
+  <header><span class="id">API-3</span><span class="chip agreed">Agreed</span><h3>Errors are RFC 9457 problem documents with a stable code</h3></header>
 <pre><code>HTTP/1.1 422 Unprocessable Content
 Content-Type: application/problem+json
 
@@ -65,6 +67,8 @@ Content-Type: application/problem+json
   <tr><td>Internal</td><td class="num">500, 503</td><td><code>internal</code>, <code>unavailable</code></td></tr>
   </tbody></table></div>
   <p>Clients make decisions from <code>code</code>, never from <code>title</code> or <code>detail</code>. On the wire, text for persons is only in English. The client gets the localized text from the code.</p>
+  <p>The OAuth routes keep the error form of their RFC (<code>error</code>, <code>error_description</code>), because the standard gives it.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) A small object with <code>code</code>, <code>message</code> and <code>request_id</code>, as upstream does. It follows no standard, and a field error has no fixed place.</p>
 </article>
 
 <article class="decision" id="API-4">
@@ -110,13 +114,14 @@ Content-Type: application/problem+json
 </article>
 
 <article class="decision" id="API-6">
-  <header><span class="id">API-6</span><span class="chip proposed">Proposed</span><h3>GET never changes state</h3></header>
+  <header><span class="id">API-6</span><span class="chip agreed">Agreed</span><h3>GET never changes state</h3></header>
   <p>Email scanners and link previews fetch URLs. A link in an email points at a page of the application (you configure it for each message type), with the token in the query string. The page sends the token with POST. Upstream verifies email and marks magic links as used on GET.</p>
   <p>Only the GET endpoints that a protocol specifies have side effects: the OAuth redirect callback (state and PKCE protect it) and the <code>/oauth2/authorize</code> and <code>/oauth2/end-session</code> endpoints of the provider. The two provider endpoints only store a request in the challenge store. They change no session and no account.</p>
+  <p>You confirmed this record on 2026-12-09.</p>
 </article>
 
 <article class="decision" id="API-7">
-  <header><span class="id">API-7</span><span class="chip proposed">Proposed</span><h3>Every sign-in method returns the same result shape</h3></header>
+  <header><span class="id">API-7</span><span class="chip agreed">Agreed</span><h3>Every sign-in method returns the same result shape</h3></header>
 <pre><code>// complete
 { "status": "complete",
   "user": { "id": "0193a5e2-…", "email": "ada@example.com", "email_verified": true, … },
@@ -127,6 +132,8 @@ Content-Type: application/problem+json
   "challenge": { "id": "0193a5e4-…", "methods": ["totp", "recovery_code"], "expires_at": "…" } }</code></pre>
   <p>The client answers a challenge at <code>POST /v1/challenges/{id}/verify</code>. Password, magic link and OAuth sign-in use one flow. Upstream instead has a <code>twoFactorRedirect</code> flag, and each plugin writes the response again. On an unknown browser, the first challenge is <code>device_confirmation</code>. The user answers it with the token from an emailed link (<a href="features/sessions.html#SES-10">SES-10</a>). A second-factor challenge can come after it.</p>
   <p>A user who must enroll a second factor gets a challenge with the method <code>totp_enrollment</code> (<a href="features/two-factor.html#TFA-8">TFA-8</a>). The result shape has no third status.</p>
+  <p>The route <code>POST /v1/challenges/{id}/verify</code> returns the same result shape. Thus a client writes one loop for all the methods.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) A response shape for each method, as upstream does. Each feature writes the response again, and a new challenge type changes each client.</p>
 </article>
 
 <article class="decision" id="API-8">
@@ -176,7 +183,7 @@ Content-Type: application/problem+json
 <h2>OpenAPI and client</h2>
 
 <article class="decision" id="API-10">
-  <header><span class="id">API-10</span><span class="chip proposed">Proposed</span><h3>The route table is data, and the OpenAPI document comes from it</h3></header>
+  <header><span class="id">API-10</span><span class="chip agreed">Agreed</span><h3>The route table is data, and the OpenAPI document comes from it</h3></header>
 <pre><code>pub struct Route {
     pub method: Method,
     pub path: &amp;'static str,                 // "/v1/sign-in/password"
@@ -189,6 +196,7 @@ Content-Type: application/problem+json
 }</code></pre>
   <p>The input and output types implement a small first-party <code>Describe</code> trait. This trait gives a JSON Schema fragment. A declarative macro defines a struct and its description together. Thus a dependency that derives schemas is not necessary. A test fails if a route has no description. The test also fails if the committed <code>openapi.json</code> is different from the generated document.</p>
   <p class="alt"><b>Alternative</b> <code>utoipa</code> or <code>schemars</code>. Both work. But both add proc-macro dependencies that are not necessary.</p>
+  <p>You confirmed this record on 2026-12-09.</p>
 </article>
 
 <article class="decision" id="API-11">
@@ -228,7 +236,7 @@ Content-Type: application/problem+json
   <p class="alt"><b>Rejected</b> <code>401</code> for anonymous session reads. <code>camelCase</code> fields.</p>
 </article>
 
-<p class="foot"><span>pqauth architecture spec · draft 13 · 2026-12-09</span><a href="07-storage.html">Next: storage</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="07-storage.html">Next: storage</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

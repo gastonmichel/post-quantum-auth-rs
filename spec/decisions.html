@@ -32,8 +32,8 @@
 <p>The script <code>spec/build-index.py</code> generates the tables below from the decision records in the other pages. Run the script after you change a decision.</p>
 
 <!-- index:start -->
-<p><strong>203 decision records:</strong> 126 agreed, 53 proposed, 21 scheduled after milestone 1, 3 out of scope.</p>
-<h2>Agreed (126)</h2>
+<p><strong>209 decision records:</strong> 143 agreed, 42 proposed, 21 scheduled after milestone 1, 3 out of scope.</p>
+<h2>Agreed (143)</h2>
 <p>Settled by your brief or your answers.</p>
 <div class="scroll"><table>
 <thead><tr><th>Id</th><th>Decision</th><th>Page</th></tr></thead>
@@ -57,6 +57,7 @@
 <tr><td><a href="04-cryptography.html#CRY-3"><code>CRY-3</code></a></td><td>A versioned root key ring, and each derived key rotates with it</td><td>Cryptography</td></tr>
 <tr><td><a href="04-cryptography.html#CRY-4"><code>CRY-4</code></a></td><td>ML-DSA signing keys: sealed 32-byte seeds in the database, or an external signer</td><td>Cryptography</td></tr>
 <tr><td><a href="04-cryptography.html#CRY-13"><code>CRY-13</code></a></td><td>KMS signers for AWS and Google Cloud in milestone 1, as small first-party clients</td><td>Cryptography</td></tr>
+<tr><td><a href="04-cryptography.html#CRY-7"><code>CRY-7</code></a></td><td>pqauth stores low-entropy secrets as keyed MACs, and an attempt counter limits each challenge</td><td>Cryptography</td></tr>
 <tr><td><a href="04-cryptography.html#CRY-9"><code>CRY-9</code></a></td><td>Argon2id with PHC strings, stronger defaults on native than on Workers, and a new hash at sign-in</td><td>Cryptography</td></tr>
 <tr><td><a href="04-cryptography.html#CRY-11"><code>CRY-11</code></a></td><td>The suite names ML-KEM, but it ships no code until a feature must use it</td><td>Cryptography</td></tr>
 <tr><td><a href="04-cryptography.html#CRY-12"><code>CRY-12</code></a></td><td>Argon2id is the only password hash</td><td>Cryptography</td></tr>
@@ -73,10 +74,16 @@
 <tr><td><a href="05-architecture.html#ARC-9"><code>ARC-9</code></a></td><td>One error type with stable codes</td><td>Kernel architecture</td></tr>
 <tr><td><a href="05-architecture.html#ARC-10"><code>ARC-10</code></a></td><td>The builder validates the configuration, and the library reads no environment variables</td><td>Kernel architecture</td></tr>
 <tr><td><a href="05-architecture.html#ARC-11"><code>ARC-11</code></a></td><td>Notifications have no delivery guarantee in milestone 1, and we plan an outbox</td><td>Kernel architecture</td></tr>
+<tr><td><a href="06-http-api.html#API-1"><code>API-1</code></a></td><td>Paths have a version, and you can mount them at any path</td><td>HTTP API and client</td></tr>
+<tr><td><a href="06-http-api.html#API-2"><code>API-2</code></a></td><td>Wire format</td><td>HTTP API and client</td></tr>
+<tr><td><a href="06-http-api.html#API-3"><code>API-3</code></a></td><td>Errors are RFC 9457 problem documents with a stable code</td><td>HTTP API and client</td></tr>
 <tr><td><a href="06-http-api.html#API-4"><code>API-4</code></a></td><td>The library has cookie and bearer transport, and the session cookie is SameSite=Strict</td><td>HTTP API and client</td></tr>
 <tr><td><a href="06-http-api.html#API-5"><code>API-5</code></a></td><td>Protection against cross-site requests</td><td>HTTP API and client</td></tr>
+<tr><td><a href="06-http-api.html#API-6"><code>API-6</code></a></td><td>GET never changes state</td><td>HTTP API and client</td></tr>
+<tr><td><a href="06-http-api.html#API-7"><code>API-7</code></a></td><td>Every sign-in method returns the same result shape</td><td>HTTP API and client</td></tr>
 <tr><td><a href="06-http-api.html#API-8"><code>API-8</code></a></td><td>Lists use opaque cursors, and two lists have a count route</td><td>HTTP API and client</td></tr>
 <tr><td><a href="06-http-api.html#API-9"><code>API-9</code></a></td><td>The capabilities document is off by default</td><td>HTTP API and client</td></tr>
+<tr><td><a href="06-http-api.html#API-10"><code>API-10</code></a></td><td>The route table is data, and the OpenAPI document comes from it</td><td>HTTP API and client</td></tr>
 <tr><td><a href="06-http-api.html#API-11"><code>API-11</code></a></td><td>Client SDK: a generated TypeScript client in milestone 1, and bindings and Rust clients in milestone 2</td><td>HTTP API and client</td></tr>
 <tr><td><a href="06-http-api.html#API-13"><code>API-13</code></a></td><td>An anonymous session read returns 200 with null, and fields are snake_case</td><td>HTTP API and client</td></tr>
 <tr><td><a href="07-storage.html#STO-1"><code>STO-1</code></a></td><td>sqlx is the database engine on native targets</td><td>Storage</td></tr>
@@ -105,6 +112,12 @@
 <tr><td><a href="08-adapters.html#ADP-11"><code>ADP-11</code></a></td><td>Topcoat sessions use one shared token that pqauth creates and Topcoat can read</td><td>Adapters and runtimes</td></tr>
 <tr><td><a href="08-adapters.html#ADP-13"><code>ADP-13</code></a></td><td>The adapter supports Topcoat on Cloudflare Workers from its first release</td><td>Adapters and runtimes</td></tr>
 <tr><td><a href="08-adapters.html#ADP-14"><code>ADP-14</code></a></td><td>A Rust client crate and integrations for Leptos, Dioxus and Tauri, in milestone 2</td><td>Adapters and runtimes</td></tr>
+<tr><td><a href="08-adapters.html#ADP-15"><code>ADP-15</code></a></td><td><code>pqauth-mail</code> divides email into a renderer and a transport</td><td>Adapters and runtimes</td></tr>
+<tr><td><a href="08-adapters.html#ADP-16"><code>ADP-16</code></a></td><td>pqauth has no template engine, and the application owns the content</td><td>Adapters and runtimes</td></tr>
+<tr><td><a href="08-adapters.html#ADP-17"><code>ADP-17</code></a></td><td>pqauth has no SMTP crate, and the documentation shows an SMTP transport</td><td>Adapters and runtimes</td></tr>
+<tr><td><a href="08-adapters.html#ADP-18"><code>ADP-18</code></a></td><td>Three email connectors in milestone 1: Resend, AWS SES and Cloudflare</td><td>Adapters and runtimes</td></tr>
+<tr><td><a href="08-adapters.html#ADP-19"><code>ADP-19</code></a></td><td>Cloudflare email has a REST client and a transport for the Workers binding</td><td>Adapters and runtimes</td></tr>
+<tr><td><a href="08-adapters.html#ADP-20"><code>ADP-20</code></a></td><td>The renderer has one function for each message type, and each function has a default</td><td>Adapters and runtimes</td></tr>
 <tr><td><a href="09-assurance.html#QA-10"><code>QA-10</code></a></td><td>Test-driven development is the method</td><td>Assurance and testing</td></tr>
 <tr><td><a href="09-assurance.html#QA-13"><code>QA-13</code></a></td><td>Test tools are a third zone of the dependency policy</td><td>Assurance and testing</td></tr>
 <tr><td><a href="09-assurance.html#QA-14"><code>QA-14</code></a></td><td>We measure coverage, and mutation tests are the gate for the security crates</td><td>Assurance and testing</td></tr>
@@ -114,6 +127,7 @@
 <tr><td><a href="10-roadmap.html#RM-1"><code>RM-1</code></a></td><td>The scope of milestone 1</td><td>Roadmap</td></tr>
 <tr><td><a href="10-roadmap.html#RM-2"><code>RM-2</code></a></td><td>The build order in milestone 1</td><td>Roadmap</td></tr>
 <tr><td><a href="features/sessions.html#SES-2"><code>SES-2</code></a></td><td>Three clocks: idle, absolute, fresh</td><td>Sessions</td></tr>
+<tr><td><a href="features/sessions.html#SES-3"><code>SES-3</code></a></td><td>The token changes each time the privilege changes</td><td>Sessions</td></tr>
 <tr><td><a href="features/sessions.html#SES-4"><code>SES-4</code></a></td><td>Sessions record authentication methods, their strength, and an assurance level</td><td>Sessions</td></tr>
 <tr><td><a href="features/sessions.html#SES-5"><code>SES-5</code></a></td><td>Step-up uses one endpoint and the methods that the account has</td><td>Sessions</td></tr>
 <tr><td><a href="features/sessions.html#SES-6"><code>SES-6</code></a></td><td>Revocation is immediate, and a token is never necessary</td><td>Sessions</td></tr>
@@ -136,10 +150,13 @@
 <tr><td><a href="features/oauth-client.html#OAC-6"><code>OAC-6</code></a></td><td>pqauth stores provider tokens sealed by default</td><td>Social and OAuth sign-in</td></tr>
 <tr><td><a href="features/oauth-client.html#OAC-7"><code>OAC-7</code></a></td><td>How we authenticate to the provider</td><td>Social and OAuth sign-in</td></tr>
 <tr><td><a href="features/oauth-client.html#OAC-8"><code>OAC-8</code></a></td><td>We do not invent email addresses, and an identity without an email is refused by default</td><td>Social and OAuth sign-in</td></tr>
+<tr><td><a href="features/passwordless.html#PWL-1"><code>PWL-1</code></a></td><td>One email contains a link and a code for the same challenge</td><td>Passwordless</td></tr>
+<tr><td><a href="features/passwordless.html#PWL-2"><code>PWL-2</code></a></td><td>A POST request completes the link, and an option binds it to one browser</td><td>Passwordless</td></tr>
 <tr><td><a href="features/passwordless.html#PWL-3"><code>PWL-3</code></a></td><td>A setting controls if passwordless sign-in creates accounts</td><td>Passwordless</td></tr>
 <tr><td><a href="features/passwordless.html#PWL-4"><code>PWL-4</code></a></td><td>Verification and reset use links by default, and codes are an explicit option</td><td>Passwordless</td></tr>
 <tr><td><a href="features/passwordless.html#PWL-7"><code>PWL-7</code></a></td><td>Session handoff between contexts is in milestone 1</td><td>Passwordless</td></tr>
 <tr><td><a href="features/two-factor.html#TFA-2"><code>TFA-2</code></a></td><td>TOTP uses HMAC-SHA-256 and has no SHA-1 mode</td><td>Two-factor</td></tr>
+<tr><td><a href="features/two-factor.html#TFA-3"><code>TFA-3</code></a></td><td>TOTP details</td><td>Two-factor</td></tr>
 <tr><td><a href="features/two-factor.html#TFA-4"><code>TFA-4</code></a></td><td>Recovery codes are separate single-use rows, and there is no self-service recovery</td><td>Two-factor</td></tr>
 <tr><td><a href="features/two-factor.html#TFA-5"><code>TFA-5</code></a></td><td>"Do not ask again on this device" lasts 30 days and is never for administrators</td><td>Two-factor</td></tr>
 <tr><td><a href="features/two-factor.html#TFA-6"><code>TFA-6</code></a></td><td>An email or SMS code as a second factor is permitted but off by default</td><td>Two-factor</td></tr>
@@ -165,7 +182,7 @@
 <tr><td><a href="features/platform.html#PLT-2"><code>PLT-2</code></a></td><td>Audit events are a primary output, but pqauth does not store them</td><td>Platform features</td></tr>
 <tr><td><a href="features/platform.html#PLT-3"><code>PLT-3</code></a></td><td>The command-line tool is a library that the application embeds</td><td>Platform features</td></tr>
 </tbody></table></div>
-<h2>Proposed (53)</h2>
+<h2>Proposed (42)</h2>
 <p>Recommended and written into the design, awaiting your confirmation.</p>
 <div class="scroll"><table>
 <thead><tr><th>Id</th><th>Decision</th><th>Page</th></tr></thead>
@@ -176,15 +193,8 @@
 <tr><td><a href="02-workspace.html#WS-6"><code>WS-6</code></a></td><td>The target matrix</td><td>Workspace layout</td></tr>
 <tr><td><a href="04-cryptography.html#CRY-5"><code>CRY-5</code></a></td><td>Bearer secrets have a typed prefix, 256 random bits and a digest at rest</td><td>Cryptography</td></tr>
 <tr><td><a href="04-cryptography.html#CRY-6"><code>CRY-6</code></a></td><td>One envelope format for sealed blobs</td><td>Cryptography</td></tr>
-<tr><td><a href="04-cryptography.html#CRY-7"><code>CRY-7</code></a></td><td>pqauth stores low-entropy secrets as keyed MACs, and an attempt counter limits each challenge</td><td>Cryptography</td></tr>
 <tr><td><a href="04-cryptography.html#CRY-8"><code>CRY-8</code></a></td><td>Issued JWTs follow RFC 9964 exactly</td><td>Cryptography</td></tr>
 <tr><td><a href="04-cryptography.html#CRY-10"><code>CRY-10</code></a></td><td>Foreign signatures go through one port with an explicit trust label</td><td>Cryptography</td></tr>
-<tr><td><a href="06-http-api.html#API-1"><code>API-1</code></a></td><td>Paths have a version, and you can mount them at any path</td><td>HTTP API and client</td></tr>
-<tr><td><a href="06-http-api.html#API-2"><code>API-2</code></a></td><td>Wire format</td><td>HTTP API and client</td></tr>
-<tr><td><a href="06-http-api.html#API-3"><code>API-3</code></a></td><td>Errors are RFC 9457 problem documents with a stable code</td><td>HTTP API and client</td></tr>
-<tr><td><a href="06-http-api.html#API-6"><code>API-6</code></a></td><td>GET never changes state</td><td>HTTP API and client</td></tr>
-<tr><td><a href="06-http-api.html#API-7"><code>API-7</code></a></td><td>Every sign-in method returns the same result shape</td><td>HTTP API and client</td></tr>
-<tr><td><a href="06-http-api.html#API-10"><code>API-10</code></a></td><td>The route table is data, and the OpenAPI document comes from it</td><td>HTTP API and client</td></tr>
 <tr><td><a href="08-adapters.html#ADP-2"><code>ADP-2</code></a></td><td>tower-http supplies the HTTP layers that all routes share</td><td>Adapters and runtimes</td></tr>
 <tr><td><a href="08-adapters.html#ADP-3"><code>ADP-3</code></a></td><td>axum</td><td>Adapters and runtimes</td></tr>
 <tr><td><a href="08-adapters.html#ADP-4"><code>ADP-4</code></a></td><td>actix-web</td><td>Adapters and runtimes</td></tr>
@@ -202,13 +212,9 @@
 <tr><td><a href="09-assurance.html#QA-12"><code>QA-12</code></a></td><td>The tests of the SQL files and of the checked macros</td><td>Assurance and testing</td></tr>
 <tr><td><a href="09-assurance.html#QA-9"><code>QA-9</code></a></td><td>We monitor upstream</td><td>Assurance and testing</td></tr>
 <tr><td><a href="features/sessions.html#SES-1"><code>SES-1</code></a></td><td>Opaque tokens, only a digest in storage, and no signed cookies</td><td>Sessions</td></tr>
-<tr><td><a href="features/sessions.html#SES-3"><code>SES-3</code></a></td><td>The token changes each time the privilege changes</td><td>Sessions</td></tr>
 <tr><td><a href="features/sessions.html#SES-11"><code>SES-11</code></a></td><td>Details of device confirmation</td><td>Sessions</td></tr>
 <tr><td><a href="features/oauth-client.html#OAC-1"><code>OAC-1</code></a></td><td>We always use the authorization code with PKCE</td><td>Social and OAuth sign-in</td></tr>
-<tr><td><a href="features/passwordless.html#PWL-1"><code>PWL-1</code></a></td><td>One email contains a link and a code for the same challenge</td><td>Passwordless</td></tr>
-<tr><td><a href="features/passwordless.html#PWL-2"><code>PWL-2</code></a></td><td>A POST request completes the link, and an option binds it to one browser</td><td>Passwordless</td></tr>
 <tr><td><a href="features/two-factor.html#TFA-1"><code>TFA-1</code></a></td><td>Second factors connect to the kernel gate for sign-in</td><td>Two-factor</td></tr>
-<tr><td><a href="features/two-factor.html#TFA-3"><code>TFA-3</code></a></td><td>TOTP details</td><td>Two-factor</td></tr>
 <tr><td><a href="features/tokens.html#TOK-2"><code>TOK-2</code></a></td><td>How the server publishes and rotates the key set</td><td>Tokens and API keys</td></tr>
 <tr><td><a href="features/tokens.html#TOK-3"><code>TOK-3</code></a></td><td><code>pqauth-jose</code> is a separate verifier for resource servers</td><td>Tokens and API keys</td></tr>
 <tr><td><a href="features/tokens.html#TOK-4"><code>TOK-4</code></a></td><td>Record the software that can verify ML-DSA JWTs at this time</td><td>Tokens and API keys</td></tr>
@@ -260,7 +266,7 @@
 </tbody></table></div>
 <!-- index:end -->
 
-<p class="foot"><span>pqauth architecture spec · draft 13 · 2026-12-09</span><a href="index.html">Back to the overview</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="index.html">Back to the overview</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

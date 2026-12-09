@@ -45,7 +45,7 @@
 </article>
 
 <article class="decision" id="SES-3">
-  <header><span class="id">SES-3</span><span class="chip proposed">Proposed</span><h3>The token changes each time the privilege changes</h3></header>
+  <header><span class="id">SES-3</span><span class="chip agreed">Agreed</span><h3>The token changes each time the privilege changes</h3></header>
   <p>In one batch, the server creates a new token and removes the old digest. It does this when one of these events occurs:</p>
   <ul>
     <li>A pending sign-in completes a second factor.</li>
@@ -54,6 +54,7 @@
     <li>An anonymous user becomes a real user.</li>
   </ul>
   <p>The server never gives more privilege to a token that it set before authentication. This prevents session fixation.</p>
+  <p>You confirmed this record on 2026-12-09.</p>
 </article>
 
 <article class="decision" id="SES-4">
@@ -204,7 +205,7 @@
   <li>The custom-session plugin. In pqauth, applications use the session extractor to add data to their own responses.</li>
 </ul>
 
-<p class="foot"><span>pqauth architecture spec · draft 13 · 2026-12-09</span><a href="credentials.html">Next: passwords and email</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="credentials.html">Next: passwords and email</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>

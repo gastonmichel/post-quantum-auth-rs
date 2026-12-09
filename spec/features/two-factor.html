@@ -45,14 +45,18 @@
 </article>
 
 <article class="decision" id="TFA-3">
-  <header><span class="id">TFA-3</span><span class="chip proposed">Proposed</span><h3>TOTP details</h3></header>
+  <header><span class="id">TFA-3</span><span class="chip agreed">Agreed</span><h3>TOTP details</h3></header>
   <ul>
     <li>The secret is 32 random bytes. RFC 6238 recommends a secret that has the length of the hash output. The <code>otpauth://</code> URI contains it in base32. At rest, the server seals it under <code>seal/totp-seed</code>.</li>
-    <li>A code has six digits, and the time step is 30 seconds. The server accepts a drift of one step in each direction.</li>
+    <li>A code has six digits, and the time step is 30 seconds. The server accepts a drift of one step in each direction (decided on 2026-12-09). Thus a code is valid for a maximum of 90 seconds. No setting changes this value.</li>
     <li>Enrollment uses two calls. <code>enroll</code> returns the URI and stores the factor as pending. <code>confirm</code> with a valid code makes the factor active and returns recovery codes. The server never uses a pending factor at sign-in. A pending factor expires after 10 minutes.</li>
     <li>Replay protection: the server stores the last accepted time step. It refuses a code for that step or for an earlier step. The server uses a conditional update for this.</li>
     <li>A server-side API imports secrets that exist (migration from a different system). No HTTP route does this.</li>
   </ul>
+  <p>The import API accepts only secrets that the other system used with HMAC-SHA-256, six digits and a time step of 30 seconds (decided on 2026-12-09). Most other systems enroll with HMAC-SHA-1, and upstream does this by default. The authenticator app of such a user continues to make SHA-1 codes, and the server refuses them (<a href="#TFA-2">TFA-2</a>).</p>
+  <p>Thus a user with a SHA-1 enrollment must enroll again. The application imports no factor for this user and makes enrollment mandatory. The user then gets the <code>totp_enrollment</code> challenge at the next sign-in (<a href="#TFA-8">TFA-8</a>).</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) No drift. A user with a slow clock fails frequently. A drift setting from zero to two steps.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) No import API. A system that already uses SHA-256 then loses its enrollments. SHA-1 for imported secrets only. This breaks the rule of no legacy algorithms.</p>
 </article>
 
 <article class="decision" id="TFA-4">
@@ -138,7 +142,7 @@
 <tr><td>(kernel) <code>pqauth_devices</code></td><td>This table replaces the separate table for trusted devices. The "skip second factor until" time is a column in the device record of the kernel (<a href="sessions.html#SES-11">SES-11</a>).</td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 13 · 2026-12-09</span><a href="passkeys.html">Next: passkeys</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="passkeys.html">Next: passkeys</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>

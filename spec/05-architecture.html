@@ -101,7 +101,7 @@ pub trait Mailer: MaybeSend + MaybeSync {
 <tr><td><code>Spawner</code></td><td>Run a task after the server sends the response</td><td>runtime-tokio (<code>spawn</code>), workers (<code>wait_until</code>)</td></tr>
 <tr><td><code>Timer</code></td><td>Wait for a duration. The kernel uses it for the time limit of a hook (<a href="#ARC-8">ARC-8</a>).</td><td>runtime-tokio (<code>tokio::time::sleep</code>), workers (a timer of the JavaScript runtime). We did not examine the Workers API for this.</td></tr>
 <tr><td><code>HttpClient</code></td><td>Outbound HTTPS to identity providers and webhooks. The client never follows redirects.</td><td>http-hyper, workers (<code>fetch</code>)</td></tr>
-<tr><td><code>Mailer</code>, <code>SmsSender</code></td><td>Send a typed message (verification link, code, invitation)</td><td>application</td></tr>
+<tr><td><code>Mailer</code>, <code>SmsSender</code></td><td>Send a typed message (verification link, code, invitation)</td><td>application, or <code>pqauth-mail</code> with a connector for email (<a href="08-adapters.html#ADP-15">ADP-15</a>)</td></tr>
 <tr><td><code>Signer</code></td><td>Sign with a key that a different system holds</td><td>built-in (sealed seeds), signer-aws-kms, signer-gcp-kms</td></tr>
 <tr><td><code>ForeignVerifier</code></td><td>Verify signatures from third parties</td><td>built-in (ML-DSA), interop crates (classical)</td></tr>
 <tr><td><code>EventSink</code></td><td>Receive audit events</td><td>application, <code>tracing</code> bridge</td></tr>
@@ -305,7 +305,7 @@ pub enum ErrorCode { InvalidCredentials, EmailNotVerified, ReauthenticationRequi
   <p>After the unit of work commits, the kernel sends emails and SMS through <code>Spawner</code>. Thus the response time does not show if the kernel sent a message. If the process stops between the commit and the send, the message is lost and the user asks again. For milestone 2, we plan a transactional outbox table with retries, for deployments that must have delivery guarantees.</p>
 </article>
 
-<p class="foot"><span>pqauth architecture spec · draft 13 · 2026-12-09</span><a href="06-http-api.html">Next: HTTP API and client</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="06-http-api.html">Next: HTTP API and client</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

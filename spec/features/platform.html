@@ -103,7 +103,7 @@ if let Some(command) = command {
 <article class="decision" id="PLT-5">
   <header><span class="id">PLT-5</span><span class="chip later">Milestone 2</span><h3>Localization</h3></header>
   <p>The wire contract is the error <code>code</code>. The client maps codes to text. For applications that the server renders, an optional catalog crate maps codes to messages for each locale. This crate selects a locale from <code>Accept-Language</code>.</p>
-  <p>The application always supplies the content of email and SMS messages. pqauth gives a typed message to the mailer. If pqauth knows the locale of the user, this message contains it.</p>
+  <p>The application always supplies the content of email and SMS messages. pqauth gives a typed message to the mailer, and the renderer of the application makes the text (<a href="../08-adapters.html#ADP-16">ADP-16</a>). If pqauth knows the locale of the user, this message contains it.</p>
 </article>
 
 <article class="decision" id="PLT-6">
@@ -134,7 +134,7 @@ if let Some(command) = command {
   </tbody></table></div>
 </article>
 
-<p class="foot"><span>pqauth architecture spec · draft 13 · 2026-12-09</span><a href="../upstream-map.html">Next: upstream feature map</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="../upstream-map.html">Next: upstream feature map</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>
