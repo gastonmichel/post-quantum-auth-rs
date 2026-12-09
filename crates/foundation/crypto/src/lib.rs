@@ -7,8 +7,14 @@
 //! clock. The caller gives the entropy source as a `&dyn Entropy`.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
+mod aead;
+mod backend;
 mod ct;
+mod invalid;
 mod suite;
+#[cfg(test)]
+mod test_vectors;
 
 pub use ct::ct_eq;
+pub use invalid::Invalid;
 pub use suite::Suite;
