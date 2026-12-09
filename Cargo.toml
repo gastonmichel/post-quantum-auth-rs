@@ -5,6 +5,7 @@ members = [
     "crates/foundation/rt",
     "crates/foundation/crypto",
     "crates/foundation/codec",
+    "crates/foundation/jose",
     "crates/kernel/core",
     "crates/features/credentials",
     "crates/storage/d1",
@@ -38,6 +39,7 @@ base64ct = { version = "1.8", default-features = false }
 url = { version = "2.5.9", default-features = false, features = ["std"] }
 form_urlencoded = { version = "1.2.3", default-features = false, features = ["std"] }
 percent-encoding = { version = "2.3.2", default-features = false, features = ["std"] }
+base64ct = { version = "1.8", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

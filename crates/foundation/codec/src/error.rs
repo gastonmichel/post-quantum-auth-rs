@@ -30,6 +30,8 @@ pub enum CodecError {
     MalformedRedirectTarget,
     /// The origin of a redirect target is not the base origin and is not trusted.
     UntrustedRedirectTarget,
+    /// A text is not the canonical base64url encoding without padding.
+    InvalidBase64url,
 }
 
 impl fmt::Display for CodecError {
@@ -46,6 +48,7 @@ impl fmt::Display for CodecError {
             Self::MalformedOrigin => "malformed origin",
             Self::MalformedRedirectTarget => "malformed redirect target",
             Self::UntrustedRedirectTarget => "redirect target origin is not trusted",
+            Self::InvalidBase64url => "invalid base64url text",
         };
         f.write_str(text)
     }
