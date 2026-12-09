@@ -43,6 +43,9 @@ jobs:
       - run: nix develop path:. -c cargo test --workspace --locked
       - run: nix develop path:. -c cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: nix develop path:. -c cargo xtask check-graph
+      # The aws-lc-rs backend and the test across the two backends (CRY-1, QA-1).
+      - run: nix develop path:. -c cargo test -p pqauth-crypto --features backend-aws-lc --locked
+      - run: nix develop path:. -c cargo clippy -p pqauth-crypto --all-targets --features backend-aws-lc --locked -- -D warnings
 
   msrv:
     name: MSRV (x86_64-unknown-linux-gnu)
@@ -87,3 +90,12 @@ jobs:
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
       - run: nix develop path:.#${{ matrix.shell }} -c cargo build --workspace --exclude xtask --target wasm32-unknown-unknown --locked
+      # The aws-lc-rs backend on wasm32 must be a compile error with a clear message (CRY-1).
+      - name: backend-aws-lc on wasm32 is a compile error
+        run: |
+          log="$RUNNER_TEMP/backend-aws-lc-wasm32.log"
+          if nix develop path:.#${{ matrix.shell }} -c cargo build -p pqauth-crypto --features backend-aws-lc --target wasm32-unknown-unknown --locked 2> "$log"; then
+            echo "The build with backend-aws-lc for wasm32 must fail."
+            exit 1
+          fi
+          grep -F 'the cargo feature `backend-aws-lc` of pqauth-crypto is only for native targets (CRY-1)' "$log"
