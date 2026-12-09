@@ -51,9 +51,13 @@ pub enum Error {
     },
     /// A database name is not valid.
     BadName(String),
+    /// A path has a character that is not in the safe set of [`path_is_safe`].
+    UnsafePath(PathBuf),
 }
 
 impl fmt::Display for Error {
+    // The debug form shows each special character of an unsafe path.
+    #[allow(clippy::unnecessary_debug_formatting)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoBinary { bin: Some(bin) } => write!(
@@ -70,6 +74,11 @@ impl fmt::Display for Error {
             Self::Io { step, source } => write!(f, "{step}: {source}"),
             Self::Failed { step, output } => write!(f, "{step} failed:\n{output}"),
             Self::BadName(name) => write!(f, "{name:?} is not a valid database name"),
+            Self::UnsafePath(path) => write!(
+                f,
+                "the path {path:?} has a character that is not a letter, a digit, \
+                 '/', '.', '-', '_' or '~'. Set TMPDIR to a different directory"
+            ),
         }
     }
 }
@@ -233,20 +242,38 @@ pub fn initdb_args(data: &Path) -> Vec<OsString> {
     args
 }
 
+/// Tells if a path has only ASCII letters, digits, and the characters `/ . - _ ~`.
+/// The settings of Postgres can contain such a path with no escape. A quote, a
+/// backslash, a comma or a double quote has a special meaning in a setting, thus the
+/// xtask does not use a path with such a character.
+#[must_use]
+pub fn path_is_safe(path: &Path) -> bool {
+    path.as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"/.-_~".contains(byte))
+}
+
 /// Gives the lines that the xtask adds to `postgresql.conf` (QA-16).
 /// The server opens no TCP port, and its Unix socket is in `socket_directory`.
 /// The data of a test run has no value after the run, thus the server does not sync.
-#[must_use]
-pub fn server_settings(socket_directory: &Path) -> String {
-    let socket_directory = socket_directory.to_string_lossy().replace('\'', "''");
-    format!(
+///
+/// # Errors
+///
+/// [`Error::UnsafePath`] if `socket_directory` is not safe (see [`path_is_safe`]).
+pub fn server_settings(socket_directory: &Path) -> Result<String, Error> {
+    if !path_is_safe(socket_directory) {
+        return Err(Error::UnsafePath(socket_directory.to_owned()));
+    }
+    let socket_directory = socket_directory.to_string_lossy();
+    Ok(format!(
         "listen_addresses = ''\n\
          unix_socket_directories = '{socket_directory}'\n\
          port = {PORT}\n\
          fsync = off\n\
          synchronous_commit = off\n\
          full_page_writes = off\n"
-    )
+    ))
 }
 
 /// Runs a program and gives an error with its output if it fails.
@@ -287,6 +314,9 @@ impl Server {
     ///
     /// An error of the file system, or of `initdb` or `pg_ctl`.
     pub fn start(binaries: &Binaries, root: &Path) -> Result<Self, Error> {
+        if !path_is_safe(root) {
+            return Err(Error::UnsafePath(root.to_owned()));
+        }
         let directory =
             create_run_directory(root, std::process::id()).map_err(|source| Error::Io {
                 step: format!("create a run directory in {}", root.display()),
@@ -302,7 +332,7 @@ impl Server {
             "initdb",
             Command::new(binaries.program("initdb")).args(initdb_args(&data)),
         )?;
-        let settings = server_settings(&server.directory);
+        let settings = server_settings(&server.directory)?;
         std::fs::OpenOptions::new()
             .append(true)
             .open(data.join("postgresql.conf"))
@@ -496,7 +526,7 @@ mod tests {
 
     #[test]
     fn qa_16_the_server_has_no_tcp_port_and_no_durability() {
-        let settings = server_settings(Path::new("/run"));
+        let settings = server_settings(Path::new("/run")).unwrap();
         for line in [
             "listen_addresses = ''",
             "unix_socket_directories = '/run'",
@@ -510,13 +540,42 @@ mod tests {
     }
 
     #[test]
-    fn qa_16_a_quote_in_the_socket_path_is_doubled() {
-        let settings = server_settings(Path::new("/r'un"));
-        assert!(
-            settings
-                .lines()
-                .any(|l| l == "unix_socket_directories = '/r''un'")
-        );
+    fn qa_16_a_socket_path_with_a_special_character_is_refused() {
+        for path in [
+            "/r'un", "/r\\un", "/r,un", "/r\"un", "/r un", "/r\nun", "/r#un",
+        ] {
+            let error = server_settings(Path::new(path)).unwrap_err();
+            assert!(
+                matches!(&error, Error::UnsafePath(refused) if refused == Path::new(path)),
+                "{path:?} was not refused"
+            );
+            assert!(error.to_string().contains("TMPDIR"), "{error}");
+        }
+    }
+
+    #[test]
+    fn qa_16_a_usual_temporary_path_is_accepted() {
+        for path in [
+            "/tmp/nix-shell.CgOI6K/pqauth-pg-12-0",
+            "/var/folders/x_/a1/T/pqauth-pg-1-2",
+            "/home/a.b/c~d/e-f_g",
+        ] {
+            let settings = server_settings(Path::new(path)).unwrap();
+            assert!(settings.contains(&format!("unix_socket_directories = '{path}'")));
+        }
+    }
+
+    #[test]
+    fn qa_16_a_server_in_an_unsafe_directory_does_not_start() {
+        let root = scratch("unsafe").join("a,b");
+        std::fs::create_dir(&root).unwrap();
+        let binaries = Binaries {
+            dir: PathBuf::from("/nonexistent"),
+        };
+        let error = Server::start(&binaries, &root).unwrap_err();
+        assert!(matches!(error, Error::UnsafePath(_)), "{error}");
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+        std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 
     #[test]
