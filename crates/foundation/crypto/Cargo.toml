@@ -17,6 +17,8 @@ hmac = { workspace = true, features = ["zeroize"] }
 hkdf.workspace = true
 chacha20poly1305 = { workspace = true, features = ["alloc", "zeroize"] }
 ctutils.workspace = true
+argon2 = { workspace = true, features = ["alloc", "password-hash", "zeroize"] }
+base64ct.workspace = true
 
 # aws-lc-rs is only for native targets (CRY-1). On wasm32, the feature gives a
 # compile error in this crate, not a build error in aws-lc-sys.

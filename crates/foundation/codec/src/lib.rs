@@ -5,9 +5,10 @@
 //! - The `Cookie` header and the `Set-Cookie` header (RFC 6265).
 //! - Form bodies (`application/x-www-form-urlencoded`) and percent-decoding.
 //! - Origins and redirect targets (API-5).
+//! - Base64url without padding, for JOSE (CRY-8).
 //!
 //! Each parser refuses input that is ambiguous. No parser panics on any input.
-//! The established crates `url`, `form_urlencoded` and `percent-encoding` do the standard formats (DEP-2).
+//! The established crates `url`, `form_urlencoded`, `percent-encoding` and `base64ct` do the standard formats (DEP-2).
 #![cfg_attr(
     test,
     allow(
@@ -18,6 +19,7 @@
     )
 )]
 
+pub mod base64url;
 pub mod cookie;
 mod error;
 pub mod form;
