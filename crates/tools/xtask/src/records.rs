@@ -137,8 +137,9 @@ fn permitted(reason: &str) -> bool {
 /// `_test`, for example `#[test]`, `#[tokio::test]` or `#[wasm_bindgen_test]`.
 #[must_use]
 pub fn parse_test_names(source: &str) -> Vec<String> {
+    let code = code_only(source);
     let mut names = Vec::new();
-    let mut rest = source;
+    let mut rest = code.as_str();
     while let Some((_, after)) = rest.split_once("#[") {
         rest = after;
         let Some((attribute, _)) = after.split_once(']') else {
@@ -163,6 +164,120 @@ pub fn parse_test_names(source: &str) -> Vec<String> {
         names.push(name);
     }
     names
+}
+
+/// Replaces each comment, string literal and char literal of a Rust source with spaces.
+/// Line breaks stay. Thus the text that stays is only code.
+///
+/// The function knows line comments, block comments (they can nest), strings, byte strings,
+/// C strings, raw strings with any number of `#`, char literals and byte literals.
+/// A `'` that does not start a char literal starts a lifetime or a label.
+fn code_only(source: &str) -> String {
+    let chars: Vec<char> = source.chars().collect();
+    let at = |index: usize| chars.get(index).copied();
+    let mut code = String::with_capacity(source.len());
+    let mut index = 0;
+    // Adds the chars from `index` to `end` as spaces, and keeps each line break.
+    let mask = |code: &mut String, from: usize, end: usize| {
+        for position in from..end.min(chars.len()) {
+            code.push(if at(position) == Some('\n') {
+                '\n'
+            } else {
+                ' '
+            });
+        }
+    };
+    while let Some(current) = at(index) {
+        let next = at(index + 1);
+        let identifier_start = index == 0
+            || !at(index - 1).is_some_and(|previous| previous.is_alphanumeric() || previous == '_');
+        let end = if current == '/' && next == Some('/') {
+            let mut end = index;
+            while at(end).is_some_and(|c| c != '\n') {
+                end += 1;
+            }
+            Some(end)
+        } else if current == '/' && next == Some('*') {
+            let (mut end, mut depth) = (index + 2, 1);
+            while depth > 0 && at(end).is_some() {
+                if at(end) == Some('/') && at(end + 1) == Some('*') {
+                    depth += 1;
+                    end += 2;
+                } else if at(end) == Some('*') && at(end + 1) == Some('/') {
+                    depth -= 1;
+                    end += 2;
+                } else {
+                    end += 1;
+                }
+            }
+            Some(end)
+        } else if identifier_start && let Some(start) = raw_string_quote(&chars, index) {
+            let hashes = start - index - usize::from(current != 'r') - 1;
+            let mut end = start + 1;
+            loop {
+                match at(end) {
+                    None => break,
+                    Some('"') if (1..=hashes).all(|offset| at(end + offset) == Some('#')) => {
+                        end += hashes + 1;
+                        break;
+                    }
+                    Some(_) => end += 1,
+                }
+            }
+            Some(end)
+        } else if current == '"'
+            || (identifier_start && matches!(current, 'b' | 'c') && next == Some('"'))
+        {
+            let mut end = if current == '"' { index + 1 } else { index + 2 };
+            while let Some(c) = at(end) {
+                end += if c == '\\' { 2 } else { 1 };
+                if c == '"' {
+                    break;
+                }
+            }
+            Some(end)
+        } else if current == '\'' || (identifier_start && current == 'b' && next == Some('\'')) {
+            let open = if current == 'b' { index + 1 } else { index };
+            if at(open + 1) == Some('\\') {
+                let mut end = open + 3;
+                while at(end).is_some_and(|c| c != '\'') {
+                    end += 1;
+                }
+                Some(end + 1)
+            } else if at(open + 2) == Some('\'') {
+                Some(open + 3)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(end) = end {
+            mask(&mut code, index, end);
+            index = end;
+        } else {
+            code.push(current);
+            index += 1;
+        }
+    }
+    code
+}
+
+/// If a raw string starts at `index` (`r"`, `r#"`, `br"`, `cr"` and more `#`),
+/// returns the position of its opening quote.
+fn raw_string_quote(chars: &[char], index: usize) -> Option<usize> {
+    let mut position = index;
+    if matches!(chars.get(position), Some('b' | 'c')) {
+        position += 1;
+    }
+    if chars.get(position) != Some(&'r') {
+        return None;
+    }
+    position += 1;
+    while chars.get(position) == Some(&'#') {
+        position += 1;
+    }
+    (chars.get(position) == Some(&'"')).then_some(position)
 }
 
 /// Returns the text after the first `start` and before the next `end`.
@@ -327,5 +442,37 @@ mod tests {
             parse_test_names(SOURCE),
             ["xx_1_first", "xx_2_second", "xx_3_third"]
         );
+    }
+
+    #[test]
+    fn qa_15_a_test_in_a_line_comment_does_not_count() {
+        let source = "// #[test]\n// fn xx_1_commented() {}\n#[test]\nfn xx_2_real() {}\n";
+        assert_eq!(parse_test_names(source), ["xx_2_real"]);
+    }
+
+    #[test]
+    fn qa_15_a_test_in_a_nested_block_comment_does_not_count() {
+        let source = "/* outer /* inner */ #[test] fn xx_1_commented() {} */\n\
+                      #[test]\nfn xx_2_real() {}\n";
+        assert_eq!(parse_test_names(source), ["xx_2_real"]);
+    }
+
+    #[test]
+    fn qa_15_a_function_in_a_raw_string_does_not_count() {
+        let source = "const A: &str = r##\"#[test] \"# fn xx_1_quoted() {}\"##;\n\
+                      const B: &[u8] = br\"#[test] fn xx_2_quoted() {}\";\n\
+                      #[test]\nfn xx_3_real() {}\n";
+        assert_eq!(parse_test_names(source), ["xx_3_real"]);
+    }
+
+    #[test]
+    fn qa_15_a_test_after_string_byte_string_and_char_literals_still_counts() {
+        let source = "const S: &str = \"#[test] \\\" fn xx_1_quoted() {}\";\n\
+                      const B: &[u8] = b\"#[test] fn xx_2_quoted() {}\";\n\
+                      const C: char = '\"';\n\
+                      const D: u8 = b'\\'';\n\
+                      fn lifetime<'a>(value: &'a str) -> &'a str { value }\n\
+                      #[test]\nfn xx_3_real() {}\n";
+        assert_eq!(parse_test_names(source), ["xx_3_real"]);
     }
 }
