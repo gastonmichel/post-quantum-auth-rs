@@ -126,10 +126,12 @@ mod tests {
 
     #[test]
     fn cry_8_a_name_with_an_escape_that_is_equal_to_an_other_name_is_a_duplicate() {
-        assert_eq!(
-            parse_object(br#"{"alg":"ML-DSA-65","alg":"none"}"#),
-            Err(JoseError::MalformedJson)
-        );
+        // The name is the six characters of a JSON escape, then "lg". It decodes to "alg".
+        let escaped = format!(r#""{bs}u0061lg""#, bs = '\\');
+        let single = parse_object(format!("{{{escaped}:1}}").as_bytes()).unwrap();
+        assert!(single.contains_key("alg"));
+        let text = format!(r#"{{"alg":"ML-DSA-65",{escaped}:"none"}}"#);
+        assert_eq!(parse_object(text.as_bytes()), Err(JoseError::MalformedJson));
     }
 
     #[test]

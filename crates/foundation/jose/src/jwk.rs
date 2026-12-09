@@ -17,7 +17,8 @@ pub struct PublicJwk {
 
 impl PublicJwk {
     /// Makes the public JWK of an ML-DSA-65 key with the `kid` that the caller
-    /// gives.
+    /// gives. Give a `kid` that is not empty: `KeySet::new` refuses an empty
+    /// `kid`.
     #[must_use]
     pub fn new(kid: impl Into<String>, key: VerifyingKey) -> Self {
         Self {
@@ -123,13 +124,16 @@ impl KeySet {
     ///
     /// # Errors
     ///
-    /// Returns `JoseError::InvalidKey` if two keys have the same `kid`.
+    /// Returns `JoseError::InvalidKey` if a key has an empty `kid`, or if two
+    /// keys have the same `kid`. `from_json` refuses the same sets. Thus each
+    /// set that `to_json` writes can be read again.
     pub fn new(keys: Vec<PublicJwk>) -> Result<Self, JoseError> {
         for (index, key) in keys.iter().enumerate() {
-            if keys
-                .iter()
-                .skip(index + 1)
-                .any(|other| other.kid == key.kid)
+            if key.kid.is_empty()
+                || keys
+                    .iter()
+                    .skip(index + 1)
+                    .any(|other| other.kid == key.kid)
             {
                 return Err(JoseError::InvalidKey);
             }
@@ -316,6 +320,11 @@ mod tests {
             jwk("a", 2).to_json()
         );
         assert_eq!(KeySet::from_json(&text), Err(JoseError::InvalidKey));
+    }
+
+    #[test]
+    fn tok_2_a_key_set_refuses_a_key_with_an_empty_kid() {
+        assert_eq!(KeySet::new(vec![jwk("", 1)]), Err(JoseError::InvalidKey));
     }
 
     #[test]
