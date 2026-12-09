@@ -496,9 +496,38 @@ fn delete_run(directory: &Path) -> Result<(), Error> {
     })
 }
 
+/// Tells if the cleanup can trust a run directory. These conditions must all be true:
+///
+/// - The run directory is a real directory, not a link.
+/// - The user `uid` owns it, and its mode is 0700.
+/// - `data` is a real directory or does not exist, and is not a link.
+/// - [`OWNER_FILE`] is a real file, not a link.
+///
+/// A different user can make a directory with the same prefix in a shared temporary
+/// directory. Thus the cleanup does not stop or delete a directory that fails this check.
+#[must_use]
+pub fn run_directory_is_safe(directory: &Path, uid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let directory_is_safe = std::fs::symlink_metadata(directory).is_ok_and(|metadata| {
+        metadata.file_type().is_dir() && metadata.uid() == uid && metadata.mode() & 0o777 == 0o700
+    });
+    let data_is_safe = match std::fs::symlink_metadata(directory.join("data")) {
+        Ok(metadata) => metadata.file_type().is_dir(),
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    };
+    let owner_is_safe = std::fs::symlink_metadata(directory.join(OWNER_FILE))
+        .is_ok_and(|metadata| metadata.file_type().is_file());
+    directory_is_safe && data_is_safe && owner_is_safe
+}
+
 /// Stops the server of each stale run directory in `root`, and deletes the directory.
-/// A run that was killed leaves such a directory. Gives the deleted directories.
-pub fn clean_stale_runs(binaries: &Binaries, root: &Path) -> Vec<PathBuf> {
+/// A run that was killed leaves such a directory. The cleanup examines only a directory
+/// that [`run_directory_is_safe`] accepts for the user `uid`. Gives the deleted
+/// directories.
+///
+/// The standard library cannot give the user identifier of the process. Thus the caller
+/// gives the owner of a directory that the process created.
+pub fn clean_stale_runs(binaries: &Binaries, root: &Path, uid: u32) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
@@ -506,9 +535,14 @@ pub fn clean_stale_runs(binaries: &Binaries, root: &Path) -> Vec<PathBuf> {
     for entry in entries.flatten() {
         let directory = entry.path();
         let is_run = entry.file_name().to_string_lossy().starts_with(RUN_PREFIX);
-        let owner = std::fs::read_to_string(directory.join(OWNER_FILE)).ok();
         if is_run
-            && run_is_stale(owner.as_deref(), process_is_alive)
+            && run_directory_is_safe(&directory, uid)
+            && run_is_stale(
+                std::fs::read_to_string(directory.join(OWNER_FILE))
+                    .ok()
+                    .as_deref(),
+                process_is_alive,
+            )
             && stop_server(binaries, &directory, "immediate").is_ok()
             && delete_run(&directory).is_ok()
         {
@@ -807,7 +841,10 @@ mod tests {
         let dir = scratch("clean-fails");
         let binaries = fake_binaries(&dir, "exit 1");
         let directory = stale_run(&dir);
-        assert_eq!(clean_stale_runs(&binaries, &dir), Vec::<PathBuf>::new());
+        assert_eq!(
+            clean_stale_runs(&binaries, &dir, uid(&dir)),
+            Vec::<PathBuf>::new()
+        );
         assert!(directory.join(OWNER_FILE).exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -819,10 +856,123 @@ mod tests {
         let binaries = fake_binaries(&dir, "[ \"$1\" = status ] && exit 3; exit 1");
         let directory = stale_run(&dir);
         assert_eq!(
-            clean_stale_runs(&binaries, &dir),
+            clean_stale_runs(&binaries, &dir, uid(&dir)),
             std::slice::from_ref(&directory)
         );
         assert!(!directory.exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Gives the user identifier of the owner of a path.
+    fn uid(path: &Path) -> u32 {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::symlink_metadata(path).unwrap().uid()
+    }
+
+    /// Makes a root with fake binaries in `bin/`. The fake `pg_ctl` writes each call to
+    /// the file `calls` and succeeds. Gives the root, the binaries and the `calls` path.
+    fn recording_root(name: &str) -> (PathBuf, Binaries, PathBuf) {
+        let root = scratch(name);
+        let bin = root.join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let calls = bin.join("calls");
+        let binaries = fake_binaries(&bin, &format!("echo \"$@\" >> '{}'", calls.display()));
+        (root, binaries, calls)
+    }
+
+    /// Runs the cleanup and makes sure that it deleted nothing and stopped nothing.
+    fn assert_refused(root: &Path, binaries: &Binaries, calls: &Path, candidate: &Path) {
+        assert_eq!(
+            clean_stale_runs(binaries, root, uid(root)),
+            Vec::<PathBuf>::new()
+        );
+        assert!(std::fs::symlink_metadata(candidate).is_ok());
+        assert!(!calls.exists(), "pg_ctl ran");
+    }
+
+    #[test]
+    fn qa_16_a_stale_run_that_the_user_owns_is_safe() {
+        let root = scratch("safe");
+        let directory = stale_run(&root);
+        assert!(run_directory_is_safe(&directory, uid(&root)));
+        assert!(!run_directory_is_safe(&directory, uid(&root) + 1));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn qa_16_the_cleanup_refuses_a_link_as_the_run_directory() {
+        let (root, binaries, calls) = recording_root("link-run");
+        let target = stale_run(&root.join("bin"));
+        let link = root.join(format!("{RUN_PREFIX}1-0"));
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(!run_directory_is_safe(&link, uid(&root)));
+        assert_refused(&root, &binaries, &calls, &link);
+        assert!(target.join("data").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn qa_16_the_cleanup_refuses_a_link_as_the_data_directory() {
+        let (root, binaries, calls) = recording_root("link-data");
+        let other_cluster = root.join("bin").join("cluster");
+        std::fs::create_dir(&other_cluster).unwrap();
+        let directory = create_run_directory(&root, dead_pid()).unwrap();
+        std::os::unix::fs::symlink(&other_cluster, directory.join("data")).unwrap();
+        assert!(!run_directory_is_safe(&directory, uid(&root)));
+        assert_refused(&root, &binaries, &calls, &directory);
+        assert!(other_cluster.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn qa_16_the_cleanup_refuses_a_link_as_the_owner_file() {
+        let (root, binaries, calls) = recording_root("link-owner");
+        let directory = stale_run(&root);
+        let owner = directory.join(OWNER_FILE);
+        let text = std::fs::read_to_string(&owner).unwrap();
+        std::fs::remove_file(&owner).unwrap();
+        let real = root.join("bin").join("owner");
+        std::fs::write(&real, text).unwrap();
+        std::os::unix::fs::symlink(&real, &owner).unwrap();
+        assert!(!run_directory_is_safe(&directory, uid(&root)));
+        assert_refused(&root, &binaries, &calls, &directory);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn qa_16_the_cleanup_refuses_a_run_directory_with_a_mode_that_is_not_0700() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, binaries, calls) = recording_root("mode");
+        let directory = stale_run(&root);
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!run_directory_is_safe(&directory, uid(&root)));
+        assert_refused(&root, &binaries, &calls, &directory);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn qa_16_the_cleanup_refuses_a_run_directory_of_a_different_user() {
+        let (root, binaries, calls) = recording_root("other-user");
+        let directory = stale_run(&root);
+        assert_eq!(
+            clean_stale_runs(&binaries, &root, uid(&root) + 1),
+            Vec::<PathBuf>::new()
+        );
+        assert!(directory.exists());
+        assert!(!calls.exists(), "pg_ctl ran");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn qa_16_the_cleanup_stops_and_deletes_a_safe_stale_run() {
+        let (root, binaries, calls) = recording_root("safe-clean");
+        let directory = stale_run(&root);
+        assert_eq!(
+            clean_stale_runs(&binaries, &root, uid(&root)),
+            std::slice::from_ref(&directory)
+        );
+        assert!(!directory.exists());
+        assert!(std::fs::read_to_string(&calls).unwrap().contains("stop"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

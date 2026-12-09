@@ -193,7 +193,8 @@ fn qa_16_a_run_with_a_dead_owner_is_stopped_and_deleted() {
     std::fs::write(directory.join(postgres::OWNER_FILE), format!("{dead}\n")).unwrap();
     let live = Server::start(&binaries, &root).unwrap();
 
-    let removed = postgres::clean_stale_runs(&binaries, &root);
+    let uid = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&root).unwrap());
+    let removed = postgres::clean_stale_runs(&binaries, &root, uid);
 
     assert_eq!(removed, std::slice::from_ref(&directory));
     assert!(!directory.exists());

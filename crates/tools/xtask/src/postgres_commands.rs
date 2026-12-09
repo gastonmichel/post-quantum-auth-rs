@@ -23,17 +23,24 @@ fn cargo() -> OsString {
     std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
 }
 
-/// Finds the binaries, deletes the stale runs, starts a server and prepares the template.
+/// Finds the binaries, starts a server, deletes the stale runs and prepares the template.
 fn start_prepared_server() -> Result<Server, postgres::Error> {
     let binaries = postgres::find_binaries(
         std::env::var_os(postgres::BIN_VARIABLE).as_deref(),
         std::env::var_os("PATH").as_deref(),
     )?;
     let root = std::env::temp_dir();
-    for removed in postgres::clean_stale_runs(&binaries, &root) {
+    let server = Server::start(&binaries, &root)?;
+    // The owner of the new run directory is the user of this process.
+    let uid = std::fs::symlink_metadata(server.directory())
+        .map(|metadata| std::os::unix::fs::MetadataExt::uid(&metadata))
+        .map_err(|source| postgres::Error::Io {
+            step: format!("read the owner of {}", server.directory().display()),
+            source,
+        })?;
+    for removed in postgres::clean_stale_runs(&binaries, &root, uid) {
         eprintln!("xtask: deleted the stale run {}", removed.display());
     }
-    let server = Server::start(&binaries, &root)?;
     server.prepare_template(&postgres::migration_directories(&workspace()))?;
     Ok(server)
 }
