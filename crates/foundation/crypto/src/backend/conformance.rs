@@ -98,3 +98,140 @@ pub(crate) fn hkdf_sha256_wycheproof<B: Backend>() {
     }
     assert_eq!(count, 86);
 }
+
+/// Converts a vector of bytes to a fixed array, or gives `None`.
+fn array_of<const N: usize>(value: Vec<u8>) -> Option<[u8; N]> {
+    value.try_into().ok()
+}
+
+/// NIST ACVP, ML-DSA keyGen (FIPS 204), ML-DSA-65: the seed gives the
+/// public key.
+pub(crate) fn ml_dsa_65_acvp_key_gen<B: Backend>() {
+    let file = parse(include_str!(
+        "../../tests/vectors/acvp/ML-DSA-keyGen-FIPS204.json"
+    ));
+    let mut count = 0;
+    for (group, test) in tests(&file) {
+        assert_eq!(group["parameterSet"], "ML-DSA-65");
+        let seed = array_of(bytes(test, "seed")).unwrap();
+        let public_key = B::ml_dsa_65_public_key(&seed);
+        assert_eq!(public_key.to_vec(), bytes(test, "pk"), "tcId {}", id(test));
+        count += 1;
+    }
+    assert_eq!(count, 25);
+}
+
+/// NIST ACVP, ML-DSA sigVer (FIPS 204), ML-DSA-65, the external interface
+/// with pure ML-DSA.
+pub(crate) fn ml_dsa_65_acvp_sig_ver<B: Backend>() {
+    let file = parse(include_str!(
+        "../../tests/vectors/acvp/ML-DSA-sigVer-FIPS204.json"
+    ));
+    let mut count = 0;
+    for (group, test) in tests(&file) {
+        assert_eq!(group["preHash"], "pure");
+        let result = B::ml_dsa_65_verify(
+            &bytes(test, "pk"),
+            &bytes(test, "context"),
+            &bytes(test, "message"),
+            &bytes(test, "signature"),
+        );
+        let passed = test["testPassed"].as_bool().unwrap();
+        assert_eq!(result.is_ok(), passed, "tcId {}", id(test));
+        count += 1;
+    }
+    assert_eq!(count, 15);
+}
+
+/// NIST ACVP, ML-DSA sigGen (FIPS 204), ML-DSA-65, the external interface
+/// with pure ML-DSA: each expected signature verifies under its public key.
+///
+/// The sigGen vectors give the expanded private key, not the seed. The
+/// backend signs only from a seed. Thus the test of a backend that can sign
+/// from an expanded key is in the file of that backend.
+pub(crate) fn ml_dsa_65_acvp_sig_gen_results_verify<B: Backend>() {
+    let file = parse(include_str!(
+        "../../tests/vectors/acvp/ML-DSA-sigGen-FIPS204.json"
+    ));
+    let mut count = 0;
+    for (_, test) in tests(&file) {
+        let result = B::ml_dsa_65_verify(
+            &bytes(test, "pk"),
+            &bytes(test, "context"),
+            &bytes(test, "message"),
+            &bytes(test, "signature"),
+        );
+        assert_eq!(result, Ok(()), "tcId {}", id(test));
+        count += 1;
+    }
+    assert_eq!(count, 30);
+}
+
+/// Wycheproof, ML-DSA-65 signatures from a seed.
+///
+/// - A test with no `rnd` uses the deterministic variant: `rnd` is 32 zero
+///   bytes.
+/// - The tests that give only `mu` (external mu) are not applicable. pqauth
+///   signs only messages. The function counts them.
+/// - A seed that is not 32 bytes cannot become a `[u8; 32]`. The function
+///   makes sure that each such test expects an invalid result.
+pub(crate) fn ml_dsa_65_wycheproof_sign_seed<B: Backend>() {
+    let file = parse(include_str!(
+        "../../tests/vectors/wycheproof/mldsa_65_sign_seed_test.json"
+    ));
+    let (mut signed, mut external_mu) = (0, 0);
+    for (group, test) in tests(&file) {
+        let Some(seed) = array_of(bytes(group, "privateSeed")) else {
+            assert!(!valid(test), "tcId {}", id(test));
+            signed += 1;
+            continue;
+        };
+        let public_key = bytes(group, "publicKey");
+        assert_eq!(B::ml_dsa_65_public_key(&seed).to_vec(), public_key);
+        if test.get("msg").is_none() {
+            external_mu += 1;
+            continue;
+        }
+        let ctx = test
+            .get("ctx")
+            .map_or_else(Vec::new, |_| bytes(test, "ctx"));
+        let rnd = test
+            .get("rnd")
+            .map_or([0; 32], |_| array_of(bytes(test, "rnd")).unwrap());
+        let msg = bytes(test, "msg");
+        let result = B::ml_dsa_65_sign(&seed, &ctx, &msg, &rnd);
+        if valid(test) {
+            let signature = result.unwrap();
+            assert_eq!(signature.to_vec(), bytes(test, "sig"), "tcId {}", id(test));
+            let verified = B::ml_dsa_65_verify(&public_key, &ctx, &msg, &signature);
+            assert_eq!(verified, Ok(()), "tcId {}", id(test));
+        } else {
+            assert_eq!(result, Err(Invalid), "tcId {}", id(test));
+        }
+        signed += 1;
+    }
+    assert_eq!((signed, external_mu), (88, 17));
+}
+
+/// Wycheproof, ML-DSA-65 verification: malformed signatures, boundary hints,
+/// incorrect lengths and incorrect contexts.
+pub(crate) fn ml_dsa_65_wycheproof_verify<B: Backend>() {
+    let file = parse(include_str!(
+        "../../tests/vectors/wycheproof/mldsa_65_verify_test.json"
+    ));
+    let mut count = 0;
+    for (group, test) in tests(&file) {
+        let ctx = test
+            .get("ctx")
+            .map_or_else(Vec::new, |_| bytes(test, "ctx"));
+        let result = B::ml_dsa_65_verify(
+            &bytes(group, "publicKey"),
+            &ctx,
+            &bytes(test, "msg"),
+            &bytes(test, "sig"),
+        );
+        assert_eq!(result.is_ok(), valid(test), "tcId {}", id(test));
+        count += 1;
+    }
+    assert_eq!(count, 210);
+}

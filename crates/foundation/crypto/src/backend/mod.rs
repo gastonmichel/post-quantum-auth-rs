@@ -33,4 +33,39 @@ pub(crate) trait Backend {
     ///
     /// Returns `Invalid` if `okm` is longer than 255 × 32 bytes.
     fn hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[u8], okm: &mut [u8]) -> Result<(), Invalid>;
+
+    /// Derives the encoded ML-DSA-65 public key of a 32-byte FIPS 204 seed
+    /// (ML-DSA.KeyGen_internal).
+    fn ml_dsa_65_public_key(seed: &[u8; 32]) -> Box<[u8]>;
+
+    /// Signs `msg` with pure ML-DSA-65 (FIPS 204, algorithm 2, not
+    /// HashML-DSA) and the context string `ctx`.
+    ///
+    /// The signature is hedged: `rnd` is the 32-byte random value of FIPS 204.
+    /// If all bytes of `rnd` are zero, the result is the deterministic variant.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Invalid` if `ctx` is longer than 255 bytes, or if the
+    /// rejection sampling does not find a signature in its bound.
+    fn ml_dsa_65_sign(
+        seed: &[u8; 32],
+        ctx: &[u8],
+        msg: &[u8],
+        rnd: &[u8; 32],
+    ) -> Result<Box<[u8]>, Invalid>;
+
+    /// Verifies a pure ML-DSA-65 signature (FIPS 204, algorithm 3).
+    ///
+    /// # Errors
+    ///
+    /// Returns `Invalid` if the public key or the signature has an incorrect
+    /// length or encoding, if `ctx` is longer than 255 bytes, or if the
+    /// signature is not correct.
+    fn ml_dsa_65_verify(
+        public_key: &[u8],
+        ctx: &[u8],
+        msg: &[u8],
+        signature: &[u8],
+    ) -> Result<(), Invalid>;
 }
