@@ -45,6 +45,31 @@ pub trait MaybeSync {}
 #[cfg(target_arch = "wasm32")]
 impl<T: ?Sized> MaybeSync for T {}
 
+/// The port for cryptographic random bytes.
+///
+/// The system source can fail. Thus `fill` returns a `Result`, and an
+/// implementation must not panic (POL-8).
+pub trait Entropy: MaybeSend + MaybeSync {
+    /// Fills `dest` with random bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns `EntropyError` if the source cannot supply the bytes.
+    fn fill(&self, dest: &mut [u8]) -> Result<(), EntropyError>;
+}
+
+/// The entropy source cannot supply random bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EntropyError;
+
+impl core::fmt::Display for EntropyError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("the entropy source cannot supply random bytes")
+    }
+}
+
+impl std::error::Error for EntropyError {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -69,6 +94,44 @@ mod tests {
             is_sync::<T>();
         }
         is_send_and_sync::<u8>();
+    }
+
+    struct FixedEntropy(u8);
+
+    impl Entropy for FixedEntropy {
+        fn fill(&self, dest: &mut [u8]) -> Result<(), EntropyError> {
+            dest.fill(self.0);
+            Ok(())
+        }
+    }
+
+    struct FailedEntropy;
+
+    impl Entropy for FailedEntropy {
+        fn fill(&self, _dest: &mut [u8]) -> Result<(), EntropyError> {
+            Err(EntropyError)
+        }
+    }
+
+    #[test]
+    fn arc_3_entropy_is_an_object_safe_port() {
+        let entropy: std::sync::Arc<dyn Entropy> = std::sync::Arc::new(FixedEntropy(9));
+        let mut bytes = [0_u8; 4];
+        entropy.fill(&mut bytes).unwrap();
+        assert_eq!(bytes, [9, 9, 9, 9]);
+    }
+
+    #[test]
+    fn arc_3_entropy_returns_its_error_and_does_not_panic() {
+        let entropy: &dyn Entropy = &FailedEntropy;
+        assert_eq!(entropy.fill(&mut [0_u8; 4]), Err(EntropyError));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn arc_3_an_entropy_port_is_send_and_sync_on_native_targets() {
+        is_send::<dyn Entropy>();
+        is_sync::<dyn Entropy>();
     }
 
     #[cfg(target_arch = "wasm32")]
