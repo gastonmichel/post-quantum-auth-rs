@@ -66,10 +66,9 @@
             pkgs.cargo-fuzz
             pkgs.cargo-llvm-cov
             pkgs.cargo-mutants
-            # The supply-chain gates (DEP-1, DEP-3). The owner check uses curl for HTTP.
+            # The supply-chain gates (DEP-1, DEP-3).
             pkgs.cargo-deny
             pkgs.cargo-vet
-            pkgs.curl
           ];
 
           shell =

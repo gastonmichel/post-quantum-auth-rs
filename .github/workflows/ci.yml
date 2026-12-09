@@ -147,7 +147,7 @@ jobs:
           grep -F 'the cargo feature `backend-aws-lc` of pqauth-crypto is only for native targets (CRY-1)' "$log"
 
   supply-chain:
-    name: Supply chain (cargo deny, cargo vet)
+    name: Supply chain (cargo deny, cargo vet, allowlist)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -157,18 +157,7 @@ jobs:
       - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
       - run: nix develop path:. -c cargo deny --locked check bans licenses sources
       - run: nix develop path:. -c cargo vet --locked
-
-  owners:
-    name: Owners on crates.io (DEP-1)
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-      - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
-      # The crates.io API is public. The check uses no secret.
-      - run: nix develop path:. -c cargo xtask check-owners
+      - run: nix develop path:. -c cargo xtask check-allowlist
 
   advisories:
     name: Advisories (cargo deny)
