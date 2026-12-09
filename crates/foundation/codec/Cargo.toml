@@ -1,0 +1,17 @@
+[package]
+name = "pqauth-codec"
+description = "Strict rules for the wire formats of pqauth: cookies, forms, percent-decoding, origins and redirect targets."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+url.workspace = true
+form_urlencoded.workspace = true
+percent-encoding.workspace = true
+base64ct = { workspace = true, features = ["alloc"] }
+
+[lints]
+workspace = true

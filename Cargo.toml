@@ -3,8 +3,12 @@ resolver = "3"
 members = [
     "crates/foundation/types",
     "crates/foundation/rt",
+    "crates/foundation/crypto",
+    "crates/foundation/codec",
+    "crates/foundation/jose",
     "crates/kernel/core",
     "crates/features/credentials",
+    "crates/storage/postgres",
     "crates/storage/d1",
     "crates/adapters/workers",
     "crates/pqauth",
@@ -24,6 +28,20 @@ serde = { version = "1.0", default-features = false }
 uuid = { version = "1.29.3", default-features = false }
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
+# The exact pin of ml-dsa is intentional (CRY-1). Each upgrade is a reviewed change.
+ml-dsa = { version = "=0.1.2", default-features = false }
+sha2 = { version = "0.11", default-features = false }
+hmac = { version = "0.13", default-features = false }
+hkdf = { version = "0.13", default-features = false }
+chacha20poly1305 = { version = "0.11", default-features = false }
+ctutils = { version = "0.4", default-features = false }
+# The optional native backend of pqauth-crypto (CRY-1). No FIPS feature.
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
+argon2 = { version = "0.6", default-features = false }
+base64ct = { version = "1.8", default-features = false }
+url = { version = "2.5.9", default-features = false, features = ["std"] }
+form_urlencoded = { version = "1.2.3", default-features = false, features = ["std"] }
+percent-encoding = { version = "2.3.2", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

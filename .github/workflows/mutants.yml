@@ -1,0 +1,75 @@
+# cargo-mutants on the security crates (QA-14). It runs on a schedule, not on each pull request.
+#
+# QA-14 names the crypto crate, the kernel, sessions, credentials and tokens. This list has only
+# the crates that exist now. Sessions are in the kernel (pqauth-core). The tokens are in
+# pqauth-jose. Add each other crate when it comes into the workspace.
+#
+# Each mutation that no test finds opens one issue. The job does not open an issue when an issue
+# with the same title exists, open or closed. Thus a closed issue with a written reason (QA-8)
+# does not come back.
+name: Mutants
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutants
+  cancel-in-progress: false
+
+jobs:
+  mutants:
+    name: cargo-mutants on the security crates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
+      # The exit code 2 means a missed mutation, and 3 means a timeout. The next step reads
+      # the missed mutations. Each other code that is not 0 stops the job.
+      - name: Run cargo-mutants
+        run: |
+          status=0
+          nix develop path:. -c cargo mutants --no-shuffle --output "$RUNNER_TEMP" \
+            --package pqauth-crypto \
+            --package pqauth-jose \
+            --package pqauth-core \
+            --package pqauth-credentials || status=$?
+          if [ "$status" -ne 0 ] && [ "$status" -ne 2 ] && [ "$status" -ne 3 ]; then
+            exit "$status"
+          fi
+      - name: Open an issue for each missed mutation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          missed="$RUNNER_TEMP/mutants.out/missed.txt"
+          if [ ! -s "$missed" ]; then
+            echo "No missed mutation." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          titles="$RUNNER_TEMP/titles.txt"
+          gh issue list --state all --limit 10000 --json title --jq '.[].title' > "$titles"
+          while IFS= read -r mutation; do
+            # The title has no line number. Thus a change above the mutation does not make a new issue.
+            title="Missed mutation: $(printf '%s' "$mutation" | sed -E 's/^([^:]+):[0-9]+:[0-9]+: /\1: /' | cut -c1-230)"
+            if grep -Fxq -- "$title" "$titles"; then
+              echo "An issue exists: $title" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            body="$(printf 'cargo-mutants made this mutation, and no test found it (QA-14).\n\n```\n%s\n```\n\nAdd a test that fails for this mutation. Or write the reason in this issue and close it (QA-8).\n\nRun: %s\n' "$mutation" "$RUN_URL")"
+            gh issue create --title "$title" --body "$body"
+            printf '%s\n' "$title" >> "$titles"
+            echo "New issue: $title" >> "$GITHUB_STEP_SUMMARY"
+          done < "$missed"

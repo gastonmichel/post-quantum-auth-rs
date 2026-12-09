@@ -48,6 +48,8 @@
               extensions = [
                 "clippy"
                 "rustfmt"
+                # cargo-llvm-cov reads llvm-cov and llvm-profdata from the toolchain (QA-14).
+                "llvm-tools-preview"
               ];
               targets = [ "wasm32-unknown-unknown" ];
             };

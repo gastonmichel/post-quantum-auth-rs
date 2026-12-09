@@ -1,0 +1,1 @@
+__Secure-x=v; Path=/auth/v1; Domain=auth.example.com; Max-Age=600; Secure; HttpOnly; SameSite=None
