@@ -20,8 +20,11 @@
     clippy::indexing_slicing
 )]
 
+use pqauth_crypto::Keyring;
+use pqauth_crypto::seal::{self, SealPurpose, Sealed};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
 use pqauth_rt::{Entropy, EntropyError};
+use pqauth_types::Secret;
 
 /// An entropy port that gives the bytes 0x00, 0x01, 0x02 and so on.
 struct CountingEntropy;
@@ -90,4 +93,39 @@ fn cry_5_each_golden_token_parses_and_gives_its_golden_digest() {
         let token = SecretToken::parse(kind, wire).unwrap();
         assert_eq!(hex(token::digest(&token).as_bytes()), digest, "{kind:?}");
     }
+}
+
+/// The envelope of version 1: purpose `OAuthTokens`, row `row-42`, root key
+/// version 7, and the plaintext below.
+const ENVELOPE_FILE: &[u8] = include_bytes!("golden/envelope-v1.bin");
+const ENVELOPE_ROW: &[u8] = b"row-42";
+const ENVELOPE_TEXT: &[u8] = b"a refresh token of the provider";
+
+fn golden_ring() -> Keyring {
+    Keyring::new([(7, Secret::new((0x80..0xa0).collect()))]).unwrap()
+}
+
+#[test]
+fn cry_6_the_envelope_agrees_with_its_golden_file() {
+    let sealed = seal::seal(
+        &golden_ring(),
+        SealPurpose::OAuthTokens,
+        ENVELOPE_ROW,
+        ENVELOPE_TEXT,
+        &CountingEntropy,
+    )
+    .unwrap();
+    assert_eq!(sealed.as_bytes(), ENVELOPE_FILE);
+}
+
+#[test]
+fn cry_6_the_golden_envelope_opens() {
+    let opened = seal::open(
+        &golden_ring(),
+        SealPurpose::OAuthTokens,
+        ENVELOPE_ROW,
+        &Sealed::from_bytes(ENVELOPE_FILE),
+    )
+    .unwrap();
+    assert_eq!(opened.expose_secret(), ENVELOPE_TEXT);
 }

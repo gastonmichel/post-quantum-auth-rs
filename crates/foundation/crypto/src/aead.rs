@@ -3,7 +3,6 @@
 //! This primitive always comes from `RustCrypto`, also with a second backend,
 //! because aws-lc-rs does not supply it (CRY-1). The sealed envelope of CRY-6
 //! uses these functions. The caller gets the nonce from the entropy port.
-#![allow(dead_code, reason = "the seal module of the envelope will call it")]
 
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{Key, KeyInit, XChaCha20Poly1305, XNonce};
