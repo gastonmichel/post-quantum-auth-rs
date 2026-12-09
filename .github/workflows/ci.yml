@@ -1,0 +1,66 @@
+# CI runs only on Linux (WS-6). Each job gets its tools only from the Nix flake (QA-16).
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flake:
+    name: Nix flake check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: nix flake check
+
+  stable:
+    name: Stable (x86_64-unknown-linux-gnu)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: nix develop -c rustc --version
+      - run: nix develop -c cargo fmt --check
+      - run: nix develop -c cargo build --workspace --locked
+      - run: nix develop -c cargo test --workspace --locked
+      - run: nix develop -c cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: nix develop -c cargo xtask check-graph
+
+  msrv:
+    name: MSRV (x86_64-unknown-linux-gnu)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: nix develop .#msrv -c rustc --version
+      - run: nix develop .#msrv -c cargo build --workspace --locked
+      - run: nix develop .#msrv -c cargo test --workspace --locked
+
+  wasm32:
+    name: wasm32-unknown-unknown (${{ matrix.shell }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [default, msrv]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: nix develop .#${{ matrix.shell }} -c cargo build --workspace --exclude xtask --target wasm32-unknown-unknown --locked
