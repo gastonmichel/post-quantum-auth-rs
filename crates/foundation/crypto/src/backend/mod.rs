@@ -34,14 +34,12 @@ pub(crate) type Active = aws_lc::AwsLc;
 /// The primitives of a backend.
 pub(crate) trait Backend {
     /// Calculates the SHA-256 digest of `msg`.
-    #[allow(dead_code, reason = "the token and key ring modules will call it")]
     fn sha256(msg: &[u8]) -> [u8; 32];
 
     /// Calculates the HMAC-SHA-256 tag of `msg` under `key`.
     ///
     /// HMAC accepts a key of each length. The error is only for a backend
     /// that refuses a key.
-    #[allow(dead_code, reason = "the mac and key ring modules will call it")]
     fn hmac_sha256(key: &[u8], msg: &[u8]) -> Result<[u8; 32], Invalid>;
 
     /// Derives `okm.len()` bytes with HKDF-SHA-256 (RFC 5869).
@@ -49,7 +47,6 @@ pub(crate) trait Backend {
     /// # Errors
     ///
     /// Returns `Invalid` if `okm` is longer than 255 × 32 bytes.
-    #[allow(dead_code, reason = "the key ring module will call it")]
     fn hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[u8], okm: &mut [u8]) -> Result<(), Invalid>;
 
     /// Derives the encoded ML-DSA-65 public key of a 32-byte FIPS 204 seed
