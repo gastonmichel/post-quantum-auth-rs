@@ -27,6 +27,10 @@ name = "pqauth-credentials"
 version = "0.0.0"
 
 [[package]]
+name = "pqauth-rt"
+version = "0.0.0"
+
+[[package]]
 name = "pqauth-store-d1"
 version = "0.0.0"
 
