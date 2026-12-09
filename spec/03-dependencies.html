@@ -42,7 +42,7 @@
   </ul>
   <p>A CI job reads the owners of each crate in the lockfile from crates.io. The build fails if a crate has one owner and has no row in the exceptions table.</p>
   <p>The exceptions table is empty at this time, because the lockfile does not exist. We will make the first list when we generate the lockfile, and we will ask you about each row. We believe that <code>serde_json</code> brings <code>itoa</code>, <code>ryu</code> and <code>memchr</code>, but we did not examine their owners again.</p>
-  <p><strong>Two zones.</strong> Decided on 2026-12-07. The conditions and the bans on this page apply fully to the core zone. The core zone is the foundation crates, the kernel crates, the feature crates, the store crates, the runtime crates and the signer crates.</p>
+  <p><strong>Two zones.</strong> Decided on 2026-12-07. The conditions and the bans on this page apply fully to the core zone. The core zone is the foundation crates, the kernel crates, the feature crates, the store crates, the runtime crates and the signer crates. The mail crates are also in the core zone (<a href="08-adapters.html#ADP-18">ADP-18</a>).</p>
   <p>The second zone is the adapter crates, the integration crates and the SDK credential adapters. For such a crate, the tree of its framework or of its SDK is exempt, because the application already selected that framework or SDK. Each crate that pqauth adds outside that tree must still pass all conditions. The CI job removes the framework tree from the list before it does the check.</p>
   <p><strong>A third zone for test tools.</strong> Decided on 2026-12-08. The owner rule does not apply to a crate or a tool that only the tests use. Such a crate is in a short list, and it never comes into the build of an application (<a href="09-assurance.html#QA-13">QA-13</a>).</p>
   <p>We read the dependency list of <code>actix-web</code> 4.21 on 2026-12-07. It has mandatory dependencies on <code>time</code> and on <code>once_cell</code>. Thus <code>pqauth-actix</code> cannot pass the conditions of the core zone, and the second zone is necessary for it.</p>
@@ -141,7 +141,7 @@
 <tr><td><code>axum</code></td><td class="num">0.8.9</td><td>axum</td><td>All default features are off. Only extractors and routing.</td></tr>
 <tr><td><code>actix-web</code></td><td class="num">4.21</td><td>actix</td><td>All default features are off.</td></tr>
 <tr><td><code>tower-http</code></td><td class="num">0.7</td><td>axum (optional)</td><td>The <code>cors</code>, <code>limit</code> and <code>sensitive-headers</code> helpers, with a ready configuration for the auth routes.</td></tr>
-<tr><td><code>hyper</code>, <code>hyper-util</code>, <code>hyper-rustls</code></td><td class="num">not selected</td><td>http-hyper</td><td>The HTTP client and TLS for outbound calls. The hyperium organization and the rustls organization maintain these crates. We will select the versions when we make the lockfile. The application installs the TLS provider. We do not use <code>reqwest</code>, because one person maintains it (<a href="#DEP-1">DEP-1</a>).</td></tr>
+<tr><td><code>hyper</code>, <code>hyper-util</code>, <code>hyper-rustls</code></td><td class="num">not selected</td><td>http-hyper</td><td>The HTTP client and TLS for outbound calls. The hyperium organization and the rustls organization maintain these crates. We will select the versions when we make the lockfile. The application gives the TLS configuration to the client (<a href="08-adapters.html#ADP-7">ADP-7</a>). We do not use <code>reqwest</code>, because one person maintains it (<a href="#DEP-1">DEP-1</a>).</td></tr>
 <tr><td><code>redis</code></td><td class="num">not selected</td><td>kv-redis</td><td>Milestone 2. We will examine client crates at that time.</td></tr>
 </tbody></table></div>
 
@@ -192,7 +192,7 @@
 <p>The macros of sqlx run code on the machine that compiles the application. This is a larger risk than a crate that only links code. It is the cost of the compile-time check that you selected (<a href="07-storage.html#STO-18">STO-18</a>).</p>
 </div>
 
-<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="04-cryptography.html">Next: cryptography</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="04-cryptography.html">Next: cryptography</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

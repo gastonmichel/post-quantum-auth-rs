@@ -109,10 +109,11 @@ pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
              ├──────► "pqauth/v1/mac/otp"                one-time codes
              ├──────► "pqauth/v1/mac/recovery-code"      recovery codes (TFA-4)
              ├──────► "pqauth/v1/mac/pairwise-subject"   OIDC pairwise identifiers
-             └──────► "pqauth/v1/mac/refresh-successor"  the next refresh token (OAP-2, proposed)</code></pre>
+             ├──────► "pqauth/v1/mac/refresh-successor"  the next refresh token (OAP-2)
+             └──────► "pqauth/v1/pepper/password"        the optional password pepper (CRY-9)</code></pre>
   <p class="why"><b>Why</b> Upstream derives some keys with HKDF and uses the raw secret string for other keys. Its HMAC and HS256 uses do not follow secret rotation. Thus, a rotation breaks cookies and email links that are still in use. In pqauth, each use goes through one derivation path. Each artifact records the version of the key that pqauth used to make it.</p>
   <p>The application gets the key bytes from its own secret store and gives them to the builder. pqauth does not read the key from an environment variable, a file or a KMS. The documentation shows patterns for the common secret stores.</p>
-  <p><strong>After a rotation (proposed on 2026-12-09, not decided).</strong> A rotation must have an end. If old versions stay in the key ring permanently, a leaked old key continues to open old rows. These four rules are a proposal:</p>
+  <p><strong>After a rotation (decided on 2026-12-09).</strong> A rotation must have an end. If old versions stay in the key ring permanently, a leaked old key continues to open old rows. Thus these four rules apply:</p>
   <ul>
     <li>The server seals a blob again under the current key at the next write of its row.</li>
     <li>A maintenance task seals again all the rows that still use an old version. The task works in small batches, and it is safe to run again.</li>
@@ -128,6 +129,7 @@ pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
   </ul>
   <p>An operator can remove an old version when <code>auth keys status</code> shows zero rows for it and no configuration value names it.</p>
   <p class="alt"><b>Rejected</b> A helper in the KMS crates that unwraps a root key at start, in milestone 1 or in milestone 2.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) No check of the data at start. An operator who removes a version too early then finds the error late. Only a seal at the next write, as upstream does. A row that nobody writes then stays on the old version permanently.</p>
 </article>
 
 <article class="decision" id="CRY-4">
@@ -170,7 +172,7 @@ pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
 </article>
 
 <article class="decision" id="CRY-5">
-  <header><span class="id">CRY-5</span><span class="chip proposed">Proposed</span><h3>Bearer secrets have a typed prefix, 256 random bits and a digest at rest</h3></header>
+  <header><span class="id">CRY-5</span><span class="chip agreed">Agreed</span><h3>Bearer secrets have a typed prefix, 256 random bits and a digest at rest</h3></header>
   <div class="scroll"><table>
   <thead><tr><th>Kind</th><th>Wire form</th><th>Used for</th></tr></thead>
   <tbody>
@@ -183,16 +185,28 @@ pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
   </tbody></table></div>
   <p>The database stores the SHA-256 digest of the <strong>32 decoded random bytes</strong>, not of the string with the prefix. It keeps the digest in a unique indexed column. Because pqauth hashes the raw bytes, the stored value is the same as the token digest of frameworks that use the same model. This lets Topcoat read pqauth sessions without a conversion (<a href="08-adapters.html#ADP-11">ADP-11</a>). The server shows the plaintext to the client one time and never stores it. Because the lookup uses the digest, application code does not compare secrets.</p>
   <p class="why"><b>Why no signature on the cookie</b> Upstream signs the session cookie with HMAC and stores the token in plaintext. A token has 256 bits of entropy, thus an attacker cannot guess it. As a result, a MAC gives no more protection against forgery. Only the stored digest protects against a database leak. The prefix lets secret scanners and redaction in logs identify tokens.</p>
+  <p>The digest does not depend on the root key ring (decided on 2026-12-09). Thus a rotation of the root key never touches a session or an API key (<a href="#CRY-3">CRY-3</a>).</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) A keyed MAC under the root key, for all bearer secrets or only for API keys. Each row then depends on a root key version, and an API key with no expiry holds a version permanently. A person who can write to the database can also change a password hash or a role, thus the MAC closes one door of many.</p>
 </article>
 
 <article class="decision" id="CRY-6">
-  <header><span class="id">CRY-6</span><span class="chip proposed">Proposed</span><h3>One envelope format for sealed blobs</h3></header>
-<pre><code>pq1.&lt;suite&gt;.&lt;key-version&gt;.&lt;nonce&gt;.&lt;ciphertext-and-tag&gt;      (base64url fields)</code></pre>
+  <header><span class="id">CRY-6</span><span class="chip agreed">Agreed</span><h3>One envelope format for sealed blobs</h3></header>
+<pre><code>byte 0        format version (1)
+byte 1        suite tag
+bytes 2..6    root key version (big-endian)
+bytes 6..30   nonce
+bytes 30..    ciphertext and tag</code></pre>
   <ul>
     <li>The cipher is XChaCha20-Poly1305 with a 24-byte random nonce under the purpose key.</li>
     <li>The <code>suite</code> field stays in the format, although pqauth has one suite (<a href="#CRY-2">CRY-2</a>).</li>
     <li>The associated data always includes the purpose label and the identifier of the row that owns the blob. Thus, if you copy a blob to a different row or column, it does not open.</li>
+    <li>The stored value is bytes. The column type is <code>bytea</code> on Postgres and <code>BLOB</code> on SQLite (<a href="07-storage.html#STO-13">STO-13</a>).</li>
+    <li>Each table with sealed columns also has an integer column <code>sealed_key_version</code>, with an index. The server seals all the sealed columns of one row under the same version. The status command and the task that seals again use this column (<a href="#CRY-3">CRY-3</a>).</li>
+    <li>The associated data also includes the key version. Thus a person who changes the column cannot make the server use a different key.</li>
+    <li>A sealed value that goes into a cookie is the same bytes in base64url. The optional sealed session cache is the only such value.</li>
   </ul>
+  <p>You decided the binary form and the column on 2026-12-09.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) A text envelope with base64url fields (the earlier draft), with or without the column. The value is one third larger. Without the column, the status command must read and parse each row.</p>
 </article>
 
 <article class="decision" id="CRY-7">
@@ -202,7 +216,7 @@ pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
 </article>
 
 <article class="decision" id="CRY-8">
-  <header><span class="id">CRY-8</span><span class="chip proposed">Proposed</span><h3>Issued JWTs follow RFC 9964 exactly</h3></header>
+  <header><span class="id">CRY-8</span><span class="chip agreed">Agreed</span><h3>Issued JWTs follow RFC 9964 exactly</h3></header>
   <ul>
     <li>The header is <code>{"alg":"ML-DSA-65","kid":"…","typ":"…"}</code>. pqauth uses pure ML-DSA with an empty context string. The RFC specifies this. pqauth does not use HashML-DSA.</li>
     <li>pqauth publishes public keys as <code>{"kty":"AKP","alg":"ML-DSA-65","pub":"…","kid":"…","use":"sig"}</code>.</li>
@@ -217,6 +231,8 @@ pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
   <tr><td>ML-DSA-87 (not used)</td><td class="num">2,592 B</td><td class="num">4,627 B</td><td class="num">approximately 6.9 KB</td><td class="num">3,456 chars</td></tr>
   </tbody></table></div>
   <p>Because of these sizes, sessions are opaque tokens. A signed session does not fit in a 4 KB cookie. JWTs go only in the <code>Authorization</code> header or in a response body.</p>
+  <p>You confirmed this record on 2026-12-09. When JOSE registers an ML-KEM algorithm, a new record can add JWE (<a href="#CRY-11">CRY-11</a>).</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) JWE with a shared symmetric key (<code>dir</code>). One leaked resource server can then read and make tokens for its audience.</p>
 </article>
 
 <h2>Passwords</h2>
@@ -253,7 +269,7 @@ pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
 <h2>Classical interop boundary</h2>
 
 <article class="decision" id="CRY-10">
-  <header><span class="id">CRY-10</span><span class="chip proposed">Proposed</span><h3>Foreign signatures go through one port with an explicit trust label</h3></header>
+  <header><span class="id">CRY-10</span><span class="chip agreed">Agreed</span><h3>Foreign signatures go through one port with an explicit trust label</h3></header>
 <pre><code>pub enum ForeignAlg { MlDsa44, MlDsa65, MlDsa87, Rs256, Ps256, Es256, EdDsa }
 
 pub trait ForeignVerifier: MaybeSend + MaybeSync {
@@ -263,8 +279,10 @@ pub trait ForeignVerifier: MaybeSend + MaybeSync {
   <ul>
     <li>The kernel ships a verifier for only the ML-DSA variants. If an identity provider changes to ML-DSA, it is not necessary to enable anything.</li>
     <li>Each interop crate gives a verifier for its classical variants. The facade registers this verifier only when the related cargo feature is on.</li>
-    <li>A successful verification returns the strength class (<code>PostQuantum</code> or <code>Classical</code>). pqauth records the class in the authentication methods of the session that results. Thus, policy and audit can see the difference between the two classes.</li>
+    <li>A successful verification returns the strength class (<code>PostQuantum</code> or <code>Classical</code>). pqauth records the class in the authentication methods of the session that results. Thus, policy and audit can see the difference between the two classes. In a session, the field <code>strength</code> also has a third value, <code>symmetric</code>, for a method that uses no signature (<a href="features/sessions.html#SES-4">SES-4</a>).</li>
   </ul>
+  <p>The class is a record (decided on 2026-12-09). pqauth applies one rule from it by default: a session with a classical method cannot use the admin routes (<a href="features/sessions.html#SES-4">SES-4</a>). The application can write more policies that use the class, for example a route that refuses a session with a classical method.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) A default limit on the assurance and the step-up of each session that started with a classical signature. Most deployments turn such a rule off. No class. An operator then cannot find the sessions that depend on a classical signature.</p>
 </article>
 
 <article class="decision" id="CRY-11">
@@ -286,7 +304,7 @@ pub trait ForeignVerifier: MaybeSend + MaybeSync {
   <p class="alt"><b>Rejected</b> An opt-in PBKDF2-HMAC-SHA-512 mode. We can add it later as a new suite revision. This does not change stored Argon2id hashes, because PHC strings name their algorithm.</p>
 </article>
 
-<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="05-architecture.html">Next: kernel architecture</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="05-architecture.html">Next: kernel architecture</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

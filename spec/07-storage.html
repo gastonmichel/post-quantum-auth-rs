@@ -88,7 +88,7 @@ impl SessionStore for PgStore {
   <p>D1 has no interactive transactions. It has only atomic batches. Thus we write all of the library with two patterns that work on all targets:</p>
   <ul>
     <li><strong>Atomic batch.</strong> A list of writes that commit together. Each batch is one repository function (<a href="#STO-2">STO-2</a>). Unique and foreign-key constraints enforce the invariants. A constraint violation aborts the batch. Example: one batch creates the user, the password credential and the session. A duplicate email aborts all three writes.</li>
-    <li><strong>Claim, then act.</strong> One conditional update claims a resource. The count of affected rows tells the caller if it won the claim: <code>UPDATE challenges SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND expires_at &gt; ?</code>. If the next batch fails, the claim stays in effect and no other request can use the resource. Then the user tries again. A failure always goes in the safe direction.</li>
+    <li><strong>Claim, then act.</strong> One conditional update claims a resource. The count of affected rows tells the caller if it won the claim: <code>UPDATE pqauth_challenges SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND expires_at &gt; ?</code>. If the next batch fails, the claim stays in effect and no other request can use the resource. Then the user tries again. A failure always goes in the safe direction.</li>
   </ul>
   <p>On sqlx, a batch is a database transaction. On D1, a batch is <code>db.batch()</code>. If an adapter has no transactions, the generic adapter of upstream runs the "transactions" one step after the other, without rollback and without a warning.</p>
 </article>
@@ -258,7 +258,7 @@ impl SessionStore for PgStore {
   <tr><td>credentials</td><td><code>pqauth_pending_email_changes</code></td><td>The new address and its normalized form</td></tr>
   <tr><td>passwordless</td><td><code>pqauth_pending_email_sign_ins</code></td><td>The address, and the name (nullable) for a new user</td></tr>
   <tr><td>passwordless</td><td><code>pqauth_handoffs</code></td><td>The source session (cascade), and the PKCE challenge</td></tr>
-  <tr><td>oauth-client</td><td><code>pqauth_oauth_states</code></td><td>The provider, the sealed PKCE verifier, the nonce, the redirect targets, the user who links (nullable, cascade), and the session of a step-up (nullable, cascade)</td></tr>
+  <tr><td>oauth-client</td><td><code>pqauth_oauth_states</code></td><td>The provider, the sealed PKCE verifier, <code>sealed_key_version</code> (<a href="04-cryptography.html#CRY-6">CRY-6</a>), the nonce, the redirect targets, the user who links (nullable, cascade), and the session of a step-up (nullable, cascade)</td></tr>
   <tr><td>oauth-provider</td><td><code>pqauth_oauth_authorization_requests</code></td><td>The client (cascade), the redirect URI, the resource, the <code>state</code>, the PKCE challenge and the nonce. The scopes are rows in a child table (<a href="#STO-11">STO-11</a>).</td></tr>
   <tr><td>oauth-provider</td><td><code>pqauth_oauth_authorization_codes</code></td><td>The client (cascade), the session (cascade), the redirect URI, the resource, the PKCE challenge, the nonce and the authentication time. The scopes are rows in a child table.</td></tr>
   <tr><td>oauth-provider</td><td><code>pqauth_oauth_logout_requests</code></td><td>The session (cascade), the client (nullable, cascade), the post-logout URI and the <code>state</code></td></tr>
@@ -483,7 +483,7 @@ impl SessionStore for PgStore {
 <tr><td><code>classical</code></td><td>boolean</td><td>True when one method of the session is classical. The methods are rows in <code>pqauth_session_methods</code> (<a href="#STO-11">STO-11</a>).</td></tr>
 <tr><td><code>assurance</code></td><td>integer</td><td>1 for a single factor, 2 for more than one factor</td></tr>
 <tr><td><code>persistent</code></td><td>boolean</td><td>False for "do not remember me"</td></tr>
-<tr><td><code>ip</code>, <code>user_agent</code></td><td>text, nullable</td><td>Truncated. pqauth records them by default (<a href="08-adapters.html#ADP-8">ADP-8</a>). You can disable the collection.</td></tr>
+<tr><td><code>ip</code>, <code>user_agent</code></td><td><code>ip</code>: client address, nullable (<a href="#STO-13">STO-13</a>). <code>user_agent</code>: text, nullable</td><td>Truncated. pqauth records them by default (<a href="08-adapters.html#ADP-8">ADP-8</a>). You can disable the collection.</td></tr>
 </tbody></table></div>
 
 <h3><code>pqauth_challenges</code></h3>
@@ -521,7 +521,7 @@ impl SessionStore for PgStore {
 </ul>
 </div>
 
-<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="08-adapters.html">Next: adapters and runtimes</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="08-adapters.html">Next: adapters and runtimes</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

@@ -22,7 +22,7 @@
 <h2>Test layers</h2>
 
 <article class="decision" id="QA-1">
-  <header><span class="id">QA-1</span><span class="chip proposed">Proposed</span><h3>Cryptography: known answers, two backends, outside verifiers</h3></header>
+  <header><span class="id">QA-1</span><span class="chip agreed">Agreed</span><h3>Cryptography: known answers, two backends, outside verifiers</h3></header>
   <div class="scroll"><table>
   <thead><tr><th>Test</th><th>Source</th><th>Runs</th></tr></thead>
   <tbody>
@@ -34,10 +34,11 @@
   <tr><td>Envelope and token formats</td><td>Golden files. A change to a stored or issued format must be an intentional version increase.</td><td>Each build</td></tr>
   </tbody></table></div>
   <p class="why"><b>Why this much</b> During 2026, people found ML-DSA regressions in RustCrypto and in libcrux. Vector tests of exactly this class found them.</p>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
 
 <article class="decision" id="QA-2">
-  <header><span class="id">QA-2</span><span class="chip proposed">Proposed</span><h3>Fuzz tests for the parsers</h3></header>
+  <header><span class="id">QA-2</span><span class="chip agreed">Agreed</span><h3>Fuzz tests for the parsers</h3></header>
   <p>We use <code>cargo-fuzz</code> targets with a committed corpus. They run for a short time on each pull request, and continuously on a schedule. The targets are:</p>
   <ul>
     <li>Cookie header, <code>Set-Cookie</code>, form bodies, percent-decoding.</li>
@@ -47,10 +48,11 @@
     <li>The parsers for RFC 3339 and identifiers (round-trip properties).</li>
     <li>The parser for sealed envelopes.</li>
   </ul>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
 
 <article class="decision" id="QA-3">
-  <header><span class="id">QA-3</span><span class="chip proposed">Proposed</span><h3>One conformance suite for the store runs against each database</h3></header>
+  <header><span class="id">QA-3</span><span class="chip agreed">Agreed</span><h3>One conformance suite for the store runs against each database</h3></header>
   <p><code>pqauth-testkit</code> contains a suite that tests each repository function. The suite also tests the concurrency properties that the design depends on:</p>
   <ul>
     <li>When N callers try to consume a challenge at the same time, exactly one of them consumes it.</li>
@@ -67,29 +69,32 @@
   <tr><td>MySQL (milestone 2)</td><td>The same procedure with the MySQL binary</td></tr>
   <tr><td>D1</td><td>The local Workers runtime in CI</td></tr>
   </tbody></table></div>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
 
 <article class="decision" id="QA-4">
-  <header><span class="id">QA-4</span><span class="chip proposed">Proposed</span><h3>Behavior tests use the real HTTP service with fake ports</h3></header>
+  <header><span class="id">QA-4</span><span class="chip agreed">Agreed</span><h3>Behavior tests use the real HTTP service with fake ports</h3></header>
   <ul>
     <li>Scenario tests send <code>http::Request</code> values directly to <code>AuthService</code>. They use no sockets, and the clock and the entropy are deterministic. The tests read links and codes from a mail outbox in memory.</li>
     <li>Each route has a minimum of one success test, and one test for each documented error code. A coverage check compares the tested codes with the route table.</li>
     <li>The same scenarios run one time for each adapter (axum, actix-web, Workers). This shows that the adapters are equivalent.</li>
     <li>Security scenarios have the same importance as all other tests. They include account enumeration (the tests compare responses byte for byte), cross-site requests, session fixation, token replay, redirect abuse, factor bypass, and privilege escalation in organizations.</li>
   </ul>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
 
 <article class="decision" id="QA-5">
-  <header><span class="id">QA-5</span><span class="chip proposed">Proposed</span><h3>Protocol conformance</h3></header>
+  <header><span class="id">QA-5</span><span class="chip agreed">Agreed</span><h3>Protocol conformance</h3></header>
   <ul>
     <li><strong>OIDC and OAuth:</strong> the conformance suite of the OpenID Foundation runs against the provider feature. A documented list gives the expected deviations (ML-DSA instead of RS256, refer to <a href="features/oauth-provider.html#OAP-3">OAP-3</a>).</li>
     <li><strong>WebAuthn</strong> (milestone 2, with passkeys): the W3C test vectors, and recorded real ceremonies. These ceremonies include ML-DSA credentials from a software authenticator.</li>
     <li><strong>TOTP:</strong> the vectors in the appendix of RFC 6238.</li>
   </ul>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records. The OpenID conformance suite usually runs in a container, and we have no container (<a href="#QA-16">QA-16</a>). This problem is open, and we must solve it before slice 1.6.</p>
 </article>
 
 <article class="decision" id="QA-6">
-  <header><span class="id">QA-6</span><span class="chip proposed">Proposed</span><h3>CI checks the static guarantees</h3></header>
+  <header><span class="id">QA-6</span><span class="chip agreed">Agreed</span><h3>CI checks the static guarantees</h3></header>
   <div class="scroll"><table>
   <thead><tr><th>Guarantee</th><th>Check</th></tr></thead>
   <tbody>
@@ -100,16 +105,18 @@
   <tr><td>The OpenAPI document and the client agree with the server</td><td>CI compares the generated files with the committed files</td></tr>
   <tr><td>Each decision in this spec that gives a default is a constant with a test</td><td>We examine this at each milestone</td></tr>
   </tbody></table></div>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
 
 <article class="decision" id="QA-7">
-  <header><span class="id">QA-7</span><span class="chip proposed">Proposed</span><h3>Rules against timing attacks</h3></header>
+  <header><span class="id">QA-7</span><span class="chip agreed">Agreed</span><h3>Rules against timing attacks</h3></header>
   <ul>
     <li>All comparisons of secrets use <code>pqauth_crypto::ct_eq</code>. Secret types do not implement <code>PartialEq</code>. Thus, a lint-style test prevents <code>==</code> on secret types.</li>
     <li>Most lookups find a digest in an index. Thus, these lookups do no comparison that an attacker can time.</li>
     <li>The paths for unknown users do the same expensive work as the paths for known users (a dummy password hash, the same number of storage calls).</li>
     <li>A scheduled job does statistical timing tests (dudect style) on the default backend. It tests signatures and password verification. Its results are only advisory, because the job gives noisy results on shared CI hardware.</li>
   </ul>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
 
 <h2>Architecture of the test suite</h2>
@@ -130,7 +137,7 @@
 </article>
 
 <article class="decision" id="QA-11">
-  <header><span class="id">QA-11</span><span class="chip proposed">Proposed</span><h3>The suite has eight layers, and each layer has one place</h3></header>
+  <header><span class="id">QA-11</span><span class="chip agreed">Agreed</span><h3>The suite has eight layers, and each layer has one place</h3></header>
   <div class="scroll"><table>
   <thead><tr><th>Layer</th><th>What it shows</th><th>Place</th><th>Runs</th></tr></thead>
   <tbody>
@@ -158,10 +165,11 @@
     <li>A key-value store in memory.</li>
   </ul>
   <p>It also supplies a builder that makes an <code>Auth</code> value for a test. Its fixture functions make a user or a signed-in session in one call.</p>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
 
 <article class="decision" id="QA-12">
-  <header><span class="id">QA-12</span><span class="chip proposed">Proposed</span><h3>The tests of the SQL files and of the checked macros</h3></header>
+  <header><span class="id">QA-12</span><span class="chip agreed">Agreed</span><h3>The tests of the SQL files and of the checked macros</h3></header>
   <p>You asked for a test suite for the build with the macros of sqlx. The macros run each query on Postgres and SQLite (<a href="07-storage.html#STO-18">STO-18</a>). An <code>xtask</code> starts each database (<a href="#QA-16">QA-16</a>).</p>
   <p><strong>The build tests.</strong> CI does these steps for Postgres and for SQLite:</p>
   <ol>
@@ -194,6 +202,7 @@
     <li>Each function runs the number of statements that its test declares. A function that runs one query for each row fails (<a href="07-storage.html#STO-15">STO-15</a>).</li>
     <li>Each statement on the request path uses an index. The test reads the query plan of the database.</li>
   </ul>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
 
 <article class="decision" id="QA-13">
@@ -213,11 +222,11 @@
   <header><span class="id">QA-14</span><span class="chip agreed">Agreed</span><h3>We measure coverage, and mutation tests are the gate for the security crates</h3></header>
   <ul>
     <li>You decided this on 2026-12-08.</li>
-    <li>CI measures line and branch coverage with <code>cargo-llvm-cov</code> and shows the change of each pull request. A pull request cannot decrease the coverage of a crate.</li>
+    <li>CI measures line and branch coverage with <code>cargo-llvm-cov</code> and shows the change of each pull request. A reviewer reads this number. CI does not refuse a pull request because of it (confirmed on 2026-12-09).</li>
     <li>A coverage number does not show that a test examines the result. Thus <code>cargo-mutants</code> runs on a schedule on the crypto crate, the kernel, sessions, credentials and tokens. Each mutation that no test finds opens an issue.</li>
     <li>Before 1.0, these crates must have no mutation that the tests do not find, or a written reason for each one (<a href="#QA-8">QA-8</a>).</li>
   </ul>
-  <p class="alt"><b>Rejected</b> A fixed coverage threshold for each crate. A threshold and mutation tests together. A measurement with no gate.</p>
+  <p class="alt"><b>Rejected</b> A fixed coverage threshold for each crate. A threshold and mutation tests together. A measurement with no gate. A rule that a pull request cannot decrease the coverage of a crate (2026-12-09). A change that deletes code with good tests also lowers the number.</p>
 </article>
 
 <article class="decision" id="QA-15">
@@ -308,11 +317,12 @@
 </article>
 
 <article class="decision" id="QA-9">
-  <header><span class="id">QA-9</span><span class="chip proposed">Proposed</span><h3>We monitor upstream</h3></header>
+  <header><span class="id">QA-9</span><span class="chip agreed">Agreed</span><h3>We monitor upstream</h3></header>
   <p>We are not compatible with upstream on the wire. But we intend to learn from the security fixes of upstream. A scheduled job compares the release notes and security advisories of better-auth with the <a href="upstream-map.html">feature map</a>. It opens an issue for each change that has an effect on a feature that we ported. The spec pins the reference version that we used when we wrote it: <strong>better-auth 1.7.29</strong> (commit <code>e87420a</code>, 2026-12-04).</p>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
 
-<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="features/sessions.html">Next: sessions</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="features/sessions.html">Next: sessions</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

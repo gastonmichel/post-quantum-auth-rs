@@ -27,7 +27,7 @@
 <h2>Access engine</h2>
 
 <article class="decision" id="ACC-1">
-  <header><span class="id">ACC-1</span><span class="chip proposed">Proposed</span><h3>Permissions are typed <code>resource:action</code> pairs, and roles are sets of permissions</h3></header>
+  <header><span class="id">ACC-1</span><span class="chip agreed">Agreed</span><h3>Permissions are typed <code>resource:action</code> pairs, and roles are sets of permissions</h3></header>
 <pre><code>pub struct Permission { resource: Resource, action: Action }      // interned, validated names
 pub struct Role { name: RoleName, grants: PermissionSet }
 
@@ -42,6 +42,31 @@ let ac = AccessControl::builder()
     <li>A check is a pure function of the role set of the caller and the permission. The default result is deny. There are no negative grants.</li>
     <li>The engine is a separate crate with no storage. The organizations feature, the admin feature and API-key scopes use it.</li>
     <li>The capabilities document shows the role definitions. Thus the client can hide controls. Checks on the client are only advice. The server always makes the decision.</li>
+  </ul>
+  <p>A member can have more than one role, and the permissions of the roles add together. You confirmed this record on 2026-12-09.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) Negative grants, where a deny wins. The result then depends on each role of the user, and an incorrect deny is hard to find.</p>
+</article>
+
+<article class="decision" id="ACC-2">
+  <header><span class="id">ACC-2</span><span class="chip later">Milestone 3</span><h3>Layers that protect the routes of the application with pqauth roles and permissions</h3></header>
+  <p>You asked for this record on 2026-12-09. In milestone 1, the adapters give extractors for the session (<a href="../08-adapters.html#ADP-3">ADP-3</a>), and the application calls the access engine itself. In milestone 3, the application can put a layer or an extractor on its own routes, and that layer does the check.</p>
+<pre><code>// a sketch, not a decided API
+Router::new()
+    .route("/projects/{id}", delete(delete_project))
+    .layer(pqauth_axum::require(permission!("project:delete")));</code></pre>
+  <p>These points are a first sketch. We did not design them yet:</p>
+  <ul>
+    <li>The layer uses the same engine and the same role definitions as pqauth (<a href="#ACC-1">ACC-1</a>). It reads the roles of the caller in the active organization.</li>
+    <li>The axum, actix-web and Workers adapters give the same layer with the same semantics.</li>
+    <li>A refusal is the same problem document that the auth routes return, with the code <code>permission_denied</code> (<a href="../06-http-api.html#API-3">API-3</a>).</li>
+    <li>The layer also accepts an API key, and it then checks the scopes of the key (<a href="tokens.html#AKY-3">AKY-3</a>).</li>
+    <li><strong>Billing plans.</strong> A plan can give a set of permissions to an organization, for example <code>report:export</code> only on a paid plan. The application sets the plan of an organization, and the layer adds the permissions of the plan to the check. pqauth has no billing integration, and the application gets the plan from its billing system.</li>
+  </ul>
+  <p>These points are open for the design:</p>
+  <ul>
+    <li>Where the server stores the plan of an organization.</li>
+    <li>How a plan limit works together with a role.</li>
+    <li>If a number limit is in the scope, for example a maximum number of seats.</li>
   </ul>
 </article>
 
@@ -79,7 +104,7 @@ let ac = AccessControl::builder()
 </article>
 
 <article class="decision" id="ORG-4">
-  <header><span class="id">ORG-4</span><span class="chip proposed">Proposed</span><h3>The server enforces the invariants in one place</h3></header>
+  <header><span class="id">ORG-4</span><span class="chip agreed">Agreed</span><h3>The server enforces the invariants in one place</h3></header>
   <ul>
     <li>An organization always has a minimum of one owner. The server refuses to remove or demote the last owner. It also refuses when the last owner tries to leave. A conditional write does this check, not a read followed by a write.</li>
     <li>The organization row has an <code>owner_count</code> column (decided on 2026-12-08). The server decreases the counter with the condition <code>owner_count &gt; 1</code>, and only then it removes the owner role. Thus two simultaneous changes to different owner rows cannot remove the two last owners. Without the counter, each change sees the other owner in Postgres and the two changes are successful.</li>
@@ -89,6 +114,7 @@ let ac = AccessControl::builder()
     <li>The application can configure the users that can create organizations: any user, verified users, or users with a global permission. <strong>Agreed on 2026-12-07:</strong> by default, a user with a verified email can create organizations, and a user can own a maximum of 5 organizations. The application can change the two settings.</li>
     <li>When the server deletes a user, the memberships of the user stay but do not operate. If this deletion leaves an organization without an active owner, the server blocks the deletion. The block stays until a person transfers the ownership.</li>
   </ul>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
 
 <article class="decision" id="ORG-5">
@@ -126,13 +152,16 @@ let ac = AccessControl::builder()
 <h2>Admin</h2>
 
 <article class="decision" id="ADM-1">
-  <header><span class="id">ADM-1</span><span class="chip proposed">Proposed</span><h3>Operator actions are permissions on a global role, with an audit of each action</h3></header>
+  <header><span class="id">ADM-1</span><span class="chip agreed">Agreed</span><h3>Operator actions are permissions on a global role, with an audit of each action</h3></header>
   <ul>
     <li>Global roles are in a table of the feature (<code>user_id</code>, <code>role</code>). The operator creates the first administrator with the CLI, never through the API.</li>
-    <li>By default, each admin route must have a fresh session at assurance 2. Users with a global admin role must have a second factor (<a href="two-factor.html#TFA-8">TFA-8</a>, agreed). By default, the session must also contain no classical method (<a href="sessions.html#SES-4">SES-4</a>, agreed).</li>
+    <li>By default, each admin route must have a session at assurance 2. Each admin route that changes state must also have a fresh session (decided on 2026-12-09). Examples are a ban, a deletion, a role change, a factor reset and a purge. A route that only reads, for example the user list, operates without a fresh session. The application can make this rule stricter.</li>
+    <li>Users with a global admin role must have a second factor (<a href="two-factor.html#TFA-8">TFA-8</a>, agreed). By default, the session must also contain no classical method (<a href="sessions.html#SES-4">SES-4</a>, agreed).</li>
     <li>Each admin action emits an audit event. The event contains the actor, the target and a summary of the state before and after the action.</li>
     <li>Administrators cannot read secrets. No route returns a password hash, a token, a TOTP seed or a recovery code.</li>
   </ul>
+  <p class="why"><b>Why</b> A prompt has value when it is rare and comes before a dangerous action. An administrator who must authenticate again each 15 minutes to read a list learns to do it without thought.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) A fresh session for each admin route (the earlier draft). A fresh session only for a purge. A stolen administrator session can then ban users and change roles for its full life.</p>
 </article>
 
 <article class="decision" id="ADM-2">
@@ -167,6 +196,8 @@ let ac = AccessControl::builder()
 <tr><td><code>/users/{id}/sessions</code></td><td>GET, DELETE</td><td><code>session:list</code>, <code>session:revoke</code></td></tr>
 <tr><td><code>/users/{id}/password-reset</code></td><td>POST</td><td><code>user:reset-password</code></td></tr>
 <tr><td><code>/users/{id}/factors</code></td><td>DELETE</td><td><code>user:reset-factors</code></td></tr>
+<tr><td><code>/organizations/{id}/restore</code></td><td>POST</td><td><code>organization:restore</code> (<a href="../07-storage.html#STO-19">STO-19</a>)</td></tr>
+<tr><td><code>/organizations/{id}/purge-plan</code>, <code>/organizations/{id}/purge</code></td><td>POST</td><td><code>organization:purge</code>, with a fresh session at assurance 2. The purge request carries the plan.</td></tr>
 </tbody></table></div>
 
 <h2>Data</h2>
@@ -184,7 +215,7 @@ let ac = AccessControl::builder()
 <tr><td><code>pqauth_bans</code></td><td><code>user_id</code> (primary key), <code>reason</code>, <code>banned_by</code>, <code>created_at</code>, <code>expires_at</code></td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="oauth-provider.html">Next: OAuth and OIDC provider</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="oauth-provider.html">Next: OAuth and OIDC provider</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>

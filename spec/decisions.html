@@ -32,8 +32,8 @@
 <p>The script <code>spec/build-index.py</code> generates the tables below from the decision records in the other pages. Run the script after you change a decision.</p>
 
 <!-- index:start -->
-<p><strong>209 decision records:</strong> 143 agreed, 42 proposed, 21 scheduled after milestone 1, 3 out of scope.</p>
-<h2>Agreed (143)</h2>
+<p><strong>210 decision records:</strong> 181 agreed, 26 scheduled after milestone 1, 3 out of scope.</p>
+<h2>Agreed (181)</h2>
 <p>Settled by your brief or your answers.</p>
 <div class="scroll"><table>
 <thead><tr><th>Id</th><th>Decision</th><th>Page</th></tr></thead>
@@ -43,11 +43,15 @@
 <tr><td><a href="01-principles.html#POL-3"><code>POL-3</code></a></td><td>First-party features only</td><td>Principles and PQ policy</td></tr>
 <tr><td><a href="01-principles.html#POL-4"><code>POL-4</code></a></td><td>Operates on axum, actix-web and Cloudflare Workers from the start</td><td>Principles and PQ policy</td></tr>
 <tr><td><a href="01-principles.html#POL-5"><code>POL-5</code></a></td><td>We never sign, encrypt or generate keys with a classical algorithm</td><td>Principles and PQ policy</td></tr>
+<tr><td><a href="01-principles.html#POL-6"><code>POL-6</code></a></td><td>No algorithm negotiation, but versioned suites</td><td>Principles and PQ policy</td></tr>
+<tr><td><a href="01-principles.html#POL-7"><code>POL-7</code></a></td><td>Secure by default, with no unsafe fallback values</td><td>Principles and PQ policy</td></tr>
+<tr><td><a href="01-principles.html#POL-8"><code>POL-8</code></a></td><td>Idiomatic Rust conventions for the full workspace</td><td>Principles and PQ policy</td></tr>
 <tr><td><a href="02-workspace.html#WS-1"><code>WS-1</code></a></td><td>A cargo workspace with nested folders by role</td><td>Workspace layout</td></tr>
 <tr><td><a href="02-workspace.html#WS-2"><code>WS-2</code></a></td><td>A CI check makes sure that dependencies go in the correct direction</td><td>Workspace layout</td></tr>
 <tr><td><a href="02-workspace.html#WS-3"><code>WS-3</code></a></td><td>One facade crate has the cargo features</td><td>Workspace layout</td></tr>
 <tr><td><a href="02-workspace.html#WS-4"><code>WS-4</code></a></td><td>Edition 2024, and the MSRV is the latest stable release minus two</td><td>Workspace layout</td></tr>
 <tr><td><a href="02-workspace.html#WS-5"><code>WS-5</code></a></td><td>Lints for all of the workspace, and no exception for unsafe code</td><td>Workspace layout</td></tr>
+<tr><td><a href="02-workspace.html#WS-6"><code>WS-6</code></a></td><td>The target matrix</td><td>Workspace layout</td></tr>
 <tr><td><a href="02-workspace.html#WS-7"><code>WS-7</code></a></td><td>The name of the project and its crates is pqauth</td><td>Workspace layout</td></tr>
 <tr><td><a href="03-dependencies.html#DEP-1"><code>DEP-1</code></a></td><td>cargo-deny checks all crates against an allowlist</td><td>Dependency policy</td></tr>
 <tr><td><a href="03-dependencies.html#DEP-2"><code>DEP-2</code></a></td><td>Established crates for standard formats, and in-house error types</td><td>Dependency policy</td></tr>
@@ -57,8 +61,12 @@
 <tr><td><a href="04-cryptography.html#CRY-3"><code>CRY-3</code></a></td><td>A versioned root key ring, and each derived key rotates with it</td><td>Cryptography</td></tr>
 <tr><td><a href="04-cryptography.html#CRY-4"><code>CRY-4</code></a></td><td>ML-DSA signing keys: sealed 32-byte seeds in the database, or an external signer</td><td>Cryptography</td></tr>
 <tr><td><a href="04-cryptography.html#CRY-13"><code>CRY-13</code></a></td><td>KMS signers for AWS and Google Cloud in milestone 1, as small first-party clients</td><td>Cryptography</td></tr>
+<tr><td><a href="04-cryptography.html#CRY-5"><code>CRY-5</code></a></td><td>Bearer secrets have a typed prefix, 256 random bits and a digest at rest</td><td>Cryptography</td></tr>
+<tr><td><a href="04-cryptography.html#CRY-6"><code>CRY-6</code></a></td><td>One envelope format for sealed blobs</td><td>Cryptography</td></tr>
 <tr><td><a href="04-cryptography.html#CRY-7"><code>CRY-7</code></a></td><td>pqauth stores low-entropy secrets as keyed MACs, and an attempt counter limits each challenge</td><td>Cryptography</td></tr>
+<tr><td><a href="04-cryptography.html#CRY-8"><code>CRY-8</code></a></td><td>Issued JWTs follow RFC 9964 exactly</td><td>Cryptography</td></tr>
 <tr><td><a href="04-cryptography.html#CRY-9"><code>CRY-9</code></a></td><td>Argon2id with PHC strings, stronger defaults on native than on Workers, and a new hash at sign-in</td><td>Cryptography</td></tr>
+<tr><td><a href="04-cryptography.html#CRY-10"><code>CRY-10</code></a></td><td>Foreign signatures go through one port with an explicit trust label</td><td>Cryptography</td></tr>
 <tr><td><a href="04-cryptography.html#CRY-11"><code>CRY-11</code></a></td><td>The suite names ML-KEM, but it ships no code until a feature must use it</td><td>Cryptography</td></tr>
 <tr><td><a href="04-cryptography.html#CRY-12"><code>CRY-12</code></a></td><td>Argon2id is the only password hash</td><td>Cryptography</td></tr>
 <tr><td><a href="05-architecture.html#ARC-1"><code>ARC-1</code></a></td><td>We write the business logic as operations that do not depend on a transport</td><td>Kernel architecture</td></tr>
@@ -106,10 +114,16 @@
 <tr><td><a href="07-storage.html#STO-18"><code>STO-18</code></a></td><td>The checked macros of sqlx run each query on Postgres and SQLite</td><td>Storage</td></tr>
 <tr><td><a href="07-storage.html#STO-13"><code>STO-13</code></a></td><td>More native types: the types that we use and the types that we do not use</td><td>Storage</td></tr>
 <tr><td><a href="08-adapters.html#ADP-1"><code>ADP-1</code></a></td><td><code>pqauth-http</code> gives a <code>tower::Service</code> over <code>http</code> types</td><td>Adapters and runtimes</td></tr>
+<tr><td><a href="08-adapters.html#ADP-2"><code>ADP-2</code></a></td><td>tower-http supplies the HTTP layers that all routes share</td><td>Adapters and runtimes</td></tr>
+<tr><td><a href="08-adapters.html#ADP-3"><code>ADP-3</code></a></td><td>axum</td><td>Adapters and runtimes</td></tr>
+<tr><td><a href="08-adapters.html#ADP-4"><code>ADP-4</code></a></td><td>actix-web</td><td>Adapters and runtimes</td></tr>
+<tr><td><a href="08-adapters.html#ADP-5"><code>ADP-5</code></a></td><td>Cloudflare Workers</td><td>Adapters and runtimes</td></tr>
 <tr><td><a href="08-adapters.html#ADP-6"><code>ADP-6</code></a></td><td>Tokio is optional</td><td>Adapters and runtimes</td></tr>
+<tr><td><a href="08-adapters.html#ADP-7"><code>ADP-7</code></a></td><td>Outbound HTTP is a port with strict defaults</td><td>Adapters and runtimes</td></tr>
 <tr><td><a href="08-adapters.html#ADP-8"><code>ADP-8</code></a></td><td>The adapter supplies the client address, and pqauth trusts proxy headers only by configuration</td><td>Adapters and runtimes</td></tr>
 <tr><td><a href="08-adapters.html#ADP-10"><code>ADP-10</code></a></td><td><code>pqauth-topcoat</code>: a Topcoat host adapter, in milestone 2</td><td>Adapters and runtimes</td></tr>
 <tr><td><a href="08-adapters.html#ADP-11"><code>ADP-11</code></a></td><td>Topcoat sessions use one shared token that pqauth creates and Topcoat can read</td><td>Adapters and runtimes</td></tr>
+<tr><td><a href="08-adapters.html#ADP-12"><code>ADP-12</code></a></td><td>Topcoat's signed and private cookies work next to pqauth's, but pqauth does not use them</td><td>Adapters and runtimes</td></tr>
 <tr><td><a href="08-adapters.html#ADP-13"><code>ADP-13</code></a></td><td>The adapter supports Topcoat on Cloudflare Workers from its first release</td><td>Adapters and runtimes</td></tr>
 <tr><td><a href="08-adapters.html#ADP-14"><code>ADP-14</code></a></td><td>A Rust client crate and integrations for Leptos, Dioxus and Tauri, in milestone 2</td><td>Adapters and runtimes</td></tr>
 <tr><td><a href="08-adapters.html#ADP-15"><code>ADP-15</code></a></td><td><code>pqauth-mail</code> divides email into a renderer and a transport</td><td>Adapters and runtimes</td></tr>
@@ -118,20 +132,32 @@
 <tr><td><a href="08-adapters.html#ADP-18"><code>ADP-18</code></a></td><td>Three email connectors in milestone 1: Resend, AWS SES and Cloudflare</td><td>Adapters and runtimes</td></tr>
 <tr><td><a href="08-adapters.html#ADP-19"><code>ADP-19</code></a></td><td>Cloudflare email has a REST client and a transport for the Workers binding</td><td>Adapters and runtimes</td></tr>
 <tr><td><a href="08-adapters.html#ADP-20"><code>ADP-20</code></a></td><td>The renderer has one function for each message type, and each function has a default</td><td>Adapters and runtimes</td></tr>
+<tr><td><a href="09-assurance.html#QA-1"><code>QA-1</code></a></td><td>Cryptography: known answers, two backends, outside verifiers</td><td>Assurance and testing</td></tr>
+<tr><td><a href="09-assurance.html#QA-2"><code>QA-2</code></a></td><td>Fuzz tests for the parsers</td><td>Assurance and testing</td></tr>
+<tr><td><a href="09-assurance.html#QA-3"><code>QA-3</code></a></td><td>One conformance suite for the store runs against each database</td><td>Assurance and testing</td></tr>
+<tr><td><a href="09-assurance.html#QA-4"><code>QA-4</code></a></td><td>Behavior tests use the real HTTP service with fake ports</td><td>Assurance and testing</td></tr>
+<tr><td><a href="09-assurance.html#QA-5"><code>QA-5</code></a></td><td>Protocol conformance</td><td>Assurance and testing</td></tr>
+<tr><td><a href="09-assurance.html#QA-6"><code>QA-6</code></a></td><td>CI checks the static guarantees</td><td>Assurance and testing</td></tr>
+<tr><td><a href="09-assurance.html#QA-7"><code>QA-7</code></a></td><td>Rules against timing attacks</td><td>Assurance and testing</td></tr>
 <tr><td><a href="09-assurance.html#QA-10"><code>QA-10</code></a></td><td>Test-driven development is the method</td><td>Assurance and testing</td></tr>
+<tr><td><a href="09-assurance.html#QA-11"><code>QA-11</code></a></td><td>The suite has eight layers, and each layer has one place</td><td>Assurance and testing</td></tr>
+<tr><td><a href="09-assurance.html#QA-12"><code>QA-12</code></a></td><td>The tests of the SQL files and of the checked macros</td><td>Assurance and testing</td></tr>
 <tr><td><a href="09-assurance.html#QA-13"><code>QA-13</code></a></td><td>Test tools are a third zone of the dependency policy</td><td>Assurance and testing</td></tr>
 <tr><td><a href="09-assurance.html#QA-14"><code>QA-14</code></a></td><td>We measure coverage, and mutation tests are the gate for the security crates</td><td>Assurance and testing</td></tr>
 <tr><td><a href="09-assurance.html#QA-15"><code>QA-15</code></a></td><td>Each decision record that gives a behavior has a test with its name</td><td>Assurance and testing</td></tr>
 <tr><td><a href="09-assurance.html#QA-16"><code>QA-16</code></a></td><td>The tests start the database binary, and no test uses a container</td><td>Assurance and testing</td></tr>
 <tr><td><a href="09-assurance.html#QA-8"><code>QA-8</code></a></td><td>The conditions for 1.0</td><td>Assurance and testing</td></tr>
+<tr><td><a href="09-assurance.html#QA-9"><code>QA-9</code></a></td><td>We monitor upstream</td><td>Assurance and testing</td></tr>
 <tr><td><a href="10-roadmap.html#RM-1"><code>RM-1</code></a></td><td>The scope of milestone 1</td><td>Roadmap</td></tr>
 <tr><td><a href="10-roadmap.html#RM-2"><code>RM-2</code></a></td><td>The build order in milestone 1</td><td>Roadmap</td></tr>
+<tr><td><a href="features/sessions.html#SES-1"><code>SES-1</code></a></td><td>Opaque tokens, only a digest in storage, and no signed cookies</td><td>Sessions</td></tr>
 <tr><td><a href="features/sessions.html#SES-2"><code>SES-2</code></a></td><td>Three clocks: idle, absolute, fresh</td><td>Sessions</td></tr>
 <tr><td><a href="features/sessions.html#SES-3"><code>SES-3</code></a></td><td>The token changes each time the privilege changes</td><td>Sessions</td></tr>
 <tr><td><a href="features/sessions.html#SES-4"><code>SES-4</code></a></td><td>Sessions record authentication methods, their strength, and an assurance level</td><td>Sessions</td></tr>
 <tr><td><a href="features/sessions.html#SES-5"><code>SES-5</code></a></td><td>Step-up uses one endpoint and the methods that the account has</td><td>Sessions</td></tr>
 <tr><td><a href="features/sessions.html#SES-6"><code>SES-6</code></a></td><td>Revocation is immediate, and a token is never necessary</td><td>Sessions</td></tr>
 <tr><td><a href="features/sessions.html#SES-10"><code>SES-10</code></a></td><td>An email link in the same browser must confirm a sign-in from an unknown browser</td><td>Sessions</td></tr>
+<tr><td><a href="features/sessions.html#SES-11"><code>SES-11</code></a></td><td>Details of device confirmation</td><td>Sessions</td></tr>
 <tr><td><a href="features/sessions.html#SES-12"><code>SES-12</code></a></td><td>Device confirmation exempts social sign-in, and non-browser clients use session handoff</td><td>Sessions</td></tr>
 <tr><td><a href="features/sessions.html#SES-8"><code>SES-8</code></a></td><td>No sessions without a database ("stateless" sessions)</td><td>Sessions</td></tr>
 <tr><td><a href="features/credentials.html#CRD-1"><code>CRD-1</code></a></td><td>Sign-up does not show if an email is registered</td><td>Passwords and email</td></tr>
@@ -143,6 +169,7 @@
 <tr><td><a href="features/credentials.html#CRD-7"><code>CRD-7</code></a></td><td>The breach check is a port in milestone 1, and the SHA-1 client is a separate crate in milestone 2</td><td>Passwords and email</td></tr>
 <tr><td><a href="features/credentials.html#CRD-8"><code>CRD-8</code></a></td><td>No import from better-auth</td><td>Passwords and email</td></tr>
 <tr><td><a href="features/credentials.html#CRD-10"><code>CRD-10</code></a></td><td>Account deletion is a server-side function, not a self-service route</td><td>Passwords and email</td></tr>
+<tr><td><a href="features/oauth-client.html#OAC-1"><code>OAC-1</code></a></td><td>We always use the authorization code with PKCE</td><td>Social and OAuth sign-in</td></tr>
 <tr><td><a href="features/oauth-client.html#OAC-2"><code>OAC-2</code></a></td><td>pqauth always checks the signature of an ID token</td><td>Social and OAuth sign-in</td></tr>
 <tr><td><a href="features/oauth-client.html#OAC-3"><code>OAC-3</code></a></td><td>pqauth accepts ID tokens from the client only with the interop crate, from milestone 2</td><td>Social and OAuth sign-in</td></tr>
 <tr><td><a href="features/oauth-client.html#OAC-4"><code>OAC-4</code></a></td><td>Providers are data on top of two generic engines</td><td>Social and OAuth sign-in</td></tr>
@@ -155,6 +182,7 @@
 <tr><td><a href="features/passwordless.html#PWL-3"><code>PWL-3</code></a></td><td>A setting controls if passwordless sign-in creates accounts</td><td>Passwordless</td></tr>
 <tr><td><a href="features/passwordless.html#PWL-4"><code>PWL-4</code></a></td><td>Verification and reset use links by default, and codes are an explicit option</td><td>Passwordless</td></tr>
 <tr><td><a href="features/passwordless.html#PWL-7"><code>PWL-7</code></a></td><td>Session handoff between contexts is in milestone 1</td><td>Passwordless</td></tr>
+<tr><td><a href="features/two-factor.html#TFA-1"><code>TFA-1</code></a></td><td>Second factors connect to the kernel gate for sign-in</td><td>Two-factor</td></tr>
 <tr><td><a href="features/two-factor.html#TFA-2"><code>TFA-2</code></a></td><td>TOTP uses HMAC-SHA-256 and has no SHA-1 mode</td><td>Two-factor</td></tr>
 <tr><td><a href="features/two-factor.html#TFA-3"><code>TFA-3</code></a></td><td>TOTP details</td><td>Two-factor</td></tr>
 <tr><td><a href="features/two-factor.html#TFA-4"><code>TFA-4</code></a></td><td>Recovery codes are separate single-use rows, and there is no self-service recovery</td><td>Two-factor</td></tr>
@@ -166,71 +194,33 @@
 <tr><td><a href="features/passkeys.html#PKY-8"><code>PKY-8</code></a></td><td>Classical passkeys are a second factor only, never the only factor</td><td>Passkeys</td></tr>
 <tr><td><a href="features/passkeys.html#PKY-5"><code>PKY-5</code></a></td><td>pqauth decodes CBOR with its own strict decoder for a subset</td><td>Passkeys</td></tr>
 <tr><td><a href="features/tokens.html#TOK-1"><code>TOK-1</code></a></td><td>The server makes a JWT on request, for a named audience, with minimum claims</td><td>Tokens and API keys</td></tr>
+<tr><td><a href="features/tokens.html#TOK-2"><code>TOK-2</code></a></td><td>How the server publishes and rotates the key set</td><td>Tokens and API keys</td></tr>
+<tr><td><a href="features/tokens.html#TOK-3"><code>TOK-3</code></a></td><td><code>pqauth-jose</code> is a separate verifier for resource servers</td><td>Tokens and API keys</td></tr>
+<tr><td><a href="features/tokens.html#TOK-4"><code>TOK-4</code></a></td><td>Record the software that can verify ML-DSA JWTs at this time</td><td>Tokens and API keys</td></tr>
+<tr><td><a href="features/tokens.html#TOK-5"><code>TOK-5</code></a></td><td>The API contract includes guidance about token size</td><td>Tokens and API keys</td></tr>
 <tr><td><a href="features/tokens.html#AKY-1"><code>AKY-1</code></a></td><td>An API key is a bearer secret for a principal, and it expires after 90 days by default</td><td>Tokens and API keys</td></tr>
 <tr><td><a href="features/tokens.html#AKY-3"><code>AKY-3</code></a></td><td>The key of a user and the key of an organization are two features</td><td>Tokens and API keys</td></tr>
+<tr><td><a href="features/organizations.html#ACC-1"><code>ACC-1</code></a></td><td>Permissions are typed <code>resource:action</code> pairs, and roles are sets of permissions</td><td>Organizations and admin</td></tr>
 <tr><td><a href="features/organizations.html#ORG-1"><code>ORG-1</code></a></td><td>A data model with real relations</td><td>Organizations and admin</td></tr>
 <tr><td><a href="features/organizations.html#ORG-2"><code>ORG-2</code></a></td><td>The path names the organization, and "active organization" is only a convenience</td><td>Organizations and admin</td></tr>
 <tr><td><a href="features/organizations.html#ORG-3"><code>ORG-3</code></a></td><td>Invitations</td><td>Organizations and admin</td></tr>
+<tr><td><a href="features/organizations.html#ORG-4"><code>ORG-4</code></a></td><td>The server enforces the invariants in one place</td><td>Organizations and admin</td></tr>
+<tr><td><a href="features/organizations.html#ADM-1"><code>ADM-1</code></a></td><td>Operator actions are permissions on a global role, with an audit of each action</td><td>Organizations and admin</td></tr>
 <tr><td><a href="features/organizations.html#ADM-2"><code>ADM-2</code></a></td><td>Bans go through the sign-in gate and revoke sessions</td><td>Organizations and admin</td></tr>
 <tr><td><a href="features/organizations.html#ADM-4"><code>ADM-4</code></a></td><td>No "set user password" route</td><td>Organizations and admin</td></tr>
 <tr><td><a href="features/oauth-provider.html#OAP-1"><code>OAP-1</code></a></td><td>What is in milestone 1 and what follows</td><td>OAuth and OIDC provider</td></tr>
 <tr><td><a href="features/oauth-provider.html#OAP-2"><code>OAP-2</code></a></td><td>Token formats and lifetimes: access tokens are ML-DSA JWTs by default</td><td>OAuth and OIDC provider</td></tr>
 <tr><td><a href="features/oauth-provider.html#OAP-3"><code>OAP-3</code></a></td><td>We sign ID tokens with ML-DSA, a known deviation from one OIDC rule</td><td>OAuth and OIDC provider</td></tr>
 <tr><td><a href="features/oauth-provider.html#OAP-4"><code>OAP-4</code></a></td><td>pqauth signs ID tokens only with ML-DSA, with no symmetric fallback</td><td>OAuth and OIDC provider</td></tr>
+<tr><td><a href="features/oauth-provider.html#OAP-5"><code>OAP-5</code></a></td><td>Client types and authentication</td><td>OAuth and OIDC provider</td></tr>
 <tr><td><a href="features/oauth-provider.html#OAP-7"><code>OAP-7</code></a></td><td>Headless pqauth: the application renders sign-in and consent, and the server keeps the request</td><td>OAuth and OIDC provider</td></tr>
+<tr><td><a href="features/oauth-provider.html#OAP-9"><code>OAP-9</code></a></td><td>MCP authorization is a configuration of this feature and a resource-server helper</td><td>OAuth and OIDC provider</td></tr>
 <tr><td><a href="features/enterprise.html#ENT-4"><code>ENT-4</code></a></td><td>Enterprise SSO uses only OIDC</td><td>Enterprise SSO and SCIM</td></tr>
+<tr><td><a href="features/platform.html#PLT-1"><code>PLT-1</code></a></td><td>Upstream plugins that are usual kernel behavior in pqauth</td><td>Platform features</td></tr>
 <tr><td><a href="features/platform.html#PLT-2"><code>PLT-2</code></a></td><td>Audit events are a primary output, but pqauth does not store them</td><td>Platform features</td></tr>
 <tr><td><a href="features/platform.html#PLT-3"><code>PLT-3</code></a></td><td>The command-line tool is a library that the application embeds</td><td>Platform features</td></tr>
 </tbody></table></div>
-<h2>Proposed (42)</h2>
-<p>Recommended and written into the design, awaiting your confirmation.</p>
-<div class="scroll"><table>
-<thead><tr><th>Id</th><th>Decision</th><th>Page</th></tr></thead>
-<tbody>
-<tr><td><a href="01-principles.html#POL-6"><code>POL-6</code></a></td><td>No algorithm negotiation, but versioned suites</td><td>Principles and PQ policy</td></tr>
-<tr><td><a href="01-principles.html#POL-7"><code>POL-7</code></a></td><td>Secure by default, with no unsafe fallback values</td><td>Principles and PQ policy</td></tr>
-<tr><td><a href="01-principles.html#POL-8"><code>POL-8</code></a></td><td>Idiomatic Rust conventions for the full workspace</td><td>Principles and PQ policy</td></tr>
-<tr><td><a href="02-workspace.html#WS-6"><code>WS-6</code></a></td><td>The target matrix</td><td>Workspace layout</td></tr>
-<tr><td><a href="04-cryptography.html#CRY-5"><code>CRY-5</code></a></td><td>Bearer secrets have a typed prefix, 256 random bits and a digest at rest</td><td>Cryptography</td></tr>
-<tr><td><a href="04-cryptography.html#CRY-6"><code>CRY-6</code></a></td><td>One envelope format for sealed blobs</td><td>Cryptography</td></tr>
-<tr><td><a href="04-cryptography.html#CRY-8"><code>CRY-8</code></a></td><td>Issued JWTs follow RFC 9964 exactly</td><td>Cryptography</td></tr>
-<tr><td><a href="04-cryptography.html#CRY-10"><code>CRY-10</code></a></td><td>Foreign signatures go through one port with an explicit trust label</td><td>Cryptography</td></tr>
-<tr><td><a href="08-adapters.html#ADP-2"><code>ADP-2</code></a></td><td>tower-http supplies the HTTP layers that all routes share</td><td>Adapters and runtimes</td></tr>
-<tr><td><a href="08-adapters.html#ADP-3"><code>ADP-3</code></a></td><td>axum</td><td>Adapters and runtimes</td></tr>
-<tr><td><a href="08-adapters.html#ADP-4"><code>ADP-4</code></a></td><td>actix-web</td><td>Adapters and runtimes</td></tr>
-<tr><td><a href="08-adapters.html#ADP-5"><code>ADP-5</code></a></td><td>Cloudflare Workers</td><td>Adapters and runtimes</td></tr>
-<tr><td><a href="08-adapters.html#ADP-7"><code>ADP-7</code></a></td><td>Outbound HTTP is a port with strict defaults</td><td>Adapters and runtimes</td></tr>
-<tr><td><a href="08-adapters.html#ADP-12"><code>ADP-12</code></a></td><td>Topcoat's signed and private cookies work next to pqauth's, but pqauth does not use them</td><td>Adapters and runtimes</td></tr>
-<tr><td><a href="09-assurance.html#QA-1"><code>QA-1</code></a></td><td>Cryptography: known answers, two backends, outside verifiers</td><td>Assurance and testing</td></tr>
-<tr><td><a href="09-assurance.html#QA-2"><code>QA-2</code></a></td><td>Fuzz tests for the parsers</td><td>Assurance and testing</td></tr>
-<tr><td><a href="09-assurance.html#QA-3"><code>QA-3</code></a></td><td>One conformance suite for the store runs against each database</td><td>Assurance and testing</td></tr>
-<tr><td><a href="09-assurance.html#QA-4"><code>QA-4</code></a></td><td>Behavior tests use the real HTTP service with fake ports</td><td>Assurance and testing</td></tr>
-<tr><td><a href="09-assurance.html#QA-5"><code>QA-5</code></a></td><td>Protocol conformance</td><td>Assurance and testing</td></tr>
-<tr><td><a href="09-assurance.html#QA-6"><code>QA-6</code></a></td><td>CI checks the static guarantees</td><td>Assurance and testing</td></tr>
-<tr><td><a href="09-assurance.html#QA-7"><code>QA-7</code></a></td><td>Rules against timing attacks</td><td>Assurance and testing</td></tr>
-<tr><td><a href="09-assurance.html#QA-11"><code>QA-11</code></a></td><td>The suite has eight layers, and each layer has one place</td><td>Assurance and testing</td></tr>
-<tr><td><a href="09-assurance.html#QA-12"><code>QA-12</code></a></td><td>The tests of the SQL files and of the checked macros</td><td>Assurance and testing</td></tr>
-<tr><td><a href="09-assurance.html#QA-9"><code>QA-9</code></a></td><td>We monitor upstream</td><td>Assurance and testing</td></tr>
-<tr><td><a href="features/sessions.html#SES-1"><code>SES-1</code></a></td><td>Opaque tokens, only a digest in storage, and no signed cookies</td><td>Sessions</td></tr>
-<tr><td><a href="features/sessions.html#SES-11"><code>SES-11</code></a></td><td>Details of device confirmation</td><td>Sessions</td></tr>
-<tr><td><a href="features/oauth-client.html#OAC-1"><code>OAC-1</code></a></td><td>We always use the authorization code with PKCE</td><td>Social and OAuth sign-in</td></tr>
-<tr><td><a href="features/two-factor.html#TFA-1"><code>TFA-1</code></a></td><td>Second factors connect to the kernel gate for sign-in</td><td>Two-factor</td></tr>
-<tr><td><a href="features/tokens.html#TOK-2"><code>TOK-2</code></a></td><td>How the server publishes and rotates the key set</td><td>Tokens and API keys</td></tr>
-<tr><td><a href="features/tokens.html#TOK-3"><code>TOK-3</code></a></td><td><code>pqauth-jose</code> is a separate verifier for resource servers</td><td>Tokens and API keys</td></tr>
-<tr><td><a href="features/tokens.html#TOK-4"><code>TOK-4</code></a></td><td>Record the software that can verify ML-DSA JWTs at this time</td><td>Tokens and API keys</td></tr>
-<tr><td><a href="features/tokens.html#TOK-5"><code>TOK-5</code></a></td><td>The API contract includes guidance about token size</td><td>Tokens and API keys</td></tr>
-<tr><td><a href="features/organizations.html#ACC-1"><code>ACC-1</code></a></td><td>Permissions are typed <code>resource:action</code> pairs, and roles are sets of permissions</td><td>Organizations and admin</td></tr>
-<tr><td><a href="features/organizations.html#ORG-4"><code>ORG-4</code></a></td><td>The server enforces the invariants in one place</td><td>Organizations and admin</td></tr>
-<tr><td><a href="features/organizations.html#ADM-1"><code>ADM-1</code></a></td><td>Operator actions are permissions on a global role, with an audit of each action</td><td>Organizations and admin</td></tr>
-<tr><td><a href="features/oauth-provider.html#OAP-5"><code>OAP-5</code></a></td><td>Client types and authentication</td><td>OAuth and OIDC provider</td></tr>
-<tr><td><a href="features/oauth-provider.html#OAP-8"><code>OAP-8</code></a></td><td>Open registration is off by default and has strict limits when it is on</td><td>OAuth and OIDC provider</td></tr>
-<tr><td><a href="features/oauth-provider.html#OAP-9"><code>OAP-9</code></a></td><td>MCP authorization is a configuration of this feature and a resource-server helper</td><td>OAuth and OIDC provider</td></tr>
-<tr><td><a href="features/enterprise.html#ENT-1"><code>ENT-1</code></a></td><td>Enterprise OIDC is the oauth-client engine with a registry for each organization</td><td>Enterprise SSO and SCIM</td></tr>
-<tr><td><a href="features/enterprise.html#ENT-2"><code>ENT-2</code></a></td><td>Domain verification</td><td>Enterprise SSO and SCIM</td></tr>
-<tr><td><a href="features/enterprise.html#ENT-5"><code>ENT-5</code></a></td><td>SCIM 2.0 provisioning</td><td>Enterprise SSO and SCIM</td></tr>
-<tr><td><a href="features/platform.html#PLT-1"><code>PLT-1</code></a></td><td>Upstream plugins that are usual kernel behavior in pqauth</td><td>Platform features</td></tr>
-</tbody></table></div>
-<h2>Scheduled after milestone 1 (21)</h2>
+<h2>Scheduled after milestone 1 (26)</h2>
 <div class="scroll"><table>
 <thead><tr><th>Id</th><th>Decision</th><th>Page</th></tr></thead>
 <tbody>
@@ -248,9 +238,14 @@
 <tr><td><a href="features/passkeys.html#PKY-4"><code>PKY-4</code></a></td><td>Ceremony rules</td><td>Passkeys</td></tr>
 <tr><td><a href="features/passkeys.html#PKY-6"><code>PKY-6</code></a></td><td>The client uses the JSON helpers of the browser</td><td>Passkeys</td></tr>
 <tr><td><a href="features/tokens.html#AKY-2"><code>AKY-2</code></a></td><td>Usage quotas that refill</td><td>Tokens and API keys</td></tr>
+<tr><td><a href="features/organizations.html#ACC-2"><code>ACC-2</code></a></td><td>Layers that protect the routes of the application with pqauth roles and permissions</td><td>Organizations and admin</td></tr>
 <tr><td><a href="features/organizations.html#ORG-5"><code>ORG-5</code></a></td><td>Organization policies</td><td>Organizations and admin</td></tr>
 <tr><td><a href="features/oauth-provider.html#OAP-6"><code>OAP-6</code></a></td><td>DPoP comes later because post-quantum proofs are large</td><td>OAuth and OIDC provider</td></tr>
+<tr><td><a href="features/oauth-provider.html#OAP-8"><code>OAP-8</code></a></td><td>Open registration is off by default and has strict limits when it is on</td><td>OAuth and OIDC provider</td></tr>
 <tr><td><a href="features/oauth-provider.html#OAP-10"><code>OAP-10</code></a></td><td>The clients of an organization are a separate feature</td><td>OAuth and OIDC provider</td></tr>
+<tr><td><a href="features/enterprise.html#ENT-1"><code>ENT-1</code></a></td><td>Enterprise OIDC is the oauth-client engine with a registry for each organization</td><td>Enterprise SSO and SCIM</td></tr>
+<tr><td><a href="features/enterprise.html#ENT-2"><code>ENT-2</code></a></td><td>Domain verification</td><td>Enterprise SSO and SCIM</td></tr>
+<tr><td><a href="features/enterprise.html#ENT-5"><code>ENT-5</code></a></td><td>SCIM 2.0 provisioning</td><td>Enterprise SSO and SCIM</td></tr>
 <tr><td><a href="features/platform.html#PLT-4"><code>PLT-4</code></a></td><td>CAPTCHA and bot checks</td><td>Platform features</td></tr>
 <tr><td><a href="features/platform.html#PLT-5"><code>PLT-5</code></a></td><td>Localization</td><td>Platform features</td></tr>
 <tr><td><a href="features/platform.html#PLT-6"><code>PLT-6</code></a></td><td>A hint that shows the last sign-in method</td><td>Platform features</td></tr>
@@ -266,7 +261,7 @@
 </tbody></table></div>
 <!-- index:end -->
 
-<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="index.html">Back to the overview</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="index.html">Back to the overview</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

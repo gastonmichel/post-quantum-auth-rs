@@ -85,7 +85,7 @@ Content-Type: application/problem+json
   <tbody>
   <tr><td>Session, <code>__Host-pqauth.session</code></td><td><code>Strict</code></td><td>The browser never sends it on a request that another site started. This includes a link that the user followed.</td></tr>
   <tr><td>Browser binding for emailed links and for provider authorization requests</td><td><code>Strict</code></td><td>Only a POST or fetch from the page of the application reads it.</td></tr>
-  <tr><td>Known device, <code>__Host-pqauth.device</code></td><td><code>Lax</code></td><td>Proposed, not asked. The OAuth callback must read it when an application enables device confirmation for social sign-in. The cookie gives no access without a credential.</td></tr>
+  <tr><td>Known device, <code>__Host-pqauth.device</code></td><td><code>Strict</code>, or <code>Lax</code> with one setting</td><td>Decided on 2026-12-09. The cookie is <code>Strict</code> by default. It is <code>Lax</code> only when the application enables device confirmation for social sign-in (<a href="features/sessions.html#SES-12">SES-12</a>), because the OAuth callback must then read it. The cookie gives no access without a credential.</td></tr>
   <tr><td>OAuth flow cookie (<a href="features/oauth-client.html#OAC-1">OAC-1</a>)</td><td><code>Lax</code>, or <code>None</code> for a provider that answers with <code>form_post</code></td><td>The provider sends the browser back from another site. A cross-site POST has only <code>None</code> cookies. The cookie stays valid for 10 minutes. It has no use without the matching <code>state</code>.</td></tr>
   </tbody></table></div>
   <p><strong>What Strict changes in other areas.</strong> A request that comes by navigation from another site has no session cookie. This stays true through all of the server redirects that follow. We designed four flows for this condition:</p>
@@ -236,7 +236,7 @@ Content-Type: application/problem+json
   <p class="alt"><b>Rejected</b> <code>401</code> for anonymous session reads. <code>camelCase</code> fields.</p>
 </article>
 
-<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="07-storage.html">Next: storage</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="07-storage.html">Next: storage</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

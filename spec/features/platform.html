@@ -22,7 +22,7 @@
 <h2>Built into the kernel</h2>
 
 <article class="decision" id="PLT-1">
-  <header><span class="id">PLT-1</span><span class="chip proposed">Proposed</span><h3>Upstream plugins that are usual kernel behavior in pqauth</h3></header>
+  <header><span class="id">PLT-1</span><span class="chip agreed">Agreed</span><h3>Upstream plugins that are usual kernel behavior in pqauth</h3></header>
   <div class="scroll"><table>
   <thead><tr><th>Upstream</th><th>Here</th><th>Reference</th></tr></thead>
   <tbody>
@@ -34,6 +34,7 @@
   <tr><td>Secret rotation (<code>secrets</code> array)</td><td>A versioned key ring for all uses</td><td><a href="../04-cryptography.html#CRY-3">CRY-3</a></td></tr>
   <tr><td>test-utils plugin</td><td><code>pqauth-testkit</code>: fake ports, a mail outbox, a deterministic clock and entropy, and a conformance suite for stores</td><td><a href="../09-assurance.html#QA-4">QA-4</a></td></tr>
   </tbody></table></div>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
 
 <article class="decision" id="PLT-2">
@@ -78,7 +79,7 @@ if let Some(command) = command {
   <p>The application selects the name of its binary and the prefix of the commands. This spec writes the commands with the prefix <code>auth</code>:</p>
   <ul>
     <li><code>auth migrate [--plan]</code>: apply or print the migrations.</li>
-    <li><code>auth keys generate-root</code>, <code>keys add</code>, <code>keys rotate</code>, <code>keys list</code>, <code>keys revoke</code>.</li>
+    <li><code>auth keys generate-root</code>, <code>keys add</code>, <code>keys rotate</code>, <code>keys list</code>, <code>keys status</code> (<a href="../04-cryptography.html#CRY-3">CRY-3</a>), <code>keys revoke</code>.</li>
     <li><code>auth admin create</code>: create the first administrator.</li>
     <li><code>auth openapi</code>: write the OpenAPI document for the features that the application enabled.</li>
     <li><code>auth doctor</code>: check the configuration, measure the time that Argon2 uses, and print the size of a sample token.</li>
@@ -103,7 +104,7 @@ if let Some(command) = command {
 <article class="decision" id="PLT-5">
   <header><span class="id">PLT-5</span><span class="chip later">Milestone 2</span><h3>Localization</h3></header>
   <p>The wire contract is the error <code>code</code>. The client maps codes to text. For applications that the server renders, an optional catalog crate maps codes to messages for each locale. This crate selects a locale from <code>Accept-Language</code>.</p>
-  <p>The application always supplies the content of email and SMS messages. pqauth gives a typed message to the mailer, and the renderer of the application makes the text (<a href="../08-adapters.html#ADP-16">ADP-16</a>). If pqauth knows the locale of the user, this message contains it.</p>
+  <p>The application controls the content of email and SMS messages. pqauth gives a typed message to the mailer. For email, the renderer of the application makes the text, or <code>pqauth-mail</code> supplies a default text in English (<a href="../08-adapters.html#ADP-16">ADP-16</a>). If pqauth knows the locale of the user, this message contains it.</p>
 </article>
 
 <article class="decision" id="PLT-6">
@@ -134,7 +135,7 @@ if let Some(command) = command {
   </tbody></table></div>
 </article>
 
-<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="../upstream-map.html">Next: upstream feature map</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="../upstream-map.html">Next: upstream feature map</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>

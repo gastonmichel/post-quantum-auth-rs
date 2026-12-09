@@ -45,7 +45,7 @@
 
 <article class="decision" id="RM-2">
   <header><span class="id">RM-2</span><span class="chip agreed">Agreed</span><h3>The build order in milestone 1</h3></header>
-  <p>The order follows the dependencies: no item in a slice must have a later slice. This page gives no durations. We will estimate the size of the work after you examine the proposed records.</p>
+  <p>The order follows the dependencies: no item in a slice must have a later slice. This page gives no durations. On 2026-12-09, no record was a proposal. We did not estimate the size of the work yet.</p>
 </article>
 
 <h2>Milestone 0: the foundations</h2>
@@ -79,7 +79,7 @@
   <li>The other social providers, in the form of data.</li>
   <li><code>pqauth-interop-classical-jose</code>, with the generic OIDC engine, Google, Microsoft, GitLab and Apple (<a href="features/oauth-client.html#OAC-2">OAC-2</a>). Also ID tokens that the client sends, Google One Tap, and sign-in through native SDKs (<a href="features/oauth-client.html#OAC-3">OAC-3</a>).</li>
   <li>Usernames (<a href="features/credentials.html#CRD-9">CRD-9</a>), phone sign-in, anonymous users, and several accounts in one browser.</li>
-  <li>Provider: the clients of an organization (<a href="features/oauth-provider.html#OAP-10">OAP-10</a>), dynamic registration, metadata documents for client IDs, the device grant, and back-channel logout.</li>
+  <li>Provider: the clients of an organization (<a href="features/oauth-provider.html#OAP-10">OAP-10</a>), <code>private_key_jwt</code> client authentication (<a href="features/oauth-provider.html#OAP-5">OAP-5</a>), dynamic registration, metadata documents for client IDs, the device grant, and back-channel logout.</li>
   <li>Organizations: teams (<a href="features/organizations.html#ORG-1">ORG-1</a>), custom roles for each organization, and organization policies.</li>
   <li>Quotas for API keys.</li>
   <li>A CAPTCHA port, the breach-check client <code>pqauth-breach-hibp</code> (<a href="features/credentials.html#CRD-7">CRD-7</a>), a catalog for localization, and a hint that shows the last sign-in method.</li>
@@ -92,6 +92,7 @@
 <h2>Milestone 3: enterprise features and new technology</h2>
 <ul>
   <li>Enterprise OIDC connections, domain verification, and SCIM. You confirmed milestone 3 for these three items on 2026-12-07. We do not support SAML (<a href="features/enterprise.html#ENT-4">ENT-4</a>).</li>
+  <li>Layers that protect the routes of the application with pqauth roles and permissions, also for billing plans (<a href="features/organizations.html#ACC-2">ACC-2</a>). You asked for this on 2026-12-09.</li>
   <li>Sender-constrained tokens with a post-quantum profile, when such a profile exists.</li>
   <li>SLH-DSA for root signatures with a long life.</li>
   <li>Functions that use ML-KEM (sealed key export, and JOSE encryption after its registration).</li>
@@ -125,7 +126,7 @@
 <tr><td>First-party parsers (cookies, CBOR, redirect targets)</td><td>A bug in a parser becomes a security bug.</td><td>Strict subsets, fuzzing, and property tests</td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="decisions.html">Decisions and open questions</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="decisions.html">Decisions and open questions</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

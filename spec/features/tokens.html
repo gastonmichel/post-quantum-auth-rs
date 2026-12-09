@@ -56,7 +56,7 @@ payload  { "iss": "https://app.example.com/auth", "sub": "0193a5e2-7c3b-7d4e-8f1
   <p><strong>Other costs and limits.</strong></p>
   <ul>
     <li>An application with a KMS signer can set a longer life. An application with the default signer can set one minute.</li>
-    <li>A longer life makes the time after a revocation longer. A resource server that cannot accept this time uses the deny list or introspection (<a href="oauth-provider.html#OAP-2">OAP-2</a>).</li>
+    <li>A longer life makes the time after a revocation longer. A resource server that cannot accept this time uses opaque tokens with introspection (<a href="oauth-provider.html#OAP-2">OAP-2</a>). pqauth has no deny list for JWTs.</li>
     <li>The clock skew that a verifier accepts makes the life of a token longer in practice. The default skew of <code>pqauth-jose</code> is 10 seconds (decided on 2026-12-08, <a href="#TOK-3">TOK-3</a>).</li>
     <li>We applied the same limits to <code>auth.tokens().mint</code> for service identities. We did not ask you about this point.</li>
     <li>The JWT access tokens of the OAuth provider use the same default and the same limits (<a href="oauth-provider.html#OAP-2">OAP-2</a>).</li>
@@ -66,7 +66,7 @@ payload  { "iss": "https://app.example.com/auth", "sub": "0193a5e2-7c3b-7d4e-8f1
 </article>
 
 <article class="decision" id="TOK-2">
-  <header><span class="id">TOK-2</span><span class="chip proposed">Proposed</span><h3>How the server publishes and rotates the key set</h3></header>
+  <header><span class="id">TOK-2</span><span class="chip agreed">Agreed</span><h3>How the server publishes and rotates the key set</h3></header>
   <ul>
     <li>The server publishes the key set at <code>GET /v1/jwks</code>. It also publishes the key set at <code>/.well-known/jwks.json</code> under the mount.</li>
     <li>The response has the header <code>Cache-Control: public, max-age=300</code>. This is the only response in the API that a client can cache.</li>
@@ -79,10 +79,12 @@ payload  { "iss": "https://app.example.com/auth", "sub": "0193a5e2-7c3b-7d4e-8f1
     <li>A maintenance task or the <code>auth keys rotate</code> command starts a rotation. An emergency revocation removes a key from the set immediately.</li>
     <li>If there are several instances, the signing key is in the shared database (sealed). Thus all instances sign with the same active key.</li>
   </ul>
+  <p>You decided the cache time of five minutes on 2026-12-09. After an emergency revocation, a verifier trusts the removed key for a maximum of five minutes. This is equal to the default life of a JWT access token.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) A cache time of one minute. It gives five times more requests for a rare event. A cache time of one hour. A stolen signing key then makes valid tokens for one hour after its revocation.</p>
 </article>
 
 <article class="decision" id="TOK-3">
-  <header><span class="id">TOK-3</span><span class="chip proposed">Proposed</span><h3><code>pqauth-jose</code> is a separate verifier for resource servers</h3></header>
+  <header><span class="id">TOK-3</span><span class="chip agreed">Agreed</span><h3><code>pqauth-jose</code> is a separate verifier for resource servers</h3></header>
 <pre><code>let verifier = pqauth_jose::Verifier::builder()
     .issuer("https://app.example.com/auth")
     .audience("https://api.example.com")
@@ -97,10 +99,11 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
     <li>The algorithm comes from the <code>alg</code> of the key. If the header has a different algorithm, the verifier returns an error.</li>
     <li>The verifier limits the size of a token (16 KiB) before it parses the token.</li>
   </ul>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
 
 <article class="decision" id="TOK-4">
-  <header><span class="id">TOK-4</span><span class="chip proposed">Proposed</span><h3>Record the software that can verify ML-DSA JWTs at this time</h3></header>
+  <header><span class="id">TOK-4</span><span class="chip agreed">Agreed</span><h3>Record the software that can verify ML-DSA JWTs at this time</h3></header>
   <div class="scroll"><table>
   <thead><tr><th>Verifier</th><th>Support for ML-DSA JWTs (from our research on 2026-12-05)</th></tr></thead>
   <tbody>
@@ -114,10 +117,11 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
   </tbody></table></div>
   <p>If a consumer cannot verify ML-DSA, we support two alternatives. The consumer can use an opaque token and check it with introspection (<a href="oauth-provider.html">provider</a>). Or the consumer can call <code>GET /v1/session</code>. We do not give a classical signing algorithm as a fallback.</p>
   <div class="note risk"><b class="tag">Interop</b>A 2026 study examined 110 JWT libraries. Of these, 46 have a parser for key sets. Of the 46 libraries, 19 reject a full JWKS if it contains one key type that they do not know. Our set contains only ML-DSA keys. Thus a library without support stops clearly with the error "no usable key". It cannot operate only partially.</div>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
 
 <article class="decision" id="TOK-5">
-  <header><span class="id">TOK-5</span><span class="chip proposed">Proposed</span><h3>The API contract includes guidance about token size</h3></header>
+  <header><span class="id">TOK-5</span><span class="chip agreed">Agreed</span><h3>The API contract includes guidance about token size</h3></header>
   <ul>
     <li>A token is approximately 5 KB. Many proxies limit the total size of request headers to 8 KB, and some proxies limit it to 4 KB.</li>
     <li>The server returns tokens in response bodies. Clients send tokens in the <code>Authorization</code> header. Tokens are never in cookies or URLs.</li>
@@ -125,6 +129,7 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
     <li>The CLI can print the exact size of a sample token for the active configuration.</li>
     <li>For first-party calls from the browser to the server, the recommended credential is the session cookie. JWTs are for service boundaries where offline verification is necessary.</li>
   </ul>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
 
 <h2>API keys</h2>
@@ -199,14 +204,14 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
 <div class="scroll"><table>
 <thead><tr><th>Table</th><th>Columns</th></tr></thead>
 <tbody>
-<tr><td><code>pqauth_signing_keys</code></td><td><code>kid</code> (primary key), <code>suite</code>, <code>algorithm</code>, <code>public_key</code>, <code>seed_sealed</code> (null with an external signer), <code>external_key_ref</code> (the identifier of the KMS key, null with a sealed seed), <code>state</code>, <code>created_at</code>, <code>activate_at</code>, <code>retire_at</code>, <code>remove_at</code></td></tr>
+<tr><td><code>pqauth_signing_keys</code></td><td><code>kid</code> (primary key), <code>suite</code>, <code>algorithm</code>, <code>public_key</code>, <code>seed_sealed</code> (null with an external signer), <code>sealed_key_version</code> (null with an external signer), <code>external_key_ref</code> (the identifier of the KMS key, null with a sealed seed), <code>state</code>, <code>created_at</code>, <code>activate_at</code>, <code>retire_at</code>, <code>remove_at</code></td></tr>
 <tr><td><code>pqauth_api_keys</code></td><td><code>id</code>, <code>user_id</code> (cascade), <code>name</code>, <code>display_prefix</code>, <code>key_digest</code> (unique), <code>rate_limit</code>, <code>expires_at</code>, <code>last_used_at</code>, <code>created_at</code></td></tr>
 <tr><td><code>pqauth_api_key_scopes</code></td><td><code>api_key_id</code> (cascade), <code>scope</code>. One row for each scope of the key (<a href="../07-storage.html#STO-11">STO-11</a>).</td></tr>
 <tr><td><code>pqauth_organization_api_keys</code></td><td><code>id</code>, <code>organization_id</code> (cascade), <code>created_by</code> (set null), <code>name</code>, <code>display_prefix</code>, <code>key_digest</code> (unique), <code>rate_limit</code>, <code>expires_at</code>, <code>last_used_at</code>, <code>created_at</code> (<a href="#AKY-3">AKY-3</a>)</td></tr>
 <tr><td><code>pqauth_organization_api_key_scopes</code></td><td><code>api_key_id</code> (cascade), <code>scope</code></td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="organizations.html">Next: organizations and admin</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="organizations.html">Next: organizations and admin</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>

@@ -95,24 +95,26 @@
 </article>
 
 <article class="decision" id="POL-6">
-  <header><span class="id">POL-6</span><span class="chip proposed">Proposed</span><h3>No algorithm negotiation, but versioned suites</h3></header>
+  <header><span class="id">POL-6</span><span class="chip agreed">Agreed</span><h3>No algorithm negotiation, but versioned suites</h3></header>
   <p>A deployment operates exactly one sealed cryptographic suite. At this time, pqauth has one suite (<a href="04-cryptography.html#CRY-2">CRY-2</a>). Each stored or issued item has a format version and a suite tag. Thus a migration can add a new suite later. For the items that we issue, there is no run-time list of algorithms that the server accepts. The server never uses the string <code>alg</code> in a received token to select a verification routine.</p>
   <p class="why"><b>Why</b> Negotiation and "alg" headers are a frequent cause of downgrade bugs and algorithm-confusion bugs. But we must be able to change algorithms, because ML-DSA is new. Versions give this ability, not a selection at run time.</p>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
 
 <article class="decision" id="POL-7">
-  <header><span class="id">POL-7</span><span class="chip proposed">Proposed</span><h3>Secure by default, with no unsafe fallback values</h3></header>
+  <header><span class="id">POL-7</span><span class="chip agreed">Agreed</span><h3>Secure by default, with no unsafe fallback values</h3></header>
   <ul>
     <li>If you do not supply a root key, the builder fails. There is no default secret for development (upstream has one).</li>
-    <li>The server stores a digest of each secret, or it seals the secret. It never stores a secret as plaintext. These secrets are session tokens, verification tokens, one-time codes, API keys, OAuth tokens and TOTP seeds.</li>
+    <li>The server stores a digest or a keyed MAC of each secret, or it seals the secret. It never stores a secret as plaintext. These secrets are session tokens, verification tokens, one-time codes, API keys, OAuth tokens and TOTP seeds.</li>
     <li>Links in emails never change state on GET. A link opens a page of the application, and the application sends the token with POST.</li>
     <li>Some responses can show if an account exists. These responses are the same in body, status and timing class.</li>
     <li>Cookies use the <code>__Host-</code> prefix, <code>Secure</code> and <code>HttpOnly</code>. The session cookie is <code>SameSite=Strict</code> (<a href="06-http-api.html#API-4">API-4</a>).</li>
   </ul>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
 
 <article class="decision" id="POL-8">
-  <header><span class="id">POL-8</span><span class="chip proposed">Proposed</span><h3>Idiomatic Rust conventions for the full workspace</h3></header>
+  <header><span class="id">POL-8</span><span class="chip agreed">Agreed</span><h3>Idiomatic Rust conventions for the full workspace</h3></header>
   <ul>
     <li>Make the types so that an incorrect state cannot exist:
       <ul>
@@ -131,6 +133,7 @@
     </li>
     <li>Add extension points as new enum variants, new builder methods or new crates. Thus later features extend the code and do not write it again.</li>
   </ul>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
 
 <h2>Non-goals</h2>
@@ -161,7 +164,7 @@
   <li>Side channels on shared hardware, other than the constant-time practices of the selected cryptographic backends.</li>
 </ul>
 
-<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="02-workspace.html">Next: workspace layout</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="02-workspace.html">Next: workspace layout</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

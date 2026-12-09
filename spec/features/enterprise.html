@@ -26,7 +26,7 @@
 <h2>Decisions</h2>
 
 <article class="decision" id="ENT-1">
-  <header><span class="id">ENT-1</span><span class="chip proposed">Proposed</span><h3>Enterprise OIDC is the oauth-client engine with a registry for each organization</h3></header>
+  <header><span class="id">ENT-1</span><span class="chip later">Milestone 3</span><h3>Enterprise OIDC is the oauth-client engine with a registry for each organization</h3></header>
   <ul>
     <li>An SSO connection is an OIDC provider definition. The database stores it and an organization owns it. It is not a definition that we compile into the configuration.</li>
     <li>Sign-in starts from an email domain or an organization slug. Then it continues exactly as in <a href="oauth-client.html#OAC-1">OAC-1</a> and <a href="oauth-client.html#OAC-2">OAC-2</a>: code flow, PKCE, and an ID token from the token endpoint. pqauth verifies the signature of the ID token. Thus a connection to a provider that signs with a classical algorithm operates only with <code>interop-classical-jose</code>.</li>
@@ -37,7 +37,7 @@
 </article>
 
 <article class="decision" id="ENT-2">
-  <header><span class="id">ENT-2</span><span class="chip proposed">Proposed</span><h3>Domain verification</h3></header>
+  <header><span class="id">ENT-2</span><span class="chip later">Milestone 3</span><h3>Domain verification</h3></header>
   <p>To prove control of a domain, an organization publishes a TXT record with a random value. The check uses DNS, but the kernel does not have DNS. Thus a small <code>DnsTxt</code> port does the DNS query.</p>
   <p>One implementation of the port uses DNS-over-HTTPS through <code>HttpClient</code>. This implementation operates on Workers. On native targets, an implementation can use the system resolver.</p>
   <p>pqauth does the verification again at regular intervals. If the verification of a domain fails, that domain loses its routing.</p>
@@ -62,7 +62,7 @@
 </article>
 
 <article class="decision" id="ENT-5">
-  <header><span class="id">ENT-5</span><span class="chip proposed">Proposed</span><h3>SCIM 2.0 provisioning</h3></header>
+  <header><span class="id">ENT-5</span><span class="chip later">Milestone 3</span><h3>SCIM 2.0 provisioning</h3></header>
   <ul>
     <li>pqauth has endpoints under <code>/scim/v2</code> for <code>Users</code>, <code>Groups</code>, <code>ServiceProviderConfig</code>, <code>Schemas</code> and <code>ResourceTypes</code>. The endpoints use <code>application/scim+json</code> and the error format of SCIM.</li>
     <li>Each connection belongs to an organization. It authenticates with a bearer token of the standard form (<code>pqk_</code>-style, digest at rest, shown one time, can rotate).</li>
@@ -92,7 +92,7 @@
 <tr><td><code>/scim/v2/*</code></td><td>The SCIM protocol</td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="platform.html">Next: platform features</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="platform.html">Next: platform features</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>

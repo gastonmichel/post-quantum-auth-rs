@@ -23,7 +23,7 @@
 <div class="layers">
   <div class="layer"><div class="name">Facade</div><div class="crates"><span class="crate">pqauth</span><span class="crate">pqauth-cli</span><span class="crate">pqauth-testkit</span></div></div>
   <div class="layer"><div class="name">Adapters</div><div class="crates"><span class="crate">pqauth-axum</span><span class="crate">pqauth-actix</span><span class="crate">pqauth-workers</span><span class="crate opt">pqauth-tonic (milestone 2)</span></div></div>
-  <div class="layer"><div class="name">Runtime, storage, signers and mail</div><div class="crates"><span class="crate">pqauth-runtime-tokio</span><span class="crate">pqauth-http-hyper</span><span class="crate">pqauth-store-postgres</span><span class="crate">pqauth-store-sqlite</span><span class="crate">pqauth-store-d1</span><span class="crate">pqauth-kv-redis</span><span class="crate">pqauth-kv-workers</span><span class="crate">pqauth-signer-aws-kms</span><span class="crate">pqauth-signer-gcp-kms</span><span class="crate">pqauth-mail</span><span class="crate">pqauth-mail-resend</span><span class="crate">pqauth-mail-ses</span><span class="crate">pqauth-mail-cloudflare</span></div></div>
+  <div class="layer"><div class="name">Runtime, storage, signers and mail</div><div class="crates"><span class="crate">pqauth-runtime-tokio</span><span class="crate">pqauth-http-hyper</span><span class="crate">pqauth-store-postgres</span><span class="crate">pqauth-store-sqlite</span><span class="crate">pqauth-store-d1</span><span class="crate opt">pqauth-kv-redis (milestone 2)</span><span class="crate">pqauth-kv-workers</span><span class="crate">pqauth-signer-aws-kms</span><span class="crate">pqauth-signer-gcp-kms</span><span class="crate">pqauth-mail</span><span class="crate">pqauth-mail-resend</span><span class="crate">pqauth-mail-ses</span><span class="crate">pqauth-mail-cloudflare</span></div></div>
   <div class="layer"><div class="name">Features</div><div class="crates"><span class="crate">credentials</span><span class="crate">oauth-client</span><span class="crate">passwordless</span><span class="crate">two-factor</span><span class="crate opt">passkeys</span><span class="crate">tokens</span><span class="crate">api-key-engine</span><span class="crate">api-keys</span><span class="crate">organization-api-keys</span><span class="crate">access</span><span class="crate">organizations</span><span class="crate">admin</span><span class="crate">oauth-provider</span><span class="crate opt">sso</span><span class="crate opt">scim</span></div></div>
   <div class="layer"><div class="name">Interop (quarantine)</div><div class="crates"><span class="crate q opt">interop-classical-jose</span><span class="crate q opt">interop-classical-webauthn</span></div></div>
   <div class="layer"><div class="name">Kernel</div><div class="crates"><span class="crate">pqauth-core</span><span class="crate">pqauth-http</span><span class="crate">pqauth-store-sql</span></div></div>
@@ -45,7 +45,8 @@
 │  │  ├─ rt/                  # pqauth-rt      BoxFuture, MaybeSend, and the Entropy, Clock and HttpClient traits
 │  │  ├─ codec/               # pqauth-codec   base64url, hex, RFC 3339, cookies, form encoding
 │  │  ├─ crypto/              # pqauth-crypto  the only crate that names algorithm crates
-│  │  └─ jose/                # pqauth-jose    ML-DSA JWS, AKP JWK, JWKS, claim validation
+│  │  ├─ jose/                # pqauth-jose    ML-DSA JWS, AKP JWK, JWKS, claim validation
+│  │  └─ aws-sigv4/           # pqauth-aws-sigv4  request signing for AWS, for the KMS signer and the SES connector
 │  ├─ kernel/
 │  │  ├─ core/                # pqauth-core    domain, ports, operations, pipeline, sessions
 │  │  ├─ http/                # pqauth-http    route table, tower::Service, OpenAPI document
@@ -73,7 +74,7 @@
 │  │  ├─ postgres/            # pqauth-store-postgres  SQL files, checked by the sqlx macros (STO-18)
 │  │  ├─ sqlite/              # pqauth-store-sqlite    SQL files and row types, sqlx is optional
 │  │  ├─ d1/                  # pqauth-store-d1        Cloudflare D1, runs the SQLite files
-│  │  ├─ kv-redis/
+│  │  ├─ kv-redis/            # milestone 2
 │  │  └─ kv-workers/          # Durable Object counters, Workers KV for cache entries
 │  ├─ runtime/
 │  │  ├─ tokio/               # pqauth-runtime-tokio  Spawner, Blocking, Clock, Timer
@@ -193,7 +194,7 @@ pedantic = { level = "warn", priority = -1 }</code></pre>
 </article>
 
 <article class="decision" id="WS-6">
-  <header><span class="id">WS-6</span><span class="chip proposed">Proposed</span><h3>The target matrix</h3></header>
+  <header><span class="id">WS-6</span><span class="chip agreed">Agreed</span><h3>The target matrix</h3></header>
   <p><strong>CI runs only on Linux</strong> (decided on 2026-12-08). Each CI job uses a Linux runner. The wasm32 build and its tests in the local Workers runtime also run on Linux. No job runs on macOS or on Windows.</p>
   <div class="scroll"><table>
   <thead><tr><th>Target</th><th>Tiers that CI builds</th><th>Crypto backend</th><th>CI</th></tr></thead>
@@ -202,6 +203,7 @@ pedantic = { level = "warn", priority = -1 }</code></pre>
   <tr><td><code>aarch64-apple-darwin</code>, <code>x86_64-pc-windows-msvc</code></td><td>none</td><td>RustCrypto, or aws-lc-rs (optional)</td><td>No CI job. We expect that the crates build and operate on these targets, because no first-party code is specific to an operating system. The documentation says that CI does not test them. You confirmed this on 2026-12-09.</td></tr>
   <tr><td><code>wasm32-unknown-unknown</code></td><td>foundation, kernel, features, interop, Workers adapters, D1 and KV stores</td><td>RustCrypto only (<code>backend-aws-lc</code> is a compile error)</td><td>build, and integration tests in a local Workers runtime, on a Linux runner</td></tr>
   </tbody></table></div>
+  <p>Each part of this record follows from a decision that you made: CI only on Linux (2026-12-08), the two targets with no CI job (2026-12-09), the backends (<a href="04-cryptography.html#CRY-1">CRY-1</a>) and the MSRV (<a href="#WS-4">WS-4</a>). Thus the record is agreed.</p>
 </article>
 
 <article class="decision" id="WS-7">
@@ -224,7 +226,7 @@ pedantic = { level = "warn", priority = -1 }</code></pre>
 <tr><td><code>pqauth-store-sql</code></td><td>The logic of the migration runner and its driver trait, the checksum rule for migration files, and the rules that all store crates share (<a href="07-storage.html#STO-7">STO-7</a>)</td><td>Database drivers, SQL statements</td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="03-dependencies.html">Next: dependency policy</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="03-dependencies.html">Next: dependency policy</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

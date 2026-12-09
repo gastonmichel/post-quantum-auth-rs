@@ -26,9 +26,10 @@
 <h2>Decisions</h2>
 
 <article class="decision" id="SES-1">
-  <header><span class="id">SES-1</span><span class="chip proposed">Proposed</span><h3>Opaque tokens, only a digest in storage, and no signed cookies</h3></header>
+  <header><span class="id">SES-1</span><span class="chip agreed">Agreed</span><h3>Opaque tokens, only a digest in storage, and no signed cookies</h3></header>
   <p>The token is <code>pqs_</code> plus 32 random bytes (<a href="../04-cryptography.html#CRY-5">CRY-5</a>). The database keeps only the digest of the token. The same token works as a cookie value or as a bearer header (<a href="../06-http-api.html#API-4">API-4</a>). A leak of the database does not give usable sessions. In upstream, this is not true.</p>
   <p>The server calculates the digest over the 32 raw bytes. Thus the session key is equal to the <code>TokenHash</code> of Topcoat for the same token (<a href="../08-adapters.html#ADP-11">ADP-11</a>).</p>
+  <p>This record follows from your decision on <a href="../04-cryptography.html#CRY-5">CRY-5</a> (2026-12-09).</p>
 </article>
 
 <article class="decision" id="SES-2">
@@ -95,7 +96,7 @@
     <li>Unlink a provider.</li>
     <li>Create API keys.</li>
     <li>List and revoke other sessions.</li>
-    <li>All administrative actions, and all actions of an organization owner.</li>
+    <li>Each admin route that changes state (<a href="organizations.html#ADM-1">ADM-1</a>), and all actions of an organization owner.</li>
   </ul>
   <p>Upstream applies freshness only when the user lists sessions or unlinks a provider.</p>
   <p class="alt"><b>Rejected</b> The email link as a fallback for all users. No step-up without a password or a second factor. One factor that makes the session fresh for all routes (the earlier draft). A second factor for each step-up of a user who has one.</p>
@@ -134,7 +135,7 @@
 </article>
 
 <article class="decision" id="SES-11">
-  <header><span class="id">SES-11</span><span class="chip proposed">Proposed</span><h3>Details of device confirmation</h3></header>
+  <header><span class="id">SES-11</span><span class="chip agreed">Agreed</span><h3>Details of device confirmation</h3></header>
   <div class="scroll"><table>
   <thead><tr><th>Case</th><th>Behavior</th></tr></thead>
   <tbody>
@@ -150,16 +151,27 @@
     <li><strong>Lifetime.</strong> A known-device token lasts 90 days after its last use (agreed on 2026-12-07). There is no absolute maximum. Users can see their known devices and can revoke them.</li>
     <li><strong>One device record.</strong> The kernel owns the record. The option "do not ask for a second factor on this device" (<a href="two-factor.html#TFA-5">TFA-5</a>) becomes a flag on this record, with its own 30-day expiry. It is not a second cookie.</li>
     <li><strong>The email</strong> shows the browser and the approximate location that sent the request. It tells the reader not to click the link if the reader did not start a sign-in. In that case, another person knows the password of the reader.</li>
-    <li><strong>Link opened in the wrong browser.</strong> The page tells the user that the sign-in started in a different browser. It also shows a "this was not me" option. This option cancels the pending challenge and emits an audit event.</li>
+    <li><strong>Link opened in the wrong browser.</strong> The page tells the user that the sign-in started in a different browser. It also shows a "this was not me" option.</li>
+    <li><strong>The "this was not me" option</strong> (decided on 2026-12-09). The server sends a confirmation email only after a correct password. Thus this option shows that a different person knows the password. The option has these results:
+      <ul>
+        <li>The server cancels the pending challenge and emits a security event.</li>
+        <li>The server marks the password as not usable (<code>reset_required_at</code> in <code>pqauth_passwords</code>), and it sends a reset link to the user.</li>
+        <li>Until the reset, each password sign-in for this account gets the generic <code>invalid_credentials</code>. Thus the response does not show the state of the account.</li>
+        <li>The current sessions of the user stay, because the attacker did not get a session.</li>
+      </ul>
+    </li>
     <li><strong>Abuse.</strong> Confirmation emails count against the limits for each account (<a href="../05-architecture.html#ARC-7">ARC-7</a>). The server sends them only after a correct first factor.</li>
     <li><strong>Wire token prefix.</strong> The prefix is <code>pqd_</code>, which agrees with <a href="../04-cryptography.html#CRY-5">CRY-5</a>.</li>
   </ul>
+  <p>You confirmed the other details of this record on 2026-12-09.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) Only to cancel the sign-in and to record the event (the earlier draft). A password that an attacker knows then stays in use. To revoke also all sessions of the user. No evidence shows that a session is stolen.</p>
 </article>
 
 <article class="decision" id="SES-12">
   <header><span class="id">SES-12</span><span class="chip agreed">Agreed</span><h3>Device confirmation exempts social sign-in, and non-browser clients use session handoff</h3></header>
   <ul>
     <li>By default, <strong>social sign-in</strong> on an unknown browser does not use an email step. The provider authenticated the user. Also, the callback completes only in the browser that started the flow. Thus, a phishing page cannot relay it. One risk remains: an attacker who controls the account of the user at the provider. To cover that risk, an application can enable confirmation for social sign-in.</li>
+    <li><strong>The cookie with that setting.</strong> The setting changes the known-device cookie from <code>SameSite=Strict</code> to <code>Lax</code> (<a href="../06-http-api.html#API-4">API-4</a>, decided on 2026-12-09). A browser gets the new value at its next sign-in, and until then it gets one more confirmation email after a social sign-in. A provider that answers with <code>form_post</code> sends a cross-site POST, and the browser sends no <code>Lax</code> cookie there. For such a provider, the callback sends the user to a page of the application, and that page completes the sign-in with a same-site request.</li>
     <li><strong>Non-browser clients</strong> (mobile and desktop applications, CLIs, scripts) do not send a password over bearer transport. They open the system browser, and the user signs in there under the normal rules. Then the session goes to the client through handoff (<a href="passwordless.html#PWL-7">PWL-7</a>). For this reason, handoff is in milestone 1. Machine-to-machine callers use API keys or the client credentials grant.</li>
     <li>A direct password sign-in can ask for bearer transport from an unknown device. The server rejects this sign-in with a problem code that names handoff as the correct method. Proposed detail: an application can change this to a code sent by email. The same explicit warning then applies as for an application that relaxes <a href="#SES-10">SES-10</a>.</li>
   </ul>
@@ -205,7 +217,7 @@
   <li>The custom-session plugin. In pqauth, applications use the session extractor to add data to their own responses.</li>
 </ul>
 
-<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="credentials.html">Next: passwords and email</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="credentials.html">Next: passwords and email</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>

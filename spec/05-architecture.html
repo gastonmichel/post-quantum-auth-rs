@@ -223,7 +223,7 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
   <tr><td>Extra data about users</td><td>A table that the application owns, with <code>UserId</code> as its key (<a href="#ARC-12">ARC-12</a>)</td><td>pqauth stores no application data: no metadata objects and no dynamic columns.</td></tr>
   <tr><td>Extra claims in tokens</td><td>A <code>ClaimsProvider</code> callback on the tokens feature and the provider feature</td><td>The callback cannot override registered claims.</td></tr>
   <tr><td>Endpoints of the application that must know the signed-in user</td><td>Adapter extractors (<code>Session</code>, <code>OptionalSession</code>, <code>RequirePermission</code>) in the router of the application</td><td>Outside the route table of pqauth.</td></tr>
-  <tr><td>Custom emails and SMS</td><td>The <code>Mailer</code> and <code>SmsSender</code> ports receive a typed message enum</td><td>The application renders and sends the messages.</td></tr>
+  <tr><td>Custom emails and SMS</td><td>The <code>Mailer</code> and <code>SmsSender</code> ports receive a typed message enum</td><td>For email, the application renders the messages or uses the default text, and a connector sends them (<a href="08-adapters.html#ADP-15">ADP-15</a>). For SMS, the application renders and sends the messages.</td></tr>
   </tbody></table></div>
   <p>This replaces these upstream items: request hooks, database hooks, <code>additionalFields</code>, <code>customSession</code> and the plugin interface.</p>
   <p><strong>When a hook fails.</strong> Decided on 2026-12-07. A hook is an async function, and it can call other services. Each hook has a time limit. The default limit is 2 seconds, and the application can change it.</p>
@@ -239,9 +239,9 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
     <li>The schema, the migrations and the generated clients are the same in each deployment.</li>
     <li>No request can write free-form data into the tables of pqauth. Thus a full class of questions about size, injection and privilege does not apply. An example of such a question: which fields can a user set about the user's own account?</li>
     <li>The <code>user_creating</code> hook and the event sink (<a href="#ARC-8">ARC-8</a>) tell the application when to create its row. The <code>user_deleted</code>, <code>user_restored</code> and <code>user_purged</code> events tell it when to disable, enable or remove the row (<a href="07-storage.html#STO-19">STO-19</a>). Thus the application can keep its table synchronized.</li>
-    <li>We apply the same logic to organizations, thus organizations lose their <code>metadata</code> column. This is one step more than your request. If organizations must keep this column, tell us.</li>
+    <li>The same rule applies to organizations, thus an organization has no <code>metadata</code> column (confirmed on 2026-12-09). The application keeps its organization data in its own table, with the organization identifier as its key. For this, the organizations feature must emit an event when an organization is created, deleted, restored or purged. The spec does not give the names of these events yet.</li>
   </ul>
-  <p class="alt"><b>Rejected</b> Two JSON metadata objects on the user: one that the user can write and one for the server only (this was the recommendation). Also rejected: typed extra columns, as upstream has.</p>
+  <p class="alt"><b>Rejected</b> Two JSON metadata objects on the user: one that the user can write and one for the server only (this was the recommendation). Also rejected: typed extra columns, as upstream has. For organizations (2026-12-09): a small set of typed columns, and one JSON metadata column.</p>
 </article>
 
 <article class="decision" id="ARC-13">
@@ -305,7 +305,7 @@ pub enum ErrorCode { InvalidCredentials, EmailNotVerified, ReauthenticationRequi
   <p>After the unit of work commits, the kernel sends emails and SMS through <code>Spawner</code>. Thus the response time does not show if the kernel sent a message. If the process stops between the commit and the send, the message is lost and the user asks again. For milestone 2, we plan a transactional outbox table with retries, for deployments that must have delivery guarantees.</p>
 </article>
 
-<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="06-http-api.html">Next: HTTP API and client</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="06-http-api.html">Next: HTTP API and client</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

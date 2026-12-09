@@ -27,7 +27,7 @@
 <h2>Decisions</h2>
 
 <article class="decision" id="OAC-1">
-  <header><span class="id">OAC-1</span><span class="chip proposed">Proposed</span><h3>We always use the authorization code with PKCE</h3></header>
+  <header><span class="id">OAC-1</span><span class="chip agreed">Agreed</span><h3>We always use the authorization code with PKCE</h3></header>
   <ul>
     <li>Each flow uses PKCE S256. This includes providers that do not make PKCE necessary. RFC 7636 makes SHA-256 necessary here.</li>
     <li><code>state</code> is a random value. Its digest is the key of a challenge row. A row of <code>pqauth_oauth_states</code> holds the sealed PKCE verifier, the nonce, the redirect targets and (for linking) the user who started the flow (<a href="../07-storage.html#STO-12">STO-12</a>). The challenge is for one use only and expires after 10 minutes.</li>
@@ -35,6 +35,7 @@
     <li>For OIDC providers, pqauth always sends a <code>nonce</code> and checks it. When the provider sends the <code>iss</code> response parameter (RFC 9207), pqauth checks it.</li>
     <li>Token and userinfo requests never follow redirects.</li>
   </ul>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
 
 <article class="decision" id="OAC-2">
@@ -151,12 +152,12 @@
 <div class="scroll"><table>
 <thead><tr><th>Table</th><th>Columns</th></tr></thead>
 <tbody>
-<tr><td><code>pqauth_identities</code></td><td><code>id</code>, <code>user_id</code> (cascade), <code>provider</code>, <code>subject</code>, unique <code>(provider, subject)</code>, <code>email</code>, <code>email_verified</code>, <code>access_token_sealed</code>, <code>refresh_token_sealed</code>, <code>access_expires_at</code>, <code>created_at</code>, <code>updated_at</code></td></tr>
+<tr><td><code>pqauth_identities</code></td><td><code>id</code>, <code>user_id</code> (cascade), <code>provider</code>, <code>subject</code>, unique <code>(provider, subject)</code>, <code>email</code>, <code>email_verified</code>, <code>access_token_sealed</code>, <code>refresh_token_sealed</code>, <code>sealed_key_version</code>, <code>access_expires_at</code>, <code>created_at</code>, <code>updated_at</code></td></tr>
 <tr><td><code>pqauth_identity_scopes</code></td><td><code>identity_id</code> (cascade), <code>scope</code>. One row for each scope that the provider granted (<a href="../07-storage.html#STO-11">STO-11</a>).</td></tr>
 <tr><td><code>pqauth_oauth_states</code></td><td>The flow table of this feature. The key of each row is a challenge identifier (<a href="../07-storage.html#STO-12">STO-12</a>).</td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="passwordless.html">Next: passwordless</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="passwordless.html">Next: passwordless</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>

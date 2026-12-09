@@ -43,7 +43,7 @@ where
 </article>
 
 <article class="decision" id="ADP-2">
-  <header><span class="id">ADP-2</span><span class="chip proposed">Proposed</span><h3>tower-http supplies the HTTP layers that all routes share</h3></header>
+  <header><span class="id">ADP-2</span><span class="chip agreed">Agreed</span><h3>tower-http supplies the HTTP layers that all routes share</h3></header>
   <p>The library does not implement again what <code>tower-http</code> already does well. The axum adapter has an optional <code>tower-http</code> feature. This feature returns preconfigured layers:</p>
   <div class="scroll"><table>
   <thead><tr><th>Task</th><th>tower-http layer</th><th>Configuration source</th></tr></thead>
@@ -54,12 +54,13 @@ where
   <tr><td>Request ids, tracing</td><td><code>SetRequestIdLayer</code>, <code>TraceLayer</code></td><td>The application adds these two layers and enables their features of <code>tower-http</code>. The adapter does not supply them. If a request comes with a request id, the service uses that id again.</td></tr>
   </tbody></table></div>
   <p>Some security checks must always run (origin validation, rate limits, size limits). These checks stay in the service. They also work when these layers are not installed.</p>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
 
 <h2>Framework adapters</h2>
 
 <article class="decision" id="ADP-3">
-  <header><span class="id">ADP-3</span><span class="chip proposed">Proposed</span><h3>axum</h3></header>
+  <header><span class="id">ADP-3</span><span class="chip agreed">Agreed</span><h3>axum</h3></header>
 <pre><code>let app = Router::new()
     .nest_service("/auth", pqauth_axum::service(auth.clone()))
     .route("/api/me", get(me))
@@ -70,10 +71,11 @@ async fn me(session: pqauth_axum::Session) -&gt; Json&lt;Me&gt; { … }         
 async fn home(session: pqauth_axum::OptionalSession) -&gt; Html&lt;String&gt; { … }
 async fn billing(_: pqauth_axum::Fresh, session: pqauth_axum::Session) -&gt; … { … }  // 403 if not fresh</code></pre>
   <p>The crate contains the nest helper, the extractors and their rejection types, and the extractor that gets the client address from <code>ConnectInfo</code>. A rejection is the same problem document that the auth routes return.</p>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
 
 <article class="decision" id="ADP-4">
-  <header><span class="id">ADP-4</span><span class="chip proposed">Proposed</span><h3>actix-web</h3></header>
+  <header><span class="id">ADP-4</span><span class="chip agreed">Agreed</span><h3>actix-web</h3></header>
 <pre><code>HttpServer::new(move || {
     App::new()
         .app_data(web::Data::new(auth.clone()))
@@ -83,14 +85,15 @@ async fn billing(_: pqauth_axum::Fresh, session: pqauth_axum::Session) -&gt; …
 
 async fn me(session: pqauth_actix::Session) -&gt; impl Responder { … }</code></pre>
   <ul>
-    <li>actix-web does not use tower, and it has its own HTTP types. The adapter reads the payload with the size limit of the service, and it stops when the payload is larger. It puts the bytes in <code>pqauth_http::Buffered</code>, a body type of <code>pqauth-http</code> that implements <code>http_body::Body</code> (proposed). The earlier draft used <code>Bytes</code>, which does not implement this trait. Then the adapter calls the same <code>AuthService</code> and converts the response back to the actix-web types. The conversion is some tens of lines of code, and it is all of the integration.</li>
+    <li>actix-web does not use tower, and it has its own HTTP types. The adapter reads the payload with the size limit of the service, and it stops when the payload is larger. It puts the bytes in <code>pqauth_http::Buffered</code>, a body type of <code>pqauth-http</code> that implements <code>http_body::Body</code>. The earlier draft used <code>Bytes</code>, which does not implement this trait. Then the adapter calls the same <code>AuthService</code> and converts the response back to the actix-web types. The conversion is some tens of lines of code, and it is all of the integration.</li>
     <li>The extractors implement <code>FromRequest</code>. They have the same names and the same semantics as the axum extractors.</li>
     <li>Each actix worker runs a single-threaded tokio runtime. Thus, <code>pqauth-runtime-tokio</code> and the sqlx store crates work without changes.</li>
   </ul>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
 
 <article class="decision" id="ADP-5">
-  <header><span class="id">ADP-5</span><span class="chip proposed">Proposed</span><h3>Cloudflare Workers</h3></header>
+  <header><span class="id">ADP-5</span><span class="chip agreed">Agreed</span><h3>Cloudflare Workers</h3></header>
 <pre><code>#[event(fetch)]
 async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::Response&lt;Body&gt;&gt; {
     let auth = pqauth_workers::auth(&amp;env, &amp;ctx, |b| b
@@ -123,6 +126,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
     <li>A build that is small enough for the bundle limit of Workers. A CI job monitors the compressed size.</li>
   </ul>
   <div class="note risk"><b class="tag">Risk</b>The risks are the cost of password hashing on Workers (<a href="04-cryptography.html#CRY-9">CRY-9</a>) and the secret store. The root keys come from Workers Secrets. Each isolate builds the <code>Auth</code> handle again. Thus, the construction of the handle must cost little (no I/O in <code>build</code>).</div>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records. One item is open: the API for the <code>Timer</code> port.</p>
 </article>
 
 <h2>Runtime crates</h2>
@@ -141,7 +145,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
 </article>
 
 <article class="decision" id="ADP-7">
-  <header><span class="id">ADP-7</span><span class="chip proposed">Proposed</span><h3>Outbound HTTP is a port with strict defaults</h3></header>
+  <header><span class="id">ADP-7</span><span class="chip agreed">Agreed</span><h3>Outbound HTTP is a port with strict defaults</h3></header>
 <pre><code>pub trait HttpClient: MaybeSend + MaybeSync {
     fn send&lt;'a&gt;(&amp;'a self, req: OutboundRequest) -&gt; BoxFuture&lt;'a, Result&lt;OutboundResponse, HttpClientError&gt;&gt;;
 }</code></pre>
@@ -153,14 +157,17 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
         <li>The client does not follow redirects.</li>
         <li>A cap on the response size.</li>
         <li>A total timeout.</li>
-        <li>No requests to private, loopback or link-local addresses if the URL came from outside the configuration (client metadata documents, dynamic registration).</li>
+        <li>No requests to private, loopback or link-local addresses if the URL came from outside the configuration (client metadata documents, dynamic registration). The check applies to the address that the client connects to, after the DNS lookup (decided on 2026-12-09). A check of only the host name in the URL is not sufficient. Without this rule, a host name of an attacker can point to an internal address.</li>
       </ul>
     </li>
     <li><code>pqauth-http-hyper</code> implements the port with <code>hyper</code>, <code>hyper-util</code> and <code>hyper-rustls</code> (decided on 2026-12-07). It is a small client that we write: a connection, TLS, a timeout and a limit on the body size. It has no redirects, no cookies and no proxies, because the port does not permit them.</li>
-    <li>The application installs the TLS provider and the root certificates. We do not select a provider for you. The aws-lc-rs provider adds a C toolchain to each build. One person maintains the <code>ring</code> crate, and thus it is not on our allowlist.</li>
+    <li>The application gives a TLS configuration value to the client: <code>HyperClient::new(tls_config)</code>, with a <code>rustls::ClientConfig</code> (decided on 2026-12-09). This value contains the TLS provider and the root certificates. There is no global state, and an application with no TLS configuration does not compile.</li>
+    <li>We do not select a provider for you. The aws-lc-rs provider adds a C toolchain to each build. One person maintains the <code>ring</code> crate, and thus it is not on our allowlist.</li>
     <li>Rejected: <code>reqwest</code>, because one person maintains it (<a href="03-dependencies.html#DEP-1">DEP-1</a>). Also rejected: no native client in pqauth, with examples in the documentation.</li>
     <li>A conformance suite in the testkit can check any implementation against the contract.</li>
   </ul>
+  <p>The documentation shows an example with the <code>aws-lc-rs</code> provider. We believe that this provider gives a hybrid post-quantum key exchange (X25519 with ML-KEM-768) in <code>rustls</code>. Not confirmed: we did not read the <code>rustls</code> documentation for this point.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) A global TLS provider that the application installs (the earlier draft). An absent provider is then an error at run time. A cargo feature of <code>pqauth-http-hyper</code> that builds the configuration. pqauth then selects the provider and the root certificates.</p>
 </article>
 
 <article class="decision" id="ADP-8">
@@ -213,13 +220,14 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
 </article>
 
 <article class="decision" id="ADP-12">
-  <header><span class="id">ADP-12</span><span class="chip proposed">Proposed</span><h3>Topcoat's signed and private cookies work next to pqauth's, but pqauth does not use them</h3></header>
+  <header><span class="id">ADP-12</span><span class="chip agreed">Agreed</span><h3>Topcoat's signed and private cookies work next to pqauth's, but pqauth does not use them</h3></header>
   <p>Topcoat's signed and private jars authenticate and encrypt with symmetric keys (HMAC-SHA-256 and AES-256-GCM in the <code>cookie</code> crate). A quantum computer cannot break symmetric algorithms at this size. Thus, an application can continue to use them for its own cookies.</p>
   <p>pqauth's own cookies stay in the pqauth formats (<a href="04-cryptography.html#CRY-5">CRY-5</a>, <a href="04-cryptography.html#CRY-6">CRY-6</a>). These formats carry a key version, and pqauth can rotate their keys. The <code>Key</code> of the <code>cookie</code> crate has no version.</p>
   <ul>
     <li><strong>One secret to manage.</strong> An optional helper derives the 64-byte Topcoat <code>Key</code> from the pqauth root key with HKDF. The helper uses the label <code>pqauth/v1/host/topcoat-cookie-key</code> and one pinned key version. If you rotate that version, the signed cookies of the application become invalid. The documentation of the helper tells you this.</li>
   </ul>
   <p class="alt"><b>To confirm when implementing</b> The algorithm names above come from the documented behavior of the <code>cookie</code> crate. Verify them against the pinned version.</p>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records. The item to confirm at the bottom of this record stays open.</p>
 </article>
 
 <article class="decision" id="ADP-13">
@@ -291,7 +299,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
     <li>It uses <code>lettre</code> 0.11.24 or later. Three advisories that we read are corrected in that version (RUSTSEC-2026-0560, RUSTSEC-2026-0561 and RUSTSEC-2026-0563).</li>
     <li>It uses TLS from the first byte (port 465) by default. If the server has only STARTTLS, the example uses the mode that fails without TLS.</li>
     <li>It never sends a message in plaintext.</li>
-    <li>It uses the feature <code>rustls-no-provider</code>. Thus the application installs the TLS provider, as it does for outbound HTTP (<a href="#ADP-7">ADP-7</a>).</li>
+    <li>It uses the feature <code>rustls-no-provider</code>. Thus the application installs the TLS provider for <code>lettre</code>. The outbound HTTP client of pqauth uses no global provider (<a href="#ADP-7">ADP-7</a>).</li>
   </ul>
   <p class="why"><b>Why</b> We read the owners of the <code>lettre</code> tree on crates.io on 2026-12-09. <code>lettre</code> has a team owner. But seven crates in its tree have one owner and no team: <code>email_address</code>, <code>quoted_printable</code>, <code>nom</code>, <code>mime</code>, <code>httpdate</code>, <code>async-trait</code> and <code>web-time</code>. In a pqauth crate, each of them fails the owner rule (<a href="03-dependencies.html#DEP-1">DEP-1</a>).</p>
   <p class="alt"><b>Rejected</b> (2026-12-09) A <code>pqauth-mail-smtp</code> crate that wraps <code>lettre</code>, in the second zone (this was the recommendation). A small first-party SMTP client. We then own a network protocol client and its tests against real servers.</p>
@@ -365,7 +373,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
 <tr><td>Cloudflare Workers + D1</td><td><code>pqauth</code> with the <code>d1</code> feature, <code>pqauth-workers</code>, <code>pqauth-kv-workers</code></td><td><code>worker</code> only, with no tokio, sqlx or hyper</td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="09-assurance.html">Next: assurance and testing</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="09-assurance.html">Next: assurance and testing</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

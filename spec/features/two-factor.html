@@ -27,9 +27,10 @@
 <h2>Decisions</h2>
 
 <article class="decision" id="TFA-1">
-  <header><span class="id">TFA-1</span><span class="chip proposed">Proposed</span><h3>Second factors connect to the kernel gate for sign-in</h3></header>
+  <header><span class="id">TFA-1</span><span class="chip agreed">Agreed</span><h3>Second factors connect to the kernel gate for sign-in</h3></header>
   <p>The feature registers a <code>SignInGate</code> and <code>FactorVerifier</code>s (<a href="../05-architecture.html#ARC-5">ARC-5</a>). The gate runs after each successful first factor. This applies to the password, the email link, OAuth and future methods, and these methods get the gate with no extra work. The gate examines if the user has an active second factor and if this device is trusted. If a factor is necessary, the kernel stores a <code>sign_in_pending</code> challenge and returns <code>challenge_required</code>. The kernel does not create a session until the user answers the challenge.</p>
   <p>Device confirmation (<a href="sessions.html#SES-10">SES-10</a>) is a separate kernel gate. It runs for each unknown browser, if the user has a second factor or not. From milestone 2, a passkey is one of the second factors (<a href="passkeys.html#PKY-8">PKY-8</a>).</p>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
 
 <article class="decision" id="TFA-2">
@@ -123,12 +124,12 @@
 <div class="scroll"><table>
 <thead><tr><th>Method and path</th><th>Necessary access</th><th>Result</th></tr></thead>
 <tbody>
-<tr><td><code>GET /v1/two-factor</code></td><td>session</td><td>The enrolled factors, the number of recovery codes that remain, the trusted devices</td></tr>
+<tr><td><code>GET /v1/two-factor</code></td><td>session</td><td>The enrolled factors, the number of recovery codes that remain, the devices that skip the second factor</td></tr>
 <tr><td><code>POST /v1/two-factor/totp/enroll</code></td><td>fresh session</td><td><code>{"otpauth_uri", "secret"}</code></td></tr>
 <tr><td><code>POST /v1/two-factor/totp/confirm</code></td><td>fresh session</td><td><code>{"recovery_codes": […]}</code></td></tr>
 <tr><td><code>DELETE /v1/two-factor/totp</code></td><td>fresh session</td><td><code>204</code></td></tr>
 <tr><td><code>POST /v1/two-factor/recovery-codes</code></td><td>fresh session</td><td>A new set of recovery codes</td></tr>
-<tr><td><code>DELETE /v1/two-factor/trusted-devices/{id}</code></td><td>session</td><td><code>204</code></td></tr>
+<tr><td><code>DELETE /v1/two-factor/trusted-devices/{id}</code></td><td>session</td><td><code>204</code>. It clears only the skip flag of the device (<a href="#TFA-5">TFA-5</a>). To revoke the device, use <code>DELETE /v1/devices/{id}</code>.</td></tr>
 <tr><td><code>POST /v1/challenges/{id}/verify</code> (kernel)</td><td>none</td><td>The body is <code>{"method": "totp" | "recovery_code" | "email_code" | "totp_enrollment", "code", "trust_device"}</code>. The route returns a sign-in result. For <code>totp_enrollment</code>, the result also contains the recovery codes.</td></tr>
 <tr><td><code>POST /v1/challenges/{id}/totp/enroll</code></td><td>none</td><td>Only for a <code>totp_enrollment</code> challenge (<a href="#TFA-8">TFA-8</a>). The route returns <code>{"otpauth_uri", "secret"}</code>.</td></tr>
 </tbody></table></div>
@@ -137,12 +138,12 @@
 <div class="scroll"><table>
 <thead><tr><th>Table</th><th>Columns</th></tr></thead>
 <tbody>
-<tr><td><code>pqauth_totp</code></td><td><code>user_id</code> (primary key, cascade), <code>secret_sealed</code>, <code>algorithm</code>, <code>status</code> (pending or active), <code>last_step</code>, <code>created_at</code>, <code>confirmed_at</code></td></tr>
+<tr><td><code>pqauth_totp</code></td><td><code>user_id</code> (primary key, cascade), <code>secret_sealed</code>, <code>sealed_key_version</code>, <code>algorithm</code>, <code>status</code> (pending or active), <code>last_step</code>, <code>created_at</code>, <code>confirmed_at</code></td></tr>
 <tr><td><code>pqauth_recovery_codes</code></td><td><code>id</code>, <code>user_id</code> (cascade, indexed), <code>code_mac</code> (unique), <code>used_at</code>, <code>created_at</code></td></tr>
 <tr><td>(kernel) <code>pqauth_devices</code></td><td>This table replaces the separate table for trusted devices. The "skip second factor until" time is a column in the device record of the kernel (<a href="sessions.html#SES-11">SES-11</a>).</td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 14 · 2026-12-09</span><a href="passkeys.html">Next: passkeys</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="passkeys.html">Next: passkeys</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>
