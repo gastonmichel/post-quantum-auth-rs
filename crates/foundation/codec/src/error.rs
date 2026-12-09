@@ -24,6 +24,12 @@ pub enum CodecError {
     MalformedSetCookie,
     /// The attributes of a cookie do not obey the rules of its name prefix or of `SameSite=None`.
     InvalidCookieAttributes,
+    /// A text is not an `http` or `https` origin in its canonical form.
+    MalformedOrigin,
+    /// A redirect target is not a relative path or an absolute URL in the strict form of API-5.
+    MalformedRedirectTarget,
+    /// The origin of a redirect target is not the base origin and is not trusted.
+    UntrustedRedirectTarget,
 }
 
 impl fmt::Display for CodecError {
@@ -37,6 +43,9 @@ impl fmt::Display for CodecError {
             Self::DuplicateCookie => "duplicate cookie name",
             Self::MalformedSetCookie => "malformed Set-Cookie header",
             Self::InvalidCookieAttributes => "cookie attributes do not obey the prefix rules",
+            Self::MalformedOrigin => "malformed origin",
+            Self::MalformedRedirectTarget => "malformed redirect target",
+            Self::UntrustedRedirectTarget => "redirect target origin is not trusted",
         };
         f.write_str(text)
     }
