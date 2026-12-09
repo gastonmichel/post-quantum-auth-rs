@@ -89,6 +89,8 @@ impl fmt::Display for TimestampError {
 
 impl std::error::Error for TimestampError {}
 
+crate::text_serde::text_serde!(Timestamp, "an RFC 3339 UTC timestamp");
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,6 +106,32 @@ mod tests {
             let value = Timestamp::from_unix_micros(micros).unwrap();
             let text = value.to_string();
             assert_eq!(text.parse::<Timestamp>(), Ok(value), "text: {text}");
+        }
+    }
+
+    #[test]
+    fn api_2_timestamp_survives_a_round_trip_through_json() {
+        let mut rng = TestRng::with_seed(0x5EED_0203);
+        for _ in 0..CASES {
+            let micros = rng.in_range(Timestamp::MIN_MICROS, Timestamp::MAX_MICROS);
+            let value = Timestamp::from_unix_micros(micros).unwrap();
+            let json = serde_json::to_string(&value).unwrap();
+            assert_eq!(json, format!("\"{value}\""));
+            assert_eq!(
+                serde_json::from_str::<Timestamp>(&json).unwrap(),
+                value,
+                "json: {json}"
+            );
+        }
+    }
+
+    #[test]
+    fn api_2_malformed_timestamp_in_json_is_refused() {
+        for json in ["\"2026-12-05T15:03:11+01:00\"", "1796479391", "null"] {
+            assert!(
+                serde_json::from_str::<Timestamp>(json).is_err(),
+                "json: {json}"
+            );
         }
     }
 

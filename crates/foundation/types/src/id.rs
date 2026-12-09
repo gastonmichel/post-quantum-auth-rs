@@ -66,6 +66,8 @@ macro_rules! identifiers {
                 parse_v7(text).map(Self)
             }
         }
+
+        crate::text_serde::text_serde!($name, "a UUIDv7 in lowercase form with hyphens");
     )+};
 }
 
@@ -133,6 +135,41 @@ mod tests {
         assert_text_round_trip(0x5EED_0502, SessionId::new);
         assert_text_round_trip(0x5EED_0503, ChallengeId::new);
         assert_text_round_trip(0x5EED_0504, DeviceId::new);
+    }
+
+    fn assert_json_round_trip<T>(seed: u64, new: fn(Timestamp, [u8; 10]) -> Result<T, IdError>)
+    where
+        T: Display + serde::Serialize + serde::de::DeserializeOwned + PartialEq + Debug,
+    {
+        let mut rng = TestRng::with_seed(seed);
+        for _ in 0..CASES {
+            let id = random_id(&mut rng, new);
+            let json = serde_json::to_string(&id).unwrap();
+            assert_eq!(json, format!("\"{id}\""));
+            assert_eq!(
+                serde_json::from_str::<T>(&json).unwrap(),
+                id,
+                "json: {json}"
+            );
+        }
+    }
+
+    #[test]
+    fn api_2_each_identifier_survives_a_round_trip_through_json() {
+        assert_json_round_trip(0x5EED_0201, UserId::new);
+        assert_json_round_trip(0x5EED_0202, SessionId::new);
+        assert_json_round_trip(0x5EED_0203, ChallengeId::new);
+        assert_json_round_trip(0x5EED_0204, DeviceId::new);
+    }
+
+    #[test]
+    fn api_2_malformed_identifier_in_json_is_refused() {
+        for json in ["\"0193A5E2-7C3B-7D4E-8F1A-2B3C4D5E6F70\"", "42", "null"] {
+            assert!(
+                serde_json::from_str::<UserId>(json).is_err(),
+                "json: {json}"
+            );
+        }
     }
 
     #[test]
