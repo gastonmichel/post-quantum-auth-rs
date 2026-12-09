@@ -5,6 +5,7 @@ members = [
     "crates/foundation/rt",
     "crates/foundation/crypto",
     "crates/foundation/codec",
+    "crates/foundation/jose",
     "crates/kernel/core",
     "crates/features/credentials",
     "crates/storage/d1",

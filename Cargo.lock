@@ -454,6 +454,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqauth-jose"
+version = "0.0.0"
+dependencies = [
+ "pqauth-codec",
+ "pqauth-crypto",
+ "pqauth-rt",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pqauth-rt"
 version = "0.0.0"
 
