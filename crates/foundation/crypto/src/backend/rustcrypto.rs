@@ -1,4 +1,4 @@
-//! The default backend: the RustCrypto crates (CRY-1).
+//! The default backend: the `RustCrypto` crates (CRY-1).
 
 use hkdf::Hkdf;
 use hmac::{Hmac, KeyInit, Mac};
@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use super::Backend;
 use crate::Invalid;
 
-/// The RustCrypto backend. It compiles for native targets and for wasm32.
+/// The `RustCrypto` backend. It compiles for native targets and for wasm32.
 pub(crate) struct RustCrypto;
 
 impl Backend for RustCrypto {

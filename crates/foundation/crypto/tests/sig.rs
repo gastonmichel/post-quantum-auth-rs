@@ -1,0 +1,265 @@
+//! Vector tests of the public `sig` module (QA-1, CRY-2, CRY-4, CRY-8).
+//!
+//! The tests use only the public API. The entropy is a fake port that gives
+//! fixed bytes. The vector tests of the backend are in `src/backend/`.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use std::sync::Mutex;
+
+use pqauth_crypto::Invalid;
+use pqauth_crypto::sig::{self, SigContext, Signature, VerifyingKey};
+use pqauth_rt::{Entropy, EntropyError};
+use serde_json::Value;
+
+/// An entropy port that gives fixed bytes and records each request.
+struct FixedEntropy {
+    bytes: Vec<u8>,
+    requests: Mutex<Vec<usize>>,
+}
+
+impl FixedEntropy {
+    fn new(bytes: &[u8]) -> Self {
+        Self {
+            bytes: bytes.to_vec(),
+            requests: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn requests(&self) -> Vec<usize> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+impl Entropy for FixedEntropy {
+    fn fill(&self, dest: &mut [u8]) -> Result<(), EntropyError> {
+        self.requests.lock().unwrap().push(dest.len());
+        dest.copy_from_slice(&self.bytes[..dest.len()]);
+        Ok(())
+    }
+}
+
+/// An entropy port that always fails.
+struct FailedEntropy;
+
+impl Entropy for FailedEntropy {
+    fn fill(&self, _dest: &mut [u8]) -> Result<(), EntropyError> {
+        Err(EntropyError)
+    }
+}
+
+fn parse(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
+
+fn hex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+fn bytes(value: &Value, field: &str) -> Vec<u8> {
+    hex(value[field].as_str().unwrap())
+}
+
+fn tests(file: &Value) -> impl Iterator<Item = (&Value, &Value)> {
+    file["testGroups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|group| {
+            group["tests"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(move |test| (group, test))
+        })
+}
+
+fn id(test: &Value) -> u64 {
+    test["tcId"].as_u64().unwrap()
+}
+
+fn key_a() -> sig::SigningKey {
+    sig::generate(&FixedEntropy::new(&[0x11; 32])).unwrap()
+}
+
+#[test]
+fn cry_2_ml_dsa_65_acvp_key_gen_through_generate() {
+    let file = parse(include_str!("vectors/acvp/ML-DSA-keyGen-FIPS204.json"));
+    let mut count = 0;
+    for (_, test) in tests(&file) {
+        let entropy = FixedEntropy::new(&bytes(test, "seed"));
+        let key = sig::generate(&entropy).unwrap();
+        assert_eq!(entropy.requests(), vec![32], "tcId {}", id(test));
+        assert_eq!(
+            key.verifying_key().as_bytes(),
+            bytes(test, "pk"),
+            "tcId {}",
+            id(test)
+        );
+        count += 1;
+    }
+    assert_eq!(count, 25);
+}
+
+/// CRY-8: a JWS uses pure ML-DSA with an empty context string. With 32 zero
+/// bytes of entropy, the hedged signature is equal to the deterministic
+/// signature of the vector. Thus the test also shows the context string.
+#[test]
+fn cry_8_ml_dsa_65_wycheproof_sign_seed_with_the_jws_context() {
+    let file = parse(include_str!(
+        "vectors/wycheproof/mldsa_65_sign_seed_test.json"
+    ));
+    let mut count = 0;
+    for (group, test) in tests(&file) {
+        let empty_ctx = test.get("ctx").is_none_or(|ctx| ctx == "");
+        let applicable = group["privateSeed"].as_str().unwrap().len() == 64
+            && test.get("msg").is_some()
+            && test.get("rnd").is_none()
+            && empty_ctx;
+        if !applicable {
+            continue;
+        }
+        let key = sig::generate(&FixedEntropy::new(&bytes(group, "privateSeed"))).unwrap();
+        let entropy = FixedEntropy::new(&[0; 32]);
+        let signature = sig::sign(&key, SigContext::Jws, &bytes(test, "msg"), &entropy).unwrap();
+        assert_eq!(entropy.requests(), vec![32], "tcId {}", id(test));
+        assert_eq!(
+            signature.as_bytes(),
+            bytes(test, "sig"),
+            "tcId {}",
+            id(test)
+        );
+        count += 1;
+    }
+    assert_eq!(count, 80);
+}
+
+/// CRY-8: the verifier of a JWS uses the empty context string.
+#[test]
+fn cry_8_ml_dsa_65_wycheproof_verify_with_the_jws_context() {
+    let file = parse(include_str!("vectors/wycheproof/mldsa_65_verify_test.json"));
+    let mut count = 0;
+    for (group, test) in tests(&file) {
+        if test.get("ctx").is_some_and(|ctx| ctx != "") {
+            continue;
+        }
+        let valid = test["result"] == "valid";
+        let result = VerifyingKey::from_bytes(&bytes(group, "publicKey")).and_then(|key| {
+            sig::verify(
+                &key,
+                SigContext::Jws,
+                &bytes(test, "msg"),
+                &Signature::from_bytes(&bytes(test, "sig")),
+            )
+        });
+        assert_eq!(result.is_ok(), valid, "tcId {}", id(test));
+        count += 1;
+    }
+    assert_eq!(count, 203);
+}
+
+/// CRY-4: each signature is hedged and uses 32 new random bytes.
+#[test]
+fn cry_4_each_signature_uses_32_new_random_bytes() {
+    let key = key_a();
+    let msg = b"header.payload";
+    let first = FixedEntropy::new(&[1; 32]);
+    let second = FixedEntropy::new(&[2; 32]);
+    let a = sig::sign(&key, SigContext::Jws, msg, &first).unwrap();
+    let b = sig::sign(&key, SigContext::Jws, msg, &second).unwrap();
+    assert_eq!(first.requests(), vec![32]);
+    assert_eq!(second.requests(), vec![32]);
+    assert_ne!(a, b);
+    let public = key.verifying_key();
+    assert_eq!(sig::verify(&public, SigContext::Jws, msg, &a), Ok(()));
+    assert_eq!(sig::verify(&public, SigContext::Jws, msg, &b), Ok(()));
+}
+
+#[test]
+fn cry_2_verify_refuses_a_changed_message() {
+    let key = key_a();
+    let signature = sig::sign(
+        &key,
+        SigContext::Jws,
+        b"header.payload",
+        &FixedEntropy::new(&[3; 32]),
+    )
+    .unwrap();
+    let result = sig::verify(
+        &key.verifying_key(),
+        SigContext::Jws,
+        b"header.payloaD",
+        &signature,
+    );
+    assert_eq!(result, Err(Invalid));
+}
+
+#[test]
+fn cry_2_verify_refuses_a_signature_of_a_different_key() {
+    let other = sig::generate(&FixedEntropy::new(&[0x22; 32])).unwrap();
+    let signature = sig::sign(
+        &other,
+        SigContext::Jws,
+        b"msg",
+        &FixedEntropy::new(&[4; 32]),
+    )
+    .unwrap();
+    let result = sig::verify(
+        &key_a().verifying_key(),
+        SigContext::Jws,
+        b"msg",
+        &signature,
+    );
+    assert_eq!(result, Err(Invalid));
+}
+
+#[test]
+fn cry_2_a_verifying_key_must_have_1952_bytes() {
+    let encoded = key_a().verifying_key().as_bytes().to_vec();
+    assert_eq!(encoded.len(), 1952);
+    assert!(VerifyingKey::from_bytes(&encoded).is_ok());
+    assert_eq!(VerifyingKey::from_bytes(&encoded[1..]), Err(Invalid));
+    assert_eq!(
+        VerifyingKey::from_bytes(&[encoded, vec![0]].concat()),
+        Err(Invalid)
+    );
+}
+
+#[test]
+fn cry_2_a_signature_has_3309_bytes() {
+    let signature = sig::sign(
+        &key_a(),
+        SigContext::Jws,
+        b"m",
+        &FixedEntropy::new(&[5; 32]),
+    )
+    .unwrap();
+    assert_eq!(signature.as_bytes().len(), 3309);
+}
+
+/// The entropy source can fail. Then pqauth issues no key and no signature.
+#[test]
+fn cry_2_generate_returns_the_entropy_error() {
+    assert!(matches!(sig::generate(&FailedEntropy), Err(EntropyError)));
+}
+
+#[test]
+fn cry_2_sign_returns_the_entropy_error() {
+    let result = sig::sign(&key_a(), SigContext::Jws, b"msg", &FailedEntropy);
+    assert_eq!(result, Err(EntropyError));
+}
+
+/// POL-8: the `Debug` form of a signing key does not show the seed.
+#[test]
+fn pol_8_the_debug_form_of_a_signing_key_is_redacted() {
+    let text = format!("{:?}", key_a());
+    assert!(text.contains("REDACTED"), "text: {text}");
+    assert!(!text.contains("17"), "text: {text}");
+}
