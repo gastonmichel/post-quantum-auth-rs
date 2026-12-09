@@ -249,6 +249,228 @@ pub fn server_settings(socket_directory: &Path) -> String {
     )
 }
 
+/// Runs a program and gives an error with its output if it fails.
+fn run(step: &str, command: &mut Command) -> Result<(), Error> {
+    let output = command.output().map_err(|source| Error::Io {
+        step: step.to_owned(),
+        source,
+    })?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(Error::Failed {
+        step: step.to_owned(),
+        output: format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ),
+    })
+}
+
+/// One Postgres server in its own run directory (QA-16).
+///
+/// The run directory holds the data directory, the Unix socket and the log of the
+/// server. When the value stops or is dropped, the server stops and the directory is
+/// deleted.
+#[derive(Debug)]
+pub struct Server {
+    binaries: Binaries,
+    directory: PathBuf,
+    stopped: bool,
+}
+
+impl Server {
+    /// Creates a run directory in `root`, runs `initdb` and starts the server.
+    ///
+    /// # Errors
+    ///
+    /// An error of the file system, or of `initdb` or `pg_ctl`.
+    pub fn start(binaries: &Binaries, root: &Path) -> Result<Self, Error> {
+        let directory =
+            create_run_directory(root, std::process::id()).map_err(|source| Error::Io {
+                step: format!("create a run directory in {}", root.display()),
+                source,
+            })?;
+        let server = Self {
+            binaries: binaries.clone(),
+            directory,
+            stopped: false,
+        };
+        let data = server.data_directory();
+        run(
+            "initdb",
+            Command::new(binaries.program("initdb")).args(initdb_args(&data)),
+        )?;
+        let settings = server_settings(&server.directory);
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(data.join("postgresql.conf"))
+            .and_then(|mut file| io::Write::write_all(&mut file, settings.as_bytes()))
+            .map_err(|source| Error::Io {
+                step: "write postgresql.conf".to_owned(),
+                source,
+            })?;
+        let log = server.directory.join("server.log");
+        let started = run(
+            "pg_ctl start",
+            Command::new(binaries.program("pg_ctl"))
+                .args(["start", "-w", "-s", "-D"])
+                .arg(&data)
+                .arg("-l")
+                .arg(&log),
+        );
+        if let Err(Error::Failed { step, output }) = started {
+            let log = std::fs::read_to_string(&log).unwrap_or_default();
+            return Err(Error::Failed {
+                step,
+                output: format!("{output}{log}"),
+            });
+        }
+        started.map(|()| server)
+    }
+
+    /// Gives the run directory. The Unix socket of the server is in it.
+    #[must_use]
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    fn data_directory(&self) -> PathBuf {
+        self.directory.join("data")
+    }
+
+    /// Gives the URL of one database on this server.
+    #[must_use]
+    pub fn url(&self, database: &str) -> String {
+        connection_url(&self.directory, database)
+    }
+
+    fn createdb(&self, name: &str, template: Option<&str>) -> Result<(), Error> {
+        let mut command = Command::new(self.binaries.program("createdb"));
+        command
+            .arg("-h")
+            .arg(&self.directory)
+            .args(["-p", &PORT.to_string()]);
+        if let Some(template) = template {
+            command.args(["-T", template]);
+        }
+        run(&format!("createdb {name}"), command.arg(name))
+    }
+
+    /// Applies the `.sql` files of each directory to `database`. The files of one
+    /// directory go in the sequence of their names, and each file is one transaction.
+    ///
+    /// # Errors
+    ///
+    /// An error of the file system, or a file that `psql` cannot apply.
+    pub fn apply_migrations(&self, database: &str, directories: &[PathBuf]) -> Result<(), Error> {
+        let url = self.url(database);
+        for directory in directories {
+            let mut files: Vec<PathBuf> = std::fs::read_dir(directory)
+                .and_then(|entries| {
+                    entries
+                        .map(|entry| entry.map(|entry| entry.path()))
+                        .collect()
+                })
+                .map_err(|source| Error::Io {
+                    step: format!("read {}", directory.display()),
+                    source,
+                })?;
+            files.retain(|file| file.extension().is_some_and(|ext| ext == "sql"));
+            files.sort();
+            for file in files {
+                run(
+                    &format!("apply {}", file.display()),
+                    Command::new(self.binaries.program("psql"))
+                        .args(["-X", "-q", "-1", "-v", "ON_ERROR_STOP=1", "-d", &url, "-f"])
+                        .arg(&file),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Creates the template database and applies the migrations to it (QA-16).
+    /// After this call, no connection to the template stays open.
+    ///
+    /// # Errors
+    ///
+    /// An error of `createdb` or of a migration.
+    pub fn prepare_template(&self, migrations: &[PathBuf]) -> Result<(), Error> {
+        self.createdb(TEMPLATE_DATABASE, None)?;
+        self.apply_migrations(TEMPLATE_DATABASE, migrations)
+    }
+
+    /// Creates a test database as a copy of the template, and gives its URL (QA-16).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::BadName`] if the name is not valid, or an error of `createdb`.
+    pub fn create_test_database(&self, name: &str) -> Result<String, Error> {
+        if !database_name_is_valid(name) {
+            return Err(Error::BadName(name.to_owned()));
+        }
+        self.createdb(name, Some(TEMPLATE_DATABASE))?;
+        Ok(self.url(name))
+    }
+
+    /// Stops the server and deletes the run directory.
+    ///
+    /// # Errors
+    ///
+    /// An error of `pg_ctl` or of the file system.
+    pub fn stop(mut self) -> Result<(), Error> {
+        self.stopped = true;
+        let stopped = stop_server(&self.binaries, &self.directory, "fast");
+        std::fs::remove_dir_all(&self.directory).map_err(|source| Error::Io {
+            step: format!("delete {}", self.directory.display()),
+            source,
+        })?;
+        stopped
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        if !self.stopped {
+            let _ = stop_server(&self.binaries, &self.directory, "fast");
+            let _ = std::fs::remove_dir_all(&self.directory);
+        }
+    }
+}
+
+/// Stops the server of a run directory with `pg_ctl stop` and the given mode.
+fn stop_server(binaries: &Binaries, directory: &Path, mode: &str) -> Result<(), Error> {
+    run(
+        "pg_ctl stop",
+        Command::new(binaries.program("pg_ctl"))
+            .args(["stop", "-w", "-s", "-m", mode, "-D"])
+            .arg(directory.join("data")),
+    )
+}
+
+/// Stops the server of each stale run directory in `root`, and deletes the directory.
+/// A run that was killed leaves such a directory. Gives the deleted directories.
+pub fn clean_stale_runs(binaries: &Binaries, root: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut removed = Vec::new();
+    for entry in entries.flatten() {
+        let directory = entry.path();
+        let is_run = entry.file_name().to_string_lossy().starts_with(RUN_PREFIX);
+        let owner = std::fs::read_to_string(directory.join(OWNER_FILE)).ok();
+        if is_run && run_is_stale(owner.as_deref(), process_is_alive) {
+            let _ = stop_server(binaries, &directory, "immediate");
+            if std::fs::remove_dir_all(&directory).is_ok() {
+                removed.push(directory);
+            }
+        }
+    }
+    removed
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
