@@ -51,6 +51,8 @@ jobs:
       - run: nix develop path:. -c cargo test -p pqauth-crypto --features backend-aws-lc --locked
       - run: nix develop path:. -c cargo clippy -p pqauth-crypto --all-targets --features backend-aws-lc --locked -- -D warnings
       - run: nix develop path:. -c cargo xtask check-records
+      # The lockfile of the fuzz workspace must be current (DEP-3, lockfile gate).
+      - run: nix develop path:. -c cargo metadata --format-version 1 --locked --manifest-path fuzz/Cargo.toml > /dev/null
 
   # QA-14: a reviewer reads this number. CI does not refuse a pull request because of it.
   # The stable toolchain gives line coverage. Branch coverage needs a nightly toolchain.
