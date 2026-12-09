@@ -208,21 +208,17 @@ pub fn process_is_alive(pid: u32) -> bool {
 /// Gives the migration directories of the Postgres store, in the sequence of
 /// application. Each directory holds the `.sql` files of one namespace (STO-7, STO-17).
 ///
-/// No store crate exists yet, thus the list is empty. The proof of the store build
-/// (issue 11) and slice 1.1 add the directories here.
+/// Slice 1.1 adds the directory of each feature here.
 #[must_use]
-pub fn migration_directories(_workspace: &Path) -> Vec<PathBuf> {
-    Vec::new()
+pub fn migration_directories(workspace: &Path) -> Vec<PathBuf> {
+    vec![workspace.join("crates/storage/postgres/migrations/kernel")]
 }
 
 /// Gives the directories of the store crates that use the checked macros of sqlx.
 /// `cargo xtask db prepare` writes the `.sqlx` data of each crate (STO-18).
-///
-/// No store crate exists yet, thus the list is empty. The proof of the store build
-/// (issue 11) adds the Postgres store crate here.
 #[must_use]
-pub fn prepare_crates(_workspace: &Path) -> Vec<PathBuf> {
-    Vec::new()
+pub fn prepare_crates(workspace: &Path) -> Vec<PathBuf> {
+    vec![workspace.join("crates/storage/postgres")]
 }
 
 /// Gives the arguments of `initdb` for a new data directory (QA-16).
@@ -758,13 +754,21 @@ mod tests {
     }
 
     #[test]
-    fn qa_16_the_migration_list_is_empty_until_a_store_crate_exists() {
-        assert_eq!(migration_directories(Path::new(".")), Vec::<PathBuf>::new());
+    fn sto_17_the_migrations_are_the_kernel_directory_of_the_postgres_store() {
+        assert_eq!(
+            migration_directories(Path::new("/w")),
+            vec![PathBuf::from(
+                "/w/crates/storage/postgres/migrations/kernel"
+            )]
+        );
     }
 
     #[test]
-    fn sto_18_db_prepare_has_no_store_crate_until_a_store_crate_exists() {
-        assert_eq!(prepare_crates(Path::new(".")), Vec::<PathBuf>::new());
+    fn sto_18_db_prepare_writes_the_data_of_the_postgres_store() {
+        assert_eq!(
+            prepare_crates(Path::new("/w")),
+            vec![PathBuf::from("/w/crates/storage/postgres")]
+        );
     }
 
     /// Writes a program as a `sh` script, with mode 0700, in a new file.

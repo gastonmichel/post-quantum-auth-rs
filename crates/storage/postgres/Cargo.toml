@@ -1,0 +1,21 @@
+[package]
+name = "pqauth-store-postgres"
+description = "The Postgres store of pqauth. The sqlx macros check each SQL file when the crate compiles."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# The sqlx macros of an application read .sqlx and sqlx.toml (STO-18). Cargo cannot read
+# a Git repository with SHA-256 object IDs. Then cargo package skips each hidden directory.
+include = ["/src", "/sql", "/migrations", "/.sqlx", "/sqlx.toml"]
+
+[dependencies]
+chrono.workspace = true
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "chrono", "macros", "sqlx-toml", "postgres"] }
+
+[dev-dependencies]
+tokio = { version = "1.54", default-features = false, features = ["rt"] }
+
+[lints]
+workspace = true
