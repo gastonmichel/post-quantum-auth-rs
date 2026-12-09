@@ -238,13 +238,14 @@ fn qa_16_without_binaries_cargo_xtask_test_names_the_nix_flake() {
 #[test]
 fn sto_18_db_prepare_starts_a_server_and_deletes_it_after_the_preparation() {
     let root = root("prepare");
-    let output = xtask(&root, &["db", "prepare"])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{stderr}");
-    assert!(stderr.contains("no store crate"), "{stderr}");
+    let mut child = xtask(&root, &["db", "prepare"]).spawn().unwrap();
+    // The fake `cargo` gets the exit code 0 for the one store crate.
+    writeln!(child.stdin.take().unwrap(), "0").unwrap();
+    let output = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    assert!(stdout.ends_with("|sqlx prepare\n"), "{stdout}");
     assert_eq!(run_directories(&root), Vec::<PathBuf>::new());
     std::fs::remove_dir_all(&root).unwrap();
 }
