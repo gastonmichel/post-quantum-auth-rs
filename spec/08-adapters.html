@@ -162,8 +162,8 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
     </li>
     <li><code>pqauth-http-hyper</code> implements the port with <code>hyper</code>, <code>hyper-util</code> and <code>hyper-rustls</code> (decided on 2026-12-07). It is a small client that we write: a connection, TLS, a timeout and a limit on the body size. It has no redirects, no cookies and no proxies, because the port does not permit them.</li>
     <li>The application gives a TLS configuration value to the client: <code>HyperClient::new(tls_config)</code>, with a <code>rustls::ClientConfig</code> (decided on 2026-12-09). This value contains the TLS provider and the root certificates. There is no global state, and an application with no TLS configuration does not compile.</li>
-    <li>We do not select a provider for you. The aws-lc-rs provider adds a C toolchain to each build. One person maintains the <code>ring</code> crate, and thus it is not on our allowlist.</li>
-    <li>Rejected: <code>reqwest</code>, because one person maintains it (<a href="03-dependencies.html#DEP-1">DEP-1</a>). Also rejected: no native client in pqauth, with examples in the documentation.</li>
+    <li>We do not select a provider for you. The aws-lc-rs provider adds a C toolchain to each build. The <code>ring</code> crate is on our list of banned crates for first-party code.</li>
+    <li>Rejected: <code>reqwest</code>. It is a larger client than these calls make necessary (<a href="03-dependencies.html#DEP-1">DEP-1</a>). Also rejected: no native client in pqauth, with examples in the documentation.</li>
     <li>A conformance suite in the testkit can check any implementation against the contract.</li>
   </ul>
   <p>The documentation shows an example with the <code>aws-lc-rs</code> provider. We read the documentation and the release notes of <code>rustls</code> 0.23.48 on 2026-12-09, with these results:</p>

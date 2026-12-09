@@ -207,7 +207,7 @@
 
 <article class="decision" id="QA-13">
   <header><span class="id">QA-13</span><span class="chip agreed">Agreed</span><h3>Test tools are a third zone of the dependency policy</h3></header>
-  <p>You decided this on 2026-12-08. A test tool is not in the build of an application. Thus the owner rule of <a href="03-dependencies.html#DEP-1">DEP-1</a> does not apply to it. But <code>cargo deny</code> and <code>cargo vet</code> still examine it, and each test tool is in a short list that a review must change.</p>
+  <p>You decided this on 2026-12-08. A test tool is not in the build of an application. Thus the allowlist of <a href="03-dependencies.html#DEP-1">DEP-1</a> does not apply to it. But <code>cargo deny</code> and <code>cargo vet</code> still examine it, and each test tool is in a short list that a review must change.</p>
   <ul>
     <li><strong>In the first list:</strong> <code>cargo-fuzz</code>, <code>cargo-llvm-cov</code>, <code>cargo-mutants</code>, <code>sqlx-cli</code>, and a property-test crate for the parsers and the identifiers.</li>
     <li><strong>Not in the list:</strong> a snapshot-test crate and a compile-fail crate. Golden files and the fixture check of <a href="#QA-12">QA-12</a> are first-party code in <code>xtask</code>.</li>
