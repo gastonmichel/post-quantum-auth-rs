@@ -1,0 +1,18 @@
+[package]
+name = "pqauth-store-postgres"
+description = "The Postgres store of pqauth. The sqlx macros check each SQL file when the crate compiles."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+chrono.workspace = true
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "chrono", "macros", "sqlx-toml", "postgres"] }
+
+[dev-dependencies]
+tokio = { version = "1.54", default-features = false, features = ["rt"] }
+
+[lints]
+workspace = true
