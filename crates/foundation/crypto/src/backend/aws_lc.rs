@@ -57,13 +57,7 @@ impl Backend for AwsLc {
     }
 
     fn ml_dsa_65_public_key(seed: &[u8; 32]) -> Box<[u8]> {
-        // A seed of 32 bytes is always valid for ML-DSA-65. If AWS-LC
-        // refuses it, no public key exists. Thus the result is empty, and
-        // each verification with it fails.
-        PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, seed).map_or_else(
-            |_| Box::from([]),
-            |key| Box::from(key.public_key().as_ref()),
-        )
+        public_key_or_rust_crypto(PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, seed), seed)
     }
 
     fn ml_dsa_65_sign(
@@ -90,11 +84,24 @@ impl Backend for AwsLc {
     }
 }
 
+/// Gives the public key of the key pair that `aws-lc-rs` made from `seed`.
+///
+/// A seed of 32 bytes is always valid for ML-DSA-65. If AWS-LC fails
+/// nevertheless, the function gives the public key of `RustCrypto` for the
+/// same seed. The two backends give the same public key for a seed (QA-1).
+/// Thus the function never gives an unusable key.
+fn public_key_or_rust_crypto<E>(key: Result<PqdsaKeyPair, E>, seed: &[u8; 32]) -> Box<[u8]> {
+    key.map_or_else(
+        |_| RustCrypto::ml_dsa_65_public_key(seed),
+        |key| Box::from(key.public_key().as_ref()),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use aws_lc_rs::signature::{ML_DSA_65_SIGNING, PqdsaKeyPair};
 
-    use super::AwsLc;
+    use super::{AwsLc, public_key_or_rust_crypto};
     use crate::Invalid;
     use crate::backend::Backend;
     use crate::backend::conformance;
@@ -113,6 +120,15 @@ mod tests {
             let aws_lc = AwsLc::ml_dsa_65_public_key(seed);
             assert_eq!(aws_lc.len(), 1952);
             assert_eq!(aws_lc, RustCrypto::ml_dsa_65_public_key(seed));
+        }
+    }
+
+    #[test]
+    fn cry_1_an_error_of_aws_lc_key_generation_gives_the_rust_crypto_public_key() {
+        for seed in &SEEDS {
+            let public_key = public_key_or_rust_crypto(Err::<PqdsaKeyPair, _>(()), seed);
+            assert_eq!(public_key.len(), 1952);
+            assert_eq!(public_key, RustCrypto::ml_dsa_65_public_key(seed));
         }
     }
 
