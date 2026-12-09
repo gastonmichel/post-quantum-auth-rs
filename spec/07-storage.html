@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Storage · pqauth spec</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="assets/spec.css">
+</head>
+<body>
+<div class="shell">
+<aside class="side"><div id="nav"><noscript><a href="index.html">Spec index</a></noscript></div></aside>
+<main>
+
+<header class="page-head">
+  <p class="eyebrow">07 · Foundation</p>
+  <h1>Storage</h1>
+  <p class="lede">The sqlx crate runs Postgres and SQLite, and Cloudflare D1 has its own driver. Each SQL statement is a file. On Postgres and SQLite, the compiler checks each file against the schema.</p>
+</header>
+
+<h2>Decisions</h2>
+
+<article class="decision" id="STO-1">
+  <header><span class="id">STO-1</span><span class="chip agreed">Agreed</span><h3>sqlx is the database engine on native targets</h3></header>
+  <p>Each database of sqlx has its own store crate: <code>pqauth-store-postgres</code> and <code>pqauth-store-sqlite</code>. MySQL gets <code>pqauth-store-mysql</code> in milestone 2. The sqlx crate supplies connection pooling, the wire protocols, TLS, type conversion and the checked query macros. Only the store crates use sqlx.</p>
+  <ul>
+    <li>Features that we enable: <code>runtime-tokio</code>, <code>uuid</code>, <code>chrono</code> (<a href="#STO-4">STO-4</a>), <code>macros</code>, <code>sqlx-toml</code> and the one database of the crate. Features that we do not enable: <code>migrate</code>, <code>any</code>, <code>json</code>, <code>time</code>. We enabled <code>macros</code> and <code>sqlx-toml</code> on 2026-12-08 (<a href="#STO-18">STO-18</a>).</li>
+    <li>The macros check each statement when the code compiles. Each published store crate carries the data for this check. Thus an application builds with no database (<a href="#STO-18">STO-18</a>).</li>
+    <li>The application selects the TLS implementation and passes it through as a feature (<code>tls-rustls-aws-lc-rs</code>, <code>tls-rustls-ring</code> or <code>tls-native-tls</code>). By default, we enable none. Note: the plain <code>tls-rustls</code> feature of sqlx is an alias for the ring variant.</li>
+    <li>The sqlx crate does not run on Workers. Thus D1 gets <code>pqauth-store-d1</code>, which uses the D1 binding of the <code>worker</code> crate.</li>
+  </ul>
+</article>
+
+<article class="decision" id="STO-2">
+  <header><span class="id">STO-2</span><span class="chip agreed">Agreed</span><h3>Repository traits are between the features and the store crates</h3></header>
+  <p>Changed on 2026-12-08, because of <a href="#STO-18">STO-18</a>. The kernel and each feature define repository traits. Each store crate implements these traits with its own SQL files.</p>
+<pre><code>// pqauth-core: a port of the kernel. It has no SQL text and no sqlx type.
+pub trait SessionStore: MaybeSend + MaybeSync {
+    /// One statement with a join (STO-15).
+    fn find_by_digest&lt;'a&gt;(&amp;'a self, digest: &amp;'a TokenDigest, now: Timestamp)
+        -&gt; BoxFuture&lt;'a, Result&lt;Option&lt;(Session, User)&gt;, StoreError&gt;&gt;;
+}
+
+// pqauth-credentials: the repository trait of a feature
+pub trait CredentialStore: MaybeSend + MaybeSync {
+    /// One batch: the user, the password and the session. A duplicate email aborts all of them (STO-3).
+    fn create_user_with_password&lt;'a&gt;(&amp;'a self, user: &amp;'a NewUser, password: &amp;'a NewPassword,
+        session: &amp;'a SessionRows) -&gt; BoxFuture&lt;'a, Result&lt;(), StoreError&gt;&gt;;
+}
+
+// pqauth-store-postgres: the compiler checks the file against the schema
+impl SessionStore for PgStore {
+    fn find_by_digest&lt;'a&gt;(&amp;'a self, digest: &amp;'a TokenDigest, now: Timestamp)
+        -&gt; BoxFuture&lt;'a, Result&lt;Option&lt;(Session, User)&gt;, StoreError&gt;&gt; {
+        Box::pin(async move {
+            sqlx::query_file_as!(SessionUserRow, "sql/kernel/session_find_by_digest.sql",
+                                 digest.as_bytes(), now.to_utc())
+                .fetch_optional(&amp;self.pool).await.map_err(StoreError::from)?
+                .map(TryInto::try_into).transpose()
+        })
+    }
+}</code></pre>
+  <ul>
+    <li><strong>Where the traits are.</strong> The kernel traits are ports in <code>pqauth-core</code>. Each feature crate defines the trait for its tables. A trait uses only domain types.</li>
+    <li><strong>Where the SQL is</strong> (decided on 2026-12-08). A store crate holds all the SQL of one database: the statements and the migrations of the kernel and of each feature. A feature crate holds no SQL.</li>
+    <li><strong>One cargo feature for each pqauth feature.</strong> A store crate has an optional dependency on each feature crate. Thus a build compiles only the SQL of the enabled features.</li>
+    <li><strong>A row type holds storage types.</strong> A conversion makes the domain type, and it validates each value. A row that fails the conversion is a <code>StoreError</code>, not a panic.</li>
+  </ul>
+  <p><strong>A batch is one repository function</strong> (decided on 2026-12-08).</p>
+  <ul>
+    <li>Each atomic batch of <a href="#STO-3">STO-3</a> has a name and a typed signature. The set of batches is fixed when the code compiles.</li>
+    <li>The store crate runs the function as one transaction, or as one <code>db.batch()</code> call on D1.</li>
+    <li>When a batch also writes kernel rows, the kernel gives these rows as a typed value, for example <code>SessionRows</code>. One helper of the store crate writes this value. Thus each feature writes a session with the same statements.</li>
+  </ul>
+  <p><strong>The facade keeps the features equal</strong> (decided on 2026-12-08). The facade has the features <code>postgres</code>, <code>sqlite</code> and <code>d1</code>. Each one adds a store crate. When a pqauth feature is enabled, the facade also enables it in the selected store crate, with a weak dependency feature of cargo. Thus the application lists each feature one time (<a href="02-workspace.html#WS-3">WS-3</a>).</p>
+  <p>We propose this rule for the implementation. You did not decide it.</p>
+  <ul>
+    <li><strong>The builder examines the store when the code compiles.</strong> The <code>store</code> method of the builder accepts a type that implements the trait of each enabled feature. A store with no SQL for an enabled feature does not compile.</li>
+  </ul>
+  <p class="why"><b>Why</b> The compiler checks each statement and each row type against the schema. No code decodes a row by hand, and no <code>Value</code> type is necessary. The traits also keep sqlx types out of the feature crates. Thus the feature crates compile for wasm32.</p>
+  <p class="alt"><b>Trade-off</b> Each repository function has one implementation for Postgres and one for the SQLite files. A new database costs a new store crate with a file for each statement. The conformance suite runs each function against each database, and it makes sure that they give the same results (<a href="09-assurance.html#QA-3">QA-3</a>).</p>
+  <p class="alt"><b>Rejected</b> A small executor port with a <code>Value</code> type, and rows that the code decodes by hand (the earlier draft). A batch as a list of bound statements that the kernel puts together (rejected on 2026-12-08). Such a list must hide the statement type of each driver from the kernel.</p>
+</article>
+
+<article class="decision" id="STO-3">
+  <header><span class="id">STO-3</span><span class="chip agreed">Agreed</span><h3>No interactive transactions in the kernel or milestone 1 features</h3></header>
+  <p>D1 has no interactive transactions. It has only atomic batches. Thus we write all of the library with two patterns that work on all targets:</p>
+  <ul>
+    <li><strong>Atomic batch.</strong> A list of writes that commit together. Each batch is one repository function (<a href="#STO-2">STO-2</a>). Unique and foreign-key constraints enforce the invariants. A constraint violation aborts the batch. Example: one batch creates the user, the password credential and the session. A duplicate email aborts all three writes.</li>
+    <li><strong>Claim, then act.</strong> One conditional update claims a resource. The count of affected rows tells the caller if it won the claim: <code>UPDATE pqauth_challenges SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND expires_at &gt; ?</code>. If the next batch fails, the claim stays in effect and no other request can use the resource. Then the user tries again. A failure always goes in the safe direction.</li>
+  </ul>
+  <p>On sqlx, a batch is a database transaction. On D1, a batch is <code>db.batch()</code>. If an adapter has no transactions, the generic adapter of upstream runs the "transactions" one step after the other, without rollback and without a warning.</p>
+</article>
+
+<article class="decision" id="STO-4">
+  <header><span class="id">STO-4</span><span class="chip agreed">Agreed</span><h3>Each column has the native type of its database</h3></header>
+  <p><strong>The rule (decided on 2026-12-08).</strong> When a database has a native type for a logical type, pqauth always uses that type. The <code>uuid</code> and <code>timestamptz</code> types of Postgres are the examples. A database that has no such type gets the nearest storage form. <a href="#STO-13">STO-13</a> lists the other types that this rule gives. It also gives the one exception that you agreed to: a closed set of values is text with a <code>CHECK</code> constraint, not an <code>ENUM</code> type.</p>
+  <div class="scroll"><table>
+  <thead><tr><th>Logical type</th><th>Postgres</th><th>MySQL</th><th>SQLite and D1</th></tr></thead>
+  <tbody>
+  <tr><td>Identifier (UUIDv7)</td><td><code>uuid</code></td><td><code>binary(16)</code> (milestone 2, we must make sure that it agrees with the MySQL mapping of sqlx)</td><td><code>TEXT</code>, 36 characters, lowercase with hyphens</td></tr>
+  <tr><td>Timestamp</td><td><code>timestamptz</code></td><td><code>datetime(6)</code> in UTC (milestone 2)</td><td><code>INTEGER</code>, Unix microseconds</td></tr>
+  <tr><td>Digest, sealed blob, public key</td><td><code>bytea</code></td><td><code>varbinary</code> / <code>blob</code></td><td><code>BLOB</code></td></tr>
+  <tr><td>Boolean</td><td><code>boolean</code></td><td><code>tinyint(1)</code></td><td><code>INTEGER</code></td></tr>  </tbody></table></div>
+  <p><strong>Identifiers (agreed).</strong> Postgres uses its native <code>uuid</code> type. <code>pqauth-store-postgres</code> enables the <code>uuid</code> feature of sqlx for typed binding. The core also uses the <code>uuid</code> crate to build and format UUIDs (<a href="#STO-5">STO-5</a>, <a href="03-dependencies.html#DEP-2">DEP-2</a>). SQLite and D1 have no UUID type and store the text form. Thus the same statements run on SQLite and D1.</p>
+  <p><strong>Timestamps (agreed on 2026-12-07).</strong> Postgres uses its native <code>timestamptz</code> type. Thus an operator reads dates in the tables, and the date functions of Postgres operate on them. SQLite and D1 have no time type, and they store a count of Unix microseconds in UTC, as a 64-bit integer. The precision is one microsecond in all databases, which is the precision of <code>timestamptz</code>.</p>
+  <ul>
+    <li>In milestone 2, MySQL uses <code>DATETIME(6)</code> in UTC, not an integer (from the rule of 2026-12-08). The range of the MySQL <code>TIMESTAMP</code> type stops in the year 2038. <code>DATETIME</code> keeps no time zone, and pqauth always writes UTC.</li>
+    <li>The kernel removes the digits below one microsecond before it stores a time. Thus a value that the kernel reads back is equal to the value that it stored.</li>
+    <li>pqauth never uses the clock of the database. Each time in a statement is a parameter from the <code>Clock</code> port. Thus the statements are the same for all databases, and only the type of the parameter is different.</li>
+    <li><code>pqauth-store-postgres</code> enables the <code>chrono</code> feature of sqlx for the Postgres type. This is a second feature of sqlx that the earlier draft did not enable.</li>
+    <li>The clock of Workers gives milliseconds. On D1, the three last digits of a stored value are thus zero.</li>
+    <li>D1 gives integers to the Worker as JavaScript numbers. A JavaScript number is exact up to 2<sup>53</sup>. A count of microseconds stays below this limit until the year 2255. We calculated this limit, but we did not test D1.</li>
+  </ul>
+  <p><strong>No JSON (decided on 2026-12-08).</strong> No column holds JSON, and the table above has no type for structured data. Each value is a typed column or a row in a table. <a href="#STO-11">STO-11</a> gives the form of each list. <a href="#STO-12">STO-12</a> puts the data of a flow in typed tables.</p>
+  <p><strong>One exception (decided on 2026-12-08).</strong> A table can hold JSON only if it is an audit trail or a similar record. We read "similar" as a record that the server writes one time and never changes. pqauth has no such table at this time, because the sink of the application stores the audit events (<a href="features/platform.html#PLT-2">PLT-2</a>). Thus no pqauth column holds JSON now. The data of a flow is state, not an audit trail, and the exception does not apply to it.</p>
+  <p class="alt"><b>Rejected</b> Integer milliseconds in all databases (the earlier draft, and the recommendation). RFC 3339 text in all databases. JSON text columns for structured data (the earlier draft).</p>
+</article>
+
+<article class="decision" id="STO-5">
+  <header><span class="id">STO-5</span><span class="chip agreed">Agreed</span><h3>Identifiers are UUID version 7, with no type prefix</h3></header>
+  <p>Each identifier is an RFC 9562 UUIDv7. It contains 48 bits of millisecond time, the version and variant bits, and 74 random bits. We write it in the usual lowercase form, for example <code>0193a5e2-7c3b-7d4e-8f1a-2b3c4d5e6f70</code>. The library generates the identifier. Thus there are no database sequences and no round trip to learn an id. Because of the time order, primary-key inserts stay local in B-tree indexes.</p>
+  <p>Identifiers are not secrets. No part of the system uses the fact that an attacker cannot guess an identifier.</p>
+  <ul>
+    <li><strong>Type safety moves into Rust.</strong> Without a prefix, the wire value does not tell what it identifies. Thus <code>UserId</code>, <code>SessionId</code> and the other identifier types are different newtypes in <code>pqauth-types</code>. The code cannot mix them up. If a client sends an id of the wrong kind, the server does not find it.</li>
+    <li><strong>Secrets keep their prefixes.</strong> <code>pqs_</code>, <code>pqk_</code> and the other bearer-token prefixes (<a href="04-cryptography.html#CRY-5">CRY-5</a>) do not change. They are for secret scanners, not for identification.</li>
+    <li><strong>Generation uses our ports.</strong> pqauth builds each UUIDv7 with the <code>uuid</code> crate, from the clock port and the entropy port. Changed on 2026-12-07 (<a href="03-dependencies.html#DEP-2">DEP-2</a>). Before this change, first-party code built the value.</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> A type prefix with a 26-character time-ordered value (<code>usr_01JE…</code>, the recommendation). A prefixed UUIDv7.</p>
+</article>
+
+<article class="decision" id="STO-6">
+  <header><span class="id">STO-6</span><span class="chip agreed">Agreed</span><h3>Features own their tables and never change kernel tables</h3></header>
+  <p>Upstream plugins add columns to <code>user</code> and <code>session</code> (<code>twoFactorEnabled</code>, <code>activeOrganizationId</code>, <code>role</code>, <code>banned</code>). In pqauth, a feature keeps its data in its own tables. The key of these tables is <code>user_id</code> or <code>session_id</code>, with cascading deletes. The feature gives its data to the rest of the system through the contracts in <a href="05-architecture.html#ARC-5">ARC-5</a>. When you enable or disable a feature, the shape of a kernel table never changes.</p>
+</article>
+
+<article class="decision" id="STO-7">
+  <header><span class="id">STO-7</span><span class="chip agreed">Agreed</span><h3>Migrations: a first-party runner, forward only, with a namespace for each feature</h3></header>
+  <ul>
+    <li>Each store crate holds the migration files of the kernel and of each feature, in one directory for each namespace (<a href="#STO-17">STO-17</a>). You decided this place on 2026-12-08. A feature crate holds no migration. The runner records <code>(namespace, version, checksum, applied_at)</code> in <code>pqauth_migrations</code>.</li>
+    <li>The same runner works over sqlx and D1. That is why we do not use the migrator of sqlx. The logic of the runner is in <code>pqauth-store-sql</code>, and each store crate gives it a small driver.</li>
+    <li>The runner sends the migration files with the runtime API of sqlx. A checked macro cannot examine a statement before its tables exist.</li>
+    <li>Migrations never run without an explicit call. The application calls <code>auth.migrate().await</code> or runs the <code>auth migrate</code> command (<a href="features/platform.html#PLT-3">PLT-3</a>). The command <code>auth migrate --plan</code> prints the SQL for review or for use with an external migration tool.</li>
+    <li>At startup, the library compares the applied versions with the embedded versions. If the schema is older than the embedded versions, the library does not serve requests.</li>
+    <li>Each table name starts with <code>pqauth_</code>. The application cannot change this prefix, because the SQL text is fixed when the code compiles (changed on 2026-12-08, <a href="#STO-18">STO-18</a>). On Postgres, the tables can be in a separate schema (<a href="#STO-16">STO-16</a>).</li>
+  </ul>
+</article>
+
+<article class="decision" id="STO-8">
+  <header><span class="id">STO-8</span><span class="chip agreed">Agreed</span><h3>Secondary storage is a key-value port for counters and caches, never for sessions</h3></header>
+<pre><code>pub trait KeyValue: MaybeSend + MaybeSync {
+    fn get&lt;'a&gt;(&amp;'a self, key: &amp;'a str) -&gt; BoxFuture&lt;'a, Result&lt;Option&lt;Vec&lt;u8&gt;&gt;, KvError&gt;&gt;;
+    fn set&lt;'a&gt;(&amp;'a self, key: &amp;'a str, value: &amp;'a [u8], ttl: Duration) -&gt; BoxFuture&lt;'a, Result&lt;(), KvError&gt;&gt;;
+    fn delete&lt;'a&gt;(&amp;'a self, key: &amp;'a str) -&gt; BoxFuture&lt;'a, Result&lt;(), KvError&gt;&gt;;
+    /// Atomic add within a window that starts at the first increment.
+    fn increment&lt;'a&gt;(&amp;'a self, key: &amp;'a str, window: Duration) -&gt; BoxFuture&lt;'a, Result&lt;u64, KvError&gt;&gt;;
+}</code></pre>
+  <div class="scroll"><table>
+  <thead><tr><th>Implementation</th><th>Use</th><th>Milestone</th></tr></thead>
+  <tbody>
+  <tr><td>In-memory (kernel, bounded size)</td><td>Single-instance deployments and tests</td><td><span class="chip ms">M1</span></td></tr>
+  <tr><td>SQL-backed (upsert on a counters table)</td><td>Multi-instance deployments without Redis, and D1</td><td><span class="chip ms">M1</span></td></tr>
+  <tr><td>Workers (a Durable Object for all counters and locks). KV only for cache entries, because Workers KV has no atomic increment.</td><td>Cloudflare</td><td><span class="chip ms">M1</span></td></tr>
+  <tr><td>Redis</td><td>High-volume rate limiting, session cache</td><td><span class="chip later">M2</span></td></tr>
+  </tbody></table></div>
+  <p>No security-critical data is only in the key-value store. Sessions, challenges and known-device records are always in the primary SQL database. Upstream calls this port secondary storage, but our port has a smaller job. Upstream lets the port hold the sessions.</p>
+  <ul>
+    <li><strong>Counters on Workers</strong> (decided on 2026-12-07). <code>pqauth-kv-workers</code> keeps all counters and locks in a Durable Object, which gives an exact count for all locations. The rate-limiting binding of Cloudflare is not an implementation of this port. Its count is approximate and separate in each location, it returns only yes or no, and its window is 10 or 60 seconds. We read this on the Cloudflare page on 2026-12-07.</li>
+    <li>An application can put the binding before pqauth as a first filter for the limit by client address. The SQL-backed implementation on D1 stays available for a deployment without a Durable Object.</li>
+    <li><strong>Reference server.</strong> The Redis implementation uses only get, set with expiry, delete and atomic increment. Thus each server that uses the Redis protocol works. CI tests against Valkey.</li>
+    <li><strong>A separate SQL target.</strong> The SQL-backed implementation has its own pool. This pool can point at a database that is not the primary database. Examples: a Postgres unlogged table, or a separate SQLite file. Thus the counter writes do not go to the main database.</li>
+    <li><strong>When the server cannot connect to the store,</strong> each instance uses its own in-memory counters until the store is available again. The instance also emits an alert event. Sign-in continues to work. The limits become weaker by a factor equal to the number of instances, but the limits are always present.
+      <ul>
+        <li>We rejected the option to refuse requests. With that option, a person who can stop the store can then lock out all users.</li>
+        <li>We also rejected the option to accept requests without limits.</li>
+        <li>Cache reads count an outage as a miss.</li>
+      </ul></li>
+    <li><strong>No other backends from us.</strong> We leave DynamoDB, MongoDB and similar stores to the applications. The port has only four methods.</li>
+  </ul>
+</article>
+
+<article class="decision" id="STO-9">
+  <header><span class="id">STO-9</span><span class="chip agreed">Agreed</span><h3>An explicit maintenance call removes expired rows</h3></header>
+  <p>The library starts no background threads. <code>auth.maintenance().await</code> deletes expired sessions, challenges and counters in bounded batches. The tokio runtime crate gives an optional interval task. On Workers, a scheduled handler calls the maintenance function. The library always enforces expiry when it reads a row. Thus if maintenance does not run, the cost is disk space, not security.</p>
+  <p>If the application set a retention time, the same call purges the users and the organizations that were deleted before that time (<a href="#STO-19">STO-19</a>).</p>
+  <p>The same call does the scheduled work of the features. It starts a signing-key rotation that is due (<a href="features/tokens.html#TOK-2">TOK-2</a>), and it sends the expiry notices for API keys (<a href="features/tokens.html#AKY-1">AKY-1</a>). If maintenance does not run, the keys do not rotate and the notices do not go out.</p>
+</article>
+
+<article class="decision" id="STO-10">
+  <header><span class="id">STO-10</span><span class="chip agreed">Agreed</span><h3>Postgres, SQLite and D1 in milestone 1, and MySQL in milestone 2</h3></header>
+  <p>MySQL does not have <code>RETURNING</code>. MariaDB has it for <code>INSERT</code> and for a <code>DELETE</code> from one table. The two databases also have different rules for upserts and index length. Thus they must have their own SQL files and their own CI job.</p>
+  <p>They come in milestone 2, as the new crate <code>pqauth-store-mysql</code>. A new store crate does not change a Postgres file or a SQLite file. Until milestone 2, the facade has no <code>mysql</code> feature.</p>
+  <p class="alt"><b>Rejected</b> MySQL at the first release. No MySQL support at all.</p>
+</article>
+
+<article class="decision" id="STO-11">
+  <header><span class="id">STO-11</span><span class="chip agreed">Agreed</span><h3>Each list is a set of rows in a child table</h3></header>
+  <p>No column holds JSON (<a href="#STO-4">STO-4</a>). Thus each list of the earlier draft is a set of rows. You decided on 2026-12-08 that a scope list is also rows. We propose the table names and the columns.</p>
+  <div class="scroll"><table>
+  <thead><tr><th>Data</th><th>Form</th></tr></thead>
+  <tbody>
+  <tr><td>The sign-in methods of a session</td><td>The table <code>pqauth_session_methods</code>: <code>session_id</code> (cascade), <code>method</code>, <code>strength</code>, <code>at</code>. The primary key is <code>(session_id, method)</code>. When a user repeats a method, the server updates <code>at</code>.</td></tr>
+  <tr><td>The roles of an invitation</td><td>The table <code>pqauth_invitation_roles</code>: <code>invitation_id</code> (cascade), <code>role</code></td></tr>
+  <tr><td>The redirect URIs and the post-logout URIs of an OAuth client</td><td>The table <code>pqauth_oauth_client_uris</code>: <code>client_id</code> (cascade), <code>kind</code>, <code>uri</code></td></tr>
+  <tr><td>The public keys of an OAuth client</td><td>The table <code>pqauth_oauth_client_keys</code>: <code>client_id</code> (cascade), <code>kid</code>, <code>algorithm</code>, <code>public_key</code>. The server parses a JWKS when the client registers, and it stores each key as a row. A JWKS URI is a text column.</td></tr>
+  <tr><td>The grant types of an OAuth client</td><td>One boolean column for each grant type</td></tr>
+  <tr><td>The resources of an OAuth grant</td><td>The table <code>pqauth_oauth_grant_resources</code>: <code>grant_id</code> (cascade), <code>resource_id</code></td></tr>
+  <tr><td>The transports of a passkey (milestone 2)</td><td>The table <code>pqauth_passkey_transports</code>: <code>passkey_id</code> (cascade), <code>transport</code>. WebAuthn recommends that the relying party also stores the values that it does not know.</td></tr>
+  <tr><td>A scope list</td><td>One child table for each item that has a scope list: the parent identifier (cascade) and <code>scope</code>. The primary key is the two columns together.</td></tr>
+  </tbody></table></div>
+  <p><strong>The session row.</strong> The session row gets a <code>classical</code> boolean. It is true when one method of the session is classical (<a href="features/sessions.html#SES-4">SES-4</a>). The row already has <code>assurance</code> and <code>fresh_assurance</code>. Thus a request reads only the session row, and only the routes that show the methods read the method rows.</p>
+  <p><strong>Scope lists.</strong> Nine items have a scope list. Seven are durable, and two are flow tables of <a href="#STO-12">STO-12</a>.</p>
+  <div class="scroll"><table>
+  <thead><tr><th>Item</th><th>Child table</th><th>Parent key</th></tr></thead>
+  <tbody>
+  <tr><td>An identity of a provider</td><td><code>pqauth_identity_scopes</code></td><td><code>identity_id</code></td></tr>
+  <tr><td>An API key of a user</td><td><code>pqauth_api_key_scopes</code></td><td><code>api_key_id</code></td></tr>
+  <tr><td>An API key of an organization</td><td><code>pqauth_organization_api_key_scopes</code></td><td><code>api_key_id</code></td></tr>
+  <tr><td>An OAuth client</td><td><code>pqauth_oauth_client_scopes</code></td><td><code>client_id</code></td></tr>
+  <tr><td>An OAuth resource</td><td><code>pqauth_oauth_resource_scopes</code></td><td><code>resource_id</code></td></tr>
+  <tr><td>An OAuth grant</td><td><code>pqauth_oauth_grant_scopes</code></td><td><code>grant_id</code></td></tr>
+  <tr><td>A stored access token</td><td><code>pqauth_oauth_access_token_scopes</code></td><td>The key of the access token row</td></tr>
+  <tr><td>An authorization request</td><td><code>pqauth_oauth_authorization_request_scopes</code></td><td><code>challenge_id</code></td></tr>
+  <tr><td>An authorization code</td><td><code>pqauth_oauth_authorization_code_scopes</code></td><td><code>challenge_id</code></td></tr>
+  </tbody></table></div>
+  <ul>
+    <li>The server validates each scope name before it stores the rows. A scope name cannot contain a space (RFC 6749).</li>
+    <li>The batch that writes the parent row also writes its scope rows (<a href="#STO-2">STO-2</a>). On Postgres, one statement inserts all the rows from an array parameter. On SQLite and D1, the batch has one statement for each row.</li>
+    <li>A function that reads the parent gets its scopes in the same statement (<a href="#STO-15">STO-15</a>).</li>
+    <li>The cost is one row for each scope each time the server stores an access token. Maintenance removes these rows with the token (<a href="#STO-9">STO-9</a>).</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> One column for a scope list: <code>text[]</code> on Postgres, and text with spaces on SQLite and D1 (the recommendation). Rows for the durable items and one text column for the access token.</p>
+</article>
+
+<article class="decision" id="STO-12">
+  <header><span class="id">STO-12</span><span class="chip agreed">Agreed</span><h3>The data of a flow is in a typed table of the feature</h3></header>
+  <p>The <code>payload</code> column of <code>pqauth_challenges</code> held JSON. This column kept the data of a flow between two requests. Examples are the PKCE verifier of an OAuth sign-in, the scopes of an authorization code, and the new address of an email change.</p>
+  <p>No column holds JSON (<a href="#STO-4">STO-4</a>). Two forms were possible, and you selected typed tables on 2026-12-08:</p>
+  <ul>
+    <li><strong>Typed tables (selected).</strong> Each feature has one table for each flow that keeps data. The key of a row is the challenge identifier, with a cascade. The challenge row has no payload column. The feature seals only the secret columns.</li>
+    <li><strong>One sealed byte column (rejected).</strong> The feature encodes its data in a binary layout that starts with a version byte. The kernel seals the bytes. The database and the operator cannot read them.</li>
+  </ul>
+  <p>These rules apply to each flow table:</p>
+  <ul>
+    <li>The primary key is <code>challenge_id</code>. It is a foreign key to <code>pqauth_challenges</code> with a cascade (<a href="#STO-14">STO-14</a>). Thus the cleanup of expired challenges also removes the flow rows.</li>
+    <li>One batch creates the challenge row and the flow row.</li>
+    <li>The kernel claims the challenge with its conditional update (<a href="05-architecture.html#ARC-6">ARC-6</a>). Then the feature reads its row with the identifier of the challenge.</li>
+    <li>The feature seals only the secret columns, for example the PKCE verifier.</li>
+    <li>A flow that keeps no data has no table. Examples are a password reset and the verification of the address of a user that exists.</li>
+  </ul>
+  <p>Milestone 1 has nine flow tables. The names and the columns are a first list. We propose them, and you did not decide them.</p>
+  <div class="scroll"><table>
+  <thead><tr><th>Owner</th><th>Table</th><th>Columns after <code>challenge_id</code></th></tr></thead>
+  <tbody>
+  <tr><td>kernel</td><td><code>pqauth_pending_sign_ins</code></td><td>The first method, its strength and its time, the <code>persistent</code> flag, and the known device (nullable). The pending second factor and the device confirmation use this table.</td></tr>
+  <tr><td>credentials</td><td><code>pqauth_pending_sign_ups</code></td><td>The address, the name (nullable), and the digest of the invitation token (nullable)</td></tr>
+  <tr><td>credentials</td><td><code>pqauth_pending_email_changes</code></td><td>The new address and its normalized form</td></tr>
+  <tr><td>passwordless</td><td><code>pqauth_pending_email_sign_ins</code></td><td>The address, and the name (nullable) for a new user</td></tr>
+  <tr><td>passwordless</td><td><code>pqauth_handoffs</code></td><td>The source session (cascade), and the PKCE challenge</td></tr>
+  <tr><td>oauth-client</td><td><code>pqauth_oauth_states</code></td><td>The provider, the sealed PKCE verifier, <code>sealed_key_version</code> (<a href="04-cryptography.html#CRY-6">CRY-6</a>), the nonce, the redirect targets, the user who links (nullable, cascade), and the session of a step-up (nullable, cascade)</td></tr>
+  <tr><td>oauth-provider</td><td><code>pqauth_oauth_authorization_requests</code></td><td>The client (cascade), the redirect URI, the resource, the <code>state</code>, the PKCE challenge, the nonce, <code>prompt</code> (nullable) and <code>max_age</code> (nullable). <code>continue</code> reads these two columns after each redirect (<a href="features/oauth-provider.html#OAP-7">OAP-7</a>). The scopes are rows in a child table (<a href="#STO-11">STO-11</a>).</td></tr>
+  <tr><td>oauth-provider</td><td><code>pqauth_oauth_authorization_codes</code></td><td>The client (cascade), the session (cascade), the redirect URI, the resource, the PKCE challenge, the nonce and the authentication time. The scopes are rows in a child table.</td></tr>
+  <tr><td>oauth-provider</td><td><code>pqauth_oauth_logout_requests</code></td><td>The session (cascade), the client (nullable, cascade), the post-logout URI and the <code>state</code></td></tr>
+  </tbody></table></div>
+  <p>The invitation token in <code>pqauth_pending_sign_ups</code> is a digest, not a foreign key. The credentials feature does not depend on the organizations feature, thus it cannot name the invitation table. Passkeys add <code>pqauth_webauthn_ceremonies</code> in milestone 2.</p>
+  <p class="why"><b>Why</b> The database checks the type of each value, and it removes the rows of a deleted client or session. A sealed byte column hides each type from the database, which is against the rule of <a href="#STO-4">STO-4</a>.</p>
+  <p class="alt"><b>Rejected</b> One sealed byte column with a binary layout. A JSON payload column (the earlier draft).</p>
+</article>
+
+<article class="decision" id="STO-14">
+  <header><span class="id">STO-14</span><span class="chip agreed">Agreed</span><h3>Each reference is a foreign key that the database enforces</h3></header>
+  <p>You decided this on 2026-12-08. Each column that holds the identifier of a row in a different table has a <code>FOREIGN KEY</code> constraint. No reference exists only in the code.</p>
+  <ul>
+    <li><strong>Each foreign key names its delete action.</strong> Data that belongs to the parent uses <code>CASCADE</code>: sessions, credentials, factors, memberships and flow rows. A column that records an actor uses <code>SET NULL</code>: the inviter, the administrator who applied a ban, the member who created a key of an organization. Thus the record stays when the actor goes (decided on 2026-12-08).</li>
+    <li><strong>The audit events keep the actor.</strong> The events of the application still hold the identifier of a deleted actor (<a href="features/platform.html#PLT-2">PLT-2</a>). Each feature page will list the delete action of each column.</li>
+    <li><strong>Each foreign key column has an index.</strong> Postgres does not create this index, and without it each delete of a parent row reads all of the child table.</li>
+    <li><strong>Postgres and D1 always enforce foreign keys.</strong> A query cannot disable the checks on D1.</li>
+    <li><strong>SQLite does not enforce them by default.</strong> Each connection must run <code>PRAGMA foreign_keys = ON</code>. The store sets this value on each connection, and it does not depend on the default of sqlx. At startup, the store reads the value back. If the value is off, the library does not serve requests.</li>
+    <li><strong>The direction follows the crate graph.</strong> A feature table can reference a kernel table, and a table of a feature that its crate depends on (<a href="02-workspace.html#WS-2">WS-2</a>). A kernel table never references a feature table (<a href="#STO-6">STO-6</a>).</li>
+    <li><strong>One column never holds two types of reference.</strong> The <code>subject</code> column of the challenge table held a user id or a digest of an address. It becomes two columns: <code>user_id</code> (a foreign key) and <code>subject_digest</code>.</li>
+    <li><strong>A batch writes the parent row first.</strong> pqauth does not defer the checks.</li>
+  </ul>
+  <p><strong>What the cascade gives.</strong> A usual deletion is a soft delete and removes no user row (<a href="#STO-19">STO-19</a>). When pqauth purges a user, it deletes the user row, and the database removes the rows of that user in each table. This includes the tables of a feature that is not in the build but has tables in the database. The earlier draft removed these rows with a list of deletes in one batch (<a href="features/credentials.html#CRD-10">CRD-10</a>).</p>
+  <p><strong>What the cascade does not replace.</strong> A feature examines its own rules before a delete. For example, the organizations feature refuses to remove the last owner (<a href="features/organizations.html#ORG-4">ORG-4</a>).</p>
+  <p><strong>A reference between two features</strong> (decided on 2026-12-08). Sometimes a row of one feature must reference a row of a different feature, and neither crate depends on the other. Then a third crate that depends on the two owns that table. The key of an organization is the example: <code>pqauth-organization-api-keys</code> depends on the organizations feature and owns its table (<a href="features/tokens.html#AKY-3">AKY-3</a>). No migration depends on a pair of features.</p>
+  <p class="alt"><b>Rejected</b> References that only the code examines, as the generic adapter of upstream permits. For an actor column: <code>RESTRICT</code>, <code>CASCADE</code>, and a different action for each column.</p>
+</article>
+
+<article class="decision" id="STO-19">
+  <header><span class="id">STO-19</span><span class="chip agreed">Agreed</span><h3>A deletion is a soft delete, and a purge is a separate step with three checks</h3></header>
+  <p>You decided this on 2026-12-09. A user and an organization have three states.</p>
+  <div class="scroll"><table>
+  <thead><tr><th>State</th><th>What it is</th><th>How a row gets there</th></tr></thead>
+  <tbody>
+  <tr><td>Active</td><td>The usual state</td><td>Sign-up, or a restore</td></tr>
+  <tr><td>Deleted</td><td>The row stays, with a time in <code>deleted_at</code>. Nothing can authenticate with it. A restore is possible.</td><td><code>delete</code>, which is the usual deletion</td></tr>
+  <tr><td>Purged</td><td>The row and all that it owns are gone. No restore is possible.</td><td><code>purge</code>, only from the deleted state</td></tr>
+  </tbody></table></div>
+  <p><strong>The soft delete.</strong></p>
+  <ul>
+    <li><strong>Only users and organizations have it.</strong> They are the two owners of data. A session, a token and a challenge stay rows that the server removes, because a revoked credential must not stay.</li>
+    <li><strong>It fails in the safe direction.</strong> One batch sets <code>deleted_at</code> and removes the sessions, the known devices and the OAuth tokens of the user.</li>
+    <li><strong>Owned data stays but is inactive.</strong> The password, the factors, the memberships and the API keys stay. They do not operate while their owner is deleted, and a restore brings them back.</li>
+    <li><strong>The request path has no new round trip.</strong> The session statement already joins the user (<a href="#STO-15">STO-15</a>), and it gets one condition on <code>deleted_at</code>.</li>
+    <li><strong>A deleted user looks like no user.</strong> Sign-in gives <code>invalid_credentials</code>, with the same work and the same time as for an unknown address.</li>
+    <li><strong>The address stays reserved until the purge.</strong> The unique constraint on the address does not change. Thus a restore cannot conflict with a new account.</li>
+    <li><strong>A restore does not sign the user in.</strong> The user signs in again with the credentials that stayed.</li>
+  </ul>
+  <p><strong>The purge has three checks.</strong></p>
+  <ol>
+    <li><strong>State.</strong> Only a deleted row can be purged. An active user cannot be purged in one step.</li>
+    <li><strong>Plan.</strong> The application first calls <code>plan_purge</code>. The result lists the number of rows in each table that the purge removes, and each row that only loses its actor. The plan expires after 5 minutes, and the purge call must pass it back.</li>
+    <li><strong>Permission.</strong> The admin route has its own permission, <code>user:purge</code>, and it must have a fresh session at assurance 2. The <code>user:delete</code> permission does not permit a purge.</li>
+  </ol>
+  <p><strong>What the purge does.</strong> It deletes the row. The foreign keys then remove all owned data with <code>CASCADE</code>, and they set each actor column to null (<a href="#STO-14">STO-14</a>). You confirmed <code>SET NULL</code> for actor columns on 2026-12-09. Thus a ban or a key of an organization stays when the purge removes the person who created it.</p>
+  <p><strong>A purge is never automatic by default.</strong> The application can set a retention time. Then the maintenance call purges each row that was deleted before that time (<a href="#STO-9">STO-9</a>). The documentation says that a soft delete is not erasure under data-protection law, and that only a purge removes the personal data.</p>
+  <p><strong>The main risk is a statement that does not examine <code>deleted_at</code>.</strong></p>
+  <ul>
+    <li>An <code>xtask</code> check reads the SQL files. Each statement that reads a user or an organization must examine <code>deleted_at</code>, or be in a committed list of exceptions. The functions for restore, purge and the administrator list are such exceptions.</li>
+    <li>The conformance suite runs each repository function with a deleted user and with a deleted organization (<a href="09-assurance.html#QA-3">QA-3</a>).</li>
+  </ul>
+  <p>The plan lifetime, the name of the permission and the retention setting are proposals that you accepted with the model.</p>
+  <p class="alt"><b>Rejected</b> A deletion that removes the row at once (the earlier draft). <code>CASCADE</code> for actor columns at a purge. A purge that the server refuses while a row names the user as its actor.</p>
+</article>
+
+<article class="decision" id="STO-15">
+  <header><span class="id">STO-15</span><span class="chip agreed">Agreed</span><h3>Joins are a primary function of the store, not an option</h3></header>
+  <p>You decided this on 2026-12-08. Upstream added joins to its generic adapter in version 1.4. They are off by default (<code>advanced.database.joins</code>). Without them, upstream runs one query for each table and puts the results together in the application.</p>
+  <p>pqauth has no generic adapter. Each repository function runs SQL files that we wrote for it (<a href="#STO-2">STO-2</a>, <a href="#STO-17">STO-17</a>). Thus a join is a usual statement, and no setting enables it.</p>
+  <ul>
+    <li><strong>The rule.</strong> When a repository function must have rows from two or more tables, it reads them in one statement with a join. It does not run one query for each table.</li>
+    <li><strong>The request path.</strong> The kernel finds the session and its user with one join on the token digest. Thus a usual request costs one database round trip.</li>
+    <li><strong>Features.</strong> A feature joins its tables with the kernel tables and with the tables of the features that it depends on. Examples are the members of an organization with their user rows, an invitation with its organization, and a grant with its client.</li>
+    <li><strong>Lists.</strong> A function that returns a list with its child rows uses one join, not one query for each item. An example is the list of sessions with their methods.</li>
+    <li><strong>Tests.</strong> The store conformance suite runs each join against each database. It also counts the statements of each repository function, and a function that runs one query for each row fails the test.</li>
+  </ul>
+  <p><strong>One limit (decided on 2026-12-08).</strong> The kernel cannot name a feature table. Thus a <code>SessionEnricher</code> of a feature is a second statement on the request path (<a href="05-architecture.html#ARC-5">ARC-5</a>). At this time, only the preferred organization uses it. The cost is one more round trip, and only when the organizations feature is enabled. The session statement of the kernel stays fixed SQL.</p>
+  <p class="alt"><b>Rejected</b> Joins as an option that the operator enables, as in upstream. A join fragment that a feature adds to the session statement of the kernel. With that design, pqauth composes SQL when the server starts, and that SQL is harder to review and to test.</p>
+</article>
+
+<article class="decision" id="STO-16">
+  <header><span class="id">STO-16</span><span class="chip agreed">Agreed</span><h3>On Postgres, the application can put the tables in a separate schema</h3></header>
+  <p>You decided this on 2026-12-08. The store has an optional setting for Postgres:</p>
+<pre><code>.store(PgStore::new(pool).schema("auth")?)    // optional, the default is no schema name</code></pre>
+  <ul>
+    <li><strong>Default.</strong> Without the setting, pqauth does not examine the schema. Postgres uses the search path of the connection, which is usually <code>public</code>.</li>
+    <li><strong>With the setting.</strong> All pqauth tables must be in that schema: the kernel tables, the feature tables and <code>pqauth_migrations</code>. A table is then <code>auth.pqauth_users</code>.</li>
+    <li><strong>Other databases.</strong> SQLite and D1 have no schemas, and their store types do not have this setting. For MySQL, a schema is a database, and we decide this in milestone 2.</li>
+  </ul>
+  <p>The procedure changed on 2026-12-08, because the SQL text is fixed when the code compiles (<a href="#STO-18">STO-18</a>). We propose these rules. You did not decide them.</p>
+  <ul>
+    <li><strong>The SQL files name no schema.</strong> Postgres finds each table through the search path of the connection.</li>
+    <li><strong>The operator sets the search path.</strong> The default search path of Postgres is <code>"$user", public</code>. Thus a database role with the same name as the schema finds the tables with no other setting. The operator can also set the search path of the role (<code>ALTER ROLE … SET search_path</code>).</li>
+    <li><strong>We recommend a pool for pqauth with its own role.</strong> If the application gives its own pool to pqauth, the search path also applies to the queries of the application.</li>
+    <li><strong>The setting is a check.</strong> At startup, the store asks Postgres for the schema that holds <code>pqauth_migrations</code> on this connection. If the result is not the schema of the setting, the library does not serve requests.</li>
+    <li><strong>The name is strict.</strong> The schema name has only lower-case letters, digits and underscores, with a maximum of 63 characters.</li>
+    <li><strong>Migrations.</strong> <code>auth migrate</code> creates the schema if it does not exist and the role has the permission. The runner sets the search path only for its own transaction (<code>SET LOCAL</code>). Thus the new tables go into the schema, and no connection keeps a changed setting. <code>auth migrate --plan</code> prints these statements with the others.</li>
+    <li><strong>No objects outside the schema.</strong> pqauth creates no types, functions or extensions. Thus the schema contains all that pqauth owns in the database.</li>
+    <li><strong>One CI job uses a schema that is not <code>public</code>.</strong> This job shows that no file names a schema.</li>
+  </ul>
+  <p>We did not test the search path of a role through a connection pooler. This test is necessary before slice 1.1 is complete. We read the documentation of PostgreSQL and of PgBouncer on 2026-12-09, with these results:</p>
+  <ul>
+    <li>PostgreSQL applies a setting of a role when a session starts for that role.</li>
+    <li>PgBouncer keeps one pool for each pair of user and database, and each server connection logs in as that user. Thus the setting of the role applies to each server connection. This is our conclusion, and the PgBouncer page does not say it directly.</li>
+    <li>In transaction mode, PgBouncer does not support a <code>SET</code> at the session level. The migrations use <code>SET LOCAL</code>, which stays in one transaction.</li>
+    <li>From PostgreSQL 18, PgBouncer tracks <code>search_path</code> by default. Before version 18, PgBouncer can set the parameter back to "its default" for a client that did not send it. The page does not say if this default is the value of the role. The test must use PostgreSQL 17 and PostgreSQL 18.</li>
+  </ul>
+  <p class="why"><b>Why</b> The operator can give the database role of pqauth access to one schema only. The application can also keep its own role away from the tables of pqauth. A table of the application can still have a foreign key to <code>auth.pqauth_users</code>, because Postgres permits a reference between schemas.</p>
+  <p class="alt"><b>Rejected</b> A schema name in the text of each statement, which the store adds at startup. This was the first proposal of this record. The checked macros do not permit it.</p>
+</article>
+
+<article class="decision" id="STO-17">
+  <header><span class="id">STO-17</span><span class="chip agreed">Agreed</span><h3>Each SQL statement is in its own <code>.sql</code> file</h3></header>
+  <p>You decided this on 2026-12-08. The Rust source holds no SQL text.</p>
+  <ul>
+    <li><strong>One statement in each file.</strong> The name of the file is the name of the repository function, for example <code>session_find_by_digest.sql</code>. A batch has one file for each of its statements.</li>
+    <li><strong>One crate for each database.</strong> The files are in the <code>sql/</code> directory of <code>pqauth-store-postgres</code> and of <code>pqauth-store-sqlite</code>, with one directory for the kernel and one for each feature. The column types of the two databases are different (<a href="#STO-4">STO-4</a>), thus no file is for two databases.</li>
+    <li><strong>D1 uses the SQLite files.</strong> Thus these files use only the <code>?</code> parameter, which sqlx and D1 accept.</li>
+    <li><strong>Migrations are also files.</strong> They are in the <code>migrations/</code> directory of each store crate, with one directory for each namespace (<a href="#STO-7">STO-7</a>).</li>
+    <li><strong>Each file starts with a comment.</strong> The comment gives the purpose of the statement and its parameters in order.</li>
+    <li><strong>CI enforces the rule.</strong> A check fails if a Rust file contains a SQL statement as a string. A second check fails if a <code>.sql</code> file has no caller, or has more than one statement.</li>
+  </ul>
+<pre><code>crates/storage/postgres/
+├─ Cargo.toml
+├─ sqlx.toml                       # gives the build variable its own name (STO-18)
+├─ .sqlx/                          # the committed data for the check, also in the published crate
+├─ migrations/
+│  ├─ kernel/0001_init.sql
+│  └─ credentials/0001_init.sql
+├─ sql/
+│  ├─ kernel/session_find_by_digest.sql
+│  └─ credentials/password_find_by_user.sql
+└─ src/
+   ├─ kernel.rs                    # impl SessionStore for PgStore, …
+   └─ credentials.rs               # compiled only with the credentials feature</code></pre>
+  <p>The checked macros of sqlx read these files (<a href="#STO-18">STO-18</a>).</p>
+  <p class="alt"><b>Rejected</b> SQL strings in the Rust source (the earlier draft). A statement macro that made the text of each database from one source (the earlier draft).</p>
+</article>
+
+<article class="decision" id="STO-18">
+  <header><span class="id">STO-18</span><span class="chip agreed">Agreed</span><h3>The checked macros of sqlx run each query on Postgres and SQLite</h3></header>
+  <p>You decided this on 2026-12-08. Each repository function on Postgres and SQLite calls <code>sqlx::query_file_as!</code>, or <code>sqlx::query_file!</code> for a statement that returns no rows. The compiler checks the statement, its parameters and its row type against the schema.</p>
+  <p>We examined the documentation of sqlx 0.9.1 on 2026-12-08. These facts control the design:</p>
+  <ul>
+    <li>The macro checks the statement against a database, or against data in a <code>.sqlx</code> directory that <code>cargo sqlx prepare</code> writes.</li>
+    <li>The SQL text is fixed when the code compiles.</li>
+    <li>One crate can use the macros for one type of database only.</li>
+    <li>D1 is not a database of sqlx. Thus the macros do not operate on D1.</li>
+    <li>For Postgres, the macro knows if a column can be null only when the column comes directly from a table. The documentation says that this is not reliable with an outer join. A mistake gives an error when the query runs.</li>
+  </ul>
+  <p><strong>What this decision changed.</strong></p>
+  <ul>
+    <li><strong>Crates.</strong> <code>pqauth-store-sqlx</code> became <code>pqauth-store-postgres</code> and <code>pqauth-store-sqlite</code> (<a href="#STO-1">STO-1</a>). Repository traits replaced the executor port and its <code>Value</code> type (<a href="#STO-2">STO-2</a>).</li>
+    <li><strong>Table names.</strong> The table prefix is always <code>pqauth_</code> (<a href="#STO-7">STO-7</a>). A separate Postgres schema comes from the search path, not from the statement text (<a href="#STO-16">STO-16</a>).</li>
+    <li><strong>Dependencies.</strong> The <code>macros</code> and <code>sqlx-toml</code> features of sqlx are in the build of each application that uses Postgres or SQLite (<a href="03-dependencies.html#DEP-1">DEP-1</a>).</li>
+  </ul>
+  <p><strong>The build of an application.</strong></p>
+  <ul>
+    <li>Each published store crate carries its <code>.sqlx</code> data. Thus an application builds with no database and no network.</li>
+    <li>An application usually has its own <code>DATABASE_URL</code>, and sqlx prefers this variable to the <code>.sqlx</code> data. Thus each store crate has a <code>sqlx.toml</code> file that gives the variable a different name: <code>PQAUTH_SQLX_POSTGRES_URL</code> or <code>PQAUTH_SQLX_SQLITE_URL</code>. Only a contributor to pqauth sets these variables.</li>
+    <li>We read the source of the macro on 2026-12-09 (the main branch, not the 0.9.1 tag). The macro looks for the query data in three places, in this sequence. The first is the directory in <code>SQLX_OFFLINE_DIR</code>. The second is the <code>.sqlx</code> directory next to the manifest of the crate that compiles. The third is the <code>.sqlx</code> directory at the workspace root.</li>
+    <li>For a crate from the registry, the second place is the directory of that crate. Thus a published store crate must contain its own <code>.sqlx</code> directory.</li>
+    <li>Make the query data with <code>cargo sqlx prepare</code> in the directory of each store crate, and not with <code>--workspace</code>. The <code>--workspace</code> option writes one directory at the workspace root, and <code>cargo package</code> does not put that directory into a crate.</li>
+    <li>The source also shows that a database URL has priority over the query data when the offline variable is not set. Thus the renamed variable in <code>sqlx.toml</code> is necessary. The macro reads <code>sqlx.toml</code> from the directory of the crate, thus the published crate must contain this file also.</li>
+    <li>This is a result from the source, not from a build. The build test of <a href="09-assurance.html#QA-12">QA-12</a> (step 5) must still show it before we write the store crates.</li>
+  </ul>
+  <p><strong>The build of pqauth.</strong></p>
+  <ul>
+    <li>A usual build of a contributor uses the committed <code>.sqlx</code> data, with no database.</li>
+    <li>A contributor who changes a <code>.sql</code> file or a migration runs <code>cargo xtask db prepare</code>. This command starts a database, applies the migrations and writes the <code>.sqlx</code> data again (<a href="09-assurance.html#QA-16">QA-16</a>).</li>
+    <li>CI fails if the committed data does not agree with the files and the schema.</li>
+  </ul>
+  <p><strong>Nullable columns and type overrides.</strong> A statement with an outer join or an expression gives each such column an explicit override in its alias (<code>"name?"</code> or <code>"name!"</code>). The conformance suite has one test with a null value for each column that can be null.</p>
+  <p><strong>D1.</strong> We propose these rules. You did not decide them.</p>
+  <ul>
+    <li><code>pqauth-store-sqlite</code> holds the SQLite files and one row type for each statement. Its dependency on sqlx is optional.</li>
+    <li><code>pqauth-store-d1</code> depends on that crate without sqlx. It runs the same files and uses the same row types.</li>
+    <li>A declarative macro (<code>macro_rules!</code>) defines each row type and its D1 decoder from one list of fields. Thus the two decoders cannot disagree, and no procedural macro of ours is necessary.</li>
+    <li>The D1 decoder reads the columns by position. Thus an override in an alias has no effect on it. We read the source of the <code>worker</code> crate on 2026-12-09. The function <code>raw&lt;T&gt;()</code> returns <code>Vec&lt;Vec&lt;T&gt;&gt;</code>, one inner list for each row, in column order. The function <code>raw_js_value()</code> returns each row with no conversion.</li>
+    <li>D1 gives a <code>BLOB</code> to the Worker as an array of numbers, and it gives each integer as a JavaScript number. A JavaScript number is exact only to 2<sup>53</sup>. Thus no integer column of pqauth can hold a larger value on D1. A timestamp in Unix microseconds stays below this limit until after the year 2250.</li>
+    <li>D1 permits a maximum of 100 bound parameters in one query. Each SQLite statement must stay below this limit.</li>
+    <li>The compiler does not check the D1 path. The conformance suite runs each function on a local Workers runtime (<a href="09-assurance.html#QA-3">QA-3</a>).</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> The macros only examine the files, in a crate that we do not publish, and the executor port stays. With that design, the code still decodes each row by hand.</p>
+</article>
+
+<article class="decision" id="STO-13">
+  <header><span class="id">STO-13</span><span class="chip agreed">Agreed</span><h3>More native types: the types that we use and the types that we do not use</h3></header>
+  <p>The rule of <a href="#STO-4">STO-4</a> says that a column has the native type of its database. You asked which other types give a benefit. We examined the types of Postgres, SQLite and MySQL on 2026-12-08. You accepted the first three rows of this table on the same day.</p>
+  <div class="scroll"><table>
+  <thead><tr><th>Data</th><th>Postgres</th><th>SQLite and D1</th><th>Benefit and cost</th></tr></thead>
+  <tbody>
+  <tr><td>The client address of a session and of a known device</td><td><code>inet</code></td><td><code>TEXT</code></td><td>Postgres validates the address, and an operator can query by network. To bind an address, sqlx must have its <code>ipnetwork</code> or <code>ipnet</code> feature, and each feature adds a crate. Thus the Postgres statement casts a text parameter (<code>$1::inet</code>), and no crate is necessary.</td></tr>
+  <tr><td>Counters and small numbers</td><td><code>smallint</code>, <code>integer</code> or <code>bigint</code>, by the range of the value</td><td><code>INTEGER</code></td><td>Postgres refuses a value that is out of the range. The row types of the two store crates are thus different: <code>i16</code>, <code>i32</code> or <code>i64</code> on Postgres, and <code>i64</code> on SQLite.</td></tr>
+  <tr><td>The definition of each table</td><td>No change</td><td>A <code>STRICT</code> table</td><td>Without this keyword, SQLite accepts a value of a different type in a column. A <code>STRICT</code> table permits only the types <code>INTEGER</code>, <code>REAL</code>, <code>TEXT</code>, <code>BLOB</code> and <code>ANY</code>. The documentation of D1 does not say that D1 accepts the keyword. It only lists a <code>strict</code> column in the result of <code>PRAGMA table_list</code>. The D1 page for the Workers binding recommends <code>STRICT</code> tables (read on 2026-12-09), but no page shows a statement with the keyword. A test on D1 must show this before slice 1.2, and we ask you again if D1 refuses the keyword.</td></tr>
+  <tr><td>The JSON of an audit trail</td><td><code>jsonb</code></td><td><code>TEXT</code> with a <code>json_valid</code> check</td><td>This row applies only if pqauth gets an audit table (<a href="#STO-4">STO-4</a>). No such table exists at this time.</td></tr>
+  </tbody></table></div>
+  <p><strong>Types that we do not recommend.</strong></p>
+  <ul>
+    <li><strong>The Postgres <code>ENUM</code> type</strong> for a closed set of values, for example a challenge purpose or a status. Postgres cannot remove a value from an enum type. A migration also cannot use a new value in the transaction that adds it. We recommend a text column with a <code>CHECK</code> constraint that lists the values. The database still refuses an unknown value, and the constraint is the same in each database. This is an exception to the rule, and you agreed to it on 2026-12-08.</li>
+    <li><strong><code>citext</code></strong> for an email address. It is an extension that the operator must install, and pqauth normalizes each address itself.</li>
+    <li><strong>Arrays for a stored list.</strong> Rows have foreign keys and unique constraints, and an array has none of them. Thus each list is rows, and a scope list is also rows (<a href="#STO-11">STO-11</a>). An array is only a parameter of a statement.</li>
+  </ul>
+  <p><strong>MySQL (milestone 2).</strong> A timestamp is <code>DATETIME(6)</code> (<a href="#STO-4">STO-4</a>). MariaDB also has <code>UUID</code> and <code>INET6</code> types that MySQL does not have. We decide these types when milestone 2 starts.</p>
+</article>
+
+<h2>Kernel schema</h2>
+<p>The column types are the logical types from <a href="#STO-4">STO-4</a>. Each feature page specifies the tables of that feature.</p>
+
+<h3><code>pqauth_users</code></h3>
+<div class="scroll"><table>
+<thead><tr><th>Column</th><th>Type</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td><code>id</code></td><td>identifier, primary key</td><td>UUIDv7</td></tr>
+<tr><td><code>email</code></td><td>text, nullable</td><td>The address as the user typed it. The column is nullable because a provider can return no address (<a href="features/oauth-client.html#OAC-8">OAC-8</a>). Also, milestone 2 can add anonymous users and users with only a username. Upstream makes an email necessary and makes up placeholder addresses.</td></tr>
+<tr><td><code>email_normalized</code></td><td>text, nullable, unique</td><td>The lowercase form, for lookup</td></tr>
+<tr><td><code>email_verified_at</code></td><td>timestamp, nullable</td><td>The time of verification, not only a yes or no value</td></tr>
+<tr><td><code>name</code>, <code>image_url</code></td><td>text, nullable</td><td></td></tr>
+<tr><td><code>created_at</code>, <code>updated_at</code></td><td>timestamp</td><td></td></tr>
+<tr><td><code>deleted_at</code></td><td>timestamp, nullable</td><td>The time of the soft delete. Null for an active user (<a href="#STO-19">STO-19</a>).</td></tr>
+</tbody></table></div>
+
+<h3><code>pqauth_sessions</code></h3>
+<div class="scroll"><table>
+<thead><tr><th>Column</th><th>Type</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td><code>id</code></td><td>identifier, primary key</td><td>UUIDv7. It is safe to show it to the user.</td></tr>
+<tr><td><code>user_id</code></td><td>identifier, indexed, cascade</td><td></td></tr>
+<tr><td><code>token_digest</code></td><td>bytes, unique</td><td>The digest of the bearer token. The server never stores the token itself.</td></tr>
+<tr><td><code>created_at</code>, <code>last_seen_at</code></td><td>timestamp</td><td>The server writes <code>last_seen_at</code> one time in each configured interval, at most</td></tr>
+<tr><td><code>idle_expires_at</code>, <code>absolute_expires_at</code></td><td>timestamp</td><td>The sliding limit and the hard limit</td></tr>
+<tr><td><code>authenticated_at</code></td><td>timestamp</td><td>The last time that the user proved presence. This value controls "fresh".</td></tr>
+<tr><td><code>fresh_assurance</code></td><td>integer</td><td>The assurance of the last step-up, 1 or 2 (<a href="features/sessions.html#SES-5">SES-5</a>)</td></tr>
+<tr><td><code>classical</code></td><td>boolean</td><td>True when one method of the session is classical. The methods are rows in <code>pqauth_session_methods</code> (<a href="#STO-11">STO-11</a>).</td></tr>
+<tr><td><code>assurance</code></td><td>integer</td><td>1 for a single factor, 2 for more than one factor</td></tr>
+<tr><td><code>persistent</code></td><td>boolean</td><td>False for "do not remember me"</td></tr>
+<tr><td><code>ip</code>, <code>user_agent</code></td><td><code>ip</code>: client address, nullable (<a href="#STO-13">STO-13</a>). <code>user_agent</code>: text, nullable</td><td>Truncated. pqauth records them by default (<a href="08-adapters.html#ADP-8">ADP-8</a>). You can disable the collection.</td></tr>
+</tbody></table></div>
+
+<h3><code>pqauth_challenges</code></h3>
+<div class="scroll"><table>
+<thead><tr><th>Column</th><th>Type</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td><code>id</code></td><td>identifier, primary key</td><td>UUIDv7</td></tr>
+<tr><td><code>purpose</code></td><td>text with a <code>CHECK</code> constraint (<a href="#STO-13">STO-13</a>)</td><td>A closed set:<code>email_verification</code>, <code>password_reset</code>, <code>magic_link</code>, <code>email_otp</code>, <code>oauth_state</code>, <code>webauthn</code>, <code>sign_in_pending</code>, <code>device_confirmation</code>, <code>authorization_code</code>, …</td></tr>
+<tr><td><code>user_id</code></td><td>identifier, indexed, nullable, cascade</td><td>The user of the flow, as a foreign key (<a href="#STO-14">STO-14</a>)</td></tr>
+<tr><td><code>subject_digest</code></td><td>bytes, indexed, nullable</td><td>A digest of the target email, for flows that occur before the account exists</td></tr>
+<tr><td><code>secret_digest</code></td><td>bytes, unique, nullable</td><td>The digest of a token</td></tr>
+<tr><td><code>code_mac</code></td><td>bytes, nullable</td><td>The MAC of a code. One challenge can have a token and a code (<a href="features/passwordless.html#PWL-1">PWL-1</a>).</td></tr>
+<tr><td><code>attempts</code>, <code>max_attempts</code></td><td>integer</td><td></td></tr>
+<tr><td><code>expires_at</code>, <code>consumed_at</code>, <code>created_at</code></td><td>timestamp</td><td></td></tr>
+</tbody></table></div>
+
+<h3>Other kernel tables</h3>
+<div class="scroll"><table>
+<thead><tr><th>Table</th><th>Purpose</th></tr></thead>
+<tbody>
+<tr><td><code>pqauth_migrations</code></td><td>The applied migrations for each namespace</td></tr>
+<tr><td><code>pqauth_devices</code></td><td>Known browsers (<a href="features/sessions.html#SES-10">SES-10</a>). The columns: id, user id (cascade, indexed), token digest (unique), label from the user agent, client address at the last use, created, last used, expiry. Also the optional "skip second factor until" time, which <a href="features/two-factor.html#TFA-5">TFA-5</a> uses.</td></tr>
+<tr><td><code>pqauth_session_methods</code></td><td>The sign-in methods of each session, one row for each method (<a href="#STO-11">STO-11</a>)</td></tr>
+<tr><td><code>pqauth_pending_sign_ins</code></td><td>The data of a sign-in that waits for a second factor or for a device confirmation (<a href="#STO-12">STO-12</a>)</td></tr>
+<tr><td><code>pqauth_counters</code></td><td>The SQL-backed key-value port: key, count, window end</td></tr>
+</tbody></table></div>
+
+<div class="note upstream"><b class="tag">Compared with upstream</b>
+<p>Upstream has four core tables (<code>user</code>, <code>session</code>, <code>account</code>, <code>verification</code>). The differences in pqauth:</p>
+<ul>
+  <li>The server stores the session token as a digest, not as plaintext.</li>
+  <li>There is no general <code>account</code> table. Passwords are in the credentials feature, and provider links are in the oauth-client feature. Each has correct unique constraints.</li>
+  <li>The design makes each verification row single-use. The key of a verification row is never a plaintext token.</li>
+  <li>Features do not add their columns to core tables, as upstream plugins do.</li>
+</ul>
+</div>
+
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="08-adapters.html">Next: adapters and runtimes</a></p>
+</main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Principles and PQ policy · pqauth spec</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="assets/spec.css">
+</head>
+<body>
+<div class="shell">
+<aside class="side"><div id="nav"><noscript><a href="index.html">Spec index</a></noscript></div></aside>
+<main>
+
+<header class="page-head">
+  <p class="eyebrow">01 · Foundation</p>
+  <h1>Principles and post-quantum policy</h1>
+  <p class="lede">This page tells what the library promises, where the post-quantum line is, and what the library intentionally does not do. We examine all the other pages against this page.</p>
+</header>
+
+<h2>Goals</h2>
+<ol>
+  <li><strong>The same feature set as better-auth 1.7, but not an exact copy.</strong> The <a href="upstream-map.html">upstream feature map</a> records a decision for each upstream feature: port, redesign, absorb into the kernel, interop-only, or out of scope.</li>
+  <li><strong>Post-quantum from the first commit.</strong> The library does not sign, encrypt or derive with an algorithm whose security comes from RSA, finite-field or elliptic-curve problems.</li>
+  <li><strong>A small dependency tree that you can examine.</strong> Each dependency is on an allowlist with a reason. Refer to the <a href="03-dependencies.html">dependency policy</a>.</li>
+  <li><strong>No <code>unsafe</code> in first-party code.</strong> Each crate in the workspace has <code>#![forbid(unsafe_code)]</code>.</li>
+  <li><strong>Portable.</strong> The kernel compiles for native targets and for <code>wasm32-unknown-unknown</code> (Cloudflare Workers). The kernel does not have an async runtime of its own.</li>
+  <li><strong>A core that does not depend on one transport.</strong> The authentication logic is a set of typed operations. HTTP is one binding. We can add gRPC and not change the features.</li>
+</ol>
+
+<h2>Agreed limits</h2>
+
+<article class="decision" id="POL-1">
+  <header><span class="id">POL-1</span><span class="chip agreed">Agreed</span><h3>A post-quantum core, with classical interop kept in separate crates</h3></header>
+  <p>The kernel and all items that the library <em>issues</em> are post-quantum only. Some code verifies signatures that third parties make with classical algorithms. This code is in separate opt-in crates under <code>crates/interop/</code>, with the names <code>pqauth-interop-classical-*</code>. These crates are off by default, and they only verify.</p>
+  <p class="why"><b>Why</b> Google, Apple, Microsoft and GitHub Actions all publish only <code>RS256</code> for ID tokens (we fetched the discovery documents on 2026-12-05). No platform authenticator supplies ML-DSA passkeys. If we do not verify these signatures, we lose native social sign-in and passkeys completely. Separate crates keep the cost visible: <code>cargo tree</code> shows exactly when the build links a classical primitive.</p>
+  <p><strong>Milestone 1 supplies no interop crate.</strong> Passkeys are in milestone 2, and the server accepts a classical passkey only as a second factor (<a href="features/passkeys.html#PKY-8">PKY-8</a>). Each sign-in method that uses an ID token is also in milestone 2 (<a href="features/oauth-client.html#OAC-2">OAC-2</a>, <a href="features/oauth-client.html#OAC-3">OAC-3</a>). Thus the first release has no classical verification code. The rule of separate crates stays as the policy for the time when we add one.</p>
+  <p class="alt"><b>Rejected</b> No classical code anywhere, for all time (we lose ID tokens that the client sends, and passkeys on the devices of today). Hybrid signatures, post-quantum plus classical (this is against the goal of no classical algorithms, and it doubles the cryptographic surface).</p>
+</article>
+
+<article class="decision" id="POL-2">
+  <header><span class="id">POL-2</span><span class="chip agreed">Agreed</span><h3>Our own API and client, not wire-compatible with better-auth</h3></header>
+  <p>better-auth is the reference for the features. It is not the contract for the wire format. We design a versioned JSON API. We publish an OpenAPI 3.1 document that we generate from the route table that the server uses. We also supply our own client. The better-auth JS client, without changes, will not operate with this server.</p>
+  <p class="why"><b>Why</b> The upstream wire format contains decisions that we do not accept for our design:</p>
+  <ul>
+    <li>Session tokens in the database as plaintext.</li>
+    <li>GET links that change state.</li>
+    <li>Formats for signed cookies that do not rotate.</li>
+    <li>Unusual behavior of <code>z.coerce.boolean</code>.</li>
+    <li>A wire format that changes with patch releases. Two Rust ports that exist now pin their versions to 1.7.6 and 1.7.29. Their teams keep differential test suites to follow the changes.</li>
+  </ul>
+</article>
+
+<article class="decision" id="POL-3">
+  <header><span class="id">POL-3</span><span class="chip agreed">Agreed</span><h3>First-party features only</h3></header>
+  <p>There is no public plugin interface. Features are crates in this workspace. You enable them with cargo features on the facade crate. You configure them with specific methods of the builder. Applications extend the behavior with typed hooks, an audit event sink and their own routes. Refer to <a href="05-architecture.html#ARC-4">ARC-4</a> for the details.</p>
+  <p class="why"><b>Why</b> A plugin is inside the trust boundary. It can see session tokens, register routes and write to the authentication tables. Rust has no stable ABI. Thus, to load plugins at run time, we must use <code>unsafe</code> FFI or a WebAssembly host. The wasmtime crate is a very large dependency with a high rate of advisories. A closed set of features keeps the security review at a size that we can manage.</p>
+</article>
+
+<article class="decision" id="POL-4">
+  <header><span class="id">POL-4</span><span class="chip agreed">Agreed</span><h3>Operates on axum, actix-web and Cloudflare Workers from the start</h3></header>
+  <p>The HTTP binding is a <code>tower::Service</code> over the types of the <code>http</code> crate. Tokio is opt-in through a runtime crate. The design lets us add a gRPC server later. Refer to <a href="08-adapters.html">adapters and runtimes</a> for the details.</p>
+</article>
+
+<h2>The exact post-quantum line</h2>
+<p>"Post-quantum" is a claim about specific cryptographic operations. This table shows the operations that the claim covers.</p>
+
+<div class="scroll"><table>
+<thead><tr><th>Operation</th><th>Algorithm</th><th>Quantum security</th><th>In scope?</th></tr></thead>
+<tbody>
+<tr><td>Signatures that we issue (JWTs, ID tokens, logout tokens, signed metadata)</td><td>ML-DSA-65 (FIPS 204)</td><td>Post-quantum</td><td>Yes, always</td></tr>
+<tr><td>Public-key encryption or key agreement that we do</td><td>ML-KEM-768 (FIPS 203), kept for later use</td><td>Post-quantum</td><td>Yes. No feature uses it now, thus we supply no code (<a href="04-cryptography.html#CRY-11">CRY-11</a>).</td></tr>
+<tr><td>Stored secrets, sealed cookies</td><td>XChaCha20-Poly1305, 256-bit keys</td><td>Symmetric. After the Grover algorithm, an attack must do approximately 128-bit work.</td><td>Yes</td></tr>
+<tr><td>MACs, key derivation, digests of tokens</td><td>HMAC / HKDF / SHA-256</td><td>Symmetric. The Shor algorithm has no effect on them.</td><td>Yes</td></tr>
+<tr><td>Password hash</td><td>Argon2id</td><td>Memory-hard. We know of no quantum method that makes it significantly faster.</td><td>Yes</td></tr>
+<tr><td>Session and API credentials</td><td>256-bit random bearer tokens</td><td>No public-key part at all</td><td>Yes</td></tr>
+<tr><td>Verification of classical signatures from third parties</td><td>RS256, ES256, EdDSA (verify only)</td><td>Not post-quantum. The third party sets the algorithm.</td><td>Only through the separate interop crates</td></tr>
+<tr><td>TLS between the browser, the server and the identity providers</td><td>The TLS configuration of the deployment</td><td>Hybrid X25519MLKEM768 key exchange where the two ends support it. The certificates are still classical.</td><td>Out of scope. We document it as a deployment requirement.</td></tr>
+</tbody></table></div>
+
+<div class="note"><b class="tag">Plain statement</b>The post-quantum security of a deployment is equal to the security of its weakest enabled path. If no interop crate is enabled, an attacker with a quantum computer cannot forge a signed item that this library accepts. This statement does not include TLS. Sign-in through a provider gets the identity through TLS, and the certificates of TLS are classical today (<a href="features/oauth-client.html#OAC-2">OAC-2</a>). If <code>interop-classical-jose</code> is enabled (milestone 2), such an attacker can forge an RS256 ID token. The server marks the session from that token, so the policy can operate differently for it (<a href="features/sessions.html#SES-4">SES-4</a>).</div>
+
+<h2>Rules that come from this policy</h2>
+
+<article class="decision" id="POL-5">
+  <header><span class="id">POL-5</span><span class="chip agreed">Agreed</span><h3>We never sign, encrypt or generate keys with a classical algorithm</h3></header>
+  <p>Interop crates make only verification functions available. They do not export functions for signatures, decryption or key generation. Where a dependency crate lets us, we compile it without these functions.</p>
+  <p>Upstream already shows some results of this rule:</p>
+  <ul>
+    <li><strong>Apple sign-in</strong> must have a client secret that is an ES256 JWT. We do not make this secret. Thus Apple is not a built-in provider in milestone 1 (<a href="features/oauth-client.html#OAC-4">OAC-4</a>).</li>
+    <li><strong><code>private_key_jwt</code> client authentication</strong> to third-party providers is available only with ML-DSA keys. If a provider accepts only RSA or ECDSA assertions, configure a client secret for it.</li>
+    <li><strong>SAML</strong> is not available at all (<a href="features/enterprise.html#ENT-4">ENT-4</a>).</li>
+  </ul>
+</article>
+
+<article class="decision" id="POL-6">
+  <header><span class="id">POL-6</span><span class="chip agreed">Agreed</span><h3>No algorithm negotiation, but versioned suites</h3></header>
+  <p>A deployment operates exactly one sealed cryptographic suite. At this time, pqauth has one suite (<a href="04-cryptography.html#CRY-2">CRY-2</a>). Each stored or issued item has a format version and a suite tag. Thus a migration can add a new suite later. For the items that we issue, there is no run-time list of algorithms that the server accepts. The server never uses the string <code>alg</code> in a received token to select a verification routine.</p>
+  <p class="why"><b>Why</b> Negotiation and "alg" headers are a frequent cause of downgrade bugs and algorithm-confusion bugs. But we must be able to change algorithms, because ML-DSA is new. Versions give this ability, not a selection at run time.</p>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
+</article>
+
+<article class="decision" id="POL-7">
+  <header><span class="id">POL-7</span><span class="chip agreed">Agreed</span><h3>Secure by default, with no unsafe fallback values</h3></header>
+  <ul>
+    <li>If you do not supply a root key, the builder fails. There is no default secret for development (upstream has one).</li>
+    <li>The server stores a digest or a keyed MAC of each secret, or it seals the secret. It never stores a secret as plaintext. These secrets are session tokens, verification tokens, one-time codes, API keys, OAuth tokens and TOTP seeds.</li>
+    <li>Links in emails never change state on GET. A link opens a page of the application, and the application sends the token with POST.</li>
+    <li>Some responses can show if an account exists. These responses are the same in body, status and timing class.</li>
+    <li>Cookies use the <code>__Host-</code> prefix, <code>Secure</code> and <code>HttpOnly</code>. The session cookie is <code>SameSite=Strict</code> (<a href="06-http-api.html#API-4">API-4</a>).</li>
+  </ul>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
+</article>
+
+<article class="decision" id="POL-8">
+  <header><span class="id">POL-8</span><span class="chip agreed">Agreed</span><h3>Idiomatic Rust conventions for the full workspace</h3></header>
+  <ul>
+    <li>Make the types so that an incorrect state cannot exist:
+      <ul>
+        <li>A newtype for each identifier and each secret.</li>
+        <li>Closed enums for algorithms and purposes.</li>
+        <li>Typestate on the builder for the mandatory fields.</li>
+      </ul>
+    </li>
+    <li>Errors are enums with a <code>Display</code> that we write by hand. We do not use <code>anyhow</code> or <code>thiserror</code>. There are no panics outside tests (we set the lints <code>clippy::unwrap_used</code>, <code>expect_used</code>, <code>panic</code> and <code>indexing_slicing</code> to deny).</li>
+    <li>Secrets are in <code>Secret&lt;T&gt;</code>. This type has these properties:
+      <ul>
+        <li>The type zeroizes its value on drop.</li>
+        <li>It has a redacted <code>Debug</code>, no <code>Display</code> and no <code>Serialize</code>.</li>
+        <li>You can compare values only with constant-time helpers.</li>
+      </ul>
+    </li>
+    <li>Add extension points as new enum variants, new builder methods or new crates. Thus later features extend the code and do not write it again.</li>
+  </ul>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
+</article>
+
+<h2>Non-goals</h2>
+<ul>
+  <li>Wire compatibility with the better-auth client, its database schema, or its cookie formats.</li>
+  <li>A run-time plugin system or a public plugin trait.</li>
+  <li>TLS termination, SMS delivery, and sign-in pages. These are ports that the application implements. For email, pqauth has optional connectors for three providers, but no SMTP client and no template engine (<a href="08-adapters.html#ADP-15">ADP-15</a>).</li>
+  <li>Billing integrations (Stripe, Polar and similar upstream plugins). The application code connects them through events and webhooks.</li>
+  <li>Usage telemetry of all types.</li>
+  <li>A claim of FIPS 140-3 validation. The optional aws-lc-rs backend gives FIPS lineage for the primitives that it supplies. But the full library is not a validated module.</li>
+</ul>
+
+<h2>Short threat model</h2>
+<div class="scroll"><table>
+<thead><tr><th>Attacker</th><th>Capability</th><th>Primary defenses</th></tr></thead>
+<tbody>
+<tr><td>Harvest now, forge later</td><td>Records traffic and public keys today. Has a quantum computer later.</td><td>We issue no classical signatures. Secrets with a long life are symmetric or ML-DSA.</td></tr>
+<tr><td>Database reader</td><td>Read-only access to a dump or a replica</td><td>The server stores tokens as digests. It seals secrets with a key that is not in the database. Passwords use Argon2id.</td></tr>
+<tr><td>Network attacker on a client</td><td>Cross-site requests, open-redirect attempts, cookie tossing from sibling subdomains</td><td>Origin and Fetch-Metadata checks, <code>__Host-</code> cookies, an allowlist of redirect targets</td></tr>
+<tr><td>Credential stuffer</td><td>Large lists of leaked passwords, many source addresses</td><td>Rate limits for each identifier and for each address, uniform responses, optional breach check and CAPTCHA</td></tr>
+<tr><td>Malicious dependency</td><td>Publishes a compromised crate version</td><td>Allowlist, pinned lockfile, cooldown after publication, <code>cargo vet</code> and <code>cargo deny</code> gates</td></tr>
+<tr><td>Phishing page</td><td>Relays passwords and one-time codes in real time</td><td>Milestone 1: a sign-in from an unknown browser must have an email link that opens in the same browser. The user cannot type a code (<a href="features/sessions.html#SES-10">SES-10</a>). This stops the relay. But if an attacker persuades a victim to paste the link, the victim is not safe. Milestone 2: origin-bound passkeys as a second factor (<a href="features/passkeys.html#PKY-8">PKY-8</a>).</td></tr>
+</tbody></table></div>
+<p>Some items are out of scope for the library:</p>
+<ul>
+  <li>A compromised application process.</li>
+  <li>A compromised root key.</li>
+  <li>Side channels on shared hardware, other than the constant-time practices of the selected cryptographic backends.</li>
+</ul>
+
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="02-workspace.html">Next: workspace layout</a></p>
+</main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

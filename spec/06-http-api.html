@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HTTP API and client · pqauth spec</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="assets/spec.css">
+</head>
+<body>
+<div class="shell">
+<aside class="side"><div id="nav"><noscript><a href="index.html">Spec index</a></noscript></div></aside>
+<main>
+
+<header class="page-head">
+  <p class="eyebrow">06 · Foundation</p>
+  <h1>HTTP API and client</h1>
+  <p class="lede">pqauth has its own versioned JSON API. One route table controls the server, the OpenAPI document and the generated TypeScript client. Thus the three cannot become different.</p>
+</header>
+
+<h2>Conventions</h2>
+
+<article class="decision" id="API-1">
+  <header><span class="id">API-1</span><span class="chip agreed">Agreed</span><h3>Paths have a version, and you can mount them at any path</h3></header>
+  <p>The routes are relative to a mount point that the application selects (the examples use <code>/auth</code>). The version is the first segment: <code>/auth/v1/sign-in/password</code>. Paths that a protocol specifies keep their standard names under the mount: <code>/auth/oauth2/token</code>, <code>/auth/.well-known/openid-configuration</code>.</p>
+  <p>Changes that break clients go to <code>/v2</code>. During a deprecation period, the server serves both versions together. Changes that only add items (new fields, new routes, new error codes) do not change the version. Clients must ignore unknown fields.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) A version in a request header. Paths with no version.</p>
+</article>
+
+<article class="decision" id="API-2">
+  <header><span class="id">API-2</span><span class="chip agreed">Agreed</span><h3>Wire format</h3></header>
+  <ul>
+    <li>JSON request and response bodies, and <code>snake_case</code> field names. You decided the field names on 2026-12-07 (<a href="#API-13">API-13</a>) and confirmed them on 2026-12-09.</li>
+    <li>Timestamps are RFC 3339 UTC strings (<code>2026-12-05T14:03:11Z</code>). Durations are integer seconds, with an <code>_in</code> or <code>_seconds</code> suffix.</li>
+    <li>Identifiers are UUIDv7 strings in lowercase form with hyphens, with no type prefix (<a href="07-storage.html#STO-5">STO-5</a>). The server rejects a malformed identifier when it parses the request.</li>
+    <li>Booleans are JSON booleans. The server parses query parameters strictly: only <code>true</code> or <code>false</code>.</li>
+    <li>If an optional field has no value, the message does not contain the field. The sender does not send it as <code>null</code>. The exception is a PATCH where <code>null</code> means "clear this value".</li>
+    <li>Each response has an <code>X-Request-Id</code>. Each response also has <code>Cache-Control: no-store</code>, but the key set is an exception (<a href="features/tokens.html#TOK-2">TOK-2</a>).</li>
+  </ul>
+  <p>You confirmed this record on 2026-12-09.</p>
+</article>
+
+<article class="decision" id="API-3">
+  <header><span class="id">API-3</span><span class="chip agreed">Agreed</span><h3>Errors are RFC 9457 problem documents with a stable code</h3></header>
+<pre><code>HTTP/1.1 422 Unprocessable Content
+Content-Type: application/problem+json
+
+{
+  "type": "https://auth.example.com/problems/validation_failed",   // base is configurable
+  "title": "The request is not valid.",
+  "status": 422,
+  "code": "validation_failed",
+  "errors": [ { "field": "password", "code": "too_short", "min": 15 } ],
+  "request_id": "req_01JE8Z…"
+}</code></pre>
+  <div class="scroll"><table>
+  <thead><tr><th>Category</th><th>Status</th><th>Example codes</th></tr></thead>
+  <tbody>
+  <tr><td>Invalid input</td><td class="num">400, 422</td><td><code>malformed_request</code>, <code>validation_failed</code></td></tr>
+  <tr><td>Unauthenticated</td><td class="num">401</td><td><code>unauthenticated</code>, <code>invalid_credentials</code>, <code>invalid_token</code></td></tr>
+  <tr><td>Forbidden</td><td class="num">403</td><td><code>reauthentication_required</code>, <code>email_not_verified</code>, <code>origin_not_allowed</code>, <code>permission_denied</code></td></tr>
+  <tr><td>Not found</td><td class="num">404</td><td><code>not_found</code></td></tr>
+  <tr><td>Conflict</td><td class="num">409</td><td><code>already_exists</code>, <code>last_sign_in_method</code></td></tr>
+  <tr><td>Gone</td><td class="num">410</td><td><code>challenge_expired</code>, <code>challenge_consumed</code></td></tr>
+  <tr><td>Rate limited</td><td class="num">429</td><td><code>rate_limited</code>, with <code>Retry-After</code></td></tr>
+  <tr><td>Internal</td><td class="num">500, 503</td><td><code>internal</code>, <code>unavailable</code></td></tr>
+  </tbody></table></div>
+  <p>Clients make decisions from <code>code</code>, never from <code>title</code> or <code>detail</code>. On the wire, text for persons is only in English. The client gets the localized text from the code.</p>
+  <p>The OAuth routes keep the error form of their RFC (<code>error</code>, <code>error_description</code>), because the standard gives it.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) A small object with <code>code</code>, <code>message</code> and <code>request_id</code>, as upstream does. It follows no standard, and a field error has no fixed place.</p>
+</article>
+
+<article class="decision" id="API-4">
+  <header><span class="id">API-4</span><span class="chip agreed">Agreed</span><h3>The library has cookie and bearer transport, and the session cookie is SameSite=Strict</h3></header>
+  <ul>
+    <li><strong>Browsers:</strong> the server sets the session token as <code>__Host-pqauth.session</code> (<code>Secure; HttpOnly; SameSite=Strict; Path=/</code>). The token is never in a response body. <code>Lax</code> is a configuration option.</li>
+    <li><strong>Native and server clients:</strong> a sign-in request sends <code>"token_transport": "body"</code> and receives the token in JSON. Then the client presents the token as <code>Authorization: Bearer pqs_…</code>. You must enable this mode in the configuration. The server refuses this mode when the request has a browser <code>Origin</code> that the configuration does not explicitly permit for it.</li>
+    <li>The two transports go to the same session row. Upstream must have a separate bearer plugin that signs cookie values again.</li>
+    <li>On plain-HTTP localhost, the name of the cookie is <code>pqauth.session</code>, without the prefix. Each other base URL without HTTPS causes a build error.</li>
+    <li>An explicit option lets subdomains share a session. This option changes the cookie to <code>__Secure-</code> with a <code>Domain</code> attribute. The documentation says that this option is weaker.</li>
+  </ul>
+  <div class="scroll"><table>
+  <thead><tr><th>Cookie</th><th>SameSite</th><th>Why</th></tr></thead>
+  <tbody>
+  <tr><td>Session, <code>__Host-pqauth.session</code></td><td><code>Strict</code></td><td>The browser never sends it on a request that another site started. This includes a link that the user followed.</td></tr>
+  <tr><td>Browser binding for emailed links and for provider authorization requests</td><td><code>Strict</code></td><td>Only a POST or fetch from the page of the application reads it.</td></tr>
+  <tr><td>Known device, <code>__Host-pqauth.device</code></td><td><code>Strict</code>, or <code>Lax</code> with one setting</td><td>Decided on 2026-12-09. The cookie is <code>Strict</code> by default. It is <code>Lax</code> only when the application enables device confirmation for social sign-in (<a href="features/sessions.html#SES-12">SES-12</a>), because the OAuth callback must then read it. The cookie gives no access without a credential.</td></tr>
+  <tr><td>OAuth flow cookie (<a href="features/oauth-client.html#OAC-1">OAC-1</a>)</td><td><code>Lax</code>, or <code>None</code> for a provider that answers with <code>form_post</code></td><td>The provider sends the browser back from another site. A cross-site POST has only <code>None</code> cookies. The cookie stays valid for 10 minutes. It has no use without the matching <code>state</code>.</td></tr>
+  </tbody></table></div>
+  <p><strong>What Strict changes in other areas.</strong> A request that comes by navigation from another site has no session cookie. This stays true through all of the server redirects that follow. We designed four flows for this condition:</p>
+  <ul>
+    <li><strong>Arrival from a link or a provider redirect.</strong> For the server, the user is signed out on the first page load. Single-page applications see no difference, because the fetch calls of the page itself send the cookie. A page that the server renders must read the session with a call from the client, or navigate again one time from the browser. The OAuth callback sets the cookie, but the page at <code>redirect_to</code> is the first to see it on a same-site request. In milestone 2, framework integrations will supply a helper for this (<a href="08-adapters.html#ADP-10">ADP-10</a>).</li>
+    <li><strong>Account linking with a provider.</strong> The callback cannot see the session cookie. Thus the flow record stores the id of the session that started the flow. The server makes sure that this session still exists (<a href="features/oauth-client.html#OAC-5">OAC-5</a>).</li>
+    <li><strong>pqauth as a provider.</strong> <code>GET /oauth2/authorize</code> comes from the site of the relying party and never sees the session. It always sends the user to a page of the application. That page asks the server what to do next (<a href="features/oauth-provider.html#OAP-7">OAP-7</a>).</li>
+    <li><strong>Logout that a relying party starts.</strong> <code>/oauth2/end-session</code> also comes from the site of the relying party. It stores a logout request and sends the user to a page of the application. That page confirms the logout with a same-site POST (<a href="features/oauth-provider.html#OAP-7">OAP-7</a>).</li>
+  </ul>
+  <p class="why"><b>Why</b> You selected the stricter default. The server already refuses unsafe cross-site requests (<a href="#API-5">API-5</a>), and GET never changes state (<a href="#API-6">API-6</a>). Strict adds one more protection: another site cannot make the browser send the session at all. Thus a cross-site GET cannot find out if a user is signed in.</p>
+  <p class="alt"><b>Rejected</b> <code>Lax</code> by default with <code>Strict</code> as the option (the recommendation). With <code>Lax</code>, users stay signed in on the first page after they follow a link.</p>
+</article>
+
+<article class="decision" id="API-5">
+  <header><span class="id">API-5</span><span class="chip agreed">Agreed</span><h3>Protection against cross-site requests</h3></header>
+  <p>These rules apply to requests with an unsafe method that the server authenticates by cookie. They also apply to requests that can set a cookie (sign-in, sign-up):</p>
+  <ol>
+    <li>If <code>Sec-Fetch-Site</code> is present, it must be <code>same-origin</code>. Or it must be <code>same-site</code> / <code>cross-site</code> with an <code>Origin</code> in the trusted list.</li>
+    <li>If <code>Sec-Fetch-Site</code> is not present, <code>Origin</code> must be present and trusted.</li>
+    <li>A request with neither header and no cookie (server-to-server, CLI) passes. Such a request has no ambient authority that an attacker can misuse.</li>
+  </ol>
+  <p>Requests that use bearer authentication do not get this check. By default, a trusted origin must match exactly. Wildcard patterns for subdomains are opt-in. Each URL that the client supplies as a redirect target must be a same-origin relative path or match the trusted list. <code>pqauth-codec</code> contains this validation, and we test it with a fuzzer.</p>
+  <p>CORS headers are not the job of the library. The axum adapter supplies a preconfigured <code>tower-http</code> <code>CorsLayer</code>, which it builds from the trusted origins. The other adapters document the equivalent.</p>
+  <p>pqauth has no CSRF token (decided on 2026-12-07). If a request has a cookie and has neither header, the server refuses it. A browser that sends neither header cannot sign in.</p>
+  <p class="alt"><b>Rejected</b> A double-submit token as an option for clients behind a proxy that removes <code>Origin</code>. A token on each request that changes state.</p>
+</article>
+
+<article class="decision" id="API-6">
+  <header><span class="id">API-6</span><span class="chip agreed">Agreed</span><h3>GET never changes state</h3></header>
+  <p>Email scanners and link previews fetch URLs. A link in an email points at a page of the application (you configure it for each message type), with the token in the query string. The page sends the token with POST. Upstream verifies email and marks magic links as used on GET.</p>
+  <p>Only the GET endpoints that a protocol specifies have side effects: the OAuth redirect callback (state and PKCE protect it) and the <code>/oauth2/authorize</code> and <code>/oauth2/end-session</code> endpoints of the provider. The two provider endpoints only store a request in the challenge store. They change no session and no account.</p>
+  <p>You confirmed this record on 2026-12-09.</p>
+</article>
+
+<article class="decision" id="API-7">
+  <header><span class="id">API-7</span><span class="chip agreed">Agreed</span><h3>Every sign-in method returns the same result shape</h3></header>
+<pre><code>// complete
+{ "status": "complete",
+  "user": { "id": "0193a5e2-…", "email": "ada@example.com", "email_verified": true, … },
+  "session": { "id": "0193a5e3-…", "expires_at": "…", "methods": ["password", "totp"], "assurance": 2 } }
+
+// a further factor is needed
+{ "status": "challenge_required",
+  "challenge": { "id": "0193a5e4-…", "methods": ["totp", "recovery_code"], "expires_at": "…" } }</code></pre>
+  <p>The client answers a challenge at <code>POST /v1/challenges/{id}/verify</code>. Password, magic link and OAuth sign-in use one flow. Upstream instead has a <code>twoFactorRedirect</code> flag, and each plugin writes the response again. On an unknown browser, the first challenge is <code>device_confirmation</code>. The user answers it with the token from an emailed link (<a href="features/sessions.html#SES-10">SES-10</a>). A second-factor challenge can come after it.</p>
+  <p>A user who must enroll a second factor gets a challenge with the method <code>totp_enrollment</code> (<a href="features/two-factor.html#TFA-8">TFA-8</a>). The result shape has no third status.</p>
+  <p>The route <code>POST /v1/challenges/{id}/verify</code> returns the same result shape. Thus a client writes one loop for all the methods.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-09) A response shape for each method, as upstream does. Each feature writes the response again, and a new challenge type changes each client.</p>
+</article>
+
+<article class="decision" id="API-8">
+  <header><span class="id">API-8</span><span class="chip agreed">Agreed</span><h3>Lists use opaque cursors, and two lists have a count route</h3></header>
+  <p><code>GET /v1/…?limit=50&amp;cursor=…</code> returns <code>{ "items": […], "next_cursor": "…" }</code>. The maximum <code>limit</code> is 200. There is no offset pagination, and a list response contains no total.</p>
+  <p>Two lists have a separate count route (decided on 2026-12-07). These lists are the user list for administrators and the member list of an organization. The route has the path of the list with <code>/count</code> at its end, and it returns <code>{ "count": 1204 }</code>. It accepts the same filters as the list. The caller must have the same permission as for the list. Thus an interface can show a number, and a list request does not pay for a count.</p>
+  <p class="alt"><b>Rejected</b> Cursors with no count (the earlier draft). <code>limit</code>, <code>offset</code> and a <code>total</code> in each list response, as upstream does. With offsets, deep pages are slow, and rows can repeat while the data changes.</p>
+</article>
+
+<article class="decision" id="API-9">
+  <header><span class="id">API-9</span><span class="chip agreed">Agreed</span><h3>The capabilities document is off by default</h3></header>
+  <p>The route <code>GET /v1/config</code> does not exist unless the application enables it in the builder. The route has no authentication. Thus, when it is enabled, each person can read which protections are on and which are off.</p>
+  <p>When the route is enabled, it returns these items:</p>
+  <ul>
+    <li>The enabled features and the sign-in methods.</li>
+    <li>The configured OAuth providers (only the identifier and the display name).</li>
+    <li>The password policy, the crypto suite and the API version.</li>
+    <li>The settings that other records name: the role definitions (<a href="features/organizations.html#ACC-1">ACC-1</a>), a relaxed device confirmation (<a href="features/sessions.html#SES-10">SES-10</a>), and if the server accepts classical passkeys (<a href="features/passkeys.html#PKY-3">PKY-3</a>).</li>
+  </ul>
+  <p>Clients can use this document to show the correct options. Without the document, the application configures the options of its client itself.</p>
+  <p>Other pages say that the capabilities document shows a setting. Those statements apply only when the route is enabled. The warnings of the builder do not depend on this route.</p>
+  <p class="alt"><b>Rejected</b> A public document with all fields (the earlier draft). A public document with only the fields that a sign-in page uses, and a second document for administrators (this was the recommendation).</p>
+</article>
+
+<h2>Kernel routes</h2>
+<p>Each feature page lists the routes of that feature. The routes in this table are kernel routes. The table shows which of them depend on a setting.</p>
+<div class="scroll"><table>
+<thead><tr><th>Method and path</th><th>Necessary access</th><th>Purpose</th></tr></thead>
+<tbody>
+<tr><td><code>GET /v1/config</code></td><td>none</td><td>The capabilities document. Off by default (<a href="#API-9">API-9</a>).</td></tr>
+<tr><td><code>GET /v1/health</code></td><td>none</td><td>Liveness. No database access.</td></tr>
+<tr><td><code>GET /v1/session</code></td><td>none</td><td>The current session and user, or an anonymous marker (<a href="#API-13">API-13</a>)</td></tr>
+<tr><td><code>DELETE /v1/session</code></td><td>session</td><td>Sign out</td></tr>
+<tr><td><code>GET /v1/sessions</code></td><td>fresh session (<a href="features/sessions.html#SES-5">SES-5</a>)</td><td>List the sessions of the user (never their tokens)</td></tr>
+<tr><td><code>DELETE /v1/sessions/{id}</code></td><td>fresh session</td><td>Revoke one session by id</td></tr>
+<tr><td><code>POST /v1/sessions/revoke</code></td><td>fresh session</td><td>Revoke all sessions, or all sessions except the current one</td></tr>
+<tr><td><code>GET /v1/devices</code></td><td>session</td><td>List the known devices of the user (<a href="features/sessions.html#SES-11">SES-11</a>)</td></tr>
+<tr><td><code>DELETE /v1/devices/{id}</code></td><td>fresh session</td><td>Revoke one known device. You decided the access for the two device routes on 2026-12-09: a session for the list, and a fresh session for a revocation.</td></tr>
+<tr><td><code>POST /v1/reauthenticate</code></td><td>session</td><td>Prove presence again to make the session fresh</td></tr>
+<tr><td><code>POST /v1/challenges/{id}/verify</code></td><td>none</td><td>Answer a pending challenge with a factor</td></tr>
+<tr><td><code>GET /v1/user</code></td><td>session</td><td>The signed-in user</td></tr>
+<tr><td><code>PATCH /v1/user</code></td><td>session</td><td>Change the name and the image</td></tr>
+<tr><td><code>GET /v1/user/sign-in-methods</code></td><td>session</td><td>Password, linked providers, factors</td></tr>
+<tr><td><code>GET /v1/openapi.json</code></td><td>none (you can disable it)</td><td>The OpenAPI 3.1 document for the enabled features</td></tr>
+</tbody></table></div>
+
+<h2>OpenAPI and client</h2>
+
+<article class="decision" id="API-10">
+  <header><span class="id">API-10</span><span class="chip agreed">Agreed</span><h3>The route table is data, and the OpenAPI document comes from it</h3></header>
+<pre><code>pub struct Route {
+    pub method: Method,
+    pub path: &amp;'static str,                 // "/v1/sign-in/password"
+    pub operation: OperationId,
+    pub input: InputSource,                 // Json | Form | Query | Path | None
+    pub requires: Requirement,              // Anonymous | Session | FreshSession | Permission(..)
+    pub rate_class: RateClass,
+    pub browser_only: bool,                 // redirect flows that make no sense over gRPC
+    pub describe: fn() -&gt; OperationDoc,     // input and output schemas, error codes, summary
+}</code></pre>
+  <p>The input and output types implement a small first-party <code>Describe</code> trait. This trait gives a JSON Schema fragment. A declarative macro defines a struct and its description together. Thus a dependency that derives schemas is not necessary. A test fails if a route has no description. The test also fails if the committed <code>openapi.json</code> is different from the generated document.</p>
+  <p class="alt"><b>Alternative</b> <code>utoipa</code> or <code>schemars</code>. Both work. But both add proc-macro dependencies that are not necessary.</p>
+  <p>You confirmed this record on 2026-12-09.</p>
+</article>
+
+<article class="decision" id="API-11">
+  <header><span class="id">API-11</span><span class="chip agreed">Agreed</span><h3>Client SDK: a generated TypeScript client in milestone 1, and bindings and Rust clients in milestone 2</h3></header>
+  <div class="scroll"><table>
+  <thead><tr><th>Part</th><th>When</th><th>Shape</th></tr></thead>
+  <tbody>
+  <tr><td>TypeScript core client</td><td><span class="chip ms">M1</span></td><td>One package with zero runtime dependencies. It uses <code>fetch</code>. Its results have the type of a discriminated union on <code>code</code>. It has a hand-written session store that does not depend on a framework.</td></tr>
+  <tr><td>Generator</td><td><span class="chip ms">M1</span></td><td>Our own <code>xtask</code>, which reads the route table and emits the client. No npm tools at build time. Later, the same generator emits the Rust client.</td></tr>
+  <tr><td>React, Vue, Svelte, Solid bindings</td><td>Milestone 2</td><td>Thin wrappers over the session store, after the API becomes stable</td></tr>
+  <tr><td>Rust client crate <code>pqauth-client</code></td><td>Milestone 2</td><td>The generator makes it from the same route table. It is for service-to-service calls and native applications.</td></tr>
+  <tr><td>Rust framework integrations</td><td>Milestone 2</td><td>Topcoat (the priority), Leptos, Dioxus and Tauri: see <a href="08-adapters.html#ADP-10">ADP-10</a> to <a href="08-adapters.html#ADP-14">ADP-14</a></td></tr>
+  </tbody></table></div>
+  <p class="why"><b>Why our own generator</b> The route table is already data (<a href="#API-10">API-10</a>). One generator with two outputs keeps the same names and the same error handling in the TypeScript and Rust clients. Also, it adds nothing to the dependency tree.</p>
+  <p class="alt"><b>Rejected</b> Framework bindings in milestone 1. <code>openapi-typescript</code> as a build-time dependency.</p>
+</article>
+
+<article class="decision" id="API-12">
+  <header><span class="id">API-12</span><span class="chip later">Milestone 2</span><h3>gRPC is a second binding over the same operations</h3></header>
+  <ul>
+    <li>The <code>pqauth-tonic</code> crate is in milestone 2 (decided on 2026-12-07). It maps each operation to an RPC. The crate generates Protobuf messages from the same <code>Describe</code> data that makes the OpenAPI document.</li>
+    <li>Session credentials go as call metadata. <code>Issue</code> and <code>Clear</code> effects become response metadata.</li>
+    <li>The gRPC binding does not expose routes with the <code>browser_only</code> mark (OAuth redirects, authorize pages).</li>
+    <li>A rule for the work in milestone 1: an operation must not depend on concepts that exist only in HTTP. To keep this rule true, a CI check compiles the feature crates without <code>pqauth-http</code>.</li>
+    <li>The binding adds <code>tonic</code> and <code>prost</code> only to the <code>pqauth-tonic</code> crate. We did not examine the owners or the transitive crates of these two crates. They must pass <a href="03-dependencies.html#DEP-1">DEP-1</a> before the work starts.</li>
+    <li>The gRPC messages become a second public interface. Thus the rules for stable names and for versions apply to them as they apply to the HTTP routes.</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> gRPC as possible later work with no milestone (this was the recommendation). gRPC out of scope.</p>
+</article>
+
+<article class="decision" id="API-13">
+  <header><span class="id">API-13</span><span class="chip agreed">Agreed</span><h3>An anonymous session read returns 200 with null, and fields are snake_case</h3></header>
+  <ul>
+    <li><strong>Anonymous <code>GET /v1/session</code></strong> returns <code>200</code> with <code>{"session": null}</code>. A browser application calls this route on each page load. The answer "the user is not signed in" is a normal answer. Each other route that must have a session continues to return <code>401 unauthenticated</code>.</li>
+    <li><strong>Field names</strong> use <code>snake_case</code> on the wire and in the generated clients, with no translation layer. This is the same convention as the Rust field names and the OAuth and OIDC parameters that the API already uses. Thus the API has one convention.</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> <code>401</code> for anonymous session reads. <code>camelCase</code> fields.</p>
+</article>
+
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="07-storage.html">Next: storage</a></p>
+</main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

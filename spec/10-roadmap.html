@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roadmap · pqauth spec</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="assets/spec.css">
+</head>
+<body>
+<div class="shell">
+<aside class="side"><div id="nav"><noscript><a href="index.html">Spec index</a></noscript></div></aside>
+<main>
+
+<header class="page-head">
+  <p class="eyebrow">Plan</p>
+  <h1>Roadmap</h1>
+  <p class="lede">Milestone 1 is large because you selected this scope: the baseline plus tokens, organizations and the provider. Passkeys were in milestone 1, but we moved them to milestone 2. We divide milestone 1 into six slices. Each slice ends with a result that you can use. The order of the slices makes sure that a later slice only adds crates.</p>
+</header>
+
+<article class="decision" id="RM-1">
+  <header><span class="id">RM-1</span><span class="chip agreed">Agreed</span><h3>The scope of milestone 1</h3></header>
+  <p>The baseline is email and password, sessions, email verification, password reset, account linking, and social sign-in. It also includes TOTP, magic link and email code, rate limiting, and the axum, actix-web and Workers adapters. Milestone 1 also contains all four larger areas:</p>
+  <ul>
+    <li>ML-DSA tokens and API keys</li>
+    <li>Organizations, admin and RBAC</li>
+    <li>Passkeys</li>
+    <li>The OAuth 2.1 and OIDC provider</li>
+  </ul>
+  <p><strong>Changed on 2026-12-06.</strong> We made these changes:</p>
+  <ul>
+    <li>Passkeys move to milestone 2 (<a href="features/passkeys.html#PKY-7">PKY-7</a>, <a href="features/passkeys.html#PKY-8">PKY-8</a>).</li>
+    <li>We add device confirmation to milestone 1 (<a href="features/sessions.html#SES-10">SES-10</a>).</li>
+    <li>ID tokens that the client sends move to milestone 2 (<a href="features/oauth-client.html#OAC-3">OAC-3</a>).</li>
+  </ul>
+  <p><strong>Changed on 2026-12-07.</strong> We made these changes:</p>
+  <ul>
+    <li>The generic OIDC engine and the OIDC providers move to milestone 2, because pqauth always verifies the signature of an ID token (<a href="features/oauth-client.html#OAC-2">OAC-2</a>). Milestone 1 keeps the generic OAuth 2 engine, GitHub and Discord.</li>
+    <li>Teams move to milestone 2 (<a href="features/organizations.html#ORG-1">ORG-1</a>).</li>
+    <li>The gRPC binding moves from milestone 3 to milestone 2 (<a href="06-http-api.html#API-12">API-12</a>).</li>
+  </ul>
+  <p>As a result, milestone 1 contains no classical verification code.</p>
+</article>
+
+<article class="decision" id="RM-2">
+  <header><span class="id">RM-2</span><span class="chip agreed">Agreed</span><h3>The build order in milestone 1</h3></header>
+  <p>The order follows the dependencies: no item in a slice must have a later slice. This page gives no durations. On 2026-12-09, no record was a proposal. We did not estimate the size of the work yet.</p>
+</article>
+
+<h2>Milestone 0: the foundations</h2>
+<div class="scroll"><table>
+<thead><tr><th>Result to deliver</th><th>Complete when</th></tr></thead>
+<tbody>
+<tr><td>Workspace skeleton, lints, <code>deny.toml</code>, <code>cargo vet</code> baseline, and a CI matrix that includes wasm32</td><td>An empty crate in each tier compiles on all targets. The graph check and the quarantine check run.</td></tr>
+<tr><td><code>pqauth-types</code>, <code>pqauth-rt</code>, <code>pqauth-codec</code></td><td>Code for identifiers, timestamps, cookies, forms and redirect targets, with property tests and fuzz targets. The future alias and the three foundation port traits.</td></tr>
+<tr><td><code>pqauth-crypto</code> with both backends</td><td>ACVP and Wycheproof vectors pass on RustCrypto (native and wasm32) and aws-lc-rs. The test across the two backends passes. The golden files for envelopes and tokens are in the repository.</td></tr>
+<tr><td><code>pqauth-jose</code></td><td>Tokens go in both directions with <code>jose</code> on Node and with the standard library of Go in CI</td></tr>
+<tr><td>The proof of the store build: a store crate with one table and one SQL file. Also the Nix flake, and the <code>xtask</code> that starts the Postgres binary.</td><td>A sample application builds from the packed crate with no database (<a href="09-assurance.html#QA-12">QA-12</a>, step 5). The test database starts and stops with no container (<a href="09-assurance.html#QA-16">QA-16</a>).</td></tr>
+</tbody></table></div>
+
+<h2>Milestone 1</h2>
+<div class="scroll"><table>
+<thead><tr><th>Slice</th><th>Contents</th><th>Result that you can use</th></tr></thead>
+<tbody>
+<tr><td><strong>1.1 Kernel and passwords</strong></td><td><code>pqauth-core</code>, <code>pqauth-http</code>, <code>pqauth-store-sql</code>, <code>pqauth-store-postgres</code>, <code>pqauth-store-sqlite</code>, <code>pqauth-runtime-tokio</code>, <code>pqauth-axum</code>, <code>pqauth-credentials</code> with device confirmation, <code>pqauth-testkit</code>, <code>pqauth-mail</code> (with the default text renderer), the facade, OpenAPI generation, and the CLI commands <code>migrate</code> and <code>keys</code>. The kernel has the breach-check port (<a href="features/credentials.html#CRD-7">CRD-7</a>).</td><td>An axum application with sign-up, sign-in, verification, reset, sessions, rate limits and audit events</td></tr>
+<tr><td><strong>1.2 All hosts</strong></td><td><code>pqauth-actix</code>, <code>pqauth-workers</code>, <code>pqauth-store-d1</code>, <code>pqauth-kv-workers</code>, tests that show that the adapters are equivalent, and an alpha version of the TypeScript client</td><td>The same set of features on actix-web and on Cloudflare Workers with D1</td></tr>
+<tr><td><strong>1.3 More methods to sign in</strong></td><td><code>pqauth-oauth-client</code> (the generic OAuth 2 engine, GitHub and Discord), <code>pqauth-http-hyper</code>, the email connectors (<code>pqauth-mail-resend</code>, <code>pqauth-mail-ses</code>, <code>pqauth-mail-cloudflare</code>, <code>pqauth-aws-sigv4</code>), <code>pqauth-passwordless</code> (link, code and session handoff)</td><td>Social sign-in, account linking, passwordless email sign-in, and sign-in for native applications through the system browser</td></tr>
+<tr><td><strong>1.4 Stronger sign-in</strong></td><td><code>pqauth-two-factor</code>, and step-up on all sensitive routes</td><td>TOTP, recovery codes, and trusted devices</td></tr>
+<tr><td><strong>1.5 Tokens and tenancy</strong></td><td><code>pqauth-tokens</code>, <code>pqauth-api-keys</code>, <code>pqauth-organization-api-keys</code>, <code>pqauth-access</code>, <code>pqauth-organizations</code>, <code>pqauth-admin</code>, <code>pqauth-signer-aws-kms</code>, <code>pqauth-signer-gcp-kms</code> and their optional adapters for SDK credentials, and the CLI command <code>admin create</code></td><td>ML-DSA JWTs with a JWKS. Signing keys sealed in the database or kept in AWS or Google Cloud KMS. API keys, organizations with invitations, and administrator operations.</td></tr>
+<tr><td><strong>1.6 Provider</strong></td><td>The milestone 1 scope of <code>pqauth-oauth-provider</code>, with MCP metadata. An OIDC conformance test that records the deviations.</td><td>Other applications and MCP servers can use the deployment for their identity provider.</td></tr>
+</tbody></table></div>
+<p>Each slice is a <code>0.x</code> pre-release. We release it with its scenario tests, security scenarios and documentation. The version of the client package follows the version of the server.</p>
+
+<h2>Milestone 2: more features</h2>
+<ul>
+  <li>MySQL and MariaDB (<a href="07-storage.html#STO-10">STO-10</a>), a Redis key-value store, a sealed session cache, and a transactional outbox for notifications.</li>
+  <li><strong>Passkeys</strong>: <code>pqauth-passkeys</code> with ML-DSA first. Also <code>pqauth-interop-classical-webauthn</code>, which accepts classical passkeys only for a second factor (<a href="features/passkeys.html#PKY-8">PKY-8</a>). Also WebAuthn helpers in the client.</li>
+  <li>The other social providers, in the form of data.</li>
+  <li><code>pqauth-interop-classical-jose</code>, with the generic OIDC engine, Google, Microsoft, GitLab and Apple (<a href="features/oauth-client.html#OAC-2">OAC-2</a>). Also ID tokens that the client sends, Google One Tap, and sign-in through native SDKs (<a href="features/oauth-client.html#OAC-3">OAC-3</a>).</li>
+  <li>Usernames (<a href="features/credentials.html#CRD-9">CRD-9</a>), phone sign-in, anonymous users, and several accounts in one browser.</li>
+  <li>Provider: the clients of an organization (<a href="features/oauth-provider.html#OAP-10">OAP-10</a>), <code>private_key_jwt</code> client authentication (<a href="features/oauth-provider.html#OAP-5">OAP-5</a>), dynamic registration, metadata documents for client IDs, the device grant, and back-channel logout.</li>
+  <li>Organizations: teams (<a href="features/organizations.html#ORG-1">ORG-1</a>), custom roles for each organization, and organization policies.</li>
+  <li>Quotas for API keys.</li>
+  <li>A CAPTCHA port, the breach-check client <code>pqauth-breach-hibp</code> (<a href="features/credentials.html#CRD-7">CRD-7</a>), a catalog for localization, and a hint that shows the last sign-in method.</li>
+  <li><strong>Topcoat host adapter</strong>, native and Cloudflare Workers. The first task is a prototype on Workers (<a href="08-adapters.html#ADP-10">ADP-10</a> to <a href="08-adapters.html#ADP-13">ADP-13</a>).</li>
+  <li>A gRPC binding: <code>pqauth-tonic</code> (<a href="06-http-api.html#API-12">API-12</a>, <a href="08-adapters.html#ADP-9">ADP-9</a>).</li>
+  <li>A Rust client crate and the Leptos, Dioxus and Tauri integrations (<a href="08-adapters.html#ADP-14">ADP-14</a>).</li>
+  <li>TypeScript client: React, Vue, Svelte and Solid bindings (<a href="06-http-api.html#API-11">API-11</a>).</li>
+</ul>
+
+<h2>Milestone 3: enterprise features and new technology</h2>
+<ul>
+  <li>Enterprise OIDC connections, domain verification, and SCIM. You confirmed milestone 3 for these three items on 2026-12-07. We do not support SAML (<a href="features/enterprise.html#ENT-4">ENT-4</a>).</li>
+  <li>Layers that protect the routes of the application with pqauth roles and permissions, also for billing plans (<a href="features/organizations.html#ACC-2">ACC-2</a>). You asked for this on 2026-12-09.</li>
+  <li>Sender-constrained tokens with a post-quantum profile, when such a profile exists.</li>
+  <li>SLH-DSA for root signatures with a long life.</li>
+  <li>Functions that use ML-KEM (sealed key export, and JOSE encryption after its registration).</li>
+  <li>More <code>Signer</code> implementations (Azure Key Vault, HashiCorp Vault), after those services support ML-DSA in production.</li>
+</ul>
+
+<h2>1.0</h2>
+<p>We release 1.0 only when the conditions in <a href="09-assurance.html#QA-8">QA-8</a> are true. The conditions are these:</p>
+<ul>
+  <li>An independent security review.</li>
+  <li>A decided position on the audit status of the default ML-DSA backend.</li>
+  <li>Formats that do not change.</li>
+  <li>A published security policy, with a private channel for reports.</li>
+  <li>A period of pre-release use.</li>
+</ul>
+
+<h2>Permanent risks</h2>
+<div class="scroll"><table>
+<thead><tr><th>Risk</th><th>Effect if it happens</th><th>How we decrease the risk</th></tr></thead>
+<tbody>
+<tr><td>A vulnerability in <code>ml-dsa</code></td><td>Forged tokens</td><td>Vector tests, a second backend, a short life for tokens, tools for key rotation, and monitoring of advisories</td></tr>
+<tr><td>Relying parties cannot verify ML-DSA</td><td>It is difficult for applications to adopt the provider feature.</td><td>Opaque tokens with introspection as an option, the userinfo endpoint, and a published interop table. We do not give a symmetric fallback (<a href="features/oauth-provider.html#OAP-4">OAP-4</a>).</td></tr>
+<tr><td>ML-DSA passkeys stay rare for years.</td><td>For that time, sign-in that resists phishing depends on the classical interop crate.</td><td>Classical passkeys are only a second factor (<a href="features/passkeys.html#PKY-8">PKY-8</a>). Device confirmation protects deployments that enable no interop crate (<a href="features/sessions.html#SES-10">SES-10</a>).</td></tr>
+<tr><td>Device confirmation causes problems for users who read email on a different device.</td><td>Applications disable it and lose the protection.</td><td>Clear text in errors and emails. The relaxed mode is explicit, and pqauth reports it. Passkeys in milestone 2 give a better solution.</td></tr>
+<tr><td>Pages that the server renders show that the user is signed out on the first load after a link or a provider redirect. The cause is the Strict session cookie.</td><td>The first page is not clear to the user. Applications change to Lax.</td><td>A documented pattern (the client reads the session, or the browser goes to the page one more time). Helpers in the framework integrations. An application can change to Lax with one setting (<a href="06-http-api.html#API-4">API-4</a>).</td></tr>
+<tr><td>The token size is larger than the header limits of proxies.</td><td>The infrastructure rejects requests.</td><td>Documentation, a size report from the CLI, and opaque tokens as an option for each client or resource (<a href="features/oauth-provider.html#OAP-2">OAP-2</a>)</td></tr>
+<tr><td>The limits of D1 and Workers</td><td>Password hashing is slow, and there are no interactive transactions.</td><td>The current design does not use transactions. The documentation tells about the parameters for hashing and how to move the hashing work to a different place.</td></tr>
+<tr><td>Milestone 1 is very large</td><td>The first release is late.</td><td>Six slices that we can release independently. The provider is the last slice. It can be late, and the other slices do not have to wait for it.</td></tr>
+<tr><td>Topcoat is pre-1.0, and it often releases minor versions that break compatibility.</td><td>Each Topcoat release breaks the adapter.</td><td>One adapter release line for each minor version of Topcoat. The adapter stays thin. CI compiles against the main branch of Topcoat to give an early warning.</td></tr>
+<tr><td>Topcoat on Workers must have <code>Send</code> on each future.</td><td>We cannot release the Workers part of the Topcoat adapter.</td><td>We make a prototype first (<a href="08-adapters.html#ADP-13">ADP-13</a>). This risk has no effect on native Topcoat.</td></tr>
+<tr><td>First-party parsers (cookies, CBOR, redirect targets)</td><td>A bug in a parser becomes a security bug.</td><td>Strict subsets, fuzzing, and property tests</td></tr>
+</tbody></table></div>
+
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="decisions.html">Decisions and open questions</a></p>
+</main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

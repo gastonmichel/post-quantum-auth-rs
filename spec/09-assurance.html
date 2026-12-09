@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Assurance and testing · pqauth spec</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="assets/spec.css">
+</head>
+<body>
+<div class="shell">
+<aside class="side"><div id="nav"><noscript><a href="index.html">Spec index</a></noscript></div></aside>
+<main>
+
+<header class="page-head">
+  <p class="eyebrow">09 · Foundation</p>
+  <h1>Assurance and testing</h1>
+  <p class="lede">The most important dependencies of this library are new. This page tells how we get confidence in the library. Each layer has a test strategy with a name, and a CI gate.</p>
+</header>
+
+<h2>Test layers</h2>
+
+<article class="decision" id="QA-1">
+  <header><span class="id">QA-1</span><span class="chip agreed">Agreed</span><h3>Cryptography: known answers, two backends, outside verifiers</h3></header>
+  <div class="scroll"><table>
+  <thead><tr><th>Test</th><th>Source</th><th>Runs</th></tr></thead>
+  <tbody>
+  <tr><td>ML-DSA known-answer tests</td><td>NIST ACVP vectors for key generation, signatures and verification. We add ML-KEM vectors when we add ML-KEM code (<a href="04-cryptography.html#CRY-11">CRY-11</a>).</td><td>Each build, the two backends, native and wasm32</td></tr>
+  <tr><td>Edge-case vectors</td><td>Project Wycheproof (malformed signatures, boundary hints, incorrect lengths)</td><td>Each build</td></tr>
+  <tr><td>Cross-backend agreement</td><td>The same seed gives the same public key. Each backend verifies the signatures of the other backend.</td><td>Each build on native targets</td></tr>
+  <tr><td>JOSE interoperability</td><td><code>jose</code> (npm, ML-DSA from version 6.1) on Node 24.7 or later verifies the tokens that we sign. The standard library of Go 1.27 also verifies them. We verify the tokens that these two sign.</td><td>Each build</td></tr>
+  <tr><td>Argon2id, HKDF, HMAC, AEAD</td><td>RFC test vectors</td><td>Each build</td></tr>
+  <tr><td>Envelope and token formats</td><td>Golden files. A change to a stored or issued format must be an intentional version increase.</td><td>Each build</td></tr>
+  </tbody></table></div>
+  <p class="why"><b>Why this much</b> During 2026, people found ML-DSA regressions in RustCrypto and in libcrux. Vector tests of exactly this class found them.</p>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
+</article>
+
+<article class="decision" id="QA-2">
+  <header><span class="id">QA-2</span><span class="chip agreed">Agreed</span><h3>Fuzz tests for the parsers</h3></header>
+  <p>We use <code>cargo-fuzz</code> targets with a committed corpus. They run for a short time on each pull request, and continuously on a schedule. The targets are:</p>
+  <ul>
+    <li>Cookie header, <code>Set-Cookie</code>, form bodies, percent-decoding.</li>
+    <li>Validation of origins and redirect targets. The property: an accepted target always resolves to a trusted origin.</li>
+    <li>The parsers for compact JWS and JWK.</li>
+    <li>CBOR, attestation objects and authenticator data for passkeys, in milestone 2 (<a href="features/passkeys.html#PKY-7">PKY-7</a>).</li>
+    <li>The parsers for RFC 3339 and identifiers (round-trip properties).</li>
+    <li>The parser for sealed envelopes.</li>
+  </ul>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
+</article>
+
+<article class="decision" id="QA-3">
+  <header><span class="id">QA-3</span><span class="chip agreed">Agreed</span><h3>One conformance suite for the store runs against each database</h3></header>
+  <p><code>pqauth-testkit</code> contains a suite that tests each repository function. The suite also tests the concurrency properties that the design depends on:</p>
+  <ul>
+    <li>When N callers try to consume a challenge at the same time, exactly one of them consumes it.</li>
+    <li>The attempt counters never count too low.</li>
+    <li>A batch with a constraint violation leaves no partial writes.</li>
+    <li>Cascades remove dependent rows.</li>
+    <li>No function returns a deleted user or a deleted organization, with the exceptions that <a href="07-storage.html#STO-19">STO-19</a> lists.</li>
+  </ul>
+  <div class="scroll"><table>
+  <thead><tr><th>Target</th><th>How</th></tr></thead>
+  <tbody>
+  <tr><td>SQLite</td><td>In memory, on each test run</td></tr>
+  <tr><td>Postgres</td><td>The <code>postgres</code> binary, which an <code>xtask</code> starts. No container (<a href="#QA-16">QA-16</a>).</td></tr>
+  <tr><td>MySQL (milestone 2)</td><td>The same procedure with the MySQL binary</td></tr>
+  <tr><td>D1</td><td>The local Workers runtime in CI</td></tr>
+  </tbody></table></div>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
+</article>
+
+<article class="decision" id="QA-4">
+  <header><span class="id">QA-4</span><span class="chip agreed">Agreed</span><h3>Behavior tests use the real HTTP service with fake ports</h3></header>
+  <ul>
+    <li>Scenario tests send <code>http::Request</code> values directly to <code>AuthService</code>. They use no sockets, and the clock and the entropy are deterministic. The tests read links and codes from a mail outbox in memory.</li>
+    <li>Each route has a minimum of one success test, and one test for each documented error code. A coverage check compares the tested codes with the route table.</li>
+    <li>The same scenarios run one time for each adapter (axum, actix-web, Workers). This shows that the adapters are equivalent.</li>
+    <li>Security scenarios have the same importance as all other tests. They include account enumeration (the tests compare responses byte for byte), cross-site requests, session fixation, token replay, redirect abuse, factor bypass, and privilege escalation in organizations.</li>
+  </ul>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
+</article>
+
+<article class="decision" id="QA-5">
+  <header><span class="id">QA-5</span><span class="chip agreed">Agreed</span><h3>Protocol conformance</h3></header>
+  <ul>
+    <li><strong>OIDC and OAuth:</strong> the conformance suite of the OpenID Foundation runs against the provider feature. A documented list gives the expected deviations (ML-DSA instead of RS256, refer to <a href="features/oauth-provider.html#OAP-3">OAP-3</a>).</li>
+    <li><strong>WebAuthn</strong> (milestone 2, with passkeys): the W3C test vectors, and recorded real ceremonies. These ceremonies include ML-DSA credentials from a software authenticator.</li>
+    <li><strong>TOTP:</strong> the vectors in the appendix of RFC 6238.</li>
+  </ul>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records. The OpenID conformance suite can run with no container, but it possibly cannot verify an ML-DSA signature (<a href="#QA-16">QA-16</a>). This second problem is open, and we must solve it before slice 1.6.</p>
+</article>
+
+<article class="decision" id="QA-6">
+  <header><span class="id">QA-6</span><span class="chip agreed">Agreed</span><h3>CI checks the static guarantees</h3></header>
+  <div class="scroll"><table>
+  <thead><tr><th>Guarantee</th><th>Check</th></tr></thead>
+  <tbody>
+  <tr><td>No first-party unsafe code</td><td><code>forbid(unsafe_code)</code> in the workspace lints</td></tr>
+  <tr><td>Tier direction and classical quarantine</td><td><code>xtask check-graph</code> on the output of <code>cargo metadata</code>. Bans in <code>cargo deny</code>.</td></tr>
+  <tr><td>The kernel and the features build without HTTP, tokio or sqlx</td><td>A build for each crate with minimal features, native and wasm32</td></tr>
+  <tr><td>No secret in logs or errors</td><td><code>Secret&lt;T&gt;</code> has no <code>Display</code> or <code>Serialize</code>. A test serializes each public error type and event type, and searches the output for token prefixes.</td></tr>
+  <tr><td>The OpenAPI document and the client agree with the server</td><td>CI compares the generated files with the committed files</td></tr>
+  <tr><td>Each decision in this spec that gives a default is a constant with a test</td><td>We examine this at each milestone</td></tr>
+  </tbody></table></div>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
+</article>
+
+<article class="decision" id="QA-7">
+  <header><span class="id">QA-7</span><span class="chip agreed">Agreed</span><h3>Rules against timing attacks</h3></header>
+  <ul>
+    <li>All comparisons of secrets use <code>pqauth_crypto::ct_eq</code>. Secret types do not implement <code>PartialEq</code>. Thus, a lint-style test prevents <code>==</code> on secret types.</li>
+    <li>Most lookups find a digest in an index. Thus, these lookups do no comparison that an attacker can time.</li>
+    <li>The paths for unknown users do the same expensive work as the paths for known users (a dummy password hash, the same number of storage calls).</li>
+    <li>A scheduled job does statistical timing tests (dudect style) on the default backend. It tests signatures and password verification. Its results are only advisory, because the job gives noisy results on shared CI hardware.</li>
+  </ul>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
+</article>
+
+<h2>Architecture of the test suite</h2>
+<p>The records above tell what we test. The records in this section tell how we write the tests, where each test is, and which tools run them.</p>
+
+<article class="decision" id="QA-10">
+  <header><span class="id">QA-10</span><span class="chip agreed">Agreed</span><h3>Test-driven development is the method</h3></header>
+  <p>You decided this on 2026-12-08. The file <code>CLAUDE.md</code> at the root of the repository gives the rule to each contributor and to each agent.</p>
+  <ul>
+    <li><strong>The cycle.</strong> Write one test for one behavior. Run it, and make sure that it fails for the correct reason. Write the minimum code that makes it pass. Run all the tests of the crate.</li>
+    <li><strong>The spec is the source of the tests.</strong> A decision record gives the expected result of a test. The name of the test starts with the identifier of the record, for example <code>ses_5_step_up_must_match_the_route</code>.</li>
+    <li><strong>A slice starts with its tests.</strong> The first work of each slice of the roadmap is its scenario tests (<a href="#QA-4">QA-4</a>). They fail until the slice is complete.</li>
+    <li><strong>A defect gets a test first.</strong> The test shows the defect. Then the correction makes the test pass.</li>
+    <li><strong>Nobody disables a test to make CI pass.</strong> An <code>#[ignore]</code> attribute must name an issue. CI counts these attributes, and the count cannot increase without a review.</li>
+    <li><strong>No refactoring step for other code.</strong> After the test passes, the contributor cleans only the code of that change.</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> Tests that follow the code.</p>
+</article>
+
+<article class="decision" id="QA-11">
+  <header><span class="id">QA-11</span><span class="chip agreed">Agreed</span><h3>The suite has eight layers, and each layer has one place</h3></header>
+  <div class="scroll"><table>
+  <thead><tr><th>Layer</th><th>What it shows</th><th>Place</th><th>Runs</th></tr></thead>
+  <tbody>
+  <tr><td>1. Unit tests</td><td>One function or one type is correct.</td><td>In the <code>src/</code> directory of each crate</td><td>On each save. A crate must complete in 10 seconds.</td></tr>
+  <tr><td>2. Vector and golden tests</td><td>The cryptography and the formats agree with their standards (<a href="#QA-1">QA-1</a>).</td><td>The <code>tests/</code> directory of each foundation crate, with the vectors as files</td><td>Each build, native and wasm32</td></tr>
+  <tr><td>3. Port contract tests</td><td>Each implementation of a port obeys the contract of the port.</td><td><code>pqauth-testkit</code> holds the tests as generic functions. Each crate that implements a port calls them.</td><td>Each pull request</td></tr>
+  <tr><td>4. SQL and build tests</td><td>Each SQL file is correct for its database, and the checked macros build in each condition (<a href="#QA-12">QA-12</a>).</td><td>The store crates and <code>xtask</code></td><td>Each pull request</td></tr>
+  <tr><td>5. Scenario tests</td><td>A feature has the behavior that its decision records give (<a href="#QA-4">QA-4</a>).</td><td><code>tests/scenarios/</code>, one directory for each feature</td><td>Each pull request</td></tr>
+  <tr><td>6. Adapter tests</td><td>The same scenarios give the same results through axum, actix-web and Workers.</td><td><code>tests/adapters/</code></td><td>Each pull request</td></tr>
+  <tr><td>7. Conformance and interoperation</td><td>Software of other parties accepts our output, and we accept theirs (<a href="#QA-1">QA-1</a>, <a href="#QA-5">QA-5</a>).</td><td><code>tests/interop/</code></td><td>Each pull request for JOSE. On a schedule for the OpenID suite.</td></tr>
+  <tr><td>8. Fuzz and timing tests</td><td>A parser does not fail on bad input, and a secret does not change the time of an operation (<a href="#QA-2">QA-2</a>, <a href="#QA-7">QA-7</a>).</td><td><code>fuzz/</code> and a scheduled job</td><td>A short run on each pull request, and a long run on a schedule</td></tr>
+  </tbody></table></div>
+  <p>These rules apply to all layers:</p>
+  <ul>
+    <li><strong>Each test is deterministic.</strong> No test reads the real clock or real entropy. No test waits with a sleep: it moves the fake timer.</li>
+    <li><strong>Each test makes its own data.</strong> Tests run in parallel and in any sequence.</li>
+    <li><strong>Only layers 6 and 7 open a network socket,</strong> and only on the local machine. No test uses the internet. A database test connects through a Unix socket in a private directory (<a href="#QA-16">QA-16</a>).</li>
+    <li><strong>The suite for a pull request has a time limit of 10 minutes.</strong> A test that is slower goes to the scheduled job.</li>
+    <li><strong>A scenario runs on SQLite in memory by default.</strong> The same scenarios run on Postgres with <code>cargo xtask test</code>, and on Postgres and D1 in CI.</li>
+  </ul>
+  <p><strong>The testkit.</strong> <code>pqauth-testkit</code> supplies one fake for each port:</p>
+  <ul>
+    <li>A clock, a timer, and an entropy source with a seed.</li>
+    <li>A mail outbox, and an HTTP client with recorded answers.</li>
+    <li>A key-value store in memory.</li>
+  </ul>
+  <p>It also supplies a builder that makes an <code>Auth</code> value for a test. Its fixture functions make a user or a signed-in session in one call.</p>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
+</article>
+
+<article class="decision" id="QA-12">
+  <header><span class="id">QA-12</span><span class="chip agreed">Agreed</span><h3>The tests of the SQL files and of the checked macros</h3></header>
+  <p>You asked for a test suite for the build with the macros of sqlx. The macros run each query on Postgres and SQLite (<a href="07-storage.html#STO-18">STO-18</a>). An <code>xtask</code> starts each database (<a href="#QA-16">QA-16</a>).</p>
+  <p><strong>The build tests.</strong> CI does these steps for Postgres and for SQLite:</p>
+  <ol>
+    <li><strong>Make the schema.</strong> CI starts an empty database and runs our migration files on it. For Postgres, it does this for each supported major version.</li>
+    <li><strong>Build against the database.</strong> CI compiles the store crate with the database URL set. The macros examine each <code>.sql</code> file against the schema.</li>
+    <li><strong>Examine the committed data.</strong> CI runs <code>cargo sqlx prepare --check</code>. This fails if the <code>.sqlx</code> data does not agree with the files or with the schema.</li>
+    <li><strong>Build with no database.</strong> CI compiles again with <code>SQLX_OFFLINE=true</code>, no database and no network.</li>
+    <li><strong>Build as an application does.</strong> CI packs the crates with <code>cargo package</code>. Then it builds a sample application from the packed files in an empty directory. It does this one time with no <code>DATABASE_URL</code>, and one time with a <code>DATABASE_URL</code> that points to a closed port. The two builds must pass. The second build shows that pqauth never uses the variable of the application.</li>
+    <li><strong>Show that the check finds errors.</strong> A fixture crate has SQL files that are incorrect on purpose. The errors are an unknown column, an incorrect type, and an incorrect number of parameters. One more fixture puts a nullable column in a field that is not optional. An <code>xtask</code> compiles each fixture and makes sure that the compiler gives the expected error.</li>
+    <li><strong>Show that the check finds a changed schema.</strong> CI applies a migration that renames a column to a copy of the database. Step 2 must then fail.</li>
+  </ol>
+  <p><strong>The file tests.</strong> An <code>xtask</code> reads the <code>sql/</code> directories and the source:</p>
+  <ul>
+    <li>Each file has one statement and one caller, and no Rust file contains SQL text (<a href="07-storage.html#STO-17">STO-17</a>).</li>
+    <li>Each repository function has a Postgres file and a SQLite file.</li>
+    <li>The SQLite files use only the <code>?</code> parameter, because D1 reads the same files.</li>
+    <li>Each statement that reads a user or an organization examines <code>deleted_at</code>, or is in the committed list of exceptions (<a href="07-storage.html#STO-19">STO-19</a>).</li>
+    <li>The columns of each SQLite statement in the <code>.sqlx</code> data agree with the fields of its row type. Thus the decoder for D1 reads columns that exist.</li>
+  </ul>
+  <p><strong>The schema tests.</strong> These tests query the catalog of a migrated database:</p>
+  <ul>
+    <li>Each foreign key column has an index, and SQLite enforces foreign keys (<a href="07-storage.html#STO-14">STO-14</a>).</li>
+    <li>Each column for a closed set of values has a <code>CHECK</code> constraint, and no column has a JSON type (<a href="07-storage.html#STO-4">STO-4</a>).</li>
+    <li>A new database and a database that got each migration in sequence have the same schema. CI compares the result with a committed schema file.</li>
+    <li>A migration file that a release contained never changes. CI compares the checksum of each file with a committed list.</li>
+  </ul>
+  <p><strong>The behavior tests.</strong> The conformance suite of <a href="#QA-3">QA-3</a> runs each repository function on Postgres, SQLite and D1:</p>
+  <ul>
+    <li>The same sequence of calls gives the same results on the three databases.</li>
+    <li>Each function runs the number of statements that its test declares. A function that runs one query for each row fails (<a href="07-storage.html#STO-15">STO-15</a>).</li>
+    <li>Each statement on the request path uses an index. The test reads the query plan of the database.</li>
+  </ul>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
+</article>
+
+<article class="decision" id="QA-13">
+  <header><span class="id">QA-13</span><span class="chip agreed">Agreed</span><h3>Test tools are a third zone of the dependency policy</h3></header>
+  <p>You decided this on 2026-12-08. A test tool is not in the build of an application. Thus the owner rule of <a href="03-dependencies.html#DEP-1">DEP-1</a> does not apply to it. But <code>cargo deny</code> and <code>cargo vet</code> still examine it, and each test tool is in a short list that a review must change.</p>
+  <ul>
+    <li><strong>In the first list:</strong> <code>cargo-fuzz</code>, <code>cargo-llvm-cov</code>, <code>cargo-mutants</code>, <code>sqlx-cli</code>, and a property-test crate for the parsers and the identifiers.</li>
+    <li><strong>Not in the list:</strong> a snapshot-test crate and a compile-fail crate. Golden files and the fixture check of <a href="#QA-12">QA-12</a> are first-party code in <code>xtask</code>.</li>
+    <li><strong>Databases:</strong> the binary of each database, which an <code>xtask</code> starts (<a href="#QA-16">QA-16</a>). No container, and no crate that downloads a database. A Nix flake in the repository pins each binary and each tool of this list.</li>
+    <li><strong>D1:</strong> the local Workers runtime. It is the only test that must have Node.</li>
+    <li><strong>A test crate never comes into the build of an application.</strong> It is only a <code>dev-dependency</code>, or a dependency of <code>xtask</code> or of the fuzz targets. A CI check reads <code>cargo metadata</code> and fails if a published crate has a usual dependency on a crate of this zone.</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> The full owner rule for each test crate, with named exceptions. Only first-party test code.</p>
+</article>
+
+<article class="decision" id="QA-14">
+  <header><span class="id">QA-14</span><span class="chip agreed">Agreed</span><h3>We measure coverage, and mutation tests are the gate for the security crates</h3></header>
+  <ul>
+    <li>You decided this on 2026-12-08.</li>
+    <li>CI measures line and branch coverage with <code>cargo-llvm-cov</code> and shows the change of each pull request. A reviewer reads this number. CI does not refuse a pull request because of it (confirmed on 2026-12-09).</li>
+    <li>A coverage number does not show that a test examines the result. Thus <code>cargo-mutants</code> runs on a schedule on the crypto crate, the kernel, sessions, credentials and tokens. Each mutation that no test finds opens an issue.</li>
+    <li>Before 1.0, these crates must have no mutation that the tests do not find, or a written reason for each one (<a href="#QA-8">QA-8</a>).</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> A fixed coverage threshold for each crate. A threshold and mutation tests together. A measurement with no gate. A rule that a pull request cannot decrease the coverage of a crate (2026-12-09). A change that deletes code with good tests also lowers the number.</p>
+</article>
+
+<article class="decision" id="QA-15">
+  <header><span class="id">QA-15</span><span class="chip agreed">Agreed</span><h3>Each decision record that gives a behavior has a test with its name</h3></header>
+  <ul>
+    <li>You decided this on 2026-12-08.</li>
+    <li>An <code>xtask</code> reads the decision index of this spec and the names of the tests.</li>
+    <li>A record that is Agreed and in the current milestone must have a minimum of one test. If it has none, CI fails. The only exception is a record in a committed list of records that give no behavior.</li>
+    <li>The report shows the tests of each record. Thus a reviewer can start from a decision and find its tests.</li>
+    <li>This check replaces the last row of the table in <a href="#QA-6">QA-6</a>, which we examined by hand.</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> A report that does not stop CI. A naming rule that no tool reads.</p>
+</article>
+
+<article class="decision" id="QA-16">
+  <header><span class="id">QA-16</span><span class="chip agreed">Agreed</span><h3>The tests start the database binary, and no test uses a container</h3></header>
+  <p>You decided this on 2026-12-08. The project uses no Docker and no service container, on the machine of a contributor or in CI. An <code>xtask</code> starts the <code>postgres</code> binary directly.</p>
+  <p>We propose these rules for the implementation. You did not decide them. We read the documentation of PostgreSQL and of the GitHub runner images on 2026-12-08.</p>
+  <ul>
+    <li><strong>One command.</strong> <code>cargo xtask test</code> starts one Postgres server, runs the tests, stops the server and deletes its directory. It does this also when a test fails.</li>
+    <li><strong>A new data directory for each run.</strong> The xtask runs <code>initdb</code> in a temporary directory with <code>--no-sync</code>, <code>--auth=trust</code>, <code>--encoding=UTF8</code> and <code>--no-locale</code>.</li>
+    <li><strong>No TCP port.</strong> The server starts with <code>listen_addresses=''</code>, and its Unix socket is in the same directory. Only the user who started the run can open that directory. Thus two runs on one machine cannot collide, and no other machine can connect.</li>
+    <li><strong>No durability.</strong> The server runs with <code>fsync</code>, <code>synchronous_commit</code> and <code>full_page_writes</code> off. The data of a test run has no value after the run.</li>
+    <li><strong>First-party code.</strong> The xtask uses only the standard library to start the processes. No new crate is necessary.</li>
+    <li><strong>The xtask does not download a binary.</strong> It finds the binary through the variable <code>PQAUTH_PG_BIN</code>, then through <code>PATH</code>. If it finds none, it stops with a message that names the Nix flake.</li>
+    <li><strong>The tests read one variable.</strong> The variable <code>PQAUTH_TEST_POSTGRES_URL</code> gives the server to the tests. The xtask sets it after it starts the binary. If a contributor sets it first, the xtask starts no server. Thus a contributor without Nix can use a different Postgres server.</li>
+    <li><strong>A test never skips.</strong> A Postgres test that runs without the server fails, and its message names the xtask command (<a href="#QA-10">QA-10</a>).</li>
+    <li><strong>The same command serves the build.</strong> <code>cargo xtask db prepare</code> starts the server, applies the migrations and writes the <code>.sqlx</code> data (<a href="07-storage.html#STO-18">STO-18</a>). A usual build is offline and starts no server.</li>
+  </ul>
+  <p><strong>A Nix flake pins the binary</strong> (decided on 2026-12-08).</p>
+  <ul>
+    <li>The files <code>flake.nix</code> and <code>flake.lock</code> at the root of the repository give the exact build of PostgreSQL. Thus a contributor and CI run the same binary.</li>
+    <li>The flake has one development shell for each supported major version of Postgres. On 2026-12-08, nixpkgs had the versions 15 to 19.</li>
+    <li>The same flake pins the other tools of the tests: Node, Go, <code>sqlx-cli</code> and the local Workers runtime. We did not confirm that nixpkgs has a package for the Workers runtime.</li>
+    <li>CI installs the tools only from the flake. A change of a version is a change of <code>flake.lock</code>, and a review examines it.</li>
+    <li>The flake is for the tests and the tools only. An application that uses pqauth does not use it, and the crates build without Nix.</li>
+  </ul>
+  <p>These limits are known:</p>
+  <ul>
+    <li>The documentation of Nix calls flakes an experimental feature.</li>
+    <li>Nix does not run on Windows without WSL2.</li>
+    <li>CI installs Nix with an action from a third party. The workflow pins this action to a commit.</li>
+  </ul>
+  <p><strong>One database for each test</strong> (decided on 2026-12-08).</p>
+  <ul>
+    <li>The xtask applies the migrations one time, to a template database. Then it closes its connection, because Postgres does not copy a template that has a connection.</li>
+    <li>Each test asks <code>pqauth-testkit</code> for a store. The testkit creates a database from the template (<code>CREATE DATABASE … TEMPLATE</code>) and connects to it. Postgres copies a small template block by block, which is its default.</li>
+    <li>No test drops its database. The xtask deletes the directory when the run is complete.</li>
+    <li>One CI job also runs the suite with the tables in a schema that is not <code>public</code> (<a href="07-storage.html#STO-16">STO-16</a>).</li>
+  </ul>
+  <p><strong>CI.</strong></p>
+  <ul>
+    <li>CI runs only on Linux (decided on 2026-12-08, <a href="02-workspace.html#WS-6">WS-6</a>). Thus the limits of Nix and of Unix sockets on Windows have no effect on CI.</li>
+    <li>CI does not use the PostgreSQL of the runner image, which is version 16 on the Ubuntu image.</li>
+    <li>For each supported major version of Postgres, a Linux job gets that version from the flake.</li>
+    <li>Postgres does not start as the <code>root</code> user. Thus each CI job runs as a different user.</li>
+    <li>A contributor on macOS can use the flake. A contributor on Windows uses WSL2, or sets <code>PQAUTH_TEST_POSTGRES_URL</code> to a server of that machine.</li>
+  </ul>
+  <p><strong>The other databases.</strong></p>
+  <ul>
+    <li>SQLite has no server. A test uses a database in memory, and the build check uses a file that the xtask makes.</li>
+    <li>D1 uses the local Workers runtime, which is a Node package and not a container.</li>
+    <li>In milestone 2, MySQL and the Redis reference server use the same procedure: the xtask starts their binaries with a Unix socket. We did not examine these binaries.</li>
+  </ul>
+  <p><strong>One point is not solved.</strong> The conformance suite of the OpenID Foundation is a Java application with a database of its own (<a href="#QA-5">QA-5</a>). We read its repository on 2026-12-09, with these results:</p>
+  <ul>
+    <li>The suite is a Spring Boot application for Java 21. At run time, it uses MongoDB (the container file names version 6.0.13) and an HTTPS proxy.</li>
+    <li>Its documentation has a procedure with no container: Nix and Devenv install the tools, and <code>mvn spring-boot:run</code> starts the suite. Thus the suite agrees with our Nix flake. The documentation says that the first start can use 30 minutes, because it compiles MongoDB.</li>
+    <li>The script <code>scripts/run-test-plan.py</code> runs a test plan from CI. It reads the address of the suite from the variable <code>CONFORMANCE_SERVER</code>.</li>
+  </ul>
+  <p><strong>One point is still not solved.</strong> The suite uses the library Nimbus JOSE+JWT (version 10.9 in its build file). The page of that library does not list ML-DSA as a supported algorithm, and its roadmap has ML-DSA as a future item. Thus the suite possibly cannot verify the signature of our ID tokens, and each test that verifies an ID token will then fail. We did not run the suite.</p>
+  <p>We must run the suite against a prototype and decide what to do before slice 1.6. One possible result is that only the tests that do not read a signature have value for us.</p>
+  <p class="why"><b>Why</b> A contributor can run all database tests with no container service. The tests also start faster, and each machine runs the same database version.</p>
+  <p class="alt"><b>Rejected</b> Service containers in CI (the earlier draft). A crate that starts containers from a test. The PostgreSQL of the system package manager (the first recommendation), because the version can be different on each machine. A crate that downloads a PostgreSQL build during a test. Docker with an image digest, which pins only the database and must have a daemon. The <code>mise</code> tool, which one person maintains.</p>
+  <p class="alt"><b>Rejected for isolation</b> One schema for each test. One transaction for each test, which permits no test with two connections. One database for all tests.</p>
+  <p class="alt"><b>Rejected for CI</b> A Windows job with no Postgres tests (the recommendation). A Windows job with the PostgreSQL of the runner image. Jobs on macOS.</p>
+</article>
+
+<h2>Release gates</h2>
+
+<article class="decision" id="QA-8">
+  <header><span class="id">QA-8</span><span class="chip agreed">Agreed</span><h3>The conditions for 1.0</h3></header>
+  <ol>
+    <li>An independent security review of the kernel, the crypto crate, sessions, credentials, tokens and the provider.</li>
+    <li>For the default backend, one of these two conditions:
+      <ul>
+        <li>The <code>ml-dsa</code> crate of RustCrypto got an independent audit.</li>
+        <li>The 1.0 documentation recommends <code>backend-aws-lc</code> for production use on native targets, and gives the reason.</li>
+      </ul></li>
+    <li>All formats (tokens, envelopes, schema) are frozen at version 1, with golden tests.</li>
+    <li>A published security policy with a private channel for reports, and a table of the supported versions.</li>
+    <li>Six months of pre-release use with no change that breaks a format.</li>
+  </ol>
+  <p>Until then, each release is <code>0.x</code>. The README tells that nobody audited the cryptographic dependencies.</p>
+</article>
+
+<article class="decision" id="QA-9">
+  <header><span class="id">QA-9</span><span class="chip agreed">Agreed</span><h3>We monitor upstream</h3></header>
+  <p>We are not compatible with upstream on the wire. But we intend to learn from the security fixes of upstream. A scheduled job compares the release notes and security advisories of better-auth with the <a href="upstream-map.html">feature map</a>. It opens an issue for each change that has an effect on a feature that we ported. The spec pins the reference version that we used when we wrote it: <strong>better-auth 1.7.29</strong> (commit <code>e87420a</code>, 2026-12-04).</p>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
+</article>
+
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="features/sessions.html">Next: sessions</a></p>
+</main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

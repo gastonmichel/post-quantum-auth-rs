@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Platform features · pqauth spec</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="../assets/spec.css">
+</head>
+<body>
+<div class="shell">
+<aside class="side"><div id="nav"><noscript><a href="../index.html">Spec index</a></noscript></div></aside>
+<main>
+
+<header class="page-head">
+  <p class="eyebrow">Features · cross-cutting</p>
+  <h1>Platform features</h1>
+  <p class="lede">This page lists the smaller upstream plugins and packages. For each one, it tells where it goes in pqauth: in the kernel, in the client, in a later milestone, or nowhere.</p>
+</header>
+
+<h2>Built into the kernel</h2>
+
+<article class="decision" id="PLT-1">
+  <header><span class="id">PLT-1</span><span class="chip agreed">Agreed</span><h3>Upstream plugins that are usual kernel behavior in pqauth</h3></header>
+  <div class="scroll"><table>
+  <thead><tr><th>Upstream</th><th>Here</th><th>Reference</th></tr></thead>
+  <tbody>
+  <tr><td>Rate limiter (core, by address and path)</td><td>A kernel service with keys for the address and the identifier</td><td><a href="../05-architecture.html#ARC-7">ARC-7</a></td></tr>
+  <tr><td>bearer plugin</td><td>The bearer transport for session tokens</td><td><a href="../06-http-api.html#API-4">API-4</a></td></tr>
+  <tr><td>open-api plugin</td><td>pqauth makes an OpenAPI 3.1 document from the route table. pqauth does not include an HTML reference page (upstream loads a viewer script from a CDN).</td><td><a href="../06-http-api.html#API-10">API-10</a></td></tr>
+  <tr><td>custom-session, additional-fields</td><td>Hooks, extractors in the application, and the tables of the application. pqauth rows have no metadata.</td><td><a href="../05-architecture.html#ARC-8">ARC-8</a>, <a href="../05-architecture.html#ARC-12">ARC-12</a></td></tr>
+  <tr><td>Request hooks and database hooks</td><td>Typed lifecycle hooks and the event sink</td><td><a href="../05-architecture.html#ARC-8">ARC-8</a></td></tr>
+  <tr><td>Secret rotation (<code>secrets</code> array)</td><td>A versioned key ring for all uses</td><td><a href="../04-cryptography.html#CRY-3">CRY-3</a></td></tr>
+  <tr><td>test-utils plugin</td><td><code>pqauth-testkit</code>: fake ports, a mail outbox, a deterministic clock and entropy, and a conformance suite for stores</td><td><a href="../09-assurance.html#QA-4">QA-4</a></td></tr>
+  </tbody></table></div>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
+</article>
+
+<article class="decision" id="PLT-2">
+  <header><span class="id">PLT-2</span><span class="chip agreed">Agreed</span><h3>Audit events are a primary output, but pqauth does not store them</h3></header>
+  <p>Upstream has no audit log. A community plugin supplies this function. In pqauth, each action that is important for security emits a typed event to the <code>EventSink</code>. These are the events:</p>
+  <ul>
+    <li>A sign-in succeeds or fails, for each method.</li>
+    <li>The server issues a challenge, or a challenge fails.</li>
+    <li>pqauth creates or revokes a session.</li>
+    <li>A password or an email address changes.</li>
+    <li>A factor changes.</li>
+    <li>pqauth creates or revokes a key.</li>
+    <li>A role or a membership changes.</li>
+    <li>An administrator does an action.</li>
+    <li>pqauth revokes a token family.</li>
+    <li>A rate limit stops a request.</li>
+  </ul>
+  <ul>
+    <li>Fields: each event has the time, the event kind, the outcome, the actor (user, API key, administrator, system), and the subject. It also has the method, the client address, the user agent, the request id, and a small typed payload. An event never contains a secret.</li>
+    <li>Sinks: a <code>tracing</code> bridge, or an <code>EventSink</code> implementation that the application supplies. pqauth has no audit table. The application decides if it keeps the history, and for how long.</li>
+    <li>If a sink fails, the request does not fail. pqauth counts and logs the failures of the sink.</li>
+    <li>If the operator configures no sink, the builder gives a warning. The reason is that such a deployment has no sign-in history to examine after an incident.</li>
+    <li>The documentation contains a full example of a sink that writes to a table of the application.</li>
+  </ul>
+  <p class="why"><b>Why</b> Event rows contain client addresses and user agents. These are personal data, and the rules for how long to keep them are different for each application. This decision also follows <a href="../05-architecture.html#ARC-12">ARC-12</a>: pqauth tables contain only authentication state.</p>
+  <p class="alt"><b>Rejected</b> A <code>pqauth_audit_events</code> table in pqauth. One option was to enable it by default and keep rows for 90 days (the recommendation). The other option was to let operators opt in (the earlier draft).</p>
+</article>
+
+<article class="decision" id="PLT-3">
+  <header><span class="id">PLT-3</span><span class="chip agreed">Agreed</span><h3>The command-line tool is a library that the application embeds</h3></header>
+  <p>Decided on 2026-12-07. <code>pqauth-cli</code> is a library crate. pqauth publishes no <code>pqauth</code> binary. The application adds the commands to its own binary, and each command uses the <code>Auth</code> value that the application configured. Thus a command always sees the same features, tables and settings as the server.</p>
+<pre><code>// A sketch of the main function of the application.
+let args = std::env::args_os().skip(1);                  // myapp auth migrate --plan
+let command = pqauth_cli::Command::parse(args)?;         // None: not an auth command
+if let Some(pqauth_cli::Command::GenerateRootKey) = command {
+    return pqauth_cli::generate_root_key();              // runs before a root key exists
+}
+let auth = build_auth()?;                                // the same value that the server uses
+if let Some(command) = command {
+    return pqauth_cli::run(command, &amp;auth).await;
+}</code></pre>
+  <p>The application selects the name of its binary and the prefix of the commands. This spec writes the commands with the prefix <code>auth</code>:</p>
+  <ul>
+    <li><code>auth migrate [--plan]</code>: apply or print the migrations.</li>
+    <li><code>auth keys generate-root</code>, <code>keys add</code>, <code>keys rotate</code>, <code>keys list</code>, <code>keys status</code> (<a href="../04-cryptography.html#CRY-3">CRY-3</a>), <code>keys revoke</code>.</li>
+    <li><code>auth admin create</code>: create the first administrator.</li>
+    <li><code>auth openapi</code>: write the OpenAPI document for the features that the application enabled.</li>
+    <li><code>auth doctor</code>: check the configuration, measure the time that Argon2 uses, and print the size of a sample token.</li>
+  </ul>
+  <ul>
+    <li><code>pqauth-cli</code> parses its arguments with first-party code. It does not use <code>clap</code>.</li>
+    <li>The crate reads no environment variables and no configuration file (<a href="../05-architecture.html#ARC-10">ARC-10</a>). The application supplies the arguments.</li>
+    <li>An application that does not add the crate does not compile it.</li>
+    <li><code>keys generate-root</code> prints new key bytes. The application must be able to run this command before it has a root key. Thus this command does not use the <code>Auth</code> value.</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> A separate <code>pqauth</code> binary that gets the database URL and the feature list as flags (the earlier draft). The embedded library and also a small separate binary. No command-line code, with only library calls.</p>
+</article>
+
+<h2>Later milestones</h2>
+
+<article class="decision" id="PLT-4">
+  <header><span class="id">PLT-4</span><span class="chip later">Milestone 2</span><h3>CAPTCHA and bot checks</h3></header>
+  <p>A <code>HumanVerifier</code> port does these checks. The pipeline calls this port for the route classes that the application selects (sign-up, password reset request, phone codes). The client sends the response token of the provider in the request body field <code>human_token</code>.</p>
+  <p>pqauth includes implementations for Cloudflare Turnstile, hCaptcha and reCAPTCHA through <code>HttpClient</code>. For a different provider, the application implements the port. The port uses only symmetric cryptography and only HTTPS.</p>
+</article>
+
+<article class="decision" id="PLT-5">
+  <header><span class="id">PLT-5</span><span class="chip later">Milestone 2</span><h3>Localization</h3></header>
+  <p>The wire contract is the error <code>code</code>. The client maps codes to text. For applications that the server renders, an optional catalog crate maps codes to messages for each locale. This crate selects a locale from <code>Accept-Language</code>.</p>
+  <p>The application controls the content of email and SMS messages. pqauth gives a typed message to the mailer. For email, the renderer of the application makes the text, or <code>pqauth-mail</code> supplies a default text in English (<a href="../08-adapters.html#ADP-16">ADP-16</a>). If pqauth knows the locale of the user, this message contains it.</p>
+</article>
+
+<article class="decision" id="PLT-6">
+  <header><span class="id">PLT-6</span><span class="chip later">Milestone 2</span><h3>A hint that shows the last sign-in method</h3></header>
+  <p>Upstream sets a cookie that scripts can read after sign-in. In pqauth, the client library stores the last method locally after a sign-in succeeds. The library makes this method available to the application. For pages that the server renders, an optional hint cookie without <code>HttpOnly</code> does the same. The server keeps no state for this function.</p>
+</article>
+
+<article class="decision" id="PLT-7">
+  <header><span class="id">PLT-7</span><span class="chip later">Milestone 2</span><h3>Native and desktop applications</h3></header>
+  <p>Upstream has Expo and Electron packages. Their server plugins copy cookies into deep links and send the authorization URL through a proxy.</p>
+  <p>In pqauth, native clients are usual bearer clients (<a href="../06-http-api.html#API-4">API-4</a>). When the application opens the system browser and the browser returns to the application, this flow uses the handoff exchange (<a href="passwordless.html#PWL-7">PWL-7</a>). The server has no special cases for a platform. The client SDK gets small modules for each platform that store tokens safely.</p>
+</article>
+
+<h2>Out of scope</h2>
+
+<article class="decision" id="PLT-8">
+  <header><span class="id">PLT-8</span><span class="chip out">Out</span><h3>Not ported</h3></header>
+  <div class="scroll"><table>
+  <thead><tr><th>Upstream</th><th>Reason</th></tr></thead>
+  <tbody>
+  <tr><td>stripe, polar, dodopayments, autumn, creem, chargebee, commet, dub</td><td>These are billing and marketing integrations, not authentication. Application code can connect them through user events and organization events.</td></tr>
+  <tr><td>telemetry</td><td>The library collects no usage data.</td></tr>
+  <tr><td>Database adapters for Drizzle, Kysely, Prisma, MongoDB</td><td>These are JavaScript ORMs. pqauth uses sqlx and D1 for storage (<a href="../07-storage.html">storage</a>). pqauth does not support MongoDB.</td></tr>
+  <tr><td>agent-auth</td><td>This plugin is not in the upstream repository, and it continues to change. We will examine it again after the provider feature is stable.</td></tr>
+  <tr><td>oauth-popup</td><td>This plugin is experimental in upstream. It is a pattern for the client.</td></tr>
+  <tr><td>Sign-In with Ethereum and other wallet sign-in</td><td>These use secp256k1 and similar signatures. This support must have a special crate for interoperability. We do not plan it.</td></tr>
+  <tr><td>Community plugins (53 listed upstream)</td><td>pqauth has no plugin interface (<a href="../01-principles.html#POL-3">POL-3</a>). If users ask for a useful plugin, we will examine it. It can become a first-party feature.</td></tr>
+  </tbody></table></div>
+</article>
+
+<p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="../upstream-map.html">Next: upstream feature map</a></p>
+</main>
+</div>
+<script src="../assets/nav.js"></script>
+</body>
+</html>
