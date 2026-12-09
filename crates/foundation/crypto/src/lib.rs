@@ -21,6 +21,7 @@ mod ct;
 mod invalid;
 mod keyring;
 pub mod mac;
+pub mod password;
 pub mod seal;
 pub mod sig;
 mod suite;
