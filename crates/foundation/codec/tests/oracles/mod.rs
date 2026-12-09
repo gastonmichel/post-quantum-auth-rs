@@ -11,6 +11,7 @@
     clippy::indexing_slicing
 )]
 
+use pqauth_codec::CodecError;
 use pqauth_codec::cookie::{CookieHeader, SetCookie};
 use pqauth_codec::form::{Form, encode_form};
 use pqauth_codec::origin::{Origin, RedirectPolicy, TrustedOrigins};
@@ -27,7 +28,8 @@ pub const TRUSTED: [&str; 3] = [
 /// The parent origin of the subdomain pattern of the redirect policy of the fuzz target.
 pub const WILDCARD_PARENT: &str = "https://wild.example";
 
-/// A parsed `Cookie` header gives each of its cookies, or a duplicate error.
+/// A parsed `Cookie` header gives the value of each name that occurs one time,
+/// and `DuplicateCookie` for each name that occurs more than one time.
 pub fn cookie_header(data: &[u8]) {
     let Ok(text) = core::str::from_utf8(data) else {
         return;
@@ -37,10 +39,15 @@ pub fn cookie_header(data: &[u8]) {
     };
     for (name, value) in header.pairs() {
         assert_ne!(name, "");
-        match header.get(name) {
-            Ok(Some(found)) => assert_eq!(found, value),
-            Ok(None) => panic!("a parsed cookie is missing"),
-            Err(_) => {}
+        let count = header
+            .pairs()
+            .iter()
+            .filter(|(other, _)| other == name)
+            .count();
+        if count > 1 {
+            assert_eq!(header.get(name), Err(CodecError::DuplicateCookie), "{name}");
+        } else {
+            assert_eq!(header.get(name), Ok(Some(value.as_str())), "{name}");
         }
     }
 }

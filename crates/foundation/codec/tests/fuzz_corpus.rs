@@ -1,4 +1,4 @@
-//! Runs each fuzz oracle on each file of the committed corpus in `fuzz/corpus/` (QA-2).
+//! Runs each fuzz oracle on each file of the committed corpus in `fuzz-corpus/` (QA-2).
 //!
 //! The fuzz targets need a nightly compiler. This test runs the same checks on the stable compiler.
 #![allow(clippy::panic, clippy::expect_used)]
@@ -22,7 +22,7 @@ const TARGETS: [(&str, Oracle); 6] = [
 
 #[test]
 fn qa_2_each_corpus_file_passes_the_oracle_of_its_fuzz_target() {
-    let corpus = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../fuzz/corpus");
+    let corpus = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fuzz-corpus");
     for (target, oracle) in TARGETS {
         let directory = corpus.join(target);
         let mut count = 0;
