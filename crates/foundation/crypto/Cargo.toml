@@ -8,8 +8,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-pqauth-rt = { path = "../rt" }
-pqauth-types = { path = "../types" }
+pqauth-rt.workspace = true
+pqauth-types.workspace = true
 zeroize.workspace = true
 ml-dsa = { workspace = true, features = ["alloc", "rand_core", "zeroize"] }
 sha2.workspace = true

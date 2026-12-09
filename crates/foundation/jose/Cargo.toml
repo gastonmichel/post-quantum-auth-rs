@@ -8,9 +8,9 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-pqauth-rt = { path = "../rt" }
-pqauth-crypto = { path = "../crypto" }
-pqauth-codec = { path = "../codec" }
+pqauth-rt.workspace = true
+pqauth-crypto.workspace = true
+pqauth-codec.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
