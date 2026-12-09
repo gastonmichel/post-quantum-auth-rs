@@ -3,6 +3,7 @@
 //! Commands:
 //!
 //! - `check-graph`: examines the dependency graph of the workspace (WS-2).
+//! - `check-allowlist`: each dependency that a workspace crate names is on the allowlist (DEP-1).
 //! - `check-records`: each Agreed decision record has a test with its name (QA-15).
 //! - `test` and `db prepare`: start the Postgres server of the tests (QA-16, STO-18).
 //! - `check-store-package`: builds an application from the packed store crate (QA-12).
@@ -24,12 +25,73 @@ fn main() -> ExitCode {
     if let Some(code) = store_package_command::dispatch() {
         return code;
     }
-    if std::env::args().nth(1).as_deref() == Some("check-graph") {
-        check_graph()
-    } else {
-        eprintln!("usage: cargo xtask check-graph");
-        ExitCode::FAILURE
+    match std::env::args().nth(1).as_deref() {
+        Some("check-graph") => check_graph(),
+        Some("check-allowlist") => check_allowlist(),
+        _ => {
+            eprintln!("usage: cargo xtask check-graph | check-allowlist");
+            ExitCode::FAILURE
+        }
     }
+}
+
+/// The allowlist of DEP-1, relative to the workspace root.
+const ALLOWLIST: &str = "supply-chain/allowlist.json";
+
+/// The manifests that the allowlist check examines: the workspace and the fuzz workspace.
+const MANIFESTS: [&str; 2] = ["Cargo.toml", "fuzz/Cargo.toml"];
+
+/// Applies the allowlist of DEP-1 to the dependencies that each workspace crate names.
+/// The decision is in `xtask::allowlist`. This function only reads the files.
+fn check_allowlist() -> ExitCode {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let file = std::fs::read(root.join(ALLOWLIST))
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|error| error.to_string()))
+        .and_then(|file| xtask::allowlist::parse(&file));
+    let lists = match file {
+        Ok(lists) => lists,
+        Err(error) => {
+            eprintln!("check-allowlist: cannot read {ALLOWLIST}: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let mut violations = Vec::new();
+    for manifest in MANIFESTS {
+        let output = Command::new(&cargo)
+            .args(["metadata", "--format-version", "1", "--no-deps", "--locked"])
+            .arg("--manifest-path")
+            .arg(root.join(manifest))
+            .output();
+        let metadata = match output {
+            Ok(output) if output.status.success() => serde_json::from_slice(&output.stdout),
+            Ok(output) => {
+                eprintln!(
+                    "check-allowlist: cargo metadata failed for {manifest}: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                return ExitCode::FAILURE;
+            }
+            Err(error) => {
+                eprintln!("check-allowlist: cargo metadata did not start: {error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let Ok(metadata) = metadata else {
+            eprintln!("check-allowlist: cannot parse the output of cargo metadata for {manifest}");
+            return ExitCode::FAILURE;
+        };
+        violations.extend(xtask::allowlist::check(&metadata, &lists));
+    }
+    if violations.is_empty() {
+        eprintln!("check-allowlist: each named dependency is on the allowlist (DEP-1, QA-13)");
+        return ExitCode::SUCCESS;
+    }
+    for violation in &violations {
+        eprintln!("check-allowlist: {violation:?}");
+    }
+    ExitCode::FAILURE
 }
 
 /// Runs `cargo metadata` on the workspace and examines its output.

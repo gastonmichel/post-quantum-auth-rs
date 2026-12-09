@@ -11,7 +11,7 @@
 # When you add the first test of a record, remove its line.
 
 # Principles, plans, names and policies. Also records that the CI configuration, the lints
-# or the scheduled jobs give (WS-4, WS-5, WS-6, QA-6, QA-14), and not Rust code.
+# or the scheduled jobs give (WS-4, WS-5, WS-6, QA-6, QA-14, DEP-3), and not Rust code.
 POL-1 no behavior
 POL-2 no behavior
 POL-3 no behavior
@@ -26,6 +26,7 @@ CRY-11 no behavior
 ADP-17 no behavior
 QA-6 no behavior
 QA-14 no behavior
+DEP-3 no behavior
 QA-8 no behavior
 QA-9 no behavior
 RM-1 no behavior
@@ -37,8 +38,6 @@ PLT-1 no behavior
 # Records that a later issue implements.
 POL-7 not yet implemented: issue 14
 WS-3 not yet implemented: issue 31
-DEP-1 not yet implemented: issue 2
-DEP-3 not yet implemented: issue 2
 CRY-13 not yet implemented: issue 42
 CRY-10 not yet implemented: issue 40
 ARC-1 not yet implemented: issue 14
@@ -98,7 +97,6 @@ QA-3 not yet implemented: issue 12
 QA-4 not yet implemented: issue 29
 QA-5 not yet implemented: issue 43
 QA-11 not yet implemented: issue 29
-QA-13 not yet implemented: issue 2
 CRD-1 not yet implemented: issue 27
 CRD-2 not yet implemented: issue 27
 CRD-3 not yet implemented: issue 27

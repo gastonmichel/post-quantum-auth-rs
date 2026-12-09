@@ -42,6 +42,11 @@ base64ct = { version = "1.8", default-features = false }
 url = { version = "2.5.9", default-features = false, features = ["std"] }
 form_urlencoded = { version = "1.2.3", default-features = false, features = ["std"] }
 percent-encoding = { version = "2.3.2", default-features = false, features = ["std"] }
+# The internal crates (WS-1). A crate that can be published must give a version.
+pqauth-types = { path = "crates/foundation/types", version = "0.0.0" }
+pqauth-rt = { path = "crates/foundation/rt", version = "0.0.0" }
+pqauth-codec = { path = "crates/foundation/codec", version = "0.0.0" }
+pqauth-crypto = { path = "crates/foundation/crypto", version = "0.0.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

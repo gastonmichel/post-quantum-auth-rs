@@ -9,6 +9,9 @@ on:
   push:
     branches: [dev, main]
   pull_request:
+  # The advisory check runs one time each day (DEP-3).
+  schedule:
+    - cron: "17 6 * * *"
 
 permissions:
   contents: read
@@ -48,6 +51,8 @@ jobs:
       - run: nix develop path:. -c cargo test -p pqauth-crypto --features backend-aws-lc --locked
       - run: nix develop path:. -c cargo clippy -p pqauth-crypto --all-targets --features backend-aws-lc --locked -- -D warnings
       - run: nix develop path:. -c cargo xtask check-records
+      # The lockfile of the fuzz workspace must be current (DEP-3, lockfile gate).
+      - run: nix develop path:. -c cargo metadata --format-version 1 --locked --manifest-path fuzz/Cargo.toml > /dev/null
 
   # QA-14: a reviewer reads this number. CI does not refuse a pull request because of it.
   # The stable toolchain gives line coverage. Branch coverage needs a nightly toolchain.
@@ -140,3 +145,27 @@ jobs:
             exit 1
           fi
           grep -F 'the cargo feature `backend-aws-lc` of pqauth-crypto is only for native targets (CRY-1)' "$log"
+
+  supply-chain:
+    name: Supply chain (cargo deny, cargo vet, allowlist)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
+      - run: nix develop path:. -c cargo deny --locked check bans licenses sources
+      - run: nix develop path:. -c cargo vet --locked
+      - run: nix develop path:. -c cargo xtask check-allowlist
+
+  advisories:
+    name: Advisories (cargo deny)
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: nix develop path:. -c cargo deny --locked check advisories

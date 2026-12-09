@@ -66,6 +66,9 @@
             pkgs.cargo-fuzz
             pkgs.cargo-llvm-cov
             pkgs.cargo-mutants
+            # The supply-chain gates (DEP-1, DEP-3).
+            pkgs.cargo-deny
+            pkgs.cargo-vet
           ];
 
           shell =

@@ -1,0 +1,65 @@
+# The supply-chain gates of cargo-deny (DEP-1, DEP-3).
+#
+# Each crate in the lockfile is permitted, unless a ban below refuses it. The allowlist of
+# DEP-1 names only direct dependencies. It is in supply-chain/allowlist.json, and
+# `cargo xtask check-allowlist` applies it. That check also refuses a direct once_cell or
+# lazy_static. The tree of a dependency can contain them (DEP-1).
+
+[graph]
+all-features = true
+
+[advisories]
+# CI runs this check one time each day (DEP-3).
+version = 2
+yanked = "deny"
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono is not maintained. The decision of 2026-12-09 (DEP-2) keeps chrono in milestone 0 and replaces it after the study of jiff and time." },
+]
+
+[licenses]
+version = 2
+# Only permissive licenses (DEP-3).
+allow = ["MIT", "Apache-2.0", "Unicode-3.0", "NCSA", "ISC", "BSD-3-Clause", "Zlib"]
+confidence-threshold = 0.93
+
+[sources]
+# Only crates.io. No git source and no alternative registry (DEP-3).
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+
+[bans]
+# Two major versions of one crate give a warning, because a transitive tree can cause them (DEP-3).
+multiple-versions = "warn"
+allow-workspace = true
+wildcards = "deny"
+allow-wildcard-paths = true
+# A deny entry with wrappers permits the crate only when each parent is a wrapper.
+deny = [
+    # Classical quarantine (DEP-3, WS-2).
+    { crate = "rsa", wrappers = ["pqauth-interop-classical-jose", "pqauth-interop-classical-webauthn"] },
+    { crate = "p256", wrappers = ["pqauth-interop-classical-jose", "pqauth-interop-classical-webauthn"] },
+    { crate = "p384", wrappers = ["pqauth-interop-classical-jose", "pqauth-interop-classical-webauthn"] },
+    { crate = "k256", wrappers = ["pqauth-interop-classical-jose", "pqauth-interop-classical-webauthn"] },
+    { crate = "ed25519-dalek", wrappers = ["pqauth-interop-classical-jose", "pqauth-interop-classical-webauthn"] },
+    { crate = "x25519-dalek", wrappers = ["pqauth-interop-classical-jose", "pqauth-interop-classical-webauthn"] },
+    { crate = "ecdsa", wrappers = ["pqauth-interop-classical-jose", "pqauth-interop-classical-webauthn", "p256", "p384", "k256"] },
+    # SHA-1 isolation (CRD-7).
+    { crate = "sha1", wrappers = ["pqauth-breach-hibp"] },
+    # The banned crates of spec/03-dependencies.html.
+    { crate = "openssl", reason = "C library and system dependency" },
+    { crate = "native-tls", reason = "C library and system dependency" },
+    { crate = "ring", reason = "No first-party crate makes it necessary" },
+    { crate = "jsonwebtoken", reason = "Only a closed set of classical algorithms" },
+    { crate = "josekit", reason = "Only a closed set of classical algorithms" },
+    { crate = "openidconnect", reason = "Only a closed set of classical algorithms" },
+    { crate = "oauth2", reason = "Only a closed set of classical algorithms" },
+    { crate = "webauthn-rs", reason = "No ML-DSA support" },
+    { crate = "passkey", reason = "No ML-DSA support" },
+    { crate = "libcrux-ml-dsa", reason = "Four RUSTSEC advisories in 2026, version 0.0.x" },
+    { crate = "oqs", reason = "A library for prototypes, with a C build" },
+    { crate = "sea-orm", reason = "An ORM layer above sqlx" },
+    { crate = "diesel", reason = "An ORM layer above sqlx" },
+    { crate = "wasmtime", reason = "No runtime plugins (POL-3)" },
+]
