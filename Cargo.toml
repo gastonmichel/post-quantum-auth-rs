@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/foundation/types",
+    "crates/foundation/codec",
     "crates/kernel/core",
     "crates/features/credentials",
     "crates/storage/d1",
@@ -19,6 +20,9 @@ repository = "https://github.com/gastonmichel/post-quantum-auth-rs"
 
 [workspace.dependencies]
 serde_json = { version = "1.0", default-features = false, features = ["std"] }
+url = { version = "2.5.9", default-features = false, features = ["std"] }
+form_urlencoded = { version = "1.2.3", default-features = false, features = ["std"] }
+percent-encoding = { version = "2.3.2", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
