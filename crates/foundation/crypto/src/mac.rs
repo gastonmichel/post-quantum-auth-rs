@@ -50,10 +50,22 @@ impl MacPurpose {
 }
 
 /// A tag and the version of the root key that made it.
-#[derive(Debug, Clone, Copy)]
+///
+/// The `Debug` form shows only the version. A tag of `RefreshSuccessor` is
+/// the secret of the next refresh token (OAP-2).
+#[derive(Clone, Copy)]
 pub struct Tag {
     version: u32,
     bytes: [u8; 32],
+}
+
+impl core::fmt::Debug for Tag {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Tag")
+            .field("version", &self.version)
+            .field("bytes", &"[REDACTED]")
+            .finish()
+    }
 }
 
 impl Tag {
@@ -243,6 +255,18 @@ mod tests {
             verify(&ring(&[2]), MacPurpose::RecoveryCode, b"code", &old),
             Err(Invalid)
         );
+    }
+
+    /// A tag of `RefreshSuccessor` is the secret of the next refresh token
+    /// (OAP-2). Thus the `Debug` form shows only the version (POL-8).
+    #[test]
+    fn cry_7_the_debug_form_of_a_tag_shows_no_tag_bytes() {
+        let text = format!("{:?}", Tag::new(3, [0xab; 32]));
+        assert!(
+            !text.contains("171") && !text.to_lowercase().contains("ab"),
+            "{text}"
+        );
+        assert!(text.contains('3') && text.contains("REDACTED"), "{text}");
     }
 
     #[test]
