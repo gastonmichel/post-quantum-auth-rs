@@ -90,7 +90,7 @@
     <li><strong>WebAuthn</strong> (milestone 2, with passkeys): the W3C test vectors, and recorded real ceremonies. These ceremonies include ML-DSA credentials from a software authenticator.</li>
     <li><strong>TOTP:</strong> the vectors in the appendix of RFC 6238.</li>
   </ul>
-  <p>You confirmed this record on 2026-12-09, in a group of 26 records. The OpenID conformance suite usually runs in a container, and we have no container (<a href="#QA-16">QA-16</a>). This problem is open, and we must solve it before slice 1.6.</p>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records. The OpenID conformance suite can run with no container, but it possibly cannot verify an ML-DSA signature (<a href="#QA-16">QA-16</a>). This second problem is open, and we must solve it before slice 1.6.</p>
 </article>
 
 <article class="decision" id="QA-6">
@@ -291,7 +291,14 @@
     <li>D1 uses the local Workers runtime, which is a Node package and not a container.</li>
     <li>In milestone 2, MySQL and the Redis reference server use the same procedure: the xtask starts their binaries with a Unix socket. We did not examine these binaries.</li>
   </ul>
-  <p><strong>One point is not solved.</strong> The conformance suite of the OpenID Foundation is a Java application with a database of its own (<a href="#QA-5">QA-5</a>). As far as we know, its documentation starts it with containers. We did not examine how to run it without one. We must decide this before slice 1.6.</p>
+  <p><strong>One point is not solved.</strong> The conformance suite of the OpenID Foundation is a Java application with a database of its own (<a href="#QA-5">QA-5</a>). We read its repository on 2026-12-09, with these results:</p>
+  <ul>
+    <li>The suite is a Spring Boot application for Java 21. At run time, it uses MongoDB (the container file names version 6.0.13) and an HTTPS proxy.</li>
+    <li>Its documentation has a procedure with no container: Nix and Devenv install the tools, and <code>mvn spring-boot:run</code> starts the suite. Thus the suite agrees with our Nix flake. The documentation says that the first start can use 30 minutes, because it compiles MongoDB.</li>
+    <li>The script <code>scripts/run-test-plan.py</code> runs a test plan from CI. It reads the address of the suite from the variable <code>CONFORMANCE_SERVER</code>.</li>
+  </ul>
+  <p><strong>One point is still not solved.</strong> The suite uses the library Nimbus JOSE+JWT (version 10.9 in its build file). The page of that library does not list ML-DSA as a supported algorithm, and its roadmap has ML-DSA as a future item. Thus the suite possibly cannot verify the signature of our ID tokens, and each test that verifies an ID token will then fail. We did not run the suite.</p>
+  <p>We must run the suite against a prototype and decide what to do before slice 1.6. One possible result is that only the tests that do not read a signature have value for us.</p>
   <p class="why"><b>Why</b> A contributor can run all database tests with no container service. The tests also start faster, and each machine runs the same database version.</p>
   <p class="alt"><b>Rejected</b> Service containers in CI (the earlier draft). A crate that starts containers from a test. The PostgreSQL of the system package manager (the first recommendation), because the version can be different on each machine. A crate that downloads a PostgreSQL build during a test. Docker with an image digest, which pins only the database and must have a daemon. The <code>mise</code> tool, which one person maintains.</p>
   <p class="alt"><b>Rejected for isolation</b> One schema for each test. One transaction for each test, which permits no test with two connections. One database for all tests.</p>

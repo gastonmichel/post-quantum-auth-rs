@@ -359,7 +359,13 @@ impl SessionStore for PgStore {
     <li><strong>No objects outside the schema.</strong> pqauth creates no types, functions or extensions. Thus the schema contains all that pqauth owns in the database.</li>
     <li><strong>One CI job uses a schema that is not <code>public</code>.</strong> This job shows that no file names a schema.</li>
   </ul>
-  <p>We did not test the search path of a role through a connection pooler. This test is necessary before slice 1.1 is complete.</p>
+  <p>We did not test the search path of a role through a connection pooler. This test is necessary before slice 1.1 is complete. We read the documentation of PostgreSQL and of PgBouncer on 2026-12-09, with these results:</p>
+  <ul>
+    <li>PostgreSQL applies a setting of a role when a session starts for that role.</li>
+    <li>PgBouncer keeps one pool for each pair of user and database, and each server connection logs in as that user. Thus the setting of the role applies to each server connection. This is our conclusion, and the PgBouncer page does not say it directly.</li>
+    <li>In transaction mode, PgBouncer does not support a <code>SET</code> at the session level. The migrations use <code>SET LOCAL</code>, which stays in one transaction.</li>
+    <li>From PostgreSQL 18, PgBouncer tracks <code>search_path</code> by default. Before version 18, PgBouncer can set the parameter back to "its default" for a client that did not send it. The page does not say if this default is the value of the role. The test must use PostgreSQL 17 and PostgreSQL 18.</li>
+  </ul>
   <p class="why"><b>Why</b> The operator can give the database role of pqauth access to one schema only. The application can also keep its own role away from the tables of pqauth. A table of the application can still have a foreign key to <code>auth.pqauth_users</code>, because Postgres permits a reference between schemas.</p>
   <p class="alt"><b>Rejected</b> A schema name in the text of each statement, which the store adds at startup. This was the first proposal of this record. The checked macros do not permit it.</p>
 </article>
@@ -413,7 +419,11 @@ impl SessionStore for PgStore {
   <ul>
     <li>Each published store crate carries its <code>.sqlx</code> data. Thus an application builds with no database and no network.</li>
     <li>An application usually has its own <code>DATABASE_URL</code>, and sqlx prefers this variable to the <code>.sqlx</code> data. Thus each store crate has a <code>sqlx.toml</code> file that gives the variable a different name: <code>PQAUTH_SQLX_POSTGRES_URL</code> or <code>PQAUTH_SQLX_SQLITE_URL</code>. Only a contributor to pqauth sets these variables.</li>
-    <li>The documentation of the macro says that the <code>.sqlx</code> directory is at the root of the workspace. We did not confirm that the macro finds the directory in a published crate. The build test of <a href="09-assurance.html#QA-12">QA-12</a> (step 5) must show this before we write the store crates.</li>
+    <li>We read the source of the macro on 2026-12-09 (the main branch, not the 0.9.1 tag). The macro looks for the query data in three places, in this sequence. The first is the directory in <code>SQLX_OFFLINE_DIR</code>. The second is the <code>.sqlx</code> directory next to the manifest of the crate that compiles. The third is the <code>.sqlx</code> directory at the workspace root.</li>
+    <li>For a crate from the registry, the second place is the directory of that crate. Thus a published store crate must contain its own <code>.sqlx</code> directory.</li>
+    <li>Make the query data with <code>cargo sqlx prepare</code> in the directory of each store crate, and not with <code>--workspace</code>. The <code>--workspace</code> option writes one directory at the workspace root, and <code>cargo package</code> does not put that directory into a crate.</li>
+    <li>The source also shows that a database URL has priority over the query data when the offline variable is not set. Thus the renamed variable in <code>sqlx.toml</code> is necessary. The macro reads <code>sqlx.toml</code> from the directory of the crate, thus the published crate must contain this file also.</li>
+    <li>This is a result from the source, not from a build. The build test of <a href="09-assurance.html#QA-12">QA-12</a> (step 5) must still show it before we write the store crates.</li>
   </ul>
   <p><strong>The build of pqauth.</strong></p>
   <ul>
@@ -427,7 +437,9 @@ impl SessionStore for PgStore {
     <li><code>pqauth-store-sqlite</code> holds the SQLite files and one row type for each statement. Its dependency on sqlx is optional.</li>
     <li><code>pqauth-store-d1</code> depends on that crate without sqlx. It runs the same files and uses the same row types.</li>
     <li>A declarative macro (<code>macro_rules!</code>) defines each row type and its D1 decoder from one list of fields. Thus the two decoders cannot disagree, and no procedural macro of ours is necessary.</li>
-    <li>The D1 decoder reads the columns by position. Thus an override in an alias has no effect on it. We did not examine this in the <code>worker</code> crate.</li>
+    <li>The D1 decoder reads the columns by position. Thus an override in an alias has no effect on it. We read the source of the <code>worker</code> crate on 2026-12-09. The function <code>raw&lt;T&gt;()</code> returns <code>Vec&lt;Vec&lt;T&gt;&gt;</code>, one inner list for each row, in column order. The function <code>raw_js_value()</code> returns each row with no conversion.</li>
+    <li>D1 gives a <code>BLOB</code> to the Worker as an array of numbers, and it gives each integer as a JavaScript number. A JavaScript number is exact only to 2<sup>53</sup>. Thus no integer column of pqauth can hold a larger value on D1. A timestamp in Unix microseconds stays below this limit until after the year 2250.</li>
+    <li>D1 permits a maximum of 100 bound parameters in one query. Each SQLite statement must stay below this limit.</li>
     <li>The compiler does not check the D1 path. The conformance suite runs each function on a local Workers runtime (<a href="09-assurance.html#QA-3">QA-3</a>).</li>
   </ul>
   <p class="alt"><b>Rejected</b> The macros only examine the files, in a crate that we do not publish, and the executor port stays. With that design, the code still decodes each row by hand.</p>
@@ -441,7 +453,7 @@ impl SessionStore for PgStore {
   <tbody>
   <tr><td>The client address of a session and of a known device</td><td><code>inet</code></td><td><code>TEXT</code></td><td>Postgres validates the address, and an operator can query by network. To bind an address, sqlx must have its <code>ipnetwork</code> or <code>ipnet</code> feature, and each feature adds a crate. Thus the Postgres statement casts a text parameter (<code>$1::inet</code>), and no crate is necessary.</td></tr>
   <tr><td>Counters and small numbers</td><td><code>smallint</code>, <code>integer</code> or <code>bigint</code>, by the range of the value</td><td><code>INTEGER</code></td><td>Postgres refuses a value that is out of the range. The row types of the two store crates are thus different: <code>i16</code>, <code>i32</code> or <code>i64</code> on Postgres, and <code>i64</code> on SQLite.</td></tr>
-  <tr><td>The definition of each table</td><td>No change</td><td>A <code>STRICT</code> table</td><td>Without this keyword, SQLite accepts a value of a different type in a column. A <code>STRICT</code> table permits only the types <code>INTEGER</code>, <code>REAL</code>, <code>TEXT</code>, <code>BLOB</code> and <code>ANY</code>. The documentation of D1 does not say that D1 accepts the keyword. It only lists a <code>strict</code> column in the result of <code>PRAGMA table_list</code>. A test on D1 must show this before slice 1.2. If D1 refuses the keyword, we ask you again.</td></tr>
+  <tr><td>The definition of each table</td><td>No change</td><td>A <code>STRICT</code> table</td><td>Without this keyword, SQLite accepts a value of a different type in a column. A <code>STRICT</code> table permits only the types <code>INTEGER</code>, <code>REAL</code>, <code>TEXT</code>, <code>BLOB</code> and <code>ANY</code>. The documentation of D1 does not say that D1 accepts the keyword. It only lists a <code>strict</code> column in the result of <code>PRAGMA table_list</code>. The D1 page for the Workers binding recommends <code>STRICT</code> tables (read on 2026-12-09), but no page shows a statement with the keyword. A test on D1 must show this before slice 1.2, and we ask you again if D1 refuses the keyword.</td></tr>
   <tr><td>The JSON of an audit trail</td><td><code>jsonb</code></td><td><code>TEXT</code> with a <code>json_valid</code> check</td><td>This row applies only if pqauth gets an audit table (<a href="#STO-4">STO-4</a>). No such table exists at this time.</td></tr>
   </tbody></table></div>
   <p><strong>Types that we do not recommend.</strong></p>

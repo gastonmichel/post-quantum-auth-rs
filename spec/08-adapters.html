@@ -110,7 +110,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
   <tr><td><code>Clock</code></td><td><code>Date.now()</code></td></tr>
   <tr><td><code>Entropy</code></td><td><code>crypto.getRandomValues</code> through getrandom's <code>wasm_js</code> backend</td></tr>
   <tr><td><code>Spawner</code></td><td><code>ctx.wait_until</code></td></tr>
-  <tr><td><code>Timer</code></td><td>A timer of the JavaScript runtime. The exact API is not selected.</td></tr>
+  <tr><td><code>Timer</code></td><td><code>worker::Delay</code>, which the adapter makes from a <code>Duration</code>. It is a future over <code>setTimeout</code>, and it clears the timer when it is dropped. The crate has no time-limit function, thus the adapter races the <code>Delay</code> against the operation.</td></tr>
   <tr><td><code>Blocking</code></td><td>Runs inline, because there are no threads</td></tr>
   <tr><td><code>HttpClient</code></td><td><code>fetch</code> with <code>redirect: "manual"</code></td></tr>
   <tr><td>The repository traits</td><td>D1 (<code>pqauth-store-d1</code>), which runs the SQLite files (<a href="07-storage.html#STO-18">STO-18</a>). Hyperdrive to Postgres is an option for a later time.</td></tr>
@@ -126,7 +126,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
     <li>A build that is small enough for the bundle limit of Workers. A CI job monitors the compressed size.</li>
   </ul>
   <div class="note risk"><b class="tag">Risk</b>The risks are the cost of password hashing on Workers (<a href="04-cryptography.html#CRY-9">CRY-9</a>) and the secret store. The root keys come from Workers Secrets. Each isolate builds the <code>Auth</code> handle again. Thus, the construction of the handle must cost little (no I/O in <code>build</code>).</div>
-  <p>You confirmed this record on 2026-12-09, in a group of 26 records. One item is open: the API for the <code>Timer</code> port.</p>
+  <p>You confirmed this record on 2026-12-09, in a group of 26 records. The API for the <code>Timer</code> port was open, and we selected <code>worker::Delay</code> on 2026-12-09 after we read the documentation of the crate.</p>
 </article>
 
 <h2>Runtime crates</h2>
@@ -166,7 +166,14 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
     <li>Rejected: <code>reqwest</code>, because one person maintains it (<a href="03-dependencies.html#DEP-1">DEP-1</a>). Also rejected: no native client in pqauth, with examples in the documentation.</li>
     <li>A conformance suite in the testkit can check any implementation against the contract.</li>
   </ul>
-  <p>The documentation shows an example with the <code>aws-lc-rs</code> provider. We believe that this provider gives a hybrid post-quantum key exchange (X25519 with ML-KEM-768) in <code>rustls</code>. Not confirmed: we did not read the <code>rustls</code> documentation for this point.</p>
+  <p>The documentation shows an example with the <code>aws-lc-rs</code> provider. We read the documentation and the release notes of <code>rustls</code> 0.23.48 on 2026-12-09, with these results:</p>
+  <ul>
+    <li>The <code>aws-lc-rs</code> provider has the hybrid key exchange <code>X25519MLKEM768</code>. From 0.23.48, this group is the first preference of the provider, with no cargo feature. Thus an outbound connection uses a post-quantum key exchange when the server supports it.</li>
+    <li>The <code>ring</code> provider has no post-quantum group, and <code>rustls</code> marks it as deprecated.</li>
+    <li>The function is <code>ClientConfig::builder_with_provider(Arc&lt;CryptoProvider&gt;)</code>. It uses no process-global value.</li>
+    <li><code>rustls-rustcrypto</code> is a provider in pure Rust, but its page says that it is experimental. Thus a native build with TLS has the C toolchain of <code>aws-lc-rs</code> at this time.</li>
+  </ul>
+  <p>The certificates of TLS stay classical (<a href="01-principles.html#POL-2">POL-2</a>). The hybrid key exchange protects the content of a connection against a later quantum attack. It does not authenticate the server with a post-quantum signature.</p>
   <p class="alt"><b>Rejected</b> (2026-12-09) A global TLS provider that the application installs (the earlier draft). An absent provider is then an error at run time. A cargo feature of <code>pqauth-http-hyper</code> that builds the configuration. pqauth then selects the provider and the root certificates.</p>
 </article>
 
@@ -321,7 +328,12 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
     <li><strong>Keys.</strong> The application gives the API key to the connector, as it gives the root key to the builder. pqauth reads no environment variable.</li>
     <li><strong>Logs.</strong> A connector never writes a message body to a log, because the body contains a sign-in link or a code.</li>
   </ul>
-  <p>Not confirmed: that Resend accepts <code>text</code> with no <code>html</code> (its page implies this), the SigV4 service name of SES, and the maximum message size of SES.</p>
+  <p>We read these facts on 2026-12-09:</p>
+  <ul>
+    <li><strong>Resend.</strong> The OpenAPI document of Resend (version 1.5.1) makes only <code>from</code>, <code>to</code> and <code>subject</code> mandatory. <code>text</code> and <code>html</code> are the two optional, thus a message with only <code>text</code> is valid for the schema. The field for the reply address is <code>reply_to</code>. One message has a maximum of 50 recipients.</li>
+    <li><strong>SES.</strong> The endpoint is <code>email.&lt;region&gt;.amazonaws.com</code>. A message has a maximum size of 40 MB and a maximum of 50 recipients. The IAM action is <code>ses:SendEmail</code>.</li>
+    <li><strong>Not confirmed.</strong> The SigV4 signing name of SES. The IAM service prefix is <code>ses</code>, but no page that we read gives the signing name. A request against the real service must show it.</li>
+  </ul>
   <p class="alt"><b>Rejected</b> (2026-12-09) Resend and SES first, and Cloudflare when it is not in beta. Only Resend in milestone 1.</p>
 </article>
 
@@ -332,7 +344,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
     <li><code>pqauth-workers</code> has a second <code>EmailTransport</code> that uses the <code>send_email</code> binding. This crate already depends on the <code>worker</code> crate, thus no new dependency comes (<a href="#ADP-5">ADP-5</a>).</li>
     <li>On Workers, we recommend the binding. The Worker then holds no token, and a token that does not exist cannot leak. The binding configuration can also limit the sender addresses and the recipient addresses.</li>
   </ul>
-  <p>You decided this on 2026-12-09. The <code>worker</code> crate 0.9 has the types <code>SendEmail</code> and <code>SendEmailBuilder</code>. Not confirmed: the exact signature of its <code>send</code> function. We must examine it before the code of this transport starts.</p>
+  <p>You decided this on 2026-12-09. The <code>worker</code> crate 0.9 has the types <code>SendEmail</code> and <code>SendEmailBuilder</code>. We read its source on 2026-12-09. The function is <code>send_with_builder(&amp;SendEmailBuilder)</code>, and it returns an <code>EmailSendResult</code> with the message identifier. <code>SendEmailBuilder</code> takes the sender, the recipient, the subject, the text and the HTML, thus raw MIME is not necessary. Not confirmed: the function that gets the binding from <code>Env</code>.</p>
   <p class="alt"><b>Rejected</b> (2026-12-09) Only the REST API. A Worker must then hold a long-lived token. Only the binding. An application on a usual server then cannot use Cloudflare for email through pqauth.</p>
 </article>
 

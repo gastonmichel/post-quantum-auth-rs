@@ -99,7 +99,7 @@ pub trait Mailer: MaybeSend + MaybeSync {
 <tr><td><code>Entropy</code></td><td>Cryptographic random bytes</td><td>getrandom (built in), deterministic in testkit</td></tr>
 <tr><td><code>Blocking</code></td><td>Run a closure that uses much CPU time outside the async executor</td><td>runtime-tokio (<code>spawn_blocking</code>), workers (inline)</td></tr>
 <tr><td><code>Spawner</code></td><td>Run a task after the server sends the response</td><td>runtime-tokio (<code>spawn</code>), workers (<code>wait_until</code>)</td></tr>
-<tr><td><code>Timer</code></td><td>Wait for a duration. The kernel uses it for the time limit of a hook (<a href="#ARC-8">ARC-8</a>).</td><td>runtime-tokio (<code>tokio::time::sleep</code>), workers (a timer of the JavaScript runtime). We did not examine the Workers API for this.</td></tr>
+<tr><td><code>Timer</code></td><td>Wait for a duration. The kernel uses it for the time limit of a hook (<a href="#ARC-8">ARC-8</a>).</td><td>runtime-tokio (<code>tokio::time::sleep</code>), workers (<code>worker::Delay</code>, <a href="08-adapters.html#ADP-5">ADP-5</a>)</td></tr>
 <tr><td><code>HttpClient</code></td><td>Outbound HTTPS to identity providers and webhooks. The client never follows redirects.</td><td>http-hyper, workers (<code>fetch</code>)</td></tr>
 <tr><td><code>Mailer</code>, <code>SmsSender</code></td><td>Send a typed message (verification link, code, invitation)</td><td>application, or <code>pqauth-mail</code> with a connector for email (<a href="08-adapters.html#ADP-15">ADP-15</a>)</td></tr>
 <tr><td><code>Signer</code></td><td>Sign with a key that a different system holds</td><td>built-in (sealed seeds), signer-aws-kms, signer-gcp-kms</td></tr>
