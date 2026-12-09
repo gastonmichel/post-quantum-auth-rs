@@ -1,0 +1,101 @@
+{
+  "about": "The exceptions table of DEP-1. `cargo xtask check-owners` reads this file. Only the maintainer can set the status of a row to accepted, with the date of the decision. A proposed row is not an exception. spec/03-dependencies.html lists each accepted row.",
+  "exceptions": [
+    {
+      "crate": "uuid",
+      "owners": 1,
+      "comes_from": "direct dependency of pqauth-types (DEP-2)",
+      "reason": "UUIDv7 values (STO-5). DEP-1 permits no exception for a direct dependency. Thus the check fails for uuid also when this row is accepted. The maintainer must decide DEP-1 or DEP-2 again.",
+      "status": "proposed",
+      "decided": null
+    },
+    {
+      "crate": "num-traits",
+      "owners": 1,
+      "comes_from": "chrono",
+      "reason": "A mandatory dependency of chrono (DEP-2, costs to know).",
+      "status": "proposed",
+      "decided": null
+    },
+    {
+      "crate": "proc-macro2",
+      "owners": 1,
+      "comes_from": "serde (serde_derive), and url (the derive crates of idna and icu)",
+      "reason": "The macro tree. The allowlist names it.",
+      "status": "proposed",
+      "decided": null
+    },
+    {
+      "crate": "quote",
+      "owners": 1,
+      "comes_from": "serde (serde_derive), and url (the derive crates of idna and icu)",
+      "reason": "The macro tree. The allowlist names it.",
+      "status": "proposed",
+      "decided": null
+    },
+    {
+      "crate": "syn",
+      "owners": 1,
+      "comes_from": "serde (serde_derive), and url (the derive crates of idna and icu)",
+      "reason": "The macro tree. The allowlist names it.",
+      "status": "proposed",
+      "decided": null
+    },
+    {
+      "crate": "unicode-ident",
+      "owners": 1,
+      "comes_from": "proc-macro2 and syn",
+      "reason": "A mandatory dependency of the macro tree.",
+      "status": "proposed",
+      "decided": null
+    },
+    {
+      "crate": "synstructure",
+      "owners": 1,
+      "comes_from": "url, through idna, yoke-derive and zerofrom-derive (pqauth-codec)",
+      "reason": "A mandatory dependency of the derive crates of icu, which idna uses.",
+      "status": "proposed",
+      "decided": null
+    },
+    {
+      "crate": "utf8_iter",
+      "owners": 1,
+      "comes_from": "url, through idna and icu_collections (pqauth-codec)",
+      "reason": "A mandatory dependency of idna.",
+      "status": "proposed",
+      "decided": null
+    },
+    {
+      "crate": "utf_types",
+      "owners": 1,
+      "comes_from": "url, through idna and utf8_iter (pqauth-codec)",
+      "reason": "A mandatory dependency of utf8_iter.",
+      "status": "proposed",
+      "decided": null
+    },
+    {
+      "crate": "itoa",
+      "owners": 1,
+      "comes_from": "serde_json",
+      "reason": "Now only xtask and the tests link serde_json (tool zone). The allowlist puts serde_json in pqauth-http, pqauth-jose and the features. Then this row is necessary.",
+      "status": "proposed",
+      "decided": null
+    },
+    {
+      "crate": "memchr",
+      "owners": 1,
+      "comes_from": "serde_json",
+      "reason": "Now only xtask and the tests link serde_json (tool zone). The allowlist puts serde_json in pqauth-http, pqauth-jose and the features. Then this row is necessary.",
+      "status": "proposed",
+      "decided": null
+    },
+    {
+      "crate": "zmij",
+      "owners": 1,
+      "comes_from": "serde_json",
+      "reason": "serde_json uses zmij in place of ryu. Now only xtask and the tests link serde_json (tool zone). The allowlist puts serde_json in pqauth-http, pqauth-jose and the features. Then this row is necessary.",
+      "status": "proposed",
+      "decided": null
+    }
+  ]
+}
