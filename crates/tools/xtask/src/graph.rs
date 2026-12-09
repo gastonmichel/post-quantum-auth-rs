@@ -3,6 +3,7 @@
 //! The check reads the output of `cargo metadata --format-version 1`.
 
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A rule of WS-1 or WS-2 that the workspace does not obey.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +21,13 @@ pub enum Violation {
         from: String,
         /// The different feature crate.
         to: String,
+    },
+    /// A crate outside `crates/interop/` links a classical primitive (WS-2, DEP-3).
+    ClassicalPrimitive {
+        /// The crate that links the primitive.
+        from: String,
+        /// The crate of the classical primitive.
+        primitive: String,
     },
     /// A workspace crate is not in a folder of a tier (WS-1).
     NoTier {
@@ -187,6 +195,70 @@ pub fn check(metadata: &Value) -> Vec<Violation> {
             }
         }
     }
+    violations.extend(quarantine(metadata, &members));
+    violations
+}
+
+/// The crates of classical primitives that only an interop crate can link (DEP-3).
+const CLASSICAL_PRIMITIVES: [&str; 7] = [
+    "rsa",
+    "p256",
+    "p384",
+    "k256",
+    "ed25519-dalek",
+    "x25519-dalek",
+    "ecdsa",
+];
+
+/// Finds each crate outside `crates/interop/` that links a classical primitive.
+/// The walk does not go through an interop crate, because an interop crate is the permitted wrapper.
+fn quarantine(metadata: &Value, members: &[Member<'_>]) -> Vec<Violation> {
+    let names: BTreeMap<&str, &str> = list(metadata, "packages")
+        .iter()
+        .map(|package| (text(package, "id"), text(package, "name")))
+        .collect();
+    let resolve = metadata.get("resolve").unwrap_or(&Value::Null);
+    let edges: BTreeMap<&str, Vec<&str>> = list(resolve, "nodes")
+        .iter()
+        .map(|node| {
+            let linked = list(node, "deps")
+                .iter()
+                .filter(|dep| {
+                    list(dep, "dep_kinds")
+                        .iter()
+                        .any(|kind| text(kind, "kind") != "dev")
+                })
+                .map(|dep| text(dep, "pkg"))
+                .collect();
+            (text(node, "id"), linked)
+        })
+        .collect();
+    let is_interop = |member: &Member<'_>| matches!(member.place, Place::Tier(Tier::Interop, _));
+    let interop: BTreeSet<&str> = members
+        .iter()
+        .filter(|member| is_interop(member))
+        .map(|member| text(member.package, "id"))
+        .collect();
+    let mut violations = Vec::new();
+    for member in members.iter().filter(|member| !is_interop(member)) {
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![text(member.package, "id")];
+        while let Some(id) = stack.pop() {
+            for next in edges.get(id).into_iter().flatten() {
+                if interop.contains(next) || !seen.insert(*next) {
+                    continue;
+                }
+                let name = names.get(next).copied().unwrap_or_default();
+                if CLASSICAL_PRIMITIVES.contains(&name) {
+                    violations.push(Violation::ClassicalPrimitive {
+                        from: member.name.to_owned(),
+                        primitive: name.to_owned(),
+                    });
+                }
+                stack.push(next);
+            }
+        }
+    }
     violations
 }
 
@@ -201,21 +273,55 @@ mod tests {
 
     /// Makes a fixture of `cargo metadata`. Each crate is (name, folder, dependencies).
     fn metadata(crates: &[(&str, &str, &[Dep<'_>])]) -> Value {
-        let packages: Vec<Value> = crates
+        metadata_with_registry(crates, &[])
+    }
+
+    /// Makes a fixture of `cargo metadata` with crates from the registry.
+    /// Each registry crate is (name, dependencies). The resolve graph has each dependency
+    /// that has a package in the fixture.
+    fn metadata_with_registry(
+        crates: &[(&str, &str, &[Dep<'_>])],
+        registry: &[(&str, &[Dep<'_>])],
+    ) -> Value {
+        let all = crates
             .iter()
-            .map(|(name, folder, deps)| {
-                let deps: Vec<Value> = deps
+            .map(|(name, folder, deps)| (*name, format!("/w/{folder}"), *deps))
+            .chain(
+                registry
                     .iter()
-                    .map(|(dep, kind)| json!({ "name": dep, "kind": kind }))
-                    .collect();
-                json!({
-                    "name": name,
-                    "id": format!("{name} 0.0.0"),
-                    "manifest_path": format!("/w/{folder}/Cargo.toml"),
-                    "dependencies": deps,
-                })
-            })
+                    .map(|(name, deps)| (*name, format!("/registry/{name}"), *deps)),
+            );
+        let names: Vec<&str> = crates
+            .iter()
+            .map(|(name, _, _)| *name)
+            .chain(registry.iter().map(|(name, _)| *name))
             .collect();
+        let mut packages = Vec::new();
+        let mut nodes = Vec::new();
+        for (name, folder, deps) in all {
+            let dependencies: Vec<Value> = deps
+                .iter()
+                .map(|(dep, kind)| json!({ "name": dep, "kind": kind }))
+                .collect();
+            packages.push(json!({
+                "name": name,
+                "id": format!("{name} 0.0.0"),
+                "manifest_path": format!("{folder}/Cargo.toml"),
+                "dependencies": dependencies,
+            }));
+            let edges: Vec<Value> = deps
+                .iter()
+                .filter(|(dep, _)| names.contains(dep))
+                .map(|(dep, kind)| {
+                    json!({
+                        "name": dep,
+                        "pkg": format!("{dep} 0.0.0"),
+                        "dep_kinds": [{ "kind": kind, "target": null }],
+                    })
+                })
+                .collect();
+            nodes.push(json!({ "id": format!("{name} 0.0.0"), "deps": edges }));
+        }
         let members: Vec<String> = crates
             .iter()
             .map(|(name, _, _)| format!("{name} 0.0.0"))
@@ -224,7 +330,7 @@ mod tests {
             "packages": packages,
             "workspace_members": members,
             "workspace_root": "/w",
-            "resolve": { "nodes": [] },
+            "resolve": { "nodes": nodes },
         })
     }
 
@@ -397,5 +503,97 @@ mod tests {
                 to: "pqauth-organizations".into(),
             }]
         );
+    }
+
+    #[test]
+    fn ws_2_a_crate_outside_interop_that_links_a_classical_primitive_fails() {
+        let metadata = metadata_with_registry(
+            &[(
+                "pqauth-core",
+                "crates/kernel/core",
+                &[("ecdsa-helper", None)],
+            )],
+            &[("ecdsa-helper", &[("p256", None)]), ("p256", &[])],
+        );
+        assert_eq!(
+            check(&metadata),
+            vec![Violation::ClassicalPrimitive {
+                from: "pqauth-core".into(),
+                primitive: "p256".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn ws_2_each_classical_primitive_of_dep_3_is_refused() {
+        let primitives = [
+            "rsa",
+            "p256",
+            "p384",
+            "k256",
+            "ed25519-dalek",
+            "x25519-dalek",
+            "ecdsa",
+        ];
+        for primitive in primitives {
+            let metadata = metadata_with_registry(
+                &[("pqauth", "crates/pqauth", &[(primitive, None)])],
+                &[(primitive, &[])],
+            );
+            assert_eq!(
+                check(&metadata),
+                vec![Violation::ClassicalPrimitive {
+                    from: "pqauth".into(),
+                    primitive: primitive.into(),
+                }],
+                "{primitive}"
+            );
+        }
+    }
+
+    #[test]
+    fn ws_2_an_interop_crate_can_link_a_classical_primitive() {
+        let metadata = metadata_with_registry(
+            &[(
+                "pqauth-interop-classical-jose",
+                "crates/interop/classical-jose",
+                &[("rsa", None)],
+            )],
+            &[("rsa", &[])],
+        );
+        assert_eq!(check(&metadata), vec![]);
+    }
+
+    #[test]
+    fn ws_2_a_feature_crate_can_link_a_classical_primitive_through_an_interop_crate() {
+        let metadata = metadata_with_registry(
+            &[
+                (
+                    "pqauth-oauth-client",
+                    "crates/features/oauth-client",
+                    &[("pqauth-interop-classical-jose", None)],
+                ),
+                (
+                    "pqauth-interop-classical-jose",
+                    "crates/interop/classical-jose",
+                    &[("rsa", None)],
+                ),
+            ],
+            &[("rsa", &[])],
+        );
+        assert_eq!(check(&metadata), vec![]);
+    }
+
+    #[test]
+    fn ws_2_a_classical_primitive_as_a_dev_dependency_passes() {
+        let metadata = metadata_with_registry(
+            &[(
+                "pqauth-jose",
+                "crates/foundation/jose",
+                &[("p256", Some("dev"))],
+            )],
+            &[("p256", &[])],
+        );
+        assert_eq!(check(&metadata), vec![]);
     }
 }
