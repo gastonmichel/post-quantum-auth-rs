@@ -19,6 +19,7 @@
 )]
 
 mod error;
+pub mod form;
 pub mod percent;
 
 pub use error::CodecError;

@@ -12,6 +12,10 @@ pub enum CodecError {
     InvalidPercentEncoding,
     /// The decoded bytes are not valid UTF-8.
     InvalidUtf8,
+    /// A form body has an empty field, a field without `=`, or an empty name.
+    MalformedForm,
+    /// A form body has the same name two times.
+    DuplicateFormField,
 }
 
 impl fmt::Display for CodecError {
@@ -19,6 +23,8 @@ impl fmt::Display for CodecError {
         let text = match self {
             Self::InvalidPercentEncoding => "invalid percent-encoding",
             Self::InvalidUtf8 => "decoded bytes are not valid UTF-8",
+            Self::MalformedForm => "malformed form body",
+            Self::DuplicateFormField => "duplicate form field",
         };
         f.write_str(text)
     }
