@@ -24,6 +24,7 @@ pub mod sig;
 mod suite;
 #[cfg(test)]
 mod test_vectors;
+pub mod token;
 
 pub use ct::ct_eq;
 pub use invalid::Invalid;
