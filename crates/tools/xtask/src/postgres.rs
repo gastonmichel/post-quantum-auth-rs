@@ -452,32 +452,48 @@ impl Server {
     /// An error of `pg_ctl` or of the file system.
     pub fn stop(mut self) -> Result<(), Error> {
         self.stopped = true;
-        let stopped = stop_server(&self.binaries, &self.directory, "fast");
-        std::fs::remove_dir_all(&self.directory).map_err(|source| Error::Io {
-            step: format!("delete {}", self.directory.display()),
-            source,
-        })?;
-        stopped
+        stop_server(&self.binaries, &self.directory, "fast")?;
+        delete_run(&self.directory)
     }
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
-        if !self.stopped {
-            let _ = stop_server(&self.binaries, &self.directory, "fast");
-            let _ = std::fs::remove_dir_all(&self.directory);
+        if !self.stopped && stop_server(&self.binaries, &self.directory, "fast").is_ok() {
+            let _ = delete_run(&self.directory);
         }
     }
 }
 
 /// Stops the server of a run directory with `pg_ctl stop` and the given mode.
+/// If `pg_ctl status` says that no server runs (exit code 3 or 4), the stop is a
+/// success. Only after a success can the xtask delete the directory: without its data
+/// directory, a server that runs cannot be found again.
 fn stop_server(binaries: &Binaries, directory: &Path, mode: &str) -> Result<(), Error> {
+    let data = directory.join("data");
+    let status = Command::new(binaries.program("pg_ctl"))
+        .args(["status", "-D"])
+        .arg(&data)
+        .output();
+    if let Ok(status) = status
+        && matches!(status.status.code(), Some(3 | 4))
+    {
+        return Ok(());
+    }
     run(
         "pg_ctl stop",
         Command::new(binaries.program("pg_ctl"))
             .args(["stop", "-w", "-s", "-m", mode, "-D"])
-            .arg(directory.join("data")),
+            .arg(&data),
     )
+}
+
+/// Deletes a run directory after its server stopped.
+fn delete_run(directory: &Path) -> Result<(), Error> {
+    std::fs::remove_dir_all(directory).map_err(|source| Error::Io {
+        step: format!("delete {}", directory.display()),
+        source,
+    })
 }
 
 /// Stops the server of each stale run directory in `root`, and deletes the directory.
@@ -491,11 +507,12 @@ pub fn clean_stale_runs(binaries: &Binaries, root: &Path) -> Vec<PathBuf> {
         let directory = entry.path();
         let is_run = entry.file_name().to_string_lossy().starts_with(RUN_PREFIX);
         let owner = std::fs::read_to_string(directory.join(OWNER_FILE)).ok();
-        if is_run && run_is_stale(owner.as_deref(), process_is_alive) {
-            let _ = stop_server(binaries, &directory, "immediate");
-            if std::fs::remove_dir_all(&directory).is_ok() {
-                removed.push(directory);
-            }
+        if is_run
+            && run_is_stale(owner.as_deref(), process_is_alive)
+            && stop_server(binaries, &directory, "immediate").is_ok()
+            && delete_run(&directory).is_ok()
+        {
+            removed.push(directory);
         }
     }
     removed
@@ -714,5 +731,98 @@ mod tests {
     #[test]
     fn sto_18_db_prepare_has_no_store_crate_until_a_store_crate_exists() {
         assert_eq!(prepare_crates(Path::new(".")), Vec::<PathBuf>::new());
+    }
+
+    /// Writes a program as a `sh` script, with mode 0700, in a new file.
+    fn script(path: &Path, body: &str) {
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o700)
+            .open(path)
+            .unwrap();
+        file.write_all(format!("#!/bin/sh\n{body}\n").as_bytes())
+            .unwrap();
+    }
+
+    /// Makes fake Postgres binaries in `dir`. The fake `initdb` makes the data
+    /// directory. The fake `pg_ctl` starts with success, and runs `pg_ctl_other` for
+    /// each other command.
+    fn fake_binaries(dir: &Path, pg_ctl_other: &str) -> Binaries {
+        script(
+            &dir.join("initdb"),
+            "mkdir \"$2\" && : > \"$2/postgresql.conf\"",
+        );
+        script(
+            &dir.join("pg_ctl"),
+            &format!("case \"$1\" in start) exit 0;; *) {pg_ctl_other};; esac"),
+        );
+        Binaries {
+            dir: dir.to_owned(),
+        }
+    }
+
+    /// Gives the identifier of a process that stopped.
+    fn dead_pid() -> u32 {
+        let mut child = Command::new("true").spawn().unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        pid
+    }
+
+    /// Makes a stale run directory with a data directory, as a killed run leaves it.
+    fn stale_run(root: &Path) -> PathBuf {
+        let directory = create_run_directory(root, dead_pid()).unwrap();
+        std::fs::create_dir(directory.join("data")).unwrap();
+        directory
+    }
+
+    #[test]
+    fn qa_16_a_failed_stop_keeps_the_run_directory_and_gives_the_error() {
+        let dir = scratch("stop-fails");
+        let binaries = fake_binaries(&dir, "exit 1");
+        let server = Server::start(&binaries, &dir).unwrap();
+        let directory = server.directory().to_owned();
+        let error = server.stop().unwrap_err();
+        assert!(error.to_string().contains("pg_ctl stop"), "{error}");
+        assert!(directory.join(OWNER_FILE).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn qa_16_a_dropped_server_that_does_not_stop_keeps_its_directory() {
+        let dir = scratch("drop-fails");
+        let binaries = fake_binaries(&dir, "exit 1");
+        let server = Server::start(&binaries, &dir).unwrap();
+        let directory = server.directory().to_owned();
+        drop(server);
+        assert!(directory.join(OWNER_FILE).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn qa_16_the_cleanup_keeps_a_stale_run_that_does_not_stop() {
+        let dir = scratch("clean-fails");
+        let binaries = fake_binaries(&dir, "exit 1");
+        let directory = stale_run(&dir);
+        assert_eq!(clean_stale_runs(&binaries, &dir), Vec::<PathBuf>::new());
+        assert!(directory.join(OWNER_FILE).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn qa_16_the_cleanup_deletes_a_stale_run_with_no_server() {
+        let dir = scratch("clean-no-server");
+        // `pg_ctl status` gives 3 when no server runs, and `pg_ctl stop` then fails.
+        let binaries = fake_binaries(&dir, "[ \"$1\" = status ] && exit 3; exit 1");
+        let directory = stale_run(&dir);
+        assert_eq!(
+            clean_stale_runs(&binaries, &dir),
+            std::slice::from_ref(&directory)
+        );
+        assert!(!directory.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
