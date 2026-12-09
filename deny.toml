@@ -1,0 +1,166 @@
+# The supply-chain gates of cargo-deny (DEP-1, DEP-3).
+#
+# The allowlist has one section for each zone of DEP-1:
+#
+# - The core zone: the crates of the allowlist in spec/03-dependencies.html, and their
+#   transitive crates.
+# - The second zone: the adapter crates and the integration crates. The tree of a framework
+#   or of an SDK is exempt from the owner rule, but cargo-deny still examines it.
+# - The tool zone (QA-13): crates that only the tests, xtask or the fuzz targets use.
+#
+# A pull request that adds a dependency must change spec/03-dependencies.html and this file.
+# The owner rule of DEP-1 is not in this file. `cargo xtask check-owners` applies it.
+
+[graph]
+all-features = true
+
+[advisories]
+# CI runs this check one time each day (DEP-3).
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+# Only permissive licenses (DEP-3).
+allow = ["MIT", "Apache-2.0", "Unicode-3.0", "NCSA"]
+confidence-threshold = 0.93
+
+[sources]
+# Only crates.io. No git source and no alternative registry (DEP-3).
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+
+[bans]
+# Two major versions of one crate fail the build (DEP-3).
+multiple-versions = "deny"
+allow-workspace = true
+wildcards = "deny"
+allow-wildcard-paths = true
+# A crate that is not on this list fails the build (DEP-1).
+allow = [
+    # Core zone: the foundation and the kernel.
+    "serde",
+    "serde_core",
+    "serde_derive",
+    "serde_json",
+    "itoa",
+    "memchr",
+    "zmij",
+    "zeroize",
+    "getrandom",
+    "ml-dsa",
+    "sha2",
+    "hmac",
+    "hkdf",
+    "chacha20poly1305",
+    "argon2",
+    "ctutils",
+    "base64ct",
+    "chrono",
+    "num-traits",
+    "autocfg",
+    "uuid",
+    "url",
+    "form_urlencoded",
+    "percent-encoding",
+    "idna",
+    "idna_adapter",
+    "utf8_iter",
+    "icu_collections",
+    "icu_locale_core",
+    "icu_normalizer",
+    "icu_normalizer_data",
+    "icu_properties",
+    "icu_properties_data",
+    "icu_provider",
+    "displaydoc",
+    "litemap",
+    "potential_utf",
+    "smallvec",
+    "stable_deref_trait",
+    "synstructure",
+    "tinystr",
+    "utf_types",
+    "writeable",
+    "yoke",
+    "yoke-derive",
+    "zerofrom",
+    "zerofrom-derive",
+    "zerotrie",
+    "zerovec",
+    "zerovec-derive",
+    "http",
+    "bytes",
+    "http-body",
+    "tower-service",
+    "tower-layer",
+    # Core zone: the macro tree of serde and of sqlx.
+    "proc-macro2",
+    "quote",
+    "syn",
+    "unicode-ident",
+    # Core zone: optional crates that a cargo feature enables.
+    "aws-lc-rs",
+    "unicode-normalization",
+    "tracing",
+    # Core zone: the runtime and the storage crates.
+    "tokio",
+    "sqlx",
+    "sqlx-macros",
+    "sqlx-macros-core",
+    "dotenvy",
+    "heck",
+    "hex",
+    "either",
+    "hyper",
+    "hyper-util",
+    "hyper-rustls",
+    # Second zone: the frameworks and the SDKs of the adapters.
+    "worker",
+    "axum",
+    "actix-web",
+    "tower-http",
+    # Tool zone (QA-13): the fuzz targets of cargo-fuzz.
+    "libfuzzer-sys",
+    "arbitrary",
+    "cc",
+    "find-msvc-tools",
+    "jobserver",
+    "libc",
+    "shlex",
+    "cfg-if",
+    "r-efi",
+]
+# A deny entry with wrappers permits the crate only when each parent is a wrapper.
+# Thus sha1 and the quarantined crates (rsa, p256, ed25519-dalek) are not on the allow list.
+deny = [
+    # Classical quarantine (DEP-3, WS-2).
+    { crate = "rsa", wrappers = ["pqauth-interop-classical-jose", "pqauth-interop-classical-webauthn"] },
+    { crate = "p256", wrappers = ["pqauth-interop-classical-jose", "pqauth-interop-classical-webauthn"] },
+    { crate = "p384", wrappers = ["pqauth-interop-classical-jose", "pqauth-interop-classical-webauthn"] },
+    { crate = "k256", wrappers = ["pqauth-interop-classical-jose", "pqauth-interop-classical-webauthn"] },
+    { crate = "ed25519-dalek", wrappers = ["pqauth-interop-classical-jose", "pqauth-interop-classical-webauthn"] },
+    { crate = "x25519-dalek", wrappers = ["pqauth-interop-classical-jose", "pqauth-interop-classical-webauthn"] },
+    { crate = "ecdsa", wrappers = ["pqauth-interop-classical-jose", "pqauth-interop-classical-webauthn", "p256", "p384", "k256"] },
+    # SHA-1 isolation (CRD-7).
+    { crate = "sha1", wrappers = ["pqauth-breach-hibp"] },
+    # The banned crates of spec/03-dependencies.html.
+    { crate = "openssl", reason = "C library and system dependency" },
+    { crate = "native-tls", reason = "C library and system dependency" },
+    { crate = "ring", reason = "No first-party crate makes it necessary" },
+    { crate = "jsonwebtoken", reason = "Only a closed set of classical algorithms" },
+    { crate = "josekit", reason = "Only a closed set of classical algorithms" },
+    { crate = "openidconnect", reason = "Only a closed set of classical algorithms" },
+    { crate = "oauth2", reason = "Only a closed set of classical algorithms" },
+    { crate = "webauthn-rs", reason = "No ML-DSA support" },
+    { crate = "passkey", reason = "No ML-DSA support" },
+    { crate = "libcrux-ml-dsa", reason = "Four RUSTSEC advisories in 2026, version 0.0.x" },
+    { crate = "oqs", reason = "A library for prototypes, with a C build" },
+    { crate = "sea-orm", reason = "An ORM layer above sqlx" },
+    { crate = "diesel", reason = "An ORM layer above sqlx" },
+    { crate = "wasmtime", reason = "No runtime plugins (POL-3)" },
+    { crate = "lazy_static", reason = "std::sync::LazyLock does the same work" },
+    { crate = "once_cell", reason = "std::sync::LazyLock does the same work" },
+]
