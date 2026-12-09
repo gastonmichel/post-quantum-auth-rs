@@ -60,7 +60,8 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
-      - run: nix develop path:. -c cargo llvm-cov --workspace --locked --summary-only > "$RUNNER_TEMP/coverage.txt"
+      # The tests run through "cargo xtask test", because some tests need the Postgres server (QA-16).
+      - run: nix develop path:. -c sh -c 'eval "$(cargo llvm-cov show-env --sh)" && cargo llvm-cov clean --workspace && cargo xtask test --workspace --locked && cargo llvm-cov report --summary-only > "$RUNNER_TEMP/coverage.txt"'
       - run: |
           {
             echo "## Coverage (QA-14)"
