@@ -8,7 +8,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use xtask::postgres::{self, Binaries};
@@ -40,13 +39,20 @@ fn root(name: &str) -> PathBuf {
         .mode(0o700)
         .create(&dir)
         .unwrap_or_else(|error| panic!("cannot create {}: {error}", dir.display()));
-    let mut cargo = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o700)
-        .open(dir.join("fake-cargo"))
+    // A `sh` child writes the fake `cargo`. If the test process opened it for writing, a
+    // parallel test that forks at that time gives its child a copy of the descriptor.
+    // Then the execution of the fake fails with "Text file busy" (ETXTBSY).
+    let status = Command::new("sh")
+        .args([
+            "-c",
+            r#"set -C && umask 077 && printf '%s' "$2" > "$1" && chmod 700 "$1""#,
+        ])
+        .arg("sh")
+        .arg(dir.join("fake-cargo"))
+        .arg(FAKE_CARGO)
+        .status()
         .unwrap();
-    cargo.write_all(FAKE_CARGO.as_bytes()).unwrap();
+    assert!(status.success(), "cannot write the fake cargo");
     dir
 }
 

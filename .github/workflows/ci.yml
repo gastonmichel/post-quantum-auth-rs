@@ -47,6 +47,31 @@ jobs:
       # The aws-lc-rs backend and the test across the two backends (CRY-1, QA-1).
       - run: nix develop path:. -c cargo test -p pqauth-crypto --features backend-aws-lc --locked
       - run: nix develop path:. -c cargo clippy -p pqauth-crypto --all-targets --features backend-aws-lc --locked -- -D warnings
+      - run: nix develop path:. -c cargo xtask check-records
+
+  # QA-14: a reviewer reads this number. CI does not refuse a pull request because of it.
+  # The stable toolchain gives line coverage. Branch coverage needs a nightly toolchain.
+  coverage:
+    name: Coverage (a measurement, not a gate)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
+      # The tests run through "cargo xtask test", because some tests need the Postgres server (QA-16).
+      - run: nix develop path:. -c sh -c 'eval "$(cargo llvm-cov show-env --sh)" && cargo llvm-cov clean --workspace && cargo xtask test --workspace --locked && cargo llvm-cov report --summary-only > "$RUNNER_TEMP/coverage.txt"'
+      - run: |
+          {
+            echo "## Coverage (QA-14)"
+            echo
+            echo "A measurement for the reviewer. CI does not refuse a pull request because of it."
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/coverage.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   msrv:
     name: MSRV (x86_64-unknown-linux-gnu)

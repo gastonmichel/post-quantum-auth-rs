@@ -772,17 +772,22 @@ mod tests {
     }
 
     /// Writes a program as a `sh` script, with mode 0700, in a new file.
+    ///
+    /// A `sh` child writes the file. If the test process opened it for writing, a
+    /// parallel test that forks at that time gives its child a copy of the descriptor.
+    /// Then the execution of the script fails with "Text file busy" (ETXTBSY).
     fn script(path: &Path, body: &str) {
-        use std::io::Write as _;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o700)
-            .open(path)
+        let status = Command::new("sh")
+            .args([
+                "-c",
+                r#"set -C && umask 077 && printf '%s\n' "$2" > "$1" && chmod 700 "$1""#,
+            ])
+            .arg("sh")
+            .arg(path)
+            .arg(format!("#!/bin/sh\n{body}"))
+            .status()
             .unwrap();
-        file.write_all(format!("#!/bin/sh\n{body}\n").as_bytes())
-            .unwrap();
+        assert!(status.success(), "cannot write {}", path.display());
     }
 
     /// Makes fake Postgres binaries in `dir`. The fake `initdb` makes the data
