@@ -8,6 +8,7 @@ members = [
     "crates/foundation/jose",
     "crates/kernel/core",
     "crates/features/credentials",
+    "crates/storage/postgres",
     "crates/storage/d1",
     "crates/adapters/workers",
     "crates/pqauth",

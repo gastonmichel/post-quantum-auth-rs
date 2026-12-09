@@ -40,9 +40,10 @@ jobs:
       - run: nix develop path:. -c rustc --version
       - run: nix develop path:. -c cargo fmt --check
       - run: nix develop path:. -c cargo build --workspace --locked
-      - run: nix develop path:. -c cargo test --workspace --locked
+      - run: nix develop path:. -c cargo xtask test --workspace --locked
       - run: nix develop path:. -c cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: nix develop path:. -c cargo xtask check-graph
+      - run: nix develop path:. -c cargo xtask check-store-package
       # The aws-lc-rs backend and the test across the two backends (CRY-1, QA-1).
       - run: nix develop path:. -c cargo test -p pqauth-crypto --features backend-aws-lc --locked
       - run: nix develop path:. -c cargo clippy -p pqauth-crypto --all-targets --features backend-aws-lc --locked -- -D warnings
@@ -58,7 +59,7 @@ jobs:
       - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
       - run: nix develop path:.#msrv -c rustc --version
       - run: nix develop path:.#msrv -c cargo build --workspace --locked
-      - run: nix develop path:.#msrv -c cargo test --workspace --locked
+      - run: nix develop path:.#msrv -c cargo xtask test --workspace --locked
 
   postgres:
     name: Postgres ${{ matrix.postgres }} (cargo xtask test)
@@ -104,7 +105,7 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
-      - run: nix develop path:.#${{ matrix.shell }} -c cargo build --workspace --exclude xtask --target wasm32-unknown-unknown --locked
+      - run: nix develop path:.#${{ matrix.shell }} -c cargo build --workspace --exclude xtask --exclude pqauth-store-postgres --target wasm32-unknown-unknown --locked
       # The aws-lc-rs backend on wasm32 must be a compile error with a clear message (CRY-1).
       - name: backend-aws-lc on wasm32 is a compile error
         run: |
