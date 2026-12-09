@@ -19,6 +19,7 @@ mod aead;
 mod backend;
 mod ct;
 mod invalid;
+mod keyring;
 pub mod sig;
 mod suite;
 #[cfg(test)]
@@ -26,4 +27,5 @@ mod test_vectors;
 
 pub use ct::ct_eq;
 pub use invalid::Invalid;
+pub use keyring::{Keyring, KeyringError, MIN_ROOT_KEY_LEN};
 pub use suite::Suite;
