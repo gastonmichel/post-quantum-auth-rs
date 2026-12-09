@@ -124,6 +124,7 @@ pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
   <ul>
     <li>A one-time code expires in minutes, and its challenge row records the version.</li>
     <li>A recovery code stays on its version until the user makes new codes.</li>
+    <li>A used refresh token records the version that derived its successor. The server uses this version in the grace window (<a href="features/oauth-provider.html#OAP-2">OAP-2</a>).</li>
     <li>A password pepper changes at the next sign-in of the user (<a href="#CRY-9">CRY-9</a>).</li>
     <li>The MAC key <code>mac/pairwise-subject</code> stays on a fixed version by design.</li>
   </ul>
