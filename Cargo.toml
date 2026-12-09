@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/foundation/types",
+    "crates/kernel/core",
+    "crates/features/credentials",
+    "crates/storage/d1",
+    "crates/adapters/workers",
+    "crates/pqauth",
+]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT"
+repository = "https://github.com/gastonmichel/post-quantum-auth-rs"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unreachable_pub = "warn"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+todo = "deny"
+await_holding_lock = "deny"
+large_futures = "warn"
+pedantic = { level = "warn", priority = -1 }
