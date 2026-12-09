@@ -39,15 +39,8 @@ POL-7 not yet implemented: issue 14
 WS-3 not yet implemented: issue 31
 DEP-1 not yet implemented: issue 2
 DEP-3 not yet implemented: issue 2
-CRY-1 not yet implemented: issue 7
-CRY-3 not yet implemented: issue 9
 CRY-13 not yet implemented: issue 42
-CRY-5 not yet implemented: issue 9
-CRY-6 not yet implemented: issue 9
-CRY-7 not yet implemented: issue 9
-CRY-9 not yet implemented: issue 9
 CRY-10 not yet implemented: issue 40
-CRY-12 not yet implemented: issue 9
 ARC-1 not yet implemented: issue 14
 ARC-2 not yet implemented: issue 15
 ARC-4 not yet implemented: issue 15
@@ -83,7 +76,6 @@ STO-14 not yet implemented: issue 23
 STO-19 not yet implemented: issue 23
 STO-15 not yet implemented: issue 23
 STO-16 not yet implemented: issue 22
-STO-17 not yet implemented: issue 11
 STO-13 not yet implemented: issue 23
 ADP-1 not yet implemented: issue 21
 ADP-2 not yet implemented: issue 26
@@ -102,12 +94,10 @@ ADP-16 not yet implemented: issue 30
 ADP-18 not yet implemented: issue 40
 ADP-19 not yet implemented: issue 40
 ADP-20 not yet implemented: issue 30
-QA-1 not yet implemented: issue 7
 QA-3 not yet implemented: issue 12
 QA-4 not yet implemented: issue 29
 QA-5 not yet implemented: issue 43
 QA-11 not yet implemented: issue 29
-QA-12 not yet implemented: issue 11
 QA-13 not yet implemented: issue 2
 CRD-1 not yet implemented: issue 27
 CRD-2 not yet implemented: issue 27
@@ -161,8 +151,6 @@ SES-11 not yet implemented: issue 18
 SES-12 not yet implemented: issue 18
 SES-8 not yet implemented: issue 16
 TOK-1 not yet implemented: issue 42
-TOK-2 not yet implemented: issue 42
-TOK-3 not yet implemented: issue 10
 TOK-4 not yet implemented: issue 10
 TOK-5 not yet implemented: issue 42
 AKY-1 not yet implemented: issue 42
