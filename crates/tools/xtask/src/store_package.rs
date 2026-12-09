@@ -23,8 +23,9 @@ pub struct Case {
     pub removed_file: Option<&'static str>,
     /// The value of `DATABASE_URL` for the build. With `None`, the variable is not set.
     pub database_url: Option<&'static str>,
-    /// The build must pass.
-    pub must_pass: bool,
+    /// With `None`, the build must pass. Else the build must fail, and its error output
+    /// must contain this text of the sqlx macro.
+    pub expected_error: Option<&'static str>,
 }
 
 /// The builds of QA-12, step 5, and two builds that show that each file is necessary.
@@ -33,27 +34,40 @@ pub const CASES: [Case; 4] = [
         name: "no-database-url",
         removed_file: None,
         database_url: None,
-        must_pass: true,
+        expected_error: None,
     },
     Case {
         name: "database-url-to-a-closed-port",
         removed_file: None,
         database_url: Some(CLOSED_PORT_URL),
-        must_pass: true,
+        expected_error: None,
     },
     Case {
         name: "no-sqlx-data",
         removed_file: Some(".sqlx"),
         database_url: None,
-        must_pass: false,
+        // The macro found no query data and no URL.
+        expected_error: Some("run `cargo sqlx prepare` to update the query cache"),
     },
     Case {
         name: "no-sqlx-toml",
         removed_file: Some("sqlx.toml"),
         database_url: Some(CLOSED_PORT_URL),
-        must_pass: false,
+        // The macro used DATABASE_URL and tried to connect to the closed port.
+        expected_error: Some("error communicating with database"),
     },
 ];
+
+/// Tells if the result of a build is the result that the case expects. A build that
+/// must fail is correct only if its error output contains the expected error of the
+/// sqlx macro. Thus a failed download or a different compile error is not a proof.
+#[must_use]
+pub fn outcome_is_correct(case: &Case, passed: bool, error_output: &str) -> bool {
+    match case.expected_error {
+        None => passed,
+        Some(expected) => !passed && error_output.contains(expected),
+    }
+}
 
 /// The variables that the sqlx macros read, other than `DATABASE_URL`. The build of an
 /// application does not set them.
@@ -122,17 +136,52 @@ mod tests {
     fn qa_12_the_two_application_builds_pass_and_the_builds_without_a_file_fail() {
         let cases: Vec<_> = CASES
             .iter()
-            .map(|case| (case.removed_file, case.database_url, case.must_pass))
+            .map(|case| (case.removed_file, case.database_url, case.expected_error))
             .collect();
         assert_eq!(
             cases,
             vec![
-                (None, None, true),
-                (None, Some("postgres://127.0.0.1:1/x"), true),
-                (Some(".sqlx"), None, false),
-                (Some("sqlx.toml"), Some("postgres://127.0.0.1:1/x"), false),
+                (None, None, None),
+                (None, Some("postgres://127.0.0.1:1/x"), None),
+                (
+                    Some(".sqlx"),
+                    None,
+                    Some("run `cargo sqlx prepare` to update the query cache")
+                ),
+                (
+                    Some("sqlx.toml"),
+                    Some("postgres://127.0.0.1:1/x"),
+                    Some("error communicating with database")
+                ),
             ]
         );
+    }
+
+    const NO_DATA_OUTPUT: &str = "error: set `DATABASE_URL` to use query macros online, \
+        or run `cargo sqlx prepare` to update the query cache\n  --> src/lib.rs:25:15\n";
+    const CONNECTION_OUTPUT: &str = "error: error communicating with database: \
+        Connection refused (os error 111)\n  --> src/lib.rs:25:15\n";
+    const OTHER_OUTPUT: &str = "error: failed to download `sqlx v0.9.1`\n";
+
+    #[test]
+    fn qa_12_a_build_that_must_fail_is_correct_only_with_the_expected_sqlx_error() {
+        let [_, _, no_data, no_toml] = &CASES;
+        assert!(outcome_is_correct(no_data, false, NO_DATA_OUTPUT));
+        assert!(outcome_is_correct(no_toml, false, CONNECTION_OUTPUT));
+        assert!(!outcome_is_correct(no_data, false, OTHER_OUTPUT));
+        assert!(!outcome_is_correct(no_toml, false, OTHER_OUTPUT));
+        assert!(!outcome_is_correct(no_data, false, CONNECTION_OUTPUT));
+        assert!(!outcome_is_correct(no_toml, false, NO_DATA_OUTPUT));
+        assert!(!outcome_is_correct(no_data, true, NO_DATA_OUTPUT));
+    }
+
+    #[test]
+    fn qa_12_a_build_that_must_pass_is_correct_only_when_it_passes() {
+        let [no_url, closed_port, _, _] = &CASES;
+        assert!(outcome_is_correct(no_url, true, ""));
+        assert!(outcome_is_correct(closed_port, true, ""));
+        assert!(!outcome_is_correct(no_url, false, NO_DATA_OUTPUT));
+        assert!(!outcome_is_correct(closed_port, false, CONNECTION_OUTPUT));
     }
 
     #[test]

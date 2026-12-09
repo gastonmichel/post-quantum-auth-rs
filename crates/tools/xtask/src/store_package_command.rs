@@ -99,8 +99,10 @@ fn check(root: &Path) -> Result<bool, String> {
     let mut all_correct = true;
     for case in &CASES {
         let (passed, errors) = build_case(root, &crate_file, case)?;
-        let correct = passed == case.must_pass;
-        let expected = if case.must_pass { "pass" } else { "fail" };
+        let correct = store_package::outcome_is_correct(case, passed, &errors);
+        let expected = case
+            .expected_error
+            .map_or("pass".to_owned(), |error| format!("fail with \"{error}\""));
         let result = if passed { "passed" } else { "failed" };
         let verdict = if correct { "correct" } else { "INCORRECT" };
         eprintln!(
