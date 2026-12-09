@@ -1,8 +1,10 @@
 //! Identifiers, newtypes, timestamps, secrets and error codes of pqauth.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
+mod id;
 mod timestamp;
 
+pub use id::{ChallengeId, DeviceId, IdError, SessionId, UserId};
 pub use timestamp::{Timestamp, TimestampError};
 
 #[cfg(test)]
