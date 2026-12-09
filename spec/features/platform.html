@@ -65,9 +65,14 @@
 <article class="decision" id="PLT-3">
   <header><span class="id">PLT-3</span><span class="chip agreed">Agreed</span><h3>The command-line tool is a library that the application embeds</h3></header>
   <p>Decided on 2026-12-07. <code>pqauth-cli</code> is a library crate. pqauth publishes no <code>pqauth</code> binary. The application adds the commands to its own binary, and each command uses the <code>Auth</code> value that the application configured. Thus a command always sees the same features, tables and settings as the server.</p>
-<pre><code>// A sketch. In the main function of the application, after it builds `auth`:
+<pre><code>// A sketch of the main function of the application.
 let args = std::env::args_os().skip(1);                  // myapp auth migrate --plan
-if let Some(command) = pqauth_cli::Command::parse(args)? {
+let command = pqauth_cli::Command::parse(args)?;         // None: not an auth command
+if let Some(pqauth_cli::Command::GenerateRootKey) = command {
+    return pqauth_cli::generate_root_key();              // runs before a root key exists
+}
+let auth = build_auth()?;                                // the same value that the server uses
+if let Some(command) = command {
     return pqauth_cli::run(command, &amp;auth).await;
 }</code></pre>
   <p>The application selects the name of its binary and the prefix of the commands. This spec writes the commands with the prefix <code>auth</code>:</p>
@@ -129,7 +134,7 @@ if let Some(command) = pqauth_cli::Command::parse(args)? {
   </tbody></table></div>
 </article>
 
-<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="../upstream-map.html">Next: upstream feature map</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 13 · 2026-12-09</span><a href="../upstream-map.html">Next: upstream feature map</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>

@@ -51,7 +51,7 @@ where
   <tr><td>CORS</td><td><code>CorsLayer</code></td><td>Trusted origins, credentials permitted, exact origins only</td></tr>
   <tr><td>Hide secrets in logs</td><td><code>SetSensitiveHeadersLayer</code></td><td><code>Authorization</code>, <code>Cookie</code>, <code>Set-Cookie</code></td></tr>
   <tr><td>Outer body limit</td><td><code>RequestBodyLimitLayer</code></td><td>The limit of the service</td></tr>
-  <tr><td>Request ids, tracing</td><td><code>SetRequestIdLayer</code>, <code>TraceLayer</code></td><td>The application selects the configuration. If a request comes with a request id, the service uses that id again.</td></tr>
+  <tr><td>Request ids, tracing</td><td><code>SetRequestIdLayer</code>, <code>TraceLayer</code></td><td>The application adds these two layers and enables their features of <code>tower-http</code>. The adapter does not supply them. If a request comes with a request id, the service uses that id again.</td></tr>
   </tbody></table></div>
   <p>Some security checks must always run (origin validation, rate limits, size limits). These checks stay in the service. They also work when these layers are not installed.</p>
 </article>
@@ -83,9 +83,9 @@ async fn billing(_: pqauth_axum::Fresh, session: pqauth_axum::Session) -&gt; …
 
 async fn me(session: pqauth_actix::Session) -&gt; impl Responder { … }</code></pre>
   <ul>
-    <li>actix-web does not use tower, and it has its own HTTP types. The adapter converts the request head and the buffered payload into an <code>http::Request&lt;Bytes&gt;</code>. Then it calls the same <code>AuthService</code> and converts the response back to the actix-web types. The conversion is some tens of lines of code, and it is all of the integration.</li>
+    <li>actix-web does not use tower, and it has its own HTTP types. The adapter reads the payload with the size limit of the service, and it stops when the payload is larger. It puts the bytes in <code>pqauth_http::Buffered</code>, a body type of <code>pqauth-http</code> that implements <code>http_body::Body</code> (proposed). The earlier draft used <code>Bytes</code>, which does not implement this trait. Then the adapter calls the same <code>AuthService</code> and converts the response back to the actix-web types. The conversion is some tens of lines of code, and it is all of the integration.</li>
     <li>The extractors implement <code>FromRequest</code>. They have the same names and the same semantics as the axum extractors.</li>
-    <li>Each actix worker runs a single-threaded tokio runtime. Thus, <code>pqauth-runtime-tokio</code> and <code>pqauth-store-sqlx</code> work without changes.</li>
+    <li>Each actix worker runs a single-threaded tokio runtime. Thus, <code>pqauth-runtime-tokio</code> and the sqlx store crates work without changes.</li>
   </ul>
 </article>
 
@@ -94,6 +94,8 @@ async fn me(session: pqauth_actix::Session) -&gt; impl Responder { … }</code><
 <pre><code>#[event(fetch)]
 async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::Response&lt;Body&gt;&gt; {
     let auth = pqauth_workers::auth(&amp;env, &amp;ctx, |b| b
+        .base_url("https://app.example.com")?
+        .keyring(root_keys(&amp;env)?)                       // the application reads Workers Secrets (CRY-3)
         .store(pqauth_store_d1::D1Store::new(env.d1("AUTH_DB")?))
         .mailer(mailer(&amp;env))
         .credentials(Default::default()))?;
@@ -108,8 +110,8 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
   <tr><td><code>Timer</code></td><td>A timer of the JavaScript runtime. The exact API is not selected.</td></tr>
   <tr><td><code>Blocking</code></td><td>Runs inline, because there are no threads</td></tr>
   <tr><td><code>HttpClient</code></td><td><code>fetch</code> with <code>redirect: "manual"</code></td></tr>
-  <tr><td><code>SqlExecutor</code></td><td>D1 (<code>pqauth-store-d1</code>). Hyperdrive to Postgres is an option for a later time.</td></tr>
-  <tr><td><code>KeyValue</code></td><td>A Durable Object counter or the rate-limiting binding. KV for cache entries.</td></tr>
+  <tr><td>The repository traits</td><td>D1 (<code>pqauth-store-d1</code>), which runs the SQLite files (<a href="07-storage.html#STO-18">STO-18</a>). Hyperdrive to Postgres is an option for a later time.</td></tr>
+  <tr><td><code>KeyValue</code></td><td>A Durable Object for all counters and locks (<a href="07-storage.html#STO-8">STO-8</a>). KV for cache entries. The rate-limiting binding is not sufficient, because its count is approximate.</td></tr>
   <tr><td>Client address</td><td><code>CF-Connecting-IP</code>. The adapter trusts this header because the platform sets it.</td></tr>
   </tbody></table></div>
   <p>The design already obeys these constraints:</p>
@@ -144,7 +146,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
     fn send&lt;'a&gt;(&amp;'a self, req: OutboundRequest) -&gt; BoxFuture&lt;'a, Result&lt;OutboundResponse, HttpClientError&gt;&gt;;
 }</code></pre>
   <ul>
-    <li>pqauth uses this port to call the OAuth token and userinfo endpoints and to fetch JWKS and client metadata documents. It also uses the port for CAPTCHA verification and breach checks.</li>
+    <li>pqauth uses this port to call the OAuth token and userinfo endpoints and to fetch JWKS and client metadata documents. It also uses the port for CAPTCHA verification, for breach checks, and for the requests of the KMS signers (<a href="04-cryptography.html#CRY-13">CRY-13</a>).</li>
     <li>Each implementation must obey this contract:
       <ul>
         <li>HTTPS only.</li>
@@ -188,7 +190,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
   <header><span class="id">ADP-10</span><span class="chip agreed">Agreed</span><h3><code>pqauth-topcoat</code>: a Topcoat host adapter, in milestone 2</h3></header>
   <p>It ships in milestone 2 with the other framework integrations. It does not depend on the Rust client crate. These are the proposed contents:</p>
   <ul>
-    <li><strong>Routes.</strong> One call registers the <code>/auth/v1</code> subtree as a native Topcoat catch-all route. This route sends the request to the pqauth service. The request and the response of Topcoat are <code>http</code> types. Thus, there is no conversion layer, and it is not necessary to use the <code>tower</code> feature of Topcoat. On native targets, <code>TowerRoute</code> also works.</li>
+    <li><strong>Routes.</strong> One call registers the subtree of the mount path (<code>/auth</code>) as a native Topcoat catch-all route. This subtree also contains the protocol routes outside <code>/v1</code> (<a href="06-http-api.html#API-1">API-1</a>). This route sends the request to the pqauth service. The request and the response of Topcoat are <code>http</code> types. Thus, there is no conversion layer, and it is not necessary to use the <code>tower</code> feature of Topcoat. On native targets, <code>TowerRoute</code> also works.</li>
     <li><strong>In-process operations.</strong> Forms that render on the server call operations directly, with no HTTP hop. An example is <code>pqauth_topcoat::sign_in_with_password(cx, form)</code>. The adapter applies the effects of the operation through the cookie jar of Topcoat. This must occur before the response starts to stream.</li>
     <li><strong>Session access.</strong> <code>current_session(cx)</code>, <code>current_user(cx)</code> and <code>require_user(cx)</code>. These functions cache their result for each request, in the style that the Topcoat documentation recommends.</li>
     <li><strong>Optional parts.</strong> A notifier that uses <code>topcoat-mail</code>. Sign-in views that you can install through the UI registry of Topcoat. We did not decide on these two parts yet.</li>
@@ -202,11 +204,10 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
   <div class="scroll"><table>
   <thead><tr><th>Topcoat function</th><th>In a pqauth application</th></tr></thead>
   <tbody>
-  <tr><td><code>session::token_hash</code></td><td>Works. In the default suite, it is equal to the pqauth session key.</td></tr>
+  <tr><td><code>session::token_hash</code></td><td>Works. It is equal to the pqauth session key.</td></tr>
   <tr><td><code>session::start</code>, <code>rotate</code></td><td>Not used. Only pqauth creates sessions, because pqauth records the user, the second-factor state and the authentication strength (<a href="05-architecture.html#ARC-5">ARC-5</a>). If Topcoat alone creates a token, that token has no row and authenticates no user.</td></tr>
   <tr><td><code>session::stop</code>, <code>refresh</code></td><td>Use the pqauth sign-out. Let the idle clock of pqauth extend the session. If you call <code>stop</code> alone, it clears the cookie, but the row stays until it expires.</td></tr>
   </tbody></table></div>
-  <p><strong>CNSA 2.0 builds.</strong> Topcoat's <code>TokenHash</code> is always SHA-256, but pqauth stores a SHA-384 digest there. Thus, <code>token_hash</code> is not equal to the session key. The functions of the adapter still work, because the <code>TokenStore</code> gives them the raw token.</p>
   <p class="why"><b>Why this is post-quantum safe</b> Nothing here uses public-key cryptography. The token has 256 bits of entropy, and the server stores only a digest of the token. A quantum search against SHA-256 still costs approximately 2<sup>128</sup> operations.</p>
   <p class="alt"><b>Rejected</b> Topcoat's default cookie, written exactly as Topcoat writes it (this loses the <code>pqs_</code> prefix and makes Topcoat different from all other hosts). Also rejected: two session systems that stay fully separate.</p>
 </article>
@@ -217,7 +218,6 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
   <p>pqauth's own cookies stay in the pqauth formats (<a href="04-cryptography.html#CRY-5">CRY-5</a>, <a href="04-cryptography.html#CRY-6">CRY-6</a>). These formats carry a key version, and pqauth can rotate their keys. The <code>Key</code> of the <code>cookie</code> crate has no version.</p>
   <ul>
     <li><strong>One secret to manage.</strong> An optional helper derives the 64-byte Topcoat <code>Key</code> from the pqauth root key with HKDF. The helper uses the label <code>pqauth/v1/host/topcoat-cookie-key</code> and one pinned key version. If you rotate that version, the signed cookies of the application become invalid. The documentation of the helper tells you this.</li>
-    <li><strong>CNSA 2.0.</strong> HMAC-SHA-256 is not on the CNSA list. This applies to the cookies of the application, not to the items that pqauth issues. The documentation tells you this.</li>
   </ul>
   <p class="alt"><b>To confirm when implementing</b> The algorithm names above come from the documented behavior of the <code>cookie</code> crate. Verify them against the pinned version.</p>
 </article>
@@ -246,20 +246,20 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
   <tr><td><code>pqauth-dioxus</code></td><td>Dioxus 0.7.10</td><td>Fullstack servers run on axum. The crate adds session hooks. On desktop and mobile, it also lets the application use a bearer token through <code>pqauth-client</code>.</td></tr>
   <tr><td><code>pqauth-tauri</code></td><td>Tauri 2.13.0</td><td>A Tauri plugin over <code>pqauth-client</code>. It keeps the bearer token in the credential store of the operating system. It gives commands for the webview. It signs the user in through the system browser with session handoff (<a href="features/passwordless.html#PWL-7">PWL-7</a>).</td></tr>
   </tbody></table></div>
-  <p>Each integration is in its own crate. Thus, an application that uses none of these frameworks never compiles them. Their dependencies come from the framework, and these dependencies are outside the core allowlist (<a href="03-dependencies.html#DEP-1">DEP-1</a>).</p>
+  <p>Each integration is in its own crate. Thus, an application that uses none of these frameworks never compiles them. Their dependencies come from the framework, and these dependencies are in the second zone of the dependency policy (<a href="03-dependencies.html#DEP-1">DEP-1</a>).</p>
 </article>
 
 <h2>Dependencies for each deployment</h2>
 <div class="scroll"><table>
 <thead><tr><th>Deployment</th><th>Crates the application adds</th><th>Other dependencies</th></tr></thead>
 <tbody>
-<tr><td>axum + Postgres</td><td><code>pqauth</code>, <code>pqauth-axum</code>, <code>pqauth-store-sqlx</code>, <code>pqauth-runtime-tokio</code>, <code>pqauth-http-hyper</code> (if the application uses OAuth sign-in)</td><td>axum, tokio, sqlx, and optional tower-http, hyper and rustls</td></tr>
-<tr><td>actix-web + SQLite</td><td><code>pqauth</code>, <code>pqauth-actix</code>, <code>pqauth-store-sqlx</code>, <code>pqauth-runtime-tokio</code></td><td>actix-web, tokio, sqlx with bundled SQLite</td></tr>
-<tr><td>Topcoat + Postgres (milestone 2)</td><td><code>pqauth</code>, <code>pqauth-topcoat</code>, <code>pqauth-store-sqlx</code>, <code>pqauth-runtime-tokio</code></td><td>Topcoat (already in the application), tokio, sqlx</td></tr>
-<tr><td>Cloudflare Workers + D1</td><td><code>pqauth</code>, <code>pqauth-workers</code>, <code>pqauth-store-d1</code>, <code>pqauth-kv-workers</code></td><td><code>worker</code> only, with no tokio, sqlx or hyper</td></tr>
+<tr><td>axum + Postgres</td><td><code>pqauth</code> with the <code>postgres</code> feature, <code>pqauth-axum</code>, <code>pqauth-runtime-tokio</code>, <code>pqauth-http-hyper</code> (if the application uses OAuth sign-in)</td><td>axum, tokio, sqlx, and optional tower-http, hyper and rustls</td></tr>
+<tr><td>actix-web + SQLite</td><td><code>pqauth</code> with the <code>sqlite</code> feature, <code>pqauth-actix</code>, <code>pqauth-runtime-tokio</code></td><td>actix-web, tokio, sqlx with bundled SQLite</td></tr>
+<tr><td>Topcoat + Postgres (milestone 2)</td><td><code>pqauth</code> with the <code>postgres</code> feature, <code>pqauth-topcoat</code>, <code>pqauth-runtime-tokio</code></td><td>Topcoat (already in the application), tokio, sqlx</td></tr>
+<tr><td>Cloudflare Workers + D1</td><td><code>pqauth</code> with the <code>d1</code> feature, <code>pqauth-workers</code>, <code>pqauth-kv-workers</code></td><td><code>worker</code> only, with no tokio, sqlx or hyper</td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="09-assurance.html">Next: assurance and testing</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 13 · 2026-12-09</span><a href="09-assurance.html">Next: assurance and testing</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

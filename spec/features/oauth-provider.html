@@ -66,12 +66,16 @@
   <tr><td>Authorization code</td><td><code>pqc_</code> opaque</td><td class="num">60 seconds</td><td>Challenge store, digest, single-use, bound to client, redirect URI and PKCE challenge</td></tr>
   <tr><td>Access token, default</td><td>ML-DSA JWT, <code>typ: at+jwt</code></td><td class="num">5 minutes (1 minute to 1 hour)</td><td>Not stored. If revocation lists are enabled, pqauth records the <code>jti</code> for them.</td></tr>
   <tr><td>Access token, for a client or a resource that is configured for opaque tokens</td><td><code>pqa_</code> opaque</td><td class="num">1 hour</td><td>Digest. Introspection validates the token.</td></tr>
-  <tr><td>Refresh token</td><td><code>pqr_</code> opaque</td><td class="num">30 days sliding, 90 days absolute</td><td>Digest, with a family id</td></tr>
+  <tr><td>Refresh token</td><td><code>pqr_</code> opaque</td><td class="num">With <code>offline_access</code>: 30 days sliding, 90 days absolute. Without it: the life of the user session.</td><td>Digest, with a family id</td></tr>
   <tr><td>ID token</td><td>ML-DSA JWT</td><td class="num">10 minutes</td><td>Not stored</td></tr>
   </tbody></table></div>
   <ul>
     <li>Refresh rotation: each use issues a new refresh token and marks the old token as used. If a client sends a used token, pqauth revokes the whole family and emits a security event. A short grace window (default 10 seconds) lets a network request that the client sends again get the same successor one time.</li>
-    <li>Each token is tied to the user session that granted it. If the session ends or the consent is revoked, pqauth revokes the token.</li>
+    <li>The server derives the successor from the old token: <code>HMAC(mac/refresh-successor, old token)</code> (decided on 2026-12-08). The database stores only digests, thus the server cannot read a stored successor. In the grace window, the server calculates the same successor again from the token that the client sends.</li>
+    <li>A refresh token follows the <code>offline_access</code> scope (decided on 2026-12-07). Without this scope, the refresh token and the opaque access tokens of a grant are tied to the user session that granted them. When that session ends, pqauth revokes them.</li>
+    <li>With <code>offline_access</code>, and with the consent of the user for it, the refresh token is tied to the grant. Then it lasts 30 days sliding and 90 days absolute, also after the session ends. The user stops it when the user revokes the consent.</li>
+    <li>In the two cases, a ban or the deletion of the account revokes the tokens. A password change or a password reset also revokes them (decided on 2026-12-08). The server revokes each refresh token and each opaque access token of the user. A JWT access token still lives until it expires.</li>
+    <li>A token from the client credentials grant has no user session.</li>
     <li>JWT access tokens have a short lifetime. Without a deny list, pqauth cannot revoke them before they expire.</li>
   </ul>
   <p><strong>The life of a JWT access token</strong> (decided on 2026-12-07). The default is five minutes, the minimum is one minute and the maximum is one hour. These are the same values as for the JWT that the server makes on request, and <a href="tokens.html#TOK-1">TOK-1</a> shows the cost calculation. The application sets the life for each client or resource, and <code>build</code> refuses a value outside these limits.</p>
@@ -84,12 +88,13 @@
     <li>Load. A client that is active all the time gets a new access token one time in each five minutes. Each new token is one ML-DSA signature, and one KMS call when a KMS signer is in use (<a href="../04-cryptography.html#CRY-13">CRY-13</a>). Each refresh also rotates the refresh token, which is two database writes.</li>
     <li>Clients of other parties. Some OAuth libraries refresh only after a 401 response from the resource server. With a short life, these clients send more of their requests two times.</li>
   </ul>
-  <p class="alt"><b>Rejected</b> Opaque tokens by default, and a JWT only for a resource that asks for it (this was the recommendation). Opaque tokens only. A life of 10 minutes for the JWT access token (the earlier value). A life of one minute with a maximum of five minutes, before the cost calculation.</p>
+  <p class="alt"><b>Rejected</b> Opaque tokens by default, and a JWT only for a resource that asks for it (this was the recommendation). Opaque tokens only. A life of 10 minutes for the JWT access token (the earlier value). A life of one minute with a maximum of five minutes, before the cost calculation. Refresh tokens that always stop with the session (the earlier draft). Refresh tokens that never depend on the session.</p>
 </article>
 
 <article class="decision" id="OAP-3">
   <header><span class="id">OAP-3</span><span class="chip agreed">Agreed</span><h3>We sign ID tokens with ML-DSA, a known deviation from one OIDC rule</h3></header>
   <p>OpenID Connect Discovery says that <code>id_token_signing_alg_values_supported</code> must include <code>RS256</code>. Our value lists only <code>ML-DSA-65</code> (or <code>ML-DSA-87</code>). We do not conform to the standard here on purpose, and we document this. This decision follows from <a href="../01-principles.html#POL-5">POL-5</a>.</p>
+  <p>The same decision gives a second deviation. RFC 9068 says that an authorization server must support <code>RS256</code> for JWT access tokens. pqauth signs access tokens only with ML-DSA. The conformance test records the two deviations.</p>
   <p>This has these results for relying parties:</p>
   <ul>
     <li>A client library with ML-DSA support (see <a href="tokens.html#TOK-4">TOK-4</a>) operates normally.</li>
@@ -122,8 +127,9 @@
   </tbody></table></div>
   <ul>
     <li>pqauth compares redirect URIs exactly. There is one exception: the loopback port for native applications.</li>
-    <li>Administrators create clients. Users with a permission can also create user-owned clients. Each client has a list of permitted grants, scopes and resources, and a consent policy. First-party clients can operate without consent.</li>
+    <li>Administrators create clients, and a client belongs to the deployment. No user owns a client (decided on 2026-12-09, <a href="#OAP-10">OAP-10</a>). Each client has a list of permitted grants, scopes and resources, and a consent policy. First-party clients can operate without consent.</li>
     <li>A subject identifier can be pair-wise, that is, different for each client: <code>HMAC(mac/pairwise-subject, sector ‖ user_id)</code>.</li>
+    <li>The configuration names the root key version that derives this MAC key (<code>subject_key_version</code>). A rotation of the root key does not change it, and that root key must stay in the key ring. Without this rule, a rotation changes the <code>sub</code> of each user, and each relying party sees new accounts. You decided this on 2026-12-08.</li>
   </ul>
 </article>
 
@@ -146,6 +152,9 @@
   </ol>
   <p><strong>Amended 2026-12-07</strong> for the Strict session cookie. Before this change, <code>authorize</code> itself decided where to go next: sign-in, consent, or directly back to the client. The change costs one more page load for a user who is already signed in and who already gave consent.</p>
   <p>The request identifier is an opaque reference. A cookie binds it to the browser. Upstream does this differently: it sends the whole query string through the page and back, with a signature added to it.</p>
+  <p><strong>Logout that a relying party starts</strong> (decided on 2026-12-07). <code>/oauth2/end-session</code> accepts GET and POST, because the specification makes the two methods necessary. It validates <code>id_token_hint</code> and <code>post_logout_redirect_uri</code>, and it stores a logout request. Then it redirects the browser to the logout page of the application with the request identifier. It ends no session.</p>
+  <p>The page calls <code>POST /v1/oauth/logout-requests/{id}/confirm</code>. This is a same-site request, and it carries the session. The server ends the session only if it is the session that <code>id_token_hint</code> names. The answer contains the URL that returns the browser to the relying party.</p>
+  <p class="alt"><b>Rejected</b> A logout endpoint that ends the session from <code>id_token_hint</code> alone, with no cookie and no page. RP-initiated logout in milestone 2.</p>
 </article>
 
 <article class="decision" id="OAP-8">
@@ -156,11 +165,26 @@
   </ul>
 </article>
 
+<article class="decision" id="OAP-10">
+  <header><span class="id">OAP-10</span><span class="chip later">Milestone 2</span><h3>The clients of an organization are a separate feature</h3></header>
+  <p>You decided this on 2026-12-09. The provider does not depend on the organizations feature, because an application with no organizations also uses it.</p>
+  <ul>
+    <li><strong>Milestone 1.</strong> Only administrators create clients. The client table has no owner column, and no user owns a client.</li>
+    <li><strong>Milestone 2.</strong> The crate <code>pqauth-organization-oauth-clients</code> depends on the provider and on organizations (<a href="../07-storage.html#STO-14">STO-14</a>). A member with the <code>oauth_client</code> permission manages the clients of the organization at <code>/v1/organizations/{id}/oauth-clients</code>. The feature comes with dynamic registration.</li>
+    <li><strong>One table for all clients.</strong> All clients share one set of client identifiers. Thus the new feature owns only a link table: <code>pqauth_organization_oauth_clients</code> with <code>client_id</code> and <code>organization_id</code>.</li>
+    <li><strong>Purge.</strong> The foreign key removes the link row, not the client. The store crate deletes the clients of the organization in the same batch as the purge (<a href="../07-storage.html#STO-19">STO-19</a>).</li>
+    <li><strong>Soft delete.</strong> The provider refuses a client of a deleted organization. This is one more statement on the authorization and token requests, and only when the feature is enabled.</li>
+  </ul>
+  <p class="why"><b>Why</b> A client of an organization continues when the developer who created it leaves, and the roles of the organization control who manages it. A developer who works alone creates an organization.</p>
+  <p class="alt"><b>Rejected</b> Clients that a user owns (the earlier draft). The same feature in milestone 1. A provider that depends on organizations.</p>
+</article>
+
 <article class="decision" id="OAP-9">
   <header><span class="id">OAP-9</span><span class="chip proposed">Proposed</span><h3>MCP authorization is a configuration of this feature and a resource-server helper</h3></header>
   <ul>
-    <li>When you declare an MCP server, pqauth registers it as a resource. pqauth also serves <code>/.well-known/oauth-protected-resource</code> for it.</li>
-    <li>MCP servers written in Rust use <code>pqauth-jose</code> to verify the access token. They also use a helper that makes the RFC 9728 <code>WWW-Authenticate</code> challenge when the verification fails.</li>
+    <li>When you declare an MCP server, pqauth registers it as a resource.</li>
+    <li>RFC 9728 puts the metadata of a resource on the host of the resource: <code>/.well-known/oauth-protected-resource</code>, followed by the path of the resource. Thus the MCP server serves this document, not the mount of pqauth. pqauth serves the document only for a resource that is on its own host.</li>
+    <li>MCP servers written in Rust use <code>pqauth-jose</code> to verify the access token. They also use a helper that makes the RFC 9728 <code>WWW-Authenticate</code> challenge when the verification fails. The same helper builds the metadata document, and the challenge gives its URL in <code>resource_metadata</code>.</li>
     <li>MCP clients are usually public clients that use PKCE. Client-ID metadata documents in milestone 2 make them practical in large numbers.</li>
   </ul>
   <div class="note risk"><b class="tag">Interop</b>MCP clients do not verify the access token themselves. Thus ML-DSA has no effect on them. MCP servers in other languages must use a JWT library that can verify ML-DSA, or opaque tokens with introspection.</div>
@@ -171,15 +195,17 @@
 <thead><tr><th>Method and path (under the mount)</th><th>Purpose</th></tr></thead>
 <tbody>
 <tr><td><code>GET /.well-known/openid-configuration</code>, <code>/.well-known/oauth-authorization-server</code></td><td>Discovery</td></tr>
-<tr><td><code>GET /.well-known/oauth-protected-resource[/…]</code></td><td>Resource metadata</td></tr>
+<tr><td><code>GET /.well-known/oauth-authorization-server/auth</code> (at the root of the host, not under the mount)</td><td>The location that RFC 8414 gives for an issuer with the path <code>/auth</code>: the well-known segment comes before the path of the issuer. The application must send this one path to pqauth. You decided this route on 2026-12-08.</td></tr>
+<tr><td><code>GET /.well-known/oauth-protected-resource[/…]</code></td><td>Resource metadata, only for a resource on the host of pqauth (<a href="#OAP-9">OAP-9</a>)</td></tr>
 <tr><td><code>GET, POST /oauth2/authorize</code></td><td>Start authorization. Only for browsers.</td></tr>
 <tr><td><code>POST /oauth2/token</code></td><td>Code, refresh and client-credentials grants. The RFC specifies form encoding.</td></tr>
 <tr><td><code>GET, POST /oauth2/userinfo</code></td><td>Claims for the subject of the access token</td></tr>
 <tr><td><code>POST /oauth2/introspect</code>, <code>POST /oauth2/revoke</code></td><td>Token introspection and revocation. The client must authenticate.</td></tr>
-<tr><td><code>GET /oauth2/end-session</code></td><td>RP-initiated logout</td></tr>
+<tr><td><code>GET, POST /oauth2/end-session</code></td><td>RP-initiated logout. The route stores a logout request and redirects to a page of the application (<a href="#OAP-7">OAP-7</a>). It ends no session.</td></tr>
+<tr><td><code>GET /v1/oauth/logout-requests/{id}</code>, <code>POST /v1/oauth/logout-requests/{id}/confirm</code></td><td>For the logout page of the application. The second route ends the session.</td></tr>
 <tr><td><code>POST /v1/oauth/requests/{id}/continue</code>, <code>GET /v1/oauth/requests/{id}</code>, <code>POST /v1/oauth/requests/{id}/decision</code></td><td>For the authorization and consent pages of the application</td></tr>
 <tr><td><code>GET /v1/oauth/consents</code>, <code>DELETE /v1/oauth/consents/{id}</code></td><td>The consents that the user gave</td></tr>
-<tr><td><code>/v1/oauth/clients</code>, <code>/v1/oauth/clients/{id}</code>, <code>/rotate-secret</code></td><td>Client management. A permission is necessary.</td></tr>
+<tr><td><code>/v1/oauth/clients</code>, <code>/v1/oauth/clients/{id}</code>, <code>/rotate-secret</code></td><td>Client management. An administrator permission is necessary (<a href="#OAP-10">OAP-10</a>).</td></tr>
 <tr><td><code>/v1/admin/oauth/resources</code></td><td>Resource servers: identifier, token format, lifetimes, permitted scopes</td></tr>
 </tbody></table></div>
 <p>Errors on the <code>/oauth2/*</code> endpoints use the OAuth error format (<code>{"error": "invalid_grant", "error_description": "…"}</code>), because the RFCs specify it. The <code>/v1/*</code> routes use problem documents.</p>
@@ -188,16 +214,22 @@
 <div class="scroll"><table>
 <thead><tr><th>Table</th><th>Contents</th></tr></thead>
 <tbody>
-<tr><td><code>pqauth_oauth_clients</code></td><td>Identifier, name, type, secret digest, redirect URIs, post-logout URIs, grants, scopes, authentication method, JWKS or JWKS URI, consent policy, subject type, owner, timestamps</td></tr>
-<tr><td><code>pqauth_oauth_resources</code>, <code>pqauth_oauth_client_resources</code></td><td>Resource identifier, token format and lifetimes, permitted scopes. The resources that each client can request.</td></tr>
-<tr><td><code>pqauth_oauth_grants</code></td><td>One row for each user, client and consent: scopes, resources, session id, created, revoked</td></tr>
-<tr><td><code>pqauth_oauth_access_tokens</code></td><td>Digest, grant id, scopes, resource, expiry</td></tr>
+<tr><td colspan="2">No column holds JSON. Each list is rows in a child table: the URIs, the keys, the resources and the scopes (<a href="../07-storage.html#STO-11">STO-11</a>).</td></tr>
+<tr><td><code>pqauth_oauth_clients</code></td><td>Identifier, name, type, secret digest, one boolean for each grant type, authentication method, JWKS URI, consent policy, subject type, timestamps</td></tr>
+<tr><td><code>pqauth_oauth_client_uris</code></td><td>The redirect URIs and the post-logout URIs of each client, one row for each URI: client id (cascade), kind, URI</td></tr>
+<tr><td><code>pqauth_oauth_client_keys</code></td><td>The public keys of each client, one row for each key: client id (cascade), <code>kid</code>, algorithm, public key</td></tr>
+<tr><td><code>pqauth_oauth_resources</code>, <code>pqauth_oauth_client_resources</code></td><td>Resource identifier, token format and lifetimes. The resources that each client can request.</td></tr>
+<tr><td><code>pqauth_oauth_grants</code></td><td>One row for each user, client and consent: session id, created, revoked</td></tr>
+<tr><td><code>pqauth_oauth_grant_resources</code></td><td>The resources of each grant, one row for each resource: grant id (cascade), resource id</td></tr>
+<tr><td><code>pqauth_oauth_access_tokens</code></td><td>Digest, grant id, resource, expiry</td></tr>
+<tr><td><code>pqauth_oauth_client_scopes</code>, <code>pqauth_oauth_resource_scopes</code>, <code>pqauth_oauth_grant_scopes</code>, <code>pqauth_oauth_access_token_scopes</code></td><td>The scopes of each client, resource, grant and stored access token, one row for each scope: the parent (cascade) and the scope. The two flow tables with scopes have the same child tables.</td></tr>
 <tr><td><code>pqauth_oauth_refresh_tokens</code></td><td>Digest, grant id, family id, used-at, successor, expiry</td></tr>
 <tr><td><code>pqauth_oauth_assertion_ids</code></td><td>Seen <code>jti</code> values for client assertions, with expiry</td></tr>
+<tr><td><code>pqauth_oauth_authorization_requests</code>, <code>pqauth_oauth_authorization_codes</code>, <code>pqauth_oauth_logout_requests</code></td><td>The flow tables of this feature. The key of each row is a challenge identifier (<a href="../07-storage.html#STO-12">STO-12</a>).</td></tr>
 </tbody></table></div>
 <p>The provider uses the same signing keys as the tokens feature (<code>pqauth_signing_keys</code>). Thus the provider depends on that feature.</p>
 
-<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="enterprise.html">Next: enterprise SSO and SCIM</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 13 · 2026-12-09</span><a href="enterprise.html">Next: enterprise SSO and SCIM</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>

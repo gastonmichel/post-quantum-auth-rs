@@ -35,7 +35,7 @@
   <header><span class="id">POL-1</span><span class="chip agreed">Agreed</span><h3>A post-quantum core, with classical interop kept in separate crates</h3></header>
   <p>The kernel and all items that the library <em>issues</em> are post-quantum only. Some code verifies signatures that third parties make with classical algorithms. This code is in separate opt-in crates under <code>crates/interop/</code>, with the names <code>pqauth-interop-classical-*</code>. These crates are off by default, and they only verify.</p>
   <p class="why"><b>Why</b> Google, Apple, Microsoft and GitHub Actions all publish only <code>RS256</code> for ID tokens (we fetched the discovery documents on 2026-12-05). No platform authenticator supplies ML-DSA passkeys. If we do not verify these signatures, we lose native social sign-in and passkeys completely. Separate crates keep the cost visible: <code>cargo tree</code> shows exactly when the build links a classical primitive.</p>
-  <p><strong>Milestone 1 supplies no interop crate.</strong> Passkeys are in milestone 2, and the server accepts a classical passkey only as a second factor (<a href="features/passkeys.html#PKY-8">PKY-8</a>). ID tokens that the client sends are also in milestone 2 (<a href="features/oauth-client.html#OAC-3">OAC-3</a>). Thus the first release has no classical verification code. The rule of separate crates stays as the policy for the time when we add one.</p>
+  <p><strong>Milestone 1 supplies no interop crate.</strong> Passkeys are in milestone 2, and the server accepts a classical passkey only as a second factor (<a href="features/passkeys.html#PKY-8">PKY-8</a>). Each sign-in method that uses an ID token is also in milestone 2 (<a href="features/oauth-client.html#OAC-2">OAC-2</a>, <a href="features/oauth-client.html#OAC-3">OAC-3</a>). Thus the first release has no classical verification code. The rule of separate crates stays as the policy for the time when we add one.</p>
   <p class="alt"><b>Rejected</b> No classical code anywhere, for all time (we lose ID tokens that the client sends, and passkeys on the devices of today). Hybrid signatures, post-quantum plus classical (this is against the goal of no classical algorithms, and it doubles the cryptographic surface).</p>
 </article>
 
@@ -79,7 +79,7 @@
 <tr><td>TLS between the browser, the server and the identity providers</td><td>The TLS configuration of the deployment</td><td>Hybrid X25519MLKEM768 key exchange where the two ends support it. The certificates are still classical.</td><td>Out of scope. We document it as a deployment requirement.</td></tr>
 </tbody></table></div>
 
-<div class="note"><b class="tag">Plain statement</b>The post-quantum security of a deployment is equal to the security of its weakest enabled path. If no interop crate is enabled, an attacker with a quantum computer cannot forge an item that this library accepts. If <code>interop-classical-jose</code> is enabled (milestone 2), such an attacker can forge an RS256 ID token. The server marks the session from that token, so the policy can operate differently for it (<a href="features/sessions.html#SES-4">SES-4</a>).</div>
+<div class="note"><b class="tag">Plain statement</b>The post-quantum security of a deployment is equal to the security of its weakest enabled path. If no interop crate is enabled, an attacker with a quantum computer cannot forge a signed item that this library accepts. This statement does not include TLS. Sign-in through a provider gets the identity through TLS, and the certificates of TLS are classical today (<a href="features/oauth-client.html#OAC-2">OAC-2</a>). If <code>interop-classical-jose</code> is enabled (milestone 2), such an attacker can forge an RS256 ID token. The server marks the session from that token, so the policy can operate differently for it (<a href="features/sessions.html#SES-4">SES-4</a>).</div>
 
 <h2>Rules that come from this policy</h2>
 
@@ -96,7 +96,7 @@
 
 <article class="decision" id="POL-6">
   <header><span class="id">POL-6</span><span class="chip proposed">Proposed</span><h3>No algorithm negotiation, but versioned suites</h3></header>
-  <p>A deployment operates exactly one sealed cryptographic suite. The operator selects it at build time (<a href="04-cryptography.html#CRY-2">CRY-2</a>). Each stored or issued item has a format version and a suite tag. Thus a migration can add a new suite later. For the items that we issue, there is no run-time list of algorithms that the server accepts. The server never uses the string <code>alg</code> in a received token to select a verification routine.</p>
+  <p>A deployment operates exactly one sealed cryptographic suite. At this time, pqauth has one suite (<a href="04-cryptography.html#CRY-2">CRY-2</a>). Each stored or issued item has a format version and a suite tag. Thus a migration can add a new suite later. For the items that we issue, there is no run-time list of algorithms that the server accepts. The server never uses the string <code>alg</code> in a received token to select a verification routine.</p>
   <p class="why"><b>Why</b> Negotiation and "alg" headers are a frequent cause of downgrade bugs and algorithm-confusion bugs. But we must be able to change algorithms, because ML-DSA is new. Versions give this ability, not a selection at run time.</p>
 </article>
 
@@ -161,7 +161,7 @@
   <li>Side channels on shared hardware, other than the constant-time practices of the selected cryptographic backends.</li>
 </ul>
 
-<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="02-workspace.html">Next: workspace layout</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 13 · 2026-12-09</span><a href="02-workspace.html">Next: workspace layout</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

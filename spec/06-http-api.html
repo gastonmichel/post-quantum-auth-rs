@@ -35,7 +35,7 @@
     <li>Identifiers are UUIDv7 strings in lowercase form with hyphens, with no type prefix (<a href="07-storage.html#STO-5">STO-5</a>). The server rejects a malformed identifier when it parses the request.</li>
     <li>Booleans are JSON booleans. The server parses query parameters strictly: only <code>true</code> or <code>false</code>.</li>
     <li>If an optional field has no value, the message does not contain the field. The sender does not send it as <code>null</code>. The exception is a PATCH where <code>null</code> means "clear this value".</li>
-    <li>Each response has <code>Cache-Control: no-store</code> and an <code>X-Request-Id</code>.</li>
+    <li>Each response has an <code>X-Request-Id</code>. Each response also has <code>Cache-Control: no-store</code>, but the key set is an exception (<a href="features/tokens.html#TOK-2">TOK-2</a>).</li>
   </ul>
 </article>
 
@@ -49,7 +49,7 @@ Content-Type: application/problem+json
   "title": "The request is not valid.",
   "status": 422,
   "code": "validation_failed",
-  "errors": [ { "field": "password", "code": "too_short", "min": 12 } ],
+  "errors": [ { "field": "password", "code": "too_short", "min": 15 } ],
   "request_id": "req_01JE8Z…"
 }</code></pre>
   <div class="scroll"><table>
@@ -84,11 +84,12 @@ Content-Type: application/problem+json
   <tr><td>Known device, <code>__Host-pqauth.device</code></td><td><code>Lax</code></td><td>Proposed, not asked. The OAuth callback must read it when an application enables device confirmation for social sign-in. The cookie gives no access without a credential.</td></tr>
   <tr><td>OAuth flow cookie (<a href="features/oauth-client.html#OAC-1">OAC-1</a>)</td><td><code>Lax</code>, or <code>None</code> for a provider that answers with <code>form_post</code></td><td>The provider sends the browser back from another site. A cross-site POST has only <code>None</code> cookies. The cookie stays valid for 10 minutes. It has no use without the matching <code>state</code>.</td></tr>
   </tbody></table></div>
-  <p><strong>What Strict changes in other areas.</strong> A request that comes by navigation from another site has no session cookie. This stays true through all of the server redirects that follow. We designed three flows for this condition:</p>
+  <p><strong>What Strict changes in other areas.</strong> A request that comes by navigation from another site has no session cookie. This stays true through all of the server redirects that follow. We designed four flows for this condition:</p>
   <ul>
     <li><strong>Arrival from a link or a provider redirect.</strong> For the server, the user is signed out on the first page load. Single-page applications see no difference, because the fetch calls of the page itself send the cookie. A page that the server renders must read the session with a call from the client, or navigate again one time from the browser. The OAuth callback sets the cookie, but the page at <code>redirect_to</code> is the first to see it on a same-site request. In milestone 2, framework integrations will supply a helper for this (<a href="08-adapters.html#ADP-10">ADP-10</a>).</li>
     <li><strong>Account linking with a provider.</strong> The callback cannot see the session cookie. Thus the flow record stores the id of the session that started the flow. The server makes sure that this session still exists (<a href="features/oauth-client.html#OAC-5">OAC-5</a>).</li>
     <li><strong>pqauth as a provider.</strong> <code>GET /oauth2/authorize</code> comes from the site of the relying party and never sees the session. It always sends the user to a page of the application. That page asks the server what to do next (<a href="features/oauth-provider.html#OAP-7">OAP-7</a>).</li>
+    <li><strong>Logout that a relying party starts.</strong> <code>/oauth2/end-session</code> also comes from the site of the relying party. It stores a logout request and sends the user to a page of the application. That page confirms the logout with a same-site POST (<a href="features/oauth-provider.html#OAP-7">OAP-7</a>).</li>
   </ul>
   <p class="why"><b>Why</b> You selected the stricter default. The server already refuses unsafe cross-site requests (<a href="#API-5">API-5</a>), and GET never changes state (<a href="#API-6">API-6</a>). Strict adds one more protection: another site cannot make the browser send the session at all. Thus a cross-site GET cannot find out if a user is signed in.</p>
   <p class="alt"><b>Rejected</b> <code>Lax</code> by default with <code>Strict</code> as the option (the recommendation). With <code>Lax</code>, users stay signed in on the first page after they follow a link.</p>
@@ -111,7 +112,7 @@ Content-Type: application/problem+json
 <article class="decision" id="API-6">
   <header><span class="id">API-6</span><span class="chip proposed">Proposed</span><h3>GET never changes state</h3></header>
   <p>Email scanners and link previews fetch URLs. A link in an email points at a page of the application (you configure it for each message type), with the token in the query string. The page sends the token with POST. Upstream verifies email and marks magic links as used on GET.</p>
-  <p>Only the GET endpoints that a protocol specifies have side effects: the OAuth redirect callback (state and PKCE protect it) and the <code>/oauth2/authorize</code> endpoint of the provider.</p>
+  <p>Only the GET endpoints that a protocol specifies have side effects: the OAuth redirect callback (state and PKCE protect it) and the <code>/oauth2/authorize</code> and <code>/oauth2/end-session</code> endpoints of the provider. The two provider endpoints only store a request in the challenge store. They change no session and no account.</p>
 </article>
 
 <article class="decision" id="API-7">
@@ -125,6 +126,7 @@ Content-Type: application/problem+json
 { "status": "challenge_required",
   "challenge": { "id": "0193a5e4-…", "methods": ["totp", "recovery_code"], "expires_at": "…" } }</code></pre>
   <p>The client answers a challenge at <code>POST /v1/challenges/{id}/verify</code>. Password, magic link and OAuth sign-in use one flow. Upstream instead has a <code>twoFactorRedirect</code> flag, and each plugin writes the response again. On an unknown browser, the first challenge is <code>device_confirmation</code>. The user answers it with the token from an emailed link (<a href="features/sessions.html#SES-10">SES-10</a>). A second-factor challenge can come after it.</p>
+  <p>A user who must enroll a second factor gets a challenge with the method <code>totp_enrollment</code> (<a href="features/two-factor.html#TFA-8">TFA-8</a>). The result shape has no third status.</p>
 </article>
 
 <article class="decision" id="API-8">
@@ -142,6 +144,7 @@ Content-Type: application/problem+json
     <li>The enabled features and the sign-in methods.</li>
     <li>The configured OAuth providers (only the identifier and the display name).</li>
     <li>The password policy, the crypto suite and the API version.</li>
+    <li>The settings that other records name: the role definitions (<a href="features/organizations.html#ACC-1">ACC-1</a>), a relaxed device confirmation (<a href="features/sessions.html#SES-10">SES-10</a>), and if the server accepts classical passkeys (<a href="features/passkeys.html#PKY-3">PKY-3</a>).</li>
   </ul>
   <p>Clients can use this document to show the correct options. Without the document, the application configures the options of its client itself.</p>
   <p>Other pages say that the capabilities document shows a setting. Those statements apply only when the route is enabled. The warnings of the builder do not depend on this route.</p>
@@ -149,7 +152,7 @@ Content-Type: application/problem+json
 </article>
 
 <h2>Kernel routes</h2>
-<p>Each feature page lists the routes of that feature. The routes in this table exist in each deployment.</p>
+<p>Each feature page lists the routes of that feature. The routes in this table are kernel routes. The table shows which of them depend on a setting.</p>
 <div class="scroll"><table>
 <thead><tr><th>Method and path</th><th>Necessary access</th><th>Purpose</th></tr></thead>
 <tbody>
@@ -157,9 +160,11 @@ Content-Type: application/problem+json
 <tr><td><code>GET /v1/health</code></td><td>none</td><td>Liveness. No database access.</td></tr>
 <tr><td><code>GET /v1/session</code></td><td>none</td><td>The current session and user, or an anonymous marker (<a href="#API-13">API-13</a>)</td></tr>
 <tr><td><code>DELETE /v1/session</code></td><td>session</td><td>Sign out</td></tr>
-<tr><td><code>GET /v1/sessions</code></td><td>session</td><td>List the sessions of the user (never their tokens)</td></tr>
+<tr><td><code>GET /v1/sessions</code></td><td>fresh session (<a href="features/sessions.html#SES-5">SES-5</a>)</td><td>List the sessions of the user (never their tokens)</td></tr>
 <tr><td><code>DELETE /v1/sessions/{id}</code></td><td>fresh session</td><td>Revoke one session by id</td></tr>
 <tr><td><code>POST /v1/sessions/revoke</code></td><td>fresh session</td><td>Revoke all sessions, or all sessions except the current one</td></tr>
+<tr><td><code>GET /v1/devices</code></td><td>session</td><td>List the known devices of the user (<a href="features/sessions.html#SES-11">SES-11</a>)</td></tr>
+<tr><td><code>DELETE /v1/devices/{id}</code></td><td>fresh session</td><td>Revoke one known device. You decided the access for the two device routes on 2026-12-09: a session for the list, and a fresh session for a revocation.</td></tr>
 <tr><td><code>POST /v1/reauthenticate</code></td><td>session</td><td>Prove presence again to make the session fresh</td></tr>
 <tr><td><code>POST /v1/challenges/{id}/verify</code></td><td>none</td><td>Answer a pending challenge with a factor</td></tr>
 <tr><td><code>GET /v1/user</code></td><td>session</td><td>The signed-in user</td></tr>
@@ -176,7 +181,7 @@ Content-Type: application/problem+json
     pub method: Method,
     pub path: &amp;'static str,                 // "/v1/sign-in/password"
     pub operation: OperationId,
-    pub input: InputSource,                 // Json | Query | Path | None
+    pub input: InputSource,                 // Json | Form | Query | Path | None
     pub requires: Requirement,              // Anonymous | Session | FreshSession | Permission(..)
     pub rate_class: RateClass,
     pub browser_only: bool,                 // redirect flows that make no sense over gRPC
@@ -223,7 +228,7 @@ Content-Type: application/problem+json
   <p class="alt"><b>Rejected</b> <code>401</code> for anonymous session reads. <code>camelCase</code> fields.</p>
 </article>
 
-<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="07-storage.html">Next: storage</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 13 · 2026-12-09</span><a href="07-storage.html">Next: storage</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

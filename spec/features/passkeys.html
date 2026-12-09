@@ -78,7 +78,7 @@
   <tr><td class="num">3</td><td class="num">-48</td><td>ML-DSA-44</td><td>Always</td><td>post_quantum</td></tr>
   <tr><td class="num">4</td><td class="num">-8</td><td>EdDSA (Ed25519)</td><td><code>interop-classical-webauthn</code></td><td>classical</td></tr>
   <tr><td class="num">5</td><td class="num">-7</td><td>ES256</td><td><code>interop-classical-webauthn</code></td><td>classical</td></tr>
-  <tr><td class="num">6</td><td class="num">-257</td><td>RS256</td><td><code>interop-classical-webauthn</code>, off if the application does not configure it</td><td>classical</td></tr>
+  <tr><td class="num">6</td><td class="num">-257</td><td>RS256</td><td><code>interop-classical-webauthn</code>, off if the application does not configure it. <a href="#PKY-8">PKY-8</a> does not name RS256. We must decide this point when milestone 2 starts.</td><td>classical</td></tr>
   </tbody></table></div>
   <p>A WebAuthn authenticator selects the first algorithm in the list that it supports. Thus an authenticator that supports ML-DSA creates an ML-DSA credential automatically. ML-DSA verification uses the kernel verifier. Classical verification goes through the <code>ForeignVerifier</code> port (<a href="../04-cryptography.html#CRY-10">CRY-10</a>).</p>
 </article>
@@ -99,7 +99,7 @@
     <li>A challenge is 32 random bytes in the challenge store of the kernel. Each challenge has a purpose tag, thus an assertion cannot answer a registration challenge. A challenge has a lifetime of five minutes. A <code>__Host-</code> cookie binds the challenge to the browser.</li>
     <li>The relying-party id and the permitted origins come from the configuration, never from the request.</li>
     <li>Registration must create a discoverable credential. Thus sign-in operates without a username and works with browser autofill.</li>
-    <li>User verification is <code>preferred</code> by default. If the authenticator reports user verification, the sign-in gets assurance 2. If not, the sign-in gets assurance 1, and the second-factor gate applies.</li>
+    <li>User verification is <code>preferred</code> by default. If the authenticator reports user verification, the sign-in gets assurance 2. If not, the sign-in gets assurance 1, and the second-factor gate applies. These rules are for an ML-DSA passkey. A classical passkey cannot start a sign-in (<a href="#PKY-8">PKY-8</a>).</li>
     <li>Signature counter: if a counter goes backward, the server logs a possible clone. By default, the server also refuses the sign-in. The server accepts counters that always stay at zero (synced passkeys).</li>
     <li>The server stores and shows the backup-eligible and backed-up flags.</li>
     <li>The user must have a fresh session to register a passkey. Registration before a session (sign-up with a passkey as the only credential) is a configuration option. With this option, the server creates the user at verification time.</li>
@@ -136,11 +136,12 @@
 <div class="scroll"><table>
 <thead><tr><th>Table</th><th>Columns</th></tr></thead>
 <tbody>
-<tr><td><code>pqauth_passkeys</code></td><td><code>id</code>, <code>user_id</code> (cascade, indexed), <code>credential_id</code> (bytes, unique), <code>public_key</code> (COSE bytes), <code>algorithm</code> (COSE id), <code>sign_count</code>, <code>user_verified_at_registration</code>, <code>backup_eligible</code>, <code>backed_up</code>, <code>transports</code>, <code>aaguid</code>, <code>name</code>, <code>created_at</code>, <code>last_used_at</code></td></tr>
+<tr><td><code>pqauth_passkeys</code></td><td><code>id</code>, <code>user_id</code> (cascade, indexed), <code>credential_id</code> (bytes, unique), <code>public_key</code> (COSE bytes), <code>algorithm</code> (COSE id), <code>sign_count</code>, <code>user_verified_at_registration</code>, <code>backup_eligible</code>, <code>backed_up</code>, <code>aaguid</code>, <code>name</code>, <code>created_at</code>, <code>last_used_at</code></td></tr>
+<tr><td><code>pqauth_passkey_transports</code></td><td><code>passkey_id</code> (cascade), <code>transport</code> (composite primary key). The transports are rows, because no column holds JSON (<a href="../07-storage.html#STO-11">STO-11</a>).</td></tr>
 </tbody></table></div>
 <p>An ML-DSA-65 public key is 1,952 bytes, and its signature is 3,309 bytes. Thus assertion requests are a few kilobytes larger than with ES256. pqauth sets a higher body limit on the passkey routes to match.</p>
 
-<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="tokens.html">Next: tokens and API keys</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 13 · 2026-12-09</span><a href="tokens.html">Next: tokens and API keys</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>

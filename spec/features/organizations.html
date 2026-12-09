@@ -48,11 +48,11 @@ let ac = AccessControl::builder()
 <h2>Organizations</h2>
 
 <article class="decision" id="ORG-1">
-  <header><span class="id">ORG-1</span><span class="chip proposed">Proposed</span><h3>A data model with real relations</h3></header>
+  <header><span class="id">ORG-1</span><span class="chip agreed">Agreed</span><h3>A data model with real relations</h3></header>
   <ul>
     <li><strong>Organization:</strong> a name, a unique slug and a logo URL. There is no metadata (<a href="../05-architecture.html#ARC-12">ARC-12</a>).</li>
     <li><strong>Membership:</strong> one row for each user and organization. Roles are rows in a table of membership roles, not a delimited string. Thus "who has role X" is a query. Also, nobody can add a hidden role name with a comma.</li>
-    <li><strong>Invitation:</strong> bound to an email address. It has roles, the inviter, an expiry (7 days) and a status.</li>
+    <li><strong>Invitation:</strong> bound to an email address. It has roles, the inviter, an expiry (7 days) and a status. The roles are rows, because no column holds JSON (<a href="../07-storage.html#STO-11">STO-11</a>).</li>
     <li><strong>Team</strong> (milestone 2, decided on 2026-12-07): a named group of members in one organization. Teams come together with custom roles. Thus we design the permissions for groups in an organization one time. In milestone 1, there are no team tables, no team routes and no team field in an invitation.</li>
     <li><strong>Custom roles for each organization</strong> (upstream "dynamic access control"): milestone 2. In milestone 1, the code defines the roles.</li>
   </ul>
@@ -70,23 +70,24 @@ let ac = AccessControl::builder()
   <ul>
     <li>An invitation has a <code>pqc_</code> token (the server stores its digest at rest). The server sends the token to the invited address.</li>
     <li>To accept, the user must be signed in, and the <em>verified</em> email of the user must be the same as the invited address. A person who gets a forwarded invitation cannot join with a different account.</li>
-    <li>If the invited address has no account, the link goes to sign-up. The acceptance completes after verification.</li>
+    <li>If the invited address has no account, the link goes to sign-up, and the sign-up request carries the invitation token (decided on 2026-12-07). The verification link still goes to the invited address (<a href="credentials.html#CRD-4">CRD-4</a>). The acceptance completes after verification. Thus a person who gets a forwarded invitation cannot create the account.</li>
     <li>An invitation never shows if the address has an account.</li>
     <li>Limits: there is a limit on pending invitations for each organization. Invitation emails also count against the <code>send</code> rate class of each inviter.</li>
     <li>An inviter cannot give a role with permissions that the inviter does not have.</li>
   </ul>
-  <p class="alt"><b>Rejected</b> A link that each signed-in user can accept. An option that lets the inviter open one invitation to all persons with the link.</p>
+  <p class="alt"><b>Rejected</b> An invitation token that also verifies the address, with no second email. A link that each signed-in user can accept. An option that lets the inviter open one invitation to all persons with the link.</p>
 </article>
 
 <article class="decision" id="ORG-4">
   <header><span class="id">ORG-4</span><span class="chip proposed">Proposed</span><h3>The server enforces the invariants in one place</h3></header>
   <ul>
     <li>An organization always has a minimum of one owner. The server refuses to remove or demote the last owner. It also refuses when the last owner tries to leave. A conditional write does this check, not a read followed by a write.</li>
+    <li>The organization row has an <code>owner_count</code> column (decided on 2026-12-08). The server decreases the counter with the condition <code>owner_count &gt; 1</code>, and only then it removes the owner role. Thus two simultaneous changes to different owner rows cannot remove the two last owners. Without the counter, each change sees the other owner in Postgres and the two changes are successful.</li>
     <li>Role changes follow the same rule as invitations: "cannot grant what you do not hold".</li>
     <li>Slugs: 3 to 48 characters of lower-case letters, digits and hyphens. A list of reserved slugs applies.</li>
-    <li>To delete an organization, the user must have a fresh session. The deletion cascades to memberships, invitations and the API keys that the organization owns.</li>
+    <li>To delete an organization, the user must have a fresh session. The deletion is a soft delete (<a href="../07-storage.html#STO-19">STO-19</a>). The memberships, the invitations and the API keys of the organization stay, but they do not operate (<a href="tokens.html#AKY-3">AKY-3</a>). Only an administrator can restore or purge an organization. The purge cascades to these rows.</li>
     <li>The application can configure the users that can create organizations: any user, verified users, or users with a global permission. <strong>Agreed on 2026-12-07:</strong> by default, a user with a verified email can create organizations, and a user can own a maximum of 5 organizations. The application can change the two settings.</li>
-    <li>When the server deletes a user, it also removes the memberships of the user. If this deletion leaves an organization without an owner, the server blocks the deletion. The block stays until a person transfers the ownership.</li>
+    <li>When the server deletes a user, the memberships of the user stay but do not operate. If this deletion leaves an organization without an active owner, the server blocks the deletion. The block stays until a person transfers the ownership.</li>
   </ul>
 </article>
 
@@ -158,7 +159,9 @@ let ac = AccessControl::builder()
 <tbody>
 <tr><td><code>/users</code></td><td>GET (search, filter, cursor), POST</td><td><code>user:list</code>, <code>user:create</code></td></tr>
 <tr><td><code>/users/count</code></td><td>GET (the same filters)</td><td><code>user:list</code></td></tr>
-<tr><td><code>/users/{id}</code></td><td>GET, PATCH, DELETE</td><td><code>user:get</code>, <code>user:update</code>, <code>user:delete</code></td></tr>
+<tr><td><code>/users/{id}</code></td><td>GET, PATCH, DELETE</td><td><code>user:get</code>, <code>user:update</code>, <code>user:delete</code>. DELETE is a soft delete (<a href="../07-storage.html#STO-19">STO-19</a>).</td></tr>
+<tr><td><code>/users/{id}/restore</code></td><td>POST</td><td><code>user:restore</code></td></tr>
+<tr><td><code>/users/{id}/purge-plan</code>, <code>/users/{id}/purge</code></td><td>POST</td><td><code>user:purge</code>, with a fresh session at assurance 2. The purge request carries the plan.</td></tr>
 <tr><td><code>/users/{id}/roles</code></td><td>PUT</td><td><code>user:set-role</code></td></tr>
 <tr><td><code>/users/{id}/ban</code></td><td>POST, DELETE</td><td><code>user:ban</code></td></tr>
 <tr><td><code>/users/{id}/sessions</code></td><td>GET, DELETE</td><td><code>session:list</code>, <code>session:revoke</code></td></tr>
@@ -170,17 +173,18 @@ let ac = AccessControl::builder()
 <div class="scroll"><table>
 <thead><tr><th>Table</th><th>Columns</th></tr></thead>
 <tbody>
-<tr><td><code>pqauth_organizations</code></td><td><code>id</code>, <code>name</code>, <code>slug</code> (unique), <code>logo_url</code>, <code>created_at</code>, <code>updated_at</code></td></tr>
+<tr><td><code>pqauth_organizations</code></td><td><code>id</code>, <code>name</code>, <code>slug</code> (unique), <code>logo_url</code>, <code>owner_count</code> (<a href="#ORG-4">ORG-4</a>), <code>created_at</code>, <code>updated_at</code>, <code>deleted_at</code> (nullable, <a href="../07-storage.html#STO-19">STO-19</a>)</td></tr>
 <tr><td><code>pqauth_memberships</code></td><td><code>organization_id</code>, <code>user_id</code> (composite primary key, both cascade), <code>source</code> (manual, invitation, and later SSO or SCIM), <code>created_at</code></td></tr>
 <tr><td><code>pqauth_membership_roles</code></td><td><code>organization_id</code>, <code>user_id</code>, <code>role</code> (composite primary key)</td></tr>
-<tr><td><code>pqauth_invitations</code></td><td><code>id</code>, <code>organization_id</code>, <code>email_normalized</code>, <code>roles</code>, <code>inviter_id</code>, <code>token_digest</code> (unique), <code>status</code>, <code>expires_at</code>, <code>created_at</code></td></tr>
+<tr><td><code>pqauth_invitations</code></td><td><code>id</code>, <code>organization_id</code>, <code>email_normalized</code>, <code>inviter_id</code>, <code>token_digest</code> (unique), <code>status</code>, <code>expires_at</code>, <code>created_at</code></td></tr>
+<tr><td><code>pqauth_invitation_roles</code></td><td><code>invitation_id</code> (cascade), <code>role</code> (composite primary key)</td></tr>
 <tr><td><code>pqauth_teams</code>, <code>pqauth_team_members</code></td><td>Milestone 2. Teams: team id, organization, name. Team members: team, user.</td></tr>
 <tr><td><code>pqauth_session_organizations</code></td><td><code>session_id</code> (primary key, cascade), <code>organization_id</code></td></tr>
 <tr><td><code>pqauth_global_roles</code></td><td><code>user_id</code>, <code>role</code> (composite primary key)</td></tr>
 <tr><td><code>pqauth_bans</code></td><td><code>user_id</code> (primary key), <code>reason</code>, <code>banned_by</code>, <code>created_at</code>, <code>expires_at</code></td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="oauth-provider.html">Next: OAuth and OIDC provider</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 13 · 2026-12-09</span><a href="oauth-provider.html">Next: OAuth and OIDC provider</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>

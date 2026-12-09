@@ -14,7 +14,7 @@
 <main>
 
 <header class="page-head">
-  <p class="eyebrow">Feature · pqauth-tokens, pqauth-api-keys · milestone 1</p>
+  <p class="eyebrow">Feature · pqauth-tokens, pqauth-api-keys, pqauth-organization-api-keys · milestone 1</p>
   <h1>Tokens and API keys</h1>
   <p class="lede">This page tells about JWTs that ML-DSA signs and that other services can verify offline. It also tells about the key set that these services use to verify the JWTs, and about API keys with a long life for programs.</p>
 </header>
@@ -57,10 +57,10 @@ payload  { "iss": "https://app.example.com/auth", "sub": "0193a5e2-7c3b-7d4e-8f1
   <ul>
     <li>An application with a KMS signer can set a longer life. An application with the default signer can set one minute.</li>
     <li>A longer life makes the time after a revocation longer. A resource server that cannot accept this time uses the deny list or introspection (<a href="oauth-provider.html#OAP-2">OAP-2</a>).</li>
-    <li>The clock skew that a verifier accepts makes the life of a token longer in practice. The spec did not give a value for this skew. We propose 10 seconds for <code>pqauth-jose</code> (<a href="#TOK-3">TOK-3</a>), but we did not ask you about it.</li>
+    <li>The clock skew that a verifier accepts makes the life of a token longer in practice. The default skew of <code>pqauth-jose</code> is 10 seconds (decided on 2026-12-08, <a href="#TOK-3">TOK-3</a>).</li>
     <li>We applied the same limits to <code>auth.tokens().mint</code> for service identities. We did not ask you about this point.</li>
     <li>The JWT access tokens of the OAuth provider use the same default and the same limits (<a href="oauth-provider.html#OAP-2">OAP-2</a>).</li>
-    <li>We propose a limit on requests, but we did not ask you about it. One session gets a new token for the same audience only after half of the life of the last token. Before that time, the server sends <code>429</code>. This stops a client that asks for a token on each request.</li>
+    <li>A limit on requests (decided on 2026-12-08). One session gets a new token for the same audience only after half of the life of the last token. Before that time, the server sends <code>429</code> with <code>Retry-After</code>. This stops a client that asks for a token on each request. The counter for each session and audience is in the key-value port (<a href="../07-storage.html#STO-8">STO-8</a>).</li>
   </ul>
   <p class="alt"><b>Rejected</b> One minute by default and five minutes at maximum (your first answer, before the cost calculation). 15 minutes by default with a minimum of five minutes. A default that is different for each signer. No maximum.</p>
 </article>
@@ -90,8 +90,10 @@ payload  { "iss": "https://app.example.com/auth", "sub": "0193a5e2-7c3b-7d4e-8f1
     .build()?;
 let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
   <ul>
-    <li>The crate has dependencies only on <code>pqauth-crypto</code>, <code>pqauth-codec</code> and serde. A service that only verifies tokens does not link the kernel.</li>
+    <li>The crate has dependencies only on <code>pqauth-rt</code>, <code>pqauth-crypto</code>, <code>pqauth-codec</code>, <code>serde</code> and <code>serde_json</code>. A service that only verifies tokens does not link the kernel.</li>
     <li>You cannot disable the necessary checks. These checks are the signature, a <code>kid</code> that is present and known, the issuer, the audience, and the expiry with a limited clock skew.</li>
+    <li>The default clock skew is 10 seconds for the <code>exp</code> and <code>nbf</code> claims (decided on 2026-12-08). The application can set a different value, with a maximum of 60 seconds.</li>
+    <li>The token type is also a necessary check (decided on 2026-12-08). pqauth sets a different <code>typ</code> value for each kind of token that it signs. The caller names the kind that it expects, and the verifier compares it with the <code>typ</code> header. The kinds use the same signing keys. Thus, without this check, an ID token can pass for an access token (RFC 8725).</li>
     <li>The algorithm comes from the <code>alg</code> of the key. If the header has a different algorithm, the verifier returns an error.</li>
     <li>The verifier limits the size of a token (16 KiB) before it parses the token.</li>
   </ul>
@@ -117,7 +119,7 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
 <article class="decision" id="TOK-5">
   <header><span class="id">TOK-5</span><span class="chip proposed">Proposed</span><h3>The API contract includes guidance about token size</h3></header>
   <ul>
-    <li>A level 3 token is approximately 5 KB. A CNSA token is approximately 7 KB. Many proxies limit the total size of request headers to 8 KB, and some proxies limit it to 4 KB.</li>
+    <li>A token is approximately 5 KB. Many proxies limit the total size of request headers to 8 KB, and some proxies limit it to 4 KB.</li>
     <li>The server returns tokens in response bodies. Clients send tokens in the <code>Authorization</code> header. Tokens are never in cookies or URLs.</li>
     <li>The documentation lists the header-size settings that you must increase for common proxies.</li>
     <li>The CLI can print the exact size of a sample token for the active configuration.</li>
@@ -129,19 +131,49 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
 
 <article class="decision" id="AKY-1">
   <header><span class="id">AKY-1</span><span class="chip agreed">Agreed</span><h3>An API key is a bearer secret for a principal, and it expires after 90 days by default</h3></header>
+  <p>This record applies to the two types of key: the key of a user and the key of an organization (<a href="#AKY-3">AKY-3</a>).</p>
   <ul>
-    <li>The format is <code>pqk_</code> plus 32 random bytes. The server stores only a digest of the key. The server shows the key one time only.</li>
+    <li>The format is a prefix plus 32 random bytes. The prefix is <code>pqk_</code> for a user key and <code>pqo_</code> for an organization key. The server stores only a digest of the key. The server shows the key one time only.</li>
     <li>The server stores the first eight characters separately. Thus users can identify a key in a list.</li>
     <li>The client sends the key in the header <code>Authorization: Bearer pqk_…</code>. The prefix sends the key to the <code>CredentialResolver</code> of this feature. All credential types use one header. There is no <code>x-api-key</code> header.</li>
-    <li>A request that a key authenticates has <code>Principal::ApiKey { key_id, owner, scopes }</code>. Some routes must have a session, for example the routes that change a password or manage factors. These routes reject a key. Upstream can make a false full session from a key.</li>
-    <li>The owner is a user or an organization. Organization keys are possible only with the organizations feature. The user must also have a permission to manage these keys.</li>
+    <li>A request that a user key authenticates has <code>Principal::ApiKey { key_id, user_id, scopes }</code>. Some routes must have a session, for example the routes that change a password or manage factors. These routes reject a key. Upstream can make a false full session from a key.</li>
+    <li>The owner of a key is one user or one organization, and the two types are different features with different tables (<a href="#AKY-3">AKY-3</a>).</li>
     <li>Each key has a name, an expiry, a list of scopes, and an optional rate limit for the key. The scopes are <code>resource:action</code> strings that the access engine checks.</li>
+    <li>A user cannot give a key a scope that the user does not have. The server applies this rule when the user creates a key and when the user changes its scopes (decided on 2026-12-08).</li>
+    <li>A user key never has more access than its user has at the time of the request. If the user loses a permission, the key loses it also.</li>
     <li>Expiry (decided on 2026-12-07). A new key expires after 90 days, unless the user who creates it selects a different time. The application sets the maximum time that a user can select. The application also decides if the option "no expiry" is available. By default, this option is not available.</li>
-    <li>The server sends a notice by email 7 days before a key expires. The maintenance call sends these notices (<a href="../07-storage.html#STO-9">STO-9</a>). For a key that an organization owns, the notice goes to the user who created the key. We propose the recipient for organization keys, but we did not ask you about it.</li>
+    <li>The server sends a notice by email 7 days before a key expires. The maintenance call sends these notices (<a href="../07-storage.html#STO-9">STO-9</a>). For a user key, the notice goes to the user. <a href="#AKY-3">AKY-3</a> gives the recipient for an organization key.</li>
     <li>The server updates <code>last_used_at</code> one time in each minute at maximum.</li>
     <li>A user must have a fresh session to create a key. A revocation has an immediate effect.</li>
   </ul>
   <p class="alt"><b>Rejected</b> No expiry by default (the earlier draft). A mandatory expiry with a maximum of 1 year that the application cannot remove.</p>
+</article>
+
+<article class="decision" id="AKY-3">
+  <header><span class="id">AKY-3</span><span class="chip agreed">Agreed</span><h3>The key of a user and the key of an organization are two features</h3></header>
+  <p>You decided this on 2026-12-08. The earlier draft had one table with two owner columns. The api-keys feature does not depend on the organizations feature, thus that table had no foreign key to an organization (<a href="../07-storage.html#STO-14">STO-14</a>).</p>
+  <div class="scroll"><table>
+  <thead><tr><th>Item</th><th>User key</th><th>Organization key</th></tr></thead>
+  <tbody>
+  <tr><td>Crate and facade feature</td><td><code>pqauth-api-keys</code>, <code>api-keys</code></td><td><code>pqauth-organization-api-keys</code>, <code>organization-api-keys</code>. The crate depends on the organizations feature.</td></tr>
+  <tr><td>Table</td><td><code>pqauth_api_keys</code> with <code>user_id</code> (not null, cascade)</td><td><code>pqauth_organization_api_keys</code> with <code>organization_id</code> (not null, cascade) and <code>created_by</code> (set null)</td></tr>
+  <tr><td>Prefix</td><td><code>pqk_</code></td><td><code>pqo_</code></td></tr>
+  <tr><td>Principal</td><td><code>Principal::ApiKey { key_id, user_id, scopes }</code></td><td><code>Principal::OrganizationKey { key_id, organization_id, scopes }</code></td></tr>
+  <tr><td>Routes</td><td><code>/v1/api-keys</code></td><td><code>/v1/organizations/{id}/api-keys</code></td></tr>
+  <tr><td>Who creates a key</td><td>The user, with a fresh session</td><td>A member with the <code>api_key</code> permission in that organization, with a fresh session</td></tr>
+  <tr><td>What the key can do</td><td>Its scopes, limited by the permissions of the user at the time of each request</td><td>Its scopes. They are fixed when the member creates the key, and the member cannot give a scope that the member does not have.</td></tr>
+  <tr><td>The creator loses a permission or leaves</td><td>The key loses that permission, or the cascade removes the key with the user</td><td>No effect. The key belongs to the organization. A member with the permission can revoke it.</td></tr>
+  <tr><td>The expiry notice</td><td>To the user</td><td>To the creator. If the creator is gone, to the owners of the organization.</td></tr>
+  </tbody></table></div>
+  <ul>
+    <li><strong>The prefix selects the feature.</strong> The kernel sends a credential to its resolver by the prefix. Thus the server does one lookup in one table, and a secret scanner can tell the two types apart.</li>
+    <li><strong>The type of the principal says what the key is.</strong> An organization key has no user. A route that must have a user does not accept <code>Principal::OrganizationKey</code>, and the compiler enforces this.</li>
+    <li><strong>The two features are independent.</strong> An application can enable one of them or the two. The shared code is in <code>pqauth-api-key-engine</code>: the key format, the expiry rule and the validation of names and scopes. This crate has no tables and no routes, as <code>pqauth-access</code> has none.</li>
+    <li><strong>The rules of <a href="#AKY-1">AKY-1</a> apply to the two types:</strong> the digest, the one header, the expiry of 90 days, the scopes and the rate limit.</li>
+  </ul>
+  <p>A SCIM connection of milestone 3 uses a token of an organization in the same form (<a href="enterprise.html#ENT-5">ENT-5</a>). We will examine then if this feature supplies that token.</p>
+  <p class="why"><b>Why</b> Each table has one owner column that is never null, with a foreign key and a cascade. No migration depends on a pair of features.</p>
+  <p class="alt"><b>Rejected</b> One table with two nullable owner columns and a migration that adds the foreign key when the two features are enabled (the recommendation). A link table in the organizations feature. A dependency from api-keys to organizations. No organization keys in milestone 1. For the shared code: the organization feature depends on <code>pqauth-api-keys</code>.</p>
 </article>
 
 <article class="decision" id="AKY-2">
@@ -158,6 +190,8 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
 <tr><td><code>POST /v1/api-keys</code></td><td>fresh session</td><td>The key record and, one time only, the secret</td></tr>
 <tr><td><code>GET /v1/api-keys</code></td><td>session</td><td>A list without secrets</td></tr>
 <tr><td><code>GET /v1/api-keys/{id}</code>, <code>PATCH</code>, <code>DELETE</code></td><td>session. Delete must have a fresh session.</td><td>Read, rename or change scopes and expiry, revoke</td></tr>
+<tr><td><code>POST /v1/organizations/{id}/api-keys</code></td><td>fresh session and the <code>api_key</code> permission</td><td>The key record of the organization and, one time only, the secret</td></tr>
+<tr><td><code>GET /v1/organizations/{id}/api-keys</code>, <code>GET …/{key}</code>, <code>PATCH</code>, <code>DELETE</code></td><td>session and the <code>api_key</code> permission. Delete must have a fresh session.</td><td>List, read, change, revoke</td></tr>
 <tr><td><code>GET /v1/principal</code></td><td>any credential</td><td>The identity of this credential. A service can use this route to validate a key that it got from a different party.</td></tr>
 </tbody></table></div>
 
@@ -165,11 +199,14 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
 <div class="scroll"><table>
 <thead><tr><th>Table</th><th>Columns</th></tr></thead>
 <tbody>
-<tr><td><code>pqauth_signing_keys</code></td><td><code>kid</code> (primary key), <code>suite</code>, <code>algorithm</code>, <code>public_key</code>, <code>seed_sealed</code> (null with an external signer), <code>state</code>, <code>created_at</code>, <code>activate_at</code>, <code>retire_at</code>, <code>remove_at</code></td></tr>
-<tr><td><code>pqauth_api_keys</code></td><td><code>id</code>, <code>owner_user_id</code> or <code>owner_organization_id</code>, <code>name</code>, <code>display_prefix</code>, <code>key_digest</code> (unique), <code>scopes</code>, <code>rate_limit</code>, <code>expires_at</code>, <code>last_used_at</code>, <code>created_at</code>, <code>created_by</code></td></tr>
+<tr><td><code>pqauth_signing_keys</code></td><td><code>kid</code> (primary key), <code>suite</code>, <code>algorithm</code>, <code>public_key</code>, <code>seed_sealed</code> (null with an external signer), <code>external_key_ref</code> (the identifier of the KMS key, null with a sealed seed), <code>state</code>, <code>created_at</code>, <code>activate_at</code>, <code>retire_at</code>, <code>remove_at</code></td></tr>
+<tr><td><code>pqauth_api_keys</code></td><td><code>id</code>, <code>user_id</code> (cascade), <code>name</code>, <code>display_prefix</code>, <code>key_digest</code> (unique), <code>rate_limit</code>, <code>expires_at</code>, <code>last_used_at</code>, <code>created_at</code></td></tr>
+<tr><td><code>pqauth_api_key_scopes</code></td><td><code>api_key_id</code> (cascade), <code>scope</code>. One row for each scope of the key (<a href="../07-storage.html#STO-11">STO-11</a>).</td></tr>
+<tr><td><code>pqauth_organization_api_keys</code></td><td><code>id</code>, <code>organization_id</code> (cascade), <code>created_by</code> (set null), <code>name</code>, <code>display_prefix</code>, <code>key_digest</code> (unique), <code>rate_limit</code>, <code>expires_at</code>, <code>last_used_at</code>, <code>created_at</code> (<a href="#AKY-3">AKY-3</a>)</td></tr>
+<tr><td><code>pqauth_organization_api_key_scopes</code></td><td><code>api_key_id</code> (cascade), <code>scope</code></td></tr>
 </tbody></table></div>
 
-<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="organizations.html">Next: organizations and admin</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 13 · 2026-12-09</span><a href="organizations.html">Next: organizations and admin</a></p>
 </main>
 </div>
 <script src="../assets/nav.js"></script>

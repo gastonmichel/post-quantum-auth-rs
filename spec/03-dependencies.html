@@ -29,7 +29,7 @@
     <li>It does a task that we must not write ourselves (cryptographic primitives, database drivers, the HTTP type vocabulary).</li>
     <li>An organization or a group with a known history of good work maintains it (RustCrypto, hyperium, tokio-rs, serde-rs, Cloudflare, AWS, Servo, chronotope, uuid-rs). For a direct dependency, this condition has no exceptions (decided on 2026-12-07). A crate that one person maintains does not qualify, also when many projects use it. To apply this condition, we read the list of owners of the crate on crates.io. If only one person can publish the crate, one person maintains it. A repository in an organization does not change this result.</li>
     <li>You can disable its default features. This page lists the features that we enable.</li>
-    <li>It does not make a C toolchain necessary for the default build.</li>
+    <li>It does not make a C toolchain necessary for the default build. The SQLite driver of sqlx is a known exception, because it links SQLite, which is a C library.</li>
   </ul>
   <p><strong>Transitive dependencies.</strong> Decided on 2026-12-07. The condition about maintainers applies to each crate in the lockfile, direct or transitive. For a direct dependency, the condition has no exceptions. For a transitive crate, an exception is possible, but only as a named exception.</p>
   <p>A named exception is a row in the exceptions table on this page. Each row must have these items:</p>
@@ -42,7 +42,11 @@
   </ul>
   <p>A CI job reads the owners of each crate in the lockfile from crates.io. The build fails if a crate has one owner and has no row in the exceptions table.</p>
   <p>The exceptions table is empty at this time, because the lockfile does not exist. We will make the first list when we generate the lockfile, and we will ask you about each row. We believe that <code>serde_json</code> brings <code>itoa</code>, <code>ryu</code> and <code>memchr</code>, but we did not examine their owners again.</p>
-  <p class="alt"><b>Rejected</b> The condition applies only to direct dependencies, with an audit of each transitive crate (this was the recommendation). The condition applies only to direct dependencies, with no audit. The condition applies to the full tree with no exceptions, which removes most database drivers and HTTP crates.</p>
+  <p><strong>Two zones.</strong> Decided on 2026-12-07. The conditions and the bans on this page apply fully to the core zone. The core zone is the foundation crates, the kernel crates, the feature crates, the store crates, the runtime crates and the signer crates.</p>
+  <p>The second zone is the adapter crates, the integration crates and the SDK credential adapters. For such a crate, the tree of its framework or of its SDK is exempt, because the application already selected that framework or SDK. Each crate that pqauth adds outside that tree must still pass all conditions. The CI job removes the framework tree from the list before it does the check.</p>
+  <p><strong>A third zone for test tools.</strong> Decided on 2026-12-08. The owner rule does not apply to a crate or a tool that only the tests use. Such a crate is in a short list, and it never comes into the build of an application (<a href="09-assurance.html#QA-13">QA-13</a>).</p>
+  <p>We read the dependency list of <code>actix-web</code> 4.21 on 2026-12-07. It has mandatory dependencies on <code>time</code> and on <code>once_cell</code>. Thus <code>pqauth-actix</code> cannot pass the conditions of the core zone, and the second zone is necessary for it.</p>
+  <p class="alt"><b>Rejected</b> One zone, with a named exception for each crate of a framework tree. No adapter for a framework whose tree fails the conditions. The condition applies only to direct dependencies, with an audit of each transitive crate (this was the recommendation). The condition applies only to direct dependencies, with no audit. The condition applies to the full tree with no exceptions, which removes most database drivers and HTTP crates.</p>
 </article>
 
 <article class="decision" id="DEP-2">
@@ -82,6 +86,7 @@
   <tr><td>Advisories</td><td><code>cargo deny check advisories</code>, one time each day</td><td>A RustSec advisory matches the lockfile.</td></tr>
   <tr><td>Review record</td><td><code>cargo vet</code></td><td>A new or updated crate has no audit entry and no trusted import.</td></tr>
   <tr><td>Classical quarantine</td><td><code>cargo deny</code> bans with <code>wrappers</code></td><td>A crate that is not an <code>interop-classical-*</code> crate can reach one of these crates: <code>rsa</code>, <code>p256</code>, <code>p384</code>, <code>k256</code>, <code>ed25519-dalek</code>, <code>x25519-dalek</code>, <code>ecdsa</code>.</td></tr>
+  <tr><td>SHA-1 isolation</td><td><code>cargo deny</code> bans with <code>wrappers</code></td><td>A crate that is not <code>pqauth-breach-hibp</code> can reach <code>sha1</code> (<a href="features/credentials.html#CRD-7">CRD-7</a>). A point to decide in milestone 2: <code>sqlx-mysql</code> 0.9.1 has a mandatory dependency on <code>sha1</code> (we read its dependency list on 2026-12-07).</td></tr>
   <tr><td>Unsafe inventory</td><td><code>cargo geiger</code> report, compared with the last report</td><td>Unsafe code appears in first-party code (a lint already forbids this). The build also fails when the count of unsafe code in third-party crates changes without a note.</td></tr>
   <tr><td>Cooldown</td><td>Cargo publish-age setting</td><td>The build selects a version that is less than 14 days old. Exception: you can use a version that fixes a published security advisory immediately. But you must review it first, and the commit must record the advisory id. Reports say that Rust 1.100 ships a <code>min-publish-age</code> option. Before we use the option, we must make sure that the Cargo book shows it.</td></tr>
   <tr><td>Lockfile</td><td><code>cargo build --locked</code></td><td>The committed lockfile is not current.</td></tr>
@@ -101,8 +106,8 @@
 <tr><td><code>zeroize</code></td><td class="num">1.9</td><td>types, crypto</td><td>Erases secrets on drop.</td></tr>
 <tr><td><code>getrandom</code></td><td class="num">0.4</td><td>crypto</td><td>Randomness from the operating system. On Workers, it uses the <code>wasm_js</code> backend. We do not use <code>rand</code>.</td></tr>
 <tr><td><code>ml-dsa</code></td><td class="num">0.1.2</td><td>crypto</td><td>FIPS 204 signatures. We pin the exact version. The crate has no audit. Refer to <a href="04-cryptography.html#CRY-1">CRY-1</a>.</td></tr>
-<tr><td><code>sha2</code>, <code>hmac</code>, <code>hkdf</code></td><td class="num">0.11, 0.13, 0.13</td><td>crypto</td><td>Digest, MAC and KDF for the two suites.</td></tr>
-<tr><td><code>chacha20poly1305</code></td><td class="num">0.11</td><td>crypto</td><td>Seals data with XChaCha20-Poly1305 in the default suite. The crate comes from a code line that NCC audited.</td></tr>
+<tr><td><code>sha2</code>, <code>hmac</code>, <code>hkdf</code></td><td class="num">0.11, 0.13, 0.13</td><td>crypto</td><td>Digest, MAC and KDF.</td></tr>
+<tr><td><code>chacha20poly1305</code></td><td class="num">0.11</td><td>crypto</td><td>Seals data with XChaCha20-Poly1305. The crate comes from a code line that NCC audited.</td></tr>
 <tr><td><code>argon2</code></td><td class="num">0.6</td><td>crypto</td><td>Argon2id password hashes and PHC strings.</td></tr>
 <tr><td><code>ctutils</code></td><td class="num">0.4</td><td>crypto</td><td>Constant-time equality. RustCrypto moves from <code>subtle</code> (no release since 2024) to this crate.</td></tr>
 <tr><td><code>base64ct</code></td><td class="num">1.8</td><td>codec</td><td>Constant-time base64url for secret material.</td></tr>
@@ -118,10 +123,9 @@
 <div class="scroll"><table>
 <thead><tr><th>Crate</th><th>Version</th><th>Enabled by</th><th>Why</th></tr></thead>
 <tbody>
-<tr><td><code>aes-gcm</code></td><td class="num">0.11.1</td><td><code>suite-cnsa2</code></td><td>AES-256-GCM. CNSA 2.0 makes this algorithm necessary.</td></tr>
 <tr><td><code>aws-lc-rs</code></td><td class="num">1.19</td><td><code>backend-aws-lc</code></td><td>Audited C and assembly backend. A C compiler is necessary. For FIPS mode, CMake and Go are also necessary.</td></tr>
 <tr><td><code>sha1</code></td><td class="num">0.11</td><td>The separate crate <code>pqauth-breach-hibp</code> (milestone 2)</td><td>We use it only for the lookup key that the breach-check service sets (<a href="features/credentials.html#CRD-7">CRD-7</a>). No other crate links it. TOTP does not use it (<a href="features/two-factor.html#TFA-2">TFA-2</a>).</td></tr>
-<tr><td><code>unicode-normalization</code></td><td class="num">0.1</td><td><code>credentials</code></td><td>NFKC for passwords (<a href="features/credentials.html#CRD-3">CRD-3</a>).</td></tr>
+<tr><td><code>unicode-normalization</code></td><td class="num">0.1</td><td><code>credentials</code></td><td>NFC for passwords (<a href="features/credentials.html#CRD-3">CRD-3</a>).</td></tr>
 <tr><td><code>tracing</code></td><td class="num">0.1</td><td><code>tracing</code></td><td>Instrumentation for applications that already use it.</td></tr>
 </tbody></table></div>
 
@@ -130,8 +134,9 @@
 <thead><tr><th>Crate</th><th>Version</th><th>In crate</th><th>Notes</th></tr></thead>
 <tbody>
 <tr><td><code>tokio</code></td><td class="num">1.54</td><td>runtime-tokio</td><td>Only the <code>rt</code> and <code>time</code> features.</td></tr>
-<tr><td><code>sqlx</code></td><td class="num">0.9.1</td><td>store-sqlx</td><td>All default features are off. We enable <code>runtime-tokio</code>, <code>uuid</code>, <code>chrono</code> (for <code>timestamptz</code>, <a href="07-storage.html#STO-4">STO-4</a>), and one of <code>postgres</code>, <code>mysql</code>, <code>sqlite</code>. We do not enable <code>macros</code>, <code>migrate</code>, <code>any</code>, <code>json</code>, <code>time</code>. The application selects the TLS feature.</td></tr>
-<tr><td><code>uuid</code></td><td class="num">1.29.3</td><td>store-sqlx, through sqlx</td><td>Typed binding to the native Postgres <code>uuid</code> column (<a href="07-storage.html#STO-4">STO-4</a>). This is the same crate that the core uses (<a href="#DEP-2">DEP-2</a>).</td></tr>
+<tr><td><code>sqlx</code></td><td class="num">0.9.1</td><td>store-postgres, store-sqlite</td><td>All default features are off. We enable <code>runtime-tokio</code>, <code>uuid</code>, <code>chrono</code> (for <code>timestamptz</code>, <a href="07-storage.html#STO-4">STO-4</a>), <code>macros</code>, <code>sqlx-toml</code>, and the one database of the crate. We do not enable <code>migrate</code>, <code>any</code>, <code>json</code>, <code>time</code>. The application selects the TLS feature.</td></tr>
+<tr><td>The macro tree of <code>sqlx</code></td><td class="num">0.9.1</td><td>store-postgres, store-sqlite</td><td>The <code>macros</code> and <code>sqlx-toml</code> features add code that runs when the application compiles (<a href="07-storage.html#STO-18">STO-18</a>). The new crates are <code>sqlx-macros</code>, <code>sqlx-macros-core</code>, <code>dotenvy</code>, <code>heck</code>, <code>hex</code>, <code>either</code> and <code>url</code>. The tree also uses <code>syn</code>, <code>quote</code> and <code>proc-macro2</code>, which the <code>derive</code> feature of <code>serde</code> already brings. We read this list on 2026-12-08, and we will read it again when we make the lockfile. Each crate with one owner must become a named exception (<a href="#DEP-1">DEP-1</a>).</td></tr>
+<tr><td><code>uuid</code></td><td class="num">1.29.3</td><td>store-postgres, through sqlx</td><td>Typed binding to the native Postgres <code>uuid</code> column (<a href="07-storage.html#STO-4">STO-4</a>). This is the same crate that the core uses (<a href="#DEP-2">DEP-2</a>).</td></tr>
 <tr><td><code>worker</code></td><td class="num">0.9</td><td>workers, store-d1, kv-workers</td><td>The SDK from Cloudflare, with the <code>http</code> and <code>d1</code> features.</td></tr>
 <tr><td><code>axum</code></td><td class="num">0.8.9</td><td>axum</td><td>All default features are off. Only extractors and routing.</td></tr>
 <tr><td><code>actix-web</code></td><td class="num">4.21</td><td>actix</td><td>All default features are off.</td></tr>
@@ -160,7 +165,7 @@
 <tr><td><code>libcrux-ml-dsa</code>, <code>pqcrypto-*</code>, <code>oqs</code></td><td><code>libcrux-ml-dsa</code> had four RUSTSEC advisories in 2026, and its version is still 0.0.x. <code>pqcrypto-*</code> are PQClean bindings that nobody maintains. <code>oqs</code> is a library for prototypes, with a C build.</td></tr>
 <tr><td><code>sea-orm</code>, <code>diesel</code></td><td>ORM layers above sqlx. They are not necessary for us.</td></tr>
 <tr><td><code>wasmtime</code> and other Wasm hosts</td><td>We do not permit runtime plugins (<a href="01-principles.html#POL-3">POL-3</a>).</td></tr>
-<tr><td><code>lazy_static</code>, <code>once_cell</code></td><td><code>std::sync::LazyLock</code> does the same work.</td></tr>
+<tr><td><code>lazy_static</code>, <code>once_cell</code></td><td><code>std::sync::LazyLock</code> does the same work. The ban applies to first-party code and to the core zone. A framework tree in the second zone can contain these crates (<a href="#DEP-1">DEP-1</a>).</td></tr>
 </tbody></table></div>
 
 <h3>Named exceptions</h3>
@@ -179,14 +184,15 @@
 <li>Exact pins.</li>
 <li>Known-answer tests on each build.</li>
 <li>A second backend for comparison.</li>
-<li>An external audit, which is necessary before 1.0.</li>
+<li>An independent security review, which is necessary before 1.0 (<a href="09-assurance.html#QA-8">QA-8</a>).</li>
 </ul>
 </div>
 <div class="note"><b class="tag">Note</b>
-<p><code>sqlx</code> is the largest dependency that we accept. Only <code>pqauth-store-sqlx</code> uses it. The kernel and each feature crate compile without it. The Workers build never contains it.</p>
+<p><code>sqlx</code> is the largest dependency that we accept. Only <code>pqauth-store-postgres</code> and <code>pqauth-store-sqlite</code> use it. The kernel and each feature crate compile without it. The Workers build never contains it, because <code>pqauth-store-d1</code> uses the SQLite crate with sqlx disabled.</p>
+<p>The macros of sqlx run code on the machine that compiles the application. This is a larger risk than a crate that only links code. It is the cost of the compile-time check that you selected (<a href="07-storage.html#STO-18">STO-18</a>).</p>
 </div>
 
-<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="04-cryptography.html">Next: cryptography</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 13 · 2026-12-09</span><a href="04-cryptography.html">Next: cryptography</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>

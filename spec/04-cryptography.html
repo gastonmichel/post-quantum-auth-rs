@@ -23,7 +23,7 @@
 
 <article class="decision" id="CRY-1">
   <header><span class="id">CRY-1</span><span class="chip agreed">Agreed</span><h3>RustCrypto is the default, and aws-lc-rs is an opt-in native backend</h3></header>
-  <p>The default backend is pure Rust: <code>ml-dsa</code> 0.1.2, <code>sha2</code>, <code>hmac</code>, <code>hkdf</code>, <code>chacha20poly1305</code>, <code>argon2</code>. It compiles for <code>wasm32</code>. Cloudflare Workers must have <code>wasm32</code>. On native targets, the cargo feature <code>backend-aws-lc</code> puts <code>aws-lc-rs</code> in their place for ML-DSA, SHA-2, HMAC, HKDF and AES-GCM.</p>
+  <p>The default backend is pure Rust: <code>ml-dsa</code> 0.1.2, <code>sha2</code>, <code>hmac</code>, <code>hkdf</code>, <code>chacha20poly1305</code>, <code>argon2</code>. It compiles for <code>wasm32</code>. Cloudflare Workers must have <code>wasm32</code>. On native targets, the cargo feature <code>backend-aws-lc</code> puts <code>aws-lc-rs</code> in their place for ML-DSA, SHA-2, HMAC and HKDF.</p>
   <p><strong>What each backend gives you</strong></p>
   <div class="scroll"><table>
   <thead><tr><th></th><th>RustCrypto (default)</th><th>aws-lc-rs (opt-in)</th></tr></thead>
@@ -31,7 +31,7 @@
   <tr><td>Build</td><td>Only Rust</td><td>A C compiler. For FIPS mode, also CMake and Go.</td></tr>
   <tr><td>Targets</td><td>Native and wasm32</td><td>Only native. On wasm32, the build gives a compile error.</td></tr>
   <tr><td>Assurance at this time</td><td>No audit, and the version is before 1.0. The maintainers fixed three ML-DSA advisories before 0.1.0.</td><td>AWS-LC FIPS 3.0 includes ML-KEM. Reports say that NIST received the ML-DSA modules.</td></tr>
-  <tr><td>Always from RustCrypto</td><td colspan="2">Argon2id, and XChaCha20-Poly1305 in the default suite (aws-lc-rs does not supply these two)</td></tr>
+  <tr><td>Always from RustCrypto</td><td colspan="2">Argon2id and XChaCha20-Poly1305 (aws-lc-rs does not supply these two)</td></tr>
   </tbody></table></div>
   <p><strong>How we manage the risk in the default backend</strong></p>
   <ul>
@@ -43,30 +43,38 @@
 </article>
 
 <article class="decision" id="CRY-2">
-  <header><span class="id">CRY-2</span><span class="chip agreed">Agreed</span><h3>Two sealed suites, selected at build time</h3></header>
+  <header><span class="id">CRY-2</span><span class="chip agreed">Agreed</span><h3>One sealed suite, and no CNSA 2.0 build</h3></header>
   <div class="scroll"><table>
-  <thead><tr><th>Purpose</th><th><code>Suite::Level3</code> (default)</th><th><code>Suite::Cnsa2</code> (<code>suite-cnsa2</code>)</th></tr></thead>
+  <thead><tr><th>Purpose</th><th><code>Suite::Level3</code></th></tr></thead>
   <tbody>
-  <tr><td>Signature</td><td>ML-DSA-65</td><td>ML-DSA-87</td></tr>
-  <tr><td>Key encapsulation (reserved, with no code, refer to <a href="#CRY-11">CRY-11</a>)</td><td>ML-KEM-768</td><td>ML-KEM-1024</td></tr>
-  <tr><td>Digest, MAC, KDF</td><td>SHA-256, HMAC-SHA-256, HKDF-SHA-256</td><td>SHA-384, HMAC-SHA-384, HKDF-SHA-384</td></tr>
-  <tr><td>Sealing (AEAD)</td><td>XChaCha20-Poly1305 with a 192-bit random nonce</td><td>AES-256-GCM with a new key for each record</td></tr>
-  <tr><td>Password hashing</td><td colspan="2">Argon2id (refer to <a href="#CRY-9">CRY-9</a>, and to <a href="#CRY-12">CRY-12</a> for CNSA)</td></tr>
-  <tr><td>Bearer secrets</td><td colspan="2">256 bits from the operating system</td></tr>
+  <tr><td>Signature</td><td>ML-DSA-65</td></tr>
+  <tr><td>Key encapsulation (reserved, with no code, refer to <a href="#CRY-11">CRY-11</a>)</td><td>ML-KEM-768</td></tr>
+  <tr><td>Digest, MAC, KDF</td><td>SHA-256, HMAC-SHA-256, HKDF-SHA-256</td></tr>
+  <tr><td>Sealing (AEAD)</td><td>XChaCha20-Poly1305 with a 192-bit random nonce</td></tr>
+  <tr><td>Password hashing</td><td>Argon2id (refer to <a href="#CRY-9">CRY-9</a>)</td></tr>
+  <tr><td>Bearer secrets</td><td>256 bits from the operating system</td></tr>
   </tbody></table></div>
-  <p>A suite is a closed enum, not a configuration struct. Applications cannot mix parameters. Each stored artifact has a one-byte suite tag. Thus, a build with a different suite can identify the data that the first suite wrote. That build then migrates or rejects the data.</p>
-  <p class="why"><b>Why two</b> Level 3 keeps issued tokens near 5 KB. US national-security guidance names the CNSA 2.0 parameters. But these parameters make tokens of approximately 7 KB. They also use AES, which must have hardware support to be both fast and constant-time.</p>
+  <p>A suite is a closed enum, not a configuration struct. Applications cannot mix parameters. Each stored artifact has a one-byte suite tag. Thus a later suite can identify the data that this suite wrote, and no format changes when a second suite comes.</p>
+  <p><strong>No CNSA 2.0 build</strong> (decided on 2026-12-08). The earlier drafts had a second suite, <code>Suite::Cnsa2</code>, that a cargo feature selected: ML-DSA-87, SHA-384 and AES-256-GCM. You removed it from the scope. pqauth does not plan such a suite.</p>
+  <p class="why"><b>Why</b> The CNSA parameters gave no compliance. Argon2id is not on the CNSA list, PKCE and the requests to AWS use SHA-256, and the default backend has no validation. The second suite also had these costs:</p>
+  <ul>
+    <li>A second variant of each crypto path, with its tests.</li>
+    <li>A second sealing construction, and a different digest size in the database.</li>
+    <li>Tokens of approximately 7 KB.</li>
+    <li>A cargo feature that changed behavior. A cargo feature must only add code.</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> Two suites that a cargo feature selects (the earlier decision). A CNSA 2.0 suite in a later milestone.</p>
 </article>
 
 <h2>Public surface of <code>pqauth-crypto</code></h2>
-<pre><code>pub enum Suite { Level3, Cnsa2 }                 // fixed by cargo feature; `Suite::ACTIVE`
+<pre><code>pub enum Suite { Level3 }                        // one member (CRY-2); its tag is in each stored format
 
 pub mod sig {                                     // ML-DSA only
     pub struct SigningKey(/* 32-byte seed, zeroized */);
     pub struct VerifyingKey(/* encoded public key */);
     pub struct Signature(Box&lt;[u8]&gt;);
-    pub fn generate(entropy: &amp;dyn Entropy) -&gt; SigningKey;
-    pub fn sign(key: &amp;SigningKey, ctx: SigContext, msg: &amp;[u8], entropy: &amp;dyn Entropy) -&gt; Signature;
+    pub fn generate(entropy: &amp;dyn Entropy) -&gt; Result&lt;SigningKey, EntropyError&gt;;
+    pub fn sign(key: &amp;SigningKey, ctx: SigContext, msg: &amp;[u8], entropy: &amp;dyn Entropy) -&gt; Result&lt;Signature, EntropyError&gt;;
     pub fn verify(key: &amp;VerifyingKey, ctx: SigContext, msg: &amp;[u8], sig: &amp;Signature) -&gt; Result&lt;(), Invalid&gt;;
 }
 pub mod seal {                                    // authenticated encryption at rest
@@ -78,15 +86,16 @@ pub mod mac {                                     // keyed digests for low-entro
     pub fn verify(ring: &amp;Keyring, purpose: MacPurpose, msg: &amp;[u8], tag: &amp;Tag) -&gt; Result&lt;(), Invalid&gt;;
 }
 pub mod token {                                   // high-entropy bearer secrets
-    pub fn generate(kind: TokenKind, entropy: &amp;dyn Entropy) -&gt; SecretToken;   // "pqs_…"
+    pub fn generate(kind: TokenKind, entropy: &amp;dyn Entropy) -&gt; Result&lt;SecretToken, EntropyError&gt;;   // "pqs_…"
     pub fn digest(token: &amp;SecretToken) -&gt; TokenDigest;                          // what the database stores
 }
 pub mod password {
-    pub fn hash(params: &amp;Argon2Params, password: &amp;Secret&lt;String&gt;, entropy: &amp;dyn Entropy) -&gt; PasswordHash;
+    pub fn hash(params: &amp;Argon2Params, password: &amp;Secret&lt;String&gt;, entropy: &amp;dyn Entropy) -&gt; Result&lt;PasswordHash, HashError&gt;;
     pub fn verify(hash: &amp;PasswordHash, password: &amp;Secret&lt;String&gt;) -&gt; Verdict; // Match { needs_rehash } | Mismatch
 }
 pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
 <p><code>SealPurpose</code>, <code>MacPurpose</code>, <code>SigContext</code> and <code>TokenKind</code> are closed enums. To add a use, you must add a variant. Thus, you can review all uses of key material in one file.</p>
+<p>Each function that takes entropy returns a <code>Result</code>. The entropy source of the system can fail, and pqauth has no panics outside tests (<a href="01-principles.html#POL-8">POL-8</a>). If the source fails, the request stops with a server error, and pqauth issues no key, token or signature. The earlier draft showed these functions without an error.</p>
 
 <h2>Keys</h2>
 
@@ -94,11 +103,13 @@ pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
   <header><span class="id">CRY-3</span><span class="chip agreed">Agreed</span><h3>A versioned root key ring, and each derived key rotates with it</h3></header>
   <p>The application supplies one or more root keys. Each root key has a minimum of 32 bytes of random data and a numeric version. The highest version is the current key. Older versions only decrypt and verify. The builder does not start without a key. Root keys are never in the database.</p>
 <pre><code>root key v3 ──HKDF──► "pqauth/v1/seal/oauth-tokens"      at-rest sealing of provider tokens
-             ├──────► "pqauth/v1/seal/totp-seed"         TOTP seeds, recovery codes
+             ├──────► "pqauth/v1/seal/totp-seed"         TOTP seeds
              ├──────► "pqauth/v1/seal/signing-key"       ML-DSA seeds
              ├──────► "pqauth/v1/seal/session-cache"     optional sealed session cookie
              ├──────► "pqauth/v1/mac/otp"                one-time codes
-             └──────► "pqauth/v1/mac/pairwise-subject"   OIDC pairwise identifiers</code></pre>
+             ├──────► "pqauth/v1/mac/recovery-code"      recovery codes (TFA-4)
+             ├──────► "pqauth/v1/mac/pairwise-subject"   OIDC pairwise identifiers
+             └──────► "pqauth/v1/mac/refresh-successor"  the next refresh token (OAP-2, proposed)</code></pre>
   <p class="why"><b>Why</b> Upstream derives some keys with HKDF and uses the raw secret string for other keys. Its HMAC and HS256 uses do not follow secret rotation. Thus, a rotation breaks cookies and email links that are still in use. In pqauth, each use goes through one derivation path. Each artifact records the version of the key that pqauth used to make it.</p>
   <p>The application gets the key bytes from its own secret store and gives them to the builder. pqauth does not read the key from an environment variable, a file or a KMS. The documentation shows patterns for the common secret stores.</p>
   <p class="alt"><b>Rejected</b> A helper in the KMS crates that unwraps a root key at start, in milestone 1 or in milestone 2.</p>
@@ -130,9 +141,9 @@ pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
   </tbody></table></div>
   <ul>
     <li><strong>No SDK in the signer crates.</strong> Each signer crate makes its two REST calls through the outbound <code>HttpClient</code> port (<a href="08-adapters.html#ADP-7">ADP-7</a>). Thus, it adds no dependency tree, and it runs on Cloudflare Workers.</li>
-    <li><strong>Optional credential adapters.</strong> Two more opt-in crates connect the credential providers of the official SDKs (instance roles, workload identity, profiles) to the callback. These crates are for applications that already depend on those SDKs. Their dependency trees come from the vendors and are not on the core allowlist.</li>
+    <li><strong>Optional credential adapters.</strong> Two more opt-in crates connect the credential providers of the official SDKs (instance roles, workload identity, profiles) to the callback. These crates are for applications that already depend on those SDKs. Their dependency trees come from the vendors and are in the second zone of the dependency policy (<a href="03-dependencies.html#DEP-1">DEP-1</a>).</li>
     <li><strong>Google service-account keys.</strong> To exchange a service-account key for an access token, you must sign a JWT with RSA. pqauth never does this (<a href="01-principles.html#POL-5">POL-5</a>). Thus, tokens come from workload identity, the metadata server, or the SDK adapter.</li>
-    <li><strong>Message size.</strong> AWS accepts a raw message of a maximum of 4,096 bytes. For other messages, AWS accepts the 64-byte external mu value of FIPS 204, which pqauth calculates locally. The signer uses raw input when the message fits, and external mu when it does not. Open item for the implementation: make sure that the <code>ml-dsa</code> crate exposes the mu calculation.</li>
+    <li><strong>Message size.</strong> AWS accepts a raw message of a maximum of 4,096 bytes. For other messages, AWS accepts the 64-byte external mu value of FIPS 204, which pqauth calculates locally. The signer uses raw input when the message fits, and external mu when it does not. <code>ml-dsa</code> 0.1.2 has <code>VerifyingKey::compute_mu</code> for this calculation (examined on 2026-12-07). Open item for the implementation: test a signature from each KMS against the local verifier.</li>
     <li><strong>Verification stays local.</strong> pqauth fetches the public key one time and caches it. pqauth verifies tokens without a network call.</li>
     <li><strong>The operator creates the keys.</strong> pqauth registers a KMS key that already exists, with the identifier of that key (<code>auth keys add --kms …</code>). Then pqauth applies the same lifecycle to that key. pqauth does not create or delete KMS keys. Thus, it must have only the sign and get-public-key permissions. Proposed.</li>
   </ul>
@@ -150,19 +161,21 @@ pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
   <tbody>
   <tr><td>Session</td><td><code>pqs_</code> + 43 base64url characters</td><td>Session cookie value and bearer token</td></tr>
   <tr><td>One-time link or code token</td><td><code>pqc_</code> + 43 characters</td><td>Email verification, password reset, magic link</td></tr>
-  <tr><td>API key</td><td><code>pqk_</code> + 43 characters</td><td>Programmatic access</td></tr>
+  <tr><td>API key of a user</td><td><code>pqk_</code> + 43 characters</td><td>Programmatic access</td></tr>
+  <tr><td>API key of an organization</td><td><code>pqo_</code> + 43 characters</td><td>Programmatic access for an organization (<a href="features/tokens.html#AKY-3">AKY-3</a>)</td></tr>
+  <tr><td>Known-device token</td><td><code>pqd_</code> + 43 characters</td><td>The cookie of a known browser (<a href="features/sessions.html#SES-10">SES-10</a>)</td></tr>
   <tr><td>OAuth access and refresh tokens (opaque)</td><td><code>pqa_</code>, <code>pqr_</code> + 43 characters</td><td>Provider-issued tokens</td></tr>
   </tbody></table></div>
-  <p>The database stores the SHA-256 digest (SHA-384 under CNSA) of the <strong>32 decoded random bytes</strong>, not of the string with the prefix. It keeps the digest in a unique indexed column. Because pqauth hashes the raw bytes, the stored value is the same as the token digest of frameworks that use the same model. This lets Topcoat read pqauth sessions without a conversion (<a href="08-adapters.html#ADP-11">ADP-11</a>). The server shows the plaintext to the client one time and never stores it. Because the lookup uses the digest, application code does not compare secrets.</p>
+  <p>The database stores the SHA-256 digest of the <strong>32 decoded random bytes</strong>, not of the string with the prefix. It keeps the digest in a unique indexed column. Because pqauth hashes the raw bytes, the stored value is the same as the token digest of frameworks that use the same model. This lets Topcoat read pqauth sessions without a conversion (<a href="08-adapters.html#ADP-11">ADP-11</a>). The server shows the plaintext to the client one time and never stores it. Because the lookup uses the digest, application code does not compare secrets.</p>
   <p class="why"><b>Why no signature on the cookie</b> Upstream signs the session cookie with HMAC and stores the token in plaintext. A token has 256 bits of entropy, thus an attacker cannot guess it. As a result, a MAC gives no more protection against forgery. Only the stored digest protects against a database leak. The prefix lets secret scanners and redaction in logs identify tokens.</p>
 </article>
 
 <article class="decision" id="CRY-6">
   <header><span class="id">CRY-6</span><span class="chip proposed">Proposed</span><h3>One envelope format for sealed blobs</h3></header>
-<pre><code>pq1.&lt;suite&gt;.&lt;key-version&gt;.&lt;nonce-or-salt&gt;.&lt;ciphertext-and-tag&gt;      (base64url fields)</code></pre>
+<pre><code>pq1.&lt;suite&gt;.&lt;key-version&gt;.&lt;nonce&gt;.&lt;ciphertext-and-tag&gt;      (base64url fields)</code></pre>
   <ul>
-    <li><strong>Level 3:</strong> XChaCha20-Poly1305 with a 24-byte random nonce under the purpose key.</li>
-    <li><strong>CNSA 2.0:</strong> AES-256-GCM with a 32-byte random salt. HKDF-SHA-384 derives the key and the nonce for this record from the purpose key and the salt. A new key for each record removes the random-nonce message limit of GCM.</li>
+    <li>The cipher is XChaCha20-Poly1305 with a 24-byte random nonce under the purpose key.</li>
+    <li>The <code>suite</code> field stays in the format, although pqauth has one suite (<a href="#CRY-2">CRY-2</a>).</li>
     <li>The associated data always includes the purpose label and the identifier of the row that owns the blob. Thus, if you copy a blob to a different row or column, it does not open.</li>
   </ul>
 </article>
@@ -184,10 +197,10 @@ pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
   <thead><tr><th>Parameter set</th><th>Public key</th><th>Signature</th><th>Typical JWT</th><th>JWK <code>pub</code> field</th></tr></thead>
   <tbody>
   <tr><td>ML-DSA-44</td><td class="num">1,312 B</td><td class="num">2,420 B</td><td class="num">approximately 3.9 KB</td><td class="num">1,750 chars</td></tr>
-  <tr><td>ML-DSA-65 (default)</td><td class="num">1,952 B</td><td class="num">3,309 B</td><td class="num">approximately 5.1 KB</td><td class="num">2,603 chars</td></tr>
-  <tr><td>ML-DSA-87 (CNSA)</td><td class="num">2,592 B</td><td class="num">4,627 B</td><td class="num">approximately 6.9 KB</td><td class="num">3,456 chars</td></tr>
+  <tr><td>ML-DSA-65 (the suite)</td><td class="num">1,952 B</td><td class="num">3,309 B</td><td class="num">approximately 5.1 KB</td><td class="num">2,603 chars</td></tr>
+  <tr><td>ML-DSA-87 (not used)</td><td class="num">2,592 B</td><td class="num">4,627 B</td><td class="num">approximately 6.9 KB</td><td class="num">3,456 chars</td></tr>
   </tbody></table></div>
-  <p>Because of these sizes, sessions are opaque tokens. At level 3, a signed session does not fit in a 4 KB cookie. JWTs go only in the <code>Authorization</code> header or in a response body.</p>
+  <p>Because of these sizes, sessions are opaque tokens. A signed session does not fit in a 4 KB cookie. JWTs go only in the <code>Authorization</code> header or in a response body.</p>
 </article>
 
 <h2>Passwords</h2>
@@ -201,6 +214,7 @@ pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
     <li>pqauth stores the result as a standard PHC string (<code>$argon2id$v=19$m=65536,t=3,p=1$…</code>). Thus, the parameters go with the password hash, and password hashes made with different settings can be in one table.</li>
     <li><code>verify</code> reports <code>needs_rehash</code> when the stored parameters are weaker than the configured parameters. Then the credentials feature hashes the password again in the same request.</li>
     <li>pqauth derives an optional pepper from the key ring. It gives this pepper to Argon2 as its secret input.</li>
+    <li>Each password row records the root key version of its pepper in <code>pepper_version</code> (decided on 2026-12-08). Thus the verifier knows which pepper to use. After a rotation, the next sign-in of a user hashes the password again with the new pepper. When an operator removes an old root key, each user who did not sign in after the rotation must reset the password.</li>
     <li>Password hashing runs on the <code>Blocking</code> port (a blocking thread on tokio, inline on Workers).</li>
     <li>If the account does not exist, pqauth still calculates the password hash of a fixed dummy password.</li>
   </ul>
@@ -215,8 +229,9 @@ pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
 <tr><td>SLH-DSA (FIPS 205)</td><td><span class="chip later">Later</span></td><td>A conservative hash-based option for long-lived root signatures. The RustCrypto crate got to 0.2.0 two days before this draft. The JOSE registration is still in IESG review. We will examine it again in milestone 3.</td></tr>
 <tr><td>Hybrid or composite schemes (X-Wing, ML-DSA + Ed25519)</td><td><span class="chip out">Out</span></td><td>They add classical primitives to the core. JOSE composite signatures are a working-group draft with no registrations.</td></tr>
 <tr><td>FN-DSA, HQC</td><td><span class="chip out">Out</span></td><td>They are not final standards yet.</td></tr>
-<tr><td>SHA-3 for general hashing</td><td><span class="chip out">Out</span></td><td>Keccak is already in ML-DSA. But aws-lc-rs has no HMAC or HKDF over SHA-3, and CNSA 2.0 names SHA-384. With SHA-2, the two backends and the two suites stay aligned.</td></tr>
-<tr><td>scrypt, bcrypt, PBKDF2</td><td><span class="chip out">Out</span></td><td>We use only Argon2id for new password hashes. The import of upstream scrypt password hashes is an open question (<a href="features/credentials.html#CRD-8">CRD-8</a>).</td></tr>
+<tr><td>SHA-3 for general hashing</td><td><span class="chip out">Out</span></td><td>Keccak is already in ML-DSA. But aws-lc-rs has no HMAC or HKDF over SHA-3. With SHA-2, the two backends stay aligned.</td></tr>
+<tr><td>A CNSA 2.0 suite (ML-DSA-87, SHA-384, AES-256-GCM)</td><td><span class="chip out">Out</span></td><td>Removed from the scope on 2026-12-08 (<a href="#CRY-2">CRY-2</a>).</td></tr>
+<tr><td>scrypt, bcrypt, PBKDF2</td><td><span class="chip out">Out</span></td><td>We use only Argon2id for new password hashes. pqauth does not import the scrypt password hashes of upstream (<a href="features/credentials.html#CRD-8">CRD-8</a>).</td></tr>
 </tbody></table></div>
 
 <h2>Classical interop boundary</h2>
@@ -237,8 +252,8 @@ pub trait ForeignVerifier: MaybeSend + MaybeSync {
 </article>
 
 <article class="decision" id="CRY-11">
-  <header><span class="id">CRY-11</span><span class="chip agreed">Agreed</span><h3>The suites name ML-KEM, but it ships no code until a feature must use it</h3></header>
-  <p>No feature in milestone 1 must use public-key encryption. The suites reserve ML-KEM-768 (ML-KEM-1024 under CNSA 2.0) for the time when a feature must use it. The suites do only this. The workspace has no <code>kem</code> module, no dependency on <code>ml-kem</code> and no ML-KEM test job. The module, the pinned crate and its known-answer tests come together with the first consumer.</p>
+  <header><span class="id">CRY-11</span><span class="chip agreed">Agreed</span><h3>The suite names ML-KEM, but it ships no code until a feature must use it</h3></header>
+  <p>No feature in milestone 1 must use public-key encryption. The suite reserves ML-KEM-768 for the time when a feature must use it. The suite does only this. The workspace has no <code>kem</code> module, no dependency on <code>ml-kem</code> and no ML-KEM test job. The module, the pinned crate and its known-answer tests come together with the first consumer.</p>
   <p>Possible first uses:</p>
   <ul>
     <li>An export of signing keys, sealed to the offline key of an operator.</li>
@@ -249,13 +264,13 @@ pub trait ForeignVerifier: MaybeSend + MaybeSync {
 </article>
 
 <article class="decision" id="CRY-12">
-  <header><span class="id">CRY-12</span><span class="chip agreed">Agreed</span><h3>Argon2id is the password hash in all suites, also in CNSA 2.0</h3></header>
-  <p>There is one password hash and no PBKDF2 mode. Argon2id is not a FIPS-approved function. Thus, a <code>suite-cnsa2</code> build contains exactly one algorithm that is not on the CNSA list. With <code>backend-aws-lc</code>, all functions except password hashing come from the FIPS-lineage module. The suite documentation states this exception clearly.</p>
+  <header><span class="id">CRY-12</span><span class="chip agreed">Agreed</span><h3>Argon2id is the only password hash</h3></header>
+  <p>There is one password hash and no PBKDF2 mode. Argon2id is not a FIPS-approved function. With <code>backend-aws-lc</code>, password hashing and sealing still come from RustCrypto (<a href="#CRY-1">CRY-1</a>). The documentation states this clearly.</p>
   <p class="why"><b>Why</b> Argon2id is memory-hard and much stronger against offline cracking on GPUs. One password hash gives one code path and one stored format.</p>
-  <p class="alt"><b>Rejected</b> An opt-in PBKDF2-HMAC-SHA-512 mode for the CNSA suite, and PBKDF2 as the only password hash in CNSA builds. We can add each of them later as a new suite revision. This does not change stored Argon2id hashes, because PHC strings name their algorithm.</p>
+  <p class="alt"><b>Rejected</b> An opt-in PBKDF2-HMAC-SHA-512 mode. We can add it later as a new suite revision. This does not change stored Argon2id hashes, because PHC strings name their algorithm.</p>
 </article>
 
-<p class="foot"><span>pqauth architecture spec · draft 11 · 2026-12-07</span><a href="05-architecture.html">Next: kernel architecture</a></p>
+<p class="foot"><span>pqauth architecture spec · draft 13 · 2026-12-09</span><a href="05-architecture.html">Next: kernel architecture</a></p>
 </main>
 </div>
 <script src="assets/nav.js"></script>
