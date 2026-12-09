@@ -70,6 +70,15 @@ impl core::fmt::Display for EntropyError {
 
 impl std::error::Error for EntropyError {}
 
+/// The port for the current time.
+///
+/// `SystemTime::now` panics on wasm32. Thus pqauth reads the time only from
+/// this port.
+pub trait Clock: MaybeSend + MaybeSync {
+    /// Returns the current time as the duration since the Unix epoch.
+    fn now(&self) -> core::time::Duration;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,6 +141,28 @@ mod tests {
     fn arc_3_an_entropy_port_is_send_and_sync_on_native_targets() {
         is_send::<dyn Entropy>();
         is_sync::<dyn Entropy>();
+    }
+
+    struct FixedClock(core::time::Duration);
+
+    impl Clock for FixedClock {
+        fn now(&self) -> core::time::Duration {
+            self.0
+        }
+    }
+
+    #[test]
+    fn arc_3_clock_is_an_object_safe_port() {
+        let since_epoch = core::time::Duration::from_micros(1_796_479_391_000_000);
+        let clock: std::sync::Arc<dyn Clock> = std::sync::Arc::new(FixedClock(since_epoch));
+        assert_eq!(clock.now(), since_epoch);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn arc_3_a_clock_port_is_send_and_sync_on_native_targets() {
+        is_send::<dyn Clock>();
+        is_sync::<dyn Clock>();
     }
 
     #[cfg(target_arch = "wasm32")]
