@@ -244,6 +244,14 @@ fn quarantine(metadata: &Value, members: &[Member<'_>]) -> Vec<Violation> {
         .collect();
     let mut violations = Vec::new();
     for member in members.iter().filter(|member| !is_interop(member)) {
+        // The declared direct dependencies include an optional dependency whose feature is off.
+        // The resolve graph does not have such a dependency.
+        let mut found: BTreeSet<&str> = list(member.package, "dependencies")
+            .iter()
+            .filter(|dependency| text(dependency, "kind") != "dev")
+            .map(|dependency| text(dependency, "name"))
+            .filter(|name| CLASSICAL_PRIMITIVES.contains(name))
+            .collect();
         let mut seen = BTreeSet::new();
         let mut stack = vec![text(member.package, "id")];
         while let Some(id) = stack.pop() {
@@ -253,14 +261,19 @@ fn quarantine(metadata: &Value, members: &[Member<'_>]) -> Vec<Violation> {
                 }
                 let name = names.get(next).copied().unwrap_or_default();
                 if CLASSICAL_PRIMITIVES.contains(&name) {
-                    violations.push(Violation::ClassicalPrimitive {
-                        from: member.name.to_owned(),
-                        primitive: name.to_owned(),
-                    });
+                    found.insert(name);
                 }
                 stack.push(next);
             }
         }
+        violations.extend(
+            found
+                .into_iter()
+                .map(|primitive| Violation::ClassicalPrimitive {
+                    from: member.name.to_owned(),
+                    primitive: primitive.to_owned(),
+                }),
+        );
     }
     violations
 }
@@ -598,6 +611,24 @@ mod tests {
             &[("p256", &[])],
         );
         assert_eq!(check(&metadata), vec![]);
+    }
+
+    #[test]
+    fn ws_2_an_optional_classical_primitive_that_is_not_enabled_fails() {
+        // The feature of the optional dependency is off: the resolve graph does not have p256.
+        let mut metadata = metadata(&[("pqauth-core", "crates/kernel/core", &[("p256", None)])]);
+        metadata
+            .pointer_mut("/packages/0/dependencies/0")
+            .and_then(Value::as_object_mut)
+            .expect("the fixture has one dependency")
+            .insert("optional".into(), Value::Bool(true));
+        assert_eq!(
+            check(&metadata),
+            vec![Violation::ClassicalPrimitive {
+                from: "pqauth-core".into(),
+                primitive: "p256".into(),
+            }]
+        );
     }
 
     #[test]

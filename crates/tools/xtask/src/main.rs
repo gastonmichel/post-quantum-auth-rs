@@ -17,11 +17,13 @@ fn main() -> ExitCode {
 }
 
 /// Runs `cargo metadata` on the workspace and examines its output.
+/// The resolve graph has all features, thus it also has each optional dependency.
 fn check_graph() -> ExitCode {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Cargo.toml");
     let output = Command::new(cargo)
-        .args(["metadata", "--format-version", "1", "--manifest-path"])
+        .args(["metadata", "--format-version", "1", "--all-features"])
+        .arg("--manifest-path")
         .arg(manifest)
         .output();
     let output = match output {
