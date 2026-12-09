@@ -14,6 +14,13 @@ pub enum Violation {
         /// The crate in the higher tier.
         to: String,
     },
+    /// A feature crate depends on a different feature crate, and WS-2 does not permit the pair.
+    FeaturePair {
+        /// The feature crate that has the dependency.
+        from: String,
+        /// The different feature crate.
+        to: String,
+    },
     /// A workspace crate is not in a folder of a tier (WS-1).
     NoTier {
         /// The name of the crate.
@@ -34,6 +41,22 @@ enum Tier {
     Adapters,
     Facade,
 }
+
+/// The permitted edges from one feature crate to a different feature crate (WS-2).
+/// Each item is a pair of folder names in `crates/features/`.
+const FEATURE_PAIRS: [(&str, &str); 11] = [
+    ("organizations", "access"),
+    ("admin", "access"),
+    ("oauth-provider", "tokens"),
+    ("api-keys", "access"),
+    ("api-keys", "api-key-engine"),
+    ("organization-api-keys", "api-key-engine"),
+    ("organization-api-keys", "organizations"),
+    ("organization-api-keys", "access"),
+    ("scim", "organizations"),
+    ("sso", "oauth-client"),
+    ("sso", "organizations"),
+];
 
 /// The place of a workspace crate in the folders of WS-1.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,8 +152,8 @@ pub fn check(metadata: &Value) -> Vec<Violation> {
     let members = members(metadata);
     let mut violations = Vec::new();
     for member in &members {
-        let from_tier = match &member.place {
-            Place::Tier(tier, _) => *tier,
+        let (from_tier, from_folder) = match &member.place {
+            Place::Tier(tier, own) => (*tier, own),
             Place::Tool => continue,
             Place::Unknown => {
                 violations.push(Violation::NoTier {
@@ -148,13 +171,19 @@ pub fn check(metadata: &Value) -> Vec<Violation> {
             let Some(target) = members.iter().find(|other| other.name == name) else {
                 continue;
             };
-            if let Place::Tier(to_tier, _) = &target.place
-                && *to_tier > from_tier
+            let Place::Tier(to_tier, to_folder) = &target.place else {
+                continue;
+            };
+            let from = member.name.to_owned();
+            let to = name.to_owned();
+            if *to_tier > from_tier {
+                violations.push(Violation::HigherTier { from, to });
+            } else if from_tier == Tier::Features
+                && *to_tier == Tier::Features
+                && from_folder != to_folder
+                && !FEATURE_PAIRS.contains(&(from_folder.as_str(), to_folder.as_str()))
             {
-                violations.push(Violation::HigherTier {
-                    from: member.name.to_owned(),
-                    to: name.to_owned(),
-                });
+                violations.push(Violation::FeaturePair { from, to });
             }
         }
     }
@@ -302,6 +331,70 @@ mod tests {
             vec![Violation::NoTier {
                 name: "pqauth-extra".into(),
                 folder: "crates/extra".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn ws_2_a_feature_crate_that_depends_on_a_different_feature_crate_fails() {
+        let metadata = metadata(&[
+            (
+                "pqauth-credentials",
+                "crates/features/credentials",
+                &[("pqauth-tokens", None)],
+            ),
+            ("pqauth-tokens", "crates/features/tokens", &[]),
+        ]);
+        assert_eq!(
+            check(&metadata),
+            vec![Violation::FeaturePair {
+                from: "pqauth-credentials".into(),
+                to: "pqauth-tokens".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn ws_2_the_permitted_feature_pairs_pass() {
+        let pairs = [
+            ("organizations", "access"),
+            ("admin", "access"),
+            ("oauth-provider", "tokens"),
+            ("api-keys", "access"),
+            ("api-keys", "api-key-engine"),
+            ("organization-api-keys", "api-key-engine"),
+            ("organization-api-keys", "organizations"),
+            ("organization-api-keys", "access"),
+            ("scim", "organizations"),
+            ("sso", "oauth-client"),
+            ("sso", "organizations"),
+        ];
+        for (from, to) in pairs {
+            let from_folder = format!("crates/features/{from}");
+            let to_folder = format!("crates/features/{to}");
+            let metadata = metadata(&[
+                (from, from_folder.as_str(), &[(to, None)]),
+                (to, to_folder.as_str(), &[]),
+            ]);
+            assert_eq!(check(&metadata), vec![], "{from} -> {to}");
+        }
+    }
+
+    #[test]
+    fn ws_2_a_permitted_feature_pair_in_the_other_direction_fails() {
+        let metadata = metadata(&[
+            (
+                "pqauth-access",
+                "crates/features/access",
+                &[("pqauth-organizations", None)],
+            ),
+            ("pqauth-organizations", "crates/features/organizations", &[]),
+        ]);
+        assert_eq!(
+            check(&metadata),
+            vec![Violation::FeaturePair {
+                from: "pqauth-access".into(),
+                to: "pqauth-organizations".into(),
             }]
         );
     }
