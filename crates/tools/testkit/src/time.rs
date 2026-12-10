@@ -7,6 +7,7 @@ use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
 use core::time::Duration;
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pqauth_core::ports::{BoxFuture, Clock, Timer};
@@ -14,7 +15,8 @@ use pqauth_core::ports::{BoxFuture, Clock, Timer};
 #[derive(Debug)]
 struct State {
     now: Duration,
-    sleepers: Vec<Waker>,
+    next_sleeper: u64,
+    sleepers: BTreeMap<u64, Waker>,
 }
 
 #[derive(Debug, Clone)]
@@ -38,7 +40,8 @@ impl FakeClock {
     pub fn new(since_epoch: Duration) -> Self {
         Self(Shared(Arc::new(Mutex::new(State {
             now: since_epoch,
-            sleepers: Vec::new(),
+            next_sleeper: 0,
+            sleepers: BTreeMap::new(),
         }))))
     }
 
@@ -49,7 +52,7 @@ impl FakeClock {
             state.now = state.now.saturating_add(by);
             core::mem::take(&mut state.sleepers)
         };
-        for waker in sleepers {
+        for waker in sleepers.into_values() {
             waker.wake();
         }
     }
@@ -73,16 +76,22 @@ pub struct FakeTimer(Shared);
 
 impl Timer for FakeTimer {
     fn sleep(&self, duration: Duration) -> BoxFuture<'_, ()> {
-        let deadline = self.0.lock().now.saturating_add(duration);
+        let mut state = self.0.lock();
+        let deadline = state.now.saturating_add(duration);
+        let id = state.next_sleeper;
+        state.next_sleeper = id.wrapping_add(1);
         Box::pin(Sleep {
             shared: self.0.clone(),
+            id,
             deadline,
         })
     }
 }
 
+/// A pending sleep has one registration: a later poll replaces its waker, and `Drop` removes it.
 struct Sleep {
     shared: Shared,
+    id: u64,
     deadline: Duration,
 }
 
@@ -94,9 +103,15 @@ impl Future for Sleep {
         if state.now >= self.deadline {
             Poll::Ready(())
         } else {
-            state.sleepers.push(cx.waker().clone());
+            state.sleepers.insert(self.id, cx.waker().clone());
             Poll::Pending
         }
+    }
+}
+
+impl Drop for Sleep {
+    fn drop(&mut self) {
+        self.shared.lock().sleepers.remove(&self.id);
     }
 }
 
@@ -107,6 +122,33 @@ mod tests {
     use pqauth_core::ports::{Clock, Timer};
 
     const START: Duration = Duration::from_micros(1_796_479_391_123_456);
+
+    fn registrations(clock: &FakeClock) -> usize {
+        clock.0.lock().sleepers.len()
+    }
+
+    #[test]
+    fn qa_11_many_polls_of_one_pending_sleep_leave_one_registration() {
+        let clock = FakeClock::new(START);
+        let timer = clock.timer();
+        let mut sleep = timer.sleep(Duration::from_secs(2));
+        let mut cx = Context::from_waker(Waker::noop());
+        for _ in 0..5 {
+            assert!(sleep.as_mut().poll(&mut cx).is_pending());
+        }
+        assert_eq!(registrations(&clock), 1);
+    }
+
+    #[test]
+    fn qa_11_a_dropped_sleep_leaves_no_registration() {
+        let clock = FakeClock::new(START);
+        let timer = clock.timer();
+        let mut sleep = timer.sleep(Duration::from_secs(2));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(sleep.as_mut().poll(&mut cx).is_pending());
+        drop(sleep);
+        assert_eq!(registrations(&clock), 0);
+    }
 
     #[test]
     fn qa_11_the_fake_clock_gives_its_start_time_until_a_test_moves_it() {
