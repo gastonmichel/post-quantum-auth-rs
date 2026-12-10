@@ -87,6 +87,7 @@
   </ul>
   <p>Some providers have no parameter that forces a new authentication. For such a provider, the round trip shows only that the provider session is still active.</p>
   <p><strong>A step-up must match the route</strong> (decided on 2026-12-07). The session records the assurance of its last step-up. A step-up with a second factor has assurance 2. A step-up with only a password, an email link or a provider has assurance 1.</p>
+  <p><strong>An email code in a step-up</strong> (decided on 2026-12-10). An email code is a second factor (<a href="two-factor.html#TFA-6">TFA-6</a>) only when the session has a first factor that is a password or a provider. Then the step-up has assurance 2. If the only first factor of the session is an email link or an email code, the step-up has assurance 1. The link and the code use the same mailbox. Thus they are not two independent factors (<a href="#SES-4">SES-4</a>).</p>
   <p>A route that must have assurance 2 accepts only a step-up at assurance 2. The admin routes are such routes (<a href="organizations.html#ADM-1">ADM-1</a>). For these routes, the <code>reauthentication_required</code> response lists only the second factors. Thus a person who has a live session and the password cannot use an admin route without the second factor.</p>
   <p>A fresh session is necessary for these operations:</p>
   <ul>
