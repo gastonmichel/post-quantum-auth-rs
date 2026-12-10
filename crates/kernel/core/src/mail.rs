@@ -26,7 +26,7 @@ pub trait Mailer: MaybeSend + MaybeSync {
     fn send<'a>(&'a self, message: &'a OutboundEmail) -> BoxFuture<'a, Result<(), DeliveryError>>;
 }
 
-/// The mailer could not send a message (ADP-18).
+/// The mailer did not send a message (ADP-18).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DeliveryError {

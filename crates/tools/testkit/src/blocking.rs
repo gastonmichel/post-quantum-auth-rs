@@ -1,4 +1,4 @@
-//! The blocking port that runs each job at once.
+//! The blocking port that runs each job immediately.
 
 use pqauth_core::ports::{Blocking, BlockingJob, BoxFuture};
 

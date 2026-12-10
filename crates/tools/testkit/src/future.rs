@@ -6,7 +6,7 @@ use core::task::{Context, Poll, Waker};
 
 /// Polls `future` one time. Gives its value if it is ready, and `None` if it is not.
 ///
-/// The fakes of this crate complete their futures at once. Thus a test can
+/// The fakes of this crate complete their futures immediately. Thus a test can
 /// call a port with no async runtime.
 pub fn now_or_never<F: Future>(future: F) -> Option<F::Output> {
     let mut future = pin!(future);
