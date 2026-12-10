@@ -364,13 +364,22 @@ impl SessionStore for PgStore {
     <li><strong>No objects outside the schema.</strong> pqauth creates no types, functions or extensions. Thus the schema contains all that pqauth owns in the database.</li>
     <li><strong>One CI job uses a schema that is not <code>public</code>.</strong> This job shows that no file names a schema.</li>
   </ul>
-  <p>We did not test the search path of a role through a connection pooler. This test is necessary before slice 1.1 is complete. We read the documentation of PostgreSQL and of PgBouncer on 2026-12-09, with these results:</p>
+  <p><strong>The search path through PgBouncer</strong> (tested on 2026-12-10). We tested the search path of a role through PgBouncer 1.26.1 in transaction mode, with PostgreSQL 17.12 and PostgreSQL 18.7. The pool had 2 server connections, and the two schemas each had a table with the same name. These are the results:</p>
   <ul>
-    <li>PostgreSQL applies a setting of a role when a session starts for that role.</li>
-    <li>PgBouncer keeps one pool for each pair of user and database, and each server connection logs in as that user. Thus the setting of the role applies to each server connection. This is our conclusion, and the PgBouncer page does not say it directly.</li>
-    <li>In transaction mode, PgBouncer does not support a <code>SET</code> at the session level. The migrations use <code>SET LOCAL</code>, which stays in one transaction.</li>
-    <li>From PostgreSQL 18, PgBouncer tracks <code>search_path</code> by default. Before version 18, PgBouncer can set the parameter back to "its default" for a client that did not send it. The page does not say if this default is the value of the role. The test must use PostgreSQL 17 and PostgreSQL 18.</li>
+    <li>A role with <code>ALTER ROLE … SET search_path</code>, and a role with the same name as the schema, find the tables of the schema on the two versions.</li>
+    <li><code>SET LOCAL</code> in a transaction does not change the search path of the next client, on the two versions. The migration runner uses only <code>SET LOCAL</code>.</li>
+    <li><strong>PostgreSQL 18:</strong> a <code>SET search_path</code> outside a transaction does not change the search path of the next client. PostgreSQL reports the parameter, and PgBouncer sets the value of the role again, with its default settings.</li>
+    <li><strong>PostgreSQL 17:</strong> a <code>SET search_path</code> outside a transaction stays on the server connection. The next client of the same role then read the table of the other schema, in 25 of 25 statements. <code>track_extra_parameters</code> does not correct this. <code>server_reset_query_always = 1</code> with <code>DISCARD ALL</code> corrects it.</li>
+    <li>A client that sends <code>search_path</code> as a startup parameter changes only its own search path. The next client gets the value of the role again.</li>
+    <li>After an <code>ALTER ROLE</code>, an open server connection keeps the old value. A new server connection gets the new value.</li>
   </ul>
+  <p>pqauth never sends a <code>SET</code> outside a transaction. Thus the risk on PostgreSQL 17 and earlier versions comes only from other code that uses the same database role. PgBouncer keeps one pool for each pair of user and database, so a different role has different server connections.</p>
+  <p>Before PostgreSQL 18, use one of these two configurations with PgBouncer in transaction mode. If you do not, a different client of the same role can change the schema that pqauth reads.</p>
+  <ul>
+    <li>Give pqauth its own database role, which no other code uses. We recommend this configuration for each deployment.</li>
+    <li>Set <code>server_reset_query_always = 1</code> in PgBouncer.</li>
+  </ul>
+  <p>The check at startup examines the schema one time. It does not find a search path that changes later. We did not test other poolers, and we did not test a server connection that was open before an <code>ALTER ROLE</code>.</p>
   <p class="why"><b>Why</b> The operator can give the database role of pqauth access to one schema only. The application can also keep its own role away from the tables of pqauth. A table of the application can still have a foreign key to <code>auth.pqauth_users</code>, because Postgres permits a reference between schemas.</p>
   <p class="alt"><b>Rejected</b> A schema name in the text of each statement, which the store adds at startup. This was the first proposal of this record. The checked macros do not permit it.</p>
 </article>
