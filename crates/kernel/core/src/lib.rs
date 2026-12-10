@@ -9,6 +9,7 @@
     )
 )]
 
+pub mod describe;
 mod error;
 pub mod mail;
 pub mod ports;
