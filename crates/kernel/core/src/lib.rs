@@ -23,7 +23,7 @@ pub mod operation;
 pub mod ports;
 pub mod route;
 pub mod session;
-mod sessions;
+pub mod sessions;
 pub mod sign_in;
 pub mod store;
 pub mod user;

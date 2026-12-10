@@ -1,12 +1,13 @@
 //! The test world of the kernel scenarios: an `Auth` value with the fake ports and the store in memory.
-#![allow(dead_code, unreachable_pub)]
+#![allow(dead_code, unreachable_pub, clippy::unused_self)]
 
 use core::time::Duration;
 use std::sync::Arc;
 
 use pqauth_core::ErrorCode;
 use pqauth_core::contracts::{
-    Authenticated, Contracts, FactorKind, FactorVerifier, GateDecision, SignInGate,
+    Authenticated, Contracts, FactorKind, FactorVerifier, GateDecision, KernelEvent, Listener,
+    SignInGate,
 };
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::operation::IssuedSession;
@@ -244,5 +245,79 @@ pub fn pending_challenge(world: &World, user: UserId) -> (ChallengeId, String, T
             ..
         }) => (challenge, binding.expose_secret().to_owned(), expires_at),
         _ => panic!("the sign-in did not ask for a challenge"),
+    }
+}
+
+impl World {
+    /// Signs the user in with an email link and the TOTP code, in a world with [`TwoFactor`]. Gives the session token.
+    pub fn signed_in_with_factor(&self, user: UserId) -> String {
+        use pqauth_core::operation::SessionEffect;
+        use pqauth_core::sign_in::{VerifyChallengeInput, verify_challenge};
+
+        let (id, binding, _) = pending_challenge(self, user);
+        let cx = self.cx(caller_with_binding(&binding));
+        let input = VerifyChallengeInput {
+            method: FactorKind::Totp,
+            token: None,
+        };
+        let reply = now_or_never(verify_challenge(
+            &cx,
+            id,
+            &input,
+            RawInput { body: GOOD_CODE },
+        ))
+        .unwrap()
+        .unwrap();
+        let SessionEffect::Issue(issued) = reply.effects.session else {
+            panic!("the reply does not issue the session");
+        };
+        issued.token.expose_secret().to_owned()
+    }
+}
+
+/// A listener that keeps each kernel event.
+#[derive(Default)]
+pub struct EventLog(std::sync::Mutex<Vec<KernelEvent>>);
+
+impl EventLog {
+    pub fn events(&self) -> Vec<KernelEvent> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl Listener for EventLog {
+    fn on<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        event: &'a KernelEvent,
+    ) -> BoxFuture<'a, Result<(), AuthError>> {
+        self.0.lock().unwrap().push(event.clone());
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// A feature that registers an [`EventLog`] as a listener.
+pub struct Listening(pub Arc<EventLog>);
+
+impl Feature for Listening {
+    fn id(&self) -> FeatureId {
+        FeatureId::Credentials
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.listener(self.0.clone());
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
     }
 }

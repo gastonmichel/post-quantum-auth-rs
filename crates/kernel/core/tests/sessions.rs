@@ -12,9 +12,9 @@ use core::time::Duration;
 
 use world::{World, caller_with_token};
 
-const MINUTE: Duration = Duration::from_secs(60);
-const HOUR: Duration = Duration::from_secs(3600);
-const DAY: Duration = Duration::from_secs(86_400);
+const MINUTE: Duration = Duration::from_mins(1);
+const HOUR: Duration = Duration::from_hours(1);
+const DAY: Duration = Duration::from_hours(24);
 
 #[test]
 fn ses_1_a_session_token_is_pqs_and_43_characters() {
@@ -56,7 +56,7 @@ fn ses_1_a_malformed_or_unknown_token_gives_an_anonymous_request() {
 fn ses_2_a_session_ends_after_the_idle_timeout_with_no_use() {
     let world = World::new();
     let issued = world.sign_in(world.user(1));
-    world.advance(7 * DAY - Duration::from_secs(1));
+    world.advance((7 * DAY).checked_sub(Duration::from_secs(1)).unwrap());
     assert!(
         world
             .cx_with_token(issued.token.expose_secret())

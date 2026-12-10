@@ -126,7 +126,7 @@ fn api_7_a_browser_gets_the_binding_in_a_cookie_and_never_in_the_body() {
     assert_eq!(cookie.name, CHALLENGE_COOKIE);
     assert_eq!(cookie.name, "__Host-pqauth.challenge");
     assert_eq!(cookie.value.as_deref(), Some(binding.as_str()));
-    assert_eq!(cookie.max_age, Duration::from_secs(15 * 60));
+    assert_eq!(cookie.max_age, Duration::from_mins(15));
     assert!(!format!("{cookie:?}").contains(&binding));
 }
 
@@ -226,7 +226,7 @@ fn api_7_a_wrong_binding_does_not_show_that_the_challenge_expired_or_was_consume
     let result = verify(&world, Caller::default(), id, GOOD_CODE);
     assert_eq!(code_of(result), ErrorCode::NotFound);
     let (expired, _, _) = pending_challenge(&world, user);
-    world.advance(Duration::from_secs(3600));
+    world.advance(Duration::from_hours(1));
     let result = verify(&world, Caller::default(), expired, GOOD_CODE);
     assert_eq!(code_of(result), ErrorCode::NotFound);
 }
@@ -264,7 +264,7 @@ fn api_7_with_the_correct_binding_an_expired_or_consumed_challenge_is_gone() {
     let result = verify(&world, caller_with_binding(&binding), id, GOOD_CODE);
     assert_eq!(code_of(result), ErrorCode::ChallengeConsumed);
     let (expired, binding, _) = pending_challenge(&world, user);
-    world.advance(Duration::from_secs(15 * 60));
+    world.advance(Duration::from_mins(15));
     let result = verify(&world, caller_with_binding(&binding), expired, GOOD_CODE);
     assert_eq!(code_of(result), ErrorCode::ChallengeExpired);
 }

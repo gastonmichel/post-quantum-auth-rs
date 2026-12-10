@@ -117,8 +117,7 @@ impl MemoryStore {
         self.lock()
             .sessions
             .get(&id)
-            .map(|row| row.methods.clone())
-            .unwrap_or_default()
+            .map_or_else(Vec::new, |row| row.methods.clone())
     }
 
     /// Gives a copy of each device of `user`, also the expired devices.
@@ -226,10 +225,11 @@ impl SessionStore for MemoryStore {
         row.session.assurance = rotation.assurance;
         row.session.fresh_assurance = rotation.fresh_assurance;
         row.session.classical = rotation.classical;
-        let method = rotation.method;
-        match row.methods.iter_mut().find(|m| m.method == method.method) {
-            Some(existing) => *existing = method,
-            None => row.methods.push(method),
+        if let Some(method) = rotation.method {
+            match row.methods.iter_mut().find(|m| m.method == method.method) {
+                Some(existing) => *existing = method,
+                None => row.methods.push(method),
+            }
         }
         ready(Ok(true))
     }

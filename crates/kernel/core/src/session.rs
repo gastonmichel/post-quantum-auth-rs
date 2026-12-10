@@ -192,8 +192,9 @@ pub struct Rotation {
     pub fresh_assurance: u8,
     /// `true` when one method of the session is classical after the change.
     pub classical: bool,
-    /// The method that the user used. If the session has the method, the store updates its time.
-    pub method: MethodRecord,
+    /// The method that the user used, if the change is a proof of presence.
+    /// If the session has the method, the store updates its time.
+    pub method: Option<MethodRecord>,
 }
 
 /// The repository trait of the session tables (STO-2).

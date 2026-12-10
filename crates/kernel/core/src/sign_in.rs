@@ -428,7 +428,7 @@ pub async fn verify_challenge(
 }
 
 /// Gives the session method of a second factor, or `None` for a kind that is not a second factor of milestone 1.
-fn second_factor(kind: FactorKind) -> Option<AuthMethod> {
+pub(crate) fn second_factor(kind: FactorKind) -> Option<AuthMethod> {
     match kind {
         FactorKind::Totp => Some(AuthMethod::Totp),
         FactorKind::RecoveryCode => Some(AuthMethod::RecoveryCode),
