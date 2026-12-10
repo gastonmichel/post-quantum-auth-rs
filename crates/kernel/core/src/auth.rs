@@ -31,6 +31,7 @@ use crate::ports::{
 use crate::route::{Route, RouteProblem, check_routes};
 use crate::session::{SessionConfig, SessionStore};
 use crate::user::UserStore;
+use crate::users::SignUpMode;
 
 /// The kernel repository traits, together (ARC-3, STO-2).
 ///
@@ -79,6 +80,7 @@ struct Inner {
     sessions: SessionConfig,
     rate_limits: RateLimits,
     counters: Counters,
+    sign_up_mode: SignUpMode,
 }
 
 /// The handle of pqauth. It has no type parameters, and a clone of it costs little (ARC-3).
@@ -101,6 +103,7 @@ impl Auth {
             features: Vec::new(),
             sessions: SessionConfig::default(),
             rate_limits: RateLimits::default(),
+            sign_up_mode: SignUpMode::default(),
         }
     }
 
@@ -200,6 +203,12 @@ impl Auth {
         &self.0.rate_limits
     }
 
+    /// Gives the sign-up mode (ARC-13).
+    #[must_use]
+    pub fn sign_up_mode(&self) -> SignUpMode {
+        self.0.sign_up_mode
+    }
+
     /// Gives the counters over the key-value port (STO-8).
     pub(crate) fn counters(&self) -> &Counters {
         &self.0.counters
@@ -234,6 +243,7 @@ pub struct AuthBuilder<U, S> {
     features: Vec<Arc<dyn Feature>>,
     sessions: SessionConfig,
     rate_limits: RateLimits,
+    sign_up_mode: SignUpMode,
 }
 
 impl<U, S> AuthBuilder<U, S> {
@@ -251,6 +261,7 @@ impl<U, S> AuthBuilder<U, S> {
             features: self.features,
             sessions: self.sessions,
             rate_limits: self.rate_limits,
+            sign_up_mode: self.sign_up_mode,
         }
     }
 
@@ -318,6 +329,13 @@ impl<U, S> AuthBuilder<U, S> {
     #[must_use]
     pub fn rate_limits(mut self, limits: RateLimits) -> Self {
         self.rate_limits = limits;
+        self
+    }
+
+    /// Sets the sign-up mode (ARC-13). The default is [`SignUpMode::Open`].
+    #[must_use]
+    pub fn sign_up_mode(mut self, mode: SignUpMode) -> Self {
+        self.sign_up_mode = mode;
         self
     }
 
@@ -406,6 +424,7 @@ impl AuthBuilder<BaseUrl, WithStore> {
             sessions: self.sessions,
             rate_limits: self.rate_limits,
             counters,
+            sign_up_mode: self.sign_up_mode,
         })))
     }
 }

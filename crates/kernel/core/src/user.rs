@@ -22,4 +22,14 @@ pub struct User {
 pub trait UserStore: MaybeSend + MaybeSync {
     /// Finds the user `id`. One statement. Gives `None` for a deleted user (STO-19).
     fn find_user(&self, id: UserId) -> BoxFuture<'_, Result<Option<User>, StoreError>>;
+
+    /// Writes the new user `user`, created at `created_at`. One statement (ARC-13).
+    ///
+    /// Gives [`StoreError::Constraint`] when a user with the same identifier
+    /// or the same email address exists.
+    fn create_user<'a>(
+        &'a self,
+        user: &'a User,
+        created_at: Timestamp,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
 }

@@ -46,7 +46,6 @@ CRY-13 not yet implemented: issue 42
 CRY-10 not yet implemented: issue 40
 ARC-8 not yet implemented: issue 20
 ARC-12 not yet implemented: issue 20
-ARC-13 not yet implemented: issue 19
 ARC-11 not yet implemented: issue 20
 API-1 not yet implemented: issue 21
 API-3 not yet implemented: issue 21

@@ -31,6 +31,7 @@ pub mod sessions;
 pub mod sign_in;
 pub mod store;
 pub mod user;
+pub mod users;
 
 pub use auth::{
     Auth, AuthBuilder, BaseUrl, ConfigError, ConfigProblem, NoBaseUrl, NoStore, Runtime, Store,

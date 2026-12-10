@@ -140,6 +140,30 @@ impl UserStore for MemoryStore {
     fn find_user(&self, id: UserId) -> BoxFuture<'_, Result<Option<User>, StoreError>> {
         ready(Ok(self.lock().live_user(id).cloned()))
     }
+
+    fn create_user<'a>(
+        &'a self,
+        user: &'a User,
+        _created_at: Timestamp,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        let mut state = self.lock();
+        let duplicate = state.users.contains_key(&user.id)
+            || state
+                .users
+                .values()
+                .any(|row| user.email.is_some() && row.user.email == user.email);
+        if duplicate {
+            return ready(Err(StoreError::Constraint));
+        }
+        state.users.insert(
+            user.id,
+            UserRow {
+                user: user.clone(),
+                deleted: false,
+            },
+        );
+        ready(Ok(()))
+    }
 }
 
 impl SessionStore for MemoryStore {
@@ -479,6 +503,38 @@ mod tests {
             known_device: None,
             binding_digest: TokenDigest::from_bytes([7; 32]),
         }
+    }
+
+    fn new_user(n: u8, email: &str) -> User {
+        User {
+            id: pqauth_types::UserId::new(at(0), [n; 10]).unwrap(),
+            email: Some(pqauth_types::Email::new(email)),
+            email_verified_at: None,
+            name: None,
+        }
+    }
+
+    #[test]
+    fn arc_13_the_store_creates_a_user_and_refuses_a_second_user_with_the_same_address() {
+        let store = MemoryStore::new();
+        let ada = new_user(1, "ada@example.com");
+        now_or_never(store.create_user(&ada, at(0)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            now_or_never(store.find_user(ada.id)).unwrap(),
+            Ok(Some(ada.clone()))
+        );
+        let copy = new_user(2, "ada@example.com");
+        assert_eq!(
+            now_or_never(store.create_user(&copy, at(0))).unwrap(),
+            Err(StoreError::Constraint)
+        );
+        assert_eq!(
+            now_or_never(store.create_user(&ada, at(0))).unwrap(),
+            Err(StoreError::Constraint)
+        );
+        assert_eq!(now_or_never(store.find_user(copy.id)).unwrap(), Ok(None));
     }
 
     #[test]
