@@ -44,7 +44,6 @@ QA-1 no behavior
 WS-3 not yet implemented: issue 31
 CRY-13 not yet implemented: issue 42
 CRY-10 not yet implemented: issue 40
-ARC-6 not yet implemented: issue 17
 ARC-7 not yet implemented: issue 19
 ARC-8 not yet implemented: issue 20
 ARC-12 not yet implemented: issue 20
@@ -53,7 +52,6 @@ ARC-11 not yet implemented: issue 20
 API-1 not yet implemented: issue 21
 API-3 not yet implemented: issue 21
 API-6 not yet implemented: issue 21
-API-7 not yet implemented: issue 17
 API-8 not yet implemented: issue 21
 API-9 not yet implemented: issue 21
 API-11 not yet implemented: issue 39
@@ -67,7 +65,6 @@ STO-8 not yet implemented: issue 19
 STO-9 not yet implemented: issue 25
 STO-10 not yet implemented: issue 24
 STO-11 not yet implemented: issue 23
-STO-12 not yet implemented: issue 17
 STO-14 not yet implemented: issue 23
 STO-19 not yet implemented: issue 23
 STO-15 not yet implemented: issue 23
@@ -133,16 +130,6 @@ PWL-4 not yet implemented: issue 40
 PWL-7 not yet implemented: issue 40
 PLT-2 not yet implemented: issue 20
 PLT-3 not yet implemented: issue 31
-SES-1 not yet implemented: issue 16
-SES-2 not yet implemented: issue 16
-SES-3 not yet implemented: issue 16
-SES-4 not yet implemented: issue 16
-SES-5 not yet implemented: issue 16
-SES-6 not yet implemented: issue 16
-SES-10 not yet implemented: issue 18
-SES-11 not yet implemented: issue 18
-SES-12 not yet implemented: issue 18
-SES-8 not yet implemented: issue 16
 TOK-1 not yet implemented: issue 42
 TOK-4 not yet implemented: issue 10
 TOK-5 not yet implemented: issue 42

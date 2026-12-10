@@ -19,6 +19,7 @@ pub mod devices;
 mod error;
 pub mod feature;
 mod kernel;
+pub mod kernel_routes;
 pub mod mail;
 pub mod operation;
 pub mod ports;
