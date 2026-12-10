@@ -14,5 +14,6 @@ mod error;
 pub mod mail;
 pub mod operation;
 pub mod ports;
+pub mod route;
 
 pub use error::{AuthError, BoxError, ErrorCategory, ErrorCode, FieldError};
