@@ -178,7 +178,7 @@ pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
   <thead><tr><th>Kind</th><th>Wire form</th><th>Used for</th></tr></thead>
   <tbody>
   <tr><td>Session</td><td><code>pqs_</code> + 43 base64url characters</td><td>Session cookie value and bearer token</td></tr>
-  <tr><td>One-time link or code token</td><td><code>pqc_</code> + 43 characters</td><td>Email verification, password reset, magic link</td></tr>
+  <tr><td>One-time link or code token</td><td><code>pqc_</code> + 43 characters</td><td>Email verification, password reset, magic link, the binding of a pending sign-in challenge (<a href="06-http-api.html#API-7">API-7</a>)</td></tr>
   <tr><td>API key of a user</td><td><code>pqk_</code> + 43 characters</td><td>Programmatic access</td></tr>
   <tr><td>API key of an organization</td><td><code>pqo_</code> + 43 characters</td><td>Programmatic access for an organization (<a href="features/tokens.html#AKY-3">AKY-3</a>)</td></tr>
   <tr><td>Known-device token</td><td><code>pqd_</code> + 43 characters</td><td>The cookie of a known browser (<a href="features/sessions.html#SES-10">SES-10</a>)</td></tr>

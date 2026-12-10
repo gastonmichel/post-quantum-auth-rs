@@ -146,7 +146,7 @@
 <tr><td><code>GET /v1/user/identities</code></td><td>session</td><td>Linked providers: id, provider, email at provider, linked at</td></tr>
 <tr><td><code>DELETE /v1/user/identities/{id}</code></td><td>fresh session</td><td><code>204</code></td></tr>
 </tbody></table></div>
-<p>If the user must give a second factor, the callback redirects to the challenge page of the application with the challenge identifier. Then the flow continues as in <a href="../06-http-api.html#API-7">API-7</a>.</p>
+<p>If the user must give a second factor, the callback redirects to the challenge page of the application with the challenge identifier. The same redirect sets the binding cookie of the challenge. Then the flow continues as in <a href="../06-http-api.html#API-7">API-7</a>.</p>
 
 <h2>Data</h2>
 <div class="scroll"><table>

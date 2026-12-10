@@ -254,7 +254,7 @@ impl SessionStore for PgStore {
   <div class="scroll"><table>
   <thead><tr><th>Owner</th><th>Table</th><th>Columns after <code>challenge_id</code></th></tr></thead>
   <tbody>
-  <tr><td>kernel</td><td><code>pqauth_pending_sign_ins</code></td><td>The first method, its strength and its time, the <code>persistent</code> flag, and the known device (nullable). The pending second factor and the device confirmation use this table.</td></tr>
+  <tr><td>kernel</td><td><code>pqauth_pending_sign_ins</code></td><td>The first method, its strength and its time, the <code>persistent</code> flag, the known device (nullable), and the digest of the binding secret (<a href="06-http-api.html#API-7">API-7</a>). The pending second factor and the device confirmation use this table.</td></tr>
   <tr><td>credentials</td><td><code>pqauth_pending_sign_ups</code></td><td>The address, the name (nullable), and the digest of the invitation token (nullable)</td></tr>
   <tr><td>credentials</td><td><code>pqauth_pending_email_changes</code></td><td>The new address and its normalized form</td></tr>
   <tr><td>passwordless</td><td><code>pqauth_pending_email_sign_ins</code></td><td>The address, and the name (nullable) for a new user</td></tr>
