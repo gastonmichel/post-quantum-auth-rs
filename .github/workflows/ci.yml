@@ -12,6 +12,8 @@ on:
   # The advisory check runs one time each day (DEP-3).
   schedule:
     - cron: "17 6 * * *"
+  # A person can start all jobs by hand, the advisory check included (QA-14).
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -134,6 +136,22 @@ jobs:
       - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
       - run: nix develop path:.#${{ matrix.shell }} -c cargo build --workspace --exclude xtask --exclude pqauth-store-postgres --target wasm32-unknown-unknown --locked
 
+  # The tests of the foundation crates run on wasm32-wasip1 in wasmtime (QA-1). The tests read
+  # their corpus files with absolute paths. Thus the runner gives the guest the checkout directory.
+  wasm32-wasip1:
+    name: Tests on wasm32-wasip1 (wasmtime)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
+      - run: nix develop path:. -c wasmtime --version
+      - run: nix develop path:. -c cargo test --locked --target wasm32-wasip1 -p pqauth-types -p pqauth-codec -p pqauth-crypto -p pqauth-jose
+        env:
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime run --dir=${{ github.workspace }}::${{ github.workspace }}
+
   supply-chain:
     name: Supply chain (cargo deny, cargo vet, allowlist)
     runs-on: ubuntu-24.04
@@ -149,7 +167,7 @@ jobs:
 
   advisories:
     name: Advisories (cargo deny)
-    if: github.event_name == 'schedule'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
