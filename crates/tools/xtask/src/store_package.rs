@@ -11,6 +11,18 @@ use std::process::Command;
 /// The store crate that the check packs.
 pub const PACKAGE: &str = "pqauth-store-postgres";
 
+/// The workspace crates that the store crate needs. They are not on crates.io yet.
+/// Thus the check packs them with the store crate, and the sample application
+/// patches each one to its packed files.
+pub const INTERNAL_DEPENDENCIES: [&str; 6] = [
+    "pqauth-store-sql",
+    "pqauth-core",
+    "pqauth-types",
+    "pqauth-rt",
+    "pqauth-codec",
+    "pqauth-crypto",
+];
+
 /// A database URL that points to a closed port.
 pub const CLOSED_PORT_URL: &str = "postgres://127.0.0.1:1/x";
 
@@ -80,9 +92,29 @@ const MACRO_VARIABLES: [&str; 3] = [
 /// Gives the path of the file that `cargo package --target-dir target` writes.
 #[must_use]
 pub fn package_file(target: &Path, version: &str) -> PathBuf {
+    crate_file(target, PACKAGE, version)
+}
+
+/// Gives the path of the file of the packed crate `name`.
+#[must_use]
+pub fn crate_file(target: &Path, name: &str, version: &str) -> PathBuf {
     target
         .join("package")
-        .join(format!("{PACKAGE}-{version}.crate"))
+        .join(format!("{name}-{version}.crate"))
+}
+
+/// Gives the arguments of `cargo package`: the store crate and each internal dependency.
+///
+/// With `--exclude-lockfile`, cargo does not resolve the dependencies of a packed crate.
+/// Thus a dev-dependency on `pqauth-testkit`, which is not on crates.io, does not stop it.
+#[must_use]
+pub fn package_args() -> Vec<&'static str> {
+    [PACKAGE]
+        .into_iter()
+        .chain(INTERNAL_DEPENDENCIES)
+        .flat_map(|name| ["--package", name])
+        .chain(["--exclude-lockfile"])
+        .collect()
 }
 
 /// Gives the manifest of the sample application. The application is next to the
@@ -99,7 +131,13 @@ pub fn sample_manifest(version: &str) -> String {
          [workspace]\n\
          \n\
          [dependencies]\n\
-         {PACKAGE} = {{ path = \"../{PACKAGE}-{version}\" }}\n"
+         {PACKAGE} = {{ path = \"../{PACKAGE}-{version}\" }}\n\
+         \n\
+         [patch.crates-io]\n{}",
+        INTERNAL_DEPENDENCIES
+            .iter()
+            .map(|name| format!("{name} = {{ path = \"../{name}-{version}\" }}\n"))
+            .collect::<String>()
     )
 }
 
@@ -220,6 +258,38 @@ mod tests {
         assert!(
             manifest
                 .contains("pqauth-store-postgres = { path = \"../pqauth-store-postgres-0.0.0\" }")
+        );
+    }
+
+    #[test]
+    fn qa_12_the_sample_application_patches_each_internal_dependency_to_its_packed_crate() {
+        let manifest = sample_manifest("0.0.0");
+        assert!(manifest.contains("\n[patch.crates-io]\n"));
+        for name in INTERNAL_DEPENDENCIES {
+            assert!(
+                manifest.contains(&format!("{name} = {{ path = \"../{name}-0.0.0\" }}")),
+                "{name}"
+            );
+        }
+        assert!(INTERNAL_DEPENDENCIES.contains(&"pqauth-core"));
+        // A test crate never comes into the build of an application (QA-13).
+        assert!(!manifest.contains("pqauth-testkit"));
+    }
+
+    #[test]
+    fn qa_12_cargo_package_packs_the_store_crate_and_each_internal_dependency() {
+        let args = package_args();
+        assert_eq!(args.len(), 2 * (1 + INTERNAL_DEPENDENCIES.len()) + 1);
+        assert_eq!(args.last(), Some(&"--exclude-lockfile"));
+        for name in [PACKAGE].iter().chain(INTERNAL_DEPENDENCIES.iter()) {
+            assert!(
+                args.windows(2).any(|pair| pair == ["--package", *name]),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            crate_file(Path::new("/r/target"), "pqauth-core", "0.0.0"),
+            Path::new("/r/target/package/pqauth-core-0.0.0.crate")
         );
     }
 
