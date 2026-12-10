@@ -1,0 +1,249 @@
+//! The operations and the route table of the kernel (API-10, the kernel routes of the HTTP API page).
+//!
+//! The HTTP binding maps each route to the typed function of its operation:
+//! [`sessions`](crate::sessions), [`devices`](crate::devices) and
+//! [`sign_in`](crate::sign_in). Each function also examines the requirement
+//! of its route itself.
+
+use crate::devices::{DenySignInInput, DeviceList};
+use crate::error::ErrorCode;
+use crate::operation::{Operation, OperationId};
+use crate::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
+use crate::sessions::{CurrentSession, ReauthenticateInput, RevokeSessionsInput, SessionList};
+use crate::sign_in::{SignInOutput, VerifyChallengeInput};
+
+macro_rules! operations {
+    ($($(#[$doc:meta])* $name:ident = $id:literal, $input:ty => $output:ty;)+) => {$(
+        $(#[$doc])*
+        #[derive(Debug)]
+        pub struct $name;
+
+        impl Operation for $name {
+            const ID: OperationId = OperationId::new($id);
+            type Input = $input;
+            type Output = $output;
+        }
+    )+};
+}
+
+operations! {
+    /// `GET /v1/session` (API-13).
+    GetSession = "kernel.get_session", () => CurrentSession;
+    /// `DELETE /v1/session` (SES-6).
+    SignOut = "kernel.sign_out", () => ();
+    /// `GET /v1/sessions` (SES-6).
+    ListSessions = "kernel.list_sessions", () => SessionList;
+    /// `DELETE /v1/sessions/{id}` (SES-6).
+    RevokeSession = "kernel.revoke_session", () => ();
+    /// `POST /v1/sessions/revoke` (SES-6).
+    RevokeSessions = "kernel.revoke_sessions", RevokeSessionsInput => ();
+    /// `GET /v1/devices` (SES-11).
+    ListDevices = "kernel.list_devices", () => DeviceList;
+    /// `DELETE /v1/devices/{id}` (SES-11).
+    RevokeDevice = "kernel.revoke_device", () => ();
+    /// `POST /v1/reauthenticate` (SES-5).
+    Reauthenticate = "kernel.reauthenticate", ReauthenticateInput => CurrentSession;
+    /// `POST /v1/challenges/{id}/verify` (API-7).
+    VerifyChallenge = "kernel.verify_challenge", VerifyChallengeInput => SignInOutput;
+    /// `POST /v1/challenges/{id}/deny`: the "this was not me" option (SES-11).
+    DenySignIn = "kernel.deny_sign_in", DenySignInInput => ();
+}
+
+const fn route<O: Operation>(
+    method: Method,
+    path: &'static str,
+    input: InputSource,
+    requires: Requirement,
+    rate_class: RateClass,
+    describe: fn() -> OperationDoc,
+) -> Route {
+    Route {
+        method,
+        path,
+        operation: O::ID,
+        input,
+        requires,
+        rate_class,
+        browser_only: false,
+        describe,
+    }
+}
+
+const SESSION_ERRORS: &[ErrorCode] = &[ErrorCode::Unauthenticated];
+const FRESH_ERRORS: &[ErrorCode] = &[
+    ErrorCode::Unauthenticated,
+    ErrorCode::ReauthenticationRequired,
+    ErrorCode::NotFound,
+];
+const VERIFY_ERRORS: &[ErrorCode] = &[
+    ErrorCode::NotFound,
+    ErrorCode::WrongBrowser,
+    ErrorCode::ChallengeExpired,
+    ErrorCode::ChallengeConsumed,
+    ErrorCode::InvalidToken,
+    ErrorCode::ValidationFailed,
+    ErrorCode::HandoffRequired,
+];
+
+/// The kernel routes (the HTTP API page). The verify route checks the binding secret itself (API-7).
+pub static KERNEL_ROUTES: [Route; 10] = [
+    route::<GetSession>(
+        Method::Get,
+        "/v1/session",
+        InputSource::None,
+        Requirement::Anonymous,
+        RateClass::Default,
+        || OperationDoc::of::<GetSession>("Gives the current session and user.", &[]),
+    ),
+    route::<SignOut>(
+        Method::Delete,
+        "/v1/session",
+        InputSource::None,
+        Requirement::Session,
+        RateClass::Default,
+        || OperationDoc::of::<SignOut>("Signs out.", SESSION_ERRORS),
+    ),
+    route::<ListSessions>(
+        Method::Get,
+        "/v1/sessions",
+        InputSource::None,
+        Requirement::FreshSession,
+        RateClass::Default,
+        || OperationDoc::of::<ListSessions>("Lists the sessions of the user.", FRESH_ERRORS),
+    ),
+    route::<RevokeSession>(
+        Method::Delete,
+        "/v1/sessions/{id}",
+        InputSource::Path,
+        Requirement::FreshSession,
+        RateClass::Default,
+        || OperationDoc::of::<RevokeSession>("Revokes one session by identifier.", FRESH_ERRORS),
+    ),
+    route::<RevokeSessions>(
+        Method::Post,
+        "/v1/sessions/revoke",
+        InputSource::Json,
+        Requirement::FreshSession,
+        RateClass::Default,
+        || {
+            OperationDoc::of::<RevokeSessions>(
+                "Revokes all sessions, or all sessions except the current one.",
+                FRESH_ERRORS,
+            )
+        },
+    ),
+    route::<ListDevices>(
+        Method::Get,
+        "/v1/devices",
+        InputSource::None,
+        Requirement::Session,
+        RateClass::Default,
+        || OperationDoc::of::<ListDevices>("Lists the known devices of the user.", SESSION_ERRORS),
+    ),
+    route::<RevokeDevice>(
+        Method::Delete,
+        "/v1/devices/{id}",
+        InputSource::Path,
+        Requirement::FreshSession,
+        RateClass::Default,
+        || OperationDoc::of::<RevokeDevice>("Revokes one known device.", FRESH_ERRORS),
+    ),
+    route::<Reauthenticate>(
+        Method::Post,
+        "/v1/reauthenticate",
+        InputSource::Json,
+        Requirement::Session,
+        RateClass::Credential,
+        || {
+            OperationDoc::of::<Reauthenticate>(
+                "Proves presence again to make the session fresh.",
+                &[ErrorCode::Unauthenticated, ErrorCode::ValidationFailed],
+            )
+        },
+    ),
+    route::<VerifyChallenge>(
+        Method::Post,
+        "/v1/challenges/{id}/verify",
+        InputSource::Json,
+        Requirement::Anonymous,
+        RateClass::Credential,
+        || {
+            OperationDoc::of::<VerifyChallenge>(
+                "Answers a pending challenge with a factor.",
+                VERIFY_ERRORS,
+            )
+        },
+    ),
+    route::<DenySignIn>(
+        Method::Post,
+        "/v1/challenges/{id}/deny",
+        InputSource::Json,
+        Requirement::Anonymous,
+        RateClass::Credential,
+        || {
+            OperationDoc::of::<DenySignIn>(
+                "Cancels a sign-in that the user did not start, and makes a password reset necessary.",
+                &[ErrorCode::NotFound],
+            )
+        },
+    ),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::route::check_routes;
+
+    fn find(method: Method, path: &str) -> &'static Route {
+        KERNEL_ROUTES
+            .iter()
+            .find(|route| route.method == method && route.path == path)
+            .unwrap()
+    }
+
+    #[test]
+    fn api_7_the_kernel_routes_have_the_verify_route_of_each_challenge() {
+        let verify = find(Method::Post, "/v1/challenges/{id}/verify");
+        assert_eq!(verify.operation, VerifyChallenge::ID);
+        assert_eq!(verify.requires, Requirement::Anonymous);
+        let doc = (verify.describe)();
+        assert!(doc.errors.contains(&ErrorCode::NotFound));
+        assert!(doc.errors.contains(&ErrorCode::WrongBrowser));
+        assert_eq!(check_routes(&KERNEL_ROUTES), []);
+    }
+
+    #[test]
+    fn ses_6_the_session_routes_have_the_access_of_the_kernel_route_table() {
+        let table = [
+            (Method::Get, "/v1/session", Requirement::Anonymous),
+            (Method::Delete, "/v1/session", Requirement::Session),
+            (Method::Get, "/v1/sessions", Requirement::FreshSession),
+            (
+                Method::Delete,
+                "/v1/sessions/{id}",
+                Requirement::FreshSession,
+            ),
+            (
+                Method::Post,
+                "/v1/sessions/revoke",
+                Requirement::FreshSession,
+            ),
+            (Method::Post, "/v1/reauthenticate", Requirement::Session),
+        ];
+        for (method, path, requires) in table {
+            assert_eq!(find(method, path).requires, requires, "{path}");
+        }
+    }
+
+    #[test]
+    fn ses_11_the_device_routes_need_a_session_to_list_and_a_fresh_session_to_revoke() {
+        assert_eq!(
+            find(Method::Get, "/v1/devices").requires,
+            Requirement::Session
+        );
+        assert_eq!(
+            find(Method::Delete, "/v1/devices/{id}").requires,
+            Requirement::FreshSession
+        );
+    }
+}

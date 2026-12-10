@@ -1,0 +1,350 @@
+//! The scenarios of the sign-in result, the challenge store and the binding secret
+//! (ARC-5, ARC-6, API-7, STO-12, CRY-7, SES-3).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+mod world;
+
+use core::time::Duration;
+
+use pqauth_core::contracts::{Authenticated, FactorKind};
+use pqauth_core::feature::RawInput;
+use pqauth_core::operation::{Reply, SessionEffect};
+use pqauth_core::session::{AuthMethod, Strength};
+use pqauth_core::sign_in::{
+    CHALLENGE_COOKIE, SignInOutcome, SignInOutput, VerifyChallengeInput, sign_in_reply,
+    verify_challenge,
+};
+use pqauth_core::{AuthError, Caller, ErrorCode, Transport};
+use pqauth_testkit::now_or_never;
+use pqauth_types::ChallengeId;
+use world::{Banned, GOOD_CODE, TwoFactor, World, caller_with_binding, pending_challenge};
+
+fn two_factor_world() -> World {
+    World::with(|builder| builder.feature(TwoFactor))
+}
+
+fn totp() -> VerifyChallengeInput {
+    VerifyChallengeInput {
+        method: FactorKind::Totp,
+        token: None,
+    }
+}
+
+fn verify(
+    world: &World,
+    caller: Caller,
+    id: ChallengeId,
+    code: &[u8],
+) -> Result<Reply<SignInOutput>, AuthError> {
+    let cx = world.cx(caller);
+    now_or_never(verify_challenge(&cx, id, &totp(), RawInput { body: code })).unwrap()
+}
+
+fn code_of(result: Result<Reply<SignInOutput>, AuthError>) -> ErrorCode {
+    result.unwrap_err().code()
+}
+
+#[test]
+fn arc_5_a_gate_that_refuses_stops_the_sign_in() {
+    let world = World::with(|builder| builder.feature(Banned));
+    let user = world.user(1);
+    let attempt = Authenticated::new(user).method(AuthMethod::EmailLink, Strength::Symmetric);
+    let error = world
+        .complete(&world.cx(Caller::default()), attempt)
+        .unwrap_err();
+    assert_eq!(error.code(), ErrorCode::PermissionDenied);
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+#[test]
+fn arc_5_a_gate_that_asks_for_a_factor_gives_a_challenge_and_no_session() {
+    let world = two_factor_world();
+    let user = world.user(1);
+    let attempt = Authenticated::new(user).method(AuthMethod::EmailLink, Strength::Symmetric);
+    let outcome = world
+        .complete(&world.cx(Caller::default()), attempt)
+        .unwrap();
+    let SignInOutcome::ChallengeRequired {
+        challenge,
+        binding,
+        methods,
+        expires_at,
+    } = outcome
+    else {
+        panic!("the sign-in did not ask for a challenge");
+    };
+    assert_eq!(methods, [FactorKind::Totp]);
+    assert!(binding.expose_secret().starts_with("pqc_"));
+    assert!(expires_at > world.now());
+    assert_eq!(world.ports.store.session_count(user), 0);
+    let row = world.ports.store.challenge(challenge).unwrap();
+    assert_eq!(row.user_id, Some(user));
+    assert_eq!(row.attempts, 0);
+}
+
+#[test]
+fn sto_12_the_pending_sign_in_row_keeps_the_first_method_and_only_the_digest_of_the_binding() {
+    use pqauth_core::challenge::ChallengeStore;
+    use pqauth_crypto::token::{SecretToken, TokenKind, digest};
+
+    let world = two_factor_world();
+    let user = world.user(1);
+    let (id, binding, _) = pending_challenge(&world, user);
+    let (_, pending) = now_or_never(world.ports.store.find_pending_sign_in(id))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(pending.first.method, AuthMethod::EmailLink);
+    let token = SecretToken::parse(TokenKind::OneTime, &binding).unwrap();
+    assert_eq!(pending.binding_digest.as_bytes(), digest(&token).as_bytes());
+}
+
+#[test]
+fn api_7_a_browser_gets_the_binding_in_a_cookie_and_never_in_the_body() {
+    let world = two_factor_world();
+    let user = world.user(1);
+    let attempt = Authenticated::new(user).method(AuthMethod::EmailLink, Strength::Symmetric);
+    let cx = world.cx(Caller::default());
+    let outcome = world.complete(&cx, attempt).unwrap();
+    let SignInOutcome::ChallengeRequired { ref binding, .. } = outcome else {
+        panic!("the sign-in did not ask for a challenge");
+    };
+    let binding = binding.expose_secret().to_owned();
+    let reply = sign_in_reply(&cx, outcome).unwrap();
+    let body = serde_json::to_value(&reply.body).unwrap();
+    assert_eq!(body["status"], "challenge_required");
+    assert_eq!(body["challenge"]["methods"], serde_json::json!(["totp"]));
+    assert!(body["challenge"].get("binding").is_none());
+    assert!(body.get("session").is_none());
+    assert!(!body.to_string().contains(&binding));
+    let cookie = &reply.effects.client_state[0];
+    assert_eq!(cookie.name, CHALLENGE_COOKIE);
+    assert_eq!(cookie.name, "__Host-pqauth.challenge");
+    assert_eq!(cookie.value.as_deref(), Some(binding.as_str()));
+    assert_eq!(cookie.max_age, Duration::from_mins(15));
+    assert!(!format!("{cookie:?}").contains(&binding));
+}
+
+#[test]
+fn api_7_a_bearer_client_gets_the_binding_in_the_body() {
+    let world = two_factor_world();
+    let user = world.user(1);
+    let attempt = Authenticated::new(user).method(AuthMethod::Provider, Strength::Classical);
+    let cx = world.cx(Caller {
+        transport: Transport::Body,
+        ..Caller::default()
+    });
+    let outcome = world.complete(&cx, attempt).unwrap();
+    let SignInOutcome::ChallengeRequired { ref binding, .. } = outcome else {
+        panic!("the sign-in did not ask for a challenge");
+    };
+    let binding = binding.expose_secret().to_owned();
+    let reply = sign_in_reply(&cx, outcome).unwrap();
+    let body = serde_json::to_value(&reply.body).unwrap();
+    assert_eq!(body["challenge"]["binding"], binding.as_str());
+    assert_eq!(reply.effects.client_state, []);
+}
+
+#[test]
+fn api_7_a_complete_sign_in_has_the_user_and_the_session() {
+    let world = World::new();
+    let user = world.user(1);
+    let attempt = Authenticated::new(user).method(AuthMethod::EmailLink, Strength::Symmetric);
+    let cx = world.cx(Caller::default());
+    let outcome = world.complete(&cx, attempt).unwrap();
+    let reply = sign_in_reply(&cx, outcome).unwrap();
+    let body = serde_json::to_value(&reply.body).unwrap();
+    assert_eq!(body["status"], "complete");
+    assert_eq!(body["user"]["id"], user.to_string());
+    assert_eq!(body["user"]["email"], "user1@example.com");
+    assert_eq!(body["user"]["email_verified"], true);
+    assert_eq!(
+        body["session"]["methods"],
+        serde_json::json!(["email_link"])
+    );
+    assert_eq!(body["session"]["assurance"], 1);
+    assert!(body.get("challenge").is_none());
+    let SessionEffect::Issue(issued) = &reply.effects.session else {
+        panic!("the reply does not issue the session");
+    };
+    assert_eq!(body["session"]["id"], issued.id.to_string());
+    assert!(!body.to_string().contains("pqs_"));
+}
+
+#[test]
+fn api_7_a_missing_binding_gives_not_found_and_no_attempt() {
+    let world = two_factor_world();
+    let user = world.user(1);
+    let (id, _, _) = pending_challenge(&world, user);
+    let result = verify(&world, Caller::default(), id, GOOD_CODE);
+    assert_eq!(code_of(result), ErrorCode::NotFound);
+    assert_eq!(world.ports.store.challenge(id).unwrap().attempts, 0);
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+#[test]
+fn api_7_a_wrong_binding_gives_not_found_and_no_attempt() {
+    let world = two_factor_world();
+    let user = world.user(1);
+    let (id, binding, _) = pending_challenge(&world, user);
+    let (_, other, _) = pending_challenge(&world, user);
+    for wrong in [
+        other.as_str(),
+        "pqc_short",
+        &binding.replace("pqc_", "pqs_"),
+    ] {
+        let result = verify(&world, caller_with_binding(wrong), id, b"000000");
+        assert_eq!(code_of(result), ErrorCode::NotFound, "{wrong}");
+    }
+    assert_eq!(world.ports.store.challenge(id).unwrap().attempts, 0);
+}
+
+#[test]
+fn api_7_an_unknown_identifier_gives_the_same_answer_as_a_wrong_binding() {
+    let world = two_factor_world();
+    let user = world.user(1);
+    let (id, binding, _) = pending_challenge(&world, user);
+    let unknown = ChallengeId::new(world.now(), [9; 10]).unwrap();
+    let wrong = verify(&world, caller_with_binding("pqc_short"), id, GOOD_CODE).unwrap_err();
+    let missing = verify(&world, caller_with_binding(&binding), unknown, GOOD_CODE).unwrap_err();
+    assert_eq!(wrong.code(), ErrorCode::NotFound);
+    assert_eq!(missing.code(), wrong.code());
+    assert_eq!(missing.detail(), wrong.detail());
+}
+
+#[test]
+fn api_7_a_wrong_binding_does_not_show_that_the_challenge_expired_or_was_consumed() {
+    let world = two_factor_world();
+    let user = world.user(1);
+    let (id, binding, _) = pending_challenge(&world, user);
+    verify(&world, caller_with_binding(&binding), id, GOOD_CODE).unwrap();
+    let result = verify(&world, Caller::default(), id, GOOD_CODE);
+    assert_eq!(code_of(result), ErrorCode::NotFound);
+    let (expired, _, _) = pending_challenge(&world, user);
+    world.advance(Duration::from_hours(1));
+    let result = verify(&world, Caller::default(), expired, GOOD_CODE);
+    assert_eq!(code_of(result), ErrorCode::NotFound);
+}
+
+#[test]
+fn api_7_the_correct_binding_and_factor_complete_the_sign_in_and_clear_the_cookie() {
+    let world = two_factor_world();
+    let user = world.user(1);
+    let (id, binding, _) = pending_challenge(&world, user);
+    let reply = verify(&world, caller_with_binding(&binding), id, GOOD_CODE).unwrap();
+    let body = serde_json::to_value(&reply.body).unwrap();
+    assert_eq!(body["status"], "complete");
+    assert_eq!(
+        body["session"]["methods"],
+        serde_json::json!(["email_link", "totp"])
+    );
+    assert_eq!(body["session"]["assurance"], 2);
+    let cleared = reply
+        .effects
+        .client_state
+        .iter()
+        .find(|state| state.name == CHALLENGE_COOKIE)
+        .unwrap();
+    assert_eq!(cleared.value, None);
+    assert!(matches!(reply.effects.session, SessionEffect::Issue(_)));
+    assert_eq!(world.ports.store.session_count(user), 1);
+}
+
+#[test]
+fn api_7_with_the_correct_binding_an_expired_or_consumed_challenge_is_gone() {
+    let world = two_factor_world();
+    let user = world.user(1);
+    let (id, binding, _) = pending_challenge(&world, user);
+    verify(&world, caller_with_binding(&binding), id, GOOD_CODE).unwrap();
+    let result = verify(&world, caller_with_binding(&binding), id, GOOD_CODE);
+    assert_eq!(code_of(result), ErrorCode::ChallengeConsumed);
+    let (expired, binding, _) = pending_challenge(&world, user);
+    world.advance(Duration::from_mins(15));
+    let result = verify(&world, caller_with_binding(&binding), expired, GOOD_CODE);
+    assert_eq!(code_of(result), ErrorCode::ChallengeExpired);
+}
+
+#[test]
+fn cry_7_each_wrong_answer_counts_and_the_fifth_cancels_the_challenge() {
+    let world = two_factor_world();
+    let user = world.user(1);
+    let (id, binding, _) = pending_challenge(&world, user);
+    for count in 1..=5 {
+        let result = verify(&world, caller_with_binding(&binding), id, b"000000");
+        assert_eq!(code_of(result), ErrorCode::InvalidCredentials);
+        assert_eq!(world.ports.store.challenge(id).unwrap().attempts, count);
+    }
+    let result = verify(&world, caller_with_binding(&binding), id, GOOD_CODE);
+    assert_eq!(code_of(result), ErrorCode::ChallengeConsumed);
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+#[test]
+fn arc_6_when_n_callers_answer_one_challenge_at_the_same_time_exactly_one_gets_a_session() {
+    let world = two_factor_world();
+    let user = world.user(1);
+    let (id, binding, _) = pending_challenge(&world, user);
+    let barrier = std::sync::Barrier::new(12);
+    let results: Vec<Result<(), ErrorCode>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..12)
+            .map(|_| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    verify(&world, caller_with_binding(&binding), id, GOOD_CODE)
+                        .map(|_| ())
+                        .map_err(|error| error.code())
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect()
+    });
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+    assert!(
+        results
+            .iter()
+            .filter_map(|result| result.err())
+            .all(|code| code == ErrorCode::ChallengeConsumed)
+    );
+    assert_eq!(world.ports.store.session_count(user), 1);
+}
+
+#[test]
+fn ses_3_session_fixation_a_completed_second_factor_gives_a_new_token_and_never_the_token_of_the_request()
+ {
+    let world = two_factor_world();
+    let attacker = world.user(1);
+    let victim = world.user(2);
+    let planted = session_token(&world, attacker);
+    let (id, binding, _) = pending_challenge(&world, victim);
+    let caller = Caller {
+        credential: Some(pqauth_types::Secret::new(planted.clone())),
+        ..caller_with_binding(&binding)
+    };
+    let issued = session_of(verify(&world, caller, id, GOOD_CODE).unwrap());
+    assert_ne!(issued, planted);
+    let planted_cx = world.cx_with_token(&planted);
+    assert_eq!(planted_cx.session().unwrap().user.id, attacker);
+    let victim_cx = world.cx_with_token(&issued);
+    assert_eq!(victim_cx.session().unwrap().user.id, victim);
+}
+
+/// Signs `user` in with the email link and the TOTP code, and gives the session token.
+fn session_token(world: &World, user: pqauth_types::UserId) -> String {
+    let (id, binding, _) = pending_challenge(world, user);
+    session_of(verify(world, caller_with_binding(&binding), id, GOOD_CODE).unwrap())
+}
+
+fn session_of(reply: Reply<SignInOutput>) -> String {
+    let SessionEffect::Issue(issued) = reply.effects.session else {
+        panic!("the reply does not issue the session");
+    };
+    issued.token.expose_secret().to_owned()
+}

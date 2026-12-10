@@ -21,14 +21,16 @@ mod http;
 mod key_value;
 mod mail;
 mod spawner;
+mod store;
 mod time;
 
 pub use blocking::InlineBlocking;
-pub use builder::{FakeRuntime, FakeStore, TestPorts, builder, fixtures};
+pub use builder::{FakeRuntime, TestPorts, builder, fixtures};
 pub use entropy::FakeEntropy;
 pub use future::now_or_never;
 pub use http::FakeHttpClient;
 pub use key_value::MemoryKeyValue;
 pub use mail::MailOutbox;
 pub use spawner::FakeSpawner;
+pub use store::MemoryStore;
 pub use time::{FakeClock, FakeTimer};

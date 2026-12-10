@@ -87,6 +87,8 @@ codes! {
     SignUpNotPermitted = "sign_up_not_permitted", Forbidden;
     /// The link token is correct, but the browser is not the browser that started the sign-in (API-7).
     WrongBrowser = "wrong_browser", Forbidden;
+    /// A client with bearer transport must sign in through the system browser and session handoff (SES-12).
+    HandoffRequired = "handoff_required", Forbidden;
     /// The item does not exist.
     NotFound = "not_found", NotFound;
     /// The item exists already.
@@ -175,6 +177,7 @@ mod tests {
             (ErrorCode::PermissionDenied, ErrorCategory::Forbidden),
             (ErrorCode::SignUpNotPermitted, ErrorCategory::Forbidden),
             (ErrorCode::WrongBrowser, ErrorCategory::Forbidden),
+            (ErrorCode::HandoffRequired, ErrorCategory::Forbidden),
             (ErrorCode::NotFound, ErrorCategory::NotFound),
             (ErrorCode::AlreadyExists, ErrorCategory::Conflict),
             (ErrorCode::LastSignInMethod, ErrorCategory::Conflict),

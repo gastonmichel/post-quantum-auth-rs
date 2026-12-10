@@ -1,0 +1,611 @@
+//! The scenarios of device confirmation and of the known devices
+//! (SES-10, SES-11, SES-12, API-4, API-7, ADP-20).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+mod world;
+
+use core::time::Duration;
+use std::sync::Arc;
+
+use pqauth_core::contracts::{Authenticated, FactorKind, KernelEvent};
+use pqauth_core::device::DEVICE_COOKIE;
+use pqauth_core::devices::{DenySignInInput, deny_sign_in, list_devices, revoke_device};
+use pqauth_core::feature::RawInput;
+use pqauth_core::mail::OutboundEmail;
+use pqauth_core::operation::{Reply, SessionEffect};
+use pqauth_core::session::{AuthMethod, Strength};
+use pqauth_core::sign_in::{
+    CHALLENGE_COOKIE, SignInOutcome, SignInOutput, VerifyChallengeInput, sign_in_reply,
+    verify_challenge,
+};
+use pqauth_core::user::User;
+use pqauth_core::{AuthError, Caller, ErrorCode, Transport};
+use pqauth_testkit::now_or_never;
+use pqauth_types::{ChallengeId, Email, Secret, UserId};
+use world::{EventLog, GOOD_CODE, Listening, TwoFactor, World, caller_with_binding};
+
+const DAY: Duration = Duration::from_hours(24);
+
+/// The state of one browser: its cookies.
+#[derive(Default, Clone)]
+struct Browser {
+    challenge: Option<String>,
+    device: Option<String>,
+    session: Option<String>,
+}
+
+impl Browser {
+    fn caller(&self) -> Caller {
+        Caller {
+            credential: self.session.clone().map(Secret::new),
+            challenge_binding: self.challenge.clone().map(Secret::new),
+            known_device: self.device.clone().map(Secret::new),
+            client_address: Some("192.0.2.7".parse().unwrap()),
+            user_agent: Some(String::from(
+                "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0",
+            )),
+            ..Caller::default()
+        }
+    }
+
+    /// Applies the cookies of a reply, as a browser does.
+    fn apply<T>(&mut self, reply: &Reply<T>) {
+        for state in &reply.effects.client_state {
+            let slot = match state.name {
+                CHALLENGE_COOKIE => &mut self.challenge,
+                DEVICE_COOKIE => &mut self.device,
+                _ => continue,
+            };
+            slot.clone_from(&state.value);
+        }
+        match &reply.effects.session {
+            SessionEffect::Issue(issued) => {
+                self.session = Some(issued.token.expose_secret().to_owned());
+            }
+            SessionEffect::Clear => self.session = None,
+            SessionEffect::Keep => {}
+        }
+    }
+}
+
+fn password(user: UserId) -> Authenticated {
+    Authenticated::new(user).method(AuthMethod::Password, Strength::Symmetric)
+}
+
+/// Signs in with a password in `browser`, applies the reply, and gives the result.
+fn sign_in(world: &World, browser: &mut Browser, user: UserId) -> Result<SignInOutput, AuthError> {
+    let cx = world.cx(browser.caller());
+    let outcome = world.complete(&cx, password(user))?;
+    let reply = sign_in_reply(&cx, outcome).unwrap();
+    browser.apply(&reply);
+    Ok(reply.body)
+}
+
+/// Reads the last confirmation link of the outbox: the challenge and the link token.
+fn confirmation_link(world: &World) -> (ChallengeId, String) {
+    world.ports.spawner.run_until_idle();
+    let messages = world.ports.outbox.messages();
+    let Some(OutboundEmail::DeviceConfirmation(message)) = messages.last() else {
+        panic!("the outbox has no confirmation message");
+    };
+    link_parts(&message.link)
+}
+
+fn link_parts(link: &str) -> (ChallengeId, String) {
+    let query = link.split_once('?').unwrap().1;
+    let mut challenge = None;
+    let mut token = None;
+    for pair in query.split('&') {
+        match pair.split_once('=').unwrap() {
+            ("challenge", value) => challenge = Some(value.parse().unwrap()),
+            ("token", value) => token = Some(value.to_owned()),
+            _ => {}
+        }
+    }
+    (challenge.unwrap(), token.unwrap())
+}
+
+fn confirm(
+    world: &World,
+    browser: &mut Browser,
+    id: ChallengeId,
+    token: &str,
+) -> Result<SignInOutput, AuthError> {
+    let cx = world.cx(browser.caller());
+    let input = VerifyChallengeInput {
+        method: FactorKind::DeviceConfirmation,
+        token: Some(token.to_owned()),
+    };
+    let reply =
+        now_or_never(verify_challenge(&cx, id, &input, RawInput { body: b"{}" })).unwrap()?;
+    browser.apply(&reply);
+    Ok(reply.body)
+}
+
+/// Signs in on a new browser and confirms it with the link. Gives the browser.
+fn known_browser(world: &World, user: UserId) -> Browser {
+    let mut browser = Browser::default();
+    sign_in(world, &mut browser, user).unwrap();
+    let (id, token) = confirmation_link(world);
+    confirm(world, &mut browser, id, &token).unwrap();
+    browser
+}
+
+#[test]
+fn ses_10_a_password_on_an_unknown_browser_gives_a_confirmation_challenge_and_no_session() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    let body = sign_in(&world, &mut browser, user).unwrap();
+    let body = serde_json::to_value(&body).unwrap();
+    assert_eq!(body["status"], "challenge_required");
+    assert_eq!(
+        body["challenge"]["methods"],
+        serde_json::json!(["device_confirmation"])
+    );
+    assert_eq!(world.ports.store.session_count(user), 0);
+    assert!(browser.challenge.as_deref().unwrap().starts_with("pqc_"));
+    assert!(browser.session.is_none());
+}
+
+#[test]
+fn adp_20_the_confirmation_message_has_the_link_its_expiry_and_the_request_data() {
+    let world = World::new();
+    let user = world.user(1);
+    sign_in(&world, &mut Browser::default(), user).unwrap();
+    assert_eq!(world.ports.outbox.messages(), []);
+    world.ports.spawner.run_until_idle();
+    let messages = world.ports.outbox.messages();
+    let [OutboundEmail::DeviceConfirmation(message)] = messages.as_slice() else {
+        panic!("the outbox does not have one confirmation message");
+    };
+    assert_eq!(message.to.as_str(), "user1@example.com");
+    assert_eq!(message.display_name.as_deref(), Some("User 1"));
+    assert!(
+        message
+            .link
+            .starts_with("https://app.example/device-confirmation?challenge="),
+        "{}",
+        message.link
+    );
+    assert!(message.link.contains("&token=pqc_"));
+    assert_eq!(
+        message.request.client_address,
+        Some("192.0.2.7".parse().unwrap())
+    );
+    assert_eq!(
+        message.request.user_agent.as_deref(),
+        Some("Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0")
+    );
+    assert!(message.expires_at > world.now());
+}
+
+#[test]
+fn ses_10_the_link_in_the_same_browser_completes_the_sign_in_and_marks_the_browser_as_known() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    sign_in(&world, &mut browser, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    let body = confirm(&world, &mut browser, id, &token).unwrap();
+    assert_eq!(serde_json::to_value(&body).unwrap()["status"], "complete");
+    assert!(browser.session.is_some());
+    assert!(browser.challenge.is_none());
+    let device = browser.device.clone().unwrap();
+    assert!(device.starts_with("pqd_"), "{device}");
+    let devices = world.ports.store.devices(user);
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].expires_at, world.now_plus(90 * DAY));
+}
+
+#[test]
+fn ses_10_a_known_browser_signs_in_with_the_password_and_no_link() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut browser = known_browser(&world, user);
+    let sent = world.ports.outbox.messages().len();
+    world.advance(DAY);
+    let body = sign_in(&world, &mut browser, user).unwrap();
+    assert_eq!(serde_json::to_value(&body).unwrap()["status"], "complete");
+    world.ports.spawner.run_until_idle();
+    assert_eq!(world.ports.outbox.messages().len(), sent);
+    let devices = world.ports.store.devices(user);
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].last_used_at, world.now());
+}
+
+#[test]
+fn ses_10_relay_phishing_the_link_fails_in_a_different_browser() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut attacker = Browser::default();
+    sign_in(&world, &mut attacker, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    let mut victim = Browser::default();
+    let error = confirm(&world, &mut victim, id, &token).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::WrongBrowser);
+    assert!(victim.session.is_none());
+    assert_eq!(world.ports.store.session_count(user), 0);
+    assert_eq!(world.ports.store.challenge(id).unwrap().attempts, 0);
+    assert!(
+        world
+            .ports
+            .store
+            .challenge(id)
+            .unwrap()
+            .consumed_at
+            .is_none()
+    );
+}
+
+#[test]
+fn api_7_the_correct_link_token_with_a_wrong_binding_gives_wrong_browser() {
+    let world = World::new();
+    let user = world.user(1);
+    sign_in(&world, &mut Browser::default(), user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    let mut other = Browser {
+        challenge: Some(String::from(
+            "pqc_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        )),
+        ..Browser::default()
+    };
+    let error = confirm(&world, &mut other, id, &token).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::WrongBrowser);
+    assert_eq!(world.ports.store.challenge(id).unwrap().attempts, 0);
+}
+
+#[test]
+fn api_7_a_wrong_link_token_with_no_binding_gives_not_found() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    sign_in(&world, &mut browser, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    let wrong = format!("{}A", &token[..token.len() - 1]);
+    let wrong = if wrong == token {
+        format!("{}B", &token[..token.len() - 1])
+    } else {
+        wrong
+    };
+    let error = confirm(&world, &mut Browser::default(), id, &wrong).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::NotFound);
+    let error = confirm(&world, &mut Browser::default(), id, "pqc_short").unwrap_err();
+    assert_eq!(error.code(), ErrorCode::NotFound);
+    assert_eq!(world.ports.store.challenge(id).unwrap().attempts, 0);
+}
+
+#[test]
+fn ses_11_a_wrong_link_token_in_the_correct_browser_counts_an_attempt() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    sign_in(&world, &mut browser, user).unwrap();
+    let (id, _) = confirmation_link(&world);
+    let error = confirm(
+        &world,
+        &mut browser,
+        id,
+        "pqc_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    )
+    .unwrap_err();
+    assert_eq!(error.code(), ErrorCode::InvalidToken);
+    assert_eq!(world.ports.store.challenge(id).unwrap().attempts, 1);
+}
+
+#[test]
+fn ses_11_token_replay_a_used_link_does_not_sign_in_again() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    sign_in(&world, &mut browser, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    let mut copy = browser.clone();
+    confirm(&world, &mut browser, id, &token).unwrap();
+    let error = confirm(&world, &mut copy, id, &token).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::ChallengeConsumed);
+    assert_eq!(world.ports.store.session_count(user), 1);
+}
+
+#[test]
+fn ses_10_a_second_factor_comes_after_the_confirmation_on_a_new_browser() {
+    let world = World::with(|builder| builder.feature(TwoFactor));
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    sign_in(&world, &mut browser, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    let first_binding = browser.challenge.clone();
+    let body = confirm(&world, &mut browser, id, &token).unwrap();
+    let body = serde_json::to_value(&body).unwrap();
+    assert_eq!(body["status"], "challenge_required");
+    assert_eq!(body["challenge"]["methods"], serde_json::json!(["totp"]));
+    assert_ne!(browser.challenge, first_binding);
+    assert!(browser.session.is_none());
+    let second: ChallengeId = body["challenge"]["id"].as_str().unwrap().parse().unwrap();
+    let cx = world.cx(caller_with_binding(browser.challenge.as_deref().unwrap()));
+    let input = VerifyChallengeInput {
+        method: FactorKind::Totp,
+        token: None,
+    };
+    let reply = now_or_never(verify_challenge(
+        &cx,
+        second,
+        &input,
+        RawInput { body: GOOD_CODE },
+    ))
+    .unwrap()
+    .unwrap();
+    browser.apply(&reply);
+    assert!(browser.session.is_some());
+    assert!(browser.device.is_some());
+}
+
+#[test]
+fn ses_10_a_device_token_of_another_user_does_not_make_the_browser_known() {
+    let world = World::new();
+    let ada = world.user(1);
+    let bob = world.user(2);
+    let mut browser = known_browser(&world, ada);
+    let body = sign_in(&world, &mut browser, bob).unwrap();
+    assert_eq!(
+        serde_json::to_value(&body).unwrap()["status"],
+        "challenge_required"
+    );
+}
+
+#[test]
+fn ses_11_a_known_device_expires_90_days_after_its_last_use() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut browser = known_browser(&world, user);
+    world.advance(89 * DAY);
+    let body = sign_in(&world, &mut browser, user).unwrap();
+    assert_eq!(serde_json::to_value(&body).unwrap()["status"], "complete");
+    world.advance(90 * DAY);
+    let body = sign_in(&world, &mut browser, user).unwrap();
+    assert_eq!(
+        serde_json::to_value(&body).unwrap()["status"],
+        "challenge_required"
+    );
+}
+
+#[test]
+fn ses_11_a_sign_in_on_a_known_browser_sets_the_same_device_cookie_again_for_90_days() {
+    let world = World::new();
+    let user = world.user(1);
+    let browser = known_browser(&world, user);
+    let sent = browser.device.clone().unwrap();
+    world.advance(30 * DAY);
+    let cx = world.cx(browser.caller());
+    let outcome = world.complete(&cx, password(user)).unwrap();
+    let reply = sign_in_reply(&cx, outcome).unwrap();
+    let cookie = reply
+        .effects
+        .client_state
+        .iter()
+        .find(|state| state.name == DEVICE_COOKIE)
+        .expect("the reply does not set the device cookie again");
+    assert_eq!(cookie.value.as_deref(), Some(sent.as_str()));
+    assert_eq!(cookie.max_age, 90 * DAY);
+    assert_eq!(world.ports.store.devices(user).len(), 1);
+}
+
+#[test]
+fn api_4_the_known_device_cookie_has_its_name_and_a_life_of_90_days() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    sign_in(&world, &mut browser, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    let cx = world.cx(browser.caller());
+    let input = VerifyChallengeInput {
+        method: FactorKind::DeviceConfirmation,
+        token: Some(token),
+    };
+    let reply = now_or_never(verify_challenge(&cx, id, &input, RawInput { body: b"{}" }))
+        .unwrap()
+        .unwrap();
+    let cookie = reply
+        .effects
+        .client_state
+        .iter()
+        .find(|state| state.name == DEVICE_COOKIE)
+        .unwrap();
+    assert_eq!(cookie.name, "__Host-pqauth.device");
+    assert_eq!(cookie.max_age, 90 * DAY);
+    assert_eq!(
+        pqauth_core::session::SESSION_COOKIE,
+        "__Host-pqauth.session"
+    );
+}
+
+#[test]
+fn ses_12_social_sign_in_on_an_unknown_browser_needs_no_confirmation() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    let cx = world.cx(browser.caller());
+    let attempt = Authenticated::new(user).method(AuthMethod::Provider, Strength::Classical);
+    let outcome = world.complete(&cx, attempt).unwrap();
+    assert!(matches!(outcome, SignInOutcome::Complete(_)));
+    browser.apply(&sign_in_reply(&cx, outcome).unwrap());
+    assert!(browser.device.is_some());
+}
+
+#[test]
+fn ses_12_a_password_sign_in_with_bearer_transport_from_an_unknown_device_names_handoff() {
+    let world = World::new();
+    let user = world.user(1);
+    let cx = world.cx(Caller {
+        transport: Transport::Body,
+        ..Caller::default()
+    });
+    let error = world.complete(&cx, password(user)).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::HandoffRequired);
+    assert_eq!(error.code().as_str(), "handoff_required");
+    world.ports.spawner.run_until_idle();
+    assert_eq!(world.ports.outbox.messages(), []);
+}
+
+#[test]
+fn ses_12_a_bearer_client_gets_no_device_token() {
+    let world = World::new();
+    let user = world.user(1);
+    let cx = world.cx(Caller {
+        transport: Transport::Body,
+        ..Caller::default()
+    });
+    let attempt = Authenticated::new(user).method(AuthMethod::Provider, Strength::Classical);
+    let outcome = world.complete(&cx, attempt).unwrap();
+    let reply = sign_in_reply(&cx, outcome).unwrap();
+    assert_eq!(reply.effects.client_state, []);
+    assert_eq!(world.ports.store.devices(user).len(), 0);
+}
+
+#[test]
+fn ses_11_an_account_with_no_verified_email_cannot_sign_in_on_an_unknown_browser() {
+    let world = World::new();
+    let user = pqauth_testkit::fixtures::user_id(9);
+    world.ports.store.insert_user(User {
+        id: user,
+        email: Some(Email::new("new@example.com")),
+        email_verified_at: None,
+        name: None,
+    });
+    let error = sign_in(&world, &mut Browser::default(), user).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::EmailNotVerified);
+    world.ports.spawner.run_until_idle();
+    assert_eq!(world.ports.outbox.messages(), []);
+}
+
+fn deny(world: &World, id: ChallengeId, token: &str) -> Result<Reply<()>, AuthError> {
+    let cx = world.cx(Caller::default());
+    let input = DenySignInInput {
+        token: token.to_owned(),
+    };
+    now_or_never(deny_sign_in(&cx, id, &input)).unwrap()
+}
+
+#[test]
+fn ses_11_this_was_not_me_cancels_the_challenge_and_forces_a_password_reset() {
+    let log = Arc::new(EventLog::default());
+    let listener = Arc::clone(&log);
+    let world = World::with(move |builder| builder.feature(Listening(listener)));
+    let user = world.user(1);
+    let mut kept = known_browser(&world, user);
+    let mut attacker = Browser::default();
+    sign_in(&world, &mut attacker, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    let reply = deny(&world, id, &token).unwrap();
+    let cleared = reply
+        .effects
+        .client_state
+        .iter()
+        .find(|state| state.name == CHALLENGE_COOKIE)
+        .unwrap();
+    assert_eq!(cleared.value, None);
+    assert!(
+        world
+            .ports
+            .store
+            .challenge(id)
+            .unwrap()
+            .consumed_at
+            .is_some()
+    );
+    assert_eq!(
+        log.events(),
+        [
+            KernelEvent::PasswordResetRequired(user),
+            KernelEvent::SignInDenied(user)
+        ]
+    );
+    world.ports.spawner.run_until_idle();
+    let messages = world.ports.outbox.messages();
+    let Some(OutboundEmail::ForcedPasswordReset(message)) = messages.last() else {
+        panic!("the outbox has no forced reset message");
+    };
+    assert_eq!(message.to.as_str(), "user1@example.com");
+    assert!(
+        message
+            .link
+            .starts_with("https://app.example/reset-password?token=pqc_"),
+        "{}",
+        message.link
+    );
+    assert_eq!(message.expires_at, world.now_plus(Duration::from_mins(30)));
+    let error = confirm(&world, &mut attacker, id, &token).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::ChallengeConsumed);
+    assert!(kept.session.is_some());
+    let body = sign_in(&world, &mut kept, user).unwrap();
+    assert_eq!(serde_json::to_value(&body).unwrap()["status"], "complete");
+}
+
+#[test]
+fn ses_11_this_was_not_me_needs_the_link_token() {
+    let world = World::new();
+    let user = world.user(1);
+    sign_in(&world, &mut Browser::default(), user).unwrap();
+    let (id, _) = confirmation_link(&world);
+    let sent = world.ports.outbox.messages().len();
+    for wrong in ["pqc_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "", "x"] {
+        let error = deny(&world, id, wrong).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::NotFound);
+    }
+    assert!(
+        world
+            .ports
+            .store
+            .challenge(id)
+            .unwrap()
+            .consumed_at
+            .is_none()
+    );
+    world.ports.spawner.run_until_idle();
+    assert_eq!(world.ports.outbox.messages().len(), sent);
+}
+
+#[test]
+fn ses_11_users_can_see_and_revoke_their_known_devices() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut first = known_browser(&world, user);
+    let second = known_browser(&world, user);
+    let cx = world.resolve(second.caller()).unwrap();
+    let reply = now_or_never(list_devices(&cx)).unwrap().unwrap();
+    let body = serde_json::to_value(&reply.body).unwrap();
+    let items = body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert!(!body.to_string().contains("pqd_"));
+    assert_eq!(
+        items[0]["label"],
+        "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0"
+    );
+    let current: Vec<&serde_json::Value> = items
+        .iter()
+        .filter(|item| item["current"] == true)
+        .collect();
+    assert_eq!(current.len(), 1);
+    let other: pqauth_types::DeviceId = items.iter().find(|item| item["current"] == false).unwrap()
+        ["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    now_or_never(revoke_device(&cx, other)).unwrap().unwrap();
+    assert_eq!(world.ports.store.devices(user).len(), 1);
+    let body = sign_in(&world, &mut first, user).unwrap();
+    assert_eq!(
+        serde_json::to_value(&body).unwrap()["status"],
+        "challenge_required"
+    );
+    let error = now_or_never(revoke_device(&cx, other))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.code(), ErrorCode::NotFound);
+}

@@ -18,20 +18,31 @@ use pqauth_codec::origin::Origin;
 use pqauth_crypto::{Keyring, MIN_ROOT_KEY_LEN};
 use pqauth_types::Secret;
 
+use crate::challenge::ChallengeStore;
 use crate::contracts::Contracts;
+use crate::device::DeviceStore;
 use crate::feature::{Feature, FeatureId, RequiredPort};
 use crate::mail::Mailer;
 use crate::ports::{
     Blocking, Clock, Entropy, HttpClient, KeyValue, MaybeSend, MaybeSync, Spawner, Timer,
 };
 use crate::route::{Route, RouteProblem, check_routes};
+use crate::session::{SessionConfig, SessionStore};
+use crate::user::UserStore;
 
-/// The kernel repository traits, together (ARC-3).
+/// The kernel repository traits, together (ARC-3, STO-2).
 ///
-/// This trait is a placeholder. The sessions, challenge and store work adds
-/// the repository traits (`UserStore`, `SessionStore`, `ChallengeStore` and
-/// others) as supertraits. A store crate implements it.
-pub trait Store: MaybeSend + MaybeSync + 'static {}
+/// A store crate implements each kernel repository trait. Then this trait
+/// applies automatically.
+pub trait Store:
+    UserStore + SessionStore + ChallengeStore + DeviceStore + MaybeSend + MaybeSync + 'static
+{
+}
+
+impl<T> Store for T where
+    T: UserStore + SessionStore + ChallengeStore + DeviceStore + MaybeSend + MaybeSync + 'static
+{
+}
 
 /// The ports that a runtime crate gives: `Clock`, `Timer`, `Spawner` and `Blocking`.
 pub trait Runtime {
@@ -63,6 +74,7 @@ struct Inner {
     key_value: Option<Arc<dyn KeyValue>>,
     features: Vec<Arc<dyn Feature>>,
     contracts: Contracts,
+    sessions: SessionConfig,
 }
 
 /// The handle of pqauth. It has no type parameters, and a clone of it costs little (ARC-3).
@@ -83,6 +95,7 @@ impl Auth {
             http_client: None,
             key_value: None,
             features: Vec::new(),
+            sessions: SessionConfig::default(),
         }
     }
 
@@ -169,6 +182,12 @@ impl Auth {
     pub fn contracts(&self) -> &Contracts {
         &self.0.contracts
     }
+
+    /// Gives the settings of the sessions (SES-2).
+    #[must_use]
+    pub fn session_config(&self) -> &SessionConfig {
+        &self.0.sessions
+    }
 }
 
 /// The typestate of a builder with no base URL.
@@ -197,6 +216,7 @@ pub struct AuthBuilder<U, S> {
     http_client: Option<Arc<dyn HttpClient>>,
     key_value: Option<Arc<dyn KeyValue>>,
     features: Vec<Arc<dyn Feature>>,
+    sessions: SessionConfig,
 }
 
 impl<U, S> AuthBuilder<U, S> {
@@ -212,6 +232,7 @@ impl<U, S> AuthBuilder<U, S> {
             http_client: self.http_client,
             key_value: self.key_value,
             features: self.features,
+            sessions: self.sessions,
         }
     }
 
@@ -265,6 +286,13 @@ impl<U, S> AuthBuilder<U, S> {
     #[must_use]
     pub fn key_value(mut self, store: impl KeyValue + 'static) -> Self {
         self.key_value = Some(Arc::new(store));
+        self
+    }
+
+    /// Sets the settings of the sessions (SES-2). The default is [`SessionConfig::default`].
+    #[must_use]
+    pub fn sessions(mut self, config: SessionConfig) -> Self {
+        self.sessions = config;
         self
     }
 
@@ -349,6 +377,7 @@ impl AuthBuilder<BaseUrl, WithStore> {
             key_value: self.key_value,
             features: self.features,
             contracts,
+            sessions: self.sessions,
         })))
     }
 }

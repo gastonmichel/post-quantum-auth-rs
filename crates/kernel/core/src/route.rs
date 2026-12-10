@@ -70,8 +70,10 @@ pub enum Requirement {
     Anonymous,
     /// A session is necessary.
     Session,
-    /// A fresh session is necessary.
+    /// A fresh session is necessary (SES-5).
     FreshSession,
+    /// A fresh session whose last proof of presence used a second factor is necessary (SES-5).
+    FreshSecondFactor,
     /// The named permission is necessary.
     Permission(&'static str),
 }

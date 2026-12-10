@@ -1,0 +1,574 @@
+//! The session operations of the kernel: how a request finds its session, the
+//! requirement of a route, the token change, the step-up and the revocation
+//! (SES-1 to SES-6).
+
+use pqauth_crypto::token::{self, SecretToken, TokenKind};
+use pqauth_types::{DeviceId, SessionId, Timestamp, UserId};
+use serde::{Deserialize, Serialize};
+
+use crate::auth::Auth;
+use crate::context::{Caller, Cx, Transport};
+use crate::contracts::{FactorKind, KernelEvent};
+use crate::device::KnownDevice;
+use crate::error::{AuthError, ErrorCode};
+use crate::feature::RawInput;
+use crate::kernel::{after, before, new_id, new_token, now};
+use crate::operation::{IssuedSession, Reply, SessionEffect};
+use crate::route::Requirement;
+use crate::session::{
+    AuthMethod, MethodRecord, ResolvedSession, Rotation, Session, SessionRows, Strength,
+};
+use crate::sign_in::{SessionView, UserView, second_factor};
+use crate::user::User;
+
+/// The maximum count of characters of a stored `User-Agent` text.
+const USER_AGENT_LEN: usize = 256;
+
+impl<'a> Cx<'a> {
+    /// Makes the context of a call from `caller` on `auth`, with the session of the credential of `caller`.
+    ///
+    /// A credential that is not a `pqs_` token of the correct length and
+    /// alphabet gives no session, and the kernel does not access the store
+    /// for it. A session that is missing or past a limit gives no session.
+    /// When `last_seen_at` is older than the touch interval, the kernel
+    /// writes the use with a conditional write (SES-2).
+    ///
+    /// # Errors
+    ///
+    /// Returns an internal error if the store or the clock fails.
+    pub async fn resolve(auth: &'a Auth, caller: Caller) -> Result<Cx<'a>, AuthError> {
+        let session = resolve_session(auth, &caller).await?;
+        Ok(Cx::with_session(auth, caller, session))
+    }
+}
+
+async fn resolve_session(
+    auth: &Auth,
+    caller: &Caller,
+) -> Result<Option<ResolvedSession>, AuthError> {
+    let Some(credential) = &caller.credential else {
+        return Ok(None);
+    };
+    let Ok(token) = SecretToken::parse(TokenKind::Session, credential.expose_secret()) else {
+        return Ok(None);
+    };
+    let digest = token::digest(&token);
+    let now = now(auth)?;
+    let Some((mut session, user)) = auth.store().find_session(&digest, now).await? else {
+        return Ok(None);
+    };
+    let config = auth.session_config();
+    let older_than = before(now, config.touch_interval)?;
+    let mut refresh_cookie_until = None;
+    if session.last_seen_at < older_than {
+        let idle = after(now, config.idle_timeout_for(session.persistent))?;
+        let idle = idle.min(session.absolute_expires_at);
+        if auth
+            .store()
+            .touch_session(session.id, now, idle, older_than)
+            .await?
+        {
+            session.last_seen_at = now;
+            session.idle_expires_at = idle;
+            if session.persistent && caller.transport == Transport::Cookie {
+                refresh_cookie_until = Some(idle);
+            }
+        }
+    }
+    Ok(Some(ResolvedSession {
+        session,
+        user,
+        refresh_cookie_until,
+        digest,
+    }))
+}
+
+/// Writes a new session for `user` with `methods`, and gives its token (SES-1, SES-4).
+///
+/// The browser of a sign-in becomes a known device (SES-10). The kernel
+/// writes a use of `known_device`, or it writes a new device for a browser
+/// with no known device. A bearer client gets no device.
+pub(crate) async fn issue_session(
+    cx: &Cx<'_>,
+    user: User,
+    methods: Vec<MethodRecord>,
+    persistent: bool,
+    known_device: Option<DeviceId>,
+    now: Timestamp,
+) -> Result<IssuedSession, AuthError> {
+    let auth = cx.auth();
+    let config = auth.session_config();
+    let token = new_token(auth, TokenKind::Session)?;
+    let id = new_id(auth, now, SessionId::new)?;
+    let absolute = after(now, config.absolute_timeout)?;
+    let idle = after(now, config.idle_timeout_for(persistent))?.min(absolute);
+    let assurance = assurance(&methods);
+    let session = Session {
+        id,
+        user_id: user.id,
+        created_at: now,
+        last_seen_at: now,
+        idle_expires_at: idle,
+        absolute_expires_at: absolute,
+        authenticated_at: now,
+        assurance,
+        fresh_assurance: assurance,
+        classical: methods.iter().any(|m| m.strength == Strength::Classical),
+        persistent,
+        ip: cx.caller().client_address,
+        user_agent: truncated_user_agent(cx.caller(), USER_AGENT_LEN),
+    };
+    let rows = SessionRows {
+        session,
+        token_digest: token::digest(&token),
+        methods,
+    };
+    auth.store().create_session(&rows).await?;
+    let device = mark_device(cx, user.id, known_device, now).await?;
+    Ok(IssuedSession {
+        id,
+        token,
+        expires_at: idle,
+        persistent,
+        user,
+        methods: rows.methods.iter().map(|m| m.method).collect(),
+        assurance,
+        device,
+        device_extended: known_device.is_some(),
+    })
+}
+
+/// Writes a use of `known_device`, or a new device for a browser. Gives the token of a new device (SES-10, SES-11).
+async fn mark_device(
+    cx: &Cx<'_>,
+    user: UserId,
+    known_device: Option<DeviceId>,
+    now: Timestamp,
+) -> Result<Option<SecretToken>, AuthError> {
+    let auth = cx.auth();
+    let expires_at = after(now, auth.session_config().known_device_lifetime)?;
+    let ip = cx.caller().client_address;
+    if let Some(id) = known_device {
+        auth.store().touch_device(id, now, expires_at, ip).await?;
+        return Ok(None);
+    }
+    if cx.caller().transport != Transport::Cookie {
+        return Ok(None);
+    }
+    let token = new_token(auth, TokenKind::KnownDevice)?;
+    let device = KnownDevice {
+        id: new_id(auth, now, DeviceId::new)?,
+        user_id: user,
+        token_digest: token::digest(&token),
+        label: truncated_user_agent(cx.caller(), LABEL_LEN),
+        ip,
+        created_at: now,
+        last_used_at: now,
+        expires_at,
+        skip_second_factor_until: None,
+    };
+    auth.store().create_device(&device).await?;
+    Ok(Some(token))
+}
+
+/// The maximum count of characters of the label of a device.
+const LABEL_LEN: usize = 128;
+
+fn truncated_user_agent(caller: &Caller, len: usize) -> Option<String> {
+    caller
+        .user_agent
+        .as_deref()
+        .map(|text| text.chars().take(len).collect())
+}
+
+/// Gives 1 for a single factor and 2 for two factors (SES-4).
+fn assurance(methods: &[MethodRecord]) -> u8 {
+    if methods.len() >= 2 { 2 } else { 1 }
+}
+
+/// Examines the authorization requirement of a route (SES-5).
+///
+/// # Errors
+///
+/// Returns `unauthenticated` with no session, `reauthentication_required`
+/// for a session that is not fresh, or that is fresh at assurance 1 when the
+/// route must have a second factor, and `permission_denied` for a permission.
+pub fn require(cx: &Cx<'_>, requirement: Requirement) -> Result<(), AuthError> {
+    if requirement == Requirement::Anonymous {
+        return Ok(());
+    }
+    session_for(cx, requirement).map(|_| ())
+}
+
+/// Gives the session of the request if it satisfies `requirement` (SES-5).
+pub(crate) fn session_for<'c>(
+    cx: &'c Cx<'_>,
+    requirement: Requirement,
+) -> Result<&'c ResolvedSession, AuthError> {
+    let Some(resolved) = cx.session() else {
+        return Err(AuthError::new(ErrorCode::Unauthenticated));
+    };
+    let session = &resolved.session;
+    let fresh = || -> Result<bool, AuthError> {
+        let until = after(
+            session.authenticated_at,
+            cx.auth().session_config().fresh_for,
+        )?;
+        Ok(now(cx.auth())? < until)
+    };
+    match requirement {
+        Requirement::Anonymous | Requirement::Session => Ok(resolved),
+        Requirement::FreshSession if fresh()? => Ok(resolved),
+        Requirement::FreshSecondFactor if fresh()? && session.fresh_assurance >= 2 => Ok(resolved),
+        Requirement::FreshSession | Requirement::FreshSecondFactor => {
+            Err(AuthError::new(ErrorCode::ReauthenticationRequired))
+        }
+        Requirement::Permission(_) => Err(AuthError::new(ErrorCode::PermissionDenied)),
+    }
+}
+
+/// Gives the session of the request a new token, with no other change (SES-3).
+///
+/// A feature calls this function when the privilege changes, for example
+/// after a password change. One batch writes the digest of the new token and
+/// removes the old digest. The token of the request stops at once.
+///
+/// # Errors
+///
+/// Returns `unauthenticated` with no session or when the token of the
+/// request changed already, and an internal error if a port fails.
+pub async fn rotate_token(cx: &Cx<'_>) -> Result<IssuedSession, AuthError> {
+    rotate(cx, None).await
+}
+
+/// Records a new proof of presence in the session of the request, and gives it a new token (SES-3, SES-5).
+///
+/// A feature calls this function after it verified the method. A second
+/// factor gives a step-up at assurance 2, and each other method a step-up at
+/// assurance 1.
+///
+/// # Errors
+///
+/// Returns `unauthenticated` with no session or when the token of the
+/// request changed already, and an internal error if a port fails.
+pub async fn step_up(
+    cx: &Cx<'_>,
+    method: AuthMethod,
+    strength: Strength,
+) -> Result<IssuedSession, AuthError> {
+    let at = now(cx.auth())?;
+    rotate(
+        cx,
+        Some(MethodRecord {
+            method,
+            strength,
+            at,
+        }),
+    )
+    .await
+}
+
+async fn rotate(cx: &Cx<'_>, method: Option<MethodRecord>) -> Result<IssuedSession, AuthError> {
+    let resolved = session_for(cx, Requirement::Session)?;
+    let session = &resolved.session;
+    let auth = cx.auth();
+    let token = new_token(auth, TokenKind::Session)?;
+    let fresh_assurance = match method {
+        Some(record) if matches!(record.method, AuthMethod::Totp | AuthMethod::RecoveryCode) => 2,
+        Some(record) if record.method == AuthMethod::EmailCode => {
+            email_code_assurance(cx, resolved).await?
+        }
+        Some(_) => 1,
+        None => session.fresh_assurance,
+    };
+    let rotation = Rotation {
+        new_digest: token::digest(&token),
+        authenticated_at: method.map_or(session.authenticated_at, |record| record.at),
+        assurance: session.assurance.max(fresh_assurance),
+        fresh_assurance,
+        classical: session.classical
+            || method.is_some_and(|record| record.strength == Strength::Classical),
+        method,
+    };
+    let rotated = auth
+        .store()
+        .rotate_session(session.id, &resolved.digest, &rotation)
+        .await?;
+    if !rotated {
+        return Err(AuthError::new(ErrorCode::Unauthenticated));
+    }
+    Ok(IssuedSession {
+        id: session.id,
+        token,
+        expires_at: session.expires_at(),
+        persistent: session.persistent,
+        user: resolved.user.clone(),
+        methods: Vec::new(),
+        assurance: rotation.assurance,
+        device: None,
+        device_extended: false,
+    })
+}
+
+/// Gives the assurance of a step-up with an email code (SES-4, SES-5, TFA-6).
+///
+/// The email code is a second factor only when the session has a password
+/// or a provider as a first factor. Then the step-up has assurance 2. After
+/// only an email link or an email code, the step-up has assurance 1,
+/// because the link and the code use the same mailbox.
+async fn email_code_assurance(cx: &Cx<'_>, resolved: &ResolvedSession) -> Result<u8, AuthError> {
+    let sessions = cx
+        .auth()
+        .store()
+        .list_sessions(resolved.user.id, now(cx.auth())?)
+        .await?;
+    let independent = sessions
+        .iter()
+        .filter(|(session, _)| session.id == resolved.session.id)
+        .flat_map(|(_, methods)| methods)
+        .any(|record| matches!(record.method, AuthMethod::Password | AuthMethod::Provider));
+    Ok(if independent { 2 } else { 1 })
+}
+
+crate::described! {
+    /// The input of `POST /v1/reauthenticate` (SES-5).
+    ///
+    /// The kernel gives the complete body of the request to the verifier of `method`.
+    #[derive(Debug, Deserialize)]
+    pub struct ReauthenticateInput {
+        /// The method of the answer.
+        pub method: FactorKind,
+    }
+}
+
+crate::described! {
+    /// The current session and its user, or `null` for an anonymous request (API-13).
+    #[derive(Debug, Serialize)]
+    pub struct CurrentSession {
+        /// The session. The token is never here.
+        pub session: Option<SessionView>,
+        /// The user of the session.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub user: Option<UserView>,
+    }
+}
+
+/// Proves presence again with a factor: `POST /v1/reauthenticate` (SES-5).
+///
+/// The kernel calls the verifier of the method. If the answer is correct,
+/// the kernel updates `authenticated_at` and rotates the token.
+///
+/// # Errors
+///
+/// Returns `unauthenticated` with no session, `validation_failed` for a
+/// method with no verifier, the error of the verifier, or an internal error.
+pub async fn reauthenticate(
+    cx: &Cx<'_>,
+    input: &ReauthenticateInput,
+    answer: RawInput<'_>,
+) -> Result<Reply<CurrentSession>, AuthError> {
+    let user = session_for(cx, Requirement::Session)?.user.id;
+    let method = second_factor(input.method);
+    let verifier = cx
+        .auth()
+        .contracts()
+        .factor_verifiers()
+        .iter()
+        .find(|verifier| verifier.kind() == input.method);
+    let (Some(method), Some(verifier)) = (method, verifier) else {
+        return Err(AuthError::new(ErrorCode::ValidationFailed));
+    };
+    verifier.verify(cx, user, None, answer).await?;
+    let issued = step_up(cx, method, Strength::Symmetric).await?;
+    let mut reply = Reply::new(CurrentSession {
+        session: Some(SessionView {
+            id: issued.id,
+            expires_at: issued.expires_at,
+            methods: None,
+            assurance: issued.assurance,
+        }),
+        user: Some(UserView::from(&issued.user)),
+    });
+    reply.effects.session = SessionEffect::Issue(issued);
+    Ok(reply)
+}
+
+/// Gives the current session and user: `GET /v1/session` (API-13).
+///
+/// An anonymous request gets `{"session": null}`. A request with a credential
+/// that gives no session also gets the effect that clears the session.
+///
+/// # Errors
+///
+/// This function does not fail at this time. The signature keeps the shape of an operation.
+#[allow(clippy::unused_async, reason = "the shape of an operation (ARC-1)")]
+pub async fn get_session(cx: &Cx<'_>) -> Result<Reply<CurrentSession>, AuthError> {
+    let Some(resolved) = cx.session() else {
+        let mut reply = Reply::new(CurrentSession {
+            session: None,
+            user: None,
+        });
+        if cx.caller().credential.is_some() {
+            reply.effects.session = SessionEffect::Clear;
+        }
+        return Ok(reply);
+    };
+    Ok(Reply::new(CurrentSession {
+        session: Some(SessionView {
+            id: resolved.session.id,
+            expires_at: resolved.session.expires_at(),
+            methods: None,
+            assurance: resolved.session.assurance,
+        }),
+        user: Some(UserView::from(&resolved.user)),
+    }))
+}
+
+crate::described! {
+    /// One session in the list of the sessions of the user (SES-6). It never contains the token.
+    #[derive(Debug, Serialize)]
+    pub struct SessionSummary {
+        /// The identifier.
+        pub id: SessionId,
+        /// `true` for the session of the request.
+        pub current: bool,
+        /// The time of creation.
+        pub created_at: Timestamp,
+        /// The last time that the server wrote a use.
+        pub last_seen_at: Timestamp,
+        /// The expiry if the client does not use the session.
+        pub expires_at: Timestamp,
+        /// The methods of the session.
+        pub methods: Vec<AuthMethod>,
+        /// The truncated `User-Agent` text, if the kernel recorded it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub user_agent: Option<String>,
+        /// The client address, if the kernel recorded it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub ip: Option<String>,
+    }
+}
+
+crate::described! {
+    /// The sessions of the user (SES-6).
+    #[derive(Debug, Serialize)]
+    pub struct SessionList {
+        /// The sessions.
+        pub items: Vec<SessionSummary>,
+    }
+}
+
+/// Lists the sessions of the user by identifier: `GET /v1/sessions` (SES-6).
+///
+/// # Errors
+///
+/// Returns the error of a fresh-session requirement, or an internal error.
+pub async fn list_sessions(cx: &Cx<'_>) -> Result<Reply<SessionList>, AuthError> {
+    let resolved = session_for(cx, Requirement::FreshSession)?;
+    let now = now(cx.auth())?;
+    let rows = cx
+        .auth()
+        .store()
+        .list_sessions(resolved.user.id, now)
+        .await?;
+    let items = rows
+        .into_iter()
+        .map(|(session, methods)| SessionSummary {
+            id: session.id,
+            current: session.id == resolved.session.id,
+            created_at: session.created_at,
+            last_seen_at: session.last_seen_at,
+            expires_at: session.expires_at(),
+            methods: methods.iter().map(|m| m.method).collect(),
+            user_agent: session.user_agent.clone(),
+            ip: session.ip.map(|ip| ip.to_string()),
+        })
+        .collect();
+    Ok(Reply::new(SessionList { items }))
+}
+
+/// Revokes one session of the user by identifier: `DELETE /v1/sessions/{id}` (SES-6).
+///
+/// # Errors
+///
+/// Returns the error of a fresh-session requirement, `not_found` for a
+/// session that the user does not have, or an internal error.
+pub async fn revoke_session(cx: &Cx<'_>, id: SessionId) -> Result<Reply<()>, AuthError> {
+    let resolved = session_for(cx, Requirement::FreshSession)?;
+    if !cx
+        .auth()
+        .store()
+        .delete_session(resolved.user.id, id)
+        .await?
+    {
+        return Err(AuthError::new(ErrorCode::NotFound));
+    }
+    emit(cx, &KernelEvent::SessionRevoked(id)).await?;
+    let mut reply = Reply::new(());
+    if id == resolved.session.id {
+        reply.effects.session = SessionEffect::Clear;
+    }
+    Ok(reply)
+}
+
+crate::described! {
+    /// The input of `POST /v1/sessions/revoke` (SES-6).
+    #[derive(Debug, Deserialize)]
+    pub struct RevokeSessionsInput {
+        /// `true` to keep the session of the request.
+        #[serde(default)]
+        pub keep_current: bool,
+    }
+}
+
+/// Revokes all sessions of the user, or all except the current one: `POST /v1/sessions/revoke` (SES-6).
+///
+/// # Errors
+///
+/// Returns the error of a fresh-session requirement, or an internal error.
+pub async fn revoke_sessions(
+    cx: &Cx<'_>,
+    input: &RevokeSessionsInput,
+) -> Result<Reply<()>, AuthError> {
+    let resolved = session_for(cx, Requirement::FreshSession)?;
+    let except = input.keep_current.then_some(resolved.session.id);
+    let deleted = cx
+        .auth()
+        .store()
+        .delete_sessions(resolved.user.id, except)
+        .await?;
+    for id in deleted {
+        emit(cx, &KernelEvent::SessionRevoked(id)).await?;
+    }
+    let mut reply = Reply::new(());
+    if !input.keep_current {
+        reply.effects.session = SessionEffect::Clear;
+    }
+    Ok(reply)
+}
+
+/// Signs out: `DELETE /v1/session` deletes the row of the session (SES-6).
+///
+/// # Errors
+///
+/// Returns `unauthenticated` with no session, or an internal error.
+pub async fn sign_out(cx: &Cx<'_>) -> Result<Reply<()>, AuthError> {
+    let resolved = session_for(cx, Requirement::Session)?;
+    let id = resolved.session.id;
+    cx.auth()
+        .store()
+        .delete_session(resolved.user.id, id)
+        .await?;
+    emit(cx, &KernelEvent::SessionRevoked(id)).await?;
+    let mut reply = Reply::new(());
+    reply.effects.session = SessionEffect::Clear;
+    Ok(reply)
+}
+
+/// Gives `event` to each listener, in the sequence of registration (ARC-5).
+pub(crate) async fn emit(cx: &Cx<'_>, event: &KernelEvent) -> Result<(), AuthError> {
+    for listener in cx.auth().contracts().listeners() {
+        listener.on(cx, event).await?;
+    }
+    Ok(())
+}

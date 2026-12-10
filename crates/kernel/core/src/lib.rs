@@ -10,19 +10,29 @@
 )]
 
 mod auth;
+pub mod challenge;
 mod context;
 pub mod contracts;
 pub mod describe;
+pub mod device;
+pub mod devices;
 mod error;
 pub mod feature;
+mod kernel;
+pub mod kernel_routes;
 pub mod mail;
 pub mod operation;
 pub mod ports;
 pub mod route;
+pub mod session;
+pub mod sessions;
+pub mod sign_in;
+pub mod store;
+pub mod user;
 
 pub use auth::{
     Auth, AuthBuilder, BaseUrl, ConfigError, ConfigProblem, NoBaseUrl, NoStore, Runtime, Store,
     WithStore,
 };
-pub use context::{Caller, Cx};
+pub use context::{Caller, Cx, Transport};
 pub use error::{AuthError, BoxError, ErrorCategory, ErrorCode, FieldError};

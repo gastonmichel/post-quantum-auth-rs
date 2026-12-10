@@ -68,6 +68,31 @@ impl Describe for String {
     }
 }
 
+impl Describe for u8 {
+    fn describe() -> Schema {
+        Schema::Integer
+    }
+}
+
+/// An identifier or a timestamp is a JSON string on the wire (API-2).
+macro_rules! described_as_string {
+    ($($name:ty),+) => {$(
+        impl Describe for $name {
+            fn describe() -> Schema {
+                Schema::String
+            }
+        }
+    )+};
+}
+
+described_as_string!(
+    pqauth_types::UserId,
+    pqauth_types::SessionId,
+    pqauth_types::ChallengeId,
+    pqauth_types::DeviceId,
+    pqauth_types::Timestamp
+);
+
 impl<T: Describe> Describe for Option<T> {
     fn describe() -> Schema {
         Schema::Optional(Box::new(T::describe()))

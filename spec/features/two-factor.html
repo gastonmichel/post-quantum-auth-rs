@@ -94,6 +94,7 @@
 <article class="decision" id="TFA-6">
   <header><span class="id">TFA-6</span><span class="chip agreed">Agreed</span><h3>An email or SMS code as a second factor is permitted but off by default</h3></header>
   <p>This factor uses the same challenge mechanism as passwordless sign-in. It is weaker than TOTP (an attacker who controls the inbox usually also controls the password reset). Thus the application must enable it explicitly. This factor is never sufficient for a policy that makes a phishing-resistant factor necessary.</p>
+  <p>An email code is a second factor only after a password or a provider. Refer to <a href="sessions.html#SES-5">SES-5</a> for the step-up rule (decided on 2026-12-10).</p>
 </article>
 
 <article class="decision" id="TFA-7">
