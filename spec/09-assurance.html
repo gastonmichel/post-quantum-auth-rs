@@ -151,7 +151,7 @@
   <tr><td>5. Scenario tests</td><td>A feature has the behavior that its decision records give (<a href="#QA-4">QA-4</a>).</td><td><code>tests/scenarios/</code>, one directory for each feature</td><td>Each pull request</td></tr>
   <tr><td>6. Adapter tests</td><td>The same scenarios give the same results through axum, actix-web and Workers.</td><td><code>tests/adapters/</code></td><td>Each pull request</td></tr>
   <tr><td>7. Conformance and interoperation</td><td>Software of other parties accepts our output, and we accept theirs (<a href="#QA-1">QA-1</a>, <a href="#QA-5">QA-5</a>).</td><td><code>tests/interop/</code></td><td>Each pull request for JOSE. On a schedule for the OpenID suite.</td></tr>
-  <tr><td>8. Fuzz and timing tests</td><td>A parser does not fail on bad input, and a secret does not change the time of an operation (<a href="#QA-2">QA-2</a>, <a href="#QA-7">QA-7</a>).</td><td><code>fuzz/</code> and a scheduled job</td><td>A short run on each pull request, and a long run on a schedule</td></tr>
+  <tr><td>8. Fuzz and timing tests</td><td>A parser does not fail on bad input, and a secret does not change the time of an operation (<a href="#QA-2">QA-2</a>, <a href="#QA-7">QA-7</a>).</td><td><code>fuzz/</code> and a scheduled job</td><td>The corpus files on each build. The fuzz targets one time each week (<a href="#QA-2">QA-2</a>).</td></tr>
   </tbody></table></div>
   <p>These rules apply to all layers:</p>
   <ul>
