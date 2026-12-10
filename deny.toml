@@ -12,9 +12,6 @@ all-features = true
 # CI runs this check one time each day (DEP-3).
 version = 2
 yanked = "deny"
-ignore = [
-    { id = "RUSTSEC-2026-0543", reason = "chrono is not maintained. The decision of 2026-12-09 (DEP-2) keeps chrono in milestone 0 and replaces it after the study of jiff and time." },
-]
 
 [licenses]
 version = 2
