@@ -189,6 +189,7 @@ Content-Type: application/problem+json
 <tr><td><code>DELETE /v1/devices/{id}</code></td><td>fresh session</td><td>Revoke one known device. You decided the access for the two device routes on 2026-12-09: a session for the list, and a fresh session for a revocation.</td></tr>
 <tr><td><code>POST /v1/reauthenticate</code></td><td>session</td><td>Prove presence again to make the session fresh</td></tr>
 <tr><td><code>POST /v1/challenges/{id}/verify</code></td><td>challenge binding (<a href="#API-7">API-7</a>)</td><td>Answer a pending challenge with a factor</td></tr>
+<tr><td><code>POST /v1/challenges/{id}/deny</code></td><td>link token (<a href="features/sessions.html#SES-11">SES-11</a>)</td><td>Stop a pending sign-in that the user did not start</td></tr>
 <tr><td><code>GET /v1/user</code></td><td>session</td><td>The signed-in user</td></tr>
 <tr><td><code>PATCH /v1/user</code></td><td>session</td><td>Change the name and the image</td></tr>
 <tr><td><code>GET /v1/user/sign-in-methods</code></td><td>session</td><td>Password, linked providers, factors</td></tr>
