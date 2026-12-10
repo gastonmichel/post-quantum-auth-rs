@@ -100,6 +100,8 @@ identifiers! {
     ChallengeId;
     /// The identifier of a known device.
     DeviceId;
+    /// The identifier of an email message. It does not change on a retry (ADP-20).
+    MessageId;
 }
 
 #[cfg(test)]
@@ -219,5 +221,11 @@ mod tests {
                 "text: {text:?}"
             );
         }
+    }
+
+    #[test]
+    fn adp_20_a_message_identifier_is_an_identifier_with_a_text_form() {
+        assert_text_round_trip(0x5EED_2001, MessageId::new);
+        assert_json_round_trip(0x5EED_2002, MessageId::new);
     }
 }
