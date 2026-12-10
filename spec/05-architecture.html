@@ -141,6 +141,7 @@ pub trait Feature: MaybeSend + MaybeSync + 'static {
   <tr><td><code>FactorVerifier</code></td><td>two-factor (TOTP, recovery code), passwordless (email OTP), and passkeys when we make them</td><td>The user answers a pending challenge.</td></tr>
   <tr><td><code>CredentialResolver</code></td><td>api-keys, organization-api-keys, tokens, oauth-provider</td><td>A request contains a credential that is not a session (API key, JWT, access token).</td></tr>
   <tr><td><code>SessionEnricher</code></td><td>organizations (active organization)</td><td>The kernel resolves a session. The enricher attaches context that the feature owns.</td></tr>
+  <tr><td><code>CredentialLock</code></td><td>credentials, and each feature that holds a first factor</td><td>A user denies a sign-in (<a href="features/sessions.html#SES-11">SES-11</a>). The kernel tells the feature to make the first factor of the user unusable until a reset.</td></tr>
   <tr><td><code>Listener</code></td><td>any</td><td>A kernel event occurs: user created, user deleted, user restored, user purged, email verified, session revoked, password changed.</td></tr>
   </tbody></table></div>
   <p>Each sign-in method ends with a call to one kernel function. This function runs the gates. Then it issues a session or returns a challenge:</p>
