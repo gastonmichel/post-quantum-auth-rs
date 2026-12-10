@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Claims a challenge with one conditional update (ARC-6, STO-3).\n-- Exactly one caller changes the row. The count of affected rows tells the winner.\n-- Parameters: $1 the identifier, $2 the time now.\nUPDATE pqauth_challenges\nSET consumed_at = $2\nWHERE id = $1 AND consumed_at IS NULL AND expires_at > $2\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ce012fa6facd9c340ce4023ed911589f3b334f25a692e78f3557b2faaca183c8"
+}

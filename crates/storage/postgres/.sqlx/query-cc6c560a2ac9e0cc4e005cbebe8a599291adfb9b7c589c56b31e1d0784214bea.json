@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes a use of a session, only if last_seen_at is before a limit (SES-2).\n-- One conditional update. The count of affected rows tells if the store wrote the row.\n-- Parameters: $1 the identifier, $2 the time of the use, $3 the new idle limit, $4 the limit.\nUPDATE pqauth_sessions\nSET last_seen_at = $2, idle_expires_at = $3\nWHERE id = $1 AND last_seen_at < $4\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cc6c560a2ac9e0cc4e005cbebe8a599291adfb9b7c589c56b31e1d0784214bea"
+}

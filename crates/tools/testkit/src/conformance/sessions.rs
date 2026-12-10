@@ -415,3 +415,21 @@ pub async fn sto_14_deleting_a_session_deletes_its_methods<S: ConformanceStore>(
     let listed = store.list_sessions(ada.id, at(1)).await.unwrap();
     assert_eq!(listed, vec![(session, Vec::new())]);
 }
+
+/// STO-11: the methods of a session are rows. A repeated method updates its row and adds no row.
+pub async fn sto_11_a_repeated_method_updates_its_row_and_adds_no_row<S: ConformanceStore>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let session = given_session(store, 1, ada.id).await;
+    let repeat = method(AuthMethod::Password, Strength::PostQuantum, 30);
+    assert_eq!(
+        store
+            .rotate_session(session.id, &digest(1), &rotation(2, Some(repeat)))
+            .await,
+        Ok(true)
+    );
+    let listed = store.list_sessions(ada.id, at(31)).await.unwrap();
+    assert_eq!(listed[0].1, vec![repeat]);
+}

@@ -1,0 +1,120 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Lists the known devices of a user that do not expire before now (SES-11).\n-- Parameters: $1 the user, $2 the time now.\nSELECT\n    id, user_id, token_digest, label, host(ip) AS \"ip?\", created_at,\n    last_used_at, expires_at, skip_second_factor_until\nFROM pqauth_devices\nWHERE user_id = $1 AND expires_at > $2\nORDER BY id\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_devices",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_devices",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "token_digest",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "pqauth_devices",
+            "name": "token_digest"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "label",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_devices",
+            "name": "label"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "ip?",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_devices",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "last_used_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_devices",
+            "name": "last_used_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_devices",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "skip_second_factor_until",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_devices",
+            "name": "skip_second_factor_until"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      null,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "4b53c734da12b7505ad7d45b3171c5344b4d0ff06fc6e6c2a23808d1d4832c68"
+}

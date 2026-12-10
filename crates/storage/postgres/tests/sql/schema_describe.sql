@@ -13,7 +13,12 @@ SELECT line FROM (
     FROM information_schema.columns AS c
     WHERE c.table_schema = $1 AND c.table_name LIKE 'pqauth\_%'
     UNION ALL
-    SELECT format('constraint %s.%s %s', t.relname, k.conname, pg_get_constraintdef(k.oid))
+    SELECT format(
+        'constraint %s.%s %s',
+        t.relname,
+        k.conname,
+        replace(pg_get_constraintdef(k.oid), $1 || '.', '')
+    )
     FROM pg_constraint AS k
     JOIN pg_class AS t ON t.oid = k.conrelid
     JOIN pg_namespace AS n ON n.oid = t.relnamespace

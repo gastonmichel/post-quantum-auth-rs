@@ -191,3 +191,33 @@ fn sto_16_the_runner_leaves_no_search_path_on_the_connection() {
         assert_eq!(show().await, before);
     });
 }
+
+#[test]
+fn sto_14_each_foreign_key_column_has_an_index() {
+    let database = TestDatabase::migrated("sto_14_index");
+    run(async {
+        let pool = database.pool().await;
+        let missing: Vec<String> =
+            sqlx::query(include_str!("../sql/foreign_keys_without_index.sql"))
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+                .iter()
+                .map(|row| row.get("foreign_key"))
+                .collect();
+        assert_eq!(missing, Vec::<String>::new());
+    });
+}
+
+#[test]
+fn sto_4_no_column_has_a_json_type() {
+    let database = TestDatabase::migrated("sto_4_json");
+    run(async {
+        let pool = database.pool().await;
+        let rows = sqlx::query(include_str!("../sql/json_columns.sql"))
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert!(rows.is_empty());
+    });
+}

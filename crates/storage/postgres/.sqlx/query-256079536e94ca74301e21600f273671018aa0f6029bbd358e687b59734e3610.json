@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes a new user (ARC-13). A duplicate identifier or address is a constraint error.\n-- Parameters: $1 the identifier, $2 the address, $3 its lowercase form,\n-- $4 the time of the verification, $5 the name, $6 the time of creation.\nINSERT INTO pqauth_users (\n    id, email, email_normalized, email_verified_at, name, created_at, updated_at\n)\nVALUES ($1, $2, $3, $4, $5, $6, $6)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "256079536e94ca74301e21600f273671018aa0f6029bbd358e687b59734e3610"
+}

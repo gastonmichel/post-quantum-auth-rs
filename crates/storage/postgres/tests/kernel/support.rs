@@ -39,6 +39,11 @@ impl TestDatabase {
         Self { name }
     }
 
+    /// A copy of the migrated template of `cargo xtask test` (QA-16).
+    pub fn migrated(prefix: &str) -> Self {
+        Self::create(prefix, "pqauth_template")
+    }
+
     /// A database with no pqauth table.
     pub fn empty(prefix: &str) -> Self {
         Self::create(prefix, "template0")

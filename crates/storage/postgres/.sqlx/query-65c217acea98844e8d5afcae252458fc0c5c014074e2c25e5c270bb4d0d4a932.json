@@ -1,0 +1,196 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Finds a challenge and its pending sign-in row, with one join (STO-12, STO-15).\n-- The row comes back also if it expired or a caller consumed it.\n-- Parameters: $1 the identifier of the challenge.\nSELECT\n    c.id, c.purpose, c.user_id, c.secret_digest, c.attempts, c.max_attempts,\n    c.created_at, c.expires_at, c.consumed_at,\n    p.first_method, p.first_strength, p.first_at, p.persistent,\n    p.known_device_id, p.binding_digest\nFROM pqauth_challenges AS c\nJOIN pqauth_pending_sign_ins AS p ON p.challenge_id = c.id\nWHERE c.id = $1\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "purpose",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "purpose"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "secret_digest",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "secret_digest"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "attempts",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "max_attempts",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "max_attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "consumed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "consumed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "first_method",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_pending_sign_ins",
+            "name": "first_method"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "first_strength",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_pending_sign_ins",
+            "name": "first_strength"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "first_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_pending_sign_ins",
+            "name": "first_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "persistent",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "pqauth_pending_sign_ins",
+            "name": "persistent"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "known_device_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_pending_sign_ins",
+            "name": "known_device_id"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "binding_digest",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "pqauth_pending_sign_ins",
+            "name": "binding_digest"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "65c217acea98844e8d5afcae252458fc0c5c014074e2c25e5c270bb4d0d4a932"
+}

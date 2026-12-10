@@ -9,5 +9,6 @@
     missing_docs
 )]
 
+mod conformance;
 mod migrations;
 mod support;
