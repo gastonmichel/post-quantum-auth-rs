@@ -7,9 +7,12 @@
 use core::time::Duration;
 
 use pqauth_types::{Timestamp, UserId};
+use serde::Serialize;
 
 use crate::context::Cx;
+use crate::counters::Counted;
 use crate::error::{AuthError, ErrorCode};
+use crate::events::{Actor, Event, EventKind, Outcome, record};
 use crate::kernel::{after, now, until};
 use crate::route::RateClass;
 use crate::sign_in::known_device;
@@ -82,13 +85,32 @@ impl Default for RateLimits {
     }
 }
 
+/// The limit that stopped a request, in an audit event (PLT-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum LimitScope {
+    /// The limit by client address of the credential class.
+    Credential,
+    /// The limit by client address of the send class.
+    Send,
+    /// The limit by client address of the token class.
+    Token,
+    /// The limit by client address of the default class.
+    Default,
+    /// The limit by target identifier.
+    Identifier,
+    /// The lock of password sign-in for unknown browsers.
+    PasswordLock,
+}
+
 impl RateLimits {
-    fn of(&self, class: RateClass) -> (Limit, &'static str) {
+    fn of(&self, class: RateClass) -> (Limit, &'static str, LimitScope) {
         match class {
-            RateClass::Credential => (self.credential, "credential"),
-            RateClass::Send => (self.send, "send"),
-            RateClass::Token => (self.token, "token"),
-            RateClass::Default => (self.default, "default"),
+            RateClass::Credential => (self.credential, "credential", LimitScope::Credential),
+            RateClass::Send => (self.send, "send", LimitScope::Send),
+            RateClass::Token => (self.token, "token", LimitScope::Token),
+            RateClass::Default => (self.default, "default", LimitScope::Default),
         }
     }
 }
@@ -104,21 +126,42 @@ impl RateLimits {
 /// Returns `rate_limited` with the time for `Retry-After` when the count is
 /// over the limit of the class.
 pub async fn limit_address(cx: &Cx<'_>, class: RateClass) -> Result<(), AuthError> {
-    let (limit, name) = cx.auth().rate_limits().of(class);
+    let (limit, name, scope) = cx.auth().rate_limits().of(class);
     let address = cx
         .caller()
         .client_address
         .map_or_else(|| String::from("unknown"), |address| address.to_string());
-    count(cx, &format!("pqauth:rate:{name}:{address}"), limit).await
+    count(cx, &format!("pqauth:rate:{name}:{address}"), limit, scope).await
 }
 
 /// Counts one request on `key`, and refuses it when the count is over `limit`.
-async fn count(cx: &Cx<'_>, key: &str, limit: Limit) -> Result<(), AuthError> {
+async fn count(cx: &Cx<'_>, key: &str, limit: Limit, scope: LimitScope) -> Result<(), AuthError> {
     let counted = cx.auth().counters().increment(key, limit.window).await;
-    if counted.value > limit.max {
-        return Err(AuthError::new(ErrorCode::RateLimited).with_retry_after(limit.window));
+    let counted = alert(cx, counted).await;
+    if counted > limit.max {
+        return Err(refuse(cx, scope, limit.window).await);
     }
     Ok(())
+}
+
+/// Emits the alert event of STO-8 when the key-value store stops, and gives the value.
+async fn alert<T>(cx: &Cx<'_>, counted: Counted<T>) -> T {
+    if counted.outage {
+        let event =
+            Event::new(EventKind::KeyValueUnavailable, Outcome::Failure).actor(Actor::System);
+        record(cx, event).await;
+    }
+    counted.value
+}
+
+/// Emits the event of a stopped request (PLT-2), and gives the error with `Retry-After`.
+async fn refuse(cx: &Cx<'_>, scope: LimitScope, retry_after: Duration) -> AuthError {
+    record(
+        cx,
+        Event::new(EventKind::RateLimited(scope), Outcome::Failure),
+    )
+    .await;
+    AuthError::new(ErrorCode::RateLimited).with_retry_after(retry_after)
 }
 
 /// Gives the identifier in the form that the keys of the counters use.
@@ -141,7 +184,7 @@ fn normalized(identifier: &str) -> String {
 pub async fn limit_identifier(cx: &Cx<'_>, identifier: &str) -> Result<(), AuthError> {
     let limit = cx.auth().rate_limits().identifier;
     let key = format!("pqauth:rate:identifier:{}", normalized(identifier));
-    count(cx, &key, limit).await
+    count(cx, &key, limit, LimitScope::Identifier).await
 }
 
 /// Counts one wrong password for `identifier` (ARC-7).
@@ -150,10 +193,18 @@ pub async fn limit_identifier(cx: &Cx<'_>, identifier: &str) -> Result<(), AuthE
 /// sign-in for `identifier`. The kernel counts an identifier that has no
 /// account in the same way. Thus the lock does not show if an account exists.
 ///
+/// `user` is the account of `identifier`, or `None` when no account exists.
+/// For each new lock, the kernel emits one `sign_in_locked` event with
+/// `user` as the subject.
+///
 /// # Errors
 ///
 /// Returns an internal error if the clock fails.
-pub async fn count_password_failure(cx: &Cx<'_>, identifier: &str) -> Result<(), AuthError> {
+pub async fn count_password_failure(
+    cx: &Cx<'_>,
+    identifier: &str,
+    user: Option<UserId>,
+) -> Result<(), AuthError> {
     let policy = cx.auth().rate_limits().lock;
     let identifier = normalized(identifier);
     let failures = cx
@@ -161,10 +212,11 @@ pub async fn count_password_failure(cx: &Cx<'_>, identifier: &str) -> Result<(),
         .counters()
         .increment(&format!("pqauth:failures:{identifier}"), policy.window)
         .await;
-    if failures.value == policy.failures {
+    if alert(cx, failures).await == policy.failures {
         let end = after(now(cx.auth())?, policy.duration)?;
         let value = end.unix_micros().to_be_bytes();
-        cx.auth()
+        let set = cx
+            .auth()
             .counters()
             .set(
                 &format!("pqauth:lock:{identifier}"),
@@ -172,6 +224,12 @@ pub async fn count_password_failure(cx: &Cx<'_>, identifier: &str) -> Result<(),
                 policy.duration,
             )
             .await;
+        alert(cx, set).await;
+        let mut locked = Event::new(EventKind::SignInLocked, Outcome::Success).actor(Actor::System);
+        if let Some(user) = user {
+            locked = locked.subject(user);
+        }
+        record(cx, locked).await;
     }
     Ok(())
 }
@@ -193,7 +251,7 @@ pub async fn check_password_lock(
     user: Option<UserId>,
 ) -> Result<(), AuthError> {
     let key = format!("pqauth:lock:{}", normalized(identifier));
-    let stored = cx.auth().counters().get(&key).await.value;
+    let stored = alert(cx, cx.auth().counters().get(&key).await).await;
     let now = now(cx.auth())?;
     let Some(end) = stored
         .and_then(|bytes| <[u8; 8]>::try_from(bytes.as_slice()).ok())
@@ -209,5 +267,5 @@ pub async fn check_password_lock(
     if known {
         return Ok(());
     }
-    Err(AuthError::new(ErrorCode::RateLimited).with_retry_after(until(now, end)))
+    Err(refuse(cx, LimitScope::PasswordLock, until(now, end)).await)
 }

@@ -8,6 +8,7 @@
 
 use core::time::Duration;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::ports::{Clock, KeyValue};
@@ -20,7 +21,8 @@ pub(crate) const LOCAL_CAPACITY: usize = 10_000;
 pub(crate) struct Counted<T> {
     /// The value.
     pub(crate) value: T,
-    /// `true` when the key-value store was not available, and the local counters gave the value.
+    /// `true` when the key-value store stopped: this operation used the
+    /// local counters, and the operation before it used the store.
     pub(crate) outage: bool,
 }
 
@@ -28,6 +30,7 @@ pub(crate) struct Counted<T> {
 pub(crate) struct Counters {
     shared: Option<Arc<dyn KeyValue>>,
     local: Local,
+    down: AtomicBool,
 }
 
 impl Counters {
@@ -35,6 +38,17 @@ impl Counters {
         Self {
             shared,
             local: Local::new(clock, LOCAL_CAPACITY),
+            down: AtomicBool::new(false),
+        }
+    }
+
+    /// Records if the store answered. Gives `true` only when the store stops.
+    fn stopped(&self, answered: bool) -> bool {
+        if answered {
+            self.down.store(false, Ordering::Relaxed);
+            false
+        } else {
+            !self.down.swap(true, Ordering::Relaxed)
         }
     }
 
@@ -44,12 +58,12 @@ impl Counters {
             if let Ok(value) = shared.increment(key, window).await {
                 return Counted {
                     value,
-                    outage: false,
+                    outage: self.stopped(true),
                 };
             }
             return Counted {
                 value: self.local.increment(key, window),
-                outage: true,
+                outage: self.stopped(false),
             };
         }
         Counted {
@@ -64,12 +78,12 @@ impl Counters {
             if let Ok(value) = shared.get(key).await {
                 return Counted {
                     value,
-                    outage: false,
+                    outage: self.stopped(true),
                 };
             }
             return Counted {
                 value: self.local.get(key),
-                outage: true,
+                outage: self.stopped(false),
             };
         }
         Counted {
@@ -84,13 +98,13 @@ impl Counters {
             if shared.set(key, value, ttl).await.is_ok() {
                 return Counted {
                     value: (),
-                    outage: false,
+                    outage: self.stopped(true),
                 };
             }
             self.local.set(key, value, ttl);
             return Counted {
                 value: (),
-                outage: true,
+                outage: self.stopped(false),
             };
         }
         self.local.set(key, value, ttl);

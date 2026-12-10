@@ -13,14 +13,15 @@ use core::net::IpAddr;
 use core::time::Duration;
 use std::sync::Arc;
 
+use pqauth_core::events::{Actor, EventKind, Outcome};
 use pqauth_core::limits::{
-    Limit, LockPolicy, RateLimits, check_password_lock, count_password_failure, limit_address,
-    limit_identifier,
+    Limit, LimitScope, LockPolicy, RateLimits, check_password_lock, count_password_failure,
+    limit_address, limit_identifier,
 };
 use pqauth_core::ports::{BoxFuture, KeyValue, KvError};
 use pqauth_core::route::RateClass;
 use pqauth_core::{AuthError, Caller, ErrorCode};
-use pqauth_testkit::{MemoryKeyValue, now_or_never};
+use pqauth_testkit::{MemoryEventSink, MemoryKeyValue, now_or_never};
 use pqauth_types::{Secret, UserId};
 use world::World;
 
@@ -229,8 +230,13 @@ fn arc_7_the_identifier_limit_stops_a_distributed_attack_on_one_account() {
 }
 
 fn fail(world: &World, name: &str, times: usize) {
+    fail_for(world, name, None, times);
+}
+
+fn fail_for(world: &World, name: &str, user: Option<UserId>, times: usize) {
     for _ in 0..times {
-        now_or_never(count_password_failure(&world.cx(from("192.0.2.7")), name))
+        let cx = world.cx(from("192.0.2.7"));
+        now_or_never(count_password_failure(&cx, name, user))
             .unwrap()
             .unwrap();
     }
@@ -324,4 +330,74 @@ fn arc_7_the_application_can_configure_the_lock() {
     fail(&world, "ada@example.com", 3);
     let error = lock(&world, from("192.0.2.7"), "ada@example.com", None).unwrap_err();
     assert_eq!(error.retry_after(), Some(2 * MINUTE));
+}
+
+fn with_sink(configure: impl FnOnce(&MemoryEventSink) -> World) -> (World, MemoryEventSink) {
+    let sink = MemoryEventSink::new();
+    (configure(&sink), sink)
+}
+
+#[test]
+fn plt_2_a_rate_limit_that_stops_a_request_emits_an_event() {
+    let (world, sink) = with_sink(|sink| World::with(|builder| builder.event_sink(sink.clone())));
+    burst(&world, "192.0.2.7", RateClass::Credential, 6);
+    for n in 0..11 {
+        let _ = identifier(&world, &format!("192.0.2.{n}"), "ada@example.com");
+    }
+    fail(&world, "ada@example.com", 10);
+    lock(&world, from("192.0.2.7"), "ada@example.com", None).unwrap_err();
+    let refused: Vec<(EventKind, Outcome)> = sink
+        .events()
+        .into_iter()
+        .filter(|event| matches!(event.kind, EventKind::RateLimited(_)))
+        .map(|event| (event.kind, event.outcome))
+        .collect();
+    assert_eq!(
+        refused,
+        [
+            (
+                EventKind::RateLimited(LimitScope::Credential),
+                Outcome::Failure
+            ),
+            (
+                EventKind::RateLimited(LimitScope::Identifier),
+                Outcome::Failure
+            ),
+            (
+                EventKind::RateLimited(LimitScope::PasswordLock),
+                Outcome::Failure
+            ),
+        ]
+    );
+    let first = &sink.events()[0];
+    assert_eq!(first.client_address, from("192.0.2.7").client_address);
+}
+
+#[test]
+fn arc_7_each_lock_emits_one_event_for_the_notice_to_the_user() {
+    let (world, sink) = with_sink(|sink| World::with(|builder| builder.event_sink(sink.clone())));
+    let user = world.user(1);
+    fail_for(&world, "user1@example.com", Some(user), 12);
+    let locks: Vec<_> = sink
+        .events()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::SignInLocked)
+        .collect();
+    assert_eq!(locks.len(), 1);
+    assert_eq!(locks[0].subject, Some(user));
+    assert_eq!(locks[0].actor, Actor::System);
+}
+
+#[test]
+fn sto_8_an_outage_of_the_store_emits_one_alert_event() {
+    let (world, sink) =
+        with_sink(|sink| World::with(|builder| builder.key_value(Down).event_sink(sink.clone())));
+    burst(&world, "192.0.2.7", RateClass::Credential, 3);
+    let alerts: Vec<_> = sink
+        .events()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::KeyValueUnavailable)
+        .collect();
+    assert_eq!(alerts.len(), 1);
+    assert_eq!(alerts[0].actor, Actor::System);
 }

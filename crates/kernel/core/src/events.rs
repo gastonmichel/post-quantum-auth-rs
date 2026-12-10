@@ -13,6 +13,7 @@ use serde::Serialize;
 use crate::context::Cx;
 use crate::hooks::HookName;
 use crate::kernel::now;
+use crate::limits::LimitScope;
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
 use crate::session::AuthMethod;
 
@@ -84,6 +85,13 @@ pub enum EventKind {
     SignInDenied,
     /// A hook failed or did not answer in its time limit (ARC-8).
     HookFailed(HookName),
+    /// A rate limit or the lock stopped a request (ARC-7).
+    RateLimited(LimitScope),
+    /// Wrong passwords locked password sign-in for an identifier (ARC-7).
+    /// The application can send the notice to the user from this event.
+    SignInLocked,
+    /// The key-value store is not available. The instance uses its own counters (STO-8).
+    KeyValueUnavailable,
 }
 
 /// The outcome of the action of an event.
