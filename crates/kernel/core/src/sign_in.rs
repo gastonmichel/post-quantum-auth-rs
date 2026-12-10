@@ -15,6 +15,7 @@ use crate::contracts::{Authenticated, FactorKind, GateDecision};
 use crate::describe::{Describe, Schema};
 use crate::device::DEVICE_COOKIE;
 use crate::error::{AuthError, ErrorCode};
+use crate::events::{Event, EventKind, Outcome, record};
 use crate::feature::RawInput;
 use crate::kernel::{after, new_id, new_token, now, until};
 use crate::mail::{DeviceConfirmation, OutboundEmail, RequestData};
@@ -225,7 +226,7 @@ fn needs_confirmation(method: AuthMethod) -> bool {
 }
 
 /// Gives the known device of the browser for `user`, if the cookie holds a valid token (SES-10).
-async fn known_device(
+pub(crate) async fn known_device(
     cx: &Cx<'_>,
     user: UserId,
     now: Timestamp,
@@ -329,7 +330,13 @@ async fn after_first_factor(
     for gate in cx.auth().contracts().sign_in_gates() {
         match gate.check(cx, attempt).await? {
             GateDecision::Permit => {}
-            GateDecision::Refuse(error) => return Err(error),
+            GateDecision::Refuse(error) => {
+                let failed = Event::new(EventKind::SignIn, Outcome::Failure)
+                    .subject(user.id)
+                    .method(first.method);
+                record(cx, failed).await;
+                return Err(error);
+            }
             GateDecision::Challenge(kinds) => methods.extend(kinds),
         }
     }
@@ -397,6 +404,10 @@ async fn start_challenge(
     auth.store()
         .create_pending_sign_in(&challenge, &row)
         .await?;
+    let issued = Event::new(EventKind::ChallengeIssued(id), Outcome::Success)
+        .subject(pending.user_id)
+        .method(pending.first.method);
+    record(cx, issued).await;
     Ok(SignInOutcome::ChallengeRequired {
         challenge: id,
         binding,
@@ -561,6 +572,10 @@ pub async fn verify_challenge(
     };
     if let Err(error) = verifier.verify(cx, user_id, Some(id), answer).await {
         auth.store().count_failure(id, now).await?;
+        let failed = Event::new(EventKind::ChallengeFailed(id), Outcome::Failure)
+            .subject(user_id)
+            .method(second);
+        record(cx, failed).await;
         return Err(error);
     }
     if !auth.store().claim_challenge(id, now).await? {
@@ -611,6 +626,9 @@ async fn confirm_device(
     let store = cx.auth().store();
     if !link_correct {
         store.count_failure(challenge.id, now).await?;
+        let failed =
+            Event::new(EventKind::ChallengeFailed(challenge.id), Outcome::Failure).subject(user_id);
+        record(cx, failed).await;
         return Err(AuthError::new(ErrorCode::InvalidToken));
     }
     if !store.claim_challenge(challenge.id, now).await? {

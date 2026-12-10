@@ -24,7 +24,7 @@ use pqauth_core::sessions::{
 use pqauth_core::sign_in::SignInOutcome;
 use pqauth_core::{Caller, ErrorCode};
 use pqauth_testkit::now_or_never;
-use world::{EventLog, GOOD_CODE, Listening, TwoFactor, World, caller_with_token};
+use world::{EmailCodeFactor, EventLog, GOOD_CODE, Listening, TwoFactor, World, caller_with_token};
 
 const MINUTE: Duration = Duration::from_mins(1);
 
@@ -100,6 +100,33 @@ fn ses_4_a_session_records_its_methods_their_strength_and_the_assurance() {
     let names: Vec<AuthMethod> = methods.iter().map(|m| m.method).collect();
     assert_eq!(names, [AuthMethod::EmailLink, AuthMethod::Totp]);
     assert!(methods.iter().all(|m| m.strength == Strength::Symmetric));
+}
+
+#[test]
+fn ses_4_an_email_link_and_an_email_code_together_give_assurance_1() {
+    use pqauth_core::sign_in::{VerifyChallengeInput, verify_challenge};
+
+    let world = World::with(|builder| builder.feature(EmailCodeFactor));
+    let user = world.user(1);
+    let (id, binding, _) = world::pending_challenge(&world, user);
+    let cx = world.cx(world::caller_with_binding(&binding));
+    let input = VerifyChallengeInput {
+        method: FactorKind::EmailCode,
+        token: None,
+    };
+    let reply = now_or_never(verify_challenge(
+        &cx,
+        id,
+        &input,
+        RawInput { body: GOOD_CODE },
+    ))
+    .unwrap()
+    .unwrap();
+    let token = issued_token(&reply);
+    let cx = world.cx_with_token(&token);
+    let session = &cx.session().unwrap().session;
+    assert_eq!(session.assurance, 1);
+    assert_eq!(session.fresh_assurance, 1);
 }
 
 #[test]

@@ -1,0 +1,281 @@
+//! The rate limits of the kernel (ARC-7).
+//!
+//! The kernel counts requests in fixed windows over the `KeyValue` port, with
+//! the fallback of STO-8. A refused request gets `rate_limited` and the time
+//! for the `Retry-After` header.
+
+use core::time::Duration;
+
+use pqauth_types::{Timestamp, UserId};
+use serde::Serialize;
+
+use crate::context::Cx;
+use crate::counters::Counted;
+use crate::error::{AuthError, ErrorCode};
+use crate::events::{Actor, Event, EventKind, Outcome, record};
+use crate::kernel::{after, now, until};
+use crate::route::RateClass;
+use crate::sign_in::known_device;
+
+/// A maximum count of requests in a fixed window (ARC-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limit {
+    /// The maximum count of requests in one window.
+    pub max: u64,
+    /// The length of the window. The window starts at the first request.
+    pub window: Duration,
+}
+
+impl Limit {
+    /// Makes a limit of `max` requests in `window`.
+    #[must_use]
+    pub const fn new(max: u64, window: Duration) -> Self {
+        Self { max, window }
+    }
+}
+
+/// The settings of the rate limits (ARC-7). You can configure each value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RateLimits {
+    /// The limit by client address for the operations that verify a credential.
+    pub credential: Limit,
+    /// The limit by client address for the operations that send mail or SMS.
+    pub send: Limit,
+    /// The limit by client address for the operations that issue or refresh tokens.
+    pub token: Limit,
+    /// The limit by client address for all other operations.
+    pub default: Limit,
+    /// The limit by target identifier on sign-in and code verification.
+    pub identifier: Limit,
+    /// The lock of password sign-in for unknown browsers.
+    pub lock: LockPolicy,
+}
+
+/// The lock of password sign-in for unknown browsers (ARC-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LockPolicy {
+    /// The count of wrong passwords for one identifier that starts the lock.
+    pub failures: u64,
+    /// The window in which the kernel counts the wrong passwords.
+    pub window: Duration,
+    /// The time of the lock.
+    pub duration: Duration,
+}
+
+impl Default for RateLimits {
+    /// The values of ARC-7: 5 credential requests and 3 send requests in a
+    /// minute, and 100 other requests in 10 seconds. A lock after 10 wrong
+    /// passwords in 15 minutes, for 15 minutes. ARC-7 gives no value for the
+    /// token class and for the identifier. The kernel uses 30 token requests
+    /// and 10 requests for one identifier in a minute.
+    fn default() -> Self {
+        const MINUTE: Duration = Duration::from_mins(1);
+        Self {
+            credential: Limit::new(5, MINUTE),
+            send: Limit::new(3, MINUTE),
+            token: Limit::new(30, MINUTE),
+            default: Limit::new(100, Duration::from_secs(10)),
+            identifier: Limit::new(10, MINUTE),
+            lock: LockPolicy {
+                failures: 10,
+                window: Duration::from_mins(15),
+                duration: Duration::from_mins(15),
+            },
+        }
+    }
+}
+
+/// The limit that stopped a request, in an audit event (PLT-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum LimitScope {
+    /// The limit by client address of the credential class.
+    Credential,
+    /// The limit by client address of the send class.
+    Send,
+    /// The limit by client address of the token class.
+    Token,
+    /// The limit by client address of the default class.
+    Default,
+    /// The limit by target identifier.
+    Identifier,
+    /// The lock of password sign-in for unknown browsers.
+    PasswordLock,
+}
+
+impl RateLimits {
+    fn of(&self, class: RateClass) -> (Limit, &'static str, LimitScope) {
+        match class {
+            RateClass::Credential => (self.credential, "credential", LimitScope::Credential),
+            RateClass::Send => (self.send, "send", LimitScope::Send),
+            RateClass::Token => (self.token, "token", LimitScope::Token),
+            RateClass::Default => (self.default, "default", LimitScope::Default),
+        }
+    }
+}
+
+/// Counts one request of the class `class` from the client address of the caller (ARC-7).
+///
+/// The binding calls this function before it parses the body. When the
+/// kernel does not know the client address, all requests of a class share
+/// one counter.
+///
+/// # Errors
+///
+/// Returns `rate_limited` with the time for `Retry-After` when the count is
+/// over the limit of the class.
+pub async fn limit_address(cx: &Cx<'_>, class: RateClass) -> Result<(), AuthError> {
+    let (limit, name, scope) = cx.auth().rate_limits().of(class);
+    let address = cx
+        .caller()
+        .client_address
+        .map_or_else(|| String::from("unknown"), |address| address.to_string());
+    count(cx, &format!("pqauth:rate:{name}:{address}"), limit, scope).await
+}
+
+/// Counts one request on `key`, and refuses it when the count is over `limit`.
+async fn count(cx: &Cx<'_>, key: &str, limit: Limit, scope: LimitScope) -> Result<(), AuthError> {
+    let counted = cx.auth().counters().increment(key, limit.window).await;
+    let counted = alert(cx, counted).await;
+    if counted > limit.max {
+        return Err(refuse(cx, scope, limit.window).await);
+    }
+    Ok(())
+}
+
+/// Emits the alert event of STO-8 when the key-value store stops, and gives the value.
+async fn alert<T>(cx: &Cx<'_>, counted: Counted<T>) -> T {
+    if counted.outage {
+        let event =
+            Event::new(EventKind::KeyValueUnavailable, Outcome::Failure).actor(Actor::System);
+        record(cx, event).await;
+    }
+    counted.value
+}
+
+/// Emits the event of a stopped request (PLT-2), and gives the error with `Retry-After`.
+async fn refuse(cx: &Cx<'_>, scope: LimitScope, retry_after: Duration) -> AuthError {
+    record(
+        cx,
+        Event::new(EventKind::RateLimited(scope), Outcome::Failure),
+    )
+    .await;
+    AuthError::new(ErrorCode::RateLimited).with_retry_after(retry_after)
+}
+
+/// Gives the identifier in the form that the keys of the counters use.
+fn normalized(identifier: &str) -> String {
+    identifier.trim().to_lowercase()
+}
+
+/// Counts one request for the target identifier `identifier` (ARC-7).
+///
+/// The identifier is an email, a username or a user id. A feature calls this
+/// function on sign-in and on code verification. Thus the kernel limits a
+/// distributed attack on one account, also when each address stays below
+/// its limit. The kernel counts an identifier that has no account in the
+/// same way.
+///
+/// # Errors
+///
+/// Returns `rate_limited` with the time for `Retry-After` when the count is
+/// over the limit.
+pub async fn limit_identifier(cx: &Cx<'_>, identifier: &str) -> Result<(), AuthError> {
+    let limit = cx.auth().rate_limits().identifier;
+    let key = format!("pqauth:rate:identifier:{}", normalized(identifier));
+    count(cx, &key, limit, LimitScope::Identifier).await
+}
+
+/// Counts one wrong password for `identifier` (ARC-7).
+///
+/// When the count gets to the limit in the window, the kernel locks password
+/// sign-in for `identifier`. The kernel counts an identifier that has no
+/// account in the same way. Thus the lock does not show if an account exists.
+///
+/// `user` is the account of `identifier`, or `None` when no account exists.
+/// For each new lock, the kernel emits one `sign_in_locked` event with
+/// `user` as the subject.
+///
+/// # Errors
+///
+/// Returns an internal error if the clock fails.
+pub async fn count_password_failure(
+    cx: &Cx<'_>,
+    identifier: &str,
+    user: Option<UserId>,
+) -> Result<(), AuthError> {
+    let policy = cx.auth().rate_limits().lock;
+    let identifier = normalized(identifier);
+    let failures = cx
+        .auth()
+        .counters()
+        .increment(&format!("pqauth:failures:{identifier}"), policy.window)
+        .await;
+    if alert(cx, failures).await >= policy.failures {
+        let now = now(cx.auth())?;
+        let key = format!("pqauth:lock:{identifier}");
+        if lock_end(cx, &key, now).await.is_some() {
+            return Ok(());
+        }
+        let end = after(now, policy.duration)?;
+        let value = end.unix_micros().to_be_bytes();
+        let set = cx
+            .auth()
+            .counters()
+            .set(&key, &value, policy.duration)
+            .await;
+        alert(cx, set).await;
+        let mut locked = Event::new(EventKind::SignInLocked, Outcome::Success).actor(Actor::System);
+        if let Some(user) = user {
+            locked = locked.subject(user);
+        }
+        record(cx, locked).await;
+    }
+    Ok(())
+}
+
+/// Refuses password sign-in for a locked `identifier` on an unknown browser (ARC-7, SES-10).
+///
+/// `user` is the account of `identifier`, or `None` when no account exists.
+/// A browser with a valid known-device token for `user` is exempt. A browser
+/// for an identifier with no account is never known. Thus the response is
+/// the same for a known and an unknown identifier.
+///
+/// # Errors
+///
+/// Returns `rate_limited` with the time to the end of the lock, or an
+/// internal error if a port fails.
+pub async fn check_password_lock(
+    cx: &Cx<'_>,
+    identifier: &str,
+    user: Option<UserId>,
+) -> Result<(), AuthError> {
+    let key = format!("pqauth:lock:{}", normalized(identifier));
+    let stored = alert(cx, cx.auth().counters().get(&key).await).await;
+    let now = now(cx.auth())?;
+    let Some(end) = stored
+        .and_then(|bytes| <[u8; 8]>::try_from(bytes.as_slice()).ok())
+        .and_then(|bytes| Timestamp::from_unix_micros(i64::from_be_bytes(bytes)).ok())
+        .filter(|end| *end > now)
+    else {
+        return Ok(());
+    };
+    let known = match user {
+        Some(user) => known_device(cx, user, now).await?.is_some(),
+        None => false,
+    };
+    if known {
+        return Ok(());
+    }
+    Err(refuse(cx, LimitScope::PasswordLock, until(now, end)).await)
+}
+
+/// Gives the end of the lock in `key`, if the lock did not end at `now`.
+async fn lock_end(cx: &Cx<'_>, key: &str, now: Timestamp) -> Option<Timestamp> {
+    alert(cx, cx.auth().counters().get(key).await)
+        .await
+        .and_then(|bytes| <[u8; 8]>::try_from(bytes.as_slice()).ok())
+        .and_then(|bytes| Timestamp::from_unix_micros(i64::from_be_bytes(bytes)).ok())
+        .filter(|end| *end > now)
+}

@@ -68,6 +68,7 @@
   <ul>
     <li><code>strength</code> is <code>symmetric</code> for a password, a TOTP code or an email code. It is <code>post_quantum</code> for an ML-DSA provider, or for an ML-DSA passkey when passkeys exist. It is <code>classical</code> for a sign-in through a provider in the redirect flow (<a href="oauth-client.html#OAC-2">OAC-2</a>), and for all methods that an interop crate verifies. No interop crate ships in milestone 1.</li>
     <li><code>assurance</code> is 1 for a single factor. It is 2 for two independent factors and, when passkeys exist, for a user-verified passkey.</li>
+    <li>An email link and an email code are not independent, because they use the same mailbox (decided on 2026-12-10). Together they give assurance 1. The same rule applies to two email codes. An email code gives assurance 2 only after a password or a provider. <a href="#SES-5">SES-5</a> gives the same rule for a step-up.</li>
     <li>Routes and application code can make a minimum necessary. Examples are a minimum assurance of 2, or "no classical method".</li>
     <li>By default, a session that contains a <code>classical</code> method cannot use the admin routes (decided on 2026-12-07). Thus an administrator signs in with a password and a TOTP code, or with a post-quantum passkey from milestone 2. The application can remove this rule. The rule looks only at the methods of the session, not at the providers that the account has.</li>
     <li>These values go into the <code>amr</code> and <code>acr</code> claims of issued tokens.</li>

@@ -11,7 +11,9 @@ use crate::context::{Caller, Cx, Transport};
 use crate::contracts::{FactorKind, KernelEvent};
 use crate::device::KnownDevice;
 use crate::error::{AuthError, ErrorCode};
+use crate::events::{Actor, Event, EventKind, Outcome, record};
 use crate::feature::RawInput;
+use crate::hooks::{SessionCreating, SignInCompleting, session_creating, sign_in_completing};
 use crate::kernel::{after, before, new_id, new_token, now};
 use crate::operation::{IssuedSession, Reply, SessionEffect};
 use crate::route::Requirement;
@@ -97,6 +99,31 @@ pub(crate) async fn issue_session(
     now: Timestamp,
 ) -> Result<IssuedSession, AuthError> {
     let auth = cx.auth();
+    let names: Vec<AuthMethod> = methods.iter().map(|m| m.method).collect();
+    let sign_in = SignInCompleting {
+        user: user.clone(),
+        methods: names.clone(),
+        client_address: cx.caller().client_address,
+        user_agent: cx.caller().user_agent.clone(),
+    };
+    let view = SessionCreating {
+        user_id: user.id,
+        methods: names,
+        assurance: assurance(&methods),
+        persistent,
+    };
+    let hooks = match sign_in_completing(cx, &sign_in).await {
+        Ok(()) => session_creating(cx, &view).await,
+        Err(error) => Err(error),
+    };
+    if let Err(error) = hooks {
+        let mut failed = Event::new(EventKind::SignIn, Outcome::Failure).subject(user.id);
+        if let Some(first) = methods.first() {
+            failed = failed.method(first.method);
+        }
+        record(cx, failed).await;
+        return Err(error);
+    }
     let config = auth.session_config();
     let token = new_token(auth, TokenKind::Session)?;
     let id = new_id(auth, now, SessionId::new)?;
@@ -124,6 +151,17 @@ pub(crate) async fn issue_session(
         methods,
     };
     auth.store().create_session(&rows).await?;
+    let mut sign_in = Event::new(EventKind::SignIn, Outcome::Success)
+        .actor(Actor::User(user.id))
+        .subject(user.id);
+    if let Some(first) = rows.methods.first() {
+        sign_in = sign_in.method(first.method);
+    }
+    record(cx, sign_in).await;
+    let created = Event::new(EventKind::SessionCreated(id), Outcome::Success)
+        .actor(Actor::User(user.id))
+        .subject(user.id);
+    record(cx, created).await;
     let device = mark_device(cx, user.id, known_device, now).await?;
     Ok(IssuedSession {
         id,
@@ -181,9 +219,20 @@ fn truncated_user_agent(caller: &Caller, len: usize) -> Option<String> {
         .map(|text| text.chars().take(len).collect())
 }
 
-/// Gives 1 for a single factor and 2 for two factors (SES-4).
+/// Gives 1 for a single factor and 2 for two independent factors (SES-4).
+///
+/// An email code is independent only of a password or a provider. The same
+/// rule applies to a step-up with an email code (SES-5).
 fn assurance(methods: &[MethodRecord]) -> u8 {
-    if methods.len() >= 2 { 2 } else { 1 }
+    let email_code = methods.iter().any(|m| m.method == AuthMethod::EmailCode);
+    let independent = methods
+        .iter()
+        .any(|m| matches!(m.method, AuthMethod::Password | AuthMethod::Provider));
+    if methods.len() >= 2 && (!email_code || independent) {
+        2
+    } else {
+        1
+    }
 }
 
 /// Examines the authorization requirement of a route (SES-5).
@@ -567,6 +616,21 @@ pub async fn sign_out(cx: &Cx<'_>) -> Result<Reply<()>, AuthError> {
 
 /// Gives `event` to each listener, in the sequence of registration (ARC-5).
 pub(crate) async fn emit(cx: &Cx<'_>, event: &KernelEvent) -> Result<(), AuthError> {
+    let audit = match event {
+        KernelEvent::SessionRevoked(id) => {
+            Some(Event::new(EventKind::SessionRevoked(*id), Outcome::Success))
+        }
+        KernelEvent::UserCreated(user) => {
+            Some(Event::new(EventKind::UserCreated, Outcome::Success).subject(*user))
+        }
+        KernelEvent::SignInDenied(user) => {
+            Some(Event::new(EventKind::SignInDenied, Outcome::Success).subject(*user))
+        }
+        _ => None,
+    };
+    if let Some(audit) = audit {
+        record(cx, audit).await;
+    }
     for listener in cx.auth().contracts().listeners() {
         listener.on(cx, event).await?;
     }

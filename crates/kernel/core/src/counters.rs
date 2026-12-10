@@ -1,0 +1,261 @@
+//! The counters of the kernel over the `KeyValue` port, with local counters
+//! as the fallback (STO-8).
+//!
+//! When the application configures no key-value store, the kernel uses its
+//! local counters. When the store is not available, the instance uses its
+//! local counters until the store is available again. Thus the limits become
+//! weaker, but they are always present.
+
+use core::time::Duration;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use crate::ports::{Clock, KeyValue};
+
+/// The maximum count of keys in the local counters.
+pub(crate) const LOCAL_CAPACITY: usize = 10_000;
+
+/// The result of an operation on the counters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Counted<T> {
+    /// The value.
+    pub(crate) value: T,
+    /// `true` when the key-value store stopped: this operation used the
+    /// local counters, and the operation before it used the store.
+    pub(crate) outage: bool,
+}
+
+/// The counters of the kernel (STO-8).
+pub(crate) struct Counters {
+    shared: Option<Arc<dyn KeyValue>>,
+    local: Local,
+    down: AtomicBool,
+}
+
+impl Counters {
+    pub(crate) fn new(shared: Option<Arc<dyn KeyValue>>, clock: Arc<dyn Clock>) -> Self {
+        Self {
+            shared,
+            local: Local::new(clock, LOCAL_CAPACITY),
+            down: AtomicBool::new(false),
+        }
+    }
+
+    /// Records if the store answered. Gives `true` only when the store stops.
+    fn stopped(&self, answered: bool) -> bool {
+        if answered {
+            self.down.store(false, Ordering::Relaxed);
+            false
+        } else {
+            !self.down.swap(true, Ordering::Relaxed)
+        }
+    }
+
+    /// Adds one to the counter of `key` and gives the new count.
+    pub(crate) async fn increment(&self, key: &str, window: Duration) -> Counted<u64> {
+        if let Some(shared) = &self.shared {
+            if let Ok(value) = shared.increment(key, window).await {
+                return Counted {
+                    value,
+                    outage: self.stopped(true),
+                };
+            }
+            return Counted {
+                value: self.local.increment(key, window),
+                outage: self.stopped(false),
+            };
+        }
+        Counted {
+            value: self.local.increment(key, window),
+            outage: false,
+        }
+    }
+
+    /// Gives the value of `key`.
+    pub(crate) async fn get(&self, key: &str) -> Counted<Option<Vec<u8>>> {
+        if let Some(shared) = &self.shared {
+            if let Ok(value) = shared.get(key).await {
+                return Counted {
+                    value,
+                    outage: self.stopped(true),
+                };
+            }
+            return Counted {
+                value: self.local.get(key),
+                outage: self.stopped(false),
+            };
+        }
+        Counted {
+            value: self.local.get(key),
+            outage: false,
+        }
+    }
+
+    /// Sets the value of `key` for `ttl`.
+    pub(crate) async fn set(&self, key: &str, value: &[u8], ttl: Duration) -> Counted<()> {
+        if let Some(shared) = &self.shared {
+            if shared.set(key, value, ttl).await.is_ok() {
+                return Counted {
+                    value: (),
+                    outage: self.stopped(true),
+                };
+            }
+            self.local.set(key, value, ttl);
+            return Counted {
+                value: (),
+                outage: self.stopped(false),
+            };
+        }
+        self.local.set(key, value, ttl);
+        Counted {
+            value: (),
+            outage: false,
+        }
+    }
+}
+
+struct Entry {
+    value: Vec<u8>,
+    expires_at: Duration,
+}
+
+/// The local counters: a map in memory with a maximum count of keys.
+struct Local {
+    clock: Arc<dyn Clock>,
+    capacity: usize,
+    entries: Mutex<HashMap<String, Entry>>,
+}
+
+impl Local {
+    fn new(clock: Arc<dyn Clock>, capacity: usize) -> Self {
+        Self {
+            clock,
+            capacity,
+            entries: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Calls `f` with the entries after it removes the expired entry of `key`.
+    ///
+    /// When `adds` is `true` and the map is full, this function removes all
+    /// expired entries. If the map is still full, it removes the entry that
+    /// expires first.
+    fn with_entries<T>(
+        &self,
+        key: &str,
+        adds: bool,
+        f: impl FnOnce(&mut HashMap<String, Entry>, Duration) -> T,
+    ) -> T {
+        let now = self.clock.now();
+        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        if entries
+            .get(key)
+            .is_some_and(|entry| entry.expires_at <= now)
+        {
+            entries.remove(key);
+        }
+        if adds && !entries.contains_key(key) && entries.len() >= self.capacity {
+            entries.retain(|_, entry| entry.expires_at > now);
+            let first = entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.expires_at)
+                .map(|(key, _)| key.clone());
+            if let (Some(first), true) = (first, entries.len() >= self.capacity) {
+                entries.remove(&first);
+            }
+        }
+        f(&mut entries, now)
+    }
+
+    fn increment(&self, key: &str, window: Duration) -> u64 {
+        self.with_entries(key, true, |entries, now| {
+            let entry = entries.entry(key.to_owned()).or_insert_with(|| Entry {
+                value: 0_u64.to_be_bytes().to_vec(),
+                expires_at: now.saturating_add(window),
+            });
+            let count = <[u8; 8]>::try_from(entry.value.as_slice())
+                .map_or(0, u64::from_be_bytes)
+                .saturating_add(1);
+            entry.value = count.to_be_bytes().to_vec();
+            count
+        })
+    }
+
+    fn get(&self, key: &str) -> Option<Vec<u8>> {
+        self.with_entries(key, false, |entries, _| {
+            entries.get(key).map(|entry| entry.value.clone())
+        })
+    }
+
+    fn set(&self, key: &str, value: &[u8], ttl: Duration) {
+        self.with_entries(key, true, |entries, now| {
+            entries.insert(
+                key.to_owned(),
+                Entry {
+                    value: value.to_vec(),
+                    expires_at: now.saturating_add(ttl),
+                },
+            );
+        });
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct TestClock(AtomicU64);
+
+    impl Clock for TestClock {
+        fn now(&self) -> Duration {
+            Duration::from_secs(self.0.load(Ordering::SeqCst))
+        }
+    }
+
+    fn local(capacity: usize) -> (Arc<TestClock>, Local) {
+        let clock = Arc::new(TestClock(AtomicU64::new(1_000)));
+        (clock.clone(), Local::new(clock, capacity))
+    }
+
+    #[test]
+    fn sto_8_the_local_counters_keep_a_bounded_count_of_keys() {
+        let (_clock, local) = local(3);
+        for n in 0..10 {
+            local.increment(&format!("k{n}"), Duration::from_secs(60 + n));
+        }
+        assert_eq!(local.len(), 3);
+        assert_eq!(local.get("k9"), Some(1_u64.to_be_bytes().to_vec()));
+        assert_eq!(local.get("k0"), None);
+    }
+
+    #[test]
+    fn sto_8_a_full_local_store_removes_the_expired_keys_first() {
+        let (clock, local) = local(2);
+        local.increment("short", Duration::from_secs(1));
+        local.increment("long", Duration::from_secs(60));
+        clock.0.store(1_005, Ordering::SeqCst);
+        local.increment("new", Duration::from_secs(60));
+        assert_eq!(local.get("long"), Some(1_u64.to_be_bytes().to_vec()));
+        assert_eq!(local.get("short"), None);
+    }
+
+    #[test]
+    fn sto_8_the_window_of_a_local_counter_starts_at_the_first_increment() {
+        let (clock, local) = local(8);
+        assert_eq!(local.increment("c", Duration::from_secs(60)), 1);
+        clock.0.store(1_059, Ordering::SeqCst);
+        assert_eq!(local.increment("c", Duration::from_secs(60)), 2);
+        clock.0.store(1_060, Ordering::SeqCst);
+        assert_eq!(local.increment("c", Duration::from_secs(60)), 1);
+    }
+}

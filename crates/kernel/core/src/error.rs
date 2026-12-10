@@ -1,5 +1,6 @@
 //! The one error type of pqauth, with stable codes (ARC-9).
 
+use core::time::Duration;
 use std::borrow::Cow;
 use std::fmt;
 
@@ -18,6 +19,7 @@ pub struct AuthError {
     detail: Option<Cow<'static, str>>,
     fields: Vec<FieldError>,
     source: Option<BoxError>,
+    retry_after: Option<Duration>,
 }
 
 impl AuthError {
@@ -29,6 +31,7 @@ impl AuthError {
             detail: None,
             fields: Vec::new(),
             source: None,
+            retry_after: None,
         }
     }
 
@@ -51,6 +54,21 @@ impl AuthError {
     pub fn with_source(mut self, source: impl Into<BoxError>) -> Self {
         self.source = Some(source.into());
         self
+    }
+
+    /// Sets the time after which the client can try again (ARC-7).
+    ///
+    /// The binding sends this time in the `Retry-After` header.
+    #[must_use]
+    pub fn with_retry_after(mut self, after: Duration) -> Self {
+        self.retry_after = Some(after);
+        self
+    }
+
+    /// Gives the time after which the client can try again, if the error has one (ARC-7).
+    #[must_use]
+    pub fn retry_after(&self) -> Option<Duration> {
+        self.retry_after
     }
 
     /// Gives the stable code.
@@ -166,6 +184,17 @@ mod tests {
         let error = AuthError::new(ErrorCode::Internal).with_source(DatabaseDown);
         let source = error.source().unwrap();
         assert_eq!(source.to_string(), "connection to db.internal:5432 refused");
+    }
+
+    #[test]
+    fn arc_7_a_rate_limited_error_keeps_the_time_for_the_retry_after_header() {
+        let error = AuthError::new(ErrorCode::RateLimited)
+            .with_retry_after(core::time::Duration::from_secs(60));
+        assert_eq!(
+            error.retry_after(),
+            Some(core::time::Duration::from_secs(60))
+        );
+        assert_eq!(AuthError::new(ErrorCode::RateLimited).retry_after(), None);
     }
 
     #[test]

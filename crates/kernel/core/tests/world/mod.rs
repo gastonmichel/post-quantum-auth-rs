@@ -36,7 +36,14 @@ impl World {
     pub fn with(
         configure: impl FnOnce(AuthBuilder<BaseUrl, WithStore>) -> AuthBuilder<BaseUrl, WithStore>,
     ) -> Self {
-        let ports = TestPorts::new();
+        Self::with_ports(TestPorts::new(), configure)
+    }
+
+    /// Makes a world with the fake ports `ports`. Two worlds with the same ports act as two instances.
+    pub fn with_ports(
+        ports: TestPorts,
+        configure: impl FnOnce(AuthBuilder<BaseUrl, WithStore>) -> AuthBuilder<BaseUrl, WithStore>,
+    ) -> Self {
         let auth = configure(pqauth_testkit::builder(&ports).unwrap())
             .build()
             .unwrap();
@@ -176,6 +183,64 @@ impl Feature for TwoFactor {
     fn contracts(&self, reg: &mut Contracts) {
         reg.sign_in_gate(Arc::new(AskTotp));
         reg.factor_verifier(Arc::new(TotpVerifier));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+/// A fake feature with an email code as the second factor: its gate asks for
+/// an email code, and its verifier accepts [`GOOD_CODE`].
+pub struct EmailCodeFactor;
+
+struct AskEmailCode;
+
+impl SignInGate for AskEmailCode {
+    fn check<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _attempt: &'a Authenticated,
+    ) -> BoxFuture<'a, Result<GateDecision, AuthError>> {
+        Box::pin(async { Ok(GateDecision::Challenge(vec![FactorKind::EmailCode])) })
+    }
+}
+
+struct EmailCodeVerifier;
+
+impl FactorVerifier for EmailCodeVerifier {
+    fn kind(&self) -> FactorKind {
+        FactorKind::EmailCode
+    }
+
+    fn verify<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+        challenge: Option<ChallengeId>,
+        answer: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<(), AuthError>> {
+        TotpVerifier.verify(cx, user, challenge, answer)
+    }
+}
+
+impl Feature for EmailCodeFactor {
+    fn id(&self) -> FeatureId {
+        FeatureId::Passwordless
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.sign_in_gate(Arc::new(AskEmailCode));
+        reg.factor_verifier(Arc::new(EmailCodeVerifier));
     }
 
     fn call<'a>(
