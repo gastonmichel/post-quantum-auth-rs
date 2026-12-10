@@ -106,14 +106,24 @@ pub(crate) async fn issue_session(
         client_address: cx.caller().client_address,
         user_agent: cx.caller().user_agent.clone(),
     };
-    sign_in_completing(cx, &sign_in).await?;
     let view = SessionCreating {
         user_id: user.id,
         methods: names,
         assurance: assurance(&methods),
         persistent,
     };
-    session_creating(cx, &view).await?;
+    let hooks = match sign_in_completing(cx, &sign_in).await {
+        Ok(()) => session_creating(cx, &view).await,
+        Err(error) => Err(error),
+    };
+    if let Err(error) = hooks {
+        let mut failed = Event::new(EventKind::SignIn, Outcome::Failure).subject(user.id);
+        if let Some(first) = methods.first() {
+            failed = failed.method(first.method);
+        }
+        record(cx, failed).await;
+        return Err(error);
+    }
     let config = auth.session_config();
     let token = new_token(auth, TokenKind::Session)?;
     let id = new_id(auth, now, SessionId::new)?;

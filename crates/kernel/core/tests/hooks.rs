@@ -206,9 +206,12 @@ fn arc_8_a_failed_hook_stops_the_operation_with_hook_unavailable_and_emits_an_ev
     let error = sign_in(&world, user).unwrap_err();
     assert_eq!(error.code(), ErrorCode::HookUnavailable);
     assert_eq!(world.ports.store.session_count(user), 0);
-    let last = sink.events().pop().unwrap();
-    assert_eq!(last.kind, EventKind::HookFailed(HookName::SignInCompleting));
-    assert_eq!(last.outcome, Outcome::Failure);
+    let failed = sink
+        .events()
+        .into_iter()
+        .find(|event| event.kind == EventKind::HookFailed(HookName::SignInCompleting))
+        .unwrap();
+    assert_eq!(failed.outcome, Outcome::Failure);
 }
 
 /// Polls `future` one time.
@@ -296,4 +299,30 @@ fn arc_12_the_user_creating_hook_and_the_user_created_event_give_the_user_to_the
     let created = sink.events().pop().unwrap();
     assert_eq!(created.kind, EventKind::UserCreated);
     assert_eq!(created.subject, Some(user.id));
+}
+
+#[test]
+fn arc_8_a_sign_in_that_a_hook_stops_emits_a_failed_sign_in() {
+    let cases = [
+        (HookName::SignInCompleting, Act::Refuse),
+        (HookName::SessionCreating, Act::Refuse),
+        (HookName::SignInCompleting, Act::Fail),
+        (HookName::SessionCreating, Act::Fail),
+    ];
+    for (point, act) in cases {
+        let sink = MemoryEventSink::new();
+        let hooks = TestHooks::at(point, act);
+        let world = World::with(|builder| builder.hooks(hooks).event_sink(sink.clone()));
+        let user = world.user(1);
+        sign_in(&world, user).unwrap_err();
+        let failed: Vec<_> = sink
+            .events()
+            .into_iter()
+            .filter(|event| event.kind == EventKind::SignIn)
+            .collect();
+        assert_eq!(failed.len(), 1, "{point:?}");
+        assert_eq!(failed[0].outcome, Outcome::Failure);
+        assert_eq!(failed[0].subject, Some(user));
+        assert_eq!(failed[0].method, Some(AuthMethod::EmailLink));
+    }
 }
