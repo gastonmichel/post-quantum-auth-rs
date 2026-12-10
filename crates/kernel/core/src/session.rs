@@ -1,0 +1,237 @@
+//! The session row, its methods, its clocks and its repository trait (SES-1, SES-2, SES-4).
+//!
+//! A session is a row in the database (SES-8). A `pqs_` token gives access to
+//! the row. The database keeps only the digest of the token (SES-1).
+
+use core::net::IpAddr;
+use core::time::Duration;
+
+use pqauth_types::{SessionId, Timestamp, UserId};
+use serde::{Deserialize, Serialize};
+
+use crate::describe::{Describe, Schema};
+use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
+use crate::store::{StoreError, TokenDigest};
+use crate::user::User;
+
+/// The name of the session cookie (API-4).
+pub const SESSION_COOKIE: &str = "__Host-pqauth.session";
+
+/// A method that a user used to prove the identity (SES-4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AuthMethod {
+    /// A password.
+    Password,
+    /// A TOTP code.
+    Totp,
+    /// A recovery code.
+    RecoveryCode,
+    /// A one-time code sent by email.
+    EmailCode,
+    /// A link sent by email.
+    EmailLink,
+    /// A sign-in through a provider.
+    Provider,
+}
+
+impl Describe for AuthMethod {
+    fn describe() -> Schema {
+        Schema::String
+    }
+}
+
+/// The strength of a method (SES-4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Strength {
+    /// A password, a TOTP code or an email code.
+    Symmetric,
+    /// An ML-DSA provider, or an ML-DSA passkey.
+    PostQuantum,
+    /// A provider in the redirect flow, or a method that an interop crate verifies.
+    Classical,
+}
+
+/// One method of a session, with its strength and its time (SES-4, STO-11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MethodRecord {
+    /// The method.
+    pub method: AuthMethod,
+    /// The strength of the method.
+    pub strength: Strength,
+    /// The time when the user used the method.
+    pub at: Timestamp,
+}
+
+/// The settings of the session clocks (SES-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SessionConfig {
+    /// The session ends after this period with no use. The default is 7 days.
+    pub idle_timeout: Duration,
+    /// The session ends this period after its creation. The default is 30 days.
+    pub absolute_timeout: Duration,
+    /// The period after a proof of presence in which the session is fresh. The default is 15 minutes.
+    pub fresh_for: Duration,
+    /// The minimum time between two writes of `last_seen_at`. The default is 5 minutes.
+    pub touch_interval: Duration,
+    /// The idle timeout of a session without persistence. The default is 24 hours.
+    pub not_persistent_idle_timeout: Duration,
+}
+
+const MINUTE: u64 = 60;
+const HOUR: u64 = 60 * MINUTE;
+const DAY: u64 = 24 * HOUR;
+
+impl Default for SessionConfig {
+    fn default() -> Self {
+        Self {
+            idle_timeout: Duration::from_secs(7 * DAY),
+            absolute_timeout: Duration::from_secs(30 * DAY),
+            fresh_for: Duration::from_secs(15 * MINUTE),
+            touch_interval: Duration::from_secs(5 * MINUTE),
+            not_persistent_idle_timeout: Duration::from_secs(24 * HOUR),
+        }
+    }
+}
+
+impl SessionConfig {
+    /// Gives the idle timeout for a session with or without persistence.
+    #[must_use]
+    pub fn idle_timeout_for(&self, persistent: bool) -> Duration {
+        if persistent {
+            self.idle_timeout
+        } else {
+            self.not_persistent_idle_timeout
+        }
+    }
+}
+
+/// A session row (STO-2, the table `pqauth_sessions`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Session {
+    /// The identifier of the session. It is safe to show it to the user.
+    pub id: SessionId,
+    /// The user of the session.
+    pub user_id: UserId,
+    /// The time of creation.
+    pub created_at: Timestamp,
+    /// The last time that the server wrote a use of the session.
+    pub last_seen_at: Timestamp,
+    /// The sliding limit (SES-2).
+    pub idle_expires_at: Timestamp,
+    /// The hard limit (SES-2).
+    pub absolute_expires_at: Timestamp,
+    /// The last time that the user proved presence. This value controls "fresh" (SES-5).
+    pub authenticated_at: Timestamp,
+    /// The assurance of the session: 1 for a single factor, 2 for two factors (SES-4).
+    pub assurance: u8,
+    /// The assurance of the last proof of presence, 1 or 2 (SES-5).
+    pub fresh_assurance: u8,
+    /// `true` when one method of the session is classical (SES-4).
+    pub classical: bool,
+    /// `false` for "do not remember me" (SES-2).
+    pub persistent: bool,
+    /// The client address, if the kernel knows it.
+    pub ip: Option<IpAddr>,
+    /// The truncated `User-Agent` text, if the request had one.
+    pub user_agent: Option<String>,
+}
+
+impl Session {
+    /// Gives the earlier of the two limits.
+    #[must_use]
+    pub fn expires_at(&self) -> Timestamp {
+        self.idle_expires_at.min(self.absolute_expires_at)
+    }
+}
+
+/// The rows that one batch writes for a new session: the session and its methods (STO-2).
+#[derive(Debug, Clone)]
+pub struct SessionRows {
+    /// The session row.
+    pub session: Session,
+    /// The digest of the session token (SES-1).
+    pub token_digest: TokenDigest,
+    /// The methods of the session (STO-11).
+    pub methods: Vec<MethodRecord>,
+}
+
+/// The changes of a session when the privilege changes (SES-3).
+#[derive(Debug, Clone)]
+pub struct Rotation {
+    /// The digest of the new token. It replaces the digest of the old token.
+    pub new_digest: TokenDigest,
+    /// The new time of the last proof of presence.
+    pub authenticated_at: Timestamp,
+    /// The assurance of the session after the change.
+    pub assurance: u8,
+    /// The assurance of this proof of presence.
+    pub fresh_assurance: u8,
+    /// `true` when one method of the session is classical after the change.
+    pub classical: bool,
+    /// The method that the user used. If the session has the method, the store updates its time.
+    pub method: MethodRecord,
+}
+
+/// The repository trait of the session tables (STO-2).
+///
+/// Each method is one SQL statement or one batch (STO-3).
+pub trait SessionStore: MaybeSend + MaybeSync {
+    /// Finds the session of `digest` and its user. One statement with a join (STO-15).
+    ///
+    /// Gives `None` if the session is past one of its limits at `now`, or if the user is deleted (STO-19).
+    fn find_session<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<(Session, User)>, StoreError>>;
+
+    /// Writes the session and its methods. One batch.
+    fn create_session<'a>(&'a self, rows: &'a SessionRows)
+    -> BoxFuture<'a, Result<(), StoreError>>;
+
+    /// Writes `seen_at` and `idle_expires_at`, only if `last_seen_at` is before `older_than`.
+    /// One conditional statement. Gives `true` if the store wrote the row.
+    fn touch_session(
+        &self,
+        id: SessionId,
+        seen_at: Timestamp,
+        idle_expires_at: Timestamp,
+        older_than: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
+
+    /// Replaces the token digest `old` of the session `id` and applies `rotation` (SES-3).
+    /// One batch. The update of the digest is conditional on `old`.
+    /// Gives `false`, and writes nothing, if the session does not have the digest `old`.
+    fn rotate_session<'a>(
+        &'a self,
+        id: SessionId,
+        old: &'a TokenDigest,
+        rotation: &'a Rotation,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
+    /// Lists the sessions of `user` that are not past a limit at `now`, each with its methods.
+    /// One statement with a join (STO-15).
+    fn list_sessions(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Vec<(Session, Vec<MethodRecord>)>, StoreError>>;
+
+    /// Deletes the session `id` of `user`. Gives `true` if a row was deleted.
+    fn delete_session(
+        &self,
+        user: UserId,
+        id: SessionId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
+
+    /// Deletes each session of `user`, but not `except`. Gives the identifiers of the deleted rows.
+    fn delete_sessions(
+        &self,
+        user: UserId,
+        except: Option<SessionId>,
+    ) -> BoxFuture<'_, Result<Vec<SessionId>, StoreError>>;
+}

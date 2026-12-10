@@ -12,7 +12,7 @@ pqauth-rt.workspace = true
 pqauth-types.workspace = true
 pqauth-codec.workspace = true
 pqauth-crypto.workspace = true
-serde.workspace = true
+serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
 pqauth-testkit.workspace = true

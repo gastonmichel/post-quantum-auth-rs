@@ -9,7 +9,7 @@
 mod support;
 
 use pqauth_core::{Auth, AuthBuilder, BaseUrl, ConfigProblem, WithStore};
-use pqauth_testkit::{FakeStore, TestPorts, fixtures};
+use pqauth_testkit::{MemoryStore, TestPorts, fixtures};
 use pqauth_types::Secret;
 use support::{MailFeature, NoDescriptionFeature};
 
@@ -18,7 +18,7 @@ fn without_key(ports: &TestPorts) -> AuthBuilder<BaseUrl, WithStore> {
     Auth::builder()
         .base_url(fixtures::BASE_URL)
         .unwrap()
-        .store(FakeStore)
+        .store(MemoryStore::new())
         .runtime(ports.runtime())
         .entropy(ports.entropy())
 }
@@ -82,7 +82,7 @@ fn arc_10_build_fails_for_an_http_base_url_that_is_not_localhost() {
     let builder = Auth::builder()
         .base_url("http://app.example")
         .unwrap()
-        .store(FakeStore)
+        .store(MemoryStore::new())
         .runtime(ports.runtime())
         .entropy(ports.entropy())
         .keyring([fixtures::root_key()]);
@@ -95,7 +95,7 @@ fn arc_10_an_http_base_url_on_localhost_is_valid() {
     let auth = Auth::builder()
         .base_url("http://localhost:3000")
         .unwrap()
-        .store(FakeStore)
+        .store(MemoryStore::new())
         .runtime(ports.runtime())
         .entropy(ports.entropy())
         .keyring([fixtures::root_key()])
@@ -132,7 +132,7 @@ fn arc_10_build_fails_with_no_runtime_and_no_entropy_source() {
     let builder = Auth::builder()
         .base_url(fixtures::BASE_URL)
         .unwrap()
-        .store(FakeStore)
+        .store(MemoryStore::new())
         .keyring([fixtures::root_key()]);
     assert_eq!(
         problems(builder),
@@ -145,7 +145,7 @@ fn arc_10_build_reports_every_problem_together() {
     let builder = Auth::builder()
         .base_url("http://app.example")
         .unwrap()
-        .store(FakeStore)
+        .store(MemoryStore::new())
         .feature(MailFeature);
     let found = problems(builder);
     for expected in [
@@ -187,7 +187,7 @@ fn arc_10_the_error_of_build_names_each_problem() {
     let builder = Auth::builder()
         .base_url("http://app.example")
         .unwrap()
-        .store(FakeStore);
+        .store(MemoryStore::new());
     let text = builder.build().map(|_| ()).unwrap_err().to_string();
     assert!(text.contains("no root key"), "{text}");
     assert!(text.contains("localhost"), "{text}");

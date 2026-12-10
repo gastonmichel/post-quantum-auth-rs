@@ -18,20 +18,31 @@ use pqauth_codec::origin::Origin;
 use pqauth_crypto::{Keyring, MIN_ROOT_KEY_LEN};
 use pqauth_types::Secret;
 
+use crate::challenge::ChallengeStore;
 use crate::contracts::Contracts;
+use crate::device::DeviceStore;
 use crate::feature::{Feature, FeatureId, RequiredPort};
 use crate::mail::Mailer;
 use crate::ports::{
     Blocking, Clock, Entropy, HttpClient, KeyValue, MaybeSend, MaybeSync, Spawner, Timer,
 };
 use crate::route::{Route, RouteProblem, check_routes};
+use crate::session::SessionStore;
+use crate::user::UserStore;
 
-/// The kernel repository traits, together (ARC-3).
+/// The kernel repository traits, together (ARC-3, STO-2).
 ///
-/// This trait is a placeholder. The sessions, challenge and store work adds
-/// the repository traits (`UserStore`, `SessionStore`, `ChallengeStore` and
-/// others) as supertraits. A store crate implements it.
-pub trait Store: MaybeSend + MaybeSync + 'static {}
+/// A store crate implements each kernel repository trait. Then this trait
+/// applies automatically.
+pub trait Store:
+    UserStore + SessionStore + ChallengeStore + DeviceStore + MaybeSend + MaybeSync + 'static
+{
+}
+
+impl<T> Store for T where
+    T: UserStore + SessionStore + ChallengeStore + DeviceStore + MaybeSend + MaybeSync + 'static
+{
+}
 
 /// The ports that a runtime crate gives: `Clock`, `Timer`, `Spawner` and `Blocking`.
 pub trait Runtime {

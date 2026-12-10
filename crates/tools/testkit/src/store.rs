@@ -1,0 +1,566 @@
+//! The kernel store in memory (STO-2, ARC-6).
+//!
+//! Each method takes one lock for its complete work. Thus a conditional
+//! update is atomic, as one SQL statement is. The store is deterministic: it
+//! reads no clock and no entropy.
+
+use core::net::IpAddr;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use pqauth_core::challenge::{Challenge, ChallengeStore, PendingSignIn};
+use pqauth_core::device::{DeviceStore, KnownDevice};
+use pqauth_core::ports::BoxFuture;
+use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, SessionStore};
+use pqauth_core::store::{StoreError, TokenDigest};
+use pqauth_core::user::{User, UserStore};
+use pqauth_types::{ChallengeId, DeviceId, SessionId, Timestamp, UserId};
+
+#[derive(Debug)]
+struct UserRow {
+    user: User,
+    deleted: bool,
+}
+
+#[derive(Debug)]
+struct SessionRow {
+    session: Session,
+    digest: [u8; 32],
+    methods: Vec<MethodRecord>,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    users: BTreeMap<UserId, UserRow>,
+    sessions: BTreeMap<SessionId, SessionRow>,
+    challenges: BTreeMap<ChallengeId, Challenge>,
+    pending: BTreeMap<ChallengeId, PendingSignIn>,
+    devices: BTreeMap<DeviceId, KnownDevice>,
+}
+
+impl State {
+    fn live_user(&self, id: UserId) -> Option<&User> {
+        self.users
+            .get(&id)
+            .filter(|row| !row.deleted)
+            .map(|row| &row.user)
+    }
+}
+
+fn live(session: &Session, now: Timestamp) -> bool {
+    session.idle_expires_at > now && session.absolute_expires_at > now
+}
+
+fn open(challenge: &Challenge, now: Timestamp) -> bool {
+    challenge.consumed_at.is_none() && challenge.expires_at > now
+}
+
+/// The kernel repository traits in memory. A clone shares the rows with the original.
+#[derive(Debug, Clone, Default)]
+pub struct MemoryStore(Arc<Mutex<State>>);
+
+impl MemoryStore {
+    /// Makes an empty store.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Writes a user row. The credentials feature creates users. A test uses this function.
+    pub fn insert_user(&self, user: User) {
+        let id = user.id;
+        self.lock().users.insert(
+            id,
+            UserRow {
+                user,
+                deleted: false,
+            },
+        );
+    }
+
+    /// Marks the user as deleted (STO-19).
+    pub fn soft_delete_user(&self, id: UserId) {
+        if let Some(row) = self.lock().users.get_mut(&id) {
+            row.deleted = true;
+        }
+    }
+
+    /// Gives a copy of the challenge `id`, if it exists.
+    #[must_use]
+    pub fn challenge(&self, id: ChallengeId) -> Option<Challenge> {
+        self.lock().challenges.get(&id).cloned()
+    }
+
+    /// Gives a copy of each challenge, in the sequence of the identifiers.
+    #[must_use]
+    pub fn challenges(&self) -> Vec<Challenge> {
+        self.lock().challenges.values().cloned().collect()
+    }
+
+    /// Gives the count of session rows of `user`, also the rows past a limit.
+    #[must_use]
+    pub fn session_count(&self, user: UserId) -> usize {
+        self.lock()
+            .sessions
+            .values()
+            .filter(|row| row.session.user_id == user)
+            .count()
+    }
+
+    /// Gives the methods of the session `id`.
+    #[must_use]
+    pub fn session_methods(&self, id: SessionId) -> Vec<MethodRecord> {
+        self.lock()
+            .sessions
+            .get(&id)
+            .map(|row| row.methods.clone())
+            .unwrap_or_default()
+    }
+
+    /// Gives a copy of each device of `user`, also the expired devices.
+    #[must_use]
+    pub fn devices(&self, user: UserId) -> Vec<KnownDevice> {
+        self.lock()
+            .devices
+            .values()
+            .filter(|device| device.user_id == user)
+            .cloned()
+            .collect()
+    }
+}
+
+fn ready<'a, T: Send + 'a>(value: T) -> BoxFuture<'a, T> {
+    Box::pin(async move { value })
+}
+
+impl UserStore for MemoryStore {
+    fn find_user(&self, id: UserId) -> BoxFuture<'_, Result<Option<User>, StoreError>> {
+        ready(Ok(self.lock().live_user(id).cloned()))
+    }
+}
+
+impl SessionStore for MemoryStore {
+    fn find_session<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<(Session, User)>, StoreError>> {
+        let state = self.lock();
+        let found = state
+            .sessions
+            .values()
+            .find(|row| row.digest == *digest.as_bytes() && live(&row.session, now))
+            .and_then(|row| {
+                let user = state.live_user(row.session.user_id)?;
+                Some((row.session.clone(), user.clone()))
+            });
+        ready(Ok(found))
+    }
+
+    fn create_session<'a>(
+        &'a self,
+        rows: &'a SessionRows,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        let mut state = self.lock();
+        let digest = *rows.token_digest.as_bytes();
+        let duplicate = state.sessions.contains_key(&rows.session.id)
+            || state.sessions.values().any(|row| row.digest == digest);
+        if duplicate || !state.users.contains_key(&rows.session.user_id) {
+            return ready(Err(StoreError::Constraint));
+        }
+        state.sessions.insert(
+            rows.session.id,
+            SessionRow {
+                session: rows.session.clone(),
+                digest,
+                methods: rows.methods.clone(),
+            },
+        );
+        ready(Ok(()))
+    }
+
+    fn touch_session(
+        &self,
+        id: SessionId,
+        seen_at: Timestamp,
+        idle_expires_at: Timestamp,
+        older_than: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let Some(row) = state
+            .sessions
+            .get_mut(&id)
+            .filter(|row| row.session.last_seen_at < older_than)
+        else {
+            return ready(Ok(false));
+        };
+        row.session.last_seen_at = seen_at;
+        row.session.idle_expires_at = idle_expires_at;
+        ready(Ok(true))
+    }
+
+    fn rotate_session<'a>(
+        &'a self,
+        id: SessionId,
+        old: &'a TokenDigest,
+        rotation: &'a Rotation,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let new_digest = *rotation.new_digest.as_bytes();
+        if state.sessions.values().any(|row| row.digest == new_digest) {
+            return ready(Err(StoreError::Constraint));
+        }
+        let Some(row) = state
+            .sessions
+            .get_mut(&id)
+            .filter(|row| row.digest == *old.as_bytes())
+        else {
+            return ready(Ok(false));
+        };
+        row.digest = new_digest;
+        row.session.authenticated_at = rotation.authenticated_at;
+        row.session.assurance = rotation.assurance;
+        row.session.fresh_assurance = rotation.fresh_assurance;
+        row.session.classical = rotation.classical;
+        let method = rotation.method;
+        match row.methods.iter_mut().find(|m| m.method == method.method) {
+            Some(existing) => *existing = method,
+            None => row.methods.push(method),
+        }
+        ready(Ok(true))
+    }
+
+    fn list_sessions(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Vec<(Session, Vec<MethodRecord>)>, StoreError>> {
+        let state = self.lock();
+        let found = if state.live_user(user).is_some() {
+            state
+                .sessions
+                .values()
+                .filter(|row| row.session.user_id == user && live(&row.session, now))
+                .map(|row| (row.session.clone(), row.methods.clone()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        ready(Ok(found))
+    }
+
+    fn delete_session(
+        &self,
+        user: UserId,
+        id: SessionId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let owned = state
+            .sessions
+            .get(&id)
+            .is_some_and(|row| row.session.user_id == user);
+        if owned {
+            state.sessions.remove(&id);
+        }
+        ready(Ok(owned))
+    }
+
+    fn delete_sessions(
+        &self,
+        user: UserId,
+        except: Option<SessionId>,
+    ) -> BoxFuture<'_, Result<Vec<SessionId>, StoreError>> {
+        let mut state = self.lock();
+        let ids: Vec<SessionId> = state
+            .sessions
+            .values()
+            .filter(|row| row.session.user_id == user && Some(row.session.id) != except)
+            .map(|row| row.session.id)
+            .collect();
+        for id in &ids {
+            state.sessions.remove(id);
+        }
+        ready(Ok(ids))
+    }
+}
+
+impl ChallengeStore for MemoryStore {
+    fn create_challenge<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        let mut state = self.lock();
+        if state.challenges.contains_key(&challenge.id) {
+            return ready(Err(StoreError::Constraint));
+        }
+        state.challenges.insert(challenge.id, challenge.clone());
+        ready(Ok(()))
+    }
+
+    fn create_pending_sign_in<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        pending: &'a PendingSignIn,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        let mut state = self.lock();
+        if state.challenges.contains_key(&challenge.id) {
+            return ready(Err(StoreError::Constraint));
+        }
+        state.challenges.insert(challenge.id, challenge.clone());
+        state.pending.insert(challenge.id, pending.clone());
+        ready(Ok(()))
+    }
+
+    fn find_pending_sign_in(
+        &self,
+        id: ChallengeId,
+    ) -> BoxFuture<'_, Result<Option<(Challenge, PendingSignIn)>, StoreError>> {
+        let state = self.lock();
+        let found = state
+            .challenges
+            .get(&id)
+            .zip(state.pending.get(&id))
+            .map(|(challenge, pending)| (challenge.clone(), pending.clone()));
+        ready(Ok(found))
+    }
+
+    fn claim_challenge(
+        &self,
+        id: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let Some(challenge) = state.challenges.get_mut(&id).filter(|c| open(c, now)) else {
+            return ready(Ok(false));
+        };
+        challenge.consumed_at = Some(now);
+        ready(Ok(true))
+    }
+
+    fn count_failure(
+        &self,
+        id: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let Some(challenge) = state
+            .challenges
+            .get_mut(&id)
+            .filter(|c| open(c, now) && c.attempts < c.max_attempts)
+        else {
+            return ready(Ok(false));
+        };
+        challenge.attempts += 1;
+        if challenge.attempts >= challenge.max_attempts {
+            challenge.consumed_at = Some(now);
+        }
+        ready(Ok(true))
+    }
+}
+
+impl DeviceStore for MemoryStore {
+    fn find_device<'a>(
+        &'a self,
+        user: UserId,
+        digest: &'a TokenDigest,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<KnownDevice>, StoreError>> {
+        let found = self
+            .lock()
+            .devices
+            .values()
+            .find(|device| {
+                device.user_id == user
+                    && device.token_digest.as_bytes() == digest.as_bytes()
+                    && device.expires_at > now
+            })
+            .cloned();
+        ready(Ok(found))
+    }
+
+    fn create_device<'a>(
+        &'a self,
+        device: &'a KnownDevice,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        let mut state = self.lock();
+        let digest = device.token_digest.as_bytes();
+        let duplicate = state.devices.contains_key(&device.id)
+            || state
+                .devices
+                .values()
+                .any(|row| row.token_digest.as_bytes() == digest);
+        if duplicate || !state.users.contains_key(&device.user_id) {
+            return ready(Err(StoreError::Constraint));
+        }
+        state.devices.insert(device.id, device.clone());
+        ready(Ok(()))
+    }
+
+    fn touch_device(
+        &self,
+        id: DeviceId,
+        used_at: Timestamp,
+        expires_at: Timestamp,
+        ip: Option<IpAddr>,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        if let Some(device) = self.lock().devices.get_mut(&id) {
+            device.last_used_at = used_at;
+            device.expires_at = expires_at;
+            device.ip = ip;
+        }
+        ready(Ok(()))
+    }
+
+    fn list_devices(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Vec<KnownDevice>, StoreError>> {
+        let found = self
+            .lock()
+            .devices
+            .values()
+            .filter(|device| device.user_id == user && device.expires_at > now)
+            .cloned()
+            .collect();
+        ready(Ok(found))
+    }
+
+    fn delete_device(&self, user: UserId, id: DeviceId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let owned = state
+            .devices
+            .get(&id)
+            .is_some_and(|device| device.user_id == user);
+        if owned {
+            state.devices.remove(&id);
+        }
+        ready(Ok(owned))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::now_or_never;
+    use pqauth_core::challenge::ChallengePurpose;
+    use pqauth_core::session::{AuthMethod, Strength};
+
+    fn at(seconds: i64) -> Timestamp {
+        Timestamp::from_unix_micros(1_796_460_191_000_000 + seconds * 1_000_000).unwrap()
+    }
+
+    fn challenge(n: u8) -> Challenge {
+        Challenge {
+            id: ChallengeId::new(at(0), [n; 10]).unwrap(),
+            purpose: ChallengePurpose::SignInPending,
+            user_id: None,
+            secret_digest: None,
+            attempts: 0,
+            max_attempts: 2,
+            created_at: at(0),
+            expires_at: at(600),
+            consumed_at: None,
+        }
+    }
+
+    fn pending() -> PendingSignIn {
+        PendingSignIn {
+            first: MethodRecord {
+                method: AuthMethod::Password,
+                strength: Strength::Symmetric,
+                at: at(0),
+            },
+            persistent: true,
+            known_device: None,
+            binding_digest: TokenDigest::from_bytes([7; 32]),
+        }
+    }
+
+    #[test]
+    fn arc_6_when_n_callers_claim_one_challenge_at_the_same_time_exactly_one_wins() {
+        let store = MemoryStore::new();
+        let row = challenge(1);
+        now_or_never(store.create_challenge(&row)).unwrap().unwrap();
+        let barrier = std::sync::Barrier::new(16);
+        let wins: usize = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..16)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        now_or_never(store.claim_challenge(row.id, at(1)))
+                            .unwrap()
+                            .unwrap()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| usize::from(handle.join().unwrap()))
+                .sum()
+        });
+        assert_eq!(wins, 1);
+        assert_eq!(store.challenge(row.id).unwrap().consumed_at, Some(at(1)));
+    }
+
+    #[test]
+    fn arc_6_a_claim_fails_after_the_expiry() {
+        let store = MemoryStore::new();
+        let row = challenge(2);
+        now_or_never(store.create_challenge(&row)).unwrap().unwrap();
+        assert!(
+            !now_or_never(store.claim_challenge(row.id, at(600)))
+                .unwrap()
+                .unwrap()
+        );
+        assert!(
+            now_or_never(store.claim_challenge(row.id, at(599)))
+                .unwrap()
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn arc_6_the_attempt_counter_never_counts_too_low_and_stops_at_its_limit() {
+        let store = MemoryStore::new();
+        let row = challenge(3);
+        now_or_never(store.create_challenge(&row)).unwrap().unwrap();
+        let counted: usize = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..8)
+                .map(|_| scope.spawn(|| now_or_never(store.count_failure(row.id, at(1)))))
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| usize::from(handle.join().unwrap().unwrap().unwrap()))
+                .sum()
+        });
+        assert_eq!(counted, 2);
+        let stored = store.challenge(row.id).unwrap();
+        assert_eq!(stored.attempts, 2);
+        assert_eq!(stored.consumed_at, Some(at(1)));
+    }
+
+    #[test]
+    fn sto_12_one_batch_writes_the_challenge_and_its_pending_sign_in() {
+        let store = MemoryStore::new();
+        let row = challenge(4);
+        now_or_never(store.create_pending_sign_in(&row, &pending()))
+            .unwrap()
+            .unwrap();
+        let (found, flow) = now_or_never(store.find_pending_sign_in(row.id))
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.id, row.id);
+        assert_eq!(flow.binding_digest.as_bytes(), &[7; 32]);
+        assert!(
+            now_or_never(store.create_pending_sign_in(&row, &pending()))
+                .unwrap()
+                .is_err()
+        );
+    }
+}

@@ -10,15 +10,20 @@
 )]
 
 mod auth;
+pub mod challenge;
 mod context;
 pub mod contracts;
 pub mod describe;
+pub mod device;
 mod error;
 pub mod feature;
 pub mod mail;
 pub mod operation;
 pub mod ports;
 pub mod route;
+pub mod session;
+pub mod store;
+pub mod user;
 
 pub use auth::{
     Auth, AuthBuilder, BaseUrl, ConfigError, ConfigProblem, NoBaseUrl, NoStore, Runtime, Store,

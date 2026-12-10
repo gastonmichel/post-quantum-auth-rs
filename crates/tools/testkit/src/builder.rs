@@ -3,9 +3,11 @@
 use std::sync::Arc;
 
 use pqauth_core::ports::{Blocking, Clock, Spawner, Timer};
-use pqauth_core::{Auth, AuthBuilder, BaseUrl, ConfigError, Runtime, Store, WithStore};
+use pqauth_core::{Auth, AuthBuilder, BaseUrl, ConfigError, Runtime, WithStore};
 
-use crate::{FakeClock, FakeEntropy, FakeHttpClient, FakeSpawner, InlineBlocking, MailOutbox};
+use crate::{
+    FakeClock, FakeEntropy, FakeHttpClient, FakeSpawner, InlineBlocking, MailOutbox, MemoryStore,
+};
 
 /// Values that do not change from one test to the next.
 pub mod fixtures {
@@ -41,12 +43,6 @@ pub mod fixtures {
         UserId::new(created, [n; 10]).expect("START is after the Unix epoch")
     }
 }
-
-/// A store with no repository functions. The store work replaces it.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct FakeStore;
-
-impl Store for FakeStore {}
 
 /// A runtime with the fake clock, the fake timer, the fake spawner and the inline blocking port.
 #[derive(Clone)]
@@ -84,6 +80,8 @@ pub struct TestPorts {
     pub outbox: MailOutbox,
     /// The HTTP client.
     pub http: FakeHttpClient,
+    /// The kernel store in memory.
+    pub store: MemoryStore,
 }
 
 impl TestPorts {
@@ -95,6 +93,7 @@ impl TestPorts {
             spawner: FakeSpawner::new(),
             outbox: MailOutbox::new(),
             http: FakeHttpClient::new(),
+            store: MemoryStore::new(),
         }
     }
 
@@ -128,7 +127,7 @@ impl Default for TestPorts {
 pub fn builder(ports: &TestPorts) -> Result<AuthBuilder<BaseUrl, WithStore>, ConfigError> {
     Ok(Auth::builder()
         .base_url(fixtures::BASE_URL)?
-        .store(FakeStore)
+        .store(ports.store.clone())
         .keyring([fixtures::root_key()])
         .runtime(ports.runtime())
         .entropy(ports.entropy())
