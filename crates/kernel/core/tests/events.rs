@@ -197,3 +197,67 @@ fn plt_2_no_event_contains_a_secret() {
     secrets.retain(|secret| json.contains(secret.as_str()));
     assert_eq!(secrets, Vec::<String>::new());
 }
+
+/// A listener that fails for each event.
+struct FailingListener;
+
+impl pqauth_core::contracts::Listener for FailingListener {
+    fn on<'a>(
+        &'a self,
+        _cx: &'a pqauth_core::Cx<'a>,
+        _event: &'a pqauth_core::contracts::KernelEvent,
+    ) -> BoxFuture<'a, Result<(), pqauth_core::AuthError>> {
+        Box::pin(async {
+            Err(pqauth_core::AuthError::new(
+                pqauth_core::ErrorCode::Internal,
+            ))
+        })
+    }
+}
+
+/// A feature that registers a [`FailingListener`].
+struct FailingFeature;
+
+impl pqauth_core::feature::Feature for FailingFeature {
+    fn id(&self) -> pqauth_core::feature::FeatureId {
+        pqauth_core::feature::FeatureId::Credentials
+    }
+
+    fn routes(&self) -> &'static [pqauth_core::route::Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut pqauth_core::contracts::Contracts) {
+        reg.listener(std::sync::Arc::new(FailingListener));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a pqauth_core::Cx<'a>,
+        _op: pqauth_core::operation::OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<pqauth_core::feature::RawReply, pqauth_core::AuthError>> {
+        Box::pin(async {
+            Err(pqauth_core::AuthError::new(
+                pqauth_core::ErrorCode::NotFound,
+            ))
+        })
+    }
+}
+
+#[test]
+fn plt_2_a_failed_listener_does_not_remove_the_event_of_a_completed_action() {
+    let (world, sink) = recorded(|sink| {
+        World::with(|builder| builder.feature(FailingFeature).event_sink(sink.clone()))
+    });
+    let user = world.user(1);
+    let issued = world.sign_in(user);
+    let cx = world.cx_with_token(issued.token.expose_secret());
+    let error = now_or_never(pqauth_core::sessions::sign_out(&cx))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.code(), pqauth_core::ErrorCode::Internal);
+    assert_eq!(world.ports.store.session_count(user), 0);
+    let last = sink.events().pop().unwrap();
+    assert_eq!(last.kind, EventKind::SessionRevoked(issued.id));
+}

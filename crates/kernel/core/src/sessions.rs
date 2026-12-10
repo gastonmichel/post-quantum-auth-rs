@@ -606,21 +606,23 @@ pub async fn sign_out(cx: &Cx<'_>) -> Result<Reply<()>, AuthError> {
 
 /// Gives `event` to each listener, in the sequence of registration (ARC-5).
 pub(crate) async fn emit(cx: &Cx<'_>, event: &KernelEvent) -> Result<(), AuthError> {
+    let audit = match event {
+        KernelEvent::SessionRevoked(id) => {
+            Some(Event::new(EventKind::SessionRevoked(*id), Outcome::Success))
+        }
+        KernelEvent::UserCreated(user) => {
+            Some(Event::new(EventKind::UserCreated, Outcome::Success).subject(*user))
+        }
+        KernelEvent::SignInDenied(user) => {
+            Some(Event::new(EventKind::SignInDenied, Outcome::Success).subject(*user))
+        }
+        _ => None,
+    };
+    if let Some(audit) = audit {
+        record(cx, audit).await;
+    }
     for listener in cx.auth().contracts().listeners() {
         listener.on(cx, event).await?;
     }
-    let audit = match event {
-        KernelEvent::SessionRevoked(id) => {
-            Event::new(EventKind::SessionRevoked(*id), Outcome::Success)
-        }
-        KernelEvent::UserCreated(user) => {
-            Event::new(EventKind::UserCreated, Outcome::Success).subject(*user)
-        }
-        KernelEvent::SignInDenied(user) => {
-            Event::new(EventKind::SignInDenied, Outcome::Success).subject(*user)
-        }
-        _ => return Ok(()),
-    };
-    record(cx, audit).await;
     Ok(())
 }
