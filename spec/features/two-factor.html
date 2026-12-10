@@ -73,6 +73,7 @@
     <li>The application verifies the user by its own means. Then it calls <code>auth.users().remove_factors(user_id)</code>, the same pattern as account deletion (<a href="credentials.html#CRD-10">CRD-10</a>).</li>
     <li>An administrator removes the factors after an out-of-band identity check (<a href="organizations.html#ADM-4">ADM-4</a>).</li>
   </ul>
+  <p><strong>Email.</strong> This record sends the message types <code>RecoveryCodeUsed</code> and <code>SecondFactorChanged</code> (<a href="../08-adapters.html#ADP-20">ADP-20</a>).</p>
   <p class="why"><b>Why</b> If an email link can remove a second factor, the factor adds no protection against an attacker who controls the mailbox.</p>
   <p class="alt"><b>Rejected</b> Self-service removal after a wait of 7 days, with notices. No recovery at all.</p>
 </article>
@@ -102,6 +103,7 @@
     <li>Each user has one counter for all challenges. After ten failures in 15 minutes, the server stops second-factor verification for that user for 15 minutes. It also sends a notification. Thus the number of guesses has a limit, and the number of sign-ins that the attacker starts does not change this limit.</li>
   </ul>
   <p><strong>Cost that you accepted</strong> (decided on 2026-12-07). The limit for each user applies to each browser, also to a known device. Thus a person who knows the password can stop the sign-in of the real user. This condition stays until that person stops or the user changes the password. The notification tells the user to change the password.</p>
+  <p><strong>Email.</strong> This record sends the message type <code>SecondFactorAttempts</code> (<a href="../08-adapters.html#ADP-20">ADP-20</a>).</p>
   <p class="alt"><b>Rejected</b> An exemption for a browser with a valid known-device token, as in <a href="../05-architecture.html#ARC-7">ARC-7</a> (this was the recommendation). A delay that increases after each wrong answer, with no fixed stop.</p>
 </article>
 
@@ -117,6 +119,7 @@
     <li>A user without a factor can get a global role. The rule then applies at the next sign-in of that user. The current sessions of that user lose admin access immediately, because admin routes must have assurance 2.</li>
     <li>If the application enables the admin feature without the two-factor feature, the build fails. The exception is when the application sets <code>admin.require_second_factor(false)</code>. Then the builder reports a warning.</li>
   </ul>
+  <p><strong>Email.</strong> This record sends the message type <code>SecondFactorChanged</code> (<a href="../08-adapters.html#ADP-20">ADP-20</a>).</p>
   <p class="alt"><b>Rejected</b> Optional for all users by default (the recommendation). Necessary for each password account by default. A restricted session that can call only the enrollment routes (the earlier draft). A full session with blocked routes.</p>
 </article>
 
