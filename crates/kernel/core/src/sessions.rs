@@ -181,9 +181,20 @@ fn truncated_user_agent(caller: &Caller, len: usize) -> Option<String> {
         .map(|text| text.chars().take(len).collect())
 }
 
-/// Gives 1 for a single factor and 2 for two factors (SES-4).
+/// Gives 1 for a single factor and 2 for two independent factors (SES-4).
+///
+/// An email code is independent only of a password or a provider. The same
+/// rule applies to a step-up with an email code (SES-5).
 fn assurance(methods: &[MethodRecord]) -> u8 {
-    if methods.len() >= 2 { 2 } else { 1 }
+    let email_code = methods.iter().any(|m| m.method == AuthMethod::EmailCode);
+    let independent = methods
+        .iter()
+        .any(|m| matches!(m.method, AuthMethod::Password | AuthMethod::Provider));
+    if methods.len() >= 2 && (!email_code || independent) {
+        2
+    } else {
+        1
+    }
 }
 
 /// Examines the authorization requirement of a route (SES-5).
