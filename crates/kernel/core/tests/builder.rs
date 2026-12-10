@@ -1,0 +1,194 @@
+//! The tests of the builder and of the `Auth` handle (ARC-10, POL-7, ARC-3).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+mod support;
+
+use pqauth_core::{Auth, AuthBuilder, BaseUrl, ConfigProblem, WithStore};
+use pqauth_testkit::{FakeStore, TestPorts, fixtures};
+use pqauth_types::Secret;
+use support::{MailFeature, NoDescriptionFeature};
+
+/// A builder with all the necessary items except the root key.
+fn without_key(ports: &TestPorts) -> AuthBuilder<BaseUrl, WithStore> {
+    Auth::builder()
+        .base_url(fixtures::BASE_URL)
+        .unwrap()
+        .store(FakeStore)
+        .runtime(ports.runtime())
+        .entropy(ports.entropy())
+}
+
+fn problems(builder: AuthBuilder<BaseUrl, WithStore>) -> Vec<ConfigProblem> {
+    match builder.build() {
+        Ok(_) => panic!("the builder accepted an incorrect configuration"),
+        Err(error) => error.problems().to_vec(),
+    }
+}
+
+#[test]
+fn pol_7_build_fails_with_no_root_key() {
+    let ports = TestPorts::new();
+    assert_eq!(problems(without_key(&ports)), [ConfigProblem::NoRootKey]);
+}
+
+#[test]
+fn arc_10_the_test_builder_makes_an_auth_value_with_the_fake_ports() {
+    let ports = TestPorts::new();
+    let auth = pqauth_testkit::builder(&ports).unwrap().build().unwrap();
+    assert_eq!(auth.base_url().as_str(), fixtures::BASE_URL);
+    assert_eq!(auth.keyring().current_version(), 1);
+    assert_eq!(auth.clock().now(), fixtures::START);
+    ports.clock.advance(core::time::Duration::from_secs(1));
+    assert_eq!(
+        auth.clock().now(),
+        fixtures::START + core::time::Duration::from_secs(1)
+    );
+    assert!(auth.mailer().is_some());
+    let copy = auth.clone();
+    assert_eq!(copy.base_url(), auth.base_url());
+}
+
+#[test]
+fn arc_10_build_fails_for_a_root_key_that_is_shorter_than_32_bytes() {
+    let ports = TestPorts::new();
+    let builder = without_key(&ports).keyring([
+        (2, Secret::new(vec![7_u8; 31])),
+        (1, fixtures::root_key().1),
+    ]);
+    assert_eq!(
+        problems(builder),
+        [ConfigProblem::RootKeyTooShort { version: 2 }]
+    );
+}
+
+#[test]
+fn arc_10_build_fails_for_two_root_keys_with_the_same_version() {
+    let ports = TestPorts::new();
+    let builder = without_key(&ports).keyring([fixtures::root_key(), fixtures::root_key()]);
+    assert_eq!(
+        problems(builder),
+        [ConfigProblem::DuplicateRootKeyVersion { version: 1 }]
+    );
+}
+
+#[test]
+fn arc_10_build_fails_for_an_http_base_url_that_is_not_localhost() {
+    let ports = TestPorts::new();
+    let builder = Auth::builder()
+        .base_url("http://app.example")
+        .unwrap()
+        .store(FakeStore)
+        .runtime(ports.runtime())
+        .entropy(ports.entropy())
+        .keyring([fixtures::root_key()]);
+    assert_eq!(problems(builder), [ConfigProblem::InsecureBaseUrl]);
+}
+
+#[test]
+fn arc_10_an_http_base_url_on_localhost_is_valid() {
+    let ports = TestPorts::new();
+    let auth = Auth::builder()
+        .base_url("http://localhost:3000")
+        .unwrap()
+        .store(FakeStore)
+        .runtime(ports.runtime())
+        .entropy(ports.entropy())
+        .keyring([fixtures::root_key()])
+        .build()
+        .unwrap();
+    assert_eq!(auth.base_url().as_str(), "http://localhost:3000");
+}
+
+#[test]
+fn arc_10_a_base_url_that_is_not_an_origin_fails_at_once() {
+    let result = Auth::builder().base_url("https://app.example/path");
+    assert!(matches!(
+        result.map(|_| ()).map_err(|error| error.problems().to_vec()),
+        Err(problems) if problems == [ConfigProblem::MalformedBaseUrl]
+    ));
+}
+
+#[test]
+fn arc_10_build_fails_for_a_feature_that_must_have_a_mailer_when_no_mailer_is_configured() {
+    let ports = TestPorts::new();
+    let builder = without_key(&ports)
+        .keyring([fixtures::root_key()])
+        .feature(MailFeature);
+    assert_eq!(
+        problems(builder),
+        [ConfigProblem::MissingMailer {
+            feature: pqauth_core::feature::FeatureId::Credentials,
+        }]
+    );
+}
+
+#[test]
+fn arc_10_build_fails_with_no_runtime_and_no_entropy_source() {
+    let builder = Auth::builder()
+        .base_url(fixtures::BASE_URL)
+        .unwrap()
+        .store(FakeStore)
+        .keyring([fixtures::root_key()]);
+    assert_eq!(
+        problems(builder),
+        [ConfigProblem::MissingRuntime, ConfigProblem::MissingEntropy]
+    );
+}
+
+#[test]
+fn arc_10_build_reports_every_problem_together() {
+    let builder = Auth::builder()
+        .base_url("http://app.example")
+        .unwrap()
+        .store(FakeStore)
+        .feature(MailFeature);
+    let found = problems(builder);
+    for expected in [
+        ConfigProblem::NoRootKey,
+        ConfigProblem::InsecureBaseUrl,
+        ConfigProblem::MissingRuntime,
+        ConfigProblem::MissingEntropy,
+        ConfigProblem::MissingMailer {
+            feature: pqauth_core::feature::FeatureId::Credentials,
+        },
+    ] {
+        assert!(
+            found.contains(&expected),
+            "{expected:?} is not in {found:?}"
+        );
+    }
+    assert_eq!(found.len(), 5);
+}
+
+#[test]
+fn api_10_build_fails_when_a_route_has_no_description() {
+    let ports = TestPorts::new();
+    let builder = pqauth_testkit::builder(&ports)
+        .unwrap()
+        .feature(NoDescriptionFeature);
+    assert_eq!(
+        problems(builder),
+        [ConfigProblem::Route(
+            pqauth_core::route::RouteProblem::NoDescription {
+                method: pqauth_core::route::Method::Post,
+                path: "/v1/undescribed",
+            }
+        )]
+    );
+}
+
+#[test]
+fn arc_10_the_error_of_build_names_each_problem() {
+    let builder = Auth::builder()
+        .base_url("http://app.example")
+        .unwrap()
+        .store(FakeStore);
+    let text = builder.build().map(|_| ()).unwrap_err().to_string();
+    assert!(text.contains("no root key"), "{text}");
+    assert!(text.contains("localhost"), "{text}");
+}

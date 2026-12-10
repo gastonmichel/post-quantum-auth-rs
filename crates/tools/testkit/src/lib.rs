@@ -14,6 +14,7 @@
 )]
 
 mod blocking;
+mod builder;
 mod entropy;
 mod future;
 mod http;
@@ -23,6 +24,7 @@ mod spawner;
 mod time;
 
 pub use blocking::InlineBlocking;
+pub use builder::{FakeRuntime, FakeStore, TestPorts, builder, fixtures};
 pub use entropy::FakeEntropy;
 pub use future::now_or_never;
 pub use http::FakeHttpClient;

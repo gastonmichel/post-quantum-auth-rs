@@ -1,0 +1,478 @@
+//! The `Auth` handle and its builder (ARC-3, ARC-10, POL-7).
+//!
+//! The builder reads no environment variable. Typestate makes sure at
+//! compile time that the application gives the base URL and the store.
+//! `build` validates all other items, and it returns all problems together.
+//!
+//! The compiler refuses `build` without the base URL and the store:
+//!
+//! ```compile_fail
+//! let _ = pqauth_core::Auth::builder().build();
+//! ```
+
+use core::fmt;
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use pqauth_codec::origin::Origin;
+use pqauth_crypto::{Keyring, MIN_ROOT_KEY_LEN};
+use pqauth_types::Secret;
+
+use crate::contracts::Contracts;
+use crate::feature::{Feature, FeatureId, RequiredPort};
+use crate::mail::Mailer;
+use crate::ports::{
+    Blocking, Clock, Entropy, HttpClient, KeyValue, MaybeSend, MaybeSync, Spawner, Timer,
+};
+use crate::route::{Route, RouteProblem, check_routes};
+
+/// The kernel repository traits, together (ARC-3).
+///
+/// This trait is a placeholder. The sessions, challenge and store work adds
+/// the repository traits (`UserStore`, `SessionStore`, `ChallengeStore` and
+/// others) as supertraits. A store crate implements it.
+pub trait Store: MaybeSend + MaybeSync + 'static {}
+
+/// The ports that a runtime crate gives: `Clock`, `Timer`, `Spawner` and `Blocking`.
+pub trait Runtime {
+    /// Gives the clock.
+    fn clock(&self) -> Arc<dyn Clock>;
+    /// Gives the timer.
+    fn timer(&self) -> Arc<dyn Timer>;
+    /// Gives the spawner.
+    fn spawner(&self) -> Arc<dyn Spawner>;
+    /// Gives the blocking port.
+    fn blocking(&self) -> Arc<dyn Blocking>;
+}
+
+struct RuntimePorts {
+    clock: Arc<dyn Clock>,
+    timer: Arc<dyn Timer>,
+    spawner: Arc<dyn Spawner>,
+    blocking: Arc<dyn Blocking>,
+}
+
+struct Inner {
+    base_url: Origin,
+    keyring: Keyring,
+    store: Arc<dyn Store>,
+    runtime: RuntimePorts,
+    entropy: Arc<dyn Entropy>,
+    mailer: Option<Arc<dyn Mailer>>,
+    http_client: Option<Arc<dyn HttpClient>>,
+    key_value: Option<Arc<dyn KeyValue>>,
+    features: Vec<Arc<dyn Feature>>,
+    contracts: Contracts,
+}
+
+/// The handle of pqauth. It has no type parameters, and a clone of it costs little (ARC-3).
+#[derive(Clone)]
+pub struct Auth(Arc<Inner>);
+
+impl Auth {
+    /// Starts a builder.
+    #[must_use]
+    pub fn builder() -> AuthBuilder<NoBaseUrl, NoStore> {
+        AuthBuilder {
+            base_url: NoBaseUrl,
+            store: NoStore,
+            keys: Vec::new(),
+            runtime: None,
+            entropy: None,
+            mailer: None,
+            http_client: None,
+            key_value: None,
+            features: Vec::new(),
+        }
+    }
+
+    /// Gives the base URL of the application.
+    #[must_use]
+    pub fn base_url(&self) -> &Origin {
+        &self.0.base_url
+    }
+
+    /// Gives the root key ring.
+    #[must_use]
+    pub fn keyring(&self) -> &Keyring {
+        &self.0.keyring
+    }
+
+    /// Gives the store.
+    #[must_use]
+    pub fn store(&self) -> &dyn Store {
+        &*self.0.store
+    }
+
+    /// Gives the clock.
+    #[must_use]
+    pub fn clock(&self) -> &dyn Clock {
+        &*self.0.runtime.clock
+    }
+
+    /// Gives the timer.
+    #[must_use]
+    pub fn timer(&self) -> &dyn Timer {
+        &*self.0.runtime.timer
+    }
+
+    /// Gives the spawner.
+    #[must_use]
+    pub fn spawner(&self) -> &dyn Spawner {
+        &*self.0.runtime.spawner
+    }
+
+    /// Gives the blocking port.
+    #[must_use]
+    pub fn blocking(&self) -> &dyn Blocking {
+        &*self.0.runtime.blocking
+    }
+
+    /// Gives the entropy source.
+    #[must_use]
+    pub fn entropy(&self) -> &dyn Entropy {
+        &*self.0.entropy
+    }
+
+    /// Gives the mailer, if the application configured one.
+    #[must_use]
+    pub fn mailer(&self) -> Option<&dyn Mailer> {
+        self.0.mailer.as_deref()
+    }
+
+    /// Gives the HTTP client, if the application configured one.
+    #[must_use]
+    pub fn http_client(&self) -> Option<&dyn HttpClient> {
+        self.0.http_client.as_deref()
+    }
+
+    /// Gives the key-value store, if the application configured one.
+    #[must_use]
+    pub fn key_value(&self) -> Option<&dyn KeyValue> {
+        self.0.key_value.as_deref()
+    }
+
+    /// Gives the route table: the routes of each feature.
+    pub fn routes(&self) -> impl Iterator<Item = &Route> {
+        self.0.features.iter().flat_map(|feature| feature.routes())
+    }
+
+    /// Gives the features, in the sequence of registration.
+    #[doc(hidden)]
+    pub fn features(&self) -> impl Iterator<Item = &dyn Feature> {
+        self.0.features.iter().map(|feature| &**feature)
+    }
+
+    /// Gives the contracts that the features registered.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn contracts(&self) -> &Contracts {
+        &self.0.contracts
+    }
+}
+
+/// The typestate of a builder with no base URL.
+#[derive(Debug)]
+pub struct NoBaseUrl;
+
+/// The typestate of a builder with a base URL.
+#[derive(Debug)]
+pub struct BaseUrl(Origin);
+
+/// The typestate of a builder with no store.
+#[derive(Debug)]
+pub struct NoStore;
+
+/// The typestate of a builder with a store.
+pub struct WithStore(Arc<dyn Store>);
+
+/// The builder of [`Auth`] (ARC-10).
+pub struct AuthBuilder<U, S> {
+    base_url: U,
+    store: S,
+    keys: Vec<(u32, Secret<Vec<u8>>)>,
+    runtime: Option<RuntimePorts>,
+    entropy: Option<Arc<dyn Entropy>>,
+    mailer: Option<Arc<dyn Mailer>>,
+    http_client: Option<Arc<dyn HttpClient>>,
+    key_value: Option<Arc<dyn KeyValue>>,
+    features: Vec<Arc<dyn Feature>>,
+}
+
+impl<U, S> AuthBuilder<U, S> {
+    fn with<U2, S2>(self, state: impl FnOnce(U, S) -> (U2, S2)) -> AuthBuilder<U2, S2> {
+        let (base_url, store) = state(self.base_url, self.store);
+        AuthBuilder {
+            base_url,
+            store,
+            keys: self.keys,
+            runtime: self.runtime,
+            entropy: self.entropy,
+            mailer: self.mailer,
+            http_client: self.http_client,
+            key_value: self.key_value,
+            features: self.features,
+        }
+    }
+
+    /// Sets the root keys, each with its version. The highest version is the current key.
+    ///
+    /// `build` validates the keys (CRY-3). There is no default key (POL-7).
+    #[must_use]
+    pub fn keyring(mut self, keys: impl IntoIterator<Item = (u32, Secret<Vec<u8>>)>) -> Self {
+        self.keys = keys.into_iter().collect();
+        self
+    }
+
+    /// Sets the clock, the timer, the spawner and the blocking port.
+    #[must_use]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "ARC-10 passes the runtime by value"
+    )]
+    pub fn runtime(mut self, runtime: impl Runtime) -> Self {
+        self.runtime = Some(RuntimePorts {
+            clock: runtime.clock(),
+            timer: runtime.timer(),
+            spawner: runtime.spawner(),
+            blocking: runtime.blocking(),
+        });
+        self
+    }
+
+    /// Sets the entropy source.
+    #[must_use]
+    pub fn entropy(mut self, entropy: impl Entropy + 'static) -> Self {
+        self.entropy = Some(Arc::new(entropy));
+        self
+    }
+
+    /// Sets the mailer.
+    #[must_use]
+    pub fn mailer(mut self, mailer: impl Mailer + 'static) -> Self {
+        self.mailer = Some(Arc::new(mailer));
+        self
+    }
+
+    /// Sets the HTTP client.
+    #[must_use]
+    pub fn http_client(mut self, client: impl HttpClient + 'static) -> Self {
+        self.http_client = Some(Arc::new(client));
+        self
+    }
+
+    /// Sets the key-value store.
+    #[must_use]
+    pub fn key_value(mut self, store: impl KeyValue + 'static) -> Self {
+        self.key_value = Some(Arc::new(store));
+        self
+    }
+
+    /// Adds a first-party feature. The facade calls this method from its specific method for each feature (ARC-4).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn feature(mut self, feature: impl Feature) -> Self {
+        self.features.push(Arc::new(feature));
+        self
+    }
+}
+
+impl<S> AuthBuilder<NoBaseUrl, S> {
+    /// Sets the base URL of the application: an origin such as `https://app.example.com`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigProblem::MalformedBaseUrl`] if the text is not an origin in its canonical form.
+    pub fn base_url(self, url: &str) -> Result<AuthBuilder<BaseUrl, S>, ConfigError> {
+        let origin = Origin::parse(url).map_err(|_| ConfigError {
+            problems: vec![ConfigProblem::MalformedBaseUrl],
+        })?;
+        Ok(self.with(|NoBaseUrl, store| (BaseUrl(origin), store)))
+    }
+}
+
+impl<U> AuthBuilder<U, NoStore> {
+    /// Sets the store: the implementation of the kernel repository traits.
+    #[must_use]
+    pub fn store(self, store: impl Store) -> AuthBuilder<U, WithStore> {
+        self.with(|base_url, NoStore| (base_url, WithStore(Arc::new(store))))
+    }
+}
+
+impl AuthBuilder<BaseUrl, WithStore> {
+    /// Validates the configuration and makes the [`Auth`] handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ConfigError`] with each problem that the builder found, not only the first.
+    pub fn build(self) -> Result<Auth, ConfigError> {
+        let mut problems = key_problems(&self.keys);
+        if is_insecure(&self.base_url.0) {
+            problems.push(ConfigProblem::InsecureBaseUrl);
+        }
+        if self.runtime.is_none() {
+            problems.push(ConfigProblem::MissingRuntime);
+        }
+        if self.entropy.is_none() {
+            problems.push(ConfigProblem::MissingEntropy);
+        }
+        for feature in &self.features {
+            let needs_mailer = feature.required_ports().contains(&RequiredPort::Mailer);
+            if needs_mailer && self.mailer.is_none() {
+                problems.push(ConfigProblem::MissingMailer {
+                    feature: feature.id(),
+                });
+            }
+        }
+        let routes = self.features.iter().flat_map(|feature| feature.routes());
+        problems.extend(check_routes(routes).into_iter().map(ConfigProblem::Route));
+        let (Some(runtime), Some(entropy), Ok(keyring), true) = (
+            self.runtime,
+            self.entropy,
+            Keyring::new(self.keys),
+            problems.is_empty(),
+        ) else {
+            return Err(ConfigError { problems });
+        };
+        let mut contracts = Contracts::default();
+        for feature in &self.features {
+            feature.contracts(&mut contracts);
+        }
+        Ok(Auth(Arc::new(Inner {
+            base_url: self.base_url.0,
+            keyring,
+            store: self.store.0,
+            runtime,
+            entropy,
+            mailer: self.mailer,
+            http_client: self.http_client,
+            key_value: self.key_value,
+            features: self.features,
+            contracts,
+        })))
+    }
+}
+
+/// Finds each problem of the root keys. The rules are the rules of CRY-3.
+fn key_problems(keys: &[(u32, Secret<Vec<u8>>)]) -> Vec<ConfigProblem> {
+    if keys.is_empty() {
+        return vec![ConfigProblem::NoRootKey];
+    }
+    let mut problems = Vec::new();
+    let mut versions = BTreeSet::new();
+    for (version, key) in keys {
+        let version = *version;
+        if key.expose_secret().len() < MIN_ROOT_KEY_LEN {
+            problems.push(ConfigProblem::RootKeyTooShort { version });
+        }
+        if !versions.insert(version) {
+            problems.push(ConfigProblem::DuplicateRootKeyVersion { version });
+        }
+    }
+    problems
+}
+
+/// Returns `true` for an HTTP base URL that is not localhost (ARC-10, API-4).
+fn is_insecure(base_url: &Origin) -> bool {
+    let Some(authority) = base_url.as_str().strip_prefix("http://") else {
+        return false;
+    };
+    let host = authority.split(':').next().unwrap_or(authority);
+    host != "localhost"
+}
+
+/// A problem in the configuration of the builder (ARC-10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ConfigProblem {
+    /// The base URL is not an origin in its canonical form.
+    MalformedBaseUrl,
+    /// The base URL uses HTTP, and its host is not `localhost`.
+    InsecureBaseUrl,
+    /// The application gave no root key (POL-7).
+    NoRootKey,
+    /// The root key of this version has fewer than 32 bytes.
+    RootKeyTooShort {
+        /// The version of the root key.
+        version: u32,
+    },
+    /// Two root keys have the same version.
+    DuplicateRootKeyVersion {
+        /// The version that occurs two times.
+        version: u32,
+    },
+    /// The application gave no runtime.
+    MissingRuntime,
+    /// The application gave no entropy source.
+    MissingEntropy,
+    /// The feature sends mail, but the application configured no mailer.
+    MissingMailer {
+        /// The feature that must have a mailer.
+        feature: FeatureId,
+    },
+    /// The route table has a problem (API-10).
+    Route(RouteProblem),
+}
+
+impl fmt::Display for ConfigProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MalformedBaseUrl => f.write_str("the base URL is not an origin"),
+            Self::InsecureBaseUrl => {
+                f.write_str("the base URL uses HTTP, and its host is not localhost")
+            }
+            Self::NoRootKey => f.write_str("the configuration has no root key"),
+            Self::RootKeyTooShort { version } => {
+                write!(
+                    f,
+                    "the root key of version {version} has fewer than 32 bytes"
+                )
+            }
+            Self::DuplicateRootKeyVersion { version } => {
+                write!(f, "two root keys have the version {version}")
+            }
+            Self::MissingRuntime => f.write_str("the configuration has no runtime"),
+            Self::MissingEntropy => f.write_str("the configuration has no entropy source"),
+            Self::MissingMailer { feature } => write!(
+                f,
+                "the feature {} sends mail, but the configuration has no mailer",
+                feature.as_str()
+            ),
+            Self::Route(RouteProblem::NoDescription { method, path }) => {
+                write!(f, "the route {method:?} {path} has no description")
+            }
+            Self::Route(RouteProblem::Duplicate { method, path }) => {
+                write!(
+                    f,
+                    "two routes have the method {method:?} and the path {path}"
+                )
+            }
+        }
+    }
+}
+
+/// The builder found one or more problems in the configuration (ARC-10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigError {
+    problems: Vec<ConfigProblem>,
+}
+
+impl ConfigError {
+    /// Gives each problem that the builder found.
+    #[must_use]
+    pub fn problems(&self) -> &[ConfigProblem] {
+        &self.problems
+    }
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the configuration of pqauth is not valid:")?;
+        for problem in &self.problems {
+            write!(f, "\n- {problem}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for ConfigError {}

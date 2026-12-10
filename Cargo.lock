@@ -895,6 +895,7 @@ dependencies = [
  "pqauth-codec",
  "pqauth-crypto",
  "pqauth-rt",
+ "pqauth-testkit",
  "pqauth-types",
  "serde",
 ]

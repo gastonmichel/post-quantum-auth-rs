@@ -14,5 +14,8 @@ pqauth-codec.workspace = true
 pqauth-crypto.workspace = true
 serde.workspace = true
 
+[dev-dependencies]
+pqauth-testkit.workspace = true
+
 [lints]
 workspace = true
