@@ -340,6 +340,15 @@ mod tests {
     }
 
     #[test]
+    fn tok_2_a_key_set_gives_its_keys_in_the_sequence_of_the_json() {
+        let text = KeySet::new(vec![jwk("a", 1), jwk("b", 2)])
+            .unwrap()
+            .to_json();
+        let read = KeySet::from_json(&text).unwrap();
+        assert_eq!(read.keys(), &[jwk("a", 1), jwk("b", 2)]);
+    }
+
+    #[test]
     fn tok_2_a_key_set_with_two_keys_with_the_same_kid_is_refused() {
         assert_eq!(
             KeySet::new(vec![jwk("a", 1), jwk("a", 2)]),
