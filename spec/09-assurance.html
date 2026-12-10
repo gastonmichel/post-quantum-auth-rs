@@ -34,11 +34,13 @@
   </tbody></table></div>
   <p class="why"><b>Why this much</b> During 2026, people found ML-DSA regressions in RustCrypto and in libcrux. Vector tests of exactly this class found them.</p>
   <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
+  <p><strong>Tests on wasm32</strong> (decided on 2026-12-10). A CI job runs the tests of the foundation crates (<code>pqauth-types</code>, <code>pqauth-codec</code>, <code>pqauth-crypto</code>, <code>pqauth-jose</code>) for the target <code>wasm32-wasip1</code> in <code>wasmtime</code>. This target has the same instruction set as <code>wasm32-unknown-unknown</code>, and it has a standard library that can run a test binary. Thus the job examines the wasm code of the primitives. It does not examine the Workers runtime. The tests in the local Workers runtime start with the Workers adapter in slice 1.2.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-10) No wasm32 test before slice 1.2. <code>wasm-bindgen-test</code> with Node, which adds a tree of test dependencies to each crate.</p>
 </article>
 
 <article class="decision" id="QA-2">
   <header><span class="id">QA-2</span><span class="chip agreed">Agreed</span><h3>Fuzz tests for the parsers</h3></header>
-  <p>We use <code>cargo-fuzz</code> targets with a committed corpus. They run for a short time on each pull request, and continuously on a schedule. The targets are:</p>
+  <p>We use <code>cargo-fuzz</code> targets with a committed corpus. The corpus files run as usual tests on each build. The targets run in a CI job one time each week, for 60 seconds each, and a person can start the job by hand (decided on 2026-12-10). The targets do not run on a pull request. The targets are:</p>
   <ul>
     <li>Cookie header, <code>Set-Cookie</code>, form bodies, percent-decoding.</li>
     <li>Validation of origins and redirect targets. The property: an accepted target always resolves to a trusted origin.</li>
@@ -48,6 +50,8 @@
     <li>The parser for sealed envelopes.</li>
   </ul>
   <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
+  <p><strong>The compiler of the fuzz job</strong> (decided on 2026-12-10). <code>cargo-fuzz</code> uses compiler flags that are not stable. The job uses the pinned stable compiler with <code>RUSTC_BOOTSTRAP=1</code>, and the workspace has no nightly toolchain. A crash makes the job fail, and the job keeps the input as an artifact.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-10) A job on each day. A pinned nightly toolchain for the fuzz job. A short run on each pull request. No fuzz job.</p>
 </article>
 
 <article class="decision" id="QA-3">
@@ -147,7 +151,7 @@
   <tr><td>5. Scenario tests</td><td>A feature has the behavior that its decision records give (<a href="#QA-4">QA-4</a>).</td><td><code>tests/scenarios/</code>, one directory for each feature</td><td>Each pull request</td></tr>
   <tr><td>6. Adapter tests</td><td>The same scenarios give the same results through axum, actix-web and Workers.</td><td><code>tests/adapters/</code></td><td>Each pull request</td></tr>
   <tr><td>7. Conformance and interoperation</td><td>Software of other parties accepts our output, and we accept theirs (<a href="#QA-1">QA-1</a>, <a href="#QA-5">QA-5</a>).</td><td><code>tests/interop/</code></td><td>Each pull request for JOSE. On a schedule for the OpenID suite.</td></tr>
-  <tr><td>8. Fuzz and timing tests</td><td>A parser does not fail on bad input, and a secret does not change the time of an operation (<a href="#QA-2">QA-2</a>, <a href="#QA-7">QA-7</a>).</td><td><code>fuzz/</code> and a scheduled job</td><td>A short run on each pull request, and a long run on a schedule</td></tr>
+  <tr><td>8. Fuzz and timing tests</td><td>A parser does not fail on bad input, and a secret does not change the time of an operation (<a href="#QA-2">QA-2</a>, <a href="#QA-7">QA-7</a>).</td><td><code>fuzz/</code> and a scheduled job</td><td>The corpus files on each build. The fuzz targets one time each week (<a href="#QA-2">QA-2</a>).</td></tr>
   </tbody></table></div>
   <p>These rules apply to all layers:</p>
   <ul>
@@ -222,7 +226,7 @@
   <ul>
     <li>You decided this on 2026-12-08.</li>
     <li>CI measures line and branch coverage with <code>cargo-llvm-cov</code> and shows the change of each pull request. A reviewer reads this number. CI does not refuse a pull request because of it (confirmed on 2026-12-09).</li>
-    <li>A coverage number does not show that a test examines the result. Thus <code>cargo-mutants</code> runs on a schedule on the crypto crate, the kernel, sessions, credentials and tokens. Each mutation that no test finds opens an issue.</li>
+    <li>A coverage number does not show that a test examines the result. Thus <code>cargo-mutants</code> runs on a schedule on the crypto crate, the kernel, sessions, credentials and tokens. Each mutation that no test finds opens an issue. A person can also start this job and the advisories job by hand (decided on 2026-12-10).</li>
     <li>Before 1.0, these crates must have no mutation that the tests do not find, or a written reason for each one (<a href="#QA-8">QA-8</a>).</li>
   </ul>
   <p class="alt"><b>Rejected</b> A fixed coverage threshold for each crate. A threshold and mutation tests together. A measurement with no gate. A rule that a pull request cannot decrease the coverage of a crate (2026-12-09). A change that deletes code with good tests also lowers the number.</p>

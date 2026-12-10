@@ -51,7 +51,11 @@
                 # cargo-llvm-cov reads llvm-cov and llvm-profdata from the toolchain (QA-14).
                 "llvm-tools-preview"
               ];
-              targets = [ "wasm32-unknown-unknown" ];
+              # wasm32-wasip1 runs the tests of the foundation crates in wasmtime (QA-1).
+              targets = [
+                "wasm32-unknown-unknown"
+                "wasm32-wasip1"
+              ];
             };
           stable = rustWith pkgs.rust-bin.stable.latest.default;
           msrvToolchain = rustWith pkgs.rust-bin.stable."${msrv}.0".default;
@@ -64,6 +68,8 @@
             pkgs.sqlx-cli
             pkgs.wrangler
             pkgs.cargo-fuzz
+            # The runner of the wasm32-wasip1 tests (QA-1). It is a tool, not a crate dependency.
+            pkgs.wasmtime
             pkgs.cargo-llvm-cov
             pkgs.cargo-mutants
             # The supply-chain gates (DEP-1, DEP-3).

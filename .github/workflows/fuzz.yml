@@ -1,0 +1,37 @@
+# The cargo-fuzz targets of the parsers (QA-2). They run one time each week, for 60 seconds each.
+# A person can also start the job by hand. The targets do not run on a pull request.
+#
+# The job uses the pinned stable compiler of the Nix shell with RUSTC_BOOTSTRAP=1 (fuzz/run-all.sh).
+# A crash makes the job fail after all targets ran, and the job keeps the crash inputs as an artifact.
+name: Fuzz
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    name: cargo-fuzz on the parsers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
+      - run: nix develop path:. -c fuzz/run-all.sh 60 "$RUNNER_TEMP/fuzz-new-inputs"
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-crash-inputs
+          path: fuzz/artifacts/
+          if-no-files-found: ignore
