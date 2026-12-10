@@ -175,6 +175,13 @@ pub struct ResolvedSession {
     pub session: Session,
     /// The user of the session.
     pub user: User,
+    /// The new expiry of the session cookie, when this request extended a persistent session of a browser (SES-2).
+    ///
+    /// The binding then sets the session cookie again, with the token of the
+    /// request and a `Max-Age` to this time. A session that is not persistent
+    /// and a bearer client get `None`. A `SessionEffect` other than `Keep`
+    /// has priority.
+    pub refresh_cookie_until: Option<Timestamp>,
     /// The digest of the token of the request. A rotation is conditional on it (SES-3).
     pub(crate) digest: TokenDigest,
 }

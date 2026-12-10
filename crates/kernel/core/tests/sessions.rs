@@ -151,6 +151,55 @@ fn ses_2_a_session_without_persistence_has_an_idle_timeout_of_24_hours() {
 }
 
 #[test]
+fn ses_2_a_touch_of_a_persistent_browser_session_gives_the_new_cookie_expiry() {
+    let world = World::new();
+    let issued = world.sign_in(world.user(1));
+    let token = issued.token.expose_secret();
+    world.advance(4 * MINUTE);
+    let untouched = world.cx_with_token(token);
+    assert_eq!(untouched.session().unwrap().refresh_cookie_until, None);
+    world.advance(2 * MINUTE);
+    let touched = world.cx_with_token(token);
+    let resolved = touched.session().unwrap();
+    assert_eq!(resolved.refresh_cookie_until, Some(world.now_plus(7 * DAY)));
+    assert_eq!(
+        resolved.refresh_cookie_until,
+        Some(resolved.session.idle_expires_at)
+    );
+}
+
+#[test]
+fn ses_2_a_touch_gives_no_cookie_expiry_without_persistence_or_for_a_bearer_client() {
+    use pqauth_core::Transport;
+    use pqauth_core::contracts::Authenticated;
+    use pqauth_core::session::{AuthMethod, Strength};
+    use pqauth_core::sign_in::SignInOutcome;
+
+    let world = World::new();
+    let user = world.user(1);
+    let attempt = Authenticated::new(user)
+        .method(AuthMethod::EmailLink, Strength::Symmetric)
+        .persistent(false);
+    let Ok(SignInOutcome::Complete(browser)) =
+        world.complete(&world.cx(pqauth_core::Caller::default()), attempt)
+    else {
+        panic!("the sign-in did not complete");
+    };
+    let bearer = world.sign_in(user);
+    world.advance(6 * MINUTE);
+    let not_persistent = world.cx_with_token(browser.token.expose_secret());
+    let resolved = not_persistent.session().unwrap();
+    assert_eq!(resolved.session.last_seen_at, world.now());
+    assert_eq!(resolved.refresh_cookie_until, None);
+    let mut caller = caller_with_token(bearer.token.expose_secret());
+    caller.transport = Transport::Body;
+    let bearer_cx = world.resolve(caller).unwrap();
+    let resolved = bearer_cx.session().unwrap();
+    assert_eq!(resolved.session.last_seen_at, world.now());
+    assert_eq!(resolved.refresh_cookie_until, None);
+}
+
+#[test]
 fn ses_8_a_session_works_only_while_its_row_exists() {
     let world = World::new();
     let user = world.user(1);

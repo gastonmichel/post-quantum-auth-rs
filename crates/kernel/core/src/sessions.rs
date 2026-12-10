@@ -59,6 +59,7 @@ async fn resolve_session(
     };
     let config = auth.session_config();
     let older_than = before(now, config.touch_interval)?;
+    let mut refresh_cookie_until = None;
     if session.last_seen_at < older_than {
         let idle = after(now, config.idle_timeout_for(session.persistent))?;
         let idle = idle.min(session.absolute_expires_at);
@@ -69,11 +70,15 @@ async fn resolve_session(
         {
             session.last_seen_at = now;
             session.idle_expires_at = idle;
+            if session.persistent && caller.transport == Transport::Cookie {
+                refresh_cookie_until = Some(idle);
+            }
         }
     }
     Ok(Some(ResolvedSession {
         session,
         user,
+        refresh_cookie_until,
         digest,
     }))
 }
