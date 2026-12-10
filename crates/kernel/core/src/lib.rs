@@ -9,5 +9,8 @@
     )
 )]
 
+mod error;
 pub mod mail;
 pub mod ports;
+
+pub use error::{AuthError, BoxError, ErrorCategory, ErrorCode, FieldError};
