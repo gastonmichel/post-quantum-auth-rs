@@ -10,9 +10,12 @@ use std::sync::Arc;
 use pqauth_types::{ChallengeId, SessionId, UserId};
 
 use crate::context::Cx;
+use crate::describe::{Describe, Schema};
 use crate::error::AuthError;
 use crate::feature::RawInput;
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
+use crate::session::{AuthMethod, Strength};
+use serde::{Deserialize, Serialize};
 
 /// A check that runs after a first factor was successful (ARC-5).
 pub trait SignInGate: MaybeSend + MaybeSync {
@@ -41,11 +44,13 @@ pub trait FactorVerifier: MaybeSend + MaybeSync {
     /// Gives the kind of factor that this verifier examines.
     fn kind(&self) -> FactorKind;
 
-    /// Verifies the answer to the challenge.
+    /// Verifies the answer of `user`: the answer to the pending challenge
+    /// `challenge`, or a step-up when `challenge` is `None` (SES-5).
     fn verify<'a>(
         &'a self,
         cx: &'a Cx<'a>,
-        challenge: ChallengeId,
+        user: UserId,
+        challenge: Option<ChallengeId>,
         answer: RawInput<'a>,
     ) -> BoxFuture<'a, Result<(), AuthError>>;
 }
@@ -80,21 +85,45 @@ pub trait Listener: MaybeSend + MaybeSync {
     ) -> BoxFuture<'a, Result<(), AuthError>>;
 }
 
-/// A user who passed a first factor. This type is a placeholder (ARC-5).
-///
-/// The sessions work adds the method and the strength.
+/// A user who passed a first factor (ARC-5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Authenticated {
     /// The user.
     pub user_id: UserId,
+    /// The method of the first factor (SES-4).
+    pub method: AuthMethod,
+    /// The strength of the method (SES-4).
+    pub strength: Strength,
+    /// `false` for "do not remember me" (SES-2).
+    pub persistent: bool,
 }
 
 impl Authenticated {
-    /// Makes the value for `user_id`.
+    /// Makes the value for a password sign-in of `user_id`, with persistence.
     #[must_use]
     pub fn new(user_id: UserId) -> Self {
-        Self { user_id }
+        Self {
+            user_id,
+            method: AuthMethod::Password,
+            strength: Strength::Symmetric,
+            persistent: true,
+        }
+    }
+
+    /// Sets the method of the first factor and its strength.
+    #[must_use]
+    pub fn method(mut self, method: AuthMethod, strength: Strength) -> Self {
+        self.method = method;
+        self.strength = strength;
+        self
+    }
+
+    /// Sets the persistence of the session (SES-2).
+    #[must_use]
+    pub fn persistent(mut self, persistent: bool) -> Self {
+        self.persistent = persistent;
+        self
     }
 }
 
@@ -114,8 +143,9 @@ impl Principal {
     }
 }
 
-/// A kind of factor that answers a challenge (ARC-5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A kind of factor that answers a challenge (ARC-5, API-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum FactorKind {
     /// A TOTP code.
@@ -126,6 +156,14 @@ pub enum FactorKind {
     EmailCode,
     /// A passkey.
     Passkey,
+    /// The token of the link that confirms an unknown browser (SES-10). The kernel verifies it.
+    DeviceConfirmation,
+}
+
+impl Describe for FactorKind {
+    fn describe() -> Schema {
+        Schema::String
+    }
 }
 
 /// A kernel event that a [`Listener`] receives (ARC-5).

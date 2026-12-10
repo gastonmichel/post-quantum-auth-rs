@@ -14,6 +14,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::describe::Describe;
+use crate::session::AuthMethod;
+use crate::user::User;
 
 /// The stable identifier of an operation, for example `"credentials.sign_in"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -91,37 +93,31 @@ pub enum SessionEffect {
     Clear,
 }
 
-/// A session that the kernel issued.
-///
-/// This type is a placeholder. The sessions work (issue 16) gives its
-/// complete shape.
+/// A session that the kernel issued (SES-1).
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct IssuedSession {
     /// The identifier of the session.
     pub id: SessionId,
-    /// The session token. The binding sends it in a cookie or in the body.
+    /// The session token. The binding sends it in a cookie or in the body (API-4).
     pub token: SecretToken,
-    /// The time when the session expires.
+    /// The time when the session expires if the client does not use it.
     pub expires_at: Timestamp,
-}
-
-impl IssuedSession {
-    /// Makes an issued session.
-    #[must_use]
-    pub fn new(id: SessionId, token: SecretToken, expires_at: Timestamp) -> Self {
-        Self {
-            id,
-            token,
-            expires_at,
-        }
-    }
+    /// `false` for "do not remember me": the cookie has no `Max-Age` (SES-2).
+    pub persistent: bool,
+    /// The user of the session.
+    pub user: User,
+    /// The methods of the session (SES-4).
+    pub methods: Vec<AuthMethod>,
+    /// The assurance of the session (SES-4).
+    pub assurance: u8,
 }
 
 /// A small named value bound to this client, with a lifetime (ARC-2).
 ///
-/// The HTTP binding changes it into a cookie with a short life.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The HTTP binding changes it into a cookie with a short life. The value
+/// can be a secret. Thus the `Debug` form does not show it.
+#[derive(Clone, PartialEq, Eq)]
 pub struct ClientState {
     /// The name of the value.
     pub name: &'static str,
@@ -129,6 +125,16 @@ pub struct ClientState {
     pub value: Option<String>,
     /// The lifetime of the value.
     pub max_age: Duration,
+}
+
+impl fmt::Debug for ClientState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ClientState")
+            .field("name", &self.name)
+            .field("value", &self.value.as_ref().map(|_| "[REDACTED]"))
+            .field("max_age", &self.max_age)
+            .finish()
+    }
 }
 
 #[cfg(test)]

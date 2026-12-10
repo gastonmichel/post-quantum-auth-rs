@@ -17,11 +17,14 @@ pub mod describe;
 pub mod device;
 mod error;
 pub mod feature;
+mod kernel;
 pub mod mail;
 pub mod operation;
 pub mod ports;
 pub mod route;
 pub mod session;
+mod sessions;
+pub mod sign_in;
 pub mod store;
 pub mod user;
 
@@ -29,5 +32,5 @@ pub use auth::{
     Auth, AuthBuilder, BaseUrl, ConfigError, ConfigProblem, NoBaseUrl, NoStore, Runtime, Store,
     WithStore,
 };
-pub use context::{Caller, Cx};
+pub use context::{Caller, Cx, Transport};
 pub use error::{AuthError, BoxError, ErrorCategory, ErrorCode, FieldError};

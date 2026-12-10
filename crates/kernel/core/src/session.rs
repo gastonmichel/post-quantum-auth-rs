@@ -66,7 +66,7 @@ pub struct MethodRecord {
 }
 
 /// The settings of the session clocks (SES-2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SessionConfig {
     /// The session ends after this period with no use. The default is 7 days.
@@ -79,6 +79,10 @@ pub struct SessionConfig {
     pub touch_interval: Duration,
     /// The idle timeout of a session without persistence. The default is 24 hours.
     pub not_persistent_idle_timeout: Duration,
+    /// The life of a pending sign-in challenge. The default is 15 minutes.
+    pub challenge_lifetime: Duration,
+    /// The count of wrong answers that cancels a pending challenge (TFA-7). The default is 5.
+    pub max_attempts: u32,
 }
 
 const MINUTE: u64 = 60;
@@ -93,6 +97,8 @@ impl Default for SessionConfig {
             fresh_for: Duration::from_secs(15 * MINUTE),
             touch_interval: Duration::from_secs(5 * MINUTE),
             not_persistent_idle_timeout: Duration::from_secs(24 * HOUR),
+            challenge_lifetime: Duration::from_secs(15 * MINUTE),
+            max_attempts: 5,
         }
     }
 }
@@ -148,6 +154,17 @@ impl Session {
     }
 }
 
+/// A session that the kernel found for the credential of a request.
+#[derive(Debug, Clone)]
+pub struct ResolvedSession {
+    /// The session row.
+    pub session: Session,
+    /// The user of the session.
+    pub user: User,
+    /// The digest of the token of the request. A rotation is conditional on it (SES-3).
+    pub(crate) digest: TokenDigest,
+}
+
 /// The rows that one batch writes for a new session: the session and its methods (STO-2).
 #[derive(Debug, Clone)]
 pub struct SessionRows {
@@ -158,6 +175,9 @@ pub struct SessionRows {
     /// The methods of the session (STO-11).
     pub methods: Vec<MethodRecord>,
 }
+
+/// A session row and its methods.
+pub type SessionWithMethods = (Session, Vec<MethodRecord>);
 
 /// The changes of a session when the privilege changes (SES-3).
 #[derive(Debug, Clone)]
@@ -219,7 +239,7 @@ pub trait SessionStore: MaybeSend + MaybeSync {
         &self,
         user: UserId,
         now: Timestamp,
-    ) -> BoxFuture<'_, Result<Vec<(Session, Vec<MethodRecord>)>, StoreError>>;
+    ) -> BoxFuture<'_, Result<Vec<SessionWithMethods>, StoreError>>;
 
     /// Deletes the session `id` of `user`. Gives `true` if a row was deleted.
     fn delete_session(
