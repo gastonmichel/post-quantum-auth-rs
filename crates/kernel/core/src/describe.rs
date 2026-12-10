@@ -84,17 +84,71 @@ impl<T: Describe> Describe for Vec<T> {
 ///
 /// Each field type must implement `Describe`. Attributes on the struct, for
 /// example `#[derive(serde::Deserialize)]`, stay on the struct.
+///
+/// The description uses the Rust name of each field. Thus the macro refuses
+/// each serde attribute that changes the wire form: `rename`, `rename_all`,
+/// `skip`, `skip_serializing`, `skip_deserializing` and `flatten`. Other
+/// serde attributes, for example `default`, stay:
+///
+/// ```
+/// pqauth_core::described! {
+///     #[derive(serde::Deserialize)]
+///     struct Input {
+///         #[serde(default)]
+///         remember: bool,
+///     }
+/// }
+/// ```
+///
+/// The compiler refuses a field that serde renames:
+///
+/// ```compile_fail
+/// pqauth_core::described! {
+///     #[derive(serde::Serialize)]
+///     struct Input {
+///         #[serde(rename = "emailAddress")]
+///         email: String,
+///     }
+/// }
+/// ```
+///
+/// The compiler refuses a struct that serde renames:
+///
+/// ```compile_fail
+/// pqauth_core::described! {
+///     #[derive(serde::Serialize)]
+///     #[serde(rename_all = "camelCase")]
+///     struct Input {
+///         email_address: String,
+///     }
+/// }
+/// ```
+///
+/// The compiler refuses a field that serde skips:
+///
+/// ```compile_fail
+/// pqauth_core::described! {
+///     #[derive(serde::Serialize)]
+///     struct Input {
+///         #[serde(default, skip)]
+///         email: String,
+///     }
+/// }
+/// ```
 #[macro_export]
 macro_rules! described {
     (
-        $(#[$meta:meta])*
+        $(#[$($meta:tt)*])*
         $vis:vis struct $name:ident {
-            $($(#[$field_meta:meta])* $field_vis:vis $field:ident: $type:ty),* $(,)?
+            $($(#[$($field_meta:tt)*])* $field_vis:vis $field:ident: $type:ty),* $(,)?
         }
     ) => {
-        $(#[$meta])*
+        $($crate::__described_attribute! { $($meta)* })*
+        $($($crate::__described_attribute! { $($field_meta)* })*)*
+
+        $(#[$($meta)*])*
         $vis struct $name {
-            $($(#[$field_meta])* $field_vis $field: $type,)*
+            $($(#[$($field_meta)*])* $field_vis $field: $type,)*
         }
 
         impl $crate::describe::Describe for $name {
@@ -113,9 +167,79 @@ macro_rules! described {
     };
 }
 
+/// Examines one attribute of a `described!` struct. Not part of the API.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __described_attribute {
+    (serde ( $($inner:tt)* )) => {
+        $crate::__described_serde! { $($inner)* }
+    };
+    ($($other:tt)*) => {};
+}
+
+/// Refuses each serde argument that changes the wire form. Not part of the API.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __described_serde {
+    () => {};
+    (rename $($rest:tt)*) => { $crate::__described_refuse!(rename); };
+    (rename_all $($rest:tt)*) => { $crate::__described_refuse!(rename_all); };
+    (skip $($rest:tt)*) => { $crate::__described_refuse!(skip); };
+    (skip_serializing $($rest:tt)*) => { $crate::__described_refuse!(skip_serializing); };
+    (skip_deserializing $($rest:tt)*) => { $crate::__described_refuse!(skip_deserializing); };
+    (flatten $($rest:tt)*) => { $crate::__described_refuse!(flatten); };
+    ($first:tt $($rest:tt)*) => { $crate::__described_serde! { $($rest)* } };
+}
+
+/// Stops the compilation with a message that names the serde argument. Not part of the API.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __described_refuse {
+    ($argument:ident) => {
+        compile_error!(concat!(
+            "described!: the serde argument `",
+            stringify!($argument),
+            "` changes the wire form, and the description uses the Rust name of each field"
+        ));
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    crate::described! {
+        #[derive(serde::Serialize)]
+        struct WireInput {
+            #[serde(default)]
+            email: String,
+            remember: Option<bool>,
+            tags: Vec<String>,
+        }
+    }
+
+    #[test]
+    fn api_10_the_field_names_of_a_description_are_the_keys_of_the_json() {
+        let input = WireInput {
+            email: String::from("ada@example.com"),
+            remember: Some(true),
+            tags: Vec::new(),
+        };
+        let json = serde_json::to_value(&input).unwrap();
+        let mut keys: Vec<&str> = json
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        let Schema::Object { fields, .. } = WireInput::describe() else {
+            panic!("the description is not an object");
+        };
+        let mut names: Vec<&str> = fields.iter().map(|field| field.name).collect();
+        names.sort_unstable();
+        assert_eq!(names, keys);
+    }
 
     crate::described! {
         /// The input of a test operation.

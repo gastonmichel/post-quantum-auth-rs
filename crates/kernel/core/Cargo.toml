@@ -16,6 +16,8 @@ serde.workspace = true
 
 [dev-dependencies]
 pqauth-testkit.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
 
 [lints]
 workspace = true
