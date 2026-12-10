@@ -11,6 +11,7 @@ use crate::context::{Caller, Cx, Transport};
 use crate::contracts::{FactorKind, KernelEvent};
 use crate::device::KnownDevice;
 use crate::error::{AuthError, ErrorCode};
+use crate::events::{Actor, Event, EventKind, Outcome, record};
 use crate::feature::RawInput;
 use crate::kernel::{after, before, new_id, new_token, now};
 use crate::operation::{IssuedSession, Reply, SessionEffect};
@@ -124,6 +125,17 @@ pub(crate) async fn issue_session(
         methods,
     };
     auth.store().create_session(&rows).await?;
+    let mut sign_in = Event::new(EventKind::SignIn, Outcome::Success)
+        .actor(Actor::User(user.id))
+        .subject(user.id);
+    if let Some(first) = rows.methods.first() {
+        sign_in = sign_in.method(first.method);
+    }
+    record(cx, sign_in).await;
+    let created = Event::new(EventKind::SessionCreated(id), Outcome::Success)
+        .actor(Actor::User(user.id))
+        .subject(user.id);
+    record(cx, created).await;
     let device = mark_device(cx, user.id, known_device, now).await?;
     Ok(IssuedSession {
         id,
@@ -581,5 +593,18 @@ pub(crate) async fn emit(cx: &Cx<'_>, event: &KernelEvent) -> Result<(), AuthErr
     for listener in cx.auth().contracts().listeners() {
         listener.on(cx, event).await?;
     }
+    let audit = match event {
+        KernelEvent::SessionRevoked(id) => {
+            Event::new(EventKind::SessionRevoked(*id), Outcome::Success)
+        }
+        KernelEvent::UserCreated(user) => {
+            Event::new(EventKind::UserCreated, Outcome::Success).subject(*user)
+        }
+        KernelEvent::SignInDenied(user) => {
+            Event::new(EventKind::SignInDenied, Outcome::Success).subject(*user)
+        }
+        _ => return Ok(()),
+    };
+    record(cx, audit).await;
     Ok(())
 }

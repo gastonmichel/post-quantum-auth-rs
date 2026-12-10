@@ -16,6 +16,7 @@
 mod blocking;
 mod builder;
 mod entropy;
+mod events;
 mod future;
 mod http;
 mod key_value;
@@ -27,6 +28,7 @@ mod time;
 pub use blocking::InlineBlocking;
 pub use builder::{FakeRuntime, TestPorts, builder, fixtures};
 pub use entropy::FakeEntropy;
+pub use events::MemoryEventSink;
 pub use future::now_or_never;
 pub use http::FakeHttpClient;
 pub use key_value::MemoryKeyValue;

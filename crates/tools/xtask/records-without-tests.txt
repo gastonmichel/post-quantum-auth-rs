@@ -125,7 +125,6 @@ PWL-2 not yet implemented: issue 40
 PWL-3 not yet implemented: issue 40
 PWL-4 not yet implemented: issue 40
 PWL-7 not yet implemented: issue 40
-PLT-2 not yet implemented: issue 20
 PLT-3 not yet implemented: issue 31
 TOK-1 not yet implemented: issue 42
 TOK-4 not yet implemented: issue 10

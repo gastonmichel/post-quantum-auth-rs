@@ -18,6 +18,7 @@ pub mod describe;
 pub mod device;
 pub mod devices;
 mod error;
+pub mod events;
 pub mod feature;
 mod kernel;
 pub mod kernel_routes;
@@ -34,8 +35,8 @@ pub mod user;
 pub mod users;
 
 pub use auth::{
-    Auth, AuthBuilder, BaseUrl, ConfigError, ConfigProblem, NoBaseUrl, NoStore, Runtime, Store,
-    WithStore,
+    Auth, AuthBuilder, BaseUrl, ConfigError, ConfigProblem, ConfigWarning, NoBaseUrl, NoStore,
+    Runtime, Store, WithStore,
 };
 pub use context::{Caller, Cx, Transport};
 pub use error::{AuthError, BoxError, ErrorCategory, ErrorCode, FieldError};

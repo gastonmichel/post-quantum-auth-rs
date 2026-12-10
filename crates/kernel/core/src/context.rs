@@ -81,6 +81,8 @@ pub struct Caller {
     pub origin: Option<Origin>,
     /// The locale of the caller, if the kernel knows it.
     pub locale: Option<String>,
+    /// The identifier of the request, if the binding gives one (PLT-2).
+    pub request_id: Option<String>,
 }
 
 /// The transport of the session token and of the binding secret (API-4, API-7).

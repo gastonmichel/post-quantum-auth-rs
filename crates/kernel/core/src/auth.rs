@@ -13,6 +13,7 @@
 use core::fmt;
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use pqauth_codec::origin::Origin;
 use pqauth_crypto::{Keyring, MIN_ROOT_KEY_LEN};
@@ -22,6 +23,7 @@ use crate::challenge::ChallengeStore;
 use crate::contracts::Contracts;
 use crate::counters::Counters;
 use crate::device::DeviceStore;
+use crate::events::EventSink;
 use crate::feature::{Feature, FeatureId, RequiredPort};
 use crate::limits::RateLimits;
 use crate::mail::Mailer;
@@ -81,6 +83,9 @@ struct Inner {
     rate_limits: RateLimits,
     counters: Counters,
     sign_up_mode: SignUpMode,
+    event_sink: Option<Arc<dyn EventSink>>,
+    sink_failures: AtomicU64,
+    warnings: Vec<ConfigWarning>,
 }
 
 /// The handle of pqauth. It has no type parameters, and a clone of it costs little (ARC-3).
@@ -104,6 +109,7 @@ impl Auth {
             sessions: SessionConfig::default(),
             rate_limits: RateLimits::default(),
             sign_up_mode: SignUpMode::default(),
+            event_sink: None,
         }
     }
 
@@ -209,6 +215,28 @@ impl Auth {
         self.0.sign_up_mode
     }
 
+    /// Gives the event sink, if the application configured one (PLT-2).
+    #[must_use]
+    pub fn event_sink(&self) -> Option<&dyn EventSink> {
+        self.0.event_sink.as_deref()
+    }
+
+    /// Gives the count of events that the sink did not keep (PLT-2).
+    #[must_use]
+    pub fn sink_failures(&self) -> u64 {
+        self.0.sink_failures.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn count_sink_failure(&self) {
+        self.0.sink_failures.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Gives the warnings of the builder (PLT-2).
+    #[must_use]
+    pub fn warnings(&self) -> &[ConfigWarning] {
+        &self.0.warnings
+    }
+
     /// Gives the counters over the key-value port (STO-8).
     pub(crate) fn counters(&self) -> &Counters {
         &self.0.counters
@@ -244,6 +272,7 @@ pub struct AuthBuilder<U, S> {
     sessions: SessionConfig,
     rate_limits: RateLimits,
     sign_up_mode: SignUpMode,
+    event_sink: Option<Arc<dyn EventSink>>,
 }
 
 impl<U, S> AuthBuilder<U, S> {
@@ -262,6 +291,7 @@ impl<U, S> AuthBuilder<U, S> {
             sessions: self.sessions,
             rate_limits: self.rate_limits,
             sign_up_mode: self.sign_up_mode,
+            event_sink: self.event_sink,
         }
     }
 
@@ -339,6 +369,15 @@ impl<U, S> AuthBuilder<U, S> {
         self
     }
 
+    /// Sets the sink of the audit events (PLT-2).
+    ///
+    /// Without a sink, `build` gives the warning [`ConfigWarning::NoEventSink`].
+    #[must_use]
+    pub fn event_sink(mut self, sink: impl EventSink + 'static) -> Self {
+        self.event_sink = Some(Arc::new(sink));
+        self
+    }
+
     /// Adds a first-party feature. The facade calls this method from its specific method for each feature (ARC-4).
     #[doc(hidden)]
     #[must_use]
@@ -405,6 +444,10 @@ impl AuthBuilder<BaseUrl, WithStore> {
         ) else {
             return Err(ConfigError { problems });
         };
+        let mut warnings = Vec::new();
+        if self.event_sink.is_none() {
+            warnings.push(ConfigWarning::NoEventSink);
+        }
         let counters = Counters::new(self.key_value.clone(), Arc::clone(&runtime.clock));
         let mut contracts = Contracts::default();
         for feature in &self.features {
@@ -425,6 +468,9 @@ impl AuthBuilder<BaseUrl, WithStore> {
             rate_limits: self.rate_limits,
             counters,
             sign_up_mode: self.sign_up_mode,
+            event_sink: self.event_sink,
+            sink_failures: AtomicU64::new(0),
+            warnings,
         })))
     }
 }
@@ -522,6 +568,25 @@ impl fmt::Display for ConfigProblem {
                     f,
                     "two routes have the method {method:?} and the path {path}"
                 )
+            }
+        }
+    }
+}
+
+/// A configuration that works, but that we do not recommend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ConfigWarning {
+    /// The application configured no event sink. Thus the deployment has no
+    /// sign-in history to examine after an incident (PLT-2).
+    NoEventSink,
+}
+
+impl fmt::Display for ConfigWarning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoEventSink => {
+                f.write_str("the configuration has no event sink, thus there is no sign-in history")
             }
         }
     }

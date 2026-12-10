@@ -1,0 +1,190 @@
+//! The audit events and the `EventSink` port (PLT-2, ARC-8).
+//!
+//! Each action that is important for security emits a typed event to the
+//! sink of the application. pqauth does not store the events. An event never
+//! contains a secret: no password, no token and no key material.
+
+use core::fmt;
+use core::net::IpAddr;
+
+use pqauth_types::{ChallengeId, SessionId, Timestamp, UserId};
+use serde::Serialize;
+
+use crate::context::Cx;
+use crate::kernel::now;
+use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
+use crate::session::AuthMethod;
+
+/// The port that receives the audit events (PLT-2).
+///
+/// A failure of the sink does not fail the request. The kernel counts the
+/// failures: [`Auth::sink_failures`](crate::Auth::sink_failures).
+pub trait EventSink: MaybeSend + MaybeSync {
+    /// Receives one event.
+    fn record<'a>(&'a self, event: &'a AuditEvent) -> BoxFuture<'a, Result<(), SinkError>>;
+}
+
+/// The sink did not keep an event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SinkError;
+
+impl fmt::Display for SinkError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the event sink did not keep the event")
+    }
+}
+
+impl std::error::Error for SinkError {}
+
+/// One audit event (PLT-2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AuditEvent {
+    /// The time of the event.
+    pub at: Timestamp,
+    /// The kind of the event, with its small typed payload.
+    pub kind: EventKind,
+    /// The outcome.
+    pub outcome: Outcome,
+    /// Who did the action.
+    pub actor: Actor,
+    /// The user that the action is about, if there is one.
+    pub subject: Option<UserId>,
+    /// The method of a sign-in or of a challenge, if there is one.
+    pub method: Option<AuthMethod>,
+    /// The address of the client, if the kernel knows it.
+    pub client_address: Option<IpAddr>,
+    /// The raw text of the `User-Agent` header, if the request had one.
+    pub user_agent: Option<String>,
+    /// The identifier of the request, if the binding gave one.
+    pub request_id: Option<String>,
+}
+
+/// The kind of an audit event, with its payload (PLT-2).
+///
+/// The features add the kinds of their actions when they come: for example
+/// a changed password, a changed factor, a new key or a changed role.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum EventKind {
+    /// A sign-in completed or failed.
+    SignIn,
+    /// The server issued a challenge.
+    ChallengeIssued(ChallengeId),
+    /// An answer to a challenge failed.
+    ChallengeFailed(ChallengeId),
+    /// pqauth created a session.
+    SessionCreated(SessionId),
+    /// pqauth revoked a session.
+    SessionRevoked(SessionId),
+    /// pqauth created a user (ARC-12, ARC-13).
+    UserCreated,
+    /// The user said "this was not me" for a sign-in on an unknown browser (SES-11).
+    SignInDenied,
+}
+
+/// The outcome of the action of an event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    /// The action completed.
+    Success,
+    /// The action failed, or the kernel refused it.
+    Failure,
+}
+
+/// Who did the action of an event (PLT-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", content = "id", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Actor {
+    /// A caller with no session.
+    Anonymous,
+    /// A user.
+    User(UserId),
+    /// An administrator.
+    Administrator(UserId),
+    /// pqauth itself.
+    System,
+}
+
+/// An event before the kernel adds the time and the data of the request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Event {
+    kind: EventKind,
+    outcome: Outcome,
+    actor: Option<Actor>,
+    subject: Option<UserId>,
+    method: Option<AuthMethod>,
+}
+
+impl Event {
+    /// Makes an event of `kind` with `outcome`.
+    ///
+    /// The default actor is the user of the session of the request, or
+    /// [`Actor::Anonymous`] with no session.
+    #[must_use]
+    pub fn new(kind: EventKind, outcome: Outcome) -> Self {
+        Self {
+            kind,
+            outcome,
+            actor: None,
+            subject: None,
+            method: None,
+        }
+    }
+
+    /// Sets the actor.
+    #[must_use]
+    pub fn actor(mut self, actor: Actor) -> Self {
+        self.actor = Some(actor);
+        self
+    }
+
+    /// Sets the subject.
+    #[must_use]
+    pub fn subject(mut self, user: UserId) -> Self {
+        self.subject = Some(user);
+        self
+    }
+
+    /// Sets the method.
+    #[must_use]
+    pub fn method(mut self, method: AuthMethod) -> Self {
+        self.method = Some(method);
+        self
+    }
+}
+
+/// Gives `event` to the sink of the application, with the time and the data of the request (PLT-2).
+///
+/// This function does not fail. When the sink fails, the kernel counts the failure.
+pub async fn record(cx: &Cx<'_>, event: Event) {
+    let auth = cx.auth();
+    let Some(sink) = auth.event_sink() else {
+        return;
+    };
+    let Ok(at) = now(auth) else {
+        auth.count_sink_failure();
+        return;
+    };
+    let caller = cx.caller();
+    let actor = event.actor.unwrap_or_else(|| {
+        cx.session()
+            .map_or(Actor::Anonymous, |resolved| Actor::User(resolved.user.id))
+    });
+    let audit = AuditEvent {
+        at,
+        kind: event.kind,
+        outcome: event.outcome,
+        actor,
+        subject: event.subject,
+        method: event.method,
+        client_address: caller.client_address,
+        user_agent: caller.user_agent.clone(),
+        request_id: caller.request_id.clone(),
+    };
+    if sink.record(&audit).await.is_err() {
+        auth.count_sink_failure();
+    }
+}
