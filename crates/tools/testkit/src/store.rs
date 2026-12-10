@@ -147,11 +147,14 @@ impl UserStore for MemoryStore {
         _created_at: Timestamp,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         let mut state = self.lock();
+        // The schema keeps the lowercase form of the address in the unique column `email_normalized`.
+        let normalized = |email: &Option<pqauth_types::Email>| {
+            email.as_ref().map(|email| email.as_str().to_lowercase())
+        };
         let duplicate = state.users.contains_key(&user.id)
-            || state
-                .users
-                .values()
-                .any(|row| user.email.is_some() && row.user.email == user.email);
+            || state.users.values().any(|row| {
+                user.email.is_some() && normalized(&row.user.email) == normalized(&user.email)
+            });
         if duplicate {
             return ready(Err(StoreError::Constraint));
         }
@@ -535,6 +538,18 @@ mod tests {
             Err(StoreError::Constraint)
         );
         assert_eq!(now_or_never(store.find_user(copy.id)).unwrap(), Ok(None));
+    }
+
+    #[test]
+    fn arc_13_the_store_compares_the_lowercase_form_of_the_address() {
+        let store = MemoryStore::new();
+        now_or_never(store.create_user(&new_user(1, "Ada@example.com"), at(0)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            now_or_never(store.create_user(&new_user(2, "ada@example.com"), at(0))).unwrap(),
+            Err(StoreError::Constraint)
+        );
     }
 
     #[test]
