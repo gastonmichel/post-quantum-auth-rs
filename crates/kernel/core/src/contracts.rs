@@ -184,6 +184,12 @@ pub enum KernelEvent {
     SessionRevoked(SessionId),
     /// The password of a user changed.
     PasswordChanged(UserId),
+    /// The password of the user must not be usable until a reset (SES-11).
+    /// The credentials feature listens for this event and sets `reset_required_at`.
+    PasswordResetRequired(UserId),
+    /// The user said "this was not me" for a sign-in on an unknown browser.
+    /// A different person knows the password (SES-11). This is a security event.
+    SignInDenied(UserId),
 }
 
 /// The contracts that the features register (ARC-5).

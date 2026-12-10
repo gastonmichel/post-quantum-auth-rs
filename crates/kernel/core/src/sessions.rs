@@ -3,12 +3,13 @@
 //! (SES-1 to SES-6).
 
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
-use pqauth_types::{SessionId, Timestamp};
+use pqauth_types::{DeviceId, SessionId, Timestamp, UserId};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::Auth;
-use crate::context::{Caller, Cx};
+use crate::context::{Caller, Cx, Transport};
 use crate::contracts::{FactorKind, KernelEvent};
+use crate::device::KnownDevice;
 use crate::error::{AuthError, ErrorCode};
 use crate::feature::RawInput;
 use crate::kernel::{after, before, new_id, new_token, now};
@@ -78,11 +79,16 @@ async fn resolve_session(
 }
 
 /// Writes a new session for `user` with `methods`, and gives its token (SES-1, SES-4).
+///
+/// The browser of a sign-in becomes a known device (SES-10). The kernel
+/// writes a use of `known_device`, or it writes a new device for a browser
+/// with no known device. A bearer client gets no device.
 pub(crate) async fn issue_session(
     cx: &Cx<'_>,
     user: User,
     methods: Vec<MethodRecord>,
     persistent: bool,
+    known_device: Option<DeviceId>,
     now: Timestamp,
 ) -> Result<IssuedSession, AuthError> {
     let auth = cx.auth();
@@ -105,11 +111,7 @@ pub(crate) async fn issue_session(
         classical: methods.iter().any(|m| m.strength == Strength::Classical),
         persistent,
         ip: cx.caller().client_address,
-        user_agent: cx
-            .caller()
-            .user_agent
-            .as_deref()
-            .map(|text| text.chars().take(USER_AGENT_LEN).collect()),
+        user_agent: truncated_user_agent(cx.caller(), USER_AGENT_LEN),
     };
     let rows = SessionRows {
         session,
@@ -117,6 +119,7 @@ pub(crate) async fn issue_session(
         methods,
     };
     auth.store().create_session(&rows).await?;
+    let device = mark_device(cx, user.id, known_device, now).await?;
     Ok(IssuedSession {
         id,
         token,
@@ -125,7 +128,51 @@ pub(crate) async fn issue_session(
         user,
         methods: rows.methods.iter().map(|m| m.method).collect(),
         assurance,
+        device,
     })
+}
+
+/// Writes a use of `known_device`, or a new device for a browser. Gives the token of a new device (SES-10, SES-11).
+async fn mark_device(
+    cx: &Cx<'_>,
+    user: UserId,
+    known_device: Option<DeviceId>,
+    now: Timestamp,
+) -> Result<Option<SecretToken>, AuthError> {
+    let auth = cx.auth();
+    let expires_at = after(now, auth.session_config().known_device_lifetime)?;
+    let ip = cx.caller().client_address;
+    if let Some(id) = known_device {
+        auth.store().touch_device(id, now, expires_at, ip).await?;
+        return Ok(None);
+    }
+    if cx.caller().transport != Transport::Cookie {
+        return Ok(None);
+    }
+    let token = new_token(auth, TokenKind::KnownDevice)?;
+    let device = KnownDevice {
+        id: new_id(auth, now, DeviceId::new)?,
+        user_id: user,
+        token_digest: token::digest(&token),
+        label: truncated_user_agent(cx.caller(), LABEL_LEN),
+        ip,
+        created_at: now,
+        last_used_at: now,
+        expires_at,
+        skip_second_factor_until: None,
+    };
+    auth.store().create_device(&device).await?;
+    Ok(Some(token))
+}
+
+/// The maximum count of characters of the label of a device.
+const LABEL_LEN: usize = 128;
+
+fn truncated_user_agent(caller: &Caller, len: usize) -> Option<String> {
+    caller
+        .user_agent
+        .as_deref()
+        .map(|text| text.chars().take(len).collect())
 }
 
 /// Gives 1 for a single factor and 2 for two factors (SES-4).
@@ -148,7 +195,7 @@ pub fn require(cx: &Cx<'_>, requirement: Requirement) -> Result<(), AuthError> {
 }
 
 /// Gives the session of the request if it satisfies `requirement` (SES-5).
-fn session_for<'c>(
+pub(crate) fn session_for<'c>(
     cx: &'c Cx<'_>,
     requirement: Requirement,
 ) -> Result<&'c ResolvedSession, AuthError> {
@@ -249,6 +296,7 @@ async fn rotate(cx: &Cx<'_>, method: Option<MethodRecord>) -> Result<IssuedSessi
         user: resolved.user.clone(),
         methods: Vec::new(),
         assurance: rotation.assurance,
+        device: None,
     })
 }
 

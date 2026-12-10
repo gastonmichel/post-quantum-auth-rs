@@ -15,6 +15,7 @@ mod context;
 pub mod contracts;
 pub mod describe;
 pub mod device;
+pub mod devices;
 mod error;
 pub mod feature;
 mod kernel;

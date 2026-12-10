@@ -6,16 +6,18 @@ use core::time::Duration;
 
 use pqauth_crypto::ct_eq;
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
-use pqauth_types::{ChallengeId, DeviceId, SessionId, Timestamp, UserId};
+use pqauth_types::{ChallengeId, DeviceId, MessageId, SessionId, Timestamp, UserId};
 use serde::{Deserialize, Serialize};
 
 use crate::challenge::{Challenge, ChallengePurpose, PendingSignIn};
 use crate::context::{Cx, Transport};
 use crate::contracts::{Authenticated, FactorKind, GateDecision};
 use crate::describe::{Describe, Schema};
+use crate::device::DEVICE_COOKIE;
 use crate::error::{AuthError, ErrorCode};
 use crate::feature::RawInput;
 use crate::kernel::{after, new_id, new_token, now, until};
+use crate::mail::{DeviceConfirmation, OutboundEmail, RequestData};
 use crate::operation::{ClientState, IssuedSession, Reply, SessionEffect};
 use crate::session::{AuthMethod, MethodRecord, Strength};
 use crate::sessions::issue_session;
@@ -178,12 +180,19 @@ impl fmt::Debug for VerifyChallengeInput {
 
 /// Ends a sign-in after a successful first factor (ARC-5).
 ///
-/// The function runs the sign-in gates. Then it issues a session or returns a challenge.
+/// On a browser with no known-device token for the user, a password or an
+/// email code gives a `device_confirmation` challenge and a link by email
+/// (SES-10). An email link and a provider are exempt (SES-11, SES-12). Then
+/// the function runs the sign-in gates, and it issues a session or returns a
+/// challenge.
 ///
 /// # Errors
 ///
 /// Returns `invalid_credentials` if the user does not exist or is deleted,
-/// the error of a gate that refuses, and an internal error if a port fails.
+/// `handoff_required` for a bearer client that must confirm its device
+/// (SES-12), `email_not_verified` for an account that a link cannot confirm
+/// (SES-11), the error of a gate that refuses, and an internal error if a
+/// port fails.
 pub async fn complete_sign_in(
     cx: &Cx<'_>,
     attempt: Authenticated,
@@ -197,7 +206,114 @@ pub async fn complete_sign_in(
         strength: attempt.strength,
         at: now,
     };
-    after_first_factor(cx, &attempt, user, first, None, now).await
+    let device = known_device(cx, user.id, now).await?;
+    if device.is_none() && needs_confirmation(attempt.method) {
+        let pending = Pending {
+            user_id: user.id,
+            first,
+            persistent: attempt.persistent,
+            known_device: None,
+        };
+        return start_device_confirmation(cx, &user, &pending, now).await;
+    }
+    after_first_factor(cx, &attempt, user, first, device, now).await
+}
+
+/// Gives `true` for a first factor that an unknown browser must confirm (SES-10, SES-11, SES-12).
+fn needs_confirmation(method: AuthMethod) -> bool {
+    matches!(method, AuthMethod::Password | AuthMethod::EmailCode)
+}
+
+/// Gives the known device of the browser for `user`, if the cookie holds a valid token (SES-10).
+async fn known_device(
+    cx: &Cx<'_>,
+    user: UserId,
+    now: Timestamp,
+) -> Result<Option<DeviceId>, AuthError> {
+    let Some(text) = &cx.caller().known_device else {
+        return Ok(None);
+    };
+    let Ok(token) = SecretToken::parse(TokenKind::KnownDevice, text.expose_secret()) else {
+        return Ok(None);
+    };
+    let digest = token::digest(&token);
+    let device = cx.auth().store().find_device(user, &digest, now).await?;
+    Ok(device.map(|device| device.id))
+}
+
+/// Starts a `device_confirmation` challenge and sends the link by email (SES-10, ADP-20).
+async fn start_device_confirmation(
+    cx: &Cx<'_>,
+    user: &User,
+    pending: &Pending,
+    now: Timestamp,
+) -> Result<SignInOutcome, AuthError> {
+    if cx.caller().transport != Transport::Cookie {
+        return Err(AuthError::new(ErrorCode::HandoffRequired));
+    }
+    let (Some(email), Some(_)) = (&user.email, user.email_verified_at) else {
+        return Err(AuthError::new(ErrorCode::EmailNotVerified));
+    };
+    if cx.auth().mailer().is_none() {
+        return Err(AuthError::new(ErrorCode::Unavailable));
+    }
+    let auth = cx.auth();
+    let link_token = new_token(auth, TokenKind::OneTime)?;
+    let outcome = start_challenge(
+        cx,
+        pending,
+        ChallengePurpose::DeviceConfirmation,
+        vec![FactorKind::DeviceConfirmation],
+        Some(token::digest(&link_token)),
+        now,
+    )
+    .await?;
+    if let SignInOutcome::ChallengeRequired {
+        challenge,
+        expires_at,
+        ..
+    } = &outcome
+    {
+        let link = format!(
+            "{}{}?challenge={challenge}&token={}",
+            auth.base_url().as_str(),
+            auth.session_config().device_confirmation_page,
+            link_token.expose_secret()
+        );
+        let message = DeviceConfirmation {
+            to: email.clone(),
+            locale: cx.caller().locale.clone(),
+            message_id: new_id(auth, now, MessageId::new)?,
+            display_name: user.name.clone(),
+            link,
+            expires_at: *expires_at,
+            request: RequestData {
+                client_address: cx.caller().client_address,
+                user_agent: cx.caller().user_agent.clone(),
+            },
+        };
+        send_mail(cx, OutboundEmail::DeviceConfirmation(message))?;
+    }
+    Ok(outcome)
+}
+
+/// Sends `message` after the response, through the spawner (ARC-11).
+///
+/// # Errors
+///
+/// Returns `unavailable` if the application configured no mailer.
+pub(crate) fn send_mail(cx: &Cx<'_>, message: OutboundEmail) -> Result<(), AuthError> {
+    let auth = cx.auth().clone();
+    if auth.mailer().is_none() {
+        return Err(AuthError::new(ErrorCode::Unavailable));
+    }
+    cx.auth().spawner().spawn(Box::pin(async move {
+        if let Some(mailer) = auth.mailer() {
+            // ARC-11: a notification has no delivery guarantee in milestone 1.
+            let _ = mailer.send(&message).await;
+        }
+    }));
+    Ok(())
 }
 
 /// Runs the gates. Then issues a session, or starts a challenge for a further factor.
@@ -218,7 +334,8 @@ async fn after_first_factor(
         }
     }
     if methods.is_empty() {
-        let issued = issue_session(cx, user, vec![first], attempt.persistent, now).await?;
+        let issued =
+            issue_session(cx, user, vec![first], attempt.persistent, known_device, now).await?;
         return Ok(SignInOutcome::Complete(issued));
     }
     let pending = Pending {
@@ -303,7 +420,8 @@ pub fn sign_in_reply(
 ) -> Result<Reply<SignInOutput>, AuthError> {
     let browser = cx.caller().transport == Transport::Cookie;
     match outcome {
-        SignInOutcome::Complete(issued) => {
+        SignInOutcome::Complete(mut issued) => {
+            let device = issued.device.take();
             let body = SignInOutput {
                 status: SignInStatus::Complete,
                 user: Some(UserView::from(&issued.user)),
@@ -321,6 +439,13 @@ pub fn sign_in_reply(
                     name: CHALLENGE_COOKIE,
                     value: None,
                     max_age: Duration::ZERO,
+                });
+            }
+            if let Some(device) = device {
+                reply.effects.client_state.push(ClientState {
+                    name: DEVICE_COOKIE,
+                    value: Some(device.expose_secret().to_owned()),
+                    max_age: cx.auth().session_config().known_device_lifetime,
                 });
             }
             reply.effects.session = SessionEffect::Issue(issued);
@@ -379,9 +504,21 @@ pub async fn verify_challenge(
     let now = now(auth)?;
     let found = auth.store().find_pending_sign_in(id).await?;
     let stored = found.as_ref().map(|(_, pending)| &pending.binding_digest);
-    let bound = digest_matches(cx.caller().challenge_binding.as_ref(), stored);
+    let binding = cx.caller().challenge_binding.as_ref();
+    let bound = digest_matches(binding.map(|text| text.expose_secret().as_str()), stored);
+    let link = found
+        .as_ref()
+        .and_then(|(challenge, _)| link_digest(challenge));
+    let link_correct = digest_matches(input.token.as_deref(), link)
+        && input.method == FactorKind::DeviceConfirmation;
     let Some((challenge, pending)) = found.filter(|_| bound) else {
-        return Err(AuthError::new(ErrorCode::NotFound));
+        // API-7: only the holder of the link token learns that the browser is wrong.
+        let code = if link_correct {
+            ErrorCode::WrongBrowser
+        } else {
+            ErrorCode::NotFound
+        };
+        return Err(AuthError::new(code));
     };
     if challenge.consumed_at.is_some() {
         return Err(AuthError::new(ErrorCode::ChallengeConsumed));
@@ -389,13 +526,21 @@ pub async fn verify_challenge(
     if challenge.expires_at <= now {
         return Err(AuthError::new(ErrorCode::ChallengeExpired));
     }
+    let Some(user_id) = challenge.user_id else {
+        return Err(AuthError::new(ErrorCode::NotFound));
+    };
+    if (challenge.purpose, input.method)
+        == (
+            ChallengePurpose::DeviceConfirmation,
+            FactorKind::DeviceConfirmation,
+        )
+    {
+        return confirm_device(cx, &challenge, &pending, user_id, link_correct, now).await;
+    }
     let (ChallengePurpose::SignInPending, Some(second)) =
         (challenge.purpose, second_factor(input.method))
     else {
         return Err(AuthError::new(ErrorCode::ValidationFailed));
-    };
-    let Some(user_id) = challenge.user_id else {
-        return Err(AuthError::new(ErrorCode::NotFound));
     };
     let Some(verifier) = auth
         .contracts()
@@ -423,8 +568,56 @@ pub async fn verify_challenge(
             at: now,
         },
     ];
-    let issued = issue_session(cx, user, methods, pending.persistent, now).await?;
+    let issued = issue_session(
+        cx,
+        user,
+        methods,
+        pending.persistent,
+        pending.known_device,
+        now,
+    )
+    .await?;
     sign_in_reply(cx, SignInOutcome::Complete(issued))
+}
+
+/// Gives the digest of the link token of a `device_confirmation` challenge.
+pub(crate) fn link_digest(challenge: &Challenge) -> Option<&TokenDigest> {
+    (challenge.purpose == ChallengePurpose::DeviceConfirmation)
+        .then_some(challenge.secret_digest.as_ref())
+        .flatten()
+}
+
+/// Completes a `device_confirmation` challenge in the browser that started it (SES-10).
+///
+/// A wrong link token counts one attempt. A correct token claims the
+/// challenge. Then the gates run, and a second factor can follow.
+async fn confirm_device(
+    cx: &Cx<'_>,
+    challenge: &Challenge,
+    pending: &PendingSignIn,
+    user_id: UserId,
+    link_correct: bool,
+    now: Timestamp,
+) -> Result<Reply<SignInOutput>, AuthError> {
+    let store = cx.auth().store();
+    if !link_correct {
+        store.count_failure(challenge.id, now).await?;
+        return Err(AuthError::new(ErrorCode::InvalidToken));
+    }
+    if !store.claim_challenge(challenge.id, now).await? {
+        return Err(AuthError::new(ErrorCode::ChallengeConsumed));
+    }
+    let Some(user) = store.find_user(user_id).await? else {
+        return Err(AuthError::new(ErrorCode::NotFound));
+    };
+    let attempt = Authenticated {
+        user_id,
+        method: pending.first.method,
+        strength: pending.first.strength,
+        persistent: pending.persistent,
+    };
+    let outcome = after_first_factor(cx, &attempt, user, pending.first, None, now).await?;
+    sign_in_reply(cx, outcome)
 }
 
 /// Gives the session method of a second factor, or `None` for a kind that is not a second factor of milestone 1.
@@ -444,12 +637,8 @@ const PLACEHOLDER: &str = "pqc_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 /// Compares the digest of `presented` with `stored` through `ct_eq` (API-7, QA-7).
 ///
 /// Gives `false` when one of the two is missing, after the same work.
-pub(crate) fn digest_matches(
-    presented: Option<&pqauth_types::Secret<String>>,
-    stored: Option<&TokenDigest>,
-) -> bool {
-    let parsed = presented
-        .and_then(|text| SecretToken::parse(TokenKind::OneTime, text.expose_secret()).ok());
+pub(crate) fn digest_matches(presented: Option<&str>, stored: Option<&TokenDigest>) -> bool {
+    let parsed = presented.and_then(|text| SecretToken::parse(TokenKind::OneTime, text).ok());
     let present = parsed.is_some();
     let token = parsed.or_else(|| SecretToken::parse(TokenKind::OneTime, PLACEHOLDER).ok());
     let presented = token.map_or([0; 32], |token| *token::digest(&token).as_bytes());

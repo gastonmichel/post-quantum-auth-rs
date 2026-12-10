@@ -60,6 +60,11 @@ impl World {
         Timestamp::from_unix_micros(micros).unwrap()
     }
 
+    pub fn now_plus(&self, by: Duration) -> Timestamp {
+        let by = i64::try_from(by.as_micros()).unwrap();
+        Timestamp::from_unix_micros(self.now().unix_micros() + by).unwrap()
+    }
+
     pub fn advance(&self, by: Duration) {
         self.ports.clock.advance(by);
     }

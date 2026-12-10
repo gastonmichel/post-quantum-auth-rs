@@ -83,6 +83,10 @@ pub struct Effects {
 
 /// The effect of an operation on the session (ARC-2).
 #[derive(Debug, Default)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one value for each response, and the binding moves the session out of it"
+)]
 pub enum SessionEffect {
     /// Do not change the session.
     #[default]
@@ -111,6 +115,8 @@ pub struct IssuedSession {
     pub methods: Vec<AuthMethod>,
     /// The assurance of the session (SES-4).
     pub assurance: u8,
+    /// A new known-device token for the browser, if the browser was not known (SES-10).
+    pub device: Option<SecretToken>,
 }
 
 /// A small named value bound to this client, with a lifetime (ARC-2).

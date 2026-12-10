@@ -83,6 +83,16 @@ pub struct SessionConfig {
     pub challenge_lifetime: Duration,
     /// The count of wrong answers that cancels a pending challenge (TFA-7). The default is 5.
     pub max_attempts: u32,
+    /// The life of a known device after its last use (SES-11). The default is 90 days.
+    pub known_device_lifetime: Duration,
+    /// The life of the reset link of the "this was not me" option (CRD-5). The default is 30 minutes.
+    pub password_reset_lifetime: Duration,
+    /// The path of the page of the application that opens a confirmation link (API-6).
+    /// The default is `/device-confirmation`.
+    pub device_confirmation_page: String,
+    /// The path of the page of the application that opens a reset link (API-6).
+    /// The default is `/reset-password`.
+    pub password_reset_page: String,
 }
 
 const MINUTE: u64 = 60;
@@ -99,6 +109,10 @@ impl Default for SessionConfig {
             not_persistent_idle_timeout: Duration::from_secs(24 * HOUR),
             challenge_lifetime: Duration::from_secs(15 * MINUTE),
             max_attempts: 5,
+            known_device_lifetime: Duration::from_secs(90 * DAY),
+            password_reset_lifetime: Duration::from_secs(30 * MINUTE),
+            device_confirmation_page: String::from("/device-confirmation"),
+            password_reset_page: String::from("/reset-password"),
         }
     }
 }

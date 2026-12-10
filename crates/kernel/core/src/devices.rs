@@ -1,0 +1,201 @@
+//! The operations of the known devices and the "this was not me" option (SES-10, SES-11).
+
+use core::fmt;
+use core::time::Duration;
+
+use pqauth_crypto::ct_eq;
+use pqauth_crypto::token::{self, SecretToken, TokenKind};
+use pqauth_types::{ChallengeId, DeviceId, MessageId, Timestamp};
+use serde::{Deserialize, Serialize};
+
+use crate::challenge::{Challenge, ChallengePurpose};
+use crate::context::Cx;
+use crate::contracts::KernelEvent;
+use crate::error::{AuthError, ErrorCode};
+use crate::kernel::{after, new_id, new_token, now};
+use crate::mail::{ForcedPasswordReset, OutboundEmail};
+use crate::operation::{ClientState, Reply};
+use crate::route::Requirement;
+use crate::sessions::{emit, session_for};
+use crate::sign_in::{CHALLENGE_COOKIE, digest_matches, link_digest, send_mail};
+use crate::user::User;
+
+crate::described! {
+    /// The input of `POST /v1/challenges/{id}/deny`: the "this was not me" option (SES-11).
+    #[derive(Deserialize)]
+    pub struct DenySignInInput {
+        /// The token of the confirmation link.
+        pub token: String,
+    }
+}
+
+impl fmt::Debug for DenySignInInput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DenySignInInput")
+            .field("token", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// The "this was not me" option of a confirmation link (SES-11).
+///
+/// Only the holder of the link token can use it. The kernel cancels the
+/// challenge and emits `SignInDenied`. It emits `PasswordResetRequired`, and
+/// the credentials feature then marks the password as not usable. Last, it
+/// sends a reset link in a `ForcedPasswordReset` message. The current
+/// sessions of the user stay.
+///
+/// # Errors
+///
+/// Returns `not_found` for an unknown challenge or a wrong link token, the
+/// error of a listener, `unavailable` with no mailer, or an internal error.
+pub async fn deny_sign_in(
+    cx: &Cx<'_>,
+    id: ChallengeId,
+    input: &DenySignInInput,
+) -> Result<Reply<()>, AuthError> {
+    let auth = cx.auth();
+    let now = now(auth)?;
+    let found = auth.store().find_pending_sign_in(id).await?;
+    let link = found
+        .as_ref()
+        .and_then(|(challenge, _)| link_digest(challenge));
+    let correct = digest_matches(Some(&input.token), link);
+    let Some(user_id) = found
+        .filter(|_| correct)
+        .and_then(|(challenge, _)| challenge.user_id)
+    else {
+        return Err(AuthError::new(ErrorCode::NotFound));
+    };
+    auth.store().claim_challenge(id, now).await?;
+    emit(cx, &KernelEvent::PasswordResetRequired(user_id)).await?;
+    emit(cx, &KernelEvent::SignInDenied(user_id)).await?;
+    if let Some(user) = auth.store().find_user(user_id).await? {
+        send_forced_reset(cx, &user, now).await?;
+    }
+    let mut reply = Reply::new(());
+    reply.effects.client_state.push(ClientState {
+        name: CHALLENGE_COOKIE,
+        value: None,
+        max_age: Duration::ZERO,
+    });
+    Ok(reply)
+}
+
+/// Writes a `password_reset` challenge and sends its link (SES-11, ADP-20).
+async fn send_forced_reset(cx: &Cx<'_>, user: &User, now: Timestamp) -> Result<(), AuthError> {
+    let Some(email) = &user.email else {
+        return Ok(());
+    };
+    let auth = cx.auth();
+    let config = auth.session_config();
+    let reset = new_token(auth, TokenKind::OneTime)?;
+    let expires_at = after(now, config.password_reset_lifetime)?;
+    let challenge = Challenge {
+        id: new_id(auth, now, ChallengeId::new)?,
+        purpose: ChallengePurpose::PasswordReset,
+        user_id: Some(user.id),
+        secret_digest: Some(token::digest(&reset)),
+        attempts: 0,
+        max_attempts: config.max_attempts,
+        created_at: now,
+        expires_at,
+        consumed_at: None,
+    };
+    auth.store().create_challenge(&challenge).await?;
+    let message = ForcedPasswordReset {
+        to: email.clone(),
+        locale: cx.caller().locale.clone(),
+        message_id: new_id(auth, now, MessageId::new)?,
+        display_name: user.name.clone(),
+        link: format!(
+            "{}{}?token={}",
+            auth.base_url().as_str(),
+            config.password_reset_page,
+            reset.expose_secret()
+        ),
+        expires_at,
+    };
+    send_mail(cx, OutboundEmail::ForcedPasswordReset(message))
+}
+
+crate::described! {
+    /// One known device of the user (SES-11). It never contains the token.
+    #[derive(Debug, Serialize)]
+    pub struct DeviceSummary {
+        /// The identifier.
+        pub id: DeviceId,
+        /// `true` for the browser of the request.
+        pub current: bool,
+        /// A label from the `User-Agent` text.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub label: Option<String>,
+        /// The time of creation.
+        pub created_at: Timestamp,
+        /// The time of the last use.
+        pub last_used_at: Timestamp,
+        /// The expiry.
+        pub expires_at: Timestamp,
+    }
+}
+
+crate::described! {
+    /// The known devices of the user (SES-11).
+    #[derive(Debug, Serialize)]
+    pub struct DeviceList {
+        /// The devices.
+        pub items: Vec<DeviceSummary>,
+    }
+}
+
+/// Lists the known devices of the user: `GET /v1/devices` (SES-11).
+///
+/// # Errors
+///
+/// Returns `unauthenticated` with no session, or an internal error.
+pub async fn list_devices(cx: &Cx<'_>) -> Result<Reply<DeviceList>, AuthError> {
+    let resolved = session_for(cx, Requirement::Session)?;
+    let now = now(cx.auth())?;
+    let devices = cx
+        .auth()
+        .store()
+        .list_devices(resolved.user.id, now)
+        .await?;
+    let current = cx
+        .caller()
+        .known_device
+        .as_ref()
+        .and_then(|text| SecretToken::parse(TokenKind::KnownDevice, text.expose_secret()).ok())
+        .map(|token| *token::digest(&token).as_bytes());
+    let items = devices
+        .into_iter()
+        .map(|device| DeviceSummary {
+            id: device.id,
+            current: current.is_some_and(|digest| ct_eq(&digest, device.token_digest.as_bytes())),
+            label: device.label,
+            created_at: device.created_at,
+            last_used_at: device.last_used_at,
+            expires_at: device.expires_at,
+        })
+        .collect();
+    Ok(Reply::new(DeviceList { items }))
+}
+
+/// Revokes one known device of the user: `DELETE /v1/devices/{id}` (SES-11).
+///
+/// # Errors
+///
+/// Returns the error of a fresh-session requirement, `not_found` for a
+/// device that the user does not have, or an internal error.
+pub async fn revoke_device(cx: &Cx<'_>, id: DeviceId) -> Result<Reply<()>, AuthError> {
+    let resolved = session_for(cx, Requirement::FreshSession)?;
+    if !cx
+        .auth()
+        .store()
+        .delete_device(resolved.user.id, id)
+        .await?
+    {
+        return Err(AuthError::new(ErrorCode::NotFound));
+    }
+    Ok(Reply::new(()))
+}
