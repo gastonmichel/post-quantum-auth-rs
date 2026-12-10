@@ -891,6 +891,10 @@ dependencies = [
 [[package]]
 name = "pqauth-core"
 version = "0.0.0"
+dependencies = [
+ "pqauth-rt",
+ "pqauth-types",
+]
 
 [[package]]
 name = "pqauth-credentials"
