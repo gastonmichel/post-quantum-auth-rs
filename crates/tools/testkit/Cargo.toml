@@ -1,0 +1,15 @@
+[package]
+name = "pqauth-testkit"
+description = "Deterministic fakes for the ports of pqauth, the test builder and the fixtures."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+pqauth-core.workspace = true
+pqauth-types.workspace = true
+
+[lints]
+workspace = true

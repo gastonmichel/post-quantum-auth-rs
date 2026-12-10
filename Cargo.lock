@@ -950,6 +950,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqauth-testkit"
+version = "0.0.0"
+dependencies = [
+ "pqauth-core",
+ "pqauth-types",
+]
+
+[[package]]
 name = "pqauth-types"
 version = "0.0.0"
 dependencies = [

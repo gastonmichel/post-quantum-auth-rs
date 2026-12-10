@@ -182,7 +182,7 @@ mod tests {
     }
 
     #[test]
-    fn sto_8_key_value_is_an_object_safe_port_with_four_methods() {
+    fn arc_3_key_value_is_an_object_safe_port_with_four_methods() {
         let port: Arc<dyn KeyValue> = Arc::new(EmptyKeyValue);
         assert_eq!(ready(port.get("k")), Ok(None));
         assert_eq!(
