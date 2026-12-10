@@ -28,20 +28,28 @@ impl MemoryKeyValue {
         }
     }
 
-    fn with_live_entries<T>(
+    /// Removes the entry of `key` if it expired, and then calls `f`. Other keys stay as they are.
+    fn with_live_entry<T>(
         &self,
+        key: &str,
         f: impl FnOnce(&mut HashMap<String, Entry>, Duration) -> T,
     ) -> T {
         let now = self.clock.now();
         let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        entries.retain(|_, entry| entry.expires_at > now);
+        if entries
+            .get(key)
+            .is_some_and(|entry| entry.expires_at <= now)
+        {
+            entries.remove(key);
+        }
         f(&mut entries, now)
     }
 }
 
 impl KeyValue for MemoryKeyValue {
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, KvError>> {
-        let value = self.with_live_entries(|entries, _| entries.get(key).map(|e| e.value.clone()));
+        let value =
+            self.with_live_entry(key, |entries, _| entries.get(key).map(|e| e.value.clone()));
         Box::pin(async move { Ok(value) })
     }
 
@@ -51,7 +59,7 @@ impl KeyValue for MemoryKeyValue {
         value: &'a [u8],
         ttl: Duration,
     ) -> BoxFuture<'a, Result<(), KvError>> {
-        self.with_live_entries(|entries, now| {
+        self.with_live_entry(key, |entries, now| {
             let entry = Entry {
                 value: value.to_vec(),
                 expires_at: now.saturating_add(ttl),
@@ -62,7 +70,7 @@ impl KeyValue for MemoryKeyValue {
     }
 
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), KvError>> {
-        self.with_live_entries(|entries, _| entries.remove(key));
+        self.with_live_entry(key, |entries, _| entries.remove(key));
         Box::pin(async { Ok(()) })
     }
 
@@ -71,7 +79,7 @@ impl KeyValue for MemoryKeyValue {
         key: &'a str,
         window: Duration,
     ) -> BoxFuture<'a, Result<u64, KvError>> {
-        let count = self.with_live_entries(|entries, now| {
+        let count = self.with_live_entry(key, |entries, now| {
             let previous = entries
                 .get(key)
                 .and_then(|entry| <[u8; 8]>::try_from(entry.value.as_slice()).ok())
@@ -115,6 +123,42 @@ mod tests {
         );
         clock.advance(Duration::from_secs(10));
         assert_eq!(now_or_never(store.get("k")).unwrap(), Ok(None));
+    }
+
+    #[test]
+    fn qa_11_an_expired_key_that_no_call_touched_does_not_change_the_result_of_another_key() {
+        let (clock, store) = store();
+        now_or_never(store.set("old", b"1", Duration::from_secs(1)))
+            .unwrap()
+            .unwrap();
+        now_or_never(store.set("new", b"2", Duration::from_secs(60)))
+            .unwrap()
+            .unwrap();
+        clock.advance(Duration::from_secs(5));
+        assert_eq!(
+            now_or_never(store.get("new")).unwrap(),
+            Ok(Some(b"2".to_vec()))
+        );
+        assert_eq!(
+            now_or_never(store.increment("new", Duration::from_secs(60))).unwrap(),
+            Ok(1)
+        );
+        assert_eq!(now_or_never(store.get("old")).unwrap(), Ok(None));
+    }
+
+    #[test]
+    fn qa_11_a_call_examines_only_the_key_that_it_uses() {
+        let (clock, store) = store();
+        now_or_never(store.set("old", b"1", Duration::from_secs(1)))
+            .unwrap()
+            .unwrap();
+        clock.advance(Duration::from_secs(5));
+        now_or_never(store.get("new")).unwrap().unwrap();
+        now_or_never(store.set("new", b"2", Duration::from_secs(60)))
+            .unwrap()
+            .unwrap();
+        let entries = store.entries.lock().unwrap();
+        assert!(entries.contains_key("old"));
     }
 
     #[test]
