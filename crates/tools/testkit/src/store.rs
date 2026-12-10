@@ -136,6 +136,13 @@ fn ready<'a, T: Send + 'a>(value: T) -> BoxFuture<'a, T> {
     Box::pin(async move { value })
 }
 
+impl crate::conformance::ConformanceStore for MemoryStore {
+    fn mark_user_deleted(&self, id: UserId, _at: Timestamp) -> BoxFuture<'_, ()> {
+        self.soft_delete_user(id);
+        ready(())
+    }
+}
+
 impl UserStore for MemoryStore {
     fn find_user(&self, id: UserId) -> BoxFuture<'_, Result<Option<User>, StoreError>> {
         ready(Ok(self.lock().live_user(id).cloned()))

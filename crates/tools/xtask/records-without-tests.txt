@@ -80,7 +80,6 @@ ADP-15 not yet implemented: issue 30
 ADP-16 not yet implemented: issue 30
 ADP-18 not yet implemented: issue 40
 ADP-19 not yet implemented: issue 40
-QA-3 not yet implemented: issue 12
 QA-4 not yet implemented: issue 29
 QA-5 not yet implemented: issue 43
 CRD-1 not yet implemented: issue 27

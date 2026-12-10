@@ -1,0 +1,87 @@
+//! The conformance suite of the kernel store (QA-3, QA-11 layer 3).
+//!
+//! Each function of this module is one case of the suite. A case is generic over a
+//! [`ConformanceStore`], and it states the contract of the kernel repository traits.
+//! Each store crate runs all the cases with the macro
+//! [`store_conformance!`](crate::store_conformance). Thus each database gives the same
+//! results for the same sequence of calls (QA-12).
+//!
+//! The cases are test code. Thus a failed case panics.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::missing_panics_doc,
+    clippy::indexing_slicing
+)]
+
+mod challenges;
+mod devices;
+mod fixtures;
+mod join;
+mod sessions;
+mod users;
+
+pub use challenges::*;
+pub use devices::*;
+pub use sessions::*;
+pub use users::*;
+
+use pqauth_core::Store;
+use pqauth_core::ports::BoxFuture;
+use pqauth_types::{Timestamp, UserId};
+
+/// A store that the conformance suite can examine (QA-3).
+///
+/// No kernel repository trait deletes a user. The suite must still show that no
+/// function gives a deleted user (STO-19). Thus each store gives this fixture.
+pub trait ConformanceStore: Store {
+    /// Sets the `deleted_at` time of the user `id` to `at`. The other rows of the user stay.
+    fn mark_user_deleted(&self, id: UserId, at: Timestamp) -> BoxFuture<'_, ()>;
+}
+
+/// The name of each case of the suite. A store crate must run each one.
+pub const CASES: &[&str] = &[
+    "arc_13_create_user_then_find_user_gives_the_same_user",
+    "arc_13_create_user_refuses_a_second_user_with_the_same_identifier",
+    "arc_13_create_user_compares_the_lowercase_form_of_the_address",
+    "arc_13_two_users_with_no_address_can_exist",
+    "sto_18_a_user_with_null_columns_reads_back_with_none",
+    "sto_19_find_user_gives_none_for_a_deleted_user",
+    "sto_2_find_user_gives_none_for_an_unknown_user",
+    "sto_15_find_session_gives_the_session_and_its_user",
+    "sto_18_a_session_with_null_columns_reads_back_with_none",
+    "ses_2_find_session_gives_none_at_the_idle_limit",
+    "ses_2_find_session_gives_none_at_the_absolute_limit",
+    "sto_19_find_session_gives_none_for_a_deleted_user",
+    "ses_1_find_session_gives_none_for_an_unknown_digest",
+    "sto_14_create_session_refuses_an_unknown_user",
+    "sto_3_a_session_with_a_duplicate_digest_or_identifier_writes_nothing",
+    "ses_2_touch_session_writes_only_when_last_seen_at_is_before_the_limit",
+    "ses_3_rotate_session_replaces_the_digest_and_applies_the_rotation",
+    "ses_3_rotate_session_with_a_wrong_digest_writes_nothing",
+    "ses_3_rotate_session_without_a_method_keeps_the_methods",
+    "sto_3_rotate_session_to_a_digest_that_exists_is_refused",
+    "sto_15_list_sessions_gives_the_live_sessions_of_the_user_with_their_methods",
+    "sto_19_list_sessions_gives_nothing_for_a_deleted_user",
+    "sto_2_delete_session_deletes_only_a_session_of_the_user",
+    "sto_2_delete_sessions_deletes_each_session_of_the_user_but_not_the_exception",
+    "sto_14_deleting_a_session_deletes_its_methods",
+    "sto_12_create_pending_sign_in_then_find_gives_both_rows",
+    "sto_18_a_challenge_with_null_columns_reads_back_with_none",
+    "sto_12_find_pending_sign_in_gives_none_for_a_challenge_with_no_flow_row",
+    "sto_3_a_duplicate_challenge_writes_nothing",
+    "sto_14_a_challenge_for_an_unknown_user_is_refused",
+    "sto_14_a_pending_sign_in_with_an_unknown_device_is_refused",
+    "arc_6_exactly_one_of_n_concurrent_claims_wins",
+    "arc_6_a_claim_fails_at_the_expiry_and_after_a_claim",
+    "cry_7_concurrent_failures_never_count_too_low_and_stop_at_the_limit",
+    "cry_7_count_failure_stops_after_a_claim_and_at_the_expiry",
+    "ses_10_create_device_then_find_device_gives_the_same_device",
+    "sto_18_a_device_with_null_columns_reads_back_with_none",
+    "ses_11_find_device_gives_none_at_the_expiry_and_for_a_different_user",
+    "sto_14_create_device_refuses_an_unknown_user_and_a_duplicate_digest",
+    "ses_11_touch_device_writes_the_time_the_expiry_and_the_address",
+    "ses_11_list_devices_gives_the_devices_of_the_user_that_do_not_expire",
+    "ses_10_delete_device_deletes_only_a_device_of_the_user",
+];

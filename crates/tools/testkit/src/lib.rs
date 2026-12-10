@@ -15,6 +15,7 @@
 
 mod blocking;
 mod builder;
+pub mod conformance;
 mod entropy;
 mod events;
 mod future;
@@ -36,3 +37,38 @@ pub use mail::MailOutbox;
 pub use spawner::FakeSpawner;
 pub use store::MemoryStore;
 pub use time::{FakeClock, FakeTimer};
+
+/// Runs each case of the store conformance suite (QA-3).
+///
+/// The first item is a harness: a function that takes a closure from a new empty
+/// store to a future, and runs that future to completion. Then each case of
+/// [`conformance::CASES`] follows as `#[test] fn name;`. A generated test fails if
+/// the list does not have each case of the suite.
+///
+/// ```ignore
+/// fn harness<F: Future<Output = ()>>(case: impl FnOnce(MemoryStore) -> F) { ... }
+///
+/// pqauth_testkit::store_conformance! { harness;
+///     #[test] fn arc_6_exactly_one_of_n_concurrent_claims_wins;
+/// }
+/// ```
+#[macro_export]
+macro_rules! store_conformance {
+    ($harness:path; $(#[test] fn $name:ident;)+) => {
+        $(
+            #[test]
+            fn $name() {
+                $harness(|store| $crate::conformance::$name(store));
+            }
+        )+
+
+        #[test]
+        fn qa_3_the_store_runs_each_case_of_the_conformance_suite() {
+            let mut listed = vec![$(stringify!($name)),+];
+            listed.sort_unstable();
+            let mut cases = $crate::conformance::CASES.to_vec();
+            cases.sort_unstable();
+            assert_eq!(listed, cases);
+        }
+    };
+}
