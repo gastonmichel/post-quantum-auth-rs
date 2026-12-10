@@ -69,7 +69,10 @@ static KEYS: LazyLock<KeySet> = LazyLock::new(|| {
 });
 
 /// The verifier of the fuzz target.
-static VERIFIER: LazyLock<Verifier> = LazyLock::new(|| {
+#[cfg(not(target_arch = "wasm32"))]
+static VERIFIER: LazyLock<Verifier> = LazyLock::new(new_verifier);
+
+fn new_verifier() -> Verifier {
     Verifier::builder()
         .issuer(ISSUER)
         .audience(AUDIENCE)
@@ -78,7 +81,28 @@ static VERIFIER: LazyLock<Verifier> = LazyLock::new(|| {
         .clock(Arc::new(FixedClock))
         .build()
         .unwrap()
-});
+}
+
+// On wasm32, a `Verifier` is not `Sync`, because the clock port is not `Sync` there (ARC-3).
+// Thus a static `LazyLock` cannot hold it. This value gives one verifier for each thread,
+// with the same name. The tests on wasm32-wasip1 (QA-1) use it.
+#[cfg(target_arch = "wasm32")]
+static VERIFIER: LocalVerifier = LocalVerifier;
+
+#[cfg(target_arch = "wasm32")]
+struct LocalVerifier;
+
+#[cfg(target_arch = "wasm32")]
+impl core::ops::Deref for LocalVerifier {
+    type Target = Verifier;
+
+    fn deref(&self) -> &Verifier {
+        thread_local! {
+            static LOCAL: &'static Verifier = Box::leak(Box::new(new_verifier()));
+        }
+        LOCAL.with(|verifier| *verifier)
+    }
+}
 
 /// A verified compact JWS has three parts, the algorithm `ML-DSA-65`, and a `kid` of the key set.
 /// A token longer than 16 KiB gives `TooLarge`.
