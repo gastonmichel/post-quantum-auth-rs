@@ -102,7 +102,7 @@
 <div class="scroll"><table>
 <thead><tr><th>Crate</th><th>Version</th><th>Used by</th><th>Why, and features</th></tr></thead>
 <tbody>
-<tr><td><code>serde</code></td><td class="num">1.0</td><td>types, core, http</td><td>Shapes of data on the wire and in storage. Only the <code>derive</code> feature.</td></tr>
+<tr><td><code>serde</code></td><td class="num">1.0</td><td>types, core, http</td><td>Shapes of data on the wire and in storage. Only the <code>derive</code> and <code>alloc</code> features. Without <code>alloc</code>, a <code>String</code> field cannot be read. The <code>alloc</code> feature adds no crate (added on 2026-12-10).</td></tr>
 <tr><td><code>serde_json</code></td><td class="num">1.0</td><td>http, jose, features</td><td>JSON. All default features are off, except <code>std</code>.</td></tr>
 <tr><td><code>zeroize</code></td><td class="num">1.9</td><td>types, crypto</td><td>Erases secrets on drop.</td></tr>
 <tr><td><code>getrandom</code></td><td class="num">0.4</td><td>crypto</td><td>Randomness from the operating system. On Workers, it uses the <code>wasm_js</code> backend. We do not use <code>rand</code> in first-party code.</td></tr>
