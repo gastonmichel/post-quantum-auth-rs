@@ -1,8 +1,7 @@
 //! Argon2id password hashes with PHC strings (CRY-9, CRY-12).
 //!
 //! Argon2id is the only password hash (CRY-12). It is not a FIPS-approved
-//! function. With the backend `backend-aws-lc`, password hashing still comes
-//! from `RustCrypto` (CRY-1).
+//! function. It comes from `RustCrypto` (CRY-1).
 //!
 //! `hash` gives a standard PHC string, for example
 //! `$argon2id$v=19$m=65536,t=3,p=1$…$…`. Thus the parameters go with the

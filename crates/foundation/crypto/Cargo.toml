@@ -20,15 +20,6 @@ ctutils.workspace = true
 argon2 = { workspace = true, features = ["alloc", "password-hash", "zeroize"] }
 base64ct.workspace = true
 
-# aws-lc-rs is only for native targets (CRY-1). On wasm32, the feature gives a
-# compile error in this crate, not a build error in aws-lc-sys.
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-aws-lc-rs = { workspace = true, optional = true }
-
-[features]
-# Puts aws-lc-rs in the place of RustCrypto for ML-DSA, SHA-2, HMAC and HKDF (CRY-1).
-backend-aws-lc = ["dep:aws-lc-rs"]
-
 [dev-dependencies]
 serde_json.workspace = true
 

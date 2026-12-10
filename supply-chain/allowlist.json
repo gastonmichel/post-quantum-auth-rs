@@ -22,7 +22,6 @@
     { "crate": "http-body", "version": "1.1", "table": "Foundation and kernel" },
     { "crate": "tower-service", "version": "0.3", "table": "Foundation and kernel" },
     { "crate": "tower-layer", "version": "0.3", "table": "Foundation and kernel" },
-    { "crate": "aws-lc-rs", "version": "1.19", "table": "Optional, enabled by a cargo feature" },
     { "crate": "sha1", "version": "0.11", "table": "Optional, enabled by a cargo feature", "note": "Only pqauth-breach-hibp (CRD-7). deny.toml enforces this." },
     { "crate": "unicode-normalization", "version": "0.1", "table": "Optional, enabled by a cargo feature" },
     { "crate": "tracing", "version": "0.1", "table": "Optional, enabled by a cargo feature" },

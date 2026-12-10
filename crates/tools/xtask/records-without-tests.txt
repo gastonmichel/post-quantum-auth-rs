@@ -34,6 +34,11 @@ RM-2 no behavior
 CRD-8 no behavior
 PKY-7 no behavior
 PLT-1 no behavior
+# CRY-1 and QA-1 lost their tests across two backends when CRY-1 removed the second backend (2026-12-10).
+# The wasm32 job of CI, the `cry_2_` vector tests, the golden tests and the interoperation job
+# examine them.
+CRY-1 no behavior
+QA-1 no behavior
 
 # Records that a later issue implements.
 POL-7 not yet implemented: issue 14
