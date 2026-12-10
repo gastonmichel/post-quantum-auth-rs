@@ -30,7 +30,7 @@
     <li>Thus each signature came from RustCrypto also with the feature, and the private key did not use the audited module. This was the primary reason for the feature.</li>
     <li><code>aws-lc-rs</code> does not compile for <code>wasm32-unknown-unknown</code>. We tested this on 2026-12-10 with <code>aws-lc-sys</code> 0.47.0: the C code does not find the headers of the C library.</li>
   </ul>
-  <p>We examine this decision again when <code>aws-lc-rs</code> accepts a context string and <code>rnd</code> for ML-DSA. <code>aws-lc-rs</code> can still be in the build of an application as the TLS provider of rustls (<a href="07-storage.html#STO-1">STO-1</a>, <a href="08-adapters.html#ADP-7">ADP-7</a>). No pqauth crate depends on it directly.</p>
+  <p>We examine this decision again when <code>aws-lc-rs</code> accepts a context string and <code>rnd</code> for ML-DSA. No pqauth crate depends on <code>aws-lc-rs</code>, directly or through a TLS feature (<a href="07-storage.html#STO-1">STO-1</a>). An application can still select it as the TLS provider of rustls (<a href="08-adapters.html#ADP-7">ADP-7</a>).</p>
   <p><strong>Assurance at this time.</strong> The <code>ml-dsa</code> crate has no audit, and its version is before 1.0. The maintainers fixed three ML-DSA advisories before 0.1.0.</p>
   <p><strong>How we manage the risk</strong></p>
   <ul>

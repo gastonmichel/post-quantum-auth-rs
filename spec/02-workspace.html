@@ -143,7 +143,7 @@ pqauth-runtime-tokio = "0.1"</code></pre>
 postgres    = ["dep:pqauth-store-postgres"]
 credentials = ["dep:pqauth-credentials",
                "pqauth-store-postgres?/credentials", "pqauth-store-sqlite?/credentials", "pqauth-store-d1?/credentials"]</code></pre>
-  <p>Thus the application lists each feature one time, and the store always has the SQL of the enabled features. The application makes the pool itself. Thus it also depends on <code>sqlx</code>. It selects the TLS implementation with a feature of the facade, <code>tls-rustls-aws-lc-rs</code> or <code>tls-none</code> (<a href="07-storage.html#STO-1">STO-1</a>).</p>
+  <p>Thus the application lists each feature one time, and the store always has the SQL of the enabled features. The application makes the pool itself. Thus it also depends on <code>sqlx</code>. It selects the TLS feature of sqlx there, because pqauth has no TLS feature (<a href="07-storage.html#STO-1">STO-1</a>).</p>
   <div class="scroll"><table>
   <thead><tr><th>Facade feature</th><th>Adds</th><th>Default</th></tr></thead>
   <tbody>
