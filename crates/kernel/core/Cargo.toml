@@ -10,6 +10,9 @@ repository.workspace = true
 [dependencies]
 pqauth-rt.workspace = true
 pqauth-types.workspace = true
+pqauth-codec.workspace = true
+pqauth-crypto.workspace = true
+serde.workspace = true
 
 [lints]
 workspace = true

@@ -892,8 +892,11 @@ dependencies = [
 name = "pqauth-core"
 version = "0.0.0"
 dependencies = [
+ "pqauth-codec",
+ "pqauth-crypto",
  "pqauth-rt",
  "pqauth-types",
+ "serde",
 ]
 
 [[package]]
