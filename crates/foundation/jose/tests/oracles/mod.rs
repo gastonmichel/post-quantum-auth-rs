@@ -63,7 +63,7 @@ static KEYS: LazyLock<KeySet> = LazyLock::new(|| {
         .verifying_key();
     KeySet::new(vec![
         rfc_key,
-        PublicJwk::new("pqauth-interop-1", interop_key),
+        PublicJwk::new("pqauth-interop-1", interop_key).unwrap(),
     ])
     .unwrap()
 });

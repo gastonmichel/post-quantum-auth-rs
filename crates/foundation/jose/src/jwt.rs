@@ -281,7 +281,12 @@ mod tests {
             .issuer(ISS)
             .audience(AUD)
             .token_type("at+jwt")
-            .keys(KeySet::new(vec![PublicJwk::new("k1", signing_key(1).verifying_key())]).unwrap())
+            .keys(
+                KeySet::new(vec![
+                    PublicJwk::new("k1", signing_key(1).verifying_key()).unwrap(),
+                ])
+                .unwrap(),
+            )
             .clock(Arc::new(FixedClock(now)))
             .build()
             .unwrap()
@@ -495,7 +500,10 @@ mod tests {
 
     #[test]
     fn tok_3_each_necessary_item_of_the_configuration_must_be_set() {
-        let keys = KeySet::new(vec![PublicJwk::new("k1", signing_key(1).verifying_key())]).unwrap();
+        let keys = KeySet::new(vec![
+            PublicJwk::new("k1", signing_key(1).verifying_key()).unwrap(),
+        ])
+        .unwrap();
         let full = || {
             Verifier::builder()
                 .issuer(ISS)
@@ -539,7 +547,10 @@ mod tests {
 
     #[test]
     fn tok_3_the_clock_skew_has_a_maximum_of_60_seconds() {
-        let keys = KeySet::new(vec![PublicJwk::new("k1", signing_key(1).verifying_key())]).unwrap();
+        let keys = KeySet::new(vec![
+            PublicJwk::new("k1", signing_key(1).verifying_key()).unwrap(),
+        ])
+        .unwrap();
         let with_skew = |skew| {
             Verifier::builder()
                 .issuer(ISS)

@@ -17,15 +17,23 @@ pub struct PublicJwk {
 
 impl PublicJwk {
     /// Makes the public JWK of an ML-DSA-65 key with the `kid` that the caller
-    /// gives. Give a `kid` that is not empty: `KeySet::new` refuses an empty
-    /// `kid`.
-    #[must_use]
-    pub fn new(kid: impl Into<String>, key: VerifyingKey) -> Self {
-        Self {
-            kid: kid.into(),
+    /// gives (CRY-8).
+    ///
+    /// # Errors
+    ///
+    /// Returns `JoseError::InvalidKey` if the `kid` is empty. `from_json` and
+    /// `KeySet::new` refuse the same `kid`. Thus each key that `to_json` writes
+    /// can be read again.
+    pub fn new(kid: impl Into<String>, key: VerifyingKey) -> Result<Self, JoseError> {
+        let kid = kid.into();
+        if kid.is_empty() {
+            return Err(JoseError::InvalidKey);
+        }
+        Ok(Self {
+            kid,
             alg: Alg::MlDsa65,
             key,
-        }
+        })
     }
 
     /// Gives the `kid` of the key.
@@ -199,7 +207,7 @@ mod tests {
     use crate::test_support::signing_key;
 
     fn jwk(kid: &str, seed: u8) -> PublicJwk {
-        PublicJwk::new(kid, signing_key(seed).verifying_key())
+        PublicJwk::new(kid, signing_key(seed).verifying_key()).unwrap()
     }
 
     #[test]
@@ -235,6 +243,29 @@ mod tests {
     fn cry_8_a_public_key_round_trips() {
         let key = jwk("k\"1\\", 1);
         assert_eq!(PublicJwk::from_json(&key.to_json()).unwrap(), key);
+    }
+
+    #[test]
+    fn cry_8_a_public_jwk_refuses_an_empty_kid() {
+        assert_eq!(
+            PublicJwk::new("", signing_key(1).verifying_key()),
+            Err(JoseError::InvalidKey)
+        );
+    }
+
+    #[test]
+    fn cry_8_each_public_jwk_that_new_accepts_round_trips() {
+        for kid in [
+            "k1",
+            " ",
+            "k\"1\\",
+            "\u{0}\n\t",
+            "/é€😀",
+            "pqauth-interop-1",
+        ] {
+            let key = PublicJwk::new(kid, signing_key(1).verifying_key()).unwrap();
+            assert_eq!(PublicJwk::from_json(&key.to_json()), Ok(key), "{kid:?}");
+        }
     }
 
     fn with_member(key: &PublicJwk, name: &str, value: Value) -> String {
@@ -324,7 +355,11 @@ mod tests {
 
     #[test]
     fn tok_2_a_key_set_refuses_a_key_with_an_empty_kid() {
-        assert_eq!(KeySet::new(vec![jwk("", 1)]), Err(JoseError::InvalidKey));
+        let key = PublicJwk {
+            kid: String::new(),
+            ..jwk("k1", 1)
+        };
+        assert_eq!(KeySet::new(vec![key]), Err(JoseError::InvalidKey));
     }
 
     #[test]

@@ -190,8 +190,8 @@ mod tests {
 
     fn keys() -> KeySet {
         KeySet::new(vec![
-            PublicJwk::new("k1", signing_key(1).verifying_key()),
-            PublicJwk::new("k2", signing_key(2).verifying_key()),
+            PublicJwk::new("k1", signing_key(1).verifying_key()).unwrap(),
+            PublicJwk::new("k2", signing_key(2).verifying_key()).unwrap(),
         ])
         .unwrap()
     }
