@@ -1,0 +1,233 @@
+//! The route type and the route table (API-10).
+//!
+//! The route table is data. The `OpenAPI` document comes from it. This crate
+//! has no HTTP types. Thus a route uses its own [`Method`] enum.
+
+use std::collections::BTreeSet;
+
+use crate::describe::{Describe, Schema};
+use crate::error::ErrorCode;
+use crate::operation::{Operation, OperationId};
+
+/// One route of the route table (API-10).
+#[derive(Debug, Clone, Copy)]
+pub struct Route {
+    /// The HTTP method.
+    pub method: Method,
+    /// The path, for example `"/v1/sign-in/password"`.
+    pub path: &'static str,
+    /// The operation that the route calls.
+    pub operation: OperationId,
+    /// The part of the request that holds the input.
+    pub input: InputSource,
+    /// The authorization requirement of the route.
+    pub requires: Requirement,
+    /// The class of the rate limit by client address (ARC-7).
+    pub rate_class: RateClass,
+    /// `true` for a redirect flow that makes no sense over gRPC.
+    pub browser_only: bool,
+    /// Gives the description of the operation.
+    pub describe: fn() -> OperationDoc,
+}
+
+/// The HTTP method of a route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum Method {
+    /// The GET method.
+    Get,
+    /// The POST method.
+    Post,
+    /// The PUT method.
+    Put,
+    /// The PATCH method.
+    Patch,
+    /// The DELETE method.
+    Delete,
+}
+
+/// The part of the request that holds the input of the operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum InputSource {
+    /// A JSON body.
+    Json,
+    /// A form body.
+    Form,
+    /// The query string.
+    Query,
+    /// The path parameters.
+    Path,
+    /// The operation has no input.
+    None,
+}
+
+/// The authorization requirement that a route declares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Requirement {
+    /// No credential is necessary.
+    Anonymous,
+    /// A session is necessary.
+    Session,
+    /// A fresh session is necessary.
+    FreshSession,
+    /// The named permission is necessary.
+    Permission(&'static str),
+}
+
+/// The class of the rate limit by client address (ARC-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RateClass {
+    /// Operations that verify a credential.
+    Credential,
+    /// Operations that send mail or SMS.
+    Send,
+    /// Operations that issue or refresh tokens.
+    Token,
+    /// All other operations.
+    Default,
+}
+
+/// The description of the operation of a route (API-10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperationDoc {
+    /// A short summary in English.
+    pub summary: &'static str,
+    /// The description of the input.
+    pub input: Schema,
+    /// The description of the output.
+    pub output: Schema,
+    /// The error codes that the operation can return.
+    pub errors: &'static [ErrorCode],
+}
+
+impl OperationDoc {
+    /// Makes the description of the operation `O` from the descriptions of its types.
+    #[must_use]
+    pub fn of<O: Operation>(summary: &'static str, errors: &'static [ErrorCode]) -> Self {
+        Self {
+            summary,
+            input: O::Input::describe(),
+            output: O::Output::describe(),
+            errors,
+        }
+    }
+}
+
+/// A problem in the route table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RouteProblem {
+    /// The route has no description: its summary is empty.
+    NoDescription {
+        /// The method of the route.
+        method: Method,
+        /// The path of the route.
+        path: &'static str,
+    },
+    /// Two routes have the same method and the same path.
+    Duplicate {
+        /// The method of the routes.
+        method: Method,
+        /// The path of the routes.
+        path: &'static str,
+    },
+}
+
+/// Examines a route table and gives each problem. An empty result means that the table is correct.
+pub fn check_routes<'a>(routes: impl IntoIterator<Item = &'a Route>) -> Vec<RouteProblem> {
+    let mut problems = Vec::new();
+    let mut seen = BTreeSet::new();
+    for route in routes {
+        let (method, path) = (route.method, route.path);
+        if (route.describe)().summary.trim().is_empty() {
+            problems.push(RouteProblem::NoDescription { method, path });
+        }
+        if !seen.insert((method, path)) {
+            problems.push(RouteProblem::Duplicate { method, path });
+        }
+    }
+    problems
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::describe::Schema;
+    use crate::operation::{Operation, OperationId};
+
+    struct SignIn;
+
+    impl Operation for SignIn {
+        const ID: OperationId = OperationId::new("credentials.sign_in");
+        type Input = u64;
+        type Output = ();
+    }
+
+    fn described() -> OperationDoc {
+        OperationDoc::of::<SignIn>(
+            "Signs in with a password.",
+            &[ErrorCode::InvalidCredentials],
+        )
+    }
+
+    fn not_described() -> OperationDoc {
+        OperationDoc::of::<SignIn>("", &[])
+    }
+
+    const fn route(path: &'static str, describe: fn() -> OperationDoc) -> Route {
+        Route {
+            method: Method::Post,
+            path,
+            operation: SignIn::ID,
+            input: InputSource::Json,
+            requires: Requirement::Anonymous,
+            rate_class: RateClass::Credential,
+            browser_only: false,
+            describe,
+        }
+    }
+
+    static ROUTES: [Route; 2] = [
+        route("/v1/sign-in/password", described),
+        route("/v1/sign-out", described),
+    ];
+
+    #[test]
+    fn api_10_a_route_table_with_a_description_for_each_route_passes_the_check() {
+        assert_eq!(check_routes(&ROUTES), []);
+        let doc = (ROUTES[0].describe)();
+        assert_eq!(doc.input, Schema::Integer);
+        assert_eq!(doc.output, Schema::Empty);
+        assert_eq!(doc.errors, [ErrorCode::InvalidCredentials]);
+    }
+
+    #[test]
+    fn api_10_a_route_with_no_description_fails_the_check() {
+        let routes = [route("/v1/sign-in/password", not_described)];
+        assert_eq!(
+            check_routes(&routes),
+            [RouteProblem::NoDescription {
+                method: Method::Post,
+                path: "/v1/sign-in/password",
+            }]
+        );
+    }
+
+    #[test]
+    fn api_10_two_routes_with_the_same_method_and_path_fail_the_check() {
+        let routes = [
+            route("/v1/sign-in/password", described),
+            route("/v1/sign-in/password", described),
+        ];
+        assert_eq!(
+            check_routes(&routes),
+            [RouteProblem::Duplicate {
+                method: Method::Post,
+                path: "/v1/sign-in/password",
+            }]
+        );
+    }
+}

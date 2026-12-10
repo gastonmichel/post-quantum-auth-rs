@@ -361,7 +361,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
     <li>A new message type in a later version is a new function with a default. The build of the application does not break, and the user gets the default text.</li>
     <li><code>pqauth-testkit</code> has a check that lists the message types that still use the default. Thus an application can find a message that it did not style.</li>
   </ul>
-  <p>Each message has these fields:</p>
+  <p>A message is made of these fields. The table below gives the fields of each type:</p>
   <ul>
     <li>The recipient address, as the validated address type of pqauth.</li>
     <li>The locale of the user, if pqauth knows it (<a href="features/platform.html#PLT-5">PLT-5</a>).</li>
@@ -371,7 +371,38 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
     <li>A message identifier that does not change on a retry. The Resend connector uses it as the idempotency key (<a href="#ADP-18">ADP-18</a>).</li>
     <li>Display data for some message types, for example the name of the organization in an invitation.</li>
   </ul>
-  <p>You decided this on 2026-12-09. The complete list of message types and the exact fields of each type are not written yet. Each feature page will name the messages that its feature sends.</p>
+  <p>You decided this on 2026-12-09.</p>
+  <p><strong>The message types of milestone 1</strong> (decided on 2026-12-10). The list has 17 types. A feature crate that is not in the build sends no message, but the renderer trait always has the 17 functions. Slice 1.1 sends the 9 types of the kernel and of the credentials feature.</p>
+  <div class="scroll"><table>
+  <thead><tr><th>Type</th><th>Recipient</th><th>Fields of this type</th><th>Sender and record</th></tr></thead>
+  <tbody>
+  <tr><td><code>VerifyEmail</code></td><td>The new address</td><td>The link and its expiry time</td><td>credentials, CRD-1 and CRD-4</td></tr>
+  <tr><td><code>AccountExists</code></td><td>The address of the account</td><td>The link to the sign-in page</td><td>credentials, CRD-1</td></tr>
+  <tr><td><code>PasswordReset</code></td><td>The user</td><td>The link, its expiry time and the request data</td><td>credentials, CRD-5</td></tr>
+  <tr><td><code>AdminPasswordReset</code></td><td>The user</td><td>The link and its expiry time</td><td>admin, ADM-4</td></tr>
+  <tr><td><code>ForcedPasswordReset</code></td><td>The user</td><td>The link and its expiry time</td><td>kernel, SES-11</td></tr>
+  <tr><td><code>PasswordChanged</code></td><td>The user</td><td>The cause (a reset or a change), the time and the request data</td><td>credentials, CRD-5 and CRD-6</td></tr>
+  <tr><td><code>EmailChangeVerify</code></td><td>The new address</td><td>The link and its expiry time</td><td>credentials, CRD-6</td></tr>
+  <tr><td><code>EmailChangeApprove</code></td><td>The old address</td><td>The link, its expiry time, the new address and the request data</td><td>credentials, CRD-6</td></tr>
+  <tr><td><code>EmailChanged</code></td><td>Each of the two addresses</td><td>The old address, the new address, the cause (the user or an administrator) and the time</td><td>credentials, CRD-6</td></tr>
+  <tr><td><code>DeviceConfirmation</code></td><td>The user</td><td>The link, its expiry time and the request data</td><td>kernel, SES-10 and SES-11</td></tr>
+  <tr><td><code>SignInLink</code></td><td>The address</td><td>The link, the code, their expiry time and the request data</td><td>passwordless, PWL-1</td></tr>
+  <tr><td><code>SecondFactorChanged</code></td><td>The user</td><td>The change, the time and the request data</td><td>two-factor, TFA-4 and TFA-8</td></tr>
+  <tr><td><code>RecoveryCodeUsed</code></td><td>The user</td><td>The count of codes that remain, the time and the request data</td><td>two-factor, TFA-4</td></tr>
+  <tr><td><code>SecondFactorAttempts</code></td><td>The user</td><td>The time and the request data</td><td>two-factor, TFA-7</td></tr>
+  <tr><td><code>OrganizationInvitation</code></td><td>The invited address</td><td>The link, its expiry time, the name of the organization and the name of the inviter (optional)</td><td>organizations, ORG-3</td></tr>
+  <tr><td><code>SetPasswordInvitation</code></td><td>The user</td><td>The link and its expiry time</td><td>admin, ADM-4</td></tr>
+  <tr><td><code>ApiKeyExpiring</code></td><td>The user</td><td>The name and the display prefix of the key, and its expiry time</td><td>api-keys, AKY-1</td></tr>
+  </tbody></table></div>
+  <p><strong>Fields that many types have</strong> (decided on 2026-12-10):</p>
+  <ul>
+    <li>Each type has the recipient address, the locale (optional) and the message identifier.</li>
+    <li>Each type for an existing account has the display name of the user (optional). The default text does not use it. The name is data from the user, thus an HTML renderer must escape it (<a href="#ADP-16">ADP-16</a>).</li>
+    <li>The request data is two optional values: the client address and the raw text of the <code>User-Agent</code> header. pqauth does not calculate a location. The renderer of the application can map the address to a place with its own data.</li>
+    <li>A cause or a change is an enum with the attribute <code>non_exhaustive</code>. Thus a new value in a later version does not break the build of an application.</li>
+  </ul>
+  <p><strong>Three types for a password reset link.</strong> The user asks for the link (<code>PasswordReset</code>), an administrator sends it (<code>AdminPasswordReset</code>), or the "this was not me" option makes a reset necessary (<code>ForcedPasswordReset</code>). Each one has its own function, so the application can give each one a different text.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-10) One <code>SecurityNotice</code> type for the five notices. One <code>PasswordReset</code> type with a reason field (the recommendation). A port that gives a location for an address. Messages with no request data. Messages with no display name.</p>
   <p class="alt"><b>Rejected</b> (2026-12-09) One function with a closed enum. Each new message type is then a breaking release. One function with an open enum. The application then writes the fallback arm before it knows the message.</p>
 </article>
 
