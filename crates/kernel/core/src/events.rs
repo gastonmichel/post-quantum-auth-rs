@@ -11,6 +11,7 @@ use pqauth_types::{ChallengeId, SessionId, Timestamp, UserId};
 use serde::Serialize;
 
 use crate::context::Cx;
+use crate::hooks::HookName;
 use crate::kernel::now;
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
 use crate::session::AuthMethod;
@@ -81,6 +82,8 @@ pub enum EventKind {
     UserCreated,
     /// The user said "this was not me" for a sign-in on an unknown browser (SES-11).
     SignInDenied,
+    /// A hook failed or did not answer in its time limit (ARC-8).
+    HookFailed(HookName),
 }
 
 /// The outcome of the action of an event.

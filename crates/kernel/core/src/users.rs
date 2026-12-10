@@ -9,6 +9,7 @@ use pqauth_types::{Email, UserId};
 use crate::context::Cx;
 use crate::contracts::KernelEvent;
 use crate::error::{AuthError, ErrorCode};
+use crate::hooks::{UserCreating, user_creating};
 use crate::kernel::{new_id, now};
 use crate::sessions::emit;
 use crate::store::StoreError;
@@ -66,14 +67,15 @@ pub struct NewUser {
 
 /// Creates a user, if the sign-up mode lets `source` create an account (ARC-13).
 ///
-/// The kernel examines the mode first. Then it writes the user and emits
-/// `UserCreated` to the listeners.
+/// The kernel examines the mode first. Then it runs the `user_creating`
+/// hook (ARC-8), writes the user, and emits `UserCreated` to the listeners.
 ///
 /// # Errors
 ///
 /// Returns `sign_up_not_permitted` when the mode does not let `source`
-/// create an account, `already_exists` when a user has the same address,
-/// the error of a listener, or an internal error.
+/// create an account, the error of a hook that refuses, `hook_unavailable`,
+/// `already_exists` when a user has the same address, the error of a
+/// listener, or an internal error.
 pub async fn create_user(
     cx: &Cx<'_>,
     new: NewUser,
@@ -83,12 +85,19 @@ pub async fn create_user(
     if !auth.sign_up_mode().permits(source) {
         return Err(AuthError::new(ErrorCode::SignUpNotPermitted));
     }
+    let view = UserCreating {
+        email: new.email,
+        email_verified: new.email_verified,
+        name: new.name,
+        source,
+    };
+    let changes = user_creating(cx, &view).await?;
     let now = now(auth)?;
     let user = User {
         id: new_id(auth, now, UserId::new)?,
-        email: new.email,
-        email_verified_at: new.email_verified.then_some(now),
-        name: new.name,
+        email: view.email,
+        email_verified_at: view.email_verified.then_some(now),
+        name: changes.name.or(view.name),
     };
     match auth.store().create_user(&user, now).await {
         Ok(()) => {}

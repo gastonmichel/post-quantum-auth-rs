@@ -13,6 +13,7 @@ use crate::device::KnownDevice;
 use crate::error::{AuthError, ErrorCode};
 use crate::events::{Actor, Event, EventKind, Outcome, record};
 use crate::feature::RawInput;
+use crate::hooks::{SessionCreating, SignInCompleting, session_creating, sign_in_completing};
 use crate::kernel::{after, before, new_id, new_token, now};
 use crate::operation::{IssuedSession, Reply, SessionEffect};
 use crate::route::Requirement;
@@ -98,6 +99,21 @@ pub(crate) async fn issue_session(
     now: Timestamp,
 ) -> Result<IssuedSession, AuthError> {
     let auth = cx.auth();
+    let names: Vec<AuthMethod> = methods.iter().map(|m| m.method).collect();
+    let sign_in = SignInCompleting {
+        user: user.clone(),
+        methods: names.clone(),
+        client_address: cx.caller().client_address,
+        user_agent: cx.caller().user_agent.clone(),
+    };
+    sign_in_completing(cx, &sign_in).await?;
+    let view = SessionCreating {
+        user_id: user.id,
+        methods: names,
+        assurance: assurance(&methods),
+        persistent,
+    };
+    session_creating(cx, &view).await?;
     let config = auth.session_config();
     let token = new_token(auth, TokenKind::Session)?;
     let id = new_id(auth, now, SessionId::new)?;

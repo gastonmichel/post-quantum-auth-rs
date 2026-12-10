@@ -25,10 +25,11 @@ use crate::counters::Counters;
 use crate::device::DeviceStore;
 use crate::events::EventSink;
 use crate::feature::{Feature, FeatureId, RequiredPort};
+use crate::hooks::{DEFAULT_TIME_LIMIT, Hooks};
 use crate::limits::RateLimits;
 use crate::mail::Mailer;
 use crate::ports::{
-    Blocking, Clock, Entropy, HttpClient, KeyValue, MaybeSend, MaybeSync, Spawner, Timer,
+    Blocking, Clock, Duration, Entropy, HttpClient, KeyValue, MaybeSend, MaybeSync, Spawner, Timer,
 };
 use crate::route::{Route, RouteProblem, check_routes};
 use crate::session::{SessionConfig, SessionStore};
@@ -86,6 +87,8 @@ struct Inner {
     event_sink: Option<Arc<dyn EventSink>>,
     sink_failures: AtomicU64,
     warnings: Vec<ConfigWarning>,
+    hooks: Option<Arc<dyn Hooks>>,
+    hook_time_limit: Duration,
 }
 
 /// The handle of pqauth. It has no type parameters, and a clone of it costs little (ARC-3).
@@ -110,6 +113,8 @@ impl Auth {
             rate_limits: RateLimits::default(),
             sign_up_mode: SignUpMode::default(),
             event_sink: None,
+            hooks: None,
+            hook_time_limit: DEFAULT_TIME_LIMIT,
         }
     }
 
@@ -237,6 +242,18 @@ impl Auth {
         &self.0.warnings
     }
 
+    /// Gives the hooks, if the application configured them (ARC-8).
+    #[must_use]
+    pub fn hooks(&self) -> Option<&dyn Hooks> {
+        self.0.hooks.as_deref()
+    }
+
+    /// Gives the time limit of a hook (ARC-8).
+    #[must_use]
+    pub fn hook_time_limit(&self) -> Duration {
+        self.0.hook_time_limit
+    }
+
     /// Gives the counters over the key-value port (STO-8).
     pub(crate) fn counters(&self) -> &Counters {
         &self.0.counters
@@ -273,6 +290,8 @@ pub struct AuthBuilder<U, S> {
     rate_limits: RateLimits,
     sign_up_mode: SignUpMode,
     event_sink: Option<Arc<dyn EventSink>>,
+    hooks: Option<Arc<dyn Hooks>>,
+    hook_time_limit: Duration,
 }
 
 impl<U, S> AuthBuilder<U, S> {
@@ -292,6 +311,8 @@ impl<U, S> AuthBuilder<U, S> {
             rate_limits: self.rate_limits,
             sign_up_mode: self.sign_up_mode,
             event_sink: self.event_sink,
+            hooks: self.hooks,
+            hook_time_limit: self.hook_time_limit,
         }
     }
 
@@ -375,6 +396,20 @@ impl<U, S> AuthBuilder<U, S> {
     #[must_use]
     pub fn event_sink(mut self, sink: impl EventSink + 'static) -> Self {
         self.event_sink = Some(Arc::new(sink));
+        self
+    }
+
+    /// Sets the lifecycle hooks of the application (ARC-8).
+    #[must_use]
+    pub fn hooks(mut self, hooks: impl Hooks + 'static) -> Self {
+        self.hooks = Some(Arc::new(hooks));
+        self
+    }
+
+    /// Sets the time limit of each hook (ARC-8). The default is 2 seconds.
+    #[must_use]
+    pub fn hook_time_limit(mut self, limit: Duration) -> Self {
+        self.hook_time_limit = limit;
         self
     }
 
@@ -471,6 +506,8 @@ impl AuthBuilder<BaseUrl, WithStore> {
             event_sink: self.event_sink,
             sink_failures: AtomicU64::new(0),
             warnings,
+            hooks: self.hooks,
+            hook_time_limit: self.hook_time_limit,
         })))
     }
 }

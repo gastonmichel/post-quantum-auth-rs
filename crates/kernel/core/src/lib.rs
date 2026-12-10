@@ -20,6 +20,7 @@ pub mod devices;
 mod error;
 pub mod events;
 pub mod feature;
+pub mod hooks;
 mod kernel;
 pub mod kernel_routes;
 pub mod limits;
