@@ -199,6 +199,7 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
       </ul>
       You can configure all of these limits.</li>
     <li><strong>By target identifier</strong> (email, username, user id) on sign-in and code verification. Thus the kernel limits a distributed attack on one account, also when each address stays below its limit. Upstream limits only by address and path.</li>
+    <li><strong>Who calls the limit by identifier</strong> (decided on 2026-12-10). The default is 10 requests in one minute. A feature calls the limit on sign-in, with the identifier that the client sent. The kernel calls the limit in <code>POST /v1/challenges/{id}/verify</code>, with the user id of the challenge, before the verifier of the feature runs. Thus a feature cannot omit the limit, and many new challenges for one user do not give more attempts.</li>
     <li>Fixed-window counters over the <code>KeyValue</code> port. Responses contain <code>Retry-After</code>.</li>
     <li><strong>No client address</strong> (decided on 2026-12-10). The HTTP layer must have a source for the client address: the socket address of the adapter, or a configured proxy header (<a href="08-adapters.html#ADP-8">ADP-8</a>). With no source, the builder gives a configuration error and the server does not start. If one HTTP request still has no client address, the kernel refuses it with <code>400 validation_failed</code>. This rule replaces the shared bucket of upstream. With a shared bucket, one person can stop sign-in for all users.</li>
   </ul>
