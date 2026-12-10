@@ -1,7 +1,8 @@
 # The cargo-fuzz targets of the parsers (QA-2). They need a nightly compiler.
 # This package has its own workspace. Thus the stable build of the main workspace does not include it.
 # The corpus of a codec target is in crates/foundation/codec/fuzz-corpus/<target>, and the corpus of a
-# jose_* target is in crates/foundation/jose/fuzz-corpus/<target>. Give it to each run:
+# jose_* target is in crates/foundation/jose/fuzz-corpus/<target>. The corpus of the timestamp target is in
+# crates/foundation/types/fuzz-corpus/timestamp. Give it to each run:
 #   cargo +nightly fuzz run <target> <new-input directory> ../crates/foundation/codec/fuzz-corpus/<target> -- -max_total_time=60
 [package]
 name = "pqauth-fuzz"
@@ -19,6 +20,7 @@ pqauth-codec = { path = "../crates/foundation/codec" }
 pqauth-crypto = { path = "../crates/foundation/crypto" }
 pqauth-jose = { path = "../crates/foundation/jose" }
 pqauth-rt = { path = "../crates/foundation/rt" }
+pqauth-types = { path = "../crates/foundation/types" }
 serde_json = { version = "1.0", default-features = false, features = ["std"] }
 url = { version = "2.5.9", default-features = false, features = ["std"] }
 
@@ -84,6 +86,13 @@ bench = false
 [[bin]]
 name = "jose_jwk_set"
 path = "fuzz_targets/jose_jwk_set.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "timestamp"
+path = "fuzz_targets/timestamp.rs"
 test = false
 doc = false
 bench = false

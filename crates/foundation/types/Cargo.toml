@@ -10,7 +10,6 @@ repository.workspace = true
 [dependencies]
 serde.workspace = true
 uuid.workspace = true
-chrono.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]

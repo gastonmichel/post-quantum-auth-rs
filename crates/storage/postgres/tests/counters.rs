@@ -3,7 +3,6 @@
 //! flake shell.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use chrono::{DateTime, Duration, Utc};
 use sqlx::postgres::{PgConnectOptions, PgPool};
 use sqlx::{ConnectOptions as _, Connection as _, Executor as _};
 use std::str::FromStr as _;
@@ -80,8 +79,14 @@ fn run<F: std::future::Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
-fn at(seconds: i64) -> DateTime<Utc> {
-    DateTime::from_timestamp(1_800_000_000 + seconds, 0).unwrap()
+/// The first and the last time that `pqauth_types::Timestamp` permits, in Unix
+/// microseconds.
+const MIN_MICROS: i64 = -62_167_219_200_000_000;
+const MAX_MICROS: i64 = 253_402_300_799_999_999;
+
+/// A time in Unix microseconds, `seconds` after a fixed instant.
+fn at(seconds: i64) -> i64 {
+    (1_800_000_000 + seconds) * 1_000_000
 }
 
 #[test]
@@ -100,13 +105,41 @@ fn sto_17_counter_increment_counts_in_the_window_and_starts_again_after_it() {
     let database = TestDatabase::create("sto_17_counter_increment");
     run(async {
         let pool = database.pool().await;
-        let window = Duration::seconds(60);
-        let increment = |now: DateTime<Utc>| {
+        let window = 60 * 1_000_000;
+        let increment = |now: i64| {
             pqauth_store_postgres::counter_increment(&pool, "sign-in:a", now, now + window)
         };
         assert_eq!(increment(at(0)).await.unwrap(), 1);
         assert_eq!(increment(at(59)).await.unwrap(), 2);
         assert_eq!(increment(at(60)).await.unwrap(), 1);
         assert_eq!(increment(at(61)).await.unwrap(), 2);
+    });
+}
+
+#[test]
+fn sto_4_counter_increment_compares_times_at_the_limits_and_before_1970() {
+    let database = TestDatabase::create("sto_4_counter_limits");
+    run(async {
+        let pool = database.pool().await;
+        let increment = |key, now, window_end| {
+            pqauth_store_postgres::counter_increment(&pool, key, now, window_end)
+        };
+        assert_eq!(
+            increment("limits", MIN_MICROS, MAX_MICROS).await.unwrap(),
+            1
+        );
+        assert_eq!(
+            increment("limits", MAX_MICROS - 1, MAX_MICROS)
+                .await
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            increment("limits", MAX_MICROS, MAX_MICROS).await.unwrap(),
+            1
+        );
+        assert_eq!(increment("before-1970", MIN_MICROS, -1).await.unwrap(), 1);
+        assert_eq!(increment("before-1970", -2, -1).await.unwrap(), 2);
+        assert_eq!(increment("before-1970", -1, 0).await.unwrap(), 1);
     });
 }

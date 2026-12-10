@@ -4,26 +4,95 @@
 //! each file against the schema when the crate compiles. The committed `.sqlx` data
 //! lets an application compile the crate with no database.
 
-use chrono::{DateTime, Utc};
 use sqlx::PgPool;
+use time::OffsetDateTime;
+
+/// Converts a count of Unix microseconds to the Rust type of `timestamptz` (STO-4).
+///
+/// The core has no date-time crate (DEP-2). Thus each function of this crate gets a
+/// time as a count of Unix microseconds.
+fn offset_date_time(micros: i64) -> Result<OffsetDateTime, sqlx::Error> {
+    OffsetDateTime::from_unix_timestamp_nanos(i128::from(micros) * 1_000)
+        .map_err(|error| sqlx::Error::Encode(Box::new(error)))
+}
 
 /// Adds one to the counter `key` and gives the new count (STO-8).
 ///
 /// The window of a counter starts at its first increment and ends at `window_end`.
 /// When the window ended at `now`, the count starts again at one, and the new window
-/// ends at `window_end`.
+/// ends at `window_end`. The two times are counts of Unix microseconds (STO-4).
 ///
 /// # Errors
 ///
-/// An error of the database.
+/// An error of the database. [`sqlx::Error::Encode`] if a time is outside the
+/// range of the `time` crate.
 pub async fn counter_increment(
     pool: &PgPool,
     key: &str,
-    now: DateTime<Utc>,
-    window_end: DateTime<Utc>,
+    now: i64,
+    window_end: i64,
 ) -> Result<i64, sqlx::Error> {
+    let now = offset_date_time(now)?;
+    let window_end = offset_date_time(window_end)?;
     let row = sqlx::query_file!("sql/kernel/counter_increment.sql", key, now, window_end)
         .fetch_one(pool)
         .await?;
     Ok(row.count)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use time::{Date, Month, OffsetDateTime};
+
+    fn utc(year: i32, month: Month, day: u8, hms_micro: (u8, u8, u8, u32)) -> OffsetDateTime {
+        let (hour, minute, second, micro) = hms_micro;
+        Date::from_calendar_date(year, month, day)
+            .unwrap()
+            .with_hms_micro(hour, minute, second, micro)
+            .unwrap()
+            .assume_utc()
+    }
+
+    #[test]
+    fn sto_4_unix_micros_convert_exactly_to_the_time_type() {
+        let table = [
+            (
+                -62_167_219_200_000_000,
+                utc(0, Month::January, 1, (0, 0, 0, 0)),
+            ),
+            (
+                253_402_300_799_999_999,
+                utc(9999, Month::December, 31, (23, 59, 59, 999_999)),
+            ),
+            (-1, utc(1969, Month::December, 31, (23, 59, 59, 999_999))),
+            (
+                -2_203_891_200_000_001,
+                utc(1900, Month::February, 28, (23, 59, 59, 999_999)),
+            ),
+            (0, utc(1970, Month::January, 1, (0, 0, 0, 0))),
+            (
+                1_796_479_391_000_001,
+                utc(2026, Month::December, 5, (14, 3, 11, 1)),
+            ),
+        ];
+        for (micros, expected) in table {
+            assert_eq!(
+                offset_date_time(micros).unwrap(),
+                expected,
+                "micros: {micros}"
+            );
+        }
+    }
+
+    #[test]
+    fn sto_4_unix_micros_outside_the_range_of_the_time_type_give_an_error() {
+        for micros in [i64::MIN, i64::MAX] {
+            assert!(
+                matches!(offset_date_time(micros), Err(sqlx::Error::Encode(_))),
+                "micros: {micros}"
+            );
+        }
+    }
 }

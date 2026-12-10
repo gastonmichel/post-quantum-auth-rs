@@ -106,15 +106,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chrono"
-version = "0.4.45"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
-dependencies = [
- "num-traits",
-]
-
-[[package]]
 name = "cipher"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -547,6 +538,7 @@ dependencies = [
  "pqauth-crypto",
  "pqauth-jose",
  "pqauth-rt",
+ "pqauth-types",
  "serde_json",
  "url",
 ]
@@ -570,7 +562,6 @@ version = "0.0.0"
 name = "pqauth-types"
 version = "0.0.0"
 dependencies = [
- "chrono",
  "serde",
  "uuid",
  "zeroize",
