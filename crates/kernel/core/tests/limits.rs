@@ -401,3 +401,33 @@ fn sto_8_an_outage_of_the_store_emits_one_alert_event() {
     assert_eq!(alerts.len(), 1);
     assert_eq!(alerts[0].actor, Actor::System);
 }
+
+#[test]
+fn arc_7_a_wrong_password_after_the_limit_starts_the_lock_again_when_the_last_lock_ended() {
+    let (world, sink) = with_sink(|sink| {
+        World::with(|builder| {
+            builder.event_sink(sink.clone()).rate_limits(RateLimits {
+                lock: LockPolicy {
+                    failures: 10,
+                    window: 15 * MINUTE,
+                    duration: MINUTE,
+                },
+                ..RateLimits::default()
+            })
+        })
+    });
+    fail(&world, "ada@example.com", 10);
+    lock(&world, from("192.0.2.7"), "ada@example.com", None).unwrap_err();
+    world.advance(MINUTE);
+    assert!(lock(&world, from("192.0.2.7"), "ada@example.com", None).is_ok());
+    fail(&world, "ada@example.com", 1);
+    let error = lock(&world, from("192.0.2.7"), "ada@example.com", None).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::RateLimited);
+    assert_eq!(error.retry_after(), Some(MINUTE));
+    let locks = sink
+        .events()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::SignInLocked)
+        .count();
+    assert_eq!(locks, 2);
+}

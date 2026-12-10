@@ -212,17 +212,18 @@ pub async fn count_password_failure(
         .counters()
         .increment(&format!("pqauth:failures:{identifier}"), policy.window)
         .await;
-    if alert(cx, failures).await == policy.failures {
-        let end = after(now(cx.auth())?, policy.duration)?;
+    if alert(cx, failures).await >= policy.failures {
+        let now = now(cx.auth())?;
+        let key = format!("pqauth:lock:{identifier}");
+        if lock_end(cx, &key, now).await.is_some() {
+            return Ok(());
+        }
+        let end = after(now, policy.duration)?;
         let value = end.unix_micros().to_be_bytes();
         let set = cx
             .auth()
             .counters()
-            .set(
-                &format!("pqauth:lock:{identifier}"),
-                &value,
-                policy.duration,
-            )
+            .set(&key, &value, policy.duration)
             .await;
         alert(cx, set).await;
         let mut locked = Event::new(EventKind::SignInLocked, Outcome::Success).actor(Actor::System);
@@ -268,4 +269,13 @@ pub async fn check_password_lock(
         return Ok(());
     }
     Err(refuse(cx, LimitScope::PasswordLock, until(now, end)).await)
+}
+
+/// Gives the end of the lock in `key`, if the lock did not end at `now`.
+async fn lock_end(cx: &Cx<'_>, key: &str, now: Timestamp) -> Option<Timestamp> {
+    alert(cx, cx.auth().counters().get(key).await)
+        .await
+        .and_then(|bytes| <[u8; 8]>::try_from(bytes.as_slice()).ok())
+        .and_then(|bytes| Timestamp::from_unix_micros(i64::from_be_bytes(bytes)).ok())
+        .filter(|end| *end > now)
 }
