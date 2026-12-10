@@ -62,7 +62,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 fn sign(dir: &Path) -> Result<(), Box<dyn Error>> {
     let key = sig::generate(&FixedEntropy(AtomicU8::new(0x40)))?;
     let kid = "pqauth-interop-1";
-    let keys = KeySet::new(vec![PublicJwk::new(kid, key.verifying_key())])?;
+    let keys = KeySet::new(vec![PublicJwk::new(kid, key.verifying_key())?])?;
     let claims = json!({
         "iss": ISSUER,
         "sub": "user-from-rust",
