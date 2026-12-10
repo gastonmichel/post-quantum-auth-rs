@@ -13,6 +13,7 @@
 )]
 
 mod migration;
+pub mod rules;
 mod runner;
 
 pub use migration::{Applied, Migration, MigrationError, plan};

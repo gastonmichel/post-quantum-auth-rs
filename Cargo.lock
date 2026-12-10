@@ -961,6 +961,7 @@ dependencies = [
  "pqauth-core",
  "pqauth-crypto",
  "pqauth-types",
+ "serde_json",
 ]
 
 [[package]]

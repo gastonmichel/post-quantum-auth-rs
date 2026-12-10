@@ -12,5 +12,8 @@ pqauth-core.workspace = true
 pqauth-crypto.workspace = true
 pqauth-types.workspace = true
 
+[dev-dependencies]
+serde_json.workspace = true
+
 [lints]
 workspace = true
