@@ -946,6 +946,9 @@ version = "0.0.0"
 name = "pqauth-store-postgres"
 version = "0.0.0"
 dependencies = [
+ "pqauth-core",
+ "pqauth-store-sql",
+ "pqauth-types",
  "sqlx",
  "time",
  "tokio",

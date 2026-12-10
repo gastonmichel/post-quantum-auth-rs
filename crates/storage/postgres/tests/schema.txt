@@ -1,0 +1,12 @@
+column pqauth_counters.count bigint not null default none
+column pqauth_counters.key text not null default none
+column pqauth_counters.window_end timestamp with time zone not null default none
+column pqauth_migrations.applied_at timestamp with time zone not null default none
+column pqauth_migrations.checksum bytea not null default none
+column pqauth_migrations.namespace text not null default none
+column pqauth_migrations.version integer not null default none
+constraint pqauth_counters.pqauth_counters_pkey PRIMARY KEY (key)
+constraint pqauth_migrations.pqauth_migrations_pkey PRIMARY KEY (namespace, version)
+constraint pqauth_migrations.pqauth_migrations_version_check CHECK ((version > 0))
+index CREATE UNIQUE INDEX pqauth_counters_pkey ON pqauth_counters USING btree (key)
+index CREATE UNIQUE INDEX pqauth_migrations_pkey ON pqauth_migrations USING btree (namespace, version)

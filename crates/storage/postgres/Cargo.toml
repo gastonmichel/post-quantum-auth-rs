@@ -11,10 +11,15 @@ repository.workspace = true
 include = ["/src", "/sql", "/migrations", "/.sqlx", "/sqlx.toml"]
 
 [dependencies]
+pqauth-core.workspace = true
+pqauth-store-sql.workspace = true
+pqauth-types.workspace = true
 time.workspace = true
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "time", "macros", "sqlx-toml", "postgres"] }
 
 [dev-dependencies]
+pqauth-store-sql.workspace = true
+pqauth-types.workspace = true
 tokio = { version = "1.54", default-features = false, features = ["rt"] }
 
 [lints]
