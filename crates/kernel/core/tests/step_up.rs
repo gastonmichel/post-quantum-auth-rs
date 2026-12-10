@@ -214,6 +214,18 @@ fn ses_5_tfa_6_an_email_code_step_up_is_not_a_second_factor_when_the_email_code_
 }
 
 #[test]
+fn ses_5_tfa_6_an_email_code_step_up_after_an_email_link_is_not_a_second_factor() {
+    let world = World::new();
+    let user = world.user(1);
+    let token = signed_in_with(&world, user, AuthMethod::EmailLink);
+    let token = email_code_step_up(&world, &token);
+    let cx = world.cx_with_token(&token);
+    assert_eq!(cx.session().unwrap().session.fresh_assurance, 1);
+    let error = require(&cx, Requirement::FreshSecondFactor).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::ReauthenticationRequired);
+}
+
+#[test]
 fn ses_5_a_wrong_answer_to_a_step_up_keeps_the_token() {
     let world = World::with(|builder| builder.feature(TwoFactor));
     let token = world.signed_in_with_factor(world.user(1));

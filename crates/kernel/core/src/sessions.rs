@@ -312,9 +312,10 @@ async fn rotate(cx: &Cx<'_>, method: Option<MethodRecord>) -> Result<IssuedSessi
 
 /// Gives the assurance of a step-up with an email code (SES-4, SES-5, TFA-6).
 ///
-/// The email code is a second factor only when the session has a first
-/// factor that is not an email code. Then the two factors are independent,
-/// and the step-up has assurance 2. Else it has assurance 1.
+/// The email code is a second factor only when the session has a password
+/// or a provider as a first factor. Then the step-up has assurance 2. After
+/// only an email link or an email code, the step-up has assurance 1,
+/// because the link and the code use the same mailbox.
 async fn email_code_assurance(cx: &Cx<'_>, resolved: &ResolvedSession) -> Result<u8, AuthError> {
     let sessions = cx
         .auth()
@@ -325,12 +326,7 @@ async fn email_code_assurance(cx: &Cx<'_>, resolved: &ResolvedSession) -> Result
         .iter()
         .filter(|(session, _)| session.id == resolved.session.id)
         .flat_map(|(_, methods)| methods)
-        .any(|record| {
-            matches!(
-                record.method,
-                AuthMethod::Password | AuthMethod::EmailLink | AuthMethod::Provider
-            )
-        });
+        .any(|record| matches!(record.method, AuthMethod::Password | AuthMethod::Provider));
     Ok(if independent { 2 } else { 1 })
 }
 
