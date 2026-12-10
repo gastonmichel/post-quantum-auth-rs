@@ -36,7 +36,14 @@ impl World {
     pub fn with(
         configure: impl FnOnce(AuthBuilder<BaseUrl, WithStore>) -> AuthBuilder<BaseUrl, WithStore>,
     ) -> Self {
-        let ports = TestPorts::new();
+        Self::with_ports(TestPorts::new(), configure)
+    }
+
+    /// Makes a world with the fake ports `ports`. Two worlds with the same ports act as two instances.
+    pub fn with_ports(
+        ports: TestPorts,
+        configure: impl FnOnce(AuthBuilder<BaseUrl, WithStore>) -> AuthBuilder<BaseUrl, WithStore>,
+    ) -> Self {
         let auth = configure(pqauth_testkit::builder(&ports).unwrap())
             .build()
             .unwrap();

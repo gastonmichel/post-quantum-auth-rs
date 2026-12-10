@@ -44,7 +44,6 @@ QA-1 no behavior
 WS-3 not yet implemented: issue 31
 CRY-13 not yet implemented: issue 42
 CRY-10 not yet implemented: issue 40
-ARC-7 not yet implemented: issue 19
 ARC-8 not yet implemented: issue 20
 ARC-12 not yet implemented: issue 20
 ARC-13 not yet implemented: issue 19
@@ -61,7 +60,6 @@ STO-2 not yet implemented: issue 23
 STO-3 not yet implemented: issue 23
 STO-6 not yet implemented: issue 22
 STO-7 not yet implemented: issue 22
-STO-8 not yet implemented: issue 19
 STO-9 not yet implemented: issue 25
 STO-10 not yet implemented: issue 24
 STO-11 not yet implemented: issue 23

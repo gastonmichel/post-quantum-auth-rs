@@ -20,8 +20,10 @@ use pqauth_types::Secret;
 
 use crate::challenge::ChallengeStore;
 use crate::contracts::Contracts;
+use crate::counters::Counters;
 use crate::device::DeviceStore;
 use crate::feature::{Feature, FeatureId, RequiredPort};
+use crate::limits::RateLimits;
 use crate::mail::Mailer;
 use crate::ports::{
     Blocking, Clock, Entropy, HttpClient, KeyValue, MaybeSend, MaybeSync, Spawner, Timer,
@@ -75,6 +77,8 @@ struct Inner {
     features: Vec<Arc<dyn Feature>>,
     contracts: Contracts,
     sessions: SessionConfig,
+    rate_limits: RateLimits,
+    counters: Counters,
 }
 
 /// The handle of pqauth. It has no type parameters, and a clone of it costs little (ARC-3).
@@ -96,6 +100,7 @@ impl Auth {
             key_value: None,
             features: Vec::new(),
             sessions: SessionConfig::default(),
+            rate_limits: RateLimits::default(),
         }
     }
 
@@ -188,6 +193,17 @@ impl Auth {
     pub fn session_config(&self) -> &SessionConfig {
         &self.0.sessions
     }
+
+    /// Gives the settings of the rate limits (ARC-7).
+    #[must_use]
+    pub fn rate_limits(&self) -> &RateLimits {
+        &self.0.rate_limits
+    }
+
+    /// Gives the counters over the key-value port (STO-8).
+    pub(crate) fn counters(&self) -> &Counters {
+        &self.0.counters
+    }
 }
 
 /// The typestate of a builder with no base URL.
@@ -217,6 +233,7 @@ pub struct AuthBuilder<U, S> {
     key_value: Option<Arc<dyn KeyValue>>,
     features: Vec<Arc<dyn Feature>>,
     sessions: SessionConfig,
+    rate_limits: RateLimits,
 }
 
 impl<U, S> AuthBuilder<U, S> {
@@ -233,6 +250,7 @@ impl<U, S> AuthBuilder<U, S> {
             key_value: self.key_value,
             features: self.features,
             sessions: self.sessions,
+            rate_limits: self.rate_limits,
         }
     }
 
@@ -293,6 +311,13 @@ impl<U, S> AuthBuilder<U, S> {
     #[must_use]
     pub fn sessions(mut self, config: SessionConfig) -> Self {
         self.sessions = config;
+        self
+    }
+
+    /// Sets the rate limits (ARC-7). The default is [`RateLimits::default`].
+    #[must_use]
+    pub fn rate_limits(mut self, limits: RateLimits) -> Self {
+        self.rate_limits = limits;
         self
     }
 
@@ -362,6 +387,7 @@ impl AuthBuilder<BaseUrl, WithStore> {
         ) else {
             return Err(ConfigError { problems });
         };
+        let counters = Counters::new(self.key_value.clone(), Arc::clone(&runtime.clock));
         let mut contracts = Contracts::default();
         for feature in &self.features {
             feature.contracts(&mut contracts);
@@ -378,6 +404,8 @@ impl AuthBuilder<BaseUrl, WithStore> {
             features: self.features,
             contracts,
             sessions: self.sessions,
+            rate_limits: self.rate_limits,
+            counters,
         })))
     }
 }

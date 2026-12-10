@@ -1,0 +1,327 @@
+//! The scenarios of the rate limits, the lock for unknown browsers and the
+//! counters over the key-value port (ARC-7, STO-8).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+mod world;
+
+use core::net::IpAddr;
+use core::time::Duration;
+use std::sync::Arc;
+
+use pqauth_core::limits::{
+    Limit, LockPolicy, RateLimits, check_password_lock, count_password_failure, limit_address,
+    limit_identifier,
+};
+use pqauth_core::ports::{BoxFuture, KeyValue, KvError};
+use pqauth_core::route::RateClass;
+use pqauth_core::{AuthError, Caller, ErrorCode};
+use pqauth_testkit::{MemoryKeyValue, now_or_never};
+use pqauth_types::{Secret, UserId};
+use world::World;
+
+const MINUTE: Duration = Duration::from_mins(1);
+
+fn from(address: &str) -> Caller {
+    Caller {
+        client_address: Some(address.parse::<IpAddr>().unwrap()),
+        ..Caller::default()
+    }
+}
+
+fn address(world: &World, caller: Caller, class: RateClass) -> Result<(), AuthError> {
+    now_or_never(limit_address(&world.cx(caller), class)).unwrap()
+}
+
+/// Sends `count` requests of `class` from `caller`, and gives the result of each one.
+fn burst(
+    world: &World,
+    caller: &str,
+    class: RateClass,
+    count: usize,
+) -> Vec<Result<(), ErrorCode>> {
+    (0..count)
+        .map(|_| address(world, from(caller), class).map_err(|error| error.code()))
+        .collect()
+}
+
+#[test]
+fn arc_7_the_credential_class_permits_5_requests_in_a_minute_for_each_address() {
+    let world = World::new();
+    let results = burst(&world, "192.0.2.7", RateClass::Credential, 6);
+    assert_eq!(results[..5], [Ok(()); 5]);
+    assert_eq!(results[5], Err(ErrorCode::RateLimited));
+    assert_eq!(
+        burst(&world, "192.0.2.8", RateClass::Credential, 1),
+        [Ok(())]
+    );
+    world.advance(MINUTE);
+    assert_eq!(
+        burst(&world, "192.0.2.7", RateClass::Credential, 1),
+        [Ok(())]
+    );
+}
+
+#[test]
+fn arc_7_each_class_has_the_default_limit_of_the_record() {
+    let limits = RateLimits::default();
+    assert_eq!(limits.credential, Limit::new(5, MINUTE));
+    assert_eq!(limits.send, Limit::new(3, MINUTE));
+    assert_eq!(limits.default, Limit::new(100, Duration::from_secs(10)));
+    let world = World::new();
+    let send = burst(&world, "192.0.2.7", RateClass::Send, 4);
+    assert_eq!(send[3], Err(ErrorCode::RateLimited));
+    let default = burst(&world, "192.0.2.7", RateClass::Default, 101);
+    assert_eq!(default[99], Ok(()));
+    assert_eq!(default[100], Err(ErrorCode::RateLimited));
+}
+
+#[test]
+fn arc_7_each_class_has_its_own_counter() {
+    let world = World::new();
+    burst(&world, "192.0.2.7", RateClass::Credential, 5);
+    assert_eq!(burst(&world, "192.0.2.7", RateClass::Send, 1), [Ok(())]);
+}
+
+#[test]
+fn arc_7_the_application_can_configure_the_limit_of_a_class() {
+    let world = World::with(|builder| {
+        builder.rate_limits(RateLimits {
+            credential: Limit::new(2, MINUTE),
+            ..RateLimits::default()
+        })
+    });
+    let results = burst(&world, "192.0.2.7", RateClass::Credential, 3);
+    assert_eq!(results[2], Err(ErrorCode::RateLimited));
+}
+
+#[test]
+fn arc_7_a_refused_request_gives_the_time_for_retry_after() {
+    let world = World::new();
+    burst(&world, "192.0.2.7", RateClass::Credential, 5);
+    let error = address(&world, from("192.0.2.7"), RateClass::Credential).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::RateLimited);
+    assert_eq!(error.retry_after(), Some(MINUTE));
+}
+
+#[test]
+fn arc_7_requests_with_no_client_address_share_one_bucket_for_each_class() {
+    let world = World::new();
+    for _ in 0..5 {
+        address(&world, Caller::default(), RateClass::Credential).unwrap();
+    }
+    let error = address(&world, Caller::default(), RateClass::Credential).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::RateLimited);
+}
+
+/// A key-value port that many `Auth` values share, as many instances share one store.
+#[derive(Clone)]
+struct Shared(Arc<MemoryKeyValue>);
+
+impl KeyValue for Shared {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, KvError>> {
+        self.0.get(key)
+    }
+
+    fn set<'a>(
+        &'a self,
+        key: &'a str,
+        value: &'a [u8],
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<(), KvError>> {
+        self.0.set(key, value, ttl)
+    }
+
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), KvError>> {
+        self.0.delete(key)
+    }
+
+    fn increment<'a>(
+        &'a self,
+        key: &'a str,
+        window: Duration,
+    ) -> BoxFuture<'a, Result<u64, KvError>> {
+        self.0.increment(key, window)
+    }
+}
+
+/// A key-value port that cannot connect to its store.
+struct Down;
+
+impl KeyValue for Down {
+    fn get<'a>(&'a self, _key: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, KvError>> {
+        Box::pin(async { Err(KvError::Unavailable) })
+    }
+
+    fn set<'a>(
+        &'a self,
+        _key: &'a str,
+        _value: &'a [u8],
+        _ttl: Duration,
+    ) -> BoxFuture<'a, Result<(), KvError>> {
+        Box::pin(async { Err(KvError::Unavailable) })
+    }
+
+    fn delete<'a>(&'a self, _key: &'a str) -> BoxFuture<'a, Result<(), KvError>> {
+        Box::pin(async { Err(KvError::Unavailable) })
+    }
+
+    fn increment<'a>(
+        &'a self,
+        _key: &'a str,
+        _window: Duration,
+    ) -> BoxFuture<'a, Result<u64, KvError>> {
+        Box::pin(async { Err(KvError::Unavailable) })
+    }
+}
+
+#[test]
+fn sto_8_two_instances_that_share_the_key_value_store_share_the_counts() {
+    let first = World::new();
+    let store = Shared(Arc::new(MemoryKeyValue::new(Arc::new(
+        first.ports.clock.clone(),
+    ))));
+    let one = World::with_ports(first.ports.clone(), |builder| {
+        builder.key_value(store.clone())
+    });
+    let two = World::with_ports(first.ports.clone(), |builder| {
+        builder.key_value(store.clone())
+    });
+    burst(&one, "192.0.2.7", RateClass::Credential, 3);
+    let results = burst(&two, "192.0.2.7", RateClass::Credential, 3);
+    assert_eq!(results, [Ok(()), Ok(()), Err(ErrorCode::RateLimited)]);
+}
+
+#[test]
+fn sto_8_when_the_store_is_not_available_the_instance_uses_its_own_counters() {
+    let world = World::with(|builder| builder.key_value(Down));
+    let results = burst(&world, "192.0.2.7", RateClass::Credential, 6);
+    assert_eq!(results[..5], [Ok(()); 5]);
+    assert_eq!(results[5], Err(ErrorCode::RateLimited));
+}
+
+fn identifier(world: &World, caller: &str, name: &str) -> Result<(), ErrorCode> {
+    now_or_never(limit_identifier(&world.cx(from(caller)), name))
+        .unwrap()
+        .map_err(|error| error.code())
+}
+
+#[test]
+fn arc_7_the_identifier_limit_stops_a_distributed_attack_on_one_account() {
+    let world = World::new();
+    assert_eq!(RateLimits::default().identifier, Limit::new(10, MINUTE));
+    for n in 0..10 {
+        let caller = format!("192.0.2.{n}");
+        assert_eq!(identifier(&world, &caller, "ada@example.com"), Ok(()));
+    }
+    assert_eq!(
+        identifier(&world, "198.51.100.1", "ADA@example.com"),
+        Err(ErrorCode::RateLimited)
+    );
+    assert_eq!(
+        identifier(&world, "198.51.100.1", "bob@example.com"),
+        Ok(())
+    );
+}
+
+fn fail(world: &World, name: &str, times: usize) {
+    for _ in 0..times {
+        now_or_never(count_password_failure(&world.cx(from("192.0.2.7")), name))
+            .unwrap()
+            .unwrap();
+    }
+}
+
+fn lock(world: &World, caller: Caller, name: &str, user: Option<UserId>) -> Result<(), AuthError> {
+    now_or_never(check_password_lock(&world.cx(caller), name, user)).unwrap()
+}
+
+#[test]
+fn arc_7_ten_wrong_passwords_in_15_minutes_lock_password_sign_in_for_15_minutes() {
+    let world = World::new();
+    let user = world.user(1);
+    fail(&world, "user1@example.com", 9);
+    assert!(lock(&world, from("192.0.2.7"), "user1@example.com", Some(user)).is_ok());
+    fail(&world, "user1@example.com", 1);
+    let error = lock(&world, from("192.0.2.7"), "user1@example.com", Some(user)).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::RateLimited);
+    assert_eq!(error.retry_after(), Some(15 * MINUTE));
+    world.advance(5 * MINUTE);
+    let error = lock(&world, from("192.0.2.9"), "user1@example.com", Some(user)).unwrap_err();
+    assert_eq!(error.retry_after(), Some(10 * MINUTE));
+    world.advance(10 * MINUTE);
+    assert!(lock(&world, from("192.0.2.7"), "user1@example.com", Some(user)).is_ok());
+}
+
+#[test]
+fn arc_7_failures_out_of_the_window_do_not_lock() {
+    let world = World::new();
+    fail(&world, "ada@example.com", 9);
+    world.advance(15 * MINUTE);
+    fail(&world, "ada@example.com", 1);
+    assert!(lock(&world, from("192.0.2.7"), "ada@example.com", None).is_ok());
+}
+
+#[test]
+fn arc_7_a_known_browser_is_exempt_from_the_lock() {
+    let world = World::new();
+    let user = world.user(1);
+    let device = world.sign_in(user).device.unwrap();
+    fail(&world, "user1@example.com", 10);
+    let known = Caller {
+        known_device: Some(Secret::new(device.expose_secret().to_owned())),
+        ..from("192.0.2.7")
+    };
+    assert!(lock(&world, known, "user1@example.com", Some(user)).is_ok());
+    let other = world.user(2);
+    let wrong_account = Caller {
+        known_device: Some(Secret::new(device.expose_secret().to_owned())),
+        ..from("192.0.2.7")
+    };
+    fail(&world, "user2@example.com", 10);
+    let error = lock(&world, wrong_account, "user2@example.com", Some(other)).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::RateLimited);
+}
+
+#[test]
+fn arc_7_the_lock_response_for_an_unknown_identifier_is_the_same_as_for_a_known_identifier() {
+    let world = World::new();
+    let user = world.user(1);
+    fail(&world, "user1@example.com", 10);
+    fail(&world, "nobody@example.com", 10);
+    let known = lock(&world, from("192.0.2.7"), "user1@example.com", Some(user)).unwrap_err();
+    let unknown = lock(&world, from("192.0.2.7"), "nobody@example.com", None).unwrap_err();
+    assert_eq!(known.code(), unknown.code());
+    assert_eq!(known.retry_after(), unknown.retry_after());
+    assert_eq!(known.detail(), unknown.detail());
+    assert_eq!(format!("{known}"), format!("{unknown}"));
+}
+
+#[test]
+fn arc_7_the_application_can_configure_the_lock() {
+    let world = World::with(|builder| {
+        builder.rate_limits(RateLimits {
+            lock: LockPolicy {
+                failures: 3,
+                window: MINUTE,
+                duration: 2 * MINUTE,
+            },
+            ..RateLimits::default()
+        })
+    });
+    assert_eq!(
+        RateLimits::default().lock,
+        LockPolicy {
+            failures: 10,
+            window: 15 * MINUTE,
+            duration: 15 * MINUTE,
+        }
+    );
+    fail(&world, "ada@example.com", 3);
+    let error = lock(&world, from("192.0.2.7"), "ada@example.com", None).unwrap_err();
+    assert_eq!(error.retry_after(), Some(2 * MINUTE));
+}

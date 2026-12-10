@@ -225,7 +225,7 @@ fn needs_confirmation(method: AuthMethod) -> bool {
 }
 
 /// Gives the known device of the browser for `user`, if the cookie holds a valid token (SES-10).
-async fn known_device(
+pub(crate) async fn known_device(
     cx: &Cx<'_>,
     user: UserId,
     now: Timestamp,
