@@ -11,7 +11,7 @@ use std::process::Command;
 /// The store crate that the check packs.
 pub const PACKAGE: &str = "pqauth-store-postgres";
 
-/// The workspace crates that the store crate needs. They are not on crates.io yet.
+/// The workspace crates that the store crate depends on. They are not on crates.io yet.
 /// Thus the check packs them with the store crate, and the sample application
 /// patches each one to its packed files.
 pub const INTERNAL_DEPENDENCIES: [&str; 6] = [
