@@ -54,7 +54,7 @@
 <tbody>
 <tr><td>Workspace skeleton, lints, <code>deny.toml</code>, <code>cargo vet</code> baseline, and a CI matrix that includes wasm32</td><td>An empty crate in each tier compiles on all targets. The graph check and the quarantine check run.</td></tr>
 <tr><td><code>pqauth-types</code>, <code>pqauth-rt</code>, <code>pqauth-codec</code></td><td>Code for identifiers, timestamps, cookies, forms and redirect targets, with property tests and fuzz targets. The future alias and the three foundation port traits.</td></tr>
-<tr><td><code>pqauth-crypto</code> with both backends</td><td>ACVP and Wycheproof vectors pass on RustCrypto (native and wasm32) and aws-lc-rs. The test across the two backends passes. The golden files for envelopes and tokens are in the repository.</td></tr>
+<tr><td><code>pqauth-crypto</code></td><td>ACVP and Wycheproof vectors pass on RustCrypto (native and wasm32). The golden files for envelopes and tokens are in the repository.</td></tr>
 <tr><td><code>pqauth-jose</code></td><td>Tokens go in both directions with <code>jose</code> on Node and with the standard library of Go in CI</td></tr>
 <tr><td>The proof of the store build: a store crate with one table and one SQL file. Also the Nix flake, and the <code>xtask</code> that starts the Postgres binary.</td><td>A sample application builds from the packed crate with no database (<a href="09-assurance.html#QA-12">QA-12</a>, step 5). The test database starts and stops with no container (<a href="09-assurance.html#QA-16">QA-16</a>).</td></tr>
 </tbody></table></div>
@@ -103,7 +103,7 @@
 <p>We release 1.0 only when the conditions in <a href="09-assurance.html#QA-8">QA-8</a> are true. The conditions are these:</p>
 <ul>
   <li>An independent security review.</li>
-  <li>A decided position on the audit status of the default ML-DSA backend.</li>
+  <li>A decided position on the audit status of the ML-DSA backend.</li>
   <li>Formats that do not change.</li>
   <li>A published security policy, with a private channel for reports.</li>
   <li>A period of pre-release use.</li>
@@ -113,7 +113,7 @@
 <div class="scroll"><table>
 <thead><tr><th>Risk</th><th>Effect if it happens</th><th>How we decrease the risk</th></tr></thead>
 <tbody>
-<tr><td>A vulnerability in <code>ml-dsa</code></td><td>Forged tokens</td><td>Vector tests, a second backend, a short life for tokens, tools for key rotation, and monitoring of advisories</td></tr>
+<tr><td>A vulnerability in <code>ml-dsa</code></td><td>Forged tokens</td><td>Vector tests, two outside verifiers, a short life for tokens, tools for key rotation, and monitoring of advisories</td></tr>
 <tr><td>Relying parties cannot verify ML-DSA</td><td>It is difficult for applications to adopt the provider feature.</td><td>Opaque tokens with introspection as an option, the userinfo endpoint, and a published interop table. We do not give a symmetric fallback (<a href="features/oauth-provider.html#OAP-4">OAP-4</a>).</td></tr>
 <tr><td>ML-DSA passkeys stay rare for years.</td><td>For that time, sign-in that resists phishing depends on the classical interop crate.</td><td>Classical passkeys are only a second factor (<a href="features/passkeys.html#PKY-8">PKY-8</a>). Device confirmation protects deployments that enable no interop crate (<a href="features/sessions.html#SES-10">SES-10</a>).</td></tr>
 <tr><td>Device confirmation causes problems for users who read email on a different device.</td><td>Applications disable it and lose the protection.</td><td>Clear text in errors and emails. The relaxed mode is explicit, and pqauth reports it. Passkeys in milestone 2 give a better solution.</td></tr>

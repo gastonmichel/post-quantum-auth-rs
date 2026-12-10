@@ -151,7 +151,6 @@ credentials = ["dep:pqauth-credentials",
   <tr><td><code>oauth-client</code>, <code>passwordless</code>, <code>two-factor</code>, <code>tokens</code>, <code>api-keys</code>, <code>organizations</code>, <code>admin</code>, <code>oauth-provider</code></td><td>the feature crate with the same name</td><td>off</td></tr>
   <tr><td><code>organization-api-keys</code></td><td>pqauth-organization-api-keys. It also enables <code>organizations</code>.</td><td>off</td></tr>
   <tr><td><code>postgres</code>, <code>sqlite</code>, <code>d1</code></td><td>pqauth-store-postgres, pqauth-store-sqlite or pqauth-store-d1, with the SQL of each enabled feature</td><td>off</td></tr>
-  <tr><td><code>backend-aws-lc</code></td><td>aws-lc-rs for ML-DSA, SHA-2, HMAC and HKDF (native only)</td><td>off</td></tr>
   <tr><td><code>passkeys</code> (milestone 2), <code>sso</code>, <code>scim</code> (both in milestone 3)</td><td>the feature crate with the same name</td><td>off</td></tr>
   <tr><td><code>interop-classical-jose</code>, <code>interop-classical-webauthn</code> (both in milestone 2)</td><td>the quarantined verify-only crates</td><td>off</td></tr>
   <tr><td><code>tracing</code></td><td>instrumentation for spans and events</td><td>off</td></tr>
@@ -199,11 +198,11 @@ pedantic = { level = "warn", priority = -1 }</code></pre>
   <div class="scroll"><table>
   <thead><tr><th>Target</th><th>Tiers that CI builds</th><th>Crypto backend</th><th>CI</th></tr></thead>
   <tbody>
-  <tr><td><code>x86_64-unknown-linux-gnu</code>, <code>aarch64-unknown-linux-gnu</code></td><td>all</td><td>RustCrypto, or aws-lc-rs (optional)</td><td>build, test, both backends</td></tr>
-  <tr><td><code>aarch64-apple-darwin</code>, <code>x86_64-pc-windows-msvc</code></td><td>none</td><td>RustCrypto, or aws-lc-rs (optional)</td><td>No CI job. We expect that the crates build and operate on these targets, because no first-party code is specific to an operating system. The documentation says that CI does not test them. You confirmed this on 2026-12-09.</td></tr>
-  <tr><td><code>wasm32-unknown-unknown</code></td><td>foundation, kernel, features, interop, Workers adapters, D1 and KV stores</td><td>RustCrypto only (<code>backend-aws-lc</code> is a compile error)</td><td>build, and integration tests in a local Workers runtime, on a Linux runner</td></tr>
+  <tr><td><code>x86_64-unknown-linux-gnu</code>, <code>aarch64-unknown-linux-gnu</code></td><td>all</td><td>RustCrypto</td><td>build, test</td></tr>
+  <tr><td><code>aarch64-apple-darwin</code>, <code>x86_64-pc-windows-msvc</code></td><td>none</td><td>RustCrypto</td><td>No CI job. We expect that the crates build and operate on these targets, because no first-party code is specific to an operating system. The documentation says that CI does not test them. You confirmed this on 2026-12-09.</td></tr>
+  <tr><td><code>wasm32-unknown-unknown</code></td><td>foundation, kernel, features, interop, Workers adapters, D1 and KV stores</td><td>RustCrypto</td><td>build, and integration tests in a local Workers runtime, on a Linux runner</td></tr>
   </tbody></table></div>
-  <p>Each part of this record follows from a decision that you made: CI only on Linux (2026-12-08), the two targets with no CI job (2026-12-09), the backends (<a href="04-cryptography.html#CRY-1">CRY-1</a>) and the MSRV (<a href="#WS-4">WS-4</a>). Thus the record is agreed.</p>
+  <p>Each part of this record follows from a decision that you made: CI only on Linux (2026-12-08), the two targets with no CI job (2026-12-09), the backend (<a href="04-cryptography.html#CRY-1">CRY-1</a>) and the MSRV (<a href="#WS-4">WS-4</a>). Thus the record is agreed.</p>
 </article>
 
 <article class="decision" id="WS-7">

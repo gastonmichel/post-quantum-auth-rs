@@ -56,7 +56,7 @@
 <tr><td><a href="03-dependencies.html#DEP-1"><code>DEP-1</code></a></td><td>An allowlist for direct dependencies, and gates for each crate in the lockfile</td><td>Dependency policy</td></tr>
 <tr><td><a href="03-dependencies.html#DEP-2"><code>DEP-2</code></a></td><td>Established crates for standard formats, and in-house error types</td><td>Dependency policy</td></tr>
 <tr><td><a href="03-dependencies.html#DEP-3"><code>DEP-3</code></a></td><td>CI applies supply-chain gates</td><td>Dependency policy</td></tr>
-<tr><td><a href="04-cryptography.html#CRY-1"><code>CRY-1</code></a></td><td>RustCrypto is the default, and aws-lc-rs is an opt-in native backend</td><td>Cryptography</td></tr>
+<tr><td><a href="04-cryptography.html#CRY-1"><code>CRY-1</code></a></td><td>RustCrypto is the only cryptographic backend</td><td>Cryptography</td></tr>
 <tr><td><a href="04-cryptography.html#CRY-2"><code>CRY-2</code></a></td><td>One sealed suite, and no CNSA 2.0 build</td><td>Cryptography</td></tr>
 <tr><td><a href="04-cryptography.html#CRY-3"><code>CRY-3</code></a></td><td>A versioned root key ring, and each derived key rotates with it</td><td>Cryptography</td></tr>
 <tr><td><a href="04-cryptography.html#CRY-4"><code>CRY-4</code></a></td><td>ML-DSA signing keys: sealed 32-byte seeds in the database, or an external signer</td><td>Cryptography</td></tr>
@@ -132,7 +132,7 @@
 <tr><td><a href="08-adapters.html#ADP-18"><code>ADP-18</code></a></td><td>Three email connectors in milestone 1: Resend, AWS SES and Cloudflare</td><td>Adapters and runtimes</td></tr>
 <tr><td><a href="08-adapters.html#ADP-19"><code>ADP-19</code></a></td><td>Cloudflare email has a REST client and a transport for the Workers binding</td><td>Adapters and runtimes</td></tr>
 <tr><td><a href="08-adapters.html#ADP-20"><code>ADP-20</code></a></td><td>The renderer has one function for each message type, and each function has a default</td><td>Adapters and runtimes</td></tr>
-<tr><td><a href="09-assurance.html#QA-1"><code>QA-1</code></a></td><td>Cryptography: known answers, two backends, outside verifiers</td><td>Assurance and testing</td></tr>
+<tr><td><a href="09-assurance.html#QA-1"><code>QA-1</code></a></td><td>Cryptography: known answers and outside verifiers</td><td>Assurance and testing</td></tr>
 <tr><td><a href="09-assurance.html#QA-2"><code>QA-2</code></a></td><td>Fuzz tests for the parsers</td><td>Assurance and testing</td></tr>
 <tr><td><a href="09-assurance.html#QA-3"><code>QA-3</code></a></td><td>One conformance suite for the store runs against each database</td><td>Assurance and testing</td></tr>
 <tr><td><a href="09-assurance.html#QA-4"><code>QA-4</code></a></td><td>Behavior tests use the real HTTP service with fake ports</td><td>Assurance and testing</td></tr>
