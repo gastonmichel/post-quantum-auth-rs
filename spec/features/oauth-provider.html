@@ -158,7 +158,7 @@
   <ul>
     <li>No <code>prompt</code> and no <code>max_age</code>: an ordinary authorization. Each valid session satisfies it.</li>
     <li><code>prompt=login</code>: <code>authenticated_at</code> must be later than the time when the server stored the request.</li>
-    <li><code>max_age</code>: <code>authenticated_at</code> must be at most <code>max_age</code> seconds before the <code>continue</code> call.</li>
+    <li><code>max_age</code>: <code>authenticated_at</code> must be at most <code>max_age</code> seconds before the time when the server stored the request. Thus a sign-in after the request always satisfies it, also for <code>max_age=0</code>.</li>
     <li><code>prompt=none</code>: the answer is never <code>sign_in_required</code>. If the session does not satisfy the request, the redirect contains <code>login_required</code> (step 4).</li>
   </ul>
   <p><strong>Amended 2026-12-07</strong> for the Strict session cookie. Before this change, <code>authorize</code> itself decided where to go next: sign-in, consent, or directly back to the client. The change costs one more page load for a user who is already signed in and who already gave consent.</p>
