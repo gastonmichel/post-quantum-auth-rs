@@ -274,6 +274,9 @@ async fn rotate(cx: &Cx<'_>, method: Option<MethodRecord>) -> Result<IssuedSessi
     let token = new_token(auth, TokenKind::Session)?;
     let fresh_assurance = match method {
         Some(record) if matches!(record.method, AuthMethod::Totp | AuthMethod::RecoveryCode) => 2,
+        Some(record) if record.method == AuthMethod::EmailCode => {
+            email_code_assurance(cx, resolved).await?
+        }
         Some(_) => 1,
         None => session.fresh_assurance,
     };
@@ -303,6 +306,30 @@ async fn rotate(cx: &Cx<'_>, method: Option<MethodRecord>) -> Result<IssuedSessi
         assurance: rotation.assurance,
         device: None,
     })
+}
+
+/// Gives the assurance of a step-up with an email code (SES-4, SES-5, TFA-6).
+///
+/// The email code is a second factor only when the session has a first
+/// factor that is not an email code. Then the two factors are independent,
+/// and the step-up has assurance 2. Else it has assurance 1.
+async fn email_code_assurance(cx: &Cx<'_>, resolved: &ResolvedSession) -> Result<u8, AuthError> {
+    let sessions = cx
+        .auth()
+        .store()
+        .list_sessions(resolved.user.id, now(cx.auth())?)
+        .await?;
+    let independent = sessions
+        .iter()
+        .filter(|(session, _)| session.id == resolved.session.id)
+        .flat_map(|(_, methods)| methods)
+        .any(|record| {
+            matches!(
+                record.method,
+                AuthMethod::Password | AuthMethod::EmailLink | AuthMethod::Provider
+            )
+        });
+    Ok(if independent { 2 } else { 1 })
 }
 
 crate::described! {

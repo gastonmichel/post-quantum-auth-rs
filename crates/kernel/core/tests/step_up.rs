@@ -166,6 +166,53 @@ fn ses_5_step_up_must_match_the_route() {
     assert_eq!(cx.session().unwrap().session.fresh_assurance, 2);
 }
 
+/// Signs `user` in with `method` in a known browser, and gives the session token.
+fn signed_in_with(world: &World, user: pqauth_types::UserId, method: AuthMethod) -> String {
+    let device = world.sign_in(user).device.unwrap();
+    let caller = Caller {
+        known_device: Some(pqauth_types::Secret::new(device.expose_secret().to_owned())),
+        ..Caller::default()
+    };
+    let attempt = Authenticated::new(user).method(method, Strength::Symmetric);
+    let Ok(SignInOutcome::Complete(issued)) = world.complete(&world.cx(caller), attempt) else {
+        panic!("the sign-in did not complete");
+    };
+    issued.token.expose_secret().to_owned()
+}
+
+fn email_code_step_up(world: &World, token: &str) -> String {
+    world.advance(16 * MINUTE);
+    let cx = world.cx_with_token(token);
+    let renewed = now_or_never(step_up(&cx, AuthMethod::EmailCode, Strength::Symmetric))
+        .unwrap()
+        .unwrap();
+    renewed.token.expose_secret().to_owned()
+}
+
+#[test]
+fn ses_5_tfa_6_an_email_code_step_up_after_another_first_factor_is_a_second_factor() {
+    let world = World::new();
+    let user = world.user(1);
+    let token = signed_in_with(&world, user, AuthMethod::Password);
+    let token = email_code_step_up(&world, &token);
+    let cx = world.cx_with_token(&token);
+    assert_eq!(cx.session().unwrap().session.fresh_assurance, 2);
+    assert!(require(&cx, Requirement::FreshSecondFactor).is_ok());
+}
+
+#[test]
+fn ses_5_tfa_6_an_email_code_step_up_is_not_a_second_factor_when_the_email_code_is_the_first_factor()
+ {
+    let world = World::new();
+    let user = world.user(1);
+    let token = signed_in_with(&world, user, AuthMethod::EmailCode);
+    let token = email_code_step_up(&world, &token);
+    let cx = world.cx_with_token(&token);
+    assert_eq!(cx.session().unwrap().session.fresh_assurance, 1);
+    let error = require(&cx, Requirement::FreshSecondFactor).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::ReauthenticationRequired);
+}
+
 #[test]
 fn ses_5_a_wrong_answer_to_a_step_up_keeps_the_token() {
     let world = World::with(|builder| builder.feature(TwoFactor));
