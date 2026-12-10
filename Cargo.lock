@@ -952,6 +952,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqauth-store-sql"
+version = "0.0.0"
+dependencies = [
+ "pqauth-core",
+ "pqauth-crypto",
+ "pqauth-types",
+]
+
+[[package]]
 name = "pqauth-testkit"
 version = "0.0.0"
 dependencies = [
