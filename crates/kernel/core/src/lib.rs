@@ -9,4 +9,5 @@
     )
 )]
 
+pub mod mail;
 pub mod ports;
