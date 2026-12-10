@@ -496,6 +496,14 @@ mod tests {
         );
     }
 
+    /// The password row stores this version in `pepper_version`.
+    #[test]
+    fn cry_9_the_pepper_version_is_the_version_of_its_root_key() {
+        let ring = ring(&[1, 2]);
+        assert_eq!(Pepper::current(&ring).unwrap().version(), 2);
+        assert_eq!(Pepper::at(&ring, 1).unwrap().version(), 1);
+    }
+
     #[test]
     fn cry_9_a_pepper_of_a_missing_version_gives_an_error() {
         assert_eq!(
