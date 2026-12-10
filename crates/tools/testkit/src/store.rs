@@ -45,6 +45,15 @@ impl State {
             .filter(|row| !row.deleted)
             .map(|row| &row.user)
     }
+
+    /// The constraints of a new challenge row: a new identifier, and a user that
+    /// exists, as the foreign key of the schema (STO-14).
+    fn challenge_is_valid(&self, challenge: &Challenge) -> bool {
+        !self.challenges.contains_key(&challenge.id)
+            && challenge
+                .user_id
+                .is_none_or(|user| self.users.contains_key(&user))
+    }
 }
 
 fn live(session: &Session, now: Timestamp) -> bool {
@@ -328,7 +337,7 @@ impl ChallengeStore for MemoryStore {
         challenge: &'a Challenge,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         let mut state = self.lock();
-        if state.challenges.contains_key(&challenge.id) {
+        if !state.challenge_is_valid(challenge) {
             return ready(Err(StoreError::Constraint));
         }
         state.challenges.insert(challenge.id, challenge.clone());
@@ -341,7 +350,10 @@ impl ChallengeStore for MemoryStore {
         pending: &'a PendingSignIn,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         let mut state = self.lock();
-        if state.challenges.contains_key(&challenge.id) {
+        let unknown_device = pending
+            .known_device
+            .is_some_and(|id| !state.devices.contains_key(&id));
+        if !state.challenge_is_valid(challenge) || unknown_device {
             return ready(Err(StoreError::Constraint));
         }
         state.challenges.insert(challenge.id, challenge.clone());
