@@ -121,6 +121,11 @@ pub fn package_args() -> Vec<&'static str> {
 /// extracted crate, and it is its own workspace.
 #[must_use]
 pub fn sample_manifest(version: &str) -> String {
+    let patches: Vec<String> = INTERNAL_DEPENDENCIES
+        .iter()
+        .map(|name| format!("{name} = {{ path = \"../{name}-{version}\" }}\n"))
+        .collect();
+    let patches = patches.concat();
     format!(
         "[package]\n\
          name = \"sample-application\"\n\
@@ -133,11 +138,7 @@ pub fn sample_manifest(version: &str) -> String {
          [dependencies]\n\
          {PACKAGE} = {{ path = \"../{PACKAGE}-{version}\" }}\n\
          \n\
-         [patch.crates-io]\n{}",
-        INTERNAL_DEPENDENCIES
-            .iter()
-            .map(|name| format!("{name} = {{ path = \"../{name}-{version}\" }}\n"))
-            .collect::<String>()
+         [patch.crates-io]\n{patches}"
     )
 }
 
