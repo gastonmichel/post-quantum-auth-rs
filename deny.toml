@@ -16,7 +16,7 @@ yanked = "deny"
 [licenses]
 version = 2
 # Only permissive licenses (DEP-3).
-allow = ["MIT", "Apache-2.0", "Unicode-3.0", "NCSA", "ISC", "BSD-3-Clause", "Zlib"]
+allow = ["MIT", "Apache-2.0", "Unicode-3.0", "NCSA", "Zlib"]
 confidence-threshold = 0.93
 
 [sources]
