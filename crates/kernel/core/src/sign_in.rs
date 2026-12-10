@@ -421,7 +421,16 @@ pub fn sign_in_reply(
     let browser = cx.caller().transport == Transport::Cookie;
     match outcome {
         SignInOutcome::Complete(mut issued) => {
-            let device = issued.device.take();
+            let device = issued
+                .device
+                .take()
+                .map(|token| token.expose_secret().to_owned());
+            let extended = cx
+                .caller()
+                .known_device
+                .as_ref()
+                .filter(|_| browser && issued.device_extended)
+                .map(|sent| sent.expose_secret().clone());
             let body = SignInOutput {
                 status: SignInStatus::Complete,
                 user: Some(UserView::from(&issued.user)),
@@ -441,10 +450,10 @@ pub fn sign_in_reply(
                     max_age: Duration::ZERO,
                 });
             }
-            if let Some(device) = device {
+            if let Some(device) = device.or(extended) {
                 reply.effects.client_state.push(ClientState {
                     name: DEVICE_COOKIE,
-                    value: Some(device.expose_secret().to_owned()),
+                    value: Some(device),
                     max_age: cx.auth().session_config().known_device_lifetime,
                 });
             }

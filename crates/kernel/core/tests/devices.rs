@@ -375,6 +375,27 @@ fn ses_11_a_known_device_expires_90_days_after_its_last_use() {
 }
 
 #[test]
+fn ses_11_a_sign_in_on_a_known_browser_sets_the_same_device_cookie_again_for_90_days() {
+    let world = World::new();
+    let user = world.user(1);
+    let browser = known_browser(&world, user);
+    let sent = browser.device.clone().unwrap();
+    world.advance(30 * DAY);
+    let cx = world.cx(browser.caller());
+    let outcome = world.complete(&cx, password(user)).unwrap();
+    let reply = sign_in_reply(&cx, outcome).unwrap();
+    let cookie = reply
+        .effects
+        .client_state
+        .iter()
+        .find(|state| state.name == DEVICE_COOKIE)
+        .expect("the reply does not set the device cookie again");
+    assert_eq!(cookie.value.as_deref(), Some(sent.as_str()));
+    assert_eq!(cookie.max_age, 90 * DAY);
+    assert_eq!(world.ports.store.devices(user).len(), 1);
+}
+
+#[test]
 fn api_4_the_known_device_cookie_has_its_name_and_a_life_of_90_days() {
     let world = World::new();
     let user = world.user(1);

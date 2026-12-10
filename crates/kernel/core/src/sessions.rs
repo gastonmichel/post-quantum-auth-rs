@@ -134,6 +134,7 @@ pub(crate) async fn issue_session(
         methods: rows.methods.iter().map(|m| m.method).collect(),
         assurance,
         device,
+        device_extended: known_device.is_some(),
     })
 }
 
@@ -305,6 +306,7 @@ async fn rotate(cx: &Cx<'_>, method: Option<MethodRecord>) -> Result<IssuedSessi
         methods: Vec::new(),
         assurance: rotation.assurance,
         device: None,
+        device_extended: false,
     })
 }
 

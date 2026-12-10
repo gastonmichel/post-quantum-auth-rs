@@ -117,6 +117,11 @@ pub struct IssuedSession {
     pub assurance: u8,
     /// A new known-device token for the browser, if the browser was not known (SES-10).
     pub device: Option<SecretToken>,
+    /// `true` when the kernel extended the known device of the request (SES-11).
+    ///
+    /// The kernel has only the digest of that token. Thus the reply sets the
+    /// device cookie again with the token that the caller sent.
+    pub device_extended: bool,
 }
 
 /// A small named value bound to this client, with a lifetime (ARC-2).
