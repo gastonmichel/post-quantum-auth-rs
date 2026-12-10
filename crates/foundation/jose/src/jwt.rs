@@ -346,6 +346,13 @@ mod tests {
     }
 
     #[test]
+    fn tok_3_the_custom_claims_keep_booleans_negative_integers_and_floats() {
+        let values = json!([true, false, -2, 3.5, null]);
+        let claims = check(&with("ext", values.clone())).unwrap();
+        assert_eq!(claims.custom["ext"], values);
+    }
+
+    #[test]
     fn tok_3_the_typ_must_be_the_kind_that_the_caller_expects() {
         let verifier = verifier_at(NOW);
         for typ in [
