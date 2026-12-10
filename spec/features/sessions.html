@@ -143,6 +143,7 @@
   <tbody>
   <tr><td>Password sign-in</td><td>On an unknown browser, confirmation is necessary.</td></tr>
   <tr><td>Email-link sign-in</td><td>The sign-in link itself is bound to the browser. Thus, when the user completes the link, the server signs the user in and marks the browser as known. In the links-only mode, the six-digit code is not available for sign-in (<a href="passwordless.html#PWL-2">PWL-2</a>).</td></tr>
+  <tr><td>Email-code sign-in</td><td>Exempt (decided on 2026-12-10). The code operates only in the browser that asked for it, because of the challenge binding (<a href="../06-http-api.html#API-7">API-7</a>). A confirmation link goes to the same mailbox as the code. Thus it proves nothing new. The browser becomes known when the sign-in completes.</td></tr>
   <tr><td>Social sign-in</td><td>Exempt by default. Refer to <a href="#SES-12">SES-12</a>.</td></tr>
   <tr><td>Sign-up</td><td>If the user completes the verification link in the browser that signed up, the server marks this browser as known. If the user completes the link in a different browser, the server verifies the address and sets the password. It does not mark that browser as known (<a href="credentials.html#CRD-4">CRD-4</a>).</td></tr>
   <tr><td>Password reset</td><td>A password reset clears all known-device tokens, and it also clears sessions. The browser that completes the reset becomes a known device (<a href="credentials.html#CRD-5">CRD-5</a>). On each other browser, the user must confirm the next sign-in again.</td></tr>
