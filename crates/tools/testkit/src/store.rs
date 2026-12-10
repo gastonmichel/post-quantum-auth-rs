@@ -146,6 +146,12 @@ fn ready<'a, T: Send + 'a>(value: T) -> BoxFuture<'a, T> {
 }
 
 impl crate::conformance::ConformanceStore for MemoryStore {
+    type Store = Self;
+
+    fn store(&self) -> &Self {
+        self
+    }
+
     fn mark_user_deleted(&self, id: UserId, _at: Timestamp) -> BoxFuture<'_, ()> {
         self.soft_delete_user(id);
         ready(())

@@ -1,5 +1,11 @@
 //! The cases of `ChallengeStore` (ARC-6, CRY-7, STO-3, STO-12, STO-14).
 
+#[allow(unused_imports)]
+use pqauth_core::{
+    challenge::ChallengeStore as _, device::DeviceStore as _, session::SessionStore as _,
+    user::UserStore as _,
+};
+
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::store::StoreError;
 
@@ -11,10 +17,9 @@ use super::fixtures::{
 use super::join::join_all;
 
 /// STO-12: one batch writes the challenge and its flow row, and one join reads them.
-pub async fn sto_12_create_pending_sign_in_then_find_gives_both_rows<S: ConformanceStore>(
-    store: S,
-) {
-    let ada = given_user(&store, 1).await;
+pub async fn sto_12_create_pending_sign_in_then_find_gives_both_rows<S: ConformanceStore>(case: S) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
     let known = device(1, ada.id);
     store.create_device(&known).await.unwrap();
     let row = Challenge {
@@ -32,8 +37,9 @@ pub async fn sto_12_create_pending_sign_in_then_find_gives_both_rows<S: Conforma
 
 /// STO-18: each nullable column of the challenge and of its flow row reads back as `None`.
 pub async fn sto_18_a_challenge_with_null_columns_reads_back_with_none<S: ConformanceStore>(
-    store: S,
+    case: S,
 ) {
+    let store = case.store();
     let row = Challenge {
         purpose: ChallengePurpose::PasswordReset,
         secret_digest: None,
@@ -50,8 +56,9 @@ pub async fn sto_18_a_challenge_with_null_columns_reads_back_with_none<S: Confor
 pub async fn sto_12_find_pending_sign_in_gives_none_for_a_challenge_with_no_flow_row<
     S: ConformanceStore,
 >(
-    store: S,
+    case: S,
 ) {
+    let store = case.store();
     let row = challenge(1, None);
     store.create_challenge(&row).await.unwrap();
     assert!(store.find_pending_sign_in(row.id).await.unwrap().is_none());
@@ -65,9 +72,10 @@ pub async fn sto_12_find_pending_sign_in_gives_none_for_a_challenge_with_no_flow
 }
 
 /// STO-3: a duplicate identifier aborts the batch, and the first rows stay.
-pub async fn sto_3_a_duplicate_challenge_writes_nothing<S: ConformanceStore>(store: S) {
-    let ada = given_user(&store, 1).await;
-    let first = given_pending(&store, 1, ada.id).await;
+pub async fn sto_3_a_duplicate_challenge_writes_nothing<S: ConformanceStore>(case: S) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let first = given_pending(store, 1, ada.id).await;
     let copy = Challenge {
         max_attempts: 9,
         ..challenge(1, None)
@@ -86,7 +94,8 @@ pub async fn sto_3_a_duplicate_challenge_writes_nothing<S: ConformanceStore>(sto
 }
 
 /// STO-14: the user of a challenge is a foreign key.
-pub async fn sto_14_a_challenge_for_an_unknown_user_is_refused<S: ConformanceStore>(store: S) {
+pub async fn sto_14_a_challenge_for_an_unknown_user_is_refused<S: ConformanceStore>(case: S) {
+    let store = case.store();
     let row = challenge(1, Some(user_id(9)));
     assert_eq!(
         store.create_challenge(&row).await,
@@ -101,9 +110,10 @@ pub async fn sto_14_a_challenge_for_an_unknown_user_is_refused<S: ConformanceSto
 
 /// STO-14: the known device of a pending sign-in is a foreign key.
 pub async fn sto_14_a_pending_sign_in_with_an_unknown_device_is_refused<S: ConformanceStore>(
-    store: S,
+    case: S,
 ) {
-    let ada = given_user(&store, 1).await;
+    let store = case.store();
+    let ada = given_user(store, 1).await;
     let row = challenge(1, Some(ada.id));
     assert_eq!(
         store
@@ -116,9 +126,10 @@ pub async fn sto_14_a_pending_sign_in_with_an_unknown_device_is_refused<S: Confo
 }
 
 /// ARC-6: when N callers claim one challenge at the same time, exactly one wins.
-pub async fn arc_6_exactly_one_of_n_concurrent_claims_wins<S: ConformanceStore>(store: S) {
-    let ada = given_user(&store, 1).await;
-    let row = given_pending(&store, 1, ada.id).await;
+pub async fn arc_6_exactly_one_of_n_concurrent_claims_wins<S: ConformanceStore>(case: S) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let row = given_pending(store, 1, ada.id).await;
     let claims = (0..16)
         .map(|_| store.claim_challenge(row.id, at(1)))
         .collect();
@@ -126,23 +137,21 @@ pub async fn arc_6_exactly_one_of_n_concurrent_claims_wins<S: ConformanceStore>(
     let wins = results.iter().filter(|r| **r == Ok(true)).count();
     let losses = results.iter().filter(|r| **r == Ok(false)).count();
     assert_eq!((wins, losses), (1, 15));
-    assert_eq!(
-        read_challenge(&store, row.id).await.consumed_at,
-        Some(at(1))
-    );
+    assert_eq!(read_challenge(store, row.id).await.consumed_at, Some(at(1)));
 }
 
 /// ARC-6: a claim fails at the expiry, after a claim, and for an unknown challenge.
-pub async fn arc_6_a_claim_fails_at_the_expiry_and_after_a_claim<S: ConformanceStore>(store: S) {
-    let ada = given_user(&store, 1).await;
-    let row = given_pending(&store, 1, ada.id).await;
+pub async fn arc_6_a_claim_fails_at_the_expiry_and_after_a_claim<S: ConformanceStore>(case: S) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let row = given_pending(store, 1, ada.id).await;
     assert_eq!(store.claim_challenge(row.id, at(600)).await, Ok(false));
-    assert_eq!(read_challenge(&store, row.id).await.consumed_at, None);
+    assert_eq!(read_challenge(store, row.id).await.consumed_at, None);
     assert_eq!(store.claim_challenge(row.id, at(599)).await, Ok(true));
     assert_eq!(store.claim_challenge(row.id, at(599)).await, Ok(false));
     // The find gives the consumed challenge.
     assert_eq!(
-        read_challenge(&store, row.id).await.consumed_at,
+        read_challenge(store, row.id).await.consumed_at,
         Some(at(599))
     );
     let unknown = super::fixtures::challenge_id(9);
@@ -153,31 +162,33 @@ pub async fn arc_6_a_claim_fails_at_the_expiry_and_after_a_claim<S: ConformanceS
 pub async fn cry_7_concurrent_failures_never_count_too_low_and_stop_at_the_limit<
     S: ConformanceStore,
 >(
-    store: S,
+    case: S,
 ) {
-    let ada = given_user(&store, 1).await;
-    let row = given_pending(&store, 1, ada.id).await;
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let row = given_pending(store, 1, ada.id).await;
     let failures = (0..8).map(|_| store.count_failure(row.id, at(1))).collect();
     let results = join_all(failures).await;
     assert_eq!(results.iter().filter(|r| **r == Ok(true)).count(), 2);
     assert!(results.iter().all(Result::is_ok));
-    let stored = read_challenge(&store, row.id).await;
+    let stored = read_challenge(store, row.id).await;
     assert_eq!(stored.attempts, 2);
     assert_eq!(stored.consumed_at, Some(at(1)));
 }
 
 /// CRY-7: a consumed or expired challenge counts no more failures.
 pub async fn cry_7_count_failure_stops_after_a_claim_and_at_the_expiry<S: ConformanceStore>(
-    store: S,
+    case: S,
 ) {
-    let ada = given_user(&store, 1).await;
-    let expired = given_pending(&store, 1, ada.id).await;
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let expired = given_pending(store, 1, ada.id).await;
     assert_eq!(store.count_failure(expired.id, at(600)).await, Ok(false));
     assert_eq!(store.count_failure(expired.id, at(599)).await, Ok(true));
-    let stored = read_challenge(&store, expired.id).await;
+    let stored = read_challenge(store, expired.id).await;
     assert_eq!((stored.attempts, stored.consumed_at), (1, None));
-    let claimed = given_pending(&store, 2, ada.id).await;
+    let claimed = given_pending(store, 2, ada.id).await;
     assert_eq!(store.claim_challenge(claimed.id, at(1)).await, Ok(true));
     assert_eq!(store.count_failure(claimed.id, at(2)).await, Ok(false));
-    assert_eq!(read_challenge(&store, claimed.id).await.attempts, 0);
+    assert_eq!(read_challenge(store, claimed.id).await.attempts, 0);
 }

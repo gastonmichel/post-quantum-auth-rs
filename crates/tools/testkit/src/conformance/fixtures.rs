@@ -1,5 +1,11 @@
 //! The rows that the cases of the suite write.
 
+#[allow(unused_imports)]
+use pqauth_core::{
+    challenge::ChallengeStore as _, device::DeviceStore as _, session::SessionStore as _,
+    user::UserStore as _,
+};
+
 use core::net::IpAddr;
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose, PendingSignIn};
@@ -9,7 +15,7 @@ use pqauth_core::store::TokenDigest;
 use pqauth_core::user::User;
 use pqauth_types::{ChallengeId, DeviceId, Email, SessionId, Timestamp, UserId};
 
-use super::ConformanceStore;
+use pqauth_core::Store;
 
 /// A fixed instant of 2026, in Unix microseconds.
 const BASE: i64 = 1_796_460_191_000_000;
@@ -54,7 +60,7 @@ pub(crate) fn user(n: u8, email: Option<&str>) -> User {
 }
 
 /// Creates the user `n` with a unique address, and gives it.
-pub(crate) async fn given_user<S: ConformanceStore>(store: &S, n: u8) -> User {
+pub(crate) async fn given_user<S: Store>(store: &S, n: u8) -> User {
     let user = user(n, Some(&format!("user{n}@example.com")));
     store.create_user(&user, at(0)).await.unwrap();
     user
@@ -104,7 +110,7 @@ pub(crate) fn rows(session: Session, token: u8, methods: Vec<MethodRecord>) -> S
 }
 
 /// Creates the session `n` of `user` with the token digest `n` and one password method.
-pub(crate) async fn given_session<S: ConformanceStore>(store: &S, n: u8, user: UserId) -> Session {
+pub(crate) async fn given_session<S: Store>(store: &S, n: u8, user: UserId) -> Session {
     let session = session(n, user);
     store
         .create_session(&rows(session.clone(), n, vec![password(0)]))
@@ -143,11 +149,7 @@ pub(crate) fn pending(known_device: Option<DeviceId>, binding: u8) -> PendingSig
 }
 
 /// Creates the challenge `n` of `user` with a pending sign-in row.
-pub(crate) async fn given_pending<S: ConformanceStore>(
-    store: &S,
-    n: u8,
-    user: UserId,
-) -> Challenge {
+pub(crate) async fn given_pending<S: Store>(store: &S, n: u8, user: UserId) -> Challenge {
     let challenge = challenge(n, Some(user));
     store
         .create_pending_sign_in(&challenge, &pending(None, 100 + n))
@@ -157,7 +159,7 @@ pub(crate) async fn given_pending<S: ConformanceStore>(
 }
 
 /// Reads the challenge `id` through its pending sign-in row.
-pub(crate) async fn read_challenge<S: ConformanceStore>(store: &S, id: ChallengeId) -> Challenge {
+pub(crate) async fn read_challenge<S: Store>(store: &S, id: ChallengeId) -> Challenge {
     store.find_pending_sign_in(id).await.unwrap().unwrap().0
 }
 

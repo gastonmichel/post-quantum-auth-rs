@@ -1,5 +1,11 @@
 //! The cases of `DeviceStore` (SES-10, SES-11, STO-14).
 
+#[allow(unused_imports)]
+use pqauth_core::{
+    challenge::ChallengeStore as _, device::DeviceStore as _, session::SessionStore as _,
+    user::UserStore as _,
+};
+
 use pqauth_core::device::KnownDevice;
 use pqauth_core::store::StoreError;
 
@@ -8,9 +14,10 @@ use super::fixtures::{assert_same_device, at, device, device_id, given_user, use
 
 /// SES-10: the store gives back the device that it wrote.
 pub async fn ses_10_create_device_then_find_device_gives_the_same_device<S: ConformanceStore>(
-    store: S,
+    case: S,
 ) {
-    let ada = given_user(&store, 1).await;
+    let store = case.store();
+    let ada = given_user(store, 1).await;
     let known = device(1, ada.id);
     store.create_device(&known).await.unwrap();
     let found = store
@@ -22,8 +29,9 @@ pub async fn ses_10_create_device_then_find_device_gives_the_same_device<S: Conf
 }
 
 /// STO-18: each nullable column of the device row reads back as `None`.
-pub async fn sto_18_a_device_with_null_columns_reads_back_with_none<S: ConformanceStore>(store: S) {
-    let ada = given_user(&store, 1).await;
+pub async fn sto_18_a_device_with_null_columns_reads_back_with_none<S: ConformanceStore>(case: S) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
     let known = KnownDevice {
         label: None,
         ip: None,
@@ -43,10 +51,11 @@ pub async fn sto_18_a_device_with_null_columns_reads_back_with_none<S: Conforman
 pub async fn ses_11_find_device_gives_none_at_the_expiry_and_for_a_different_user<
     S: ConformanceStore,
 >(
-    store: S,
+    case: S,
 ) {
-    let ada = given_user(&store, 1).await;
-    let bob = given_user(&store, 2).await;
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
     let known = device(1, ada.id);
     store.create_device(&known).await.unwrap();
     let digest = &known.token_digest;
@@ -77,9 +86,10 @@ pub async fn ses_11_find_device_gives_none_at_the_expiry_and_for_a_different_use
 pub async fn sto_14_create_device_refuses_an_unknown_user_and_a_duplicate_digest<
     S: ConformanceStore,
 >(
-    store: S,
+    case: S,
 ) {
-    let ada = given_user(&store, 1).await;
+    let store = case.store();
+    let ada = given_user(store, 1).await;
     assert_eq!(
         store.create_device(&device(1, user_id(9))).await,
         Err(StoreError::Constraint)
@@ -108,9 +118,10 @@ pub async fn sto_14_create_device_refuses_an_unknown_user_and_a_duplicate_digest
 
 /// SES-11: a use of the device writes the time, the expiry and the address.
 pub async fn ses_11_touch_device_writes_the_time_the_expiry_and_the_address<S: ConformanceStore>(
-    store: S,
+    case: S,
 ) {
-    let ada = given_user(&store, 1).await;
+    let store = case.store();
+    let ada = given_user(store, 1).await;
     let known = device(1, ada.id);
     store.create_device(&known).await.unwrap();
     store
@@ -142,10 +153,11 @@ pub async fn ses_11_touch_device_writes_the_time_the_expiry_and_the_address<S: C
 pub async fn ses_11_list_devices_gives_the_devices_of_the_user_that_do_not_expire<
     S: ConformanceStore,
 >(
-    store: S,
+    case: S,
 ) {
-    let ada = given_user(&store, 1).await;
-    let bob = given_user(&store, 2).await;
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
     let live = device(1, ada.id);
     let ended = KnownDevice {
         expires_at: at(50),
@@ -160,9 +172,10 @@ pub async fn ses_11_list_devices_gives_the_devices_of_the_user_that_do_not_expir
 }
 
 /// SES-10: a user can delete only a device of that user.
-pub async fn ses_10_delete_device_deletes_only_a_device_of_the_user<S: ConformanceStore>(store: S) {
-    let ada = given_user(&store, 1).await;
-    let bob = given_user(&store, 2).await;
+pub async fn ses_10_delete_device_deletes_only_a_device_of_the_user<S: ConformanceStore>(case: S) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
     let known = device(1, ada.id);
     store.create_device(&known).await.unwrap();
     assert_eq!(store.delete_device(bob.id, known.id).await, Ok(false));

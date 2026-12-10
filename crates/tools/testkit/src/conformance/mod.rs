@@ -31,11 +31,18 @@ use pqauth_core::Store;
 use pqauth_core::ports::BoxFuture;
 use pqauth_types::{Timestamp, UserId};
 
-/// A store that the conformance suite can examine (QA-3).
+/// A store that the conformance suite can examine, and its fixture (QA-3).
 ///
 /// No kernel repository trait deletes a user. The suite must still show that no
 /// function gives a deleted user (STO-19). Thus each store gives this fixture.
-pub trait ConformanceStore: Store {
+/// A test crate can implement this trait for its own type, which holds the store.
+pub trait ConformanceStore {
+    /// The store under test.
+    type Store: Store;
+
+    /// Gives the store under test.
+    fn store(&self) -> &Self::Store;
+
     /// Sets the `deleted_at` time of the user `id` to `at`. The other rows of the user stay.
     fn mark_user_deleted(&self, id: UserId, at: Timestamp) -> BoxFuture<'_, ()>;
 }
