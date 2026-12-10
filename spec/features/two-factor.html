@@ -112,7 +112,7 @@
     <li>To add or remove a factor, or to make new recovery codes, the user must have a fresh session. Each of these changes sends a notification email.</li>
     <li>If a policy makes a second factor necessary, the server refuses to remove the last second factor.</li>
     <li>The feature gives two values to the kernel: "the user has a second factor" and "a second factor is necessary". The organizations feature and the admin feature use these values to enforce a rule.</li>
-    <li>A user who must enroll gets a challenge, not a session (decided on 2026-12-07). The sign-in result is <code>challenge_required</code> with the method <code>totp_enrollment</code>. The user gets the TOTP secret with the challenge identifier, and then confirms it with a valid code. pqauth creates the session only after this confirmation. Thus no session exists before the rule is satisfied, and the kernel has no restricted session type.</li>
+    <li>A user who must enroll gets a challenge, not a session (decided on 2026-12-07). The sign-in result is <code>challenge_required</code> with the method <code>totp_enrollment</code>. The user gets the TOTP secret with the challenge identifier and the binding secret of the challenge (<a href="../06-http-api.html#API-7">API-7</a>). Then the user confirms it with a valid code. pqauth creates the session only after this confirmation. Thus no session exists before the rule is satisfied, and the kernel has no restricted session type.</li>
     <li>An administrator without a factor gets this challenge at sign-in. This rule also applies to the first administrator. The CLI creates this administrator. The administrator cannot reach an admin route before enrollment.</li>
     <li>A user without a factor can get a global role. The rule then applies at the next sign-in of that user. The current sessions of that user lose admin access immediately, because admin routes must have assurance 2.</li>
     <li>If the application enables the admin feature without the two-factor feature, the build fails. The exception is when the application sets <code>admin.require_second_factor(false)</code>. Then the builder reports a warning.</li>
@@ -130,8 +130,8 @@
 <tr><td><code>DELETE /v1/two-factor/totp</code></td><td>fresh session</td><td><code>204</code></td></tr>
 <tr><td><code>POST /v1/two-factor/recovery-codes</code></td><td>fresh session</td><td>A new set of recovery codes</td></tr>
 <tr><td><code>DELETE /v1/two-factor/trusted-devices/{id}</code></td><td>session</td><td><code>204</code>. It clears only the skip flag of the device (<a href="#TFA-5">TFA-5</a>). To revoke the device, use <code>DELETE /v1/devices/{id}</code>.</td></tr>
-<tr><td><code>POST /v1/challenges/{id}/verify</code> (kernel)</td><td>none</td><td>The body is <code>{"method": "totp" | "recovery_code" | "email_code" | "totp_enrollment", "code", "trust_device"}</code>. The route returns a sign-in result. For <code>totp_enrollment</code>, the result also contains the recovery codes.</td></tr>
-<tr><td><code>POST /v1/challenges/{id}/totp/enroll</code></td><td>none</td><td>Only for a <code>totp_enrollment</code> challenge (<a href="#TFA-8">TFA-8</a>). The route returns <code>{"otpauth_uri", "secret"}</code>.</td></tr>
+<tr><td><code>POST /v1/challenges/{id}/verify</code> (kernel)</td><td>challenge binding (<a href="../06-http-api.html#API-7">API-7</a>)</td><td>The body is <code>{"method": "totp" | "recovery_code" | "email_code" | "totp_enrollment", "code", "trust_device"}</code>. The route returns a sign-in result. For <code>totp_enrollment</code>, the result also contains the recovery codes.</td></tr>
+<tr><td><code>POST /v1/challenges/{id}/totp/enroll</code></td><td>challenge binding (<a href="../06-http-api.html#API-7">API-7</a>)</td><td>Only for a <code>totp_enrollment</code> challenge (<a href="#TFA-8">TFA-8</a>). The route returns <code>{"otpauth_uri", "secret"}</code>.</td></tr>
 </tbody></table></div>
 
 <h2>Data</h2>

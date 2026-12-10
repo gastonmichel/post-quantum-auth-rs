@@ -22,24 +22,25 @@
 <h2>Backends and suites</h2>
 
 <article class="decision" id="CRY-1">
-  <header><span class="id">CRY-1</span><span class="chip agreed">Agreed</span><h3>RustCrypto is the default, and aws-lc-rs is an opt-in native backend</h3></header>
-  <p>The default backend is pure Rust: <code>ml-dsa</code> 0.1.2, <code>sha2</code>, <code>hmac</code>, <code>hkdf</code>, <code>chacha20poly1305</code>, <code>argon2</code>. It compiles for <code>wasm32</code>. Cloudflare Workers must have <code>wasm32</code>. On native targets, the cargo feature <code>backend-aws-lc</code> puts <code>aws-lc-rs</code> in their place for ML-DSA, SHA-2, HMAC and HKDF.</p>
-  <p><strong>What each backend gives you</strong></p>
-  <div class="scroll"><table>
-  <thead><tr><th></th><th>RustCrypto (default)</th><th>aws-lc-rs (opt-in)</th></tr></thead>
-  <tbody>
-  <tr><td>Build</td><td>Only Rust</td><td>A C compiler. For FIPS mode, also CMake and Go.</td></tr>
-  <tr><td>Targets</td><td>Native and wasm32</td><td>Only native. On wasm32, the build gives a compile error.</td></tr>
-  <tr><td>Assurance at this time</td><td>No audit, and the version is before 1.0. The maintainers fixed three ML-DSA advisories before 0.1.0.</td><td>AWS-LC FIPS 3.0 includes ML-KEM. Reports say that NIST received the ML-DSA modules.</td></tr>
-  <tr><td>Always from RustCrypto</td><td colspan="2">Argon2id and XChaCha20-Poly1305 (aws-lc-rs does not supply these two)</td></tr>
-  </tbody></table></div>
-  <p><strong>How we manage the risk in the default backend</strong></p>
+  <header><span class="id">CRY-1</span><span class="chip agreed">Agreed</span><h3>RustCrypto is the only cryptographic backend</h3></header>
+  <p>The backend is pure Rust: <code>ml-dsa</code> 0.1.2, <code>sha2</code>, <code>hmac</code>, <code>hkdf</code>, <code>chacha20poly1305</code>, <code>argon2</code>. It compiles for native targets and for <code>wasm32</code>. Cloudflare Workers must have <code>wasm32</code>. A build of <code>pqauth-crypto</code> uses only Rust, with no C compiler.</p>
+  <p><strong>No <code>aws-lc-rs</code> backend (decided on 2026-12-10).</strong> The earlier drafts had an opt-in feature <code>backend-aws-lc</code> for native targets, and milestone 0 contained its code. We removed it for these reasons:</p>
+  <ul>
+    <li>The ML-DSA interface of <code>aws-lc-rs</code> 1.19 accepts no context string and no random value <code>rnd</code> of FIPS 204. It always signs with its own random bytes.</li>
+    <li>Thus each signature came from RustCrypto also with the feature, and the private key did not use the audited module. This was the primary reason for the feature.</li>
+    <li><code>aws-lc-rs</code> does not compile for <code>wasm32-unknown-unknown</code>. We tested this on 2026-12-10 with <code>aws-lc-sys</code> 0.47.0: the C code does not find the headers of the C library.</li>
+  </ul>
+  <p>We examine this decision again when <code>aws-lc-rs</code> accepts a context string and <code>rnd</code> for ML-DSA. No pqauth crate depends on <code>aws-lc-rs</code>, directly or through a TLS feature (<a href="07-storage.html#STO-1">STO-1</a>). An application can still select it as the TLS provider of rustls (<a href="08-adapters.html#ADP-7">ADP-7</a>).</p>
+  <p><strong>Assurance at this time.</strong> The <code>ml-dsa</code> crate has no audit, and its version is before 1.0. The maintainers fixed three ML-DSA advisories before 0.1.0.</p>
+  <p><strong>How we manage the risk</strong></p>
   <ul>
     <li>An exact version pin for <code>ml-dsa</code>. Each upgrade is a reviewed change. Upgrades are never automatic.</li>
-    <li>NIST ACVP known-answer vectors and Wycheproof vectors run on each build, for the two backends.</li>
-    <li>A cross-backend job signs with one backend and verifies with the other backend. The job also compares the keys that each backend derives from the same seed.</li>
+    <li>An upgrade obeys the cooldown of 14 days (<a href="03-dependencies.html#DEP-3">DEP-3</a>). Version 0.1.3 was published on 2026-12-09 with a timing correction for Cortex-M3, which is not one of our targets. We upgrade to it on or after 2026-12-23 (decided on 2026-12-10).</li>
+    <li>NIST ACVP known-answer vectors and Wycheproof vectors run on each build.</li>
+    <li>Two outside implementations verify our signatures on each build, and we verify theirs: <code>jose</code> on Node and the standard library of Go (<a href="09-assurance.html#QA-1">QA-1</a>).</li>
     <li>The backend is a private trait in <code>pqauth-crypto</code>. If we replace the backend, no other crate changes.</li>
   </ul>
+  <p class="alt"><b>Rejected</b> The feature <code>backend-aws-lc</code> with the split as it was, and a corrected text (the recommendation of 2026-12-10). Signatures from <code>aws-lc-rs</code> with its own random bytes when the context is empty. A backend with only SHA-256, HMAC and HKDF from <code>aws-lc-rs</code>.</p>
 </article>
 
 <article class="decision" id="CRY-2">
@@ -56,7 +57,7 @@
   </tbody></table></div>
   <p>A suite is a closed enum, not a configuration struct. Applications cannot mix parameters. Each stored artifact has a one-byte suite tag. Thus a later suite can identify the data that this suite wrote, and no format changes when a second suite comes.</p>
   <p><strong>No CNSA 2.0 build</strong> (decided on 2026-12-08). The earlier drafts had a second suite, <code>Suite::Cnsa2</code>, that a cargo feature selected: ML-DSA-87, SHA-384 and AES-256-GCM. You removed it from the scope. pqauth does not plan such a suite.</p>
-  <p class="why"><b>Why</b> The CNSA parameters gave no compliance. Argon2id is not on the CNSA list, PKCE and the requests to AWS use SHA-256, and the default backend has no validation. The second suite also had these costs:</p>
+  <p class="why"><b>Why</b> The CNSA parameters gave no compliance. Argon2id is not on the CNSA list, PKCE and the requests to AWS use SHA-256, and the backend has no validation. The second suite also had these costs:</p>
   <ul>
     <li>A second variant of each crypto path, with its tests.</li>
     <li>A second sealing construction, and a different digest size in the database.</li>
@@ -178,7 +179,7 @@ pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
   <thead><tr><th>Kind</th><th>Wire form</th><th>Used for</th></tr></thead>
   <tbody>
   <tr><td>Session</td><td><code>pqs_</code> + 43 base64url characters</td><td>Session cookie value and bearer token</td></tr>
-  <tr><td>One-time link or code token</td><td><code>pqc_</code> + 43 characters</td><td>Email verification, password reset, magic link</td></tr>
+  <tr><td>One-time link or code token</td><td><code>pqc_</code> + 43 characters</td><td>Email verification, password reset, magic link, the binding of a pending sign-in challenge (<a href="06-http-api.html#API-7">API-7</a>)</td></tr>
   <tr><td>API key of a user</td><td><code>pqk_</code> + 43 characters</td><td>Programmatic access</td></tr>
   <tr><td>API key of an organization</td><td><code>pqo_</code> + 43 characters</td><td>Programmatic access for an organization (<a href="features/tokens.html#AKY-3">AKY-3</a>)</td></tr>
   <tr><td>Known-device token</td><td><code>pqd_</code> + 43 characters</td><td>The cookie of a known browser (<a href="features/sessions.html#SES-10">SES-10</a>)</td></tr>
@@ -262,7 +263,7 @@ bytes 30..    ciphertext and tag</code></pre>
 <tr><td>SLH-DSA (FIPS 205)</td><td><span class="chip later">Later</span></td><td>A conservative hash-based option for long-lived root signatures. The RustCrypto crate got to 0.2.0 two days before this draft. The JOSE registration is still in IESG review. We will examine it again in milestone 3.</td></tr>
 <tr><td>Hybrid or composite schemes (X-Wing, ML-DSA + Ed25519)</td><td><span class="chip out">Out</span></td><td>They add classical primitives to the core. JOSE composite signatures are a working-group draft with no registrations.</td></tr>
 <tr><td>FN-DSA, HQC</td><td><span class="chip out">Out</span></td><td>They are not final standards yet.</td></tr>
-<tr><td>SHA-3 for general hashing</td><td><span class="chip out">Out</span></td><td>Keccak is already in ML-DSA. But aws-lc-rs has no HMAC or HKDF over SHA-3. With SHA-2, the two backends stay aligned.</td></tr>
+<tr><td>SHA-3 for general hashing</td><td><span class="chip out">Out</span></td><td>Keccak is already in ML-DSA. SHA-2 is sufficient, and PKCE and the requests to AWS use SHA-256.</td></tr>
 <tr><td>A CNSA 2.0 suite (ML-DSA-87, SHA-384, AES-256-GCM)</td><td><span class="chip out">Out</span></td><td>Removed from the scope on 2026-12-08 (<a href="#CRY-2">CRY-2</a>).</td></tr>
 <tr><td>scrypt, bcrypt, PBKDF2</td><td><span class="chip out">Out</span></td><td>We use only Argon2id for new password hashes. pqauth does not import the scrypt password hashes of upstream (<a href="features/credentials.html#CRD-8">CRD-8</a>).</td></tr>
 </tbody></table></div>
@@ -300,7 +301,7 @@ pub trait ForeignVerifier: MaybeSend + MaybeSync {
 
 <article class="decision" id="CRY-12">
   <header><span class="id">CRY-12</span><span class="chip agreed">Agreed</span><h3>Argon2id is the only password hash</h3></header>
-  <p>There is one password hash and no PBKDF2 mode. Argon2id is not a FIPS-approved function. With <code>backend-aws-lc</code>, password hashing and sealing still come from RustCrypto (<a href="#CRY-1">CRY-1</a>). The documentation states this clearly.</p>
+  <p>There is one password hash and no PBKDF2 mode. Argon2id is not a FIPS-approved function. Password hashing and sealing come from RustCrypto, as all other primitives do (<a href="#CRY-1">CRY-1</a>).</p>
   <p class="why"><b>Why</b> Argon2id is memory-hard and much stronger against offline cracking on GPUs. One password hash gives one code path and one stored format.</p>
   <p class="alt"><b>Rejected</b> An opt-in PBKDF2-HMAC-SHA-512 mode. We can add it later as a new suite revision. This does not change stored Argon2id hashes, because PHC strings name their algorithm.</p>
 </article>

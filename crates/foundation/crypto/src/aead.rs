@@ -1,7 +1,6 @@
 //! XChaCha20-Poly1305 with a 192-bit nonce (CRY-2).
 //!
-//! This primitive always comes from `RustCrypto`, also with a second backend,
-//! because aws-lc-rs does not supply it (CRY-1). The sealed envelope of CRY-6
+//! This primitive comes from `RustCrypto` (CRY-1). The sealed envelope of CRY-6
 //! uses these functions. The caller gets the nonce from the entropy port.
 
 use chacha20poly1305::aead::{Aead, Payload};

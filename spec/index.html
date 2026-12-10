@@ -36,7 +36,7 @@
 <tr><td>API</td><td>We have our own versioned API and our own client. better-auth is the reference for features. It is not the contract for the wire format.</td><td><a href="01-principles.html#POL-2">POL-2</a></td></tr>
 <tr><td>Plugins</td><td>Only first-party features. No public plugin interface. No plugins that the server loads at runtime.</td><td><a href="01-principles.html#POL-3">POL-3</a>, <a href="05-architecture.html#ARC-4">ARC-4</a></td></tr>
 <tr><td>Hosts</td><td>The design uses tower. It supports axum, actix-web and Cloudflare Workers from the start. tokio is opt-in. A gRPC binding is in milestone 2.</td><td><a href="01-principles.html#POL-4">POL-4</a></td></tr>
-<tr><td>Crypto implementation</td><td>Pure-Rust RustCrypto by default. An opt-in aws-lc-rs backend is available on native targets.</td><td><a href="04-cryptography.html#CRY-1">CRY-1</a></td></tr>
+<tr><td>Crypto implementation</td><td>Pure-Rust RustCrypto on all targets. There is no second backend.</td><td><a href="04-cryptography.html#CRY-1">CRY-1</a></td></tr>
 <tr><td>Security level</td><td>ML-DSA-65 in one sealed suite. pqauth has no CNSA 2.0 build. ML-KEM-768 is a reserved name that has no code yet.</td><td><a href="04-cryptography.html#CRY-2">CRY-2</a></td></tr>
 <tr><td>Storage</td><td>Milestone 1 has sqlx for Postgres and SQLite, and a separate driver for Cloudflare D1. MySQL comes in milestone 2. On Postgres, the tables can be in a separate schema.</td><td><a href="07-storage.html#STO-1">STO-1</a>, <a href="07-storage.html#STO-16">STO-16</a>, <a href="07-storage.html#STO-10">STO-10</a></td></tr>
 <tr><td>Milestone 1</td><td>The baseline, ML-DSA tokens and API keys, organizations and the admin feature, and the OAuth/OIDC provider. Passkeys move to milestone 2. Milestone 1 contains no classical code.</td><td><a href="10-roadmap.html#RM-1">RM-1</a>, <a href="features/passkeys.html#PKY-7">PKY-7</a></td></tr>
@@ -107,7 +107,7 @@
 <ul>
   <li>Pinned versions.</li>
   <li>Standard test vectors on each build.</li>
-  <li>A second backend for comparison.</li>
+  <li>Two outside implementations that verify our signatures on each build.</li>
   <li>An independent security review before 1.0 (<a href="09-assurance.html#QA-8">QA-8</a>).</li>
 </ul>
 </div>

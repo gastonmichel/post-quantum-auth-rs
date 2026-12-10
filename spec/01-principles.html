@@ -143,7 +143,7 @@
   <li>TLS termination, SMS delivery, and sign-in pages. These are ports that the application implements. For email, pqauth has optional connectors for three providers, but no SMTP client and no template engine (<a href="08-adapters.html#ADP-15">ADP-15</a>).</li>
   <li>Billing integrations (Stripe, Polar and similar upstream plugins). The application code connects them through events and webhooks.</li>
   <li>Usage telemetry of all types.</li>
-  <li>A claim of FIPS 140-3 validation. The optional aws-lc-rs backend gives FIPS lineage for the primitives that it supplies. But the full library is not a validated module.</li>
+  <li>A claim of FIPS 140-3 validation. The cryptographic backend is RustCrypto, which is not a validated module (<a href="04-cryptography.html#CRY-1">CRY-1</a>).</li>
 </ul>
 
 <h2>Short threat model</h2>
@@ -161,7 +161,7 @@
 <ul>
   <li>A compromised application process.</li>
   <li>A compromised root key.</li>
-  <li>Side channels on shared hardware, other than the constant-time practices of the selected cryptographic backends.</li>
+  <li>Side channels on shared hardware, other than the constant-time practices of the cryptographic backend.</li>
 </ul>
 
 <p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="02-workspace.html">Next: workspace layout</a></p>

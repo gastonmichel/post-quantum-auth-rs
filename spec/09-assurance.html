@@ -22,13 +22,12 @@
 <h2>Test layers</h2>
 
 <article class="decision" id="QA-1">
-  <header><span class="id">QA-1</span><span class="chip agreed">Agreed</span><h3>Cryptography: known answers, two backends, outside verifiers</h3></header>
+  <header><span class="id">QA-1</span><span class="chip agreed">Agreed</span><h3>Cryptography: known answers and outside verifiers</h3></header>
   <div class="scroll"><table>
   <thead><tr><th>Test</th><th>Source</th><th>Runs</th></tr></thead>
   <tbody>
-  <tr><td>ML-DSA known-answer tests</td><td>NIST ACVP vectors for key generation, signatures and verification. We add ML-KEM vectors when we add ML-KEM code (<a href="04-cryptography.html#CRY-11">CRY-11</a>).</td><td>Each build, the two backends, native and wasm32</td></tr>
+  <tr><td>ML-DSA known-answer tests</td><td>NIST ACVP vectors for key generation, signatures and verification. We add ML-KEM vectors when we add ML-KEM code (<a href="04-cryptography.html#CRY-11">CRY-11</a>).</td><td>Each build, native and wasm32</td></tr>
   <tr><td>Edge-case vectors</td><td>Project Wycheproof (malformed signatures, boundary hints, incorrect lengths)</td><td>Each build</td></tr>
-  <tr><td>Cross-backend agreement</td><td>The same seed gives the same public key. Each backend verifies the signatures of the other backend.</td><td>Each build on native targets</td></tr>
   <tr><td>JOSE interoperability</td><td><code>jose</code> (npm, ML-DSA from version 6.1) on Node 24.7 or later verifies the tokens that we sign. The standard library of Go 1.27 also verifies them. We verify the tokens that these two sign.</td><td>Each build</td></tr>
   <tr><td>Argon2id, HKDF, HMAC, AEAD</td><td>RFC test vectors</td><td>Each build</td></tr>
   <tr><td>Envelope and token formats</td><td>Golden files. A change to a stored or issued format must be an intentional version increase.</td><td>Each build</td></tr>
@@ -114,7 +113,7 @@
     <li>All comparisons of secrets use <code>pqauth_crypto::ct_eq</code>. Secret types do not implement <code>PartialEq</code>. Thus, a lint-style test prevents <code>==</code> on secret types.</li>
     <li>Most lookups find a digest in an index. Thus, these lookups do no comparison that an attacker can time.</li>
     <li>The paths for unknown users do the same expensive work as the paths for known users (a dummy password hash, the same number of storage calls).</li>
-    <li>A scheduled job does statistical timing tests (dudect style) on the default backend. It tests signatures and password verification. Its results are only advisory, because the job gives noisy results on shared CI hardware.</li>
+    <li>A scheduled job does statistical timing tests (dudect style) on the backend. It tests signatures and password verification. Its results are only advisory, because the job gives noisy results on shared CI hardware.</li>
   </ul>
   <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
@@ -311,10 +310,10 @@
   <header><span class="id">QA-8</span><span class="chip agreed">Agreed</span><h3>The conditions for 1.0</h3></header>
   <ol>
     <li>An independent security review of the kernel, the crypto crate, sessions, credentials, tokens and the provider.</li>
-    <li>For the default backend, one of these two conditions:
+    <li>For the backend, one of these two conditions (changed on 2026-12-10, because <a href="04-cryptography.html#CRY-1">CRY-1</a> removed <code>backend-aws-lc</code>):
       <ul>
         <li>The <code>ml-dsa</code> crate of RustCrypto got an independent audit.</li>
-        <li>The 1.0 documentation recommends <code>backend-aws-lc</code> for production use on native targets, and gives the reason.</li>
+        <li>pqauth has a backend for an audited library that signs ML-DSA with a context string and with <code>rnd</code>. The 1.0 documentation recommends that backend on native targets.</li>
       </ul></li>
     <li>All formats (tokens, envelopes, schema) are frozen at version 1, with golden tests.</li>
     <li>A published security policy with a private channel for reports, and a table of the supported versions.</li>

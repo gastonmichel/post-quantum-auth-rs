@@ -27,7 +27,11 @@
   <ul>
     <li>Features that we enable: <code>runtime-tokio</code>, <code>uuid</code>, <code>time</code> (<a href="#STO-4">STO-4</a>), <code>macros</code>, <code>sqlx-toml</code> and the one database of the crate. Features that we do not enable: <code>migrate</code>, <code>any</code>, <code>json</code>, <code>chrono</code>. We enabled <code>macros</code> and <code>sqlx-toml</code> on 2026-12-08 (<a href="#STO-18">STO-18</a>).</li>
     <li>The macros check each statement when the code compiles. Each published store crate carries the data for this check. Thus an application builds with no database (<a href="#STO-18">STO-18</a>).</li>
-    <li>The application selects the TLS implementation and passes it through as a feature (<code>tls-rustls-aws-lc-rs</code>, <code>tls-rustls-ring</code> or <code>tls-native-tls</code>). By default, we enable none. Note: the plain <code>tls-rustls</code> feature of sqlx is an alias for the ring variant.</li>
+    <li>pqauth has no TLS feature and selects no TLS implementation (decided on 2026-12-10). The application makes the pool, and thus it depends on <code>sqlx</code>. It enables the TLS feature of sqlx in its own manifest, and cargo applies that feature to the one sqlx in the build.</li>
+    <li>Thus no pqauth crate brings rustls, <code>aws-lc-rs</code> or a C compiler into a build. The tests of the store crates use a local database with no TLS.</li>
+    <li>The documentation shows the selection. For a connection over a network, we recommend <code>tls-rustls-aws-lc-rs</code>, because only that provider has a post-quantum key exchange (<a href="08-adapters.html#ADP-7">ADP-7</a>). The plain <code>tls-rustls</code> feature of sqlx is an alias for the ring variant, which has none.</li>
+    <li>There is no feature for the runtime. sqlx and <code>pqauth-runtime-tokio</code> use only tokio, and a feature with one value has no function.</li>
+    <li>Rejected on 2026-12-10: the features <code>tls-rustls-aws-lc-rs</code> and <code>tls-none</code> on the store crates and on the facade. We selected them first and removed them on the same day, to keep <code>aws-lc-rs</code> out of the manifests of pqauth.</li>
     <li>The sqlx crate does not run on Workers. Thus D1 gets <code>pqauth-store-d1</code>, which uses the D1 binding of the <code>worker</code> crate.</li>
   </ul>
 </article>
@@ -254,7 +258,7 @@ impl SessionStore for PgStore {
   <div class="scroll"><table>
   <thead><tr><th>Owner</th><th>Table</th><th>Columns after <code>challenge_id</code></th></tr></thead>
   <tbody>
-  <tr><td>kernel</td><td><code>pqauth_pending_sign_ins</code></td><td>The first method, its strength and its time, the <code>persistent</code> flag, and the known device (nullable). The pending second factor and the device confirmation use this table.</td></tr>
+  <tr><td>kernel</td><td><code>pqauth_pending_sign_ins</code></td><td>The first method, its strength and its time, the <code>persistent</code> flag, the known device (nullable), and the digest of the binding secret (<a href="06-http-api.html#API-7">API-7</a>). The pending second factor and the device confirmation use this table.</td></tr>
   <tr><td>credentials</td><td><code>pqauth_pending_sign_ups</code></td><td>The address, the name (nullable), and the digest of the invitation token (nullable)</td></tr>
   <tr><td>credentials</td><td><code>pqauth_pending_email_changes</code></td><td>The new address and its normalized form</td></tr>
   <tr><td>passwordless</td><td><code>pqauth_pending_email_sign_ins</code></td><td>The address, and the name (nullable) for a new user</td></tr>

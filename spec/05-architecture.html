@@ -146,7 +146,7 @@ pub trait Feature: MaybeSend + MaybeSync + 'static {
   <p>Each sign-in method ends with a call to one kernel function. This function runs the gates. Then it issues a session or returns a challenge:</p>
 <pre><code>pub enum SignInOutcome {
     Complete(IssuedSession),
-    ChallengeRequired { challenge: ChallengeId, methods: Vec&lt;FactorKind&gt;, expires_at: Timestamp },
+    ChallengeRequired { challenge: ChallengeId, binding: SecretToken, methods: Vec&lt;FactorKind&gt;, expires_at: Timestamp },   // binding: API-7
 }
 kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -&gt; Result&lt;SignInOutcome, AuthError&gt;</code></pre>
 </article>

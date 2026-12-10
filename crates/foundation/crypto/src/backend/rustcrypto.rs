@@ -1,4 +1,4 @@
-//! The default backend: the `RustCrypto` crates (CRY-1).
+//! The backend: the `RustCrypto` crates (CRY-1).
 
 use hkdf::Hkdf;
 use hmac::{Hmac, KeyInit, Mac};

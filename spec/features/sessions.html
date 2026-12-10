@@ -119,7 +119,7 @@
   <ol>
     <li>Each browser that completes a sign-in gets a <strong>known-device token</strong>. This token is 256 random bits in the cookie <code>__Host-pqauth.device</code> (<code>HttpOnly</code>, <code>Secure</code>). The server stores the token as a digest with the user id.</li>
     <li>A first factor can succeed in a browser that has no known-device token for that user. In this case, the kernel does not create a session. It returns <code>challenge_required</code> with the method <code>device_confirmation</code>, and it sends a link by email.</li>
-    <li>The link completes the sign-in only in the browser that started it. The pending challenge is bound to a <code>__Host-</code> cookie with a short lifetime. The server sets this cookie in step 2. There is <strong>no code that the user can type</strong>.</li>
+    <li>The link completes the sign-in only in the browser that started it. The cookie <code>__Host-pqauth.challenge</code> binds the pending challenge to the browser (<a href="../06-http-api.html#API-7">API-7</a>). The server sets this cookie in step 2. There is <strong>no code that the user can type</strong>.</li>
     <li>TOTP codes and recovery codes alone never authorize a new browser. On a new browser, a user with a second factor does both steps.</li>
   </ol>
   <p class="why"><b>Why this stops relay phishing</b> The browser of the attacker is always unknown. The confirmation link goes to the real site and opens in the browser of the victim. This browser does not have the binding cookie, so the link fails there. Also, the victim has nothing to type into the fake page.</p>

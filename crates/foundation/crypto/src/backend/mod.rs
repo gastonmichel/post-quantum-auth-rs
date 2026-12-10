@@ -1,35 +1,21 @@
 //! The private backend trait (CRY-1).
 //!
-//! A backend supplies the primitives that CRY-1 lets a second backend replace:
-//! ML-DSA, SHA-2, HMAC and HKDF. XChaCha20-Poly1305 and the constant-time
-//! comparison always come from `RustCrypto`, thus they are not in this trait.
+//! A backend supplies the primitives ML-DSA, SHA-2, HMAC and HKDF.
+//! `RustCrypto` is the only backend (CRY-1). XChaCha20-Poly1305 and the
+//! constant-time comparison are not in this trait.
 //!
 //! The trait is private. If we replace the backend, no other crate changes.
 //! A new backend adds one file in this folder, and one file of vector tests
 //! that calls the generic functions of `conformance`.
 
-#[cfg(all(feature = "backend-aws-lc", not(target_arch = "wasm32")))]
-mod aws_lc;
 #[cfg(test)]
 pub(crate) mod conformance;
 mod rustcrypto;
 
-#[cfg(all(feature = "backend-aws-lc", target_arch = "wasm32"))]
-compile_error!(
-    "the cargo feature `backend-aws-lc` of pqauth-crypto is only for native targets (CRY-1). \
-     Disable it for wasm32: the default backend RustCrypto compiles for wasm32."
-);
-
 use crate::Invalid;
 
-/// The backend that the crate uses: `RustCrypto` by default.
-#[cfg(not(all(feature = "backend-aws-lc", not(target_arch = "wasm32"))))]
+/// The backend that the crate uses: `RustCrypto` (CRY-1).
 pub(crate) type Active = rustcrypto::RustCrypto;
-
-/// The backend that the crate uses: `aws-lc-rs`, because the cargo feature
-/// `backend-aws-lc` is on (CRY-1).
-#[cfg(all(feature = "backend-aws-lc", not(target_arch = "wasm32")))]
-pub(crate) type Active = aws_lc::AwsLc;
 
 /// The primitives of a backend.
 pub(crate) trait Backend {
