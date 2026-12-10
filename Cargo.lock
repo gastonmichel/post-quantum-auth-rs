@@ -891,6 +891,15 @@ dependencies = [
 [[package]]
 name = "pqauth-core"
 version = "0.0.0"
+dependencies = [
+ "pqauth-codec",
+ "pqauth-crypto",
+ "pqauth-rt",
+ "pqauth-testkit",
+ "pqauth-types",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "pqauth-credentials"
@@ -940,6 +949,14 @@ dependencies = [
  "sqlx",
  "time",
  "tokio",
+]
+
+[[package]]
+name = "pqauth-testkit"
+version = "0.0.0"
+dependencies = [
+ "pqauth-core",
+ "pqauth-types",
 ]
 
 [[package]]

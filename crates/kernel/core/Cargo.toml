@@ -7,5 +7,17 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[dependencies]
+pqauth-rt.workspace = true
+pqauth-types.workspace = true
+pqauth-codec.workspace = true
+pqauth-crypto.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+pqauth-testkit.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+
 [lints]
 workspace = true

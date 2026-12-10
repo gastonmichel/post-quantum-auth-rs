@@ -151,6 +151,7 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
     <li>The server updates <code>last_used_at</code> one time in each minute at maximum.</li>
     <li>A user must have a fresh session to create a key. A revocation has an immediate effect.</li>
   </ul>
+  <p><strong>Email.</strong> This record sends the message type <code>ApiKeyExpiring</code> (<a href="../08-adapters.html#ADP-20">ADP-20</a>).</p>
   <p class="alt"><b>Rejected</b> No expiry by default (the earlier draft). A mandatory expiry with a maximum of 1 year that the application cannot remove.</p>
 </article>
 

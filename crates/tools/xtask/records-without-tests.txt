@@ -41,21 +41,14 @@ CRY-1 no behavior
 QA-1 no behavior
 
 # Records that a later issue implements.
-POL-7 not yet implemented: issue 14
 WS-3 not yet implemented: issue 31
 CRY-13 not yet implemented: issue 42
 CRY-10 not yet implemented: issue 40
-ARC-1 not yet implemented: issue 14
-ARC-2 not yet implemented: issue 15
-ARC-4 not yet implemented: issue 15
-ARC-5 not yet implemented: issue 15
 ARC-6 not yet implemented: issue 17
 ARC-7 not yet implemented: issue 19
 ARC-8 not yet implemented: issue 20
 ARC-12 not yet implemented: issue 20
 ARC-13 not yet implemented: issue 19
-ARC-9 not yet implemented: issue 14
-ARC-10 not yet implemented: issue 14
 ARC-11 not yet implemented: issue 20
 API-1 not yet implemented: issue 21
 API-3 not yet implemented: issue 21
@@ -63,7 +56,6 @@ API-6 not yet implemented: issue 21
 API-7 not yet implemented: issue 17
 API-8 not yet implemented: issue 21
 API-9 not yet implemented: issue 21
-API-10 not yet implemented: issue 15
 API-11 not yet implemented: issue 39
 API-13 not yet implemented: issue 21
 STO-1 not yet implemented: issue 23
@@ -97,11 +89,9 @@ ADP-15 not yet implemented: issue 30
 ADP-16 not yet implemented: issue 30
 ADP-18 not yet implemented: issue 40
 ADP-19 not yet implemented: issue 40
-ADP-20 not yet implemented: issue 30
 QA-3 not yet implemented: issue 12
 QA-4 not yet implemented: issue 29
 QA-5 not yet implemented: issue 43
-QA-11 not yet implemented: issue 29
 CRD-1 not yet implemented: issue 27
 CRD-2 not yet implemented: issue 27
 CRD-3 not yet implemented: issue 27

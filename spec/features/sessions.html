@@ -150,7 +150,7 @@
   <ul>
     <li><strong>Lifetime.</strong> A known-device token lasts 90 days after its last use (agreed on 2026-12-07). There is no absolute maximum. Users can see their known devices and can revoke them.</li>
     <li><strong>One device record.</strong> The kernel owns the record. The option "do not ask for a second factor on this device" (<a href="two-factor.html#TFA-5">TFA-5</a>) becomes a flag on this record, with its own 30-day expiry. It is not a second cookie.</li>
-    <li><strong>The email</strong> shows the browser and the approximate location that sent the request. It tells the reader not to click the link if the reader did not start a sign-in. In that case, another person knows the password of the reader.</li>
+    <li><strong>The email</strong> shows the client address and the <code>User-Agent</code> text of the request (<a href="../08-adapters.html#ADP-20">ADP-20</a>). pqauth does not calculate a location. It tells the reader not to click the link if the reader did not start a sign-in. In that case, another person knows the password of the reader.</li>
     <li><strong>Link opened in the wrong browser.</strong> The page tells the user that the sign-in started in a different browser. It also shows a "this was not me" option.</li>
     <li><strong>The "this was not me" option</strong> (decided on 2026-12-09). The server sends a confirmation email only after a correct password. Thus this option shows that a different person knows the password. The option has these results:
       <ul>
@@ -164,6 +164,7 @@
     <li><strong>Wire token prefix.</strong> The prefix is <code>pqd_</code>, which agrees with <a href="../04-cryptography.html#CRY-5">CRY-5</a>.</li>
   </ul>
   <p>You confirmed the other details of this record on 2026-12-09.</p>
+  <p><strong>Email.</strong> This record sends the message types <code>DeviceConfirmation</code> and <code>ForcedPasswordReset</code> (<a href="../08-adapters.html#ADP-20">ADP-20</a>).</p>
   <p class="alt"><b>Rejected</b> (2026-12-09) Only to cancel the sign-in and to record the event (the earlier draft). A password that an attacker knows then stays in use. To revoke also all sessions of the user. No evidence shows that a session is stolen.</p>
 </article>
 

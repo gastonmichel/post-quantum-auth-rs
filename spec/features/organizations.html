@@ -100,6 +100,7 @@ Router::new()
     <li>Limits: there is a limit on pending invitations for each organization. Invitation emails also count against the <code>send</code> rate class of each inviter.</li>
     <li>An inviter cannot give a role with permissions that the inviter does not have.</li>
   </ul>
+  <p><strong>Email.</strong> This record sends the message type <code>OrganizationInvitation</code> (<a href="../08-adapters.html#ADP-20">ADP-20</a>).</p>
   <p class="alt"><b>Rejected</b> An invitation token that also verifies the address, with no second email. A link that each signed-in user can accept. An option that lets the inviter open one invitation to all persons with the link.</p>
 </article>
 
@@ -180,7 +181,8 @@ Router::new()
 <article class="decision" id="ADM-4">
   <header><span class="id">ADM-4</span><span class="chip agreed">Agreed</span><h3>No "set user password" route</h3></header>
   <p>Upstream lets an administrator set the password of any user. In pqauth, an administrator can send a reset message and can revoke sessions. After an out-of-band identity check, an administrator can also remove factors. The administrator never selects a credential that the user then uses. When an administrator creates a user, the server sends an invitation to set a password.</p>
-</article>
+
+  <p><strong>Email.</strong> This record sends the message types <code>AdminPasswordReset</code> and <code>SetPasswordInvitation</code> (<a href="../08-adapters.html#ADP-20">ADP-20</a>).</p></article>
 
 <h3>Admin routes</h3>
 <div class="scroll"><table>

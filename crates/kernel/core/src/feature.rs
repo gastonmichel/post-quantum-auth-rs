@@ -1,0 +1,118 @@
+//! The internal feature contract (ARC-4).
+//!
+//! This contract is not part of the supported API, and the semver guarantees
+//! do not include it. The facade builder has one specific method for each
+//! feature. It has no method that registers a feature of a third party.
+
+use crate::context::Cx;
+use crate::contracts::Contracts;
+use crate::error::AuthError;
+use crate::operation::{Effects, OperationId};
+use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
+use crate::route::Route;
+
+/// A first-party feature crate (ARC-4).
+#[doc(hidden)]
+pub trait Feature: MaybeSend + MaybeSync + 'static {
+    /// Gives the identity of the feature.
+    fn id(&self) -> FeatureId;
+
+    /// Gives the routes of the feature. The routes are data, not closures.
+    fn routes(&self) -> &'static [Route];
+
+    /// Registers the gates, the verifiers, the resolvers, the enrichers and the listeners of the feature (ARC-5).
+    fn contracts(&self, reg: &mut Contracts);
+
+    /// Calls the operation `op` with the raw input.
+    fn call<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        op: OperationId,
+        input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>>;
+
+    /// Gives the optional ports that the feature must have. `build` fails if one of them is not configured (ARC-10).
+    fn required_ports(&self) -> &'static [RequiredPort] {
+        &[]
+    }
+}
+
+/// An optional port that a feature can make necessary (ARC-10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RequiredPort {
+    /// The [`Mailer`](crate::mail::Mailer) port.
+    Mailer,
+}
+
+/// The raw input of an operation, before the feature decodes it.
+#[derive(Debug, Clone, Copy)]
+pub struct RawInput<'a> {
+    /// The body of the input.
+    pub body: &'a [u8],
+}
+
+/// The raw reply of an operation, before the binding encodes it.
+#[derive(Debug)]
+pub struct RawReply {
+    /// The encoded output.
+    pub body: Vec<u8>,
+    /// The effects that the binding applies.
+    pub effects: Effects,
+}
+
+macro_rules! features {
+    ($($(#[$doc:meta])* $name:ident = $text:literal;)+) => {
+        /// The identity of a first-party feature (ARC-4).
+        ///
+        /// The kernel owns this closed enum. Thus a crate outside the
+        /// workspace cannot add a new identity, a new namespace for routes or
+        /// a new namespace for migrations.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum FeatureId {
+            $($(#[$doc])* $name,)+
+        }
+
+        impl FeatureId {
+            /// Each feature identity.
+            pub const ALL: &'static [Self] = &[$(Self::$name,)+];
+
+            /// Gives the namespace of the feature, for example `"two_factor"`.
+            #[must_use]
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$name => $text,)+
+                }
+            }
+        }
+    };
+}
+
+features! {
+    /// Password sign-up, sign-in, verification and reset.
+    Credentials = "credentials";
+    /// Sign-in with an OAuth 2 provider.
+    OAuthClient = "oauth_client";
+    /// Sign-in with an email link or code.
+    Passwordless = "passwordless";
+    /// TOTP, recovery codes and trusted devices.
+    TwoFactor = "two_factor";
+    /// Passkeys.
+    Passkeys = "passkeys";
+    /// ML-DSA tokens and the key set.
+    Tokens = "tokens";
+    /// The API keys of a user.
+    ApiKeys = "api_keys";
+    /// The API keys of an organization.
+    OrganizationApiKeys = "organization_api_keys";
+    /// Organizations.
+    Organizations = "organizations";
+    /// Administrator operations.
+    Admin = "admin";
+    /// The OAuth 2.1 and OIDC provider.
+    OAuthProvider = "oauth_provider";
+    /// Enterprise OIDC connections.
+    Sso = "sso";
+    /// SCIM.
+    Scim = "scim";
+}

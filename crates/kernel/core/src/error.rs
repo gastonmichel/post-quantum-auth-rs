@@ -1,0 +1,181 @@
+//! The one error type of pqauth, with stable codes (ARC-9).
+
+use std::borrow::Cow;
+use std::fmt;
+
+pub use pqauth_types::{ErrorCategory, ErrorCode};
+
+/// A boxed error that the kernel keeps as the source of an [`AuthError`].
+pub type BoxError = Box<dyn std::error::Error + Send + Sync + 'static>;
+
+/// The error of each operation (ARC-9).
+///
+/// The code is the contract with clients. The kernel logs the source and
+/// never serializes it. The `Display` form shows only the code.
+#[derive(Debug)]
+pub struct AuthError {
+    code: ErrorCode,
+    detail: Option<Cow<'static, str>>,
+    fields: Vec<FieldError>,
+    source: Option<BoxError>,
+}
+
+impl AuthError {
+    /// Makes an error with `code`, no detail, no field errors and no source.
+    #[must_use]
+    pub fn new(code: ErrorCode) -> Self {
+        Self {
+            code,
+            detail: None,
+            fields: Vec::new(),
+            source: None,
+        }
+    }
+
+    /// Sets the text for persons. The text is in English.
+    #[must_use]
+    pub fn with_detail(mut self, detail: impl Into<Cow<'static, str>>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    /// Adds the error of one field of the input.
+    #[must_use]
+    pub fn with_field(mut self, field: FieldError) -> Self {
+        self.fields.push(field);
+        self
+    }
+
+    /// Sets the source of the error. The kernel logs it and never serializes it.
+    #[must_use]
+    pub fn with_source(mut self, source: impl Into<BoxError>) -> Self {
+        self.source = Some(source.into());
+        self
+    }
+
+    /// Gives the stable code.
+    #[must_use]
+    pub fn code(&self) -> ErrorCode {
+        self.code
+    }
+
+    /// Gives the fixed category of the code.
+    #[must_use]
+    pub fn category(&self) -> ErrorCategory {
+        self.code.category()
+    }
+
+    /// Gives the text for persons, if the error has one.
+    #[must_use]
+    pub fn detail(&self) -> Option<&str> {
+        self.detail.as_deref()
+    }
+
+    /// Gives the errors of the fields of the input.
+    #[must_use]
+    pub fn fields(&self) -> &[FieldError] {
+        &self.fields
+    }
+}
+
+impl From<ErrorCode> for AuthError {
+    fn from(code: ErrorCode) -> Self {
+        Self::new(code)
+    }
+}
+
+impl fmt::Display for AuthError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.code.as_str())
+    }
+}
+
+impl std::error::Error for AuthError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.source
+            .as_deref()
+            .map(|source| source as &(dyn std::error::Error + 'static))
+    }
+}
+
+/// The error of one field of the input (API-3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldError {
+    field: Cow<'static, str>,
+    code: Cow<'static, str>,
+}
+
+impl FieldError {
+    /// Makes the error `code` for the field `field`, for example `("password", "too_short")`.
+    #[must_use]
+    pub fn new(field: impl Into<Cow<'static, str>>, code: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            field: field.into(),
+            code: code.into(),
+        }
+    }
+
+    /// Gives the name of the field.
+    #[must_use]
+    pub fn field(&self) -> &str {
+        &self.field
+    }
+
+    /// Gives the lower-snake code of the field error.
+    #[must_use]
+    pub fn code(&self) -> &str {
+        &self.code
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::error::Error as _;
+
+    #[derive(Debug)]
+    struct DatabaseDown;
+
+    impl fmt::Display for DatabaseDown {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("connection to db.internal:5432 refused")
+        }
+    }
+
+    impl std::error::Error for DatabaseDown {}
+
+    #[test]
+    fn arc_9_an_error_gives_its_code_and_the_category_of_the_code() {
+        let error = AuthError::new(ErrorCode::RateLimited);
+        assert_eq!(error.code(), ErrorCode::RateLimited);
+        assert_eq!(error.category(), ErrorCategory::RateLimited);
+        assert_eq!(error.detail(), None);
+        assert_eq!(error.fields(), []);
+    }
+
+    #[test]
+    fn arc_9_the_display_form_shows_the_code_and_never_the_source() {
+        let error = AuthError::new(ErrorCode::Internal).with_source(DatabaseDown);
+        let text = format!("{error}");
+        assert_eq!(text, "internal");
+        assert!(!text.contains("db.internal"));
+    }
+
+    #[test]
+    fn arc_9_the_source_stays_available_for_the_log() {
+        let error = AuthError::new(ErrorCode::Internal).with_source(DatabaseDown);
+        let source = error.source().unwrap();
+        assert_eq!(source.to_string(), "connection to db.internal:5432 refused");
+    }
+
+    #[test]
+    fn arc_9_an_error_keeps_its_detail_and_its_field_errors() {
+        let error = AuthError::new(ErrorCode::ValidationFailed)
+            .with_detail("The request is not valid.")
+            .with_field(FieldError::new("password", "too_short"));
+        assert_eq!(error.detail(), Some("The request is not valid."));
+        assert_eq!(error.fields(), [FieldError::new("password", "too_short")]);
+        assert_eq!(error.fields()[0].field(), "password");
+        assert_eq!(error.fields()[0].code(), "too_short");
+    }
+}

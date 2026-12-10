@@ -12,6 +12,7 @@ members = [
     "crates/storage/d1",
     "crates/adapters/workers",
     "crates/pqauth",
+    "crates/tools/testkit",
     "crates/tools/xtask",
 ]
 
@@ -45,6 +46,8 @@ pqauth-types = { path = "crates/foundation/types", version = "0.0.0" }
 pqauth-rt = { path = "crates/foundation/rt", version = "0.0.0" }
 pqauth-codec = { path = "crates/foundation/codec", version = "0.0.0" }
 pqauth-crypto = { path = "crates/foundation/crypto", version = "0.0.0" }
+pqauth-core = { path = "crates/kernel/core", version = "0.0.0" }
+pqauth-testkit = { path = "crates/tools/testkit", version = "0.0.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
