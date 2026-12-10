@@ -538,6 +538,7 @@ dependencies = [
  "pqauth-crypto",
  "pqauth-jose",
  "pqauth-rt",
+ "pqauth-types",
  "serde_json",
  "url",
 ]
