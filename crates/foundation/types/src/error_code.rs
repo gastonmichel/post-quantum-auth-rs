@@ -138,7 +138,7 @@ mod tests {
         assert_eq!(ErrorCode::HookUnavailable.as_str(), "hook_unavailable");
         for code in ErrorCode::ALL {
             let name = code.as_str();
-            assert!(!name.is_empty());
+            assert_ne!(name, "");
             assert!(
                 name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
                 "{name}"
