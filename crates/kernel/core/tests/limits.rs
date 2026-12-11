@@ -13,16 +13,24 @@ use core::net::IpAddr;
 use core::time::Duration;
 use std::sync::Arc;
 
+use pqauth_core::challenge::{Challenge, ChallengeStore, PendingSignIn};
+use pqauth_core::device::{DeviceStore, KnownDevice};
 use pqauth_core::events::{Actor, EventKind, Outcome};
 use pqauth_core::limits::{
     Limit, LimitScope, LockPolicy, RateLimits, check_password_lock, count_password_failure,
     limit_address, limit_identifier,
 };
+use pqauth_core::mail::{OutboundEmail, SignInLocked};
 use pqauth_core::ports::{BoxFuture, KeyValue, KvError};
 use pqauth_core::route::RateClass;
-use pqauth_core::{AuthError, Caller, ErrorCode};
-use pqauth_testkit::{MemoryEventSink, MemoryKeyValue, now_or_never};
-use pqauth_types::{Secret, UserId};
+use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, SessionStore};
+use pqauth_core::store::{StoreError, TokenDigest};
+use pqauth_core::user::{User, UserStore};
+use pqauth_core::{Auth, AuthError, Caller, ErrorCode};
+use pqauth_testkit::{
+    MemoryEventSink, MemoryKeyValue, MemoryStore, TestPorts, fixtures, now_or_never,
+};
+use pqauth_types::{ChallengeId, DeviceId, Email, Secret, SessionId, Timestamp, UserId};
 use world::World;
 
 const MINUTE: Duration = Duration::from_mins(1);
@@ -110,13 +118,18 @@ fn arc_7_a_refused_request_gives_the_time_for_retry_after() {
 }
 
 #[test]
-fn arc_7_requests_with_no_client_address_share_one_bucket_for_each_class() {
-    let world = World::new();
-    for _ in 0..5 {
-        address(&world, Caller::default(), RateClass::Credential).unwrap();
+fn arc_7_a_request_with_no_client_address_gives_validation_failed_and_counts_nothing() {
+    let (world, sink) = with_sink(|sink| World::with(|builder| builder.event_sink(sink.clone())));
+    for _ in 0..6 {
+        let error = address(&world, Caller::default(), RateClass::Credential).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::ValidationFailed);
     }
-    let error = address(&world, Caller::default(), RateClass::Credential).unwrap_err();
-    assert_eq!(error.code(), ErrorCode::RateLimited);
+    assert!(
+        !sink
+            .events()
+            .iter()
+            .any(|event| matches!(event.kind, EventKind::RateLimited(_)))
+    );
 }
 
 /// A key-value port that many `Auth` values share, as many instances share one store.
@@ -430,4 +443,351 @@ fn arc_7_a_wrong_password_after_the_limit_starts_the_lock_again_when_the_last_lo
         .filter(|event| event.kind == EventKind::SignInLocked)
         .count();
     assert_eq!(locks, 2);
+}
+
+/// Gives the `SignInLocked` messages that the spawner sent.
+fn sign_in_locked(world: &World) -> Vec<SignInLocked> {
+    world.ports.spawner.run_until_idle();
+    world
+        .ports
+        .outbox
+        .messages()
+        .into_iter()
+        .filter_map(|message| match message {
+            OutboundEmail::SignInLocked(locked) => Some(locked),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn adp_20_each_new_lock_sends_one_sign_in_locked_message_to_a_verified_address() {
+    let world = World::new();
+    let user = world.user(1);
+    let start = world.now();
+    fail_for(&world, "user1@example.com", Some(user), 12);
+    let messages = sign_in_locked(&world);
+    assert_eq!(messages.len(), 1);
+    let message = &messages[0];
+    assert_eq!(message.to, Email::new("user1@example.com"));
+    assert_eq!(message.display_name.as_deref(), Some("User 1"));
+    assert_eq!(message.occurred_at, start);
+    assert_eq!(message.locked_until, world.now_plus(15 * MINUTE));
+    assert_eq!(
+        message.request.client_address,
+        from("192.0.2.7").client_address
+    );
+}
+
+#[test]
+fn adp_20_an_identifier_with_no_account_gets_no_sign_in_locked_message() {
+    let world = World::new();
+    fail(&world, "nobody@example.com", 10);
+    assert!(lock(&world, from("192.0.2.7"), "nobody@example.com", None).is_err());
+    assert_eq!(world.ports.spawner.pending(), 0);
+    assert_eq!(world.ports.outbox.messages(), []);
+}
+
+#[test]
+fn adp_20_an_account_with_no_verified_address_gets_no_sign_in_locked_message() {
+    let world = World::new();
+    let user = fixtures::user_id(2);
+    world.ports.store.insert_user(User {
+        id: user,
+        email: Some(Email::new("user2@example.com")),
+        email_verified_at: None,
+        name: None,
+    });
+    fail_for(&world, "user2@example.com", Some(user), 10);
+    assert!(lock(&world, from("192.0.2.7"), "user2@example.com", Some(user)).is_err());
+    assert_eq!(sign_in_locked(&world), []);
+}
+
+#[test]
+fn adp_20_with_no_mailer_a_new_lock_sends_nothing_and_does_not_fail() {
+    let ports = TestPorts::new();
+    let auth = Auth::builder()
+        .base_url(fixtures::BASE_URL)
+        .unwrap()
+        .store(ports.store.clone())
+        .keyring([fixtures::root_key()])
+        .runtime(ports.runtime())
+        .entropy(ports.entropy())
+        .build()
+        .unwrap();
+    let world = World { ports, auth };
+    let user = world.user(1);
+    fail_for(&world, "user1@example.com", Some(user), 10);
+    assert!(lock(&world, from("192.0.2.7"), "user1@example.com", None).is_err());
+    assert_eq!(world.ports.spawner.pending(), 0);
+}
+
+/// A kernel store in memory whose user lookup always fails.
+#[derive(Clone)]
+struct NoUserLookup(MemoryStore);
+
+impl UserStore for NoUserLookup {
+    fn find_user(&self, _id: UserId) -> BoxFuture<'_, Result<Option<User>, StoreError>> {
+        Box::pin(async { Err(StoreError::Unavailable) })
+    }
+
+    fn create_user<'a>(
+        &'a self,
+        user: &'a User,
+        created_at: Timestamp,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.0.create_user(user, created_at)
+    }
+}
+
+impl SessionStore for NoUserLookup {
+    fn find_session<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<(Session, User)>, StoreError>> {
+        self.0.find_session(digest, now)
+    }
+
+    fn create_session<'a>(
+        &'a self,
+        rows: &'a SessionRows,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.0.create_session(rows)
+    }
+
+    fn touch_session(
+        &self,
+        id: SessionId,
+        seen_at: Timestamp,
+        idle_expires_at: Timestamp,
+        older_than: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.0
+            .touch_session(id, seen_at, idle_expires_at, older_than)
+    }
+
+    fn rotate_session<'a>(
+        &'a self,
+        id: SessionId,
+        old: &'a TokenDigest,
+        rotation: &'a Rotation,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        self.0.rotate_session(id, old, rotation)
+    }
+
+    fn list_sessions(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Vec<(Session, Vec<MethodRecord>)>, StoreError>> {
+        self.0.list_sessions(user, now)
+    }
+
+    fn delete_session(
+        &self,
+        user: UserId,
+        id: SessionId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.0.delete_session(user, id)
+    }
+
+    fn delete_sessions(
+        &self,
+        user: UserId,
+        except: Option<SessionId>,
+    ) -> BoxFuture<'_, Result<Vec<SessionId>, StoreError>> {
+        self.0.delete_sessions(user, except)
+    }
+}
+
+impl ChallengeStore for NoUserLookup {
+    fn create_challenge<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.0.create_challenge(challenge)
+    }
+
+    fn create_pending_sign_in<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        pending: &'a PendingSignIn,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.0.create_pending_sign_in(challenge, pending)
+    }
+
+    fn find_pending_sign_in(
+        &self,
+        id: ChallengeId,
+    ) -> BoxFuture<'_, Result<Option<(Challenge, PendingSignIn)>, StoreError>> {
+        self.0.find_pending_sign_in(id)
+    }
+
+    fn claim_challenge(
+        &self,
+        id: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.0.claim_challenge(id, now)
+    }
+
+    fn count_failure(
+        &self,
+        id: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.0.count_failure(id, now)
+    }
+}
+
+impl DeviceStore for NoUserLookup {
+    fn find_device<'a>(
+        &'a self,
+        user: UserId,
+        digest: &'a TokenDigest,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<KnownDevice>, StoreError>> {
+        self.0.find_device(user, digest, now)
+    }
+
+    fn create_device<'a>(
+        &'a self,
+        device: &'a KnownDevice,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.0.create_device(device)
+    }
+
+    fn touch_device(
+        &self,
+        id: DeviceId,
+        used_at: Timestamp,
+        expires_at: Timestamp,
+        ip: Option<IpAddr>,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.0.touch_device(id, used_at, expires_at, ip)
+    }
+
+    fn list_devices(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Vec<KnownDevice>, StoreError>> {
+        self.0.list_devices(user, now)
+    }
+
+    fn delete_device(&self, user: UserId, id: DeviceId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.0.delete_device(user, id)
+    }
+}
+
+#[test]
+fn arc_7_a_failed_user_lookup_does_not_stop_the_sign_in_locked_event_of_a_new_lock() {
+    let ports = TestPorts::new();
+    let sink = MemoryEventSink::new();
+    let auth = Auth::builder()
+        .base_url(fixtures::BASE_URL)
+        .unwrap()
+        .store(NoUserLookup(ports.store.clone()))
+        .keyring([fixtures::root_key()])
+        .runtime(ports.runtime())
+        .entropy(ports.entropy())
+        .mailer(ports.outbox.clone())
+        .event_sink(sink.clone())
+        .build()
+        .unwrap();
+    let world = World { ports, auth };
+    let user = world.user(1);
+    let results: Vec<_> = (0..12)
+        .map(|_| {
+            let cx = world.cx(from("192.0.2.7"));
+            now_or_never(count_password_failure(&cx, "user1@example.com", Some(user))).unwrap()
+        })
+        .collect();
+    let locks: Vec<_> = sink
+        .events()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::SignInLocked)
+        .collect();
+    assert_eq!(locks.len(), 1);
+    assert_eq!(locks[0].subject, Some(user));
+    assert!(results.iter().all(Result::is_ok));
+    assert!(lock(&world, from("192.0.2.7"), "user1@example.com", Some(user)).is_err());
+}
+
+/// A shared key-value store. When it is armed, a caller that reads a lock key waits until all callers read it.
+struct LockReadGate {
+    store: MemoryKeyValue,
+    armed: std::sync::atomic::AtomicBool,
+    barrier: std::sync::Barrier,
+}
+
+/// A key-value port over a [`LockReadGate`] that many callers share.
+#[derive(Clone)]
+struct Gated(Arc<LockReadGate>);
+
+impl KeyValue for Gated {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, KvError>> {
+        let read = self.0.store.get(key);
+        if key.starts_with("pqauth:lock:") && self.0.armed.load(std::sync::atomic::Ordering::SeqCst)
+        {
+            self.0.barrier.wait();
+        }
+        read
+    }
+
+    fn set<'a>(
+        &'a self,
+        key: &'a str,
+        value: &'a [u8],
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<(), KvError>> {
+        self.0.store.set(key, value, ttl)
+    }
+
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), KvError>> {
+        self.0.store.delete(key)
+    }
+
+    fn increment<'a>(
+        &'a self,
+        key: &'a str,
+        window: Duration,
+    ) -> BoxFuture<'a, Result<u64, KvError>> {
+        self.0.store.increment(key, window)
+    }
+}
+
+#[test]
+fn arc_7_when_n_wrong_passwords_reach_the_limit_at_the_same_time_one_lock_sends_one_notice() {
+    const CALLERS: usize = 8;
+    let ports = TestPorts::new();
+    let gate = Arc::new(LockReadGate {
+        store: MemoryKeyValue::new(Arc::new(ports.clock.clone())),
+        armed: std::sync::atomic::AtomicBool::new(false),
+        barrier: std::sync::Barrier::new(CALLERS),
+    });
+    let sink = MemoryEventSink::new();
+    let world = World::with_ports(ports, |builder| {
+        builder
+            .key_value(Gated(gate.clone()))
+            .event_sink(sink.clone())
+    });
+    let user = world.user(1);
+    fail_for(&world, "user1@example.com", Some(user), 9);
+    gate.armed.store(true, std::sync::atomic::Ordering::SeqCst);
+    std::thread::scope(|scope| {
+        for _ in 0..CALLERS {
+            scope.spawn(|| fail_for(&world, "user1@example.com", Some(user), 1));
+        }
+    });
+    gate.armed.store(false, std::sync::atomic::Ordering::SeqCst);
+    let locks = sink
+        .events()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::SignInLocked)
+        .count();
+    assert_eq!(locks, 1);
+    assert_eq!(sign_in_locked(&world).len(), 1);
+    assert!(lock(&world, from("192.0.2.7"), "user1@example.com", Some(user)).is_err());
 }

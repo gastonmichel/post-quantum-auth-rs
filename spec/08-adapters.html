@@ -372,7 +372,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
     <li>Display data for some message types, for example the name of the organization in an invitation.</li>
   </ul>
   <p>You decided this on 2026-12-09.</p>
-  <p><strong>The message types of milestone 1</strong> (decided on 2026-12-10). The list has 17 types. A feature crate that is not in the build sends no message, but the renderer trait always has the 17 functions. Slice 1.1 sends the 9 types of the kernel and of the credentials feature.</p>
+  <p><strong>The message types of milestone 1</strong> (decided on 2026-12-10). The list has 18 types. A feature crate that is not in the build sends no message, but the renderer trait always has the 18 functions. Slice 1.1 sends the 10 types of the kernel and of the credentials feature.</p>
   <div class="scroll"><table>
   <thead><tr><th>Type</th><th>Recipient</th><th>Fields of this type</th><th>Sender and record</th></tr></thead>
   <tbody>
@@ -390,6 +390,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
   <tr><td><code>SecondFactorChanged</code></td><td>The user</td><td>The change, the time and the request data</td><td>two-factor, TFA-4 and TFA-8</td></tr>
   <tr><td><code>RecoveryCodeUsed</code></td><td>The user</td><td>The count of codes that remain, the time and the request data</td><td>two-factor, TFA-4</td></tr>
   <tr><td><code>SecondFactorAttempts</code></td><td>The user</td><td>The time and the request data</td><td>two-factor, TFA-7</td></tr>
+  <tr><td><code>SignInLocked</code></td><td>The user, if the address is verified</td><td>The time, the end of the lock and the request data</td><td>kernel, ARC-7</td></tr>
   <tr><td><code>OrganizationInvitation</code></td><td>The invited address</td><td>The link, its expiry time, the name of the organization and the name of the inviter (optional)</td><td>organizations, ORG-3</td></tr>
   <tr><td><code>SetPasswordInvitation</code></td><td>The user</td><td>The link and its expiry time</td><td>admin, ADM-4</td></tr>
   <tr><td><code>ApiKeyExpiring</code></td><td>The user</td><td>The name and the display prefix of the key, and its expiry time</td><td>api-keys, AKY-1</td></tr>
