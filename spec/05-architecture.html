@@ -231,6 +231,7 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
   <p>If a hook returns an error or does not answer in the time limit, the operation stops. The server sends a 503 problem response with the code <code>hook_unavailable</code>, and it emits an event.</p>
   <p>Thus a broken service behind a hook stops sign-in and sign-up until it operates again. But a hook failure never lets a user in. The time limit uses the <code>Timer</code> port.</p>
   <p class="alt"><b>Rejected</b> A mode for each hook, which the application sets to "necessary" or "advisory". Hooks that are plain functions and cannot wait for a network call.</p>
+  <p><strong>The time of the sign-in hooks</strong> (confirmed on 2026-12-11). The hooks <code>sign_in_completing</code> and <code>session_creating</code> run after each factor is proven, and after the kernel consumed the challenge. Thus a hook gives no decision to a person who does not have all the factors. If a hook refuses or fails, the user must start the sign-in again.</p>
 </article>
 
 <article class="decision" id="ARC-12">
