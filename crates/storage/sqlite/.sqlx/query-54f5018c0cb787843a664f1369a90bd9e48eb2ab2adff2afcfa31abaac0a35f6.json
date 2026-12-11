@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes a new known device (SES-10).\n-- Parameters: ? the identifier, ? the user, ? the token digest, ? the label,\n-- ? the client address as text, ? the time of creation, ? the time of the last use,\n-- ? the expiry, ? the \"skip second factor until\" time.\nINSERT INTO pqauth_devices (\n    id, user_id, token_digest, label, ip, created_at, last_used_at, expires_at,\n    skip_second_factor_until\n)\nVALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "54f5018c0cb787843a664f1369a90bd9e48eb2ab2adff2afcfa31abaac0a35f6"
+}

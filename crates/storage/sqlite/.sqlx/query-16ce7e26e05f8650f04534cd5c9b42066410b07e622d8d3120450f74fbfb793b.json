@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes a use of a session, only if last_seen_at is before a limit (SES-2).\n-- One conditional update. The count of affected rows tells if the store wrote the row.\n-- Parameters: ? the time of the use, ? the new idle limit, ? the identifier, ? the limit.\nUPDATE pqauth_sessions\nSET last_seen_at = ?, idle_expires_at = ?\nWHERE id = ? AND last_seen_at < ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "16ce7e26e05f8650f04534cd5c9b42066410b07e622d8d3120450f74fbfb793b"
+}

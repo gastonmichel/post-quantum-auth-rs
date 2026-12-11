@@ -5,7 +5,7 @@ use core::future::Future;
 use pqauth_core::ports::BoxFuture;
 use pqauth_store_postgres::PgStore;
 use pqauth_testkit::conformance::ConformanceStore;
-use pqauth_types::{Timestamp, UserId};
+use pqauth_types::{ChallengeId, Timestamp, UserId};
 use sqlx::PgPool;
 
 use crate::support::{TestDatabase, run};
@@ -36,6 +36,19 @@ impl ConformanceStore for Case {
                 .await
                 .unwrap();
             assert_eq!(result.rows_affected(), 1);
+        })
+    }
+
+    fn challenge_attempts(&self, id: ChallengeId) -> BoxFuture<'_, Option<u32>> {
+        Box::pin(async move {
+            let id = sqlx::types::Uuid::parse_str(&id.to_string()).unwrap();
+            let attempts: Option<i64> =
+                sqlx::query_scalar(include_str!("../sql/challenge_attempts.sql"))
+                    .bind(id)
+                    .fetch_optional(&self.pool)
+                    .await
+                    .unwrap();
+            attempts.map(|count| u32::try_from(count).unwrap())
         })
     }
 }
@@ -89,6 +102,7 @@ pqauth_testkit::store_conformance! { harness;
     #[test] fn sto_14_a_challenge_for_an_unknown_user_is_refused;
     #[test] fn sto_14_a_pending_sign_in_with_an_unknown_device_is_refused;
     #[test] fn sto_19_a_challenge_of_a_deleted_user_is_not_found_and_cannot_be_claimed;
+    #[test] fn sto_19_count_failure_counts_nothing_for_a_challenge_of_a_deleted_user;
     #[test] fn arc_6_exactly_one_of_n_concurrent_claims_wins;
     #[test] fn arc_6_a_claim_fails_at_the_expiry_and_after_a_claim;
     #[test] fn cry_7_concurrent_failures_never_count_too_low_and_stop_at_the_limit;

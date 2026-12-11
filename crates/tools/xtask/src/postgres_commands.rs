@@ -1,16 +1,27 @@
 //! The commands `cargo xtask test` and `cargo xtask db prepare` (QA-16, STO-18).
+//!
+//! `db prepare` also writes the `.sqlx` data of the SQLite store. SQLite has no server.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use xtask::postgres::{self, Server};
+use xtask::sqlite;
 
 /// Runs a Postgres command if the arguments name one. Gives `None` for other commands.
 pub(crate) fn dispatch() -> Option<ExitCode> {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     match args.as_slice() {
         [command, forwarded @ ..] if command == "test" => Some(test(forwarded)),
-        [command, sub] if command == "db" && sub == "prepare" => Some(db_prepare()),
+        [command, sub] if command == "db" && sub == "prepare" => {
+            let postgres = db_prepare();
+            let sqlite = sqlite_prepare();
+            Some(if postgres == ExitCode::SUCCESS {
+                sqlite
+            } else {
+                postgres
+            })
+        }
         _ => None,
     }
 }
@@ -121,5 +132,41 @@ fn db_prepare() -> ExitCode {
         eprintln!("xtask db prepare: {error}");
         return ExitCode::FAILURE;
     }
+    code
+}
+
+/// Makes a SQLite database file in a new directory, applies the migrations, and writes
+/// the `.sqlx` data of each SQLite store crate (STO-18).
+fn sqlite_prepare() -> ExitCode {
+    let directory =
+        std::env::temp_dir().join(format!("pqauth-sqlite-prepare-{}", std::process::id()));
+    // `create_dir` fails if the directory exists. Thus the command uses a new directory.
+    if let Err(error) = std::fs::create_dir(&directory) {
+        eprintln!("xtask db prepare: create {}: {error}", directory.display());
+        return ExitCode::FAILURE;
+    }
+    let url = sqlite::database_url(&directory.join("prepare.db"));
+    let mut code = ExitCode::SUCCESS;
+    for source in sqlite::migration_directories(&workspace()) {
+        let status = Command::new(cargo())
+            .args(sqlite::migrate_args(&url, &source))
+            .status();
+        if exit_code("cargo sqlx migrate run", status) != ExitCode::SUCCESS {
+            code = ExitCode::FAILURE;
+        }
+    }
+    if code == ExitCode::SUCCESS {
+        for crate_directory in sqlite::prepare_crates(&workspace()) {
+            let status = Command::new(cargo())
+                .args(["sqlx", "prepare"])
+                .current_dir(&crate_directory)
+                .env(sqlite::URL_VARIABLE, &url)
+                .status();
+            if exit_code("cargo sqlx prepare", status) != ExitCode::SUCCESS {
+                code = ExitCode::FAILURE;
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&directory);
     code
 }

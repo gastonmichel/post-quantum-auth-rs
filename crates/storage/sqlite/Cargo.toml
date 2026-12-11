@@ -1,0 +1,25 @@
+[package]
+name = "pqauth-store-sqlite"
+description = "The SQLite store of pqauth. The sqlx macros check each SQL file when the crate compiles."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# The sqlx macros of an application read .sqlx and sqlx.toml (STO-18). Cargo cannot read
+# a Git repository with SHA-256 object IDs. Then cargo package skips each hidden directory.
+include = ["/src", "/sql", "/migrations", "/.sqlx", "/sqlx.toml"]
+
+[dependencies]
+pqauth-core.workspace = true
+pqauth-store-sql.workspace = true
+pqauth-types.workspace = true
+# The feature sqlite-bundled compiles the SQLite C library (approved on 2026-12-11).
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "macros", "sqlx-toml", "sqlite-bundled"] }
+
+[dev-dependencies]
+pqauth-testkit.workspace = true
+tokio = { version = "1.54", default-features = false, features = ["rt"] }
+
+[lints]
+workspace = true

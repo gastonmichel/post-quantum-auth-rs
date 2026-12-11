@@ -1,0 +1,59 @@
+//! The SQLite store of pqauth (STO-1, STO-17, STO-18).
+//!
+//! Each function runs one `.sql` file of the `sql/` directory. The sqlx macros check
+//! each file against the schema when the crate compiles. The committed `.sqlx` data
+//! lets an application compile the crate with no database.
+//!
+//! The files use only the `?` parameter, because the D1 store reads the same files
+//! (STO-17). A time is a count of Unix microseconds, and an identifier is its text
+//! form (STO-4).
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )
+)]
+
+mod challenges;
+mod convert;
+mod devices;
+mod error;
+mod migrate;
+mod sessions;
+mod store;
+mod users;
+
+pub use migrate::{CheckError, MIGRATIONS};
+pub use store::SqliteStore;
+
+use sqlx::SqlitePool;
+
+/// Adds one to the counter `key` and gives the new count (STO-8).
+///
+/// The window of a counter starts at its first increment and ends at `window_end`.
+/// When the window ended at `now`, the count starts again at one, and the new window
+/// ends at `window_end`. The two times are counts of Unix microseconds (STO-4).
+///
+/// # Errors
+///
+/// An error of the database.
+pub async fn counter_increment(
+    pool: &SqlitePool,
+    key: &str,
+    now: i64,
+    window_end: i64,
+) -> Result<i64, sqlx::Error> {
+    let row = sqlx::query_file!(
+        "sql/kernel/counter_increment.sql",
+        key,
+        window_end,
+        now,
+        now
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(row.count)
+}

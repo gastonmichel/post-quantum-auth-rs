@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes a new user (ARC-13). A duplicate identifier or address is a constraint error.\n-- Parameters: ? the identifier, ? the address, ? its lowercase form,\n-- ? the time of the verification, ? the name, ? the time of creation, ? the same time\n-- for updated_at.\nINSERT INTO pqauth_users (\n    id, email, email_normalized, email_verified_at, name, created_at, updated_at\n)\nVALUES (?, ?, ?, ?, ?, ?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "b54a5fa219f6f64deaed677c1dd221a938adff1832ab569490d60ff810557505"
+}

@@ -1,0 +1,5 @@
+# The sqlx macros read this file from the directory of the crate (STO-18).
+# An application usually sets DATABASE_URL, and the macros prefer a URL to the .sqlx data.
+# Thus the macros of this crate read a different variable. Only a contributor sets it.
+[common]
+database-url-var = "PQAUTH_SQLX_SQLITE_URL"

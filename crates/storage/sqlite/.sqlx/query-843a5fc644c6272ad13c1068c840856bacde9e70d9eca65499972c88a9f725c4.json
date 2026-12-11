@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes one method row of a new session, in the batch of create_session (STO-11).\n-- Parameters: ? the session, ? the method, ? its strength, ? its time.\nINSERT INTO pqauth_session_methods (session_id, method, strength, at)\nVALUES (?, ?, ?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "843a5fc644c6272ad13c1068c840856bacde9e70d9eca65499972c88a9f725c4"
+}

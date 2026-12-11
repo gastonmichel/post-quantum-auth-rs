@@ -1,0 +1,104 @@
+index pqauth_challenges_subject_digest CREATE INDEX pqauth_challenges_subject_digest ON pqauth_challenges (subject_digest)
+index pqauth_challenges_user_id CREATE INDEX pqauth_challenges_user_id ON pqauth_challenges (user_id)
+index pqauth_devices_user_id CREATE INDEX pqauth_devices_user_id ON pqauth_devices (user_id)
+index pqauth_pending_sign_ins_known_device_id CREATE INDEX pqauth_pending_sign_ins_known_device_id ON pqauth_pending_sign_ins (known_device_id)
+index pqauth_sessions_user_id CREATE INDEX pqauth_sessions_user_id ON pqauth_sessions (user_id)
+index sqlite_autoindex_pqauth_challenges_1 automatic
+index sqlite_autoindex_pqauth_challenges_2 automatic
+index sqlite_autoindex_pqauth_counters_1 automatic
+index sqlite_autoindex_pqauth_devices_1 automatic
+index sqlite_autoindex_pqauth_devices_2 automatic
+index sqlite_autoindex_pqauth_migrations_1 automatic
+index sqlite_autoindex_pqauth_pending_sign_ins_1 automatic
+index sqlite_autoindex_pqauth_session_methods_1 automatic
+index sqlite_autoindex_pqauth_sessions_1 automatic
+index sqlite_autoindex_pqauth_sessions_2 automatic
+index sqlite_autoindex_pqauth_users_1 automatic
+index sqlite_autoindex_pqauth_users_2 automatic
+table pqauth_challenges CREATE TABLE pqauth_challenges (
+    id TEXT PRIMARY KEY CHECK (length(id) = 36),
+    purpose TEXT NOT NULL CHECK (
+        purpose IN ('sign_in_pending', 'device_confirmation', 'password_reset')
+    ),
+    user_id TEXT REFERENCES pqauth_users (id) ON DELETE CASCADE,
+    subject_digest BLOB,
+    secret_digest BLOB UNIQUE,
+    code_mac BLOB,
+    attempts INTEGER NOT NULL CHECK (attempts >= 0),
+    max_attempts INTEGER NOT NULL CHECK (max_attempts >= 0),
+    expires_at INTEGER NOT NULL,
+    consumed_at INTEGER,
+    created_at INTEGER NOT NULL
+) STRICT
+table pqauth_counters CREATE TABLE pqauth_counters (
+    key TEXT PRIMARY KEY,
+    count INTEGER NOT NULL,
+    window_end INTEGER NOT NULL
+) STRICT
+table pqauth_devices CREATE TABLE pqauth_devices (
+    id TEXT PRIMARY KEY CHECK (length(id) = 36),
+    user_id TEXT NOT NULL REFERENCES pqauth_users (id) ON DELETE CASCADE,
+    token_digest BLOB NOT NULL UNIQUE CHECK (length(token_digest) = 32),
+    label TEXT,
+    ip TEXT,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    skip_second_factor_until INTEGER
+) STRICT
+table pqauth_migrations CREATE TABLE pqauth_migrations (
+    namespace TEXT NOT NULL,
+    version INTEGER NOT NULL CHECK (version > 0),
+    checksum BLOB NOT NULL,
+    applied_at INTEGER NOT NULL,
+    PRIMARY KEY (namespace, version)
+) STRICT
+table pqauth_pending_sign_ins CREATE TABLE pqauth_pending_sign_ins (
+    challenge_id TEXT PRIMARY KEY REFERENCES pqauth_challenges (id) ON DELETE CASCADE,
+    first_method TEXT NOT NULL CHECK (
+        first_method IN ('password', 'totp', 'recovery_code', 'email_code', 'email_link', 'provider')
+    ),
+    first_strength TEXT NOT NULL CHECK (
+        first_strength IN ('symmetric', 'post_quantum', 'classical')
+    ),
+    first_at INTEGER NOT NULL,
+    persistent INTEGER NOT NULL CHECK (persistent IN (0, 1)),
+    known_device_id TEXT REFERENCES pqauth_devices (id) ON DELETE CASCADE,
+    binding_digest BLOB NOT NULL CHECK (length(binding_digest) = 32)
+) STRICT
+table pqauth_session_methods CREATE TABLE pqauth_session_methods (
+    session_id TEXT NOT NULL REFERENCES pqauth_sessions (id) ON DELETE CASCADE,
+    method TEXT NOT NULL CHECK (
+        method IN ('password', 'totp', 'recovery_code', 'email_code', 'email_link', 'provider')
+    ),
+    strength TEXT NOT NULL CHECK (strength IN ('symmetric', 'post_quantum', 'classical')),
+    at INTEGER NOT NULL,
+    PRIMARY KEY (session_id, method)
+) STRICT
+table pqauth_sessions CREATE TABLE pqauth_sessions (
+    id TEXT PRIMARY KEY CHECK (length(id) = 36),
+    user_id TEXT NOT NULL REFERENCES pqauth_users (id) ON DELETE CASCADE,
+    token_digest BLOB NOT NULL UNIQUE CHECK (length(token_digest) = 32),
+    created_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    idle_expires_at INTEGER NOT NULL,
+    absolute_expires_at INTEGER NOT NULL,
+    authenticated_at INTEGER NOT NULL,
+    assurance INTEGER NOT NULL CHECK (assurance IN (1, 2)),
+    fresh_assurance INTEGER NOT NULL CHECK (fresh_assurance IN (1, 2)),
+    classical INTEGER NOT NULL CHECK (classical IN (0, 1)),
+    persistent INTEGER NOT NULL CHECK (persistent IN (0, 1)),
+    ip TEXT,
+    user_agent TEXT
+) STRICT
+table pqauth_users CREATE TABLE pqauth_users (
+    id TEXT PRIMARY KEY CHECK (length(id) = 36),
+    email TEXT,
+    email_normalized TEXT UNIQUE,
+    email_verified_at INTEGER,
+    name TEXT,
+    image_url TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
+) STRICT

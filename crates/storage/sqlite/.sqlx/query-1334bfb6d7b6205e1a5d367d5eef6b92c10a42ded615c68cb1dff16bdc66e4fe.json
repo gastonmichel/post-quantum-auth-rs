@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts one wrong answer with one conditional update (ARC-6, CRY-7).\n-- The update that reaches the limit also consumes the challenge.\n-- The statement counts nothing for a challenge of a deleted user (STO-19).\n-- Parameters: ? the time now, ? the identifier, ? the time now.\nUPDATE pqauth_challenges\nSET attempts = attempts + 1,\n    consumed_at = CASE WHEN attempts + 1 >= max_attempts THEN ? ELSE consumed_at END\nWHERE id = ?\n    AND consumed_at IS NULL\n    AND expires_at > ?\n    AND attempts < max_attempts\n    AND (\n        user_id IS NULL\n        OR EXISTS (\n            SELECT 1 FROM pqauth_users AS u\n            WHERE u.id = pqauth_challenges.user_id AND u.deleted_at IS NULL\n        )\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "1334bfb6d7b6205e1a5d367d5eef6b92c10a42ded615c68cb1dff16bdc66e4fe"
+}

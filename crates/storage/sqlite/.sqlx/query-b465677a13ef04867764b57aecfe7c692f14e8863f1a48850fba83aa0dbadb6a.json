@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes each session of a user, but not the exception (STO-14).\n-- Parameters: ? the user, ? the session to keep (null to delete all), ? the same session.\n-- Returns the identifier of each deleted session.\nDELETE FROM pqauth_sessions\nWHERE user_id = ? AND (? IS NULL OR id <> ?)\nRETURNING id\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_sessions",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b465677a13ef04867764b57aecfe7c692f14e8863f1a48850fba83aa0dbadb6a"
+}
