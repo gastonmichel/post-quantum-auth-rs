@@ -144,6 +144,22 @@ impl ChallengeStore for SqliteStore {
         })
     }
 
+    fn expire_challenge(
+        &self,
+        challenge: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            let now = now.unix_micros();
+            let result =
+                sqlx::query_file!("sql/kernel/challenge_expire.sql", now, text(challenge), now)
+                    .execute(&self.pool)
+                    .await
+                    .map_err(|e| store_error(&e))?;
+            Ok(result.rows_affected() == 1)
+        })
+    }
+
     fn count_failure(
         &self,
         challenge: ChallengeId,

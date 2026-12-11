@@ -248,6 +248,24 @@ pub async fn arc_6_a_claim_fails_at_the_expiry_and_after_a_claim<S: ConformanceS
     assert_eq!(store.claim_challenge(unknown, at(1)).await, Ok(false));
 }
 
+/// SES-11: an expiry wins for exactly one caller, and it keeps the consumed marker.
+pub async fn ses_11_expire_challenge_ends_the_challenge_one_time<S: ConformanceStore>(case: S) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let row = given_pending(store, 1, ada.id).await;
+    assert_eq!(store.claim_challenge(row.id, at(10)).await, Ok(true));
+    assert_eq!(store.expire_challenge(row.id, at(20)).await, Ok(true));
+    assert_eq!(store.expire_challenge(row.id, at(20)).await, Ok(false));
+    let stored = read_challenge(store, row.id).await;
+    assert_eq!(stored.expires_at, at(20));
+    assert_eq!(stored.consumed_at, Some(at(10)));
+    let late = given_pending(store, 2, ada.id).await;
+    assert_eq!(store.expire_challenge(late.id, at(600)).await, Ok(false));
+    assert_eq!(read_challenge(store, late.id).await.expires_at, at(600));
+    let unknown = super::fixtures::challenge_id(9);
+    assert_eq!(store.expire_challenge(unknown, at(1)).await, Ok(false));
+}
+
 /// CRY-7: the attempt counter never counts too low, and the update at the limit consumes the challenge.
 pub async fn cry_7_concurrent_failures_never_count_too_low_and_stop_at_the_limit<
     S: ConformanceStore,

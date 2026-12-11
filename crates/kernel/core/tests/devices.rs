@@ -727,3 +727,65 @@ fn ses_11_an_email_code_sign_in_on_an_unknown_browser_needs_no_confirmation() {
     assert_eq!(world.ports.outbox.messages(), []);
     assert_eq!(world.ports.store.devices(user).len(), 1);
 }
+
+#[test]
+fn ses_11_a_deny_after_the_sign_in_completed_revokes_all_sessions_and_all_devices() {
+    let (world, lock) = locking_world(0);
+    let user = world.user(1);
+    let kept = known_browser(&world, user);
+    assert!(kept.session.is_some());
+    let mut attacker = Browser::default();
+    sign_in(&world, &mut attacker, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    confirm(&world, &mut attacker, id, &token).unwrap();
+    assert_eq!(world.ports.store.session_count(user), 2);
+    assert_eq!(world.ports.store.devices(user).len(), 2);
+    world.ports.spawner.run_until_idle();
+    let sent = world.ports.outbox.messages().len();
+    deny(&world, id, &token).unwrap();
+    assert_eq!(lock.locked.lock().unwrap().as_slice(), [user]);
+    assert_eq!(world.ports.store.session_count(user), 0);
+    assert!(world.ports.store.devices(user).is_empty());
+    world.ports.spawner.run_until_idle();
+    let messages = world.ports.outbox.messages();
+    assert_eq!(messages.len(), sent + 1);
+    assert!(matches!(
+        messages.last(),
+        Some(OutboundEmail::ForcedPasswordReset(_))
+    ));
+}
+
+#[test]
+fn ses_11_a_second_deny_on_the_same_challenge_sends_no_second_message() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut attacker = Browser::default();
+    sign_in(&world, &mut attacker, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    confirm(&world, &mut attacker, id, &token).unwrap();
+    deny(&world, id, &token).unwrap();
+    world.ports.spawner.run_until_idle();
+    let sent = world.ports.outbox.messages().len();
+    let error = deny(&world, id, &token).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::ChallengeExpired);
+    world.ports.spawner.run_until_idle();
+    assert_eq!(world.ports.outbox.messages().len(), sent);
+}
+
+#[test]
+fn ses_11_a_deny_with_an_expired_link_does_nothing() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut attacker = Browser::default();
+    sign_in(&world, &mut attacker, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    confirm(&world, &mut attacker, id, &token).unwrap();
+    world.advance(DAY);
+    world.ports.spawner.run_until_idle();
+    let sent = world.ports.outbox.messages().len();
+    let error = deny(&world, id, &token).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::ChallengeExpired);
+    assert_eq!(world.ports.store.session_count(user), 1);
+    world.ports.spawner.run_until_idle();
+    assert_eq!(world.ports.outbox.messages().len(), sent);
+}

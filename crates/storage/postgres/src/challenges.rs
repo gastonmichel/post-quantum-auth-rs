@@ -137,6 +137,24 @@ impl ChallengeStore for PgStore {
         })
     }
 
+    fn expire_challenge(
+        &self,
+        challenge: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            let result = sqlx::query_file!(
+                "sql/kernel/challenge_expire.sql",
+                uuid(challenge)?,
+                time(now)?
+            )
+            .execute(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            Ok(result.rows_affected() == 1)
+        })
+    }
+
     fn count_failure(
         &self,
         challenge: ChallengeId,

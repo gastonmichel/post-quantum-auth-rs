@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes each known device of a user (SES-11).\n-- Parameters: $1 the user.\nDELETE FROM pqauth_devices\nWHERE user_id = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "de70e6b8393552a60c18476ec49843967c5aaa510a12812bd2c7414c7ec75536"
+}

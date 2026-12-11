@@ -105,6 +105,17 @@ pub trait ChallengeStore: MaybeSend + MaybeSync {
         now: Timestamp,
     ) -> BoxFuture<'_, Result<bool, StoreError>>;
 
+    /// Ends the challenge at `now`: one conditional update (SES-11).
+    ///
+    /// The update sets `expires_at` to `now` only if the challenge does not
+    /// expire before `now`. It does not examine `consumed_at`. Gives `true`
+    /// for exactly one caller.
+    fn expire_challenge(
+        &self,
+        id: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
+
     /// Counts one wrong answer: one conditional update (ARC-6, CRY-7).
     ///
     /// The update adds one to `attempts` only if the challenge is not

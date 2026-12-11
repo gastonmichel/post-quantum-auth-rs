@@ -639,6 +639,14 @@ impl ChallengeStore for NoUserLookup {
     ) -> BoxFuture<'_, Result<bool, StoreError>> {
         self.0.count_failure(id, now)
     }
+
+    fn expire_challenge(
+        &self,
+        id: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.0.expire_challenge(id, now)
+    }
 }
 
 impl DeviceStore for NoUserLookup {
@@ -666,6 +674,10 @@ impl DeviceStore for NoUserLookup {
         ip: Option<IpAddr>,
     ) -> BoxFuture<'_, Result<(), StoreError>> {
         self.0.touch_device(id, used_at, expires_at, ip)
+    }
+
+    fn delete_devices(&self, user: UserId) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.0.delete_devices(user)
     }
 
     fn list_devices(

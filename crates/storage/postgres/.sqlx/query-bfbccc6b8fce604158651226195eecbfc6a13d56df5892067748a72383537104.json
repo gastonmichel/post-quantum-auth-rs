@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Ends a challenge now with one conditional update (SES-11).\n-- Exactly one caller changes the row. The count of affected rows tells the winner.\n-- The statement does not examine consumed_at.\n-- Parameters: $1 the identifier, $2 the time now.\nUPDATE pqauth_challenges\nSET expires_at = $2\nWHERE id = $1 AND expires_at > $2\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bfbccc6b8fce604158651226195eecbfc6a13d56df5892067748a72383537104"
+}

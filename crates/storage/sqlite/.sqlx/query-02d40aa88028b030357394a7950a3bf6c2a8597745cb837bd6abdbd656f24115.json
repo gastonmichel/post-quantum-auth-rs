@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes each known device of a user (SES-11).\n-- Parameters: ? the user.\nDELETE FROM pqauth_devices\nWHERE user_id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "02d40aa88028b030357394a7950a3bf6c2a8597745cb837bd6abdbd656f24115"
+}

@@ -91,6 +91,7 @@ pub const CASES: &[&str] = &[
     "sto_19_count_failure_counts_nothing_for_a_challenge_of_a_deleted_user",
     "arc_6_exactly_one_of_n_concurrent_claims_wins",
     "arc_6_a_claim_fails_at_the_expiry_and_after_a_claim",
+    "ses_11_expire_challenge_ends_the_challenge_one_time",
     "cry_7_concurrent_failures_never_count_too_low_and_stop_at_the_limit",
     "cry_7_count_failure_stops_after_a_claim_and_at_the_expiry",
     "ses_10_create_device_then_find_device_gives_the_same_device",
@@ -100,4 +101,5 @@ pub const CASES: &[&str] = &[
     "ses_11_touch_device_writes_the_time_the_expiry_and_the_address",
     "ses_11_list_devices_gives_the_devices_of_the_user_that_do_not_expire",
     "ses_10_delete_device_deletes_only_a_device_of_the_user",
+    "ses_11_delete_devices_deletes_each_device_of_the_user_only",
 ];

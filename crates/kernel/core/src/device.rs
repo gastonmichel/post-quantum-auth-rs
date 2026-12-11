@@ -69,4 +69,7 @@ pub trait DeviceStore: MaybeSend + MaybeSync {
 
     /// Deletes the device `id` of `user`. Gives `true` if a row was deleted.
     fn delete_device(&self, user: UserId, id: DeviceId) -> BoxFuture<'_, Result<bool, StoreError>>;
+
+    /// Deletes each device of `user` (SES-11).
+    fn delete_devices(&self, user: UserId) -> BoxFuture<'_, Result<(), StoreError>>;
 }

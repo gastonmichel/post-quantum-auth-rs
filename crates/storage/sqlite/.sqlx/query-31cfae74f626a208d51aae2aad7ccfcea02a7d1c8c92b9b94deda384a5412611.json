@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Ends a challenge now with one conditional update (SES-11).\n-- Exactly one caller changes the row. The count of affected rows tells the winner.\n-- The statement does not examine consumed_at.\n-- Parameters: ? the time now, ? the identifier, ? the time now.\nUPDATE pqauth_challenges\nSET expires_at = ?\nWHERE id = ? AND expires_at > ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "31cfae74f626a208d51aae2aad7ccfcea02a7d1c8c92b9b94deda384a5412611"
+}

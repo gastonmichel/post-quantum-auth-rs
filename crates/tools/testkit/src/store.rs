@@ -427,6 +427,19 @@ impl ChallengeStore for MemoryStore {
         ready(Ok(true))
     }
 
+    fn expire_challenge(
+        &self,
+        id: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let Some(challenge) = state.challenges.get_mut(&id).filter(|c| c.expires_at > now) else {
+            return ready(Ok(false));
+        };
+        challenge.expires_at = now;
+        ready(Ok(true))
+    }
+
     fn count_failure(
         &self,
         id: ChallengeId,
@@ -531,6 +544,13 @@ impl DeviceStore for MemoryStore {
             state.devices.remove(&id);
         }
         ready(Ok(owned))
+    }
+
+    fn delete_devices(&self, user: UserId) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.lock()
+            .devices
+            .retain(|_, device| device.user_id != user);
+        ready(Ok(()))
     }
 }
 
