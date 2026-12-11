@@ -96,7 +96,7 @@ pub trait Mailer: MaybeSend + MaybeSync {
 <tbody>
 <tr><td>The repository traits (<code>UserStore</code>, <code>SessionStore</code>, <code>ChallengeStore</code> and others)</td><td>Durable storage. Each feature also defines the trait for its own tables (<a href="07-storage.html#STO-2">STO-2</a>).</td><td>store-postgres, store-sqlite, store-d1</td></tr>
 <tr><td><code>KeyValue</code></td><td>Counters and cache entries with a short life and an expiry time</td><td>in-memory (built in), SQL-backed, kv-redis, kv-workers</td></tr>
-<tr><td><code>Clock</code></td><td>The current time. <code>SystemTime::now</code> panics on wasm32, thus the kernel never calls it.</td><td>runtime-tokio (std), workers</td></tr>
+<tr><td><code>Clock</code></td><td>The current time. <code>SystemTime::now</code> panics on wasm32, thus the kernel never calls it. The port gives a <code>core::time::Duration</code> from the Unix epoch (confirmed on 2026-12-11). Thus <code>pqauth-rt</code> does not depend on <code>pqauth-types</code>. The kernel converts the value to a <code>Timestamp</code> in one function.</td><td>runtime-tokio (std), workers</td></tr>
 <tr><td><code>Entropy</code></td><td>Cryptographic random bytes</td><td>getrandom (built in), deterministic in testkit</td></tr>
 <tr><td><code>Blocking</code></td><td>Run a closure that uses much CPU time outside the async executor</td><td>runtime-tokio (<code>spawn_blocking</code>), workers (inline)</td></tr>
 <tr><td><code>Spawner</code></td><td>Run a task after the server sends the response</td><td>runtime-tokio (<code>spawn</code>), workers (<code>wait_until</code>)</td></tr>
