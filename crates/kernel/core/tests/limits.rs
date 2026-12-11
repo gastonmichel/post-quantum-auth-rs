@@ -110,13 +110,18 @@ fn arc_7_a_refused_request_gives_the_time_for_retry_after() {
 }
 
 #[test]
-fn arc_7_requests_with_no_client_address_share_one_bucket_for_each_class() {
-    let world = World::new();
-    for _ in 0..5 {
-        address(&world, Caller::default(), RateClass::Credential).unwrap();
+fn arc_7_a_request_with_no_client_address_gives_validation_failed_and_counts_nothing() {
+    let (world, sink) = with_sink(|sink| World::with(|builder| builder.event_sink(sink.clone())));
+    for _ in 0..6 {
+        let error = address(&world, Caller::default(), RateClass::Credential).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::ValidationFailed);
     }
-    let error = address(&world, Caller::default(), RateClass::Credential).unwrap_err();
-    assert_eq!(error.code(), ErrorCode::RateLimited);
+    assert!(
+        !sink
+            .events()
+            .iter()
+            .any(|event| matches!(event.kind, EventKind::RateLimited(_)))
+    );
 }
 
 /// A key-value port that many `Auth` values share, as many instances share one store.

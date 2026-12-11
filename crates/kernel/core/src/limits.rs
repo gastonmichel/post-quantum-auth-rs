@@ -118,19 +118,19 @@ impl RateLimits {
 /// Counts one request of the class `class` from the client address of the caller (ARC-7).
 ///
 /// The binding calls this function before it parses the body. When the
-/// kernel does not know the client address, all requests of a class share
-/// one counter.
+/// kernel does not know the client address, the kernel refuses the request
+/// and counts nothing. Thus one person cannot stop a class for all users.
 ///
 /// # Errors
 ///
+/// Returns `validation_failed` when the caller has no client address.
 /// Returns `rate_limited` with the time for `Retry-After` when the count is
 /// over the limit of the class.
 pub async fn limit_address(cx: &Cx<'_>, class: RateClass) -> Result<(), AuthError> {
     let (limit, name, scope) = cx.auth().rate_limits().of(class);
-    let address = cx
-        .caller()
-        .client_address
-        .map_or_else(|| String::from("unknown"), |address| address.to_string());
+    let Some(address) = cx.caller().client_address else {
+        return Err(AuthError::new(ErrorCode::ValidationFailed));
+    };
     count(cx, &format!("pqauth:rate:{name}:{address}"), limit, scope).await
 }
 
