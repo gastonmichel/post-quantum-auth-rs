@@ -18,6 +18,7 @@ use crate::error::{AuthError, ErrorCode};
 use crate::events::{Event, EventKind, Outcome, record};
 use crate::feature::RawInput;
 use crate::kernel::{after, new_id, new_token, now, until};
+use crate::limits::limit_identifier;
 use crate::mail::{DeviceConfirmation, OutboundEmail, RequestData};
 use crate::operation::{ClientState, IssuedSession, Reply, SessionEffect};
 use crate::session::{AuthMethod, MethodRecord, Strength};
@@ -506,13 +507,15 @@ pub fn sign_in_reply(
 ///
 /// The kernel first examines the binding secret of the caller. A missing or
 /// wrong secret gives `404 not_found`, as for an unknown identifier, and does
-/// not count an attempt. Then a wrong answer counts one attempt (CRY-7), and
-/// a correct answer claims the challenge with one conditional update (ARC-6).
+/// not count an attempt. Then the kernel counts one request on the limit for
+/// the user of the challenge (ARC-7). A request over the limit counts no
+/// attempt. Then a wrong answer counts one attempt (CRY-7), and a correct
+/// answer claims the challenge with one conditional update (ARC-6).
 ///
 /// # Errors
 ///
 /// Returns `not_found`, `challenge_expired`, `challenge_consumed`,
-/// `validation_failed` for a method that the challenge does not accept, the
+/// `rate_limited`, `validation_failed` for a method that the challenge does not accept, the
 /// error of the verifier, or an internal error.
 pub async fn verify_challenge(
     cx: &Cx<'_>,
@@ -549,6 +552,8 @@ pub async fn verify_challenge(
     let Some(user_id) = challenge.user_id else {
         return Err(AuthError::new(ErrorCode::NotFound));
     };
+    // ARC-7: the kernel calls the identifier limit, thus a feature cannot omit it.
+    limit_identifier(cx, &user_id.to_string()).await?;
     if (challenge.purpose, input.method)
         == (
             ChallengePurpose::DeviceConfirmation,
