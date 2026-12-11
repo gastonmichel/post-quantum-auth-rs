@@ -30,6 +30,17 @@ pub mod fixtures {
         (1, Secret::new(vec![0x42; 32]))
     }
 
+    /// The key ring with the root key of [`root_key`].
+    ///
+    /// # Panics
+    ///
+    /// Does not panic: the fixture key has 32 bytes.
+    #[must_use]
+    #[allow(clippy::expect_used)]
+    pub fn keyring() -> pqauth_core::Keyring {
+        pqauth_core::Keyring::new([root_key()]).expect("the fixture key is valid")
+    }
+
     /// A user identifier that the fixture number `n` makes. The same `n` gives the same identifier.
     ///
     /// # Panics
@@ -128,7 +139,7 @@ pub fn builder(ports: &TestPorts) -> Result<AuthBuilder<BaseUrl, WithStore>, Con
     Ok(Auth::builder()
         .base_url(fixtures::BASE_URL)?
         .store(ports.store.clone())
-        .keyring([fixtures::root_key()])
+        .keyring(fixtures::keyring())
         .runtime(ports.runtime())
         .entropy(ports.entropy())
         .mailer(ports.outbox.clone())

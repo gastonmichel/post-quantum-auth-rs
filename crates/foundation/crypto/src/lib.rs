@@ -32,5 +32,5 @@ pub mod token;
 
 pub use ct::ct_eq;
 pub use invalid::Invalid;
-pub use keyring::{Keyring, KeyringError, MIN_ROOT_KEY_LEN};
+pub use keyring::{Keyring, KeyringError, MIN_ROOT_KEY_LEN, RootKey};
 pub use suite::Suite;

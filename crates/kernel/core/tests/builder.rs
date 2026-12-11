@@ -55,25 +55,36 @@ fn arc_10_the_test_builder_makes_an_auth_value_with_the_fake_ports() {
 
 #[test]
 fn arc_10_build_fails_for_a_root_key_that_is_shorter_than_32_bytes() {
-    let ports = TestPorts::new();
-    let builder = without_key(&ports).keyring([
+    let short = pqauth_core::Keyring::new([
         (2, Secret::new(vec![7_u8; 31])),
         (1, fixtures::root_key().1),
     ]);
     assert_eq!(
-        problems(builder),
-        [ConfigProblem::RootKeyTooShort { version: 2 }]
+        short.unwrap_err(),
+        pqauth_core::KeyringError::KeyTooShort { version: 2 }
     );
 }
 
 #[test]
 fn arc_10_build_fails_for_two_root_keys_with_the_same_version() {
-    let ports = TestPorts::new();
-    let builder = without_key(&ports).keyring([fixtures::root_key(), fixtures::root_key()]);
+    let duplicate = pqauth_core::Keyring::new([fixtures::root_key(), fixtures::root_key()]);
     assert_eq!(
-        problems(builder),
-        [ConfigProblem::DuplicateRootKeyVersion { version: 1 }]
+        duplicate.unwrap_err(),
+        pqauth_core::KeyringError::DuplicateVersion { version: 1 }
     );
+}
+
+#[test]
+fn arc_10_the_builder_takes_a_keyring_of_root_keys() {
+    let ports = TestPorts::new();
+    let key = "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI";
+    let keyring = pqauth_core::Keyring::new([
+        pqauth_core::RootKey::from_base64url(3, key).unwrap(),
+        pqauth_core::RootKey::from_base64url(2, key).unwrap(),
+    ])
+    .unwrap();
+    let auth = without_key(&ports).keyring(keyring).build().unwrap();
+    assert_eq!(auth.keyring().current_version(), 3);
 }
 
 #[test]
@@ -85,7 +96,7 @@ fn arc_10_build_fails_for_an_http_base_url_that_is_not_localhost() {
         .store(MemoryStore::new())
         .runtime(ports.runtime())
         .entropy(ports.entropy())
-        .keyring([fixtures::root_key()]);
+        .keyring(fixtures::keyring());
     assert_eq!(problems(builder), [ConfigProblem::InsecureBaseUrl]);
 }
 
@@ -98,7 +109,7 @@ fn arc_10_an_http_base_url_on_localhost_is_valid() {
         .store(MemoryStore::new())
         .runtime(ports.runtime())
         .entropy(ports.entropy())
-        .keyring([fixtures::root_key()])
+        .keyring(fixtures::keyring())
         .build()
         .unwrap();
     assert_eq!(auth.base_url().as_str(), "http://localhost:3000");
@@ -117,7 +128,7 @@ fn arc_10_a_base_url_that_is_not_an_origin_fails_at_once() {
 fn arc_10_build_fails_for_a_feature_that_must_have_a_mailer_when_no_mailer_is_configured() {
     let ports = TestPorts::new();
     let builder = without_key(&ports)
-        .keyring([fixtures::root_key()])
+        .keyring(fixtures::keyring())
         .feature(MailFeature);
     assert_eq!(
         problems(builder),
@@ -133,7 +144,7 @@ fn arc_10_build_fails_with_no_runtime_and_no_entropy_source() {
         .base_url(fixtures::BASE_URL)
         .unwrap()
         .store(MemoryStore::new())
-        .keyring([fixtures::root_key()]);
+        .keyring(fixtures::keyring());
     assert_eq!(
         problems(builder),
         [ConfigProblem::MissingRuntime, ConfigProblem::MissingEntropy]

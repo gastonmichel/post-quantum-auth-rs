@@ -41,3 +41,4 @@ pub use auth::{
 };
 pub use context::{Caller, Cx, Transport};
 pub use error::{AuthError, BoxError, ErrorCategory, ErrorCode, FieldError};
+pub use pqauth_crypto::{Keyring, KeyringError, RootKey};
