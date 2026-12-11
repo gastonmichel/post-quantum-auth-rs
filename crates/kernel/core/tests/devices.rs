@@ -10,22 +10,25 @@
 mod world;
 
 use core::time::Duration;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
-use pqauth_core::contracts::{Authenticated, FactorKind, KernelEvent};
+use pqauth_core::contracts::{Authenticated, Contracts, CredentialLock, FactorKind, KernelEvent};
 use pqauth_core::device::DEVICE_COOKIE;
 use pqauth_core::devices::{DenySignInInput, deny_sign_in, list_devices, revoke_device};
-use pqauth_core::feature::RawInput;
+use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::mail::OutboundEmail;
-use pqauth_core::operation::{Reply, SessionEffect};
+use pqauth_core::operation::{OperationId, Reply, SessionEffect};
+use pqauth_core::ports::BoxFuture;
+use pqauth_core::route::Route;
 use pqauth_core::session::{AuthMethod, Strength};
 use pqauth_core::sign_in::{
     CHALLENGE_COOKIE, SignInOutcome, SignInOutput, VerifyChallengeInput, sign_in_reply,
     verify_challenge,
 };
 use pqauth_core::user::User;
-use pqauth_core::{AuthError, Caller, ErrorCode, Transport};
-use pqauth_testkit::now_or_never;
+use pqauth_core::{AuthError, Caller, Cx, ErrorCode, Transport};
+use pqauth_testkit::{FakeSpawner, TestPorts, now_or_never};
 use pqauth_types::{ChallengeId, Email, Secret, UserId};
 use world::{EventLog, GOOD_CODE, Listening, TwoFactor, World, caller_with_binding};
 
@@ -518,13 +521,7 @@ fn ses_11_this_was_not_me_cancels_the_challenge_and_forces_a_password_reset() {
             .consumed_at
             .is_some()
     );
-    assert_eq!(
-        log.events(),
-        [
-            KernelEvent::PasswordResetRequired(user),
-            KernelEvent::SignInDenied(user)
-        ]
-    );
+    assert_eq!(log.events(), [KernelEvent::SignInDenied(user)]);
     world.ports.spawner.run_until_idle();
     let messages = world.ports.outbox.messages();
     let Some(OutboundEmail::ForcedPasswordReset(message)) = messages.last() else {
@@ -608,4 +605,111 @@ fn ses_11_users_can_see_and_revoke_their_known_devices() {
         .unwrap()
         .unwrap_err();
     assert_eq!(error.code(), ErrorCode::NotFound);
+}
+
+/// A credential lock that keeps each user it locks. It fails the first `fail` calls.
+struct RecordingLock {
+    fail: AtomicU32,
+    locked: Mutex<Vec<UserId>>,
+    pending_mail: Mutex<Vec<usize>>,
+    spawner: FakeSpawner,
+}
+
+impl CredentialLock for RecordingLock {
+    fn lock<'a>(&'a self, _cx: &'a Cx<'a>, user: UserId) -> BoxFuture<'a, Result<(), AuthError>> {
+        self.pending_mail
+            .lock()
+            .unwrap()
+            .push(self.spawner.pending());
+        let failed = self
+            .fail
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok();
+        if !failed {
+            self.locked.lock().unwrap().push(user);
+        }
+        Box::pin(async move {
+            if failed {
+                Err(AuthError::new(ErrorCode::Unavailable))
+            } else {
+                Ok(())
+            }
+        })
+    }
+}
+
+/// A feature that registers a [`RecordingLock`].
+struct Locking(Arc<RecordingLock>);
+
+impl Feature for Locking {
+    fn id(&self) -> FeatureId {
+        FeatureId::Credentials
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.credential_lock(self.0.clone());
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+fn locking_world(fail: u32) -> (World, Arc<RecordingLock>) {
+    let ports = TestPorts::new();
+    let lock = Arc::new(RecordingLock {
+        fail: AtomicU32::new(fail),
+        locked: Mutex::new(Vec::new()),
+        pending_mail: Mutex::new(Vec::new()),
+        spawner: ports.spawner.clone(),
+    });
+    let feature = Locking(Arc::clone(&lock));
+    (
+        World::with_ports(ports, |builder| builder.feature(feature)),
+        lock,
+    )
+}
+
+#[test]
+fn ses_11_a_deny_calls_each_credential_lock_before_it_sends_a_message() {
+    let (world, lock) = locking_world(0);
+    let user = world.user(1);
+    sign_in(&world, &mut Browser::default(), user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    world.ports.spawner.run_until_idle();
+    deny(&world, id, &token).unwrap();
+    assert_eq!(lock.locked.lock().unwrap().as_slice(), [user]);
+    assert_eq!(lock.pending_mail.lock().unwrap().as_slice(), [0]);
+    world.ports.spawner.run_until_idle();
+    assert!(matches!(
+        world.ports.outbox.messages().last(),
+        Some(OutboundEmail::ForcedPasswordReset(_))
+    ));
+}
+
+#[test]
+fn ses_11_a_failed_credential_lock_fails_the_deny_and_sends_no_message() {
+    let (world, lock) = locking_world(1);
+    let user = world.user(1);
+    sign_in(&world, &mut Browser::default(), user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    world.ports.spawner.run_until_idle();
+    let sent = world.ports.outbox.messages().len();
+    let error = deny(&world, id, &token).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::Unavailable);
+    assert_eq!(world.ports.spawner.pending(), 0);
+    assert_eq!(world.ports.outbox.messages().len(), sent);
+    deny(&world, id, &token).unwrap();
+    assert_eq!(lock.locked.lock().unwrap().as_slice(), [user]);
+    world.ports.spawner.run_until_idle();
+    assert_eq!(world.ports.outbox.messages().len(), sent + 1);
 }
