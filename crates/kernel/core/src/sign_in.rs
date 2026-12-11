@@ -638,9 +638,13 @@ pub async fn verify_challenge(
 /// the deny writes its mark later, the deny deletes them. Thus no sequence of
 /// the two calls keeps a session after a deny.
 ///
+/// If the row of `challenge` is gone, the kernel does the same work as for a
+/// mark. A deny deletes the known devices, and the cascade of the foreign key
+/// deletes the row (SES-10, STO-14). A deleted user has no row (STO-19).
+///
 /// # Errors
 ///
-/// Returns `challenge_consumed` if a deny marked the challenge, or an internal error.
+/// Returns `challenge_consumed` if a deny marked the challenge or if its row is gone, or an internal error.
 async fn undo_if_denied(
     cx: &Cx<'_>,
     challenge: ChallengeId,
@@ -650,7 +654,7 @@ async fn undo_if_denied(
 ) -> Result<(), AuthError> {
     let store = cx.auth().store();
     let found = store.find_pending_sign_in(challenge).await?;
-    if found.is_none_or(|(row, _)| row.denied_after_sign_in.is_none()) {
+    if found.is_some_and(|(row, _)| row.denied_after_sign_in.is_none()) {
         return Ok(());
     }
     match outcome {

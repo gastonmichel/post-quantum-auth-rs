@@ -873,6 +873,76 @@ fn ses_11_a_deny_during_the_second_factor_leaves_no_session_and_no_device() {
     assert!(world.ports.store.devices(user).is_empty());
 }
 
+/// An action that a test runs in a hook.
+type Action = Box<dyn FnOnce() + Send>;
+
+/// A hook that runs a stored action in `sign_in_completing`, one time.
+#[derive(Clone, Default)]
+struct ActInHook {
+    pending: Arc<Mutex<Option<Action>>>,
+}
+
+impl Hooks for ActInHook {
+    fn sign_in_completing<'a>(
+        &'a self,
+        _sign_in: &'a SignInCompleting,
+    ) -> BoxFuture<'a, Result<HookDecision, HookError>> {
+        if let Some(action) = self.pending.lock().unwrap().take() {
+            action();
+        }
+        Box::pin(async { Ok(HookDecision::Continue(())) })
+    }
+}
+
+/// Completes the TOTP second factor of the challenge in the body of a sign-in reply.
+fn second_factor(
+    world: &World,
+    browser: &mut Browser,
+    body: &SignInOutput,
+) -> Result<SignInOutput, AuthError> {
+    let body = serde_json::to_value(body).unwrap();
+    let id: ChallengeId = body["challenge"]["id"].as_str().unwrap().parse().unwrap();
+    let cx = world.cx(browser.caller());
+    let input = VerifyChallengeInput {
+        method: FactorKind::Totp,
+        token: None,
+    };
+    let reply = now_or_never(verify_challenge(
+        &cx,
+        id,
+        &input,
+        RawInput { body: GOOD_CODE },
+    ))
+    .unwrap()?;
+    browser.apply(&reply);
+    Ok(reply.body)
+}
+
+#[test]
+fn ses_11_a_sign_in_whose_pending_row_is_gone_at_the_last_check_keeps_no_session() {
+    let hook = ActInHook::default();
+    let world = World::with({
+        let hook = hook.clone();
+        move |builder| builder.feature(TwoFactor).hooks(hook)
+    });
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    sign_in(&world, &mut browser, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    let body = confirm(&world, &mut browser, id, &token).unwrap();
+    second_factor(&world, &mut browser, &body).unwrap();
+    assert!(browser.device.is_some());
+    let body = sign_in(&world, &mut browser, user).unwrap();
+    let before = world.ports.store.session_count(user);
+    // The store gives no pending row for a deleted user (STO-19). A cascade from
+    // the known device (SES-10, STO-14) has the same result in a SQL store.
+    let store = world.ports.store.clone();
+    *hook.pending.lock().unwrap() = Some(Box::new(move || store.soft_delete_user(user)));
+    let error = second_factor(&world, &mut browser, &body).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::ChallengeConsumed);
+    assert_eq!(world.ports.store.session_count(user), before);
+}
+
 /// A listener that fails its first `fail` calls.
 struct FailingListener(Mutex<u32>);
 
