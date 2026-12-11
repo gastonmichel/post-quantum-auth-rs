@@ -48,7 +48,8 @@ impl<T> Store for T where
 {
 }
 
-/// The ports that a runtime crate gives: `Clock`, `Timer`, `Spawner` and `Blocking`.
+/// The ports that a runtime crate gives: `Clock`, `Timer`, `Spawner`,
+/// `Blocking` and the entropy source (ARC-10).
 pub trait Runtime {
     /// Gives the clock.
     fn clock(&self) -> Arc<dyn Clock>;
@@ -58,6 +59,9 @@ pub trait Runtime {
     fn spawner(&self) -> Arc<dyn Spawner>;
     /// Gives the blocking port.
     fn blocking(&self) -> Arc<dyn Blocking>;
+    /// Gives the entropy source. A runtime crate uses the source of the
+    /// operating system through `pqauth-crypto`.
+    fn entropy(&self) -> Arc<dyn Entropy>;
 }
 
 struct RuntimePorts {
@@ -65,6 +69,7 @@ struct RuntimePorts {
     timer: Arc<dyn Timer>,
     spawner: Arc<dyn Spawner>,
     blocking: Arc<dyn Blocking>,
+    entropy: Arc<dyn Entropy>,
 }
 
 struct Inner {
@@ -324,7 +329,7 @@ impl<U, S> AuthBuilder<U, S> {
         self
     }
 
-    /// Sets the clock, the timer, the spawner and the blocking port.
+    /// Sets the clock, the timer, the spawner, the blocking port and the entropy source.
     #[must_use]
     #[allow(
         clippy::needless_pass_by_value,
@@ -336,11 +341,12 @@ impl<U, S> AuthBuilder<U, S> {
             timer: runtime.timer(),
             spawner: runtime.spawner(),
             blocking: runtime.blocking(),
+            entropy: runtime.entropy(),
         });
         self
     }
 
-    /// Sets the entropy source.
+    /// Sets the entropy source. It replaces the source of the runtime (for tests).
     #[must_use]
     pub fn entropy(mut self, entropy: impl Entropy + 'static) -> Self {
         self.entropy = Some(Arc::new(entropy));
@@ -460,7 +466,12 @@ impl AuthBuilder<BaseUrl, WithStore> {
         if self.runtime.is_none() {
             problems.push(ConfigProblem::MissingRuntime);
         }
-        if self.entropy.is_none() {
+        let entropy = self.entropy.or_else(|| {
+            self.runtime
+                .as_ref()
+                .map(|runtime| Arc::clone(&runtime.entropy))
+        });
+        if entropy.is_none() {
             problems.push(ConfigProblem::MissingEntropy);
         }
         for feature in &self.features {
@@ -473,12 +484,9 @@ impl AuthBuilder<BaseUrl, WithStore> {
         }
         let routes = self.features.iter().flat_map(|feature| feature.routes());
         problems.extend(check_routes(routes).into_iter().map(ConfigProblem::Route));
-        let (Some(runtime), Some(entropy), Some(keyring), true) = (
-            self.runtime,
-            self.entropy,
-            self.keyring,
-            problems.is_empty(),
-        ) else {
+        let (Some(runtime), Some(entropy), Some(keyring), true) =
+            (self.runtime, entropy, self.keyring, problems.is_empty())
+        else {
             return Err(ConfigError { problems });
         };
         let mut warnings = Vec::new();

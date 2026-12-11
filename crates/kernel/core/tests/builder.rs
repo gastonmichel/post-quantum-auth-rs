@@ -8,8 +8,9 @@
 
 mod support;
 
+use pqauth_core::ports::Entropy;
 use pqauth_core::{Auth, AuthBuilder, BaseUrl, ConfigProblem, WithStore};
-use pqauth_testkit::{MemoryStore, TestPorts, fixtures};
+use pqauth_testkit::{FakeEntropy, MemoryStore, TestPorts, fixtures};
 use pqauth_types::Secret;
 use support::{MailFeature, NoDescriptionFeature};
 
@@ -136,6 +137,39 @@ fn arc_10_build_fails_for_a_feature_that_must_have_a_mailer_when_no_mailer_is_co
             feature: pqauth_core::feature::FeatureId::Credentials,
         }]
     );
+}
+
+#[test]
+fn arc_10_the_runtime_gives_the_entropy_source() {
+    let ports = TestPorts::new();
+    let auth = Auth::builder()
+        .base_url(fixtures::BASE_URL)
+        .unwrap()
+        .store(MemoryStore::new())
+        .keyring(fixtures::keyring())
+        .runtime(ports.runtime())
+        .build()
+        .unwrap();
+    let mut from_auth = [0_u8; 16];
+    auth.entropy().fill(&mut from_auth).unwrap();
+    let mut expected = [0_u8; 16];
+    ports.entropy().fill(&mut expected).unwrap();
+    assert_eq!(from_auth, expected);
+}
+
+#[test]
+fn arc_10_the_entropy_function_replaces_the_source_of_the_runtime() {
+    let ports = TestPorts::new();
+    let auth = without_key(&ports)
+        .keyring(fixtures::keyring())
+        .entropy(FakeEntropy::with_seed(7))
+        .build()
+        .unwrap();
+    let mut from_auth = [0_u8; 16];
+    auth.entropy().fill(&mut from_auth).unwrap();
+    let mut expected = [0_u8; 16];
+    FakeEntropy::with_seed(7).fill(&mut expected).unwrap();
+    assert_eq!(from_auth, expected);
 }
 
 #[test]

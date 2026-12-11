@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use pqauth_core::ports::{Blocking, Clock, Spawner, Timer};
+use pqauth_core::ports::{Blocking, Clock, Entropy, Spawner, Timer};
 use pqauth_core::{Auth, AuthBuilder, BaseUrl, ConfigError, Runtime, WithStore};
 
 use crate::{
@@ -55,7 +55,8 @@ pub mod fixtures {
     }
 }
 
-/// A runtime with the fake clock, the fake timer, the fake spawner and the inline blocking port.
+/// A runtime with the fake clock, the fake timer, the fake spawner, the inline blocking port
+/// and the fake entropy source with the seed [`fixtures::SEED`].
 #[derive(Clone)]
 pub struct FakeRuntime {
     clock: FakeClock,
@@ -77,6 +78,10 @@ impl Runtime for FakeRuntime {
 
     fn blocking(&self) -> Arc<dyn Blocking> {
         Arc::new(InlineBlocking)
+    }
+
+    fn entropy(&self) -> Arc<dyn Entropy> {
+        Arc::new(FakeEntropy::with_seed(fixtures::SEED))
     }
 }
 
