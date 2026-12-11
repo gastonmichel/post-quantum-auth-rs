@@ -46,6 +46,7 @@ pqauth_testkit::store_conformance! { harness;
     #[test] fn sto_14_a_challenge_for_an_unknown_user_is_refused;
     #[test] fn sto_14_a_pending_sign_in_with_an_unknown_device_is_refused;
     #[test] fn sto_19_a_challenge_of_a_deleted_user_is_not_found_and_cannot_be_claimed;
+    #[test] fn sto_19_count_failure_counts_nothing_for_a_challenge_of_a_deleted_user;
     #[test] fn arc_6_exactly_one_of_n_concurrent_claims_wins;
     #[test] fn arc_6_a_claim_fails_at_the_expiry_and_after_a_claim;
     #[test] fn cry_7_concurrent_failures_never_count_too_low_and_stop_at_the_limit;

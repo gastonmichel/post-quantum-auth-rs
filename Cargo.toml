@@ -10,6 +10,7 @@ members = [
     "crates/kernel/store-sql",
     "crates/features/credentials",
     "crates/storage/postgres",
+    "crates/storage/sqlite",
     "crates/storage/d1",
     "crates/adapters/workers",
     "crates/pqauth",

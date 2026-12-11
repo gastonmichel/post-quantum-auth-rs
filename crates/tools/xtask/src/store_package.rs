@@ -1,15 +1,43 @@
 //! The build of a packed store crate, as an application does it (QA-12, STO-18).
 //!
-//! `cargo xtask check-store-package` packs the store crate with `cargo package`. For
-//! each [`Case`], it extracts the crate into a new directory outside the workspace and
-//! builds a sample application that depends on the extracted crate by path.
+//! `cargo xtask check-store-package` packs each store crate of [`STORES`] with `cargo
+//! package`. For each [`Case`], it extracts the crate into a new directory outside the
+//! workspace and builds a sample application that depends on the extracted crate by path.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The store crate that the check packs.
+/// The Postgres store crate that the check packs.
 pub const PACKAGE: &str = "pqauth-store-postgres";
+
+/// The SQLite store crate that the check packs.
+pub const SQLITE_PACKAGE: &str = "pqauth-store-sqlite";
+
+/// One store crate that the check packs, with its sample application and its builds.
+#[derive(Debug)]
+pub struct Store {
+    /// The name of the store crate.
+    pub package: &'static str,
+    /// The source of the sample application.
+    pub sample_main: &'static str,
+    /// The builds of the sample application.
+    pub cases: &'static [Case],
+}
+
+/// The store crates that the check packs (QA-12, step 5).
+pub const STORES: [Store; 2] = [
+    Store {
+        package: PACKAGE,
+        sample_main: SAMPLE_MAIN,
+        cases: &CASES,
+    },
+    Store {
+        package: SQLITE_PACKAGE,
+        sample_main: SQLITE_SAMPLE_MAIN,
+        cases: &SQLITE_CASES,
+    },
+];
 
 /// The workspace crates that the store crate depends on. They are not on crates.io yet.
 /// Thus the check packs them with the store crate, and the sample application
@@ -25,6 +53,9 @@ pub const INTERNAL_DEPENDENCIES: [&str; 6] = [
 
 /// A database URL that points to a closed port.
 pub const CLOSED_PORT_URL: &str = "postgres://127.0.0.1:1/x";
+
+/// A SQLite database URL to a file in a directory that does not exist.
+pub const SQLITE_MISSING_FILE_URL: &str = "sqlite:///pqauth-no-such-directory/x.db";
 
 /// One build of the sample application.
 #[derive(Debug)]
@@ -70,6 +101,37 @@ pub const CASES: [Case; 4] = [
     },
 ];
 
+/// The builds of QA-12, step 5, for the SQLite store. The URL of the application
+/// points to a database file that SQLite cannot open.
+pub const SQLITE_CASES: [Case; 4] = [
+    Case {
+        name: "sqlite-no-database-url",
+        removed_file: None,
+        database_url: None,
+        expected_error: None,
+    },
+    Case {
+        name: "sqlite-database-url-to-a-missing-file",
+        removed_file: None,
+        database_url: Some(SQLITE_MISSING_FILE_URL),
+        expected_error: None,
+    },
+    Case {
+        name: "sqlite-no-sqlx-data",
+        removed_file: Some(".sqlx"),
+        database_url: None,
+        // The macro found no query data and no URL.
+        expected_error: Some("run `cargo sqlx prepare` to update the query cache"),
+    },
+    Case {
+        name: "sqlite-no-sqlx-toml",
+        removed_file: Some("sqlx.toml"),
+        database_url: Some(SQLITE_MISSING_FILE_URL),
+        // The macro used DATABASE_URL and tried to open the missing file.
+        expected_error: Some("unable to open database file"),
+    },
+];
+
 /// Tells if the result of a build is the result that the case expects. A build that
 /// must fail is correct only if its error output contains the expected error of the
 /// sqlx macro. Thus a failed download or a different compile error is not a proof.
@@ -83,8 +145,9 @@ pub fn outcome_is_correct(case: &Case, passed: bool, error_output: &str) -> bool
 
 /// The variables that the sqlx macros read, other than `DATABASE_URL`. The build of an
 /// application does not set them.
-const MACRO_VARIABLES: [&str; 3] = [
+const MACRO_VARIABLES: [&str; 4] = [
     "PQAUTH_SQLX_POSTGRES_URL",
+    "PQAUTH_SQLX_SQLITE_URL",
     "SQLX_OFFLINE",
     "SQLX_OFFLINE_DIR",
 ];
@@ -109,7 +172,13 @@ pub fn crate_file(target: &Path, name: &str, version: &str) -> PathBuf {
 /// Thus a dev-dependency on `pqauth-testkit`, which is not on crates.io, does not stop it.
 #[must_use]
 pub fn package_args() -> Vec<&'static str> {
-    [PACKAGE]
+    package_args_for(PACKAGE)
+}
+
+/// Gives the arguments of `cargo package` for the store crate `package`.
+#[must_use]
+pub fn package_args_for(package: &'static str) -> Vec<&'static str> {
+    [package]
         .into_iter()
         .chain(INTERNAL_DEPENDENCIES)
         .flat_map(|name| ["--package", name])
@@ -121,6 +190,12 @@ pub fn package_args() -> Vec<&'static str> {
 /// extracted crate, and it is its own workspace.
 #[must_use]
 pub fn sample_manifest(version: &str) -> String {
+    sample_manifest_for(PACKAGE, version)
+}
+
+/// Gives the manifest of the sample application of the store crate `package`.
+#[must_use]
+pub fn sample_manifest_for(package: &str, version: &str) -> String {
     let patches: Vec<String> = INTERNAL_DEPENDENCIES
         .iter()
         .map(|name| format!("{name} = {{ path = \"../{name}-{version}\" }}\n"))
@@ -136,7 +211,7 @@ pub fn sample_manifest(version: &str) -> String {
          [workspace]\n\
          \n\
          [dependencies]\n\
-         {PACKAGE} = {{ path = \"../{PACKAGE}-{version}\" }}\n\
+         {package} = {{ path = \"../{package}-{version}\" }}\n\
          \n\
          [patch.crates-io]\n{patches}"
     )
@@ -145,6 +220,10 @@ pub fn sample_manifest(version: &str) -> String {
 /// The source of the sample application.
 pub const SAMPLE_MAIN: &str =
     "fn main() {\n    let _ = pqauth_store_postgres::counter_increment;\n}\n";
+
+/// The source of the sample application of the SQLite store.
+pub const SQLITE_SAMPLE_MAIN: &str =
+    "fn main() {\n    let _ = pqauth_store_sqlite::counter_increment;\n}\n";
 
 /// Gives the build command of the sample application in `app` for one case.
 #[must_use]
@@ -170,6 +249,81 @@ mod tests {
     use super::*;
     use std::ffi::OsStr;
     use std::path::Path;
+
+    #[test]
+    fn qa_12_the_check_packs_the_postgres_store_and_the_sqlite_store() {
+        let packages: Vec<_> = STORES.iter().map(|store| store.package).collect();
+        assert_eq!(packages, ["pqauth-store-postgres", "pqauth-store-sqlite"]);
+        let [postgres, sqlite] = &STORES;
+        assert_eq!(postgres.sample_main, SAMPLE_MAIN);
+        assert!(std::ptr::eq(postgres.cases, &CASES));
+        assert!(
+            sqlite
+                .sample_main
+                .contains("pqauth_store_sqlite::counter_increment")
+        );
+    }
+
+    #[test]
+    fn qa_12_the_sqlite_store_has_the_same_four_builds_with_a_sqlite_url() {
+        let cases: Vec<_> = SQLITE_CASES
+            .iter()
+            .map(|case| (case.removed_file, case.database_url, case.expected_error))
+            .collect();
+        assert_eq!(
+            cases,
+            vec![
+                (None, None, None),
+                (None, Some(SQLITE_MISSING_FILE_URL), None),
+                (
+                    Some(".sqlx"),
+                    None,
+                    Some("run `cargo sqlx prepare` to update the query cache")
+                ),
+                (
+                    Some("sqlx.toml"),
+                    Some(SQLITE_MISSING_FILE_URL),
+                    Some("unable to open database file")
+                ),
+            ]
+        );
+        assert!(SQLITE_MISSING_FILE_URL.starts_with("sqlite://"));
+        let names: Vec<_> = SQLITE_CASES.iter().map(|case| case.name).collect();
+        let mut unique = names.clone();
+        unique.dedup();
+        assert_eq!(names, unique);
+    }
+
+    #[test]
+    fn qa_12_the_sample_application_of_the_sqlite_store_depends_on_its_extracted_crate() {
+        let manifest = sample_manifest_for("pqauth-store-sqlite", "0.0.0");
+        assert!(
+            manifest.contains("pqauth-store-sqlite = { path = \"../pqauth-store-sqlite-0.0.0\" }")
+        );
+        assert!(!manifest.contains("pqauth-store-postgres"));
+        assert_eq!(
+            sample_manifest_for(PACKAGE, "0.0.0"),
+            sample_manifest("0.0.0")
+        );
+        let args = package_args_for("pqauth-store-sqlite");
+        assert_eq!(
+            args.get(..2),
+            Some(["--package", "pqauth-store-sqlite"].as_slice())
+        );
+        assert_eq!(args.get(2..), package_args().get(2..));
+    }
+
+    #[test]
+    fn qa_12_each_build_also_removes_the_variable_of_the_sqlite_macros() {
+        let command = build_command(
+            OsStr::new("cargo"),
+            &SQLITE_CASES[0],
+            Path::new("/r/app"),
+            Path::new("/r/target"),
+        );
+        let envs: Vec<_> = command.get_envs().collect();
+        assert!(envs.contains(&(OsStr::new("PQAUTH_SQLX_SQLITE_URL"), None)));
+    }
 
     #[test]
     fn qa_12_the_two_application_builds_pass_and_the_builds_without_a_file_fail() {

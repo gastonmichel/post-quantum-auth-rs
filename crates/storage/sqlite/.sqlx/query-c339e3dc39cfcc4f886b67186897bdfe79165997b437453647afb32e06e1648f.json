@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Replaces the token digest of a session and applies a rotation (SES-3).\n-- One conditional update on the old digest (ARC-6). The count of affected rows tells\n-- if the store rotated the session. Then the batch of rotate_session writes the method\n-- with session_method_upsert.sql, in the same transaction.\n-- Parameters: ? the new digest, ? authenticated_at, ? assurance, ? fresh_assurance,\n-- ? classical, ? the identifier, ? the old digest.\nUPDATE pqauth_sessions\nSET token_digest = ?,\n    authenticated_at = ?,\n    assurance = ?,\n    fresh_assurance = ?,\n    classical = ?\nWHERE id = ? AND token_digest = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "c339e3dc39cfcc4f886b67186897bdfe79165997b437453647afb32e06e1648f"
+}

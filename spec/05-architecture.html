@@ -142,6 +142,7 @@ pub trait Feature: MaybeSend + MaybeSync + 'static {
   <tr><td><code>FactorVerifier</code></td><td>two-factor (TOTP, recovery code), passwordless (email OTP), and passkeys when we make them</td><td>The user answers a pending challenge.</td></tr>
   <tr><td><code>CredentialResolver</code></td><td>api-keys, organization-api-keys, tokens, oauth-provider</td><td>A request contains a credential that is not a session (API key, JWT, access token).</td></tr>
   <tr><td><code>SessionEnricher</code></td><td>organizations (active organization)</td><td>The kernel resolves a session. The enricher attaches context that the feature owns.</td></tr>
+  <tr><td><code>CredentialLock</code></td><td>credentials, and each feature that holds a first factor</td><td>A user denies a sign-in (<a href="features/sessions.html#SES-11">SES-11</a>). The kernel tells the feature to make the first factor of the user unusable until a reset.</td></tr>
   <tr><td><code>Listener</code></td><td>any</td><td>A kernel event occurs: user created, user deleted, user restored, user purged, email verified, session revoked, password changed.</td></tr>
   </tbody></table></div>
   <p>Each sign-in method ends with a call to one kernel function. This function runs the gates. Then it issues a session or returns a challenge:</p>
@@ -200,18 +201,27 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
       </ul>
       You can configure all of these limits.</li>
     <li><strong>By target identifier</strong> (email, username, user id) on sign-in and code verification. Thus the kernel limits a distributed attack on one account, also when each address stays below its limit. Upstream limits only by address and path.</li>
+    <li><strong>Who calls the limit by identifier</strong> (decided on 2026-12-10). The default is 10 requests in one minute. A feature calls the limit on sign-in, with the identifier that the client sent. The kernel calls the limit in <code>POST /v1/challenges/{id}/verify</code>, with the user id of the challenge, before the verifier of the feature runs. Thus a feature cannot omit the limit, and many new challenges for one user do not give more attempts.</li>
     <li>Fixed-window counters over the <code>KeyValue</code> port. Responses contain <code>Retry-After</code>.</li>
-    <li>If the kernel cannot find the client address, requests share one bucket for each route class (fail closed). Upstream does the same.</li>
+    <li><strong>The keys of the counters</strong> (decided on 2026-12-10). A key contains the client address or the identifier as plain text, in lowercase. An example is <code>pqauth:failures:ada@example.com</code>. Thus an operator can read the keys, and each key expires in a maximum of 15 minutes. But the key-value store holds personal data, also for an identifier with no account. The privacy documents of an application must list this store.</li>
+    <li><strong>No client address</strong> (decided on 2026-12-10). The HTTP layer must have a source for the client address: the socket address of the adapter, or a configured proxy header (<a href="08-adapters.html#ADP-8">ADP-8</a>). With no source, the builder gives a configuration error and the server does not start. If one HTTP request still has no client address, the kernel refuses it with <code>400 validation_failed</code>. This rule replaces the shared bucket of upstream. With a shared bucket, one person can stop sign-in for all users.</li>
   </ul>
   <p><strong>Lock for unknown browsers</strong> (decided on 2026-12-07). The kernel counts the wrong passwords for each target identifier. After 10 failures in 15 minutes, the kernel refuses password sign-in for that identifier for 15 minutes. The lock applies only to a browser that has no valid known-device token for that account (<a href="features/sessions.html#SES-10">SES-10</a>). You can configure the two numbers and the lock time.</p>
   <ul>
     <li>A known browser is exempt from the lock. Thus the real user can still sign in on a known browser during an attack. The limits by address and by identifier continue to apply to this browser.</li>
-    <li>The user gets one notice by email for each lock.</li>
+    <li>The user gets one notice by email for each new lock. The message type is <code>SignInLocked</code> (<a href="08-adapters.html#ADP-20">ADP-20</a>, decided on 2026-12-10). The kernel sends it only to an account with a verified address. An identifier with no account gets no message. The text says that a known browser, the email link and the password reset continue to operate.</li>
+    <li><strong>No reset</strong> (decided on 2026-12-10). A correct password does not reset the counter of wrong passwords. The counter stops at the end of its window. Thus a person cannot put one successful sign-in between two groups of wrong passwords to get more attempts.</li>
     <li>The lock stops only password sign-in. Sign-in with an email link, sign-in with a provider, and password reset continue to operate.</li>
     <li>You decided these two points on 2026-12-08. The kernel counts failures for an identifier that has no account in the same way, and the response is the same <code>429</code> with <code>Retry-After</code>. Thus the lock does not show if an account exists. The counter is in the <code>KeyValue</code> port, with the fallback of <a href="07-storage.html#STO-8">STO-8</a>.</li>
   </ul>
   <p class="why"><b>Why</b> A lock for all browsers stops a search for the password. But it lets an attacker lock out a user whose email the attacker knows. A lock for unknown browsers stops the search and keeps access for the real user on a known browser.</p>
   <p class="alt"><b>Rejected</b> Rate limits only, with no lock (this was the recommendation). A temporary lock for all browsers.</p>
+  <p><strong>Default values</strong> (confirmed on 2026-12-11).</p>
+  <ul>
+    <li>The <code>token</code> class permits 30 requests in one minute for one client address.</li>
+    <li>The <code>Retry-After</code> value of a rate limit is the full length of the window. The <code>KeyValue</code> port does not give the time that remains.</li>
+    <li>A wrong password during an active lock does not extend the lock, and the kernel sends no second notice. When the lock ends, the next wrong password in the same window starts a new lock.</li>
+  </ul>
 </article>
 
 <article class="decision" id="ARC-8">
@@ -231,6 +241,7 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
   <p>If a hook returns an error or does not answer in the time limit, the operation stops. The server sends a 503 problem response with the code <code>hook_unavailable</code>, and it emits an event.</p>
   <p>Thus a broken service behind a hook stops sign-in and sign-up until it operates again. But a hook failure never lets a user in. The time limit uses the <code>Timer</code> port.</p>
   <p class="alt"><b>Rejected</b> A mode for each hook, which the application sets to "necessary" or "advisory". Hooks that are plain functions and cannot wait for a network call.</p>
+  <p><strong>Events of a stopped sign-in</strong> (confirmed on 2026-12-11). When a hook stops a sign-in, the kernel emits two events (<a href="features/platform.html#PLT-2">PLT-2</a>): <code>hook_failed</code> first, and then a failed <code>sign_in</code> with the user and the method.</p>
   <p><strong>The time of the sign-in hooks</strong> (confirmed on 2026-12-11). The hooks <code>sign_in_completing</code> and <code>session_creating</code> run after each factor is proven, and after the kernel consumed the challenge. Thus a hook gives no decision to a person who does not have all the factors. If a hook refuses or fails, the user must start the sign-in again.</p>
 </article>
 

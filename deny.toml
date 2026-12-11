@@ -45,7 +45,7 @@ deny = [
     # SHA-1 isolation (CRD-7).
     { crate = "sha1", wrappers = ["pqauth-breach-hibp"] },
     # The time crate only in the store crates and below sqlx (DEP-2, STO-4).
-    { crate = "time", wrappers = ["pqauth-store-postgres", "sqlx-core", "sqlx-postgres"] },
+    { crate = "time", wrappers = ["pqauth-store-postgres", "sqlx-core", "sqlx-postgres", "sqlx-sqlite"] },
     # The banned crates of spec/03-dependencies.html.
     { crate = "openssl", reason = "C library and system dependency" },
     { crate = "native-tls", reason = "C library and system dependency" },

@@ -1,0 +1,17 @@
+-- Adds one to a counter, in a window that starts at the first increment (STO-8).
+-- When the window of the row ended, the count starts again at one in a new window.
+-- Each expression of SET reads the values of the row before the update.
+-- Parameters: ? the key, ? the end of a new window, ? the time now, ? the time now.
+-- Returns the count after the increment.
+INSERT INTO pqauth_counters (key, count, window_end)
+VALUES (?, 1, ?)
+ON CONFLICT (key) DO UPDATE SET
+    count = CASE
+        WHEN pqauth_counters.window_end <= ? THEN 1
+        ELSE pqauth_counters.count + 1
+    END,
+    window_end = CASE
+        WHEN pqauth_counters.window_end <= ? THEN excluded.window_end
+        ELSE pqauth_counters.window_end
+    END
+RETURNING count

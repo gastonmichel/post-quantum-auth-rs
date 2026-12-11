@@ -1,0 +1,185 @@
+//! The migration runner on SQLite (STO-7, STO-14, QA-12).
+
+use pqauth_store_sql::{Migration, MigrationDriver as _, MigrationError};
+use pqauth_store_sqlite::{CheckError, MIGRATIONS, SqliteStore};
+use pqauth_types::Timestamp;
+use sqlx::Row as _;
+
+use crate::support::{TestFile, memory_pool, run};
+
+/// The committed description of the schema that the migrations make (QA-12).
+const SCHEMA_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/schema.txt");
+
+async fn describe(pool: &sqlx::SqlitePool) -> String {
+    let rows = sqlx::query(include_str!("../sql/schema_describe.sql"))
+        .fetch_all(pool)
+        .await
+        .unwrap();
+    rows.iter().fold(String::new(), |mut text, row| {
+        text.push_str(&row.get::<String, _>("line"));
+        text.push('\n');
+        text
+    })
+}
+
+/// Gives the first column of each row of the test statement `sql`.
+async fn names(pool: &sqlx::SqlitePool, sql: &'static str) -> Vec<String> {
+    sqlx::query(sql)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect()
+}
+
+fn now() -> Timestamp {
+    Timestamp::from_unix_micros(1_796_460_191_000_000).unwrap()
+}
+
+#[test]
+fn sto_7_migrate_applies_each_file_on_a_new_database_and_records_it() {
+    run(async {
+        let store = SqliteStore::new(memory_pool().await);
+        assert_eq!(store.migrate(now()).await, Ok(MIGRATIONS.len()));
+        assert_eq!(store.migrate(now()).await, Ok(0));
+        let applied = store.applied().await.unwrap();
+        assert_eq!(applied.len(), MIGRATIONS.len());
+        for (row, migration) in applied.iter().zip(MIGRATIONS) {
+            assert_eq!(row.checksum, migration.checksum().to_vec());
+        }
+    });
+}
+
+#[test]
+fn sto_7_the_check_at_startup_refuses_a_new_database_and_accepts_a_migrated_one() {
+    run(async {
+        let store = SqliteStore::new(memory_pool().await);
+        assert_eq!(
+            store.check().await,
+            Err(CheckError::Migration(MigrationError::Pending {
+                count: MIGRATIONS.len()
+            }))
+        );
+        store.migrate(now()).await.unwrap();
+        assert_eq!(store.check().await, Ok(()));
+    });
+}
+
+#[test]
+fn sto_7_a_migration_that_fails_has_no_effect() {
+    run(async {
+        let pool = memory_pool().await;
+        let store = SqliteStore::new(pool.clone());
+        let broken = Migration {
+            namespace: "kernel",
+            version: u32::try_from(MIGRATIONS.len() + 1).unwrap(),
+            sql: "CREATE TABLE pqauth_broken (x INTEGER) STRICT; SELECT * FROM pqauth_absent;",
+        };
+        let list: Vec<Migration> = MIGRATIONS.iter().copied().chain([broken]).collect();
+        assert!(
+            pqauth_store_sql::migrate(&store, &list, now())
+                .await
+                .is_err()
+        );
+        assert_eq!(store.applied().await.unwrap().len(), MIGRATIONS.len());
+        let tables = sqlx::query(include_str!("../sql/tables_list.sql"))
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert!(
+            tables
+                .iter()
+                .all(|row| row.get::<String, _>("name") != "pqauth_broken")
+        );
+        assert_eq!(store.check().await, Ok(()));
+    });
+}
+
+#[test]
+fn sto_14_the_check_at_startup_refuses_a_connection_without_foreign_keys() {
+    let file = TestFile::new("sto_14_check");
+    run(async {
+        let store = SqliteStore::new(file.pool().await);
+        store.migrate(now()).await.unwrap();
+        assert_eq!(store.check().await, Ok(()));
+        let off = sqlx::SqlitePool::connect_with(file.options().foreign_keys(false))
+            .await
+            .unwrap();
+        assert_eq!(
+            SqliteStore::new(off).check().await,
+            Err(CheckError::ForeignKeys)
+        );
+    });
+}
+
+#[test]
+fn sto_7_two_runs_at_the_same_time_on_one_new_database_apply_each_migration_one_time() {
+    for _ in 0..5 {
+        let file = TestFile::new("sto_7_two_runs");
+        run(async {
+            let first = SqliteStore::new(file.pool().await);
+            let second = SqliteStore::new(file.pool().await);
+            let one = tokio::spawn(async move { first.migrate(now()).await });
+            let two = tokio::spawn(async move { second.migrate(now()).await });
+            let (one, two) = (one.await.unwrap(), two.await.unwrap());
+            assert!(one.is_ok(), "{one:?}");
+            assert!(two.is_ok(), "{two:?}");
+            let first = SqliteStore::new(file.pool().await);
+            let applied = first.applied().await.unwrap();
+            assert_eq!(applied.len(), MIGRATIONS.len());
+            assert_eq!(first.check().await, Ok(()));
+        });
+    }
+}
+
+#[test]
+fn sto_7_a_new_database_and_a_database_that_got_each_migration_in_sequence_have_the_same_schema() {
+    run(async {
+        let at_once = memory_pool().await;
+        SqliteStore::new(at_once.clone())
+            .migrate(now())
+            .await
+            .unwrap();
+        let in_sequence = memory_pool().await;
+        let second = SqliteStore::new(in_sequence.clone());
+        for count in 1..=MIGRATIONS.len() {
+            pqauth_store_sql::migrate(&second, &MIGRATIONS[..count], now())
+                .await
+                .unwrap();
+        }
+        let schema = describe(&at_once).await;
+        assert_eq!(schema, describe(&in_sequence).await);
+        if std::env::var_os("PQAUTH_WRITE_SCHEMA").is_some() {
+            std::fs::write(SCHEMA_FILE, &schema).unwrap();
+        }
+        let committed = std::fs::read_to_string(SCHEMA_FILE).unwrap_or_default();
+        assert_eq!(
+            schema, committed,
+            "the schema is not the committed file. Set PQAUTH_WRITE_SCHEMA to write it again"
+        );
+    });
+}
+
+#[test]
+fn sto_13_each_table_is_strict() {
+    run(async {
+        let pool = memory_pool().await;
+        SqliteStore::new(pool.clone()).migrate(now()).await.unwrap();
+        let tables = names(&pool, include_str!("../sql/tables_list.sql")).await;
+        assert!(tables.contains(&"pqauth_sessions".to_owned()));
+        assert!(tables.contains(&"pqauth_migrations".to_owned()));
+        let loose = names(&pool, include_str!("../sql/tables_not_strict.sql")).await;
+        assert_eq!(loose, Vec::<String>::new());
+    });
+}
+
+#[test]
+fn sto_14_each_foreign_key_column_has_an_index() {
+    run(async {
+        let pool = memory_pool().await;
+        SqliteStore::new(pool.clone()).migrate(now()).await.unwrap();
+        let missing = names(&pool, include_str!("../sql/foreign_keys_without_index.sql")).await;
+        assert_eq!(missing, Vec::<String>::new());
+    });
+}

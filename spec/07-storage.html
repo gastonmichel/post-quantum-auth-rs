@@ -183,6 +183,7 @@ impl SessionStore for PgStore {
       </ul></li>
     <li><strong>No other backends from us.</strong> We leave DynamoDB, MongoDB and similar stores to the applications. The port has only four methods.</li>
   </ul>
+  <p><strong>The local counters</strong> (confirmed on 2026-12-11). The local counters of one instance hold a maximum of 10,000 keys. When the map is full, the instance removes the expired keys first. If the map is still full, it removes the key that expires first. The kernel emits one alert event each time the key-value store stops. It does not emit one event for each request.</p>
 </article>
 
 <article class="decision" id="STO-9">

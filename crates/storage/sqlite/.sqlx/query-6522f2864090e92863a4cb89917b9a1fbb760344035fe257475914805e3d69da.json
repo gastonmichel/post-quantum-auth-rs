@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Claims a challenge with one conditional update (ARC-6, STO-3).\n-- Exactly one caller changes the row. The count of affected rows tells the winner.\n-- The statement does not claim a challenge of a deleted user (STO-19).\n-- Parameters: ? the time now, ? the identifier, ? the time now.\nUPDATE pqauth_challenges\nSET consumed_at = ?\nWHERE id = ?\n    AND consumed_at IS NULL\n    AND expires_at > ?\n    AND (\n        user_id IS NULL\n        OR EXISTS (\n            SELECT 1 FROM pqauth_users AS u\n            WHERE u.id = pqauth_challenges.user_id AND u.deleted_at IS NULL\n        )\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "6522f2864090e92863a4cb89917b9a1fbb760344035fe257475914805e3d69da"
+}

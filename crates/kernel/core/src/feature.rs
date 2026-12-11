@@ -20,7 +20,7 @@ pub trait Feature: MaybeSend + MaybeSync + 'static {
     /// Gives the routes of the feature. The routes are data, not closures.
     fn routes(&self) -> &'static [Route];
 
-    /// Registers the gates, the verifiers, the resolvers, the enrichers and the listeners of the feature (ARC-5).
+    /// Registers the gates, the verifiers, the resolvers, the enrichers, the credential locks and the listeners of the feature (ARC-5).
     fn contracts(&self, reg: &mut Contracts);
 
     /// Calls the operation `op` with the raw input.
