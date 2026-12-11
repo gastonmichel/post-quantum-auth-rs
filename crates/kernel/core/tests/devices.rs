@@ -10,7 +10,6 @@
 mod world;
 
 use core::time::Duration;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use pqauth_core::contracts::{Authenticated, Contracts, CredentialLock, FactorKind, KernelEvent};
@@ -609,7 +608,7 @@ fn ses_11_users_can_see_and_revoke_their_known_devices() {
 
 /// A credential lock that keeps each user it locks. It fails the first `fail` calls.
 struct RecordingLock {
-    fail: AtomicU32,
+    fail: Mutex<u32>,
     locked: Mutex<Vec<UserId>>,
     pending_mail: Mutex<Vec<usize>>,
     spawner: FakeSpawner,
@@ -621,10 +620,9 @@ impl CredentialLock for RecordingLock {
             .lock()
             .unwrap()
             .push(self.spawner.pending());
-        let failed = self
-            .fail
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-            .is_ok();
+        let mut fail = self.fail.lock().unwrap();
+        let failed = *fail > 0;
+        *fail = fail.saturating_sub(1);
         if !failed {
             self.locked.lock().unwrap().push(user);
         }
@@ -667,7 +665,7 @@ impl Feature for Locking {
 fn locking_world(fail: u32) -> (World, Arc<RecordingLock>) {
     let ports = TestPorts::new();
     let lock = Arc::new(RecordingLock {
-        fail: AtomicU32::new(fail),
+        fail: Mutex::new(fail),
         locked: Mutex::new(Vec::new()),
         pending_mail: Mutex::new(Vec::new()),
         spawner: ports.spawner.clone(),
