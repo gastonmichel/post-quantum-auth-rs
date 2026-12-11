@@ -52,6 +52,7 @@ pub async fn sign_in(cx: &amp;Cx&lt;'_&gt;, input: SignInInput) -&gt; Result&lt;
   </ul>
   <p><code>Cx</code> contains no <code>http</code> types.</p>
   <p class="why"><b>Why</b> You asked us to keep gRPC possible. If handlers read headers and write cookies, we must write them again for a second transport. With operations, a tonic service is only a second view of the same table. Also, server-side calls (<code>auth.call::&lt;SignIn&gt;(cx, input)</code>) go through the same code path as HTTP. Upstream does not do this: its direct API calls do not run the hooks and the rate limits.</p>
+  <p><strong>The in-process call</strong> (decided on 2026-12-11). An application can call an operation with no HTTP. The call takes the typed input and gives the typed output. The kernel does not serialize the data, and <code>serde_json</code> is not a normal dependency of the kernel. Only <code>pqauth-http</code> converts JSON to the types. Thus the validation rules of an input are in its types, and the two callers get the same rules.</p>
 </article>
 
 <article class="decision" id="ARC-2">
