@@ -714,3 +714,80 @@ fn arc_7_a_failed_user_lookup_does_not_stop_the_sign_in_locked_event_of_a_new_lo
     assert!(results.iter().all(Result::is_ok));
     assert!(lock(&world, from("192.0.2.7"), "user1@example.com", Some(user)).is_err());
 }
+
+/// A shared key-value store. When it is armed, a caller that reads a lock key waits until all callers read it.
+struct LockReadGate {
+    store: MemoryKeyValue,
+    armed: std::sync::atomic::AtomicBool,
+    barrier: std::sync::Barrier,
+}
+
+/// A key-value port over a [`LockReadGate`] that many callers share.
+#[derive(Clone)]
+struct Gated(Arc<LockReadGate>);
+
+impl KeyValue for Gated {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, KvError>> {
+        let read = self.0.store.get(key);
+        if key.starts_with("pqauth:lock:") && self.0.armed.load(std::sync::atomic::Ordering::SeqCst)
+        {
+            self.0.barrier.wait();
+        }
+        read
+    }
+
+    fn set<'a>(
+        &'a self,
+        key: &'a str,
+        value: &'a [u8],
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<(), KvError>> {
+        self.0.store.set(key, value, ttl)
+    }
+
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), KvError>> {
+        self.0.store.delete(key)
+    }
+
+    fn increment<'a>(
+        &'a self,
+        key: &'a str,
+        window: Duration,
+    ) -> BoxFuture<'a, Result<u64, KvError>> {
+        self.0.store.increment(key, window)
+    }
+}
+
+#[test]
+fn arc_7_when_n_wrong_passwords_reach_the_limit_at_the_same_time_one_lock_sends_one_notice() {
+    const CALLERS: usize = 8;
+    let ports = TestPorts::new();
+    let gate = Arc::new(LockReadGate {
+        store: MemoryKeyValue::new(Arc::new(ports.clock.clone())),
+        armed: std::sync::atomic::AtomicBool::new(false),
+        barrier: std::sync::Barrier::new(CALLERS),
+    });
+    let sink = MemoryEventSink::new();
+    let world = World::with_ports(ports, |builder| {
+        builder
+            .key_value(Gated(gate.clone()))
+            .event_sink(sink.clone())
+    });
+    let user = world.user(1);
+    fail_for(&world, "user1@example.com", Some(user), 9);
+    gate.armed.store(true, std::sync::atomic::Ordering::SeqCst);
+    std::thread::scope(|scope| {
+        for _ in 0..CALLERS {
+            scope.spawn(|| fail_for(&world, "user1@example.com", Some(user), 1));
+        }
+    });
+    gate.armed.store(false, std::sync::atomic::Ordering::SeqCst);
+    let locks = sink
+        .events()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::SignInLocked)
+        .count();
+    assert_eq!(locks, 1);
+    assert_eq!(sign_in_locked(&world).len(), 1);
+    assert!(lock(&world, from("192.0.2.7"), "user1@example.com", Some(user)).is_err());
+}

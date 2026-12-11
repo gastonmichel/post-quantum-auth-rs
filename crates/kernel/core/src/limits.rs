@@ -223,6 +223,17 @@ pub async fn count_password_failure(
         if lock_end(cx, &key, now).await.is_some() {
             return Ok(());
         }
+        // ARC-7: one notice for each new lock. Many callers can read "no
+        // lock" at the same time. Only the caller that gets the count 1 of
+        // the claim starts the lock. The claim ends with the lock.
+        let claim = cx
+            .auth()
+            .counters()
+            .increment(&format!("pqauth:lock-claim:{identifier}"), policy.duration)
+            .await;
+        if alert(cx, claim).await != 1 {
+            return Ok(());
+        }
         let end = after(now, policy.duration)?;
         let value = end.unix_micros().to_be_bytes();
         let set = cx
