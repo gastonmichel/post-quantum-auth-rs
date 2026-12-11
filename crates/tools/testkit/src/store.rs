@@ -46,10 +46,16 @@ impl State {
             .map(|row| &row.user)
     }
 
-    /// The constraints of a new challenge row: a new identifier, and a user that
-    /// exists, as the foreign key of the schema (STO-14).
+    /// The constraints of a new challenge row: a new identifier, a new secret digest
+    /// (STO-3), and a user that exists, as the foreign key of the schema (STO-14).
     fn challenge_is_valid(&self, challenge: &Challenge) -> bool {
+        let digest = challenge.secret_digest.map(|d| *d.as_bytes());
         !self.challenges.contains_key(&challenge.id)
+            && (digest.is_none()
+                || !self
+                    .challenges
+                    .values()
+                    .any(|c| c.secret_digest.map(|d| *d.as_bytes()) == digest))
             && challenge
                 .user_id
                 .is_none_or(|user| self.users.contains_key(&user))

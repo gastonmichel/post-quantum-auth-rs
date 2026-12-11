@@ -93,6 +93,45 @@ pub async fn sto_3_a_duplicate_challenge_writes_nothing<S: ConformanceStore>(cas
     assert_same_pending(&flow, &pending(None, 101));
 }
 
+/// STO-3: a secret digest is unique. A second challenge with the same digest writes nothing.
+pub async fn sto_3_a_challenge_with_a_secret_digest_that_exists_writes_nothing<
+    S: ConformanceStore,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let first = given_pending(store, 1, ada.id).await;
+    // The identifier 2 is new, but the digest is the digest of the challenge 1.
+    let copy = Challenge {
+        id: super::fixtures::challenge_id(2),
+        ..challenge(1, Some(ada.id))
+    };
+    assert_eq!(
+        store.create_challenge(&copy).await,
+        Err(StoreError::Constraint)
+    );
+    assert_eq!(
+        store.create_pending_sign_in(&copy, &pending(None, 8)).await,
+        Err(StoreError::Constraint)
+    );
+    // No challenge row and no pending sign-in row for the identifier 2.
+    assert!(store.find_pending_sign_in(copy.id).await.unwrap().is_none());
+    assert_eq!(store.claim_challenge(copy.id, at(1)).await, Ok(false));
+    let (found, flow) = store.find_pending_sign_in(first.id).await.unwrap().unwrap();
+    assert_same_challenge(&found, &first);
+    assert_same_pending(&flow, &pending(None, 101));
+    // Two challenges with no digest can exist.
+    let mut open = challenge(3, None);
+    open.secret_digest = None;
+    store.create_challenge(&open).await.unwrap();
+    let other = Challenge {
+        id: super::fixtures::challenge_id(4),
+        ..open.clone()
+    };
+    store.create_challenge(&other).await.unwrap();
+}
+
 /// STO-14: the user of a challenge is a foreign key.
 pub async fn sto_14_a_challenge_for_an_unknown_user_is_refused<S: ConformanceStore>(case: S) {
     let store = case.store();

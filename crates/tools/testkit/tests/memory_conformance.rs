@@ -41,6 +41,7 @@ pqauth_testkit::store_conformance! { harness;
     #[test] fn sto_18_a_challenge_with_null_columns_reads_back_with_none;
     #[test] fn sto_12_find_pending_sign_in_gives_none_for_a_challenge_with_no_flow_row;
     #[test] fn sto_3_a_duplicate_challenge_writes_nothing;
+    #[test] fn sto_3_a_challenge_with_a_secret_digest_that_exists_writes_nothing;
     #[test] fn sto_14_a_challenge_for_an_unknown_user_is_refused;
     #[test] fn sto_14_a_pending_sign_in_with_an_unknown_device_is_refused;
     #[test] fn arc_6_exactly_one_of_n_concurrent_claims_wins;
