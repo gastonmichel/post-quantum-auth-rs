@@ -69,6 +69,7 @@ pub const CASES: &[&str] = &[
     "ses_3_rotate_session_with_a_wrong_digest_writes_nothing",
     "ses_3_rotate_session_without_a_method_keeps_the_methods",
     "sto_3_rotate_session_to_a_digest_that_exists_is_refused",
+    "arc_6_rotate_session_with_a_wrong_digest_to_a_digest_that_exists_gives_false",
     "sto_11_a_repeated_method_updates_its_row_and_adds_no_row",
     "sto_15_list_sessions_gives_the_live_sessions_of_the_user_with_their_methods",
     "sto_19_list_sessions_gives_nothing_for_a_deleted_user",

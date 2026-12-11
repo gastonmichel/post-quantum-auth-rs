@@ -265,6 +265,14 @@ impl SessionStore for MemoryStore {
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
         let mut state = self.lock();
         let new_digest = *rotation.new_digest.as_bytes();
+        // The conditional update examines the old digest first: a wrong one gives `false` (ARC-6).
+        let found = state
+            .sessions
+            .get(&id)
+            .is_some_and(|row| row.digest == *old.as_bytes());
+        if !found {
+            return ready(Ok(false));
+        }
         if state.sessions.values().any(|row| row.digest == new_digest) {
             return ready(Err(StoreError::Constraint));
         }

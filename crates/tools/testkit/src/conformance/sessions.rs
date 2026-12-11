@@ -297,6 +297,43 @@ pub async fn sto_3_rotate_session_to_a_digest_that_exists_is_refused<S: Conforma
     );
 }
 
+/// ARC-6: a wrong old digest gives `false` and writes nothing, also when the new digest exists.
+pub async fn arc_6_rotate_session_with_a_wrong_digest_to_a_digest_that_exists_gives_false<
+    S: ConformanceStore,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let first = given_session(store, 1, ada.id).await;
+    let second = given_session(store, 2, ada.id).await;
+    // The old digest 7 is wrong, and the new digest 2 is the digest of the session 2.
+    assert_eq!(
+        store
+            .rotate_session(first.id, &digest(7), &rotation(2, Some(totp(20))))
+            .await,
+        Ok(false)
+    );
+    let (found, _) = store
+        .find_session(&digest(1), at(21))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(found, first);
+    let (found, _) = store
+        .find_session(&digest(2), at(21))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(found, second);
+    let listed = store.list_sessions(ada.id, at(21)).await.unwrap();
+    assert!(
+        listed
+            .iter()
+            .all(|(_, methods)| methods == &vec![password(0)])
+    );
+}
+
 /// STO-15: one statement gives the live sessions of the user and their methods.
 pub async fn sto_15_list_sessions_gives_the_live_sessions_of_the_user_with_their_methods<
     S: ConformanceStore,
