@@ -116,8 +116,18 @@ impl PgStore {
         Ok(transaction)
     }
 
+    /// Waits for the lock of the runner. The transaction keeps the lock until it ends.
+    /// Thus two runs on one database do one step at a time (STO-7).
+    async fn lock(transaction: &mut Transaction<'static, Postgres>) -> Result<(), sqlx::Error> {
+        sqlx::query(include_str!("../sql/runner/migrations_lock.sql"))
+            .execute(&mut **transaction)
+            .await
+            .map(|_| ())
+    }
+
     async fn prepare_table(&self) -> Result<(), sqlx::Error> {
         let mut transaction = self.runner_transaction().await?;
+        Self::lock(&mut transaction).await?;
         sqlx::query(include_str!("../sql/runner/migrations_prepare.sql"))
             .execute(&mut *transaction)
             .await?;
@@ -159,6 +169,17 @@ impl PgStore {
             .map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
         let applied_at = crate::offset_date_time(applied_at.unix_micros())?;
         let mut transaction = self.runner_transaction().await?;
+        Self::lock(&mut transaction).await?;
+        // A different run can apply the migration after this run read the applied list.
+        let found: Option<Vec<u8>> =
+            sqlx::query_scalar(include_str!("../sql/runner/migration_find.sql"))
+                .bind(migration.namespace)
+                .bind(version)
+                .fetch_optional(&mut *transaction)
+                .await?;
+        if found.as_deref() == Some(migration.checksum().as_slice()) {
+            return transaction.commit().await;
+        }
         sqlx::raw_sql(migration.sql)
             .execute(&mut *transaction)
             .await?;

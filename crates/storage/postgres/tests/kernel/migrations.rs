@@ -221,3 +221,23 @@ fn sto_4_no_column_has_a_json_type() {
         assert!(rows.is_empty());
     });
 }
+
+#[test]
+fn sto_7_two_runs_at_the_same_time_on_one_new_database_apply_each_migration_one_time() {
+    for _ in 0..5 {
+        let database = TestDatabase::empty("sto_7_two_runs");
+        run(async {
+            let first = PgStore::new(database.pool().await);
+            let second = PgStore::new(database.pool().await);
+            let one = tokio::spawn(async move { first.migrate(now()).await });
+            let two = tokio::spawn(async move { second.migrate(now()).await });
+            let (one, two) = (one.await.unwrap(), two.await.unwrap());
+            assert!(one.is_ok(), "{one:?}");
+            assert!(two.is_ok(), "{two:?}");
+            let first = PgStore::new(database.pool().await);
+            let applied = first.applied().await.unwrap();
+            assert_eq!(applied.len(), MIGRATIONS.len());
+            assert_eq!(first.check().await, Ok(()));
+        });
+    }
+}
