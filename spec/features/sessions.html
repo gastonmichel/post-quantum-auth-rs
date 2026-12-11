@@ -134,6 +134,7 @@
   </ul>
   </div>
   <p><strong>How to relax it.</strong> An application can permit a typed code as a fallback, or it can disable confirmation. The application must state this setting explicitly in the builder. The builder then gives a warning that each of these two settings opens relay phishing again. If the capabilities document is enabled (<a href="../06-http-api.html#API-9">API-9</a>), it shows the setting.</p>
+  <p><strong>Revocation of a known device during a sign-in</strong> (confirmed on 2026-12-11). A pending sign-in from a known browser refers to the row of its known device. The foreign key uses <code>CASCADE</code> (<a href="../07-storage.html#STO-14">STO-14</a>). When the user revokes the device, the database also deletes the pending sign-in. The next answer to that challenge gives <code>404 not_found</code>. Thus a revoked browser cannot complete a sign-in that it started.</p>
 </article>
 
 <article class="decision" id="SES-11">
