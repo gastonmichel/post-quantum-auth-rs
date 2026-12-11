@@ -41,7 +41,7 @@ impl EmailRenderer for BrandRenderer {
     fn verify_email(&self, m: &VerifyEmail) -> RenderedEmail {
         RenderedEmail {
             subject: String::from("Welcome to Example"),
-            text: format!("Click {}", m.link),
+            text: format!("Open {}", m.link),
             html: Some(format!("<a href=\"{}\">Verify</a>", m.link)),
         }
     }
