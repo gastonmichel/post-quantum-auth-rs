@@ -46,7 +46,7 @@ pub trait EmailRenderer: MaybeSend + MaybeSync {
     fn verify_email(&self, m: &VerifyEmail) -> RenderedEmail {
         default_text::verify_email(m)
     }
-    /// Renders a [`AccountExists`] message.
+    /// Renders an [`AccountExists`] message.
     fn account_exists(&self, m: &AccountExists) -> RenderedEmail {
         default_text::account_exists(m)
     }
@@ -54,7 +54,7 @@ pub trait EmailRenderer: MaybeSend + MaybeSync {
     fn password_reset(&self, m: &PasswordReset) -> RenderedEmail {
         default_text::password_reset(m)
     }
-    /// Renders a [`AdminPasswordReset`] message.
+    /// Renders an [`AdminPasswordReset`] message.
     fn admin_password_reset(&self, m: &AdminPasswordReset) -> RenderedEmail {
         default_text::admin_password_reset(m)
     }
@@ -66,15 +66,15 @@ pub trait EmailRenderer: MaybeSend + MaybeSync {
     fn password_changed(&self, m: &PasswordChanged) -> RenderedEmail {
         default_text::password_changed(m)
     }
-    /// Renders a [`EmailChangeVerify`] message.
+    /// Renders an [`EmailChangeVerify`] message.
     fn email_change_verify(&self, m: &EmailChangeVerify) -> RenderedEmail {
         default_text::email_change_verify(m)
     }
-    /// Renders a [`EmailChangeApprove`] message.
+    /// Renders an [`EmailChangeApprove`] message.
     fn email_change_approve(&self, m: &EmailChangeApprove) -> RenderedEmail {
         default_text::email_change_approve(m)
     }
-    /// Renders a [`EmailChanged`] message.
+    /// Renders an [`EmailChanged`] message.
     fn email_changed(&self, m: &EmailChanged) -> RenderedEmail {
         default_text::email_changed(m)
     }
@@ -102,7 +102,7 @@ pub trait EmailRenderer: MaybeSend + MaybeSync {
     fn sign_in_locked(&self, m: &SignInLocked) -> RenderedEmail {
         default_text::sign_in_locked(m)
     }
-    /// Renders a [`OrganizationInvitation`] message.
+    /// Renders an [`OrganizationInvitation`] message.
     fn organization_invitation(&self, m: &OrganizationInvitation) -> RenderedEmail {
         default_text::organization_invitation(m)
     }
@@ -110,7 +110,7 @@ pub trait EmailRenderer: MaybeSend + MaybeSync {
     fn set_password_invitation(&self, m: &SetPasswordInvitation) -> RenderedEmail {
         default_text::set_password_invitation(m)
     }
-    /// Renders a [`ApiKeyExpiring`] message.
+    /// Renders an [`ApiKeyExpiring`] message.
     fn api_key_expiring(&self, m: &ApiKeyExpiring) -> RenderedEmail {
         default_text::api_key_expiring(m)
     }
