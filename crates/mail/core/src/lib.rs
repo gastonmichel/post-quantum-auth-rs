@@ -11,7 +11,12 @@
 
 pub mod default_text;
 
-use pqauth_core::mail::VerifyEmail;
+use pqauth_core::mail::{
+    AccountExists, AdminPasswordReset, ApiKeyExpiring, DeviceConfirmation, EmailChangeApprove,
+    EmailChangeVerify, EmailChanged, ForcedPasswordReset, OrganizationInvitation, OutboundEmail,
+    PasswordChanged, PasswordReset, RecoveryCodeUsed, SecondFactorAttempts, SecondFactorChanged,
+    SetPasswordInvitation, SignInLink, SignInLocked, VerifyEmail,
+};
 use pqauth_core::ports::{MaybeSend, MaybeSync};
 
 /// The content of one email (ADP-15).
@@ -40,6 +45,105 @@ pub trait EmailRenderer: MaybeSend + MaybeSync {
     fn verify_email(&self, m: &VerifyEmail) -> RenderedEmail {
         default_text::verify_email(m)
     }
+    /// Renders a [`AccountExists`] message.
+    fn account_exists(&self, m: &AccountExists) -> RenderedEmail {
+        default_text::account_exists(m)
+    }
+    /// Renders a [`PasswordReset`] message.
+    fn password_reset(&self, m: &PasswordReset) -> RenderedEmail {
+        default_text::password_reset(m)
+    }
+    /// Renders a [`AdminPasswordReset`] message.
+    fn admin_password_reset(&self, m: &AdminPasswordReset) -> RenderedEmail {
+        default_text::admin_password_reset(m)
+    }
+    /// Renders a [`ForcedPasswordReset`] message.
+    fn forced_password_reset(&self, m: &ForcedPasswordReset) -> RenderedEmail {
+        default_text::forced_password_reset(m)
+    }
+    /// Renders a [`PasswordChanged`] message.
+    fn password_changed(&self, m: &PasswordChanged) -> RenderedEmail {
+        default_text::password_changed(m)
+    }
+    /// Renders a [`EmailChangeVerify`] message.
+    fn email_change_verify(&self, m: &EmailChangeVerify) -> RenderedEmail {
+        default_text::email_change_verify(m)
+    }
+    /// Renders a [`EmailChangeApprove`] message.
+    fn email_change_approve(&self, m: &EmailChangeApprove) -> RenderedEmail {
+        default_text::email_change_approve(m)
+    }
+    /// Renders a [`EmailChanged`] message.
+    fn email_changed(&self, m: &EmailChanged) -> RenderedEmail {
+        default_text::email_changed(m)
+    }
+    /// Renders a [`DeviceConfirmation`] message.
+    fn device_confirmation(&self, m: &DeviceConfirmation) -> RenderedEmail {
+        default_text::device_confirmation(m)
+    }
+    /// Renders a [`SignInLink`] message.
+    fn sign_in_link(&self, m: &SignInLink) -> RenderedEmail {
+        default_text::sign_in_link(m)
+    }
+    /// Renders a [`SecondFactorChanged`] message.
+    fn second_factor_changed(&self, m: &SecondFactorChanged) -> RenderedEmail {
+        default_text::second_factor_changed(m)
+    }
+    /// Renders a [`RecoveryCodeUsed`] message.
+    fn recovery_code_used(&self, m: &RecoveryCodeUsed) -> RenderedEmail {
+        default_text::recovery_code_used(m)
+    }
+    /// Renders a [`SecondFactorAttempts`] message.
+    fn second_factor_attempts(&self, m: &SecondFactorAttempts) -> RenderedEmail {
+        default_text::second_factor_attempts(m)
+    }
+    /// Renders a [`SignInLocked`] message.
+    fn sign_in_locked(&self, m: &SignInLocked) -> RenderedEmail {
+        default_text::sign_in_locked(m)
+    }
+    /// Renders a [`OrganizationInvitation`] message.
+    fn organization_invitation(&self, m: &OrganizationInvitation) -> RenderedEmail {
+        default_text::organization_invitation(m)
+    }
+    /// Renders a [`SetPasswordInvitation`] message.
+    fn set_password_invitation(&self, m: &SetPasswordInvitation) -> RenderedEmail {
+        default_text::set_password_invitation(m)
+    }
+    /// Renders a [`ApiKeyExpiring`] message.
+    fn api_key_expiring(&self, m: &ApiKeyExpiring) -> RenderedEmail {
+        default_text::api_key_expiring(m)
+    }
+}
+
+/// Renders `message` with the function of its type.
+///
+/// Returns `None` for a message type that this version of `pqauth-mail` does
+/// not know.
+pub fn render<R: EmailRenderer + ?Sized>(
+    renderer: &R,
+    message: &OutboundEmail,
+) -> Option<RenderedEmail> {
+    Some(match message {
+        OutboundEmail::VerifyEmail(m) => renderer.verify_email(m),
+        OutboundEmail::AccountExists(m) => renderer.account_exists(m),
+        OutboundEmail::PasswordReset(m) => renderer.password_reset(m),
+        OutboundEmail::AdminPasswordReset(m) => renderer.admin_password_reset(m),
+        OutboundEmail::ForcedPasswordReset(m) => renderer.forced_password_reset(m),
+        OutboundEmail::PasswordChanged(m) => renderer.password_changed(m),
+        OutboundEmail::EmailChangeVerify(m) => renderer.email_change_verify(m),
+        OutboundEmail::EmailChangeApprove(m) => renderer.email_change_approve(m),
+        OutboundEmail::EmailChanged(m) => renderer.email_changed(m),
+        OutboundEmail::DeviceConfirmation(m) => renderer.device_confirmation(m),
+        OutboundEmail::SignInLink(m) => renderer.sign_in_link(m),
+        OutboundEmail::SecondFactorChanged(m) => renderer.second_factor_changed(m),
+        OutboundEmail::RecoveryCodeUsed(m) => renderer.recovery_code_used(m),
+        OutboundEmail::SecondFactorAttempts(m) => renderer.second_factor_attempts(m),
+        OutboundEmail::SignInLocked(m) => renderer.sign_in_locked(m),
+        OutboundEmail::OrganizationInvitation(m) => renderer.organization_invitation(m),
+        OutboundEmail::SetPasswordInvitation(m) => renderer.set_password_invitation(m),
+        OutboundEmail::ApiKeyExpiring(m) => renderer.api_key_expiring(m),
+        _ => return None,
+    })
 }
 
 /// The renderer that uses the default text for each message type (ADP-16).
@@ -51,7 +155,8 @@ impl EmailRenderer for DefaultRenderer {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pqauth_core::mail::{Email, MessageId, Timestamp, VerifyEmail};
+    use pqauth_core::mail::{Email, MessageId, OutboundEmail, Timestamp, VerifyEmail};
+    use pqauth_testkit::mail::{one_message_of_each_type, sample};
 
     fn at(micros: i64) -> Timestamp {
         Timestamp::from_unix_micros(micros).unwrap()
@@ -74,5 +179,82 @@ mod tests {
         assert!(email.text.contains("https://app.example/verify#token"));
         assert!(email.text.contains("2026-12-05T"));
         assert_eq!(email.html, None);
+    }
+
+    #[test]
+    fn adp_20_the_renderer_has_one_function_for_each_message_type() {
+        let messages = one_message_of_each_type();
+        let mut subjects = Vec::new();
+        for message in &messages {
+            let email = render(&DefaultRenderer, message).unwrap();
+            assert!(!email.text.is_empty(), "{}", message.type_name());
+            assert_eq!(email.html, None);
+            subjects.push(email.subject);
+        }
+        subjects.sort_unstable();
+        subjects.dedup();
+        assert_eq!(subjects.len(), 18);
+    }
+
+    #[test]
+    fn adp_20_the_default_text_has_the_link_and_the_code_of_the_message() {
+        for (n, message) in (1..).zip(one_message_of_each_type()) {
+            let text = render(&DefaultRenderer, &message).unwrap().text;
+            let has_link = !matches!(
+                message,
+                OutboundEmail::PasswordChanged(_)
+                    | OutboundEmail::EmailChanged(_)
+                    | OutboundEmail::SecondFactorChanged(_)
+                    | OutboundEmail::RecoveryCodeUsed(_)
+                    | OutboundEmail::SecondFactorAttempts(_)
+                    | OutboundEmail::SignInLocked(_)
+                    | OutboundEmail::ApiKeyExpiring(_)
+            );
+            assert_eq!(
+                text.contains(&sample::link(n)),
+                has_link,
+                "{}",
+                message.type_name()
+            );
+            let has_code = matches!(message, OutboundEmail::SignInLink(_));
+            assert_eq!(
+                text.contains(sample::CODE),
+                has_code,
+                "{}",
+                message.type_name()
+            );
+        }
+    }
+
+    #[test]
+    fn adp_16_the_default_text_does_not_use_the_display_name_or_the_user_agent() {
+        for message in one_message_of_each_type() {
+            let email = render(&DefaultRenderer, &message).unwrap();
+            for part in [&email.subject, &email.text] {
+                assert!(
+                    !part.contains(sample::DISPLAY_NAME),
+                    "{}",
+                    message.type_name()
+                );
+                assert!(
+                    !part.contains(sample::USER_AGENT),
+                    "{}",
+                    message.type_name()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn arc_7_the_sign_in_locked_text_says_what_continues_to_operate() {
+        let locked = one_message_of_each_type()
+            .into_iter()
+            .find(|message| matches!(message, OutboundEmail::SignInLocked(_)))
+            .unwrap();
+        let text = render(&DefaultRenderer, &locked).unwrap().text;
+        assert!(text.contains("a browser that you used before"));
+        assert!(text.contains("email link"));
+        assert!(text.contains("Password reset"));
+        assert!(text.contains("2026-12-05T14:13:20Z"));
     }
 }
