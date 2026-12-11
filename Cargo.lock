@@ -990,6 +990,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqauth-mail"
+version = "0.0.0"
+dependencies = [
+ "pqauth-core",
+ "pqauth-testkit",
+]
+
+[[package]]
 name = "pqauth-rt"
 version = "0.0.0"
 
