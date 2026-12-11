@@ -150,6 +150,7 @@
   <tr><td>Clients without cookies (bearer transport)</td><td>These clients sign in through the system browser and session handoff. Refer to <a href="#SES-12">SES-12</a>.</td></tr>
   </tbody></table></div>
   <ul>
+    <li><strong>A deny after the sign-in completed</strong> (decided on 2026-12-11). The link "this was not me" operates until it expires, also after a confirmation completed the sign-in. Then the server starts the forced password reset, revokes all sessions of the user and clears all known devices. This is the result of a password reset (<a href="credentials.html#CRD-5">CRD-5</a>). A completed sign-in that the user did not start shows that a different person has the password and can read the mailbox.</li>
     <li><strong>Lifetime.</strong> A known-device token lasts 90 days after its last use (agreed on 2026-12-07). There is no absolute maximum. Users can see their known devices and can revoke them.</li>
     <li><strong>One device record.</strong> The kernel owns the record. The option "do not ask for a second factor on this device" (<a href="two-factor.html#TFA-5">TFA-5</a>) becomes a flag on this record, with its own 30-day expiry. It is not a second cookie.</li>
     <li><strong>The email</strong> shows the client address and the <code>User-Agent</code> text of the request (<a href="../08-adapters.html#ADP-20">ADP-20</a>). pqauth does not calculate a location. It tells the reader not to click the link if the reader did not start a sign-in. In that case, another person knows the password of the reader.</li>
