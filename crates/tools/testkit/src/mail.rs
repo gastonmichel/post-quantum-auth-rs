@@ -10,6 +10,7 @@ use pqauth_core::mail::{
     SecondFactorChanged, SetPasswordInvitation, SignInLink, SignInLocked, VerifyEmail,
 };
 use pqauth_core::ports::BoxFuture;
+use pqauth_mail::{DefaultRenderer, EmailRenderer, render};
 use pqauth_types::{Email, MessageId, Timestamp};
 
 /// A mailer that keeps each message in memory. A test reads the links and the codes from it.
@@ -244,9 +245,29 @@ pub fn one_message_of_each_type() -> Vec<OutboundEmail> {
     ]
 }
 
+/// Lists the message types for which `renderer` still gives the default text (ADP-20).
+///
+/// The check renders each message of [`one_message_of_each_type`] with
+/// `renderer` and with the default renderer. A type is in the list when the
+/// two results are equal. Thus an application can find a message that it did
+/// not style.
+///
+/// ```ignore
+/// assert_eq!(pqauth_testkit::mail::types_with_default_text(&MyRenderer), ["ApiKeyExpiring"]);
+/// ```
+#[must_use]
+pub fn types_with_default_text<R: EmailRenderer + ?Sized>(renderer: &R) -> Vec<&'static str> {
+    one_message_of_each_type()
+        .iter()
+        .filter(|message| render(renderer, message) == render(&DefaultRenderer, message))
+        .map(OutboundEmail::type_name)
+        .collect()
+}
+
 #[cfg(test)]
 mod fixture_tests {
     use super::*;
+    use pqauth_mail::RenderedEmail;
 
     #[test]
     fn adp_20_the_fixture_has_one_message_of_each_of_the_18_types() {
@@ -257,6 +278,27 @@ mod fixture_tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), 18);
+    }
+
+    struct OneStyledType;
+
+    impl EmailRenderer for OneStyledType {
+        fn sign_in_locked(&self, _m: &SignInLocked) -> RenderedEmail {
+            RenderedEmail {
+                subject: String::from("Locked"),
+                text: String::from("Your account is locked."),
+                html: None,
+            }
+        }
+    }
+
+    #[test]
+    fn adp_20_the_check_lists_each_message_type_that_still_uses_the_default_text() {
+        let unstyled = types_with_default_text(&OneStyledType);
+        assert_eq!(unstyled.len(), 17);
+        assert!(!unstyled.contains(&"SignInLocked"));
+        assert!(unstyled.contains(&"VerifyEmail"));
+        assert_eq!(types_with_default_text(&DefaultRenderer).len(), 18);
     }
 }
 

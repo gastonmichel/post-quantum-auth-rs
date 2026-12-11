@@ -1055,6 +1055,7 @@ name = "pqauth-testkit"
 version = "0.0.0"
 dependencies = [
  "pqauth-core",
+ "pqauth-mail",
  "pqauth-types",
 ]
 
