@@ -105,6 +105,7 @@ pqauth_testkit::store_conformance! { harness;
     #[test] fn sto_19_count_failure_counts_nothing_for_a_challenge_of_a_deleted_user;
     #[test] fn arc_6_exactly_one_of_n_concurrent_claims_wins;
     #[test] fn arc_6_a_claim_fails_at_the_expiry_and_after_a_claim;
+    #[test] fn tfa_1_the_factor_kinds_of_a_pending_sign_in_come_back_as_stored;
     #[test] fn ses_11_expire_challenge_ends_the_challenge_one_time;
     #[test] fn cry_7_concurrent_failures_never_count_too_low_and_stop_at_the_limit;
     #[test] fn cry_7_count_failure_stops_after_a_claim_and_at_the_expiry;

@@ -93,7 +93,9 @@ CREATE TABLE pqauth_pending_sign_ins (
     first_at INTEGER NOT NULL,
     persistent INTEGER NOT NULL CHECK (persistent IN (0, 1)),
     known_device_id TEXT REFERENCES pqauth_devices (id) ON DELETE CASCADE,
-    binding_digest BLOB NOT NULL CHECK (length(binding_digest) = 32)
+    binding_digest BLOB NOT NULL CHECK (length(binding_digest) = 32),
+    -- The factor kinds that can answer the challenge, in a fixed sequence (TFA-1).
+    factors TEXT NOT NULL CHECK (factors <> '')
 ) STRICT;
 
 CREATE INDEX pqauth_pending_sign_ins_known_device_id ON pqauth_pending_sign_ins (known_device_id);

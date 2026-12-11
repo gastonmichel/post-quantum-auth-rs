@@ -6,7 +6,7 @@ SELECT
     c.id, c.purpose, c.user_id, c.secret_digest, c.attempts, c.max_attempts,
     c.created_at, c.expires_at, c.consumed_at,
     p.first_method, p.first_strength, p.first_at, p.persistent,
-    p.known_device_id, p.binding_digest
+    p.known_device_id, p.binding_digest, p.factors
 FROM pqauth_challenges AS c
 JOIN pqauth_pending_sign_ins AS p ON p.challenge_id = c.id
 WHERE c.id = $1

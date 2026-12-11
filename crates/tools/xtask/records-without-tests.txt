@@ -115,7 +115,6 @@ TOK-4 not yet implemented: issue 10
 TOK-5 not yet implemented: issue 42
 AKY-1 not yet implemented: issue 42
 AKY-3 not yet implemented: issue 42
-TFA-1 not yet implemented: issue 41
 TFA-2 not yet implemented: issue 41
 TFA-3 not yet implemented: issue 41
 TFA-4 not yet implemented: issue 41

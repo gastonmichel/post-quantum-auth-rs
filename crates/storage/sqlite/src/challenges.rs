@@ -5,7 +5,8 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::MethodRecord;
 use pqauth_core::store::StoreError;
 use pqauth_store_sql::rules::{
-    method_from_text, method_text, purpose_from_text, strength_from_text, strength_text,
+    factors_from_text, factors_text, method_from_text, method_text, purpose_from_text,
+    strength_from_text, strength_text,
 };
 use pqauth_types::{ChallengeId, Timestamp};
 use sqlx::SqliteExecutor;
@@ -62,6 +63,7 @@ impl SqliteStore {
             pending.persistent,
             pending.known_device.map(text),
             pending.binding_digest.as_bytes().as_slice(),
+            factors_text(&pending.factors)?,
         )
         .execute(&mut *transaction)
         .await
@@ -100,6 +102,7 @@ impl SqliteStore {
             persistent: flag(row.persistent)?,
             known_device: row.known_device_id.as_deref().map(id).transpose()?,
             binding_digest: digest(&row.binding_digest)?,
+            factors: factors_from_text(&row.factors)?,
         };
         Ok(Some((challenge, pending)))
     }

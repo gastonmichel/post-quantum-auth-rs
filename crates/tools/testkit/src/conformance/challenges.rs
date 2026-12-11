@@ -6,7 +6,8 @@ use pqauth_core::{
     user::UserStore as _,
 };
 
-use pqauth_core::challenge::{Challenge, ChallengePurpose};
+use pqauth_core::challenge::{Challenge, ChallengePurpose, PendingSignIn};
+use pqauth_core::contracts::FactorKind;
 use pqauth_core::store::StoreError;
 
 use super::ConformanceStore;
@@ -246,6 +247,37 @@ pub async fn arc_6_a_claim_fails_at_the_expiry_and_after_a_claim<S: ConformanceS
     );
     let unknown = super::fixtures::challenge_id(9);
     assert_eq!(store.claim_challenge(unknown, at(1)).await, Ok(false));
+}
+
+/// TFA-1: the factor kinds of a pending sign-in come back as the store wrote them.
+pub async fn tfa_1_the_factor_kinds_of_a_pending_sign_in_come_back_as_stored<
+    S: ConformanceStore,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let lists = [
+        vec![FactorKind::Totp],
+        vec![FactorKind::RecoveryCode],
+        vec![
+            FactorKind::Totp,
+            FactorKind::RecoveryCode,
+            FactorKind::EmailCode,
+            FactorKind::Passkey,
+        ],
+        vec![FactorKind::DeviceConfirmation],
+    ];
+    for (n, factors) in (1_u8..).zip(lists) {
+        let row = challenge(n, Some(ada.id));
+        let flow = PendingSignIn {
+            factors: factors.clone(),
+            ..pending(None, 100 + n)
+        };
+        store.create_pending_sign_in(&row, &flow).await.unwrap();
+        let (_, found) = store.find_pending_sign_in(row.id).await.unwrap().unwrap();
+        assert_eq!(found.factors, factors);
+    }
 }
 
 /// SES-11: an expiry wins for exactly one caller, and it keeps the consumed marker.

@@ -5,6 +5,7 @@
 //! the set is a [`StoreError::InvalidRow`] (STO-2).
 
 use pqauth_core::challenge::ChallengePurpose;
+use pqauth_core::contracts::FactorKind;
 use pqauth_core::session::{AuthMethod, Strength};
 use pqauth_core::store::StoreError;
 use pqauth_types::Email;
@@ -93,9 +94,107 @@ pub fn purpose_from_text(text: &str) -> Result<ChallengePurpose, StoreError> {
     .ok_or(StoreError::InvalidRow)
 }
 
+/// The text of each factor kind in the `factors` column (TFA-1).
+const FACTOR_TEXTS: [(FactorKind, &str); 5] = [
+    (FactorKind::Totp, "totp"),
+    (FactorKind::RecoveryCode, "recovery_code"),
+    (FactorKind::EmailCode, "email_code"),
+    (FactorKind::Passkey, "passkey"),
+    (FactorKind::DeviceConfirmation, "device_confirmation"),
+];
+
+/// Gives the text of the `factors` column: the kinds in their sequence,
+/// separated by commas, for example `totp,recovery_code` (TFA-1).
+///
+/// # Errors
+///
+/// [`StoreError::InvalidRow`] for an empty list, a kind that this crate does
+/// not know, or a kind that occurs two times.
+pub fn factors_text(factors: &[FactorKind]) -> Result<String, StoreError> {
+    let mut names = Vec::with_capacity(factors.len());
+    for factor in factors {
+        let Some((_, name)) = FACTOR_TEXTS.iter().find(|(kind, _)| kind == factor) else {
+            return Err(StoreError::InvalidRow);
+        };
+        if names.contains(name) {
+            return Err(StoreError::InvalidRow);
+        }
+        names.push(*name);
+    }
+    if names.is_empty() {
+        return Err(StoreError::InvalidRow);
+    }
+    Ok(names.join(","))
+}
+
+/// Reads the text of the `factors` column. [`factors_text`] gives the text.
+///
+/// # Errors
+///
+/// [`StoreError::InvalidRow`] for a text that [`factors_text`] does not give.
+pub fn factors_from_text(text: &str) -> Result<Vec<FactorKind>, StoreError> {
+    let factors = text
+        .split(',')
+        .map(|name| {
+            FACTOR_TEXTS
+                .iter()
+                .find(|(_, known)| *known == name)
+                .map(|(kind, _)| *kind)
+                .ok_or(StoreError::InvalidRow)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if factors_text(&factors)? != text {
+        return Err(StoreError::InvalidRow);
+    }
+    Ok(factors)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tfa_1_a_factor_list_has_one_text_and_reads_back() {
+        let all: Vec<FactorKind> = FACTOR_TEXTS.iter().map(|(kind, _)| *kind).collect();
+        for factors in [
+            vec![FactorKind::Totp],
+            vec![FactorKind::RecoveryCode, FactorKind::Totp],
+            all,
+        ] {
+            let text = factors_text(&factors).unwrap();
+            assert_eq!(factors_from_text(&text), Ok(factors.clone()));
+            // Each name is the form of the API (serde, snake_case).
+            let json: Vec<String> = factors
+                .iter()
+                .map(|kind| serde_json::to_string(kind).unwrap().replace('"', ""))
+                .collect();
+            assert_eq!(text, json.join(","));
+        }
+    }
+
+    #[test]
+    fn tfa_1_an_empty_list_a_repeated_kind_or_an_unknown_name_is_refused() {
+        assert_eq!(factors_text(&[]), Err(StoreError::InvalidRow));
+        assert_eq!(
+            factors_text(&[FactorKind::Totp, FactorKind::Totp]),
+            Err(StoreError::InvalidRow)
+        );
+        for text in [
+            "",
+            "totp,",
+            ",totp",
+            "totp,totp",
+            "TOTP",
+            "totp ,passkey",
+            "sms",
+        ] {
+            assert_eq!(
+                factors_from_text(text),
+                Err(StoreError::InvalidRow),
+                "{text}"
+            );
+        }
+    }
 
     #[test]
     fn sto_13_each_method_has_one_text_and_reads_back() {

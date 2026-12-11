@@ -9,6 +9,7 @@ use pqauth_core::{
 use core::net::IpAddr;
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose, PendingSignIn};
+use pqauth_core::contracts::FactorKind;
 use pqauth_core::device::KnownDevice;
 use pqauth_core::session::{AuthMethod, MethodRecord, Session, SessionRows, Strength};
 use pqauth_core::store::TokenDigest;
@@ -145,6 +146,7 @@ pub(crate) fn pending(known_device: Option<DeviceId>, binding: u8) -> PendingSig
         persistent: true,
         known_device,
         binding_digest: digest(binding),
+        factors: vec![FactorKind::Totp, FactorKind::RecoveryCode],
     }
 }
 
@@ -186,6 +188,7 @@ pub(crate) fn assert_same_pending(found: &PendingSignIn, expected: &PendingSignI
         found.binding_digest.as_bytes(),
         expected.binding_digest.as_bytes()
     );
+    assert_eq!(found.factors, expected.factors);
 }
 
 pub(crate) fn device(n: u8, user: UserId) -> KnownDevice {

@@ -402,3 +402,154 @@ fn arc_7_a_wrong_binding_does_not_count_on_the_identifier_limit() {
     }
     assert!(verify(&world, caller_with_binding(&binding), id, GOOD_CODE).is_ok());
 }
+
+/// A feature with only an email-code verifier, which counts its calls. It has no gate.
+struct EmailVerifierOnly(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl pqauth_core::contracts::FactorVerifier for EmailVerifierOnly {
+    fn kind(&self) -> FactorKind {
+        FactorKind::EmailCode
+    }
+
+    fn verify<'a>(
+        &'a self,
+        _cx: &'a pqauth_core::Cx<'a>,
+        _user: pqauth_types::UserId,
+        _challenge: Option<ChallengeId>,
+        _answer: RawInput<'a>,
+    ) -> pqauth_core::ports::BoxFuture<'a, Result<(), AuthError>> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Box::pin(async { Ok(()) })
+    }
+}
+
+struct EmailVerifierFeature(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl pqauth_core::feature::Feature for EmailVerifierFeature {
+    fn id(&self) -> pqauth_core::feature::FeatureId {
+        pqauth_core::feature::FeatureId::Passwordless
+    }
+
+    fn routes(&self) -> &'static [pqauth_core::route::Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut pqauth_core::contracts::Contracts) {
+        reg.factor_verifier(std::sync::Arc::new(EmailVerifierOnly(self.0.clone())));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a pqauth_core::Cx<'a>,
+        _op: pqauth_core::operation::OperationId,
+        _input: RawInput<'a>,
+    ) -> pqauth_core::ports::BoxFuture<'a, Result<pqauth_core::feature::RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+#[test]
+fn tfa_1_a_kind_that_the_gate_did_not_give_is_refused_before_the_limit_and_the_verifier() {
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let feature = EmailVerifierFeature(calls.clone());
+    let world = World::with(|builder| {
+        builder
+            .feature(TwoFactor)
+            .feature(feature)
+            .rate_limits(RateLimits {
+                identifier: Limit::new(1, Duration::from_mins(1)),
+                ..RateLimits::default()
+            })
+    });
+    let user = world.user(1);
+    let (id, binding, _) = pending_challenge(&world, user);
+    let email = VerifyChallengeInput {
+        method: FactorKind::EmailCode,
+        token: None,
+    };
+    for _ in 0..3 {
+        let cx = world.cx(caller_with_binding(&binding));
+        let result = now_or_never(verify_challenge(
+            &cx,
+            id,
+            &email,
+            RawInput { body: GOOD_CODE },
+        ))
+        .unwrap();
+        assert_eq!(code_of(result), ErrorCode::ValidationFailed);
+    }
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert_eq!(world.ports.store.challenge(id).unwrap().attempts, 0);
+    let reply = verify(&world, caller_with_binding(&binding), id, GOOD_CODE).unwrap();
+    assert!(matches!(reply.effects.session, SessionEffect::Issue(_)));
+}
+
+#[test]
+fn tfa_1_the_sign_in_response_gives_the_factor_kinds_of_the_gate() {
+    let world = two_factor_world();
+    let user = world.user(1);
+    let cx = world.cx(Caller::default());
+    let attempt = Authenticated::new(user).method(AuthMethod::EmailLink, Strength::Symmetric);
+    let outcome = world.complete(&cx, attempt).unwrap();
+    let SignInOutcome::ChallengeRequired { challenge, .. } = &outcome else {
+        panic!("the sign-in did not ask for a challenge");
+    };
+    let stored = now_or_never(world.auth.store().find_pending_sign_in(*challenge))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.1.factors, [FactorKind::Totp]);
+    let body = serde_json::to_value(sign_in_reply(&cx, outcome).unwrap().body).unwrap();
+    assert_eq!(body["challenge"]["methods"], serde_json::json!(["totp"]));
+}
+
+/// A gate that asks for a challenge with no factor kind.
+struct AskNothing;
+
+impl pqauth_core::contracts::SignInGate for AskNothing {
+    fn check<'a>(
+        &'a self,
+        _cx: &'a pqauth_core::Cx<'a>,
+        _attempt: &'a Authenticated,
+    ) -> pqauth_core::ports::BoxFuture<'a, Result<pqauth_core::contracts::GateDecision, AuthError>>
+    {
+        Box::pin(async { Ok(pqauth_core::contracts::GateDecision::Challenge(Vec::new())) })
+    }
+}
+
+struct EmptyGateFeature;
+
+impl pqauth_core::feature::Feature for EmptyGateFeature {
+    fn id(&self) -> pqauth_core::feature::FeatureId {
+        pqauth_core::feature::FeatureId::TwoFactor
+    }
+
+    fn routes(&self) -> &'static [pqauth_core::route::Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut pqauth_core::contracts::Contracts) {
+        reg.sign_in_gate(std::sync::Arc::new(AskNothing));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a pqauth_core::Cx<'a>,
+        _op: pqauth_core::operation::OperationId,
+        _input: RawInput<'a>,
+    ) -> pqauth_core::ports::BoxFuture<'a, Result<pqauth_core::feature::RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+#[test]
+fn tfa_1_a_gate_that_asks_for_a_challenge_with_no_factor_kind_stops_the_sign_in() {
+    let world = World::with(|builder| builder.feature(EmptyGateFeature));
+    let user = world.user(1);
+    let attempt = Authenticated::new(user).method(AuthMethod::EmailLink, Strength::Symmetric);
+    let error = world
+        .complete(&world.cx(Caller::default()), attempt)
+        .unwrap_err();
+    assert_eq!(error.code(), ErrorCode::Internal);
+    assert_eq!(world.ports.store.session_count(user), 0);
+}

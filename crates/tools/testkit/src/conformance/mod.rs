@@ -91,6 +91,7 @@ pub const CASES: &[&str] = &[
     "sto_19_count_failure_counts_nothing_for_a_challenge_of_a_deleted_user",
     "arc_6_exactly_one_of_n_concurrent_claims_wins",
     "arc_6_a_claim_fails_at_the_expiry_and_after_a_claim",
+    "tfa_1_the_factor_kinds_of_a_pending_sign_in_come_back_as_stored",
     "ses_11_expire_challenge_ends_the_challenge_one_time",
     "cry_7_concurrent_failures_never_count_too_low_and_stop_at_the_limit",
     "cry_7_count_failure_stops_after_a_claim_and_at_the_expiry",

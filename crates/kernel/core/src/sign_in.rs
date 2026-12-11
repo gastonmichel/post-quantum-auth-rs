@@ -341,7 +341,17 @@ async fn after_first_factor(
                 record(cx, failed).await;
                 return Err(error);
             }
-            GateDecision::Challenge(kinds) => methods.extend(kinds),
+            // TFA-1: an empty list is not valid for a pending second factor.
+            GateDecision::Challenge(kinds) if kinds.is_empty() => {
+                return Err(AuthError::new(ErrorCode::Internal));
+            }
+            GateDecision::Challenge(kinds) => {
+                for kind in kinds {
+                    if !methods.contains(&kind) {
+                        methods.push(kind);
+                    }
+                }
+            }
         }
     }
     if methods.is_empty() {
@@ -404,6 +414,7 @@ async fn start_challenge(
         persistent: pending.persistent,
         known_device: pending.known_device,
         binding_digest: token::digest(&binding),
+        factors: methods.clone(),
     };
     auth.store()
         .create_pending_sign_in(&challenge, &row)
@@ -555,6 +566,12 @@ pub async fn verify_challenge(
     let Some(user_id) = challenge.user_id else {
         return Err(AuthError::new(ErrorCode::NotFound));
     };
+    // TFA-1: the kernel refuses a kind that the gate did not give, thus a feature cannot omit this check.
+    if challenge.purpose == ChallengePurpose::SignInPending
+        && !pending.factors.contains(&input.method)
+    {
+        return Err(AuthError::new(ErrorCode::ValidationFailed));
+    }
     // ARC-7: the kernel calls the identifier limit, thus a feature cannot omit it.
     limit_identifier(cx, &user_id.to_string()).await?;
     if (challenge.purpose, input.method)

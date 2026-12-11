@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "-- Finds a challenge and its pending sign-in row, with one join (STO-12, STO-15).\n-- The row comes back also if it expired or a caller consumed it.\n-- A challenge of a deleted user gives no row (STO-19).\n-- Parameters: ? the identifier of the challenge.\nSELECT\n    c.id, c.purpose, c.user_id, c.secret_digest, c.attempts, c.max_attempts,\n    c.created_at, c.expires_at, c.consumed_at,\n    p.first_method, p.first_strength, p.first_at, p.persistent,\n    p.known_device_id, p.binding_digest\nFROM pqauth_challenges AS c\nJOIN pqauth_pending_sign_ins AS p ON p.challenge_id = c.id\nWHERE c.id = ?\n    AND (\n        c.user_id IS NULL\n        OR EXISTS (\n            SELECT 1 FROM pqauth_users AS u\n            WHERE u.id = c.user_id AND u.deleted_at IS NULL\n        )\n    )\n",
+  "query": "-- Finds a challenge and its pending sign-in row, with one join (STO-12, STO-15).\n-- The row comes back also if it expired or a caller consumed it.\n-- A challenge of a deleted user gives no row (STO-19).\n-- Parameters: ? the identifier of the challenge.\nSELECT\n    c.id, c.purpose, c.user_id, c.secret_digest, c.attempts, c.max_attempts,\n    c.created_at, c.expires_at, c.consumed_at,\n    p.first_method, p.first_strength, p.first_at, p.persistent,\n    p.known_device_id, p.binding_digest, p.factors\nFROM pqauth_challenges AS c\nJOIN pqauth_pending_sign_ins AS p ON p.challenge_id = c.id\nWHERE c.id = ?\n    AND (\n        c.user_id IS NULL\n        OR EXISTS (\n            SELECT 1 FROM pqauth_users AS u\n            WHERE u.id = c.user_id AND u.deleted_at IS NULL\n        )\n    )\n",
   "describe": {
     "columns": [
       {
@@ -167,6 +167,17 @@
             "name": "binding_digest"
           }
         }
+      },
+      {
+        "name": "factors",
+        "ordinal": 15,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_pending_sign_ins",
+            "name": "factors"
+          }
+        }
       }
     ],
     "parameters": {
@@ -187,8 +198,9 @@
       false,
       false,
       true,
+      false,
       false
     ]
   },
-  "hash": "a36d61befca056586a1b5dfbf6a99f2ca456a84e34ff46129f35b6fcb8666e5c"
+  "hash": "12e5406a437c3121b375c7991f7e746c1b58357bf72c395c1e4ff4b639950ff5"
 }

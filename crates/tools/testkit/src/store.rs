@@ -589,6 +589,7 @@ mod tests {
             persistent: true,
             known_device: None,
             binding_digest: TokenDigest::from_bytes([7; 32]),
+            factors: vec![pqauth_core::contracts::FactorKind::Totp],
         }
     }
 

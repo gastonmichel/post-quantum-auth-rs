@@ -6,6 +6,7 @@
 
 use pqauth_types::{ChallengeId, DeviceId, Timestamp, UserId};
 
+use crate::contracts::FactorKind;
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
 use crate::session::MethodRecord;
 use crate::store::{StoreError, TokenDigest};
@@ -68,6 +69,8 @@ pub struct PendingSignIn {
     pub known_device: Option<DeviceId>,
     /// The digest of the binding secret (API-7).
     pub binding_digest: TokenDigest,
+    /// The factor kinds that can answer the challenge (TFA-1). Never empty.
+    pub factors: Vec<FactorKind>,
 }
 
 /// The repository trait of the challenge tables (ARC-6, STO-2).
