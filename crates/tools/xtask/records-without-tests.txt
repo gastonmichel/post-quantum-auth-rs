@@ -57,7 +57,6 @@ ADP-2 not yet implemented: issue 26
 ADP-3 not yet implemented: issue 26
 ADP-4 not yet implemented: issue 39
 ADP-5 not yet implemented: issue 39
-ADP-8 not yet implemented: issue 26
 ADP-10 not yet implemented: issue 44
 ADP-11 not yet implemented: issue 44
 ADP-12 not yet implemented: issue 44

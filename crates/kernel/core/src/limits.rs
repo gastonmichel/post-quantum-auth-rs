@@ -4,6 +4,7 @@
 //! the fallback of STO-8. A refused request gets `rate_limited` and the time
 //! for the `Retry-After` header.
 
+use core::net::{IpAddr, Ipv6Addr};
 use core::time::Duration;
 
 use pqauth_types::{MessageId, Timestamp, UserId};
@@ -132,7 +133,21 @@ pub async fn limit_address(cx: &Cx<'_>, class: RateClass) -> Result<(), AuthErro
     let Some(address) = cx.caller().client_address else {
         return Err(AuthError::new(ErrorCode::ValidationFailed));
     };
+    let address = group(address);
     count(cx, &format!("pqauth:rate:{name}:{address}"), limit, scope).await
+}
+
+/// Gives the text of the group of `address` for the limit (ADP-8).
+///
+/// An IPv4-mapped address is its plain IPv4 address. An IPv6 address is its /64 network.
+fn group(address: IpAddr) -> String {
+    match address.to_canonical() {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => {
+            let network = Ipv6Addr::from_bits(v6.to_bits() & !u128::from(u64::MAX));
+            format!("{network}/64")
+        }
+    }
 }
 
 /// Counts one request on `key`, and refuses it when the count is over `limit`.
