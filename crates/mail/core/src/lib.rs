@@ -12,12 +12,13 @@
 pub mod default_text;
 
 use pqauth_core::mail::{
-    AccountExists, AdminPasswordReset, ApiKeyExpiring, DeviceConfirmation, EmailChangeApprove,
-    EmailChangeVerify, EmailChanged, ForcedPasswordReset, OrganizationInvitation, OutboundEmail,
-    PasswordChanged, PasswordReset, RecoveryCodeUsed, SecondFactorAttempts, SecondFactorChanged,
-    SetPasswordInvitation, SignInLink, SignInLocked, VerifyEmail,
+    AccountExists, AdminPasswordReset, ApiKeyExpiring, DeliveryError, DeviceConfirmation, Email,
+    EmailChangeApprove, EmailChangeVerify, EmailChanged, ForcedPasswordReset, Mailer, MessageId,
+    OrganizationInvitation, OutboundEmail, PasswordChanged, PasswordReset, RecoveryCodeUsed,
+    SecondFactorAttempts, SecondFactorChanged, SetPasswordInvitation, SignInLink, SignInLocked,
+    VerifyEmail,
 };
-use pqauth_core::ports::{MaybeSend, MaybeSync};
+use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
 
 /// The content of one email (ADP-15).
 ///
@@ -146,6 +147,112 @@ pub fn render<R: EmailRenderer + ?Sized>(
     })
 }
 
+/// The data that a transport must have to send an email, other than its content (ADP-15).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Envelope {
+    /// The address of the recipient.
+    pub to: Email,
+    /// The identifier of the message. It does not change on a retry. A
+    /// connector can use it as the idempotency key (ADP-18).
+    pub message_id: MessageId,
+}
+
+impl Envelope {
+    /// Gives the envelope of `message`.
+    ///
+    /// Returns `None` for a message type that this version of `pqauth-mail`
+    /// does not know.
+    #[must_use]
+    pub fn of(message: &OutboundEmail) -> Option<Self> {
+        macro_rules! fields {
+            ($($name:ident),+) => {
+                match message {
+                    $(OutboundEmail::$name(m) => (&m.to, m.message_id),)+
+                    _ => return None,
+                }
+            };
+        }
+        let (to, message_id) = fields!(
+            VerifyEmail,
+            AccountExists,
+            PasswordReset,
+            AdminPasswordReset,
+            ForcedPasswordReset,
+            PasswordChanged,
+            EmailChangeVerify,
+            EmailChangeApprove,
+            EmailChanged,
+            DeviceConfirmation,
+            SignInLink,
+            SecondFactorChanged,
+            RecoveryCodeUsed,
+            SecondFactorAttempts,
+            SignInLocked,
+            OrganizationInvitation,
+            SetPasswordInvitation,
+            ApiKeyExpiring
+        );
+        Some(Self {
+            to: to.clone(),
+            message_id,
+        })
+    }
+}
+
+/// Sends a [`RenderedEmail`] (ADP-15).
+///
+/// Each connector is a crate that implements this trait. The configuration of
+/// the connector holds the sender address. Do not write the content of an
+/// email to a log. It contains a link or a code that gives access to an
+/// account.
+pub trait EmailTransport: MaybeSend + MaybeSync {
+    /// Sends `email` to the recipient of `envelope`.
+    fn send<'a>(
+        &'a self,
+        envelope: &'a Envelope,
+        email: &'a RenderedEmail,
+    ) -> BoxFuture<'a, Result<(), DeliveryError>>;
+}
+
+/// The [`Mailer`] that joins one renderer and one transport (ADP-15).
+///
+/// Give it to the `mailer` function of the builder. To replace only the
+/// content, give your own renderer. To replace only the delivery, give your
+/// own transport. To replace both, implement [`Mailer`] yourself.
+#[derive(Debug, Clone)]
+pub struct EmailMailer<R, T> {
+    renderer: R,
+    transport: T,
+}
+
+impl<R: EmailRenderer, T: EmailTransport> EmailMailer<R, T> {
+    /// Joins `renderer` and `transport`.
+    pub fn new(renderer: R, transport: T) -> Self {
+        Self {
+            renderer,
+            transport,
+        }
+    }
+}
+
+impl<R: EmailRenderer, T: EmailTransport> Mailer for EmailMailer<R, T> {
+    /// Renders `message` and sends it through the transport.
+    ///
+    /// A message type that this version does not know gives
+    /// [`DeliveryError::Permanent`].
+    fn send<'a>(&'a self, message: &'a OutboundEmail) -> BoxFuture<'a, Result<(), DeliveryError>> {
+        Box::pin(async move {
+            let (Some(envelope), Some(email)) =
+                (Envelope::of(message), render(&self.renderer, message))
+            else {
+                return Err(DeliveryError::Permanent);
+            };
+            self.transport.send(&envelope, &email).await
+        })
+    }
+}
+
 /// The renderer that uses the default text for each message type (ADP-16).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DefaultRenderer;
@@ -175,7 +282,7 @@ mod tests {
     #[test]
     fn adp_16_the_default_renderer_makes_plain_text_with_the_link_and_no_html() {
         let email = DefaultRenderer.verify_email(&verify_email());
-        assert!(!email.subject.is_empty());
+        assert_eq!(email.subject, "Verify your email address");
         assert!(email.text.contains("https://app.example/verify#token"));
         assert!(email.text.contains("2026-12-05T"));
         assert_eq!(email.html, None);
