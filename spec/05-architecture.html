@@ -300,6 +300,7 @@ pub enum ErrorCode { InvalidCredentials, EmailNotVerified, ReauthenticationRequi
   </ul>
   <p>Upstream reads approximately twelve environment variables automatically. Outside production, it uses a built-in secret when you do not set a secret.</p>
   <p><strong>The key ring</strong> (confirmed on 2026-12-11). The builder takes a <code>Keyring</code> of <code>RootKey</code> values, as the example shows. <code>RootKey::from_base64url</code> decodes and validates one key, and its error names the version of the incorrect key. The builder has no function that takes raw key bytes. Thus the application does not decode a key itself.</p>
+  <p><strong>The entropy source</strong> (decided on 2026-12-11). The runtime gives the entropy source, together with the clock, the timer and the spawner. A runtime crate uses the source of the operating system through <code>pqauth-crypto</code>. The kernel crate does not depend on <code>getrandom</code>. The builder also has an <code>entropy</code> function that replaces the source of the runtime. Use it only in tests. With no runtime and no entropy source, <code>build</code> gives a configuration error.</p>
 </article>
 
 <article class="decision" id="ARC-11">
