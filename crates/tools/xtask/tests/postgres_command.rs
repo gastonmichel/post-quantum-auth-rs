@@ -5,7 +5,12 @@
 //! input. Thus the test controls the time of each step, with no sleep.
 //!
 //! These tests do not skip. Run them in the Nix flake shell: `nix develop path:. -c cargo test`.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -245,13 +250,31 @@ fn qa_16_without_binaries_cargo_xtask_test_names_the_nix_flake() {
 fn sto_18_db_prepare_starts_a_server_and_deletes_it_after_the_preparation() {
     let root = root("prepare");
     let mut child = xtask(&root, &["db", "prepare"]).spawn().unwrap();
-    // The fake `cargo` gets the exit code 0 for the one store crate.
-    writeln!(child.stdin.take().unwrap(), "0").unwrap();
+    // The fake `cargo` gets the exit code 0 for the Postgres store, and for the two
+    // steps of the SQLite store: the migrations and the preparation.
+    writeln!(child.stdin.take().unwrap(), "0\n0\n0").unwrap();
     let output = child.wait_with_output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success(), "{stdout}");
-    assert_eq!(stdout.lines().count(), 1, "{stdout}");
-    assert!(stdout.ends_with("|sqlx prepare\n"), "{stdout}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 3, "{stdout}");
+    assert!(lines[0].ends_with("|sqlx prepare"), "{stdout}");
+    assert!(
+        lines[1].contains("|sqlx migrate run --database-url sqlite://"),
+        "{stdout}"
+    );
+    assert!(
+        lines[1].ends_with("crates/storage/sqlite/migrations/kernel"),
+        "{stdout}"
+    );
+    assert!(lines[2].ends_with("|sqlx prepare"), "{stdout}");
     assert_eq!(run_directories(&root), Vec::<PathBuf>::new());
+    // The SQLite step deletes its directory.
+    let left: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .filter(|name| name.to_string_lossy().starts_with("pqauth-sqlite-prepare-"))
+        .collect();
+    assert_eq!(left, Vec::<std::ffi::OsString>::new());
     std::fs::remove_dir_all(&root).unwrap();
 }
