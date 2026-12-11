@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the method of a rotation (SES-3, STO-11). A method that the session has gets\n-- the new strength and time, and the session gets no second row for it.\n-- Parameters: ? the session, ? the method, ? its strength, ? its time.\nINSERT INTO pqauth_session_methods (session_id, method, strength, at)\nVALUES (?, ?, ?, ?)\nON CONFLICT (session_id, method)\nDO UPDATE SET strength = excluded.strength, at = excluded.at\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "ab65caf80ec60f62c7b75a10727caa7820767c561373c3d093b6678cdaa99d6e"
+}

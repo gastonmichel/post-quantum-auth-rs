@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes a challenge with no flow row (ARC-6). The batch of create_pending_sign_in\n-- also uses this statement, before pending_sign_in_create.sql (STO-12).\n-- Parameters: ? the identifier, ? the purpose, ? the user, ? the secret digest,\n-- ? attempts, ? max_attempts, ? the time of creation, ? the expiry, ? consumed_at.\nINSERT INTO pqauth_challenges (\n    id, purpose, user_id, secret_digest, attempts, max_attempts,\n    created_at, expires_at, consumed_at\n)\nVALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "43958acad148bb660cf08862eb38825e7125a8d4248d848377870f2b9d53f2cd"
+}

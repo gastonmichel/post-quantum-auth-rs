@@ -1,0 +1,206 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds the session of a token digest and its user, with one join (STO-15).\n-- No row if the session is past a limit or if the user is deleted (SES-2, STO-19).\n-- Parameters: ? the token digest, ? the time now, ? the time now.\nSELECT\n    s.id, s.user_id, s.created_at, s.last_seen_at, s.idle_expires_at,\n    s.absolute_expires_at, s.authenticated_at, s.assurance, s.fresh_assurance,\n    s.classical, s.persistent, s.ip, s.user_agent,\n    u.email, u.email_verified_at, u.name\nFROM pqauth_sessions AS s\nJOIN pqauth_users AS u ON u.id = s.user_id\nWHERE s.token_digest = ?\n    AND s.idle_expires_at > ?\n    AND s.absolute_expires_at > ?\n    AND u.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_sessions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "user_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_sessions",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_sessions",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "last_seen_at",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_sessions",
+            "name": "last_seen_at"
+          }
+        }
+      },
+      {
+        "name": "idle_expires_at",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_sessions",
+            "name": "idle_expires_at"
+          }
+        }
+      },
+      {
+        "name": "absolute_expires_at",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_sessions",
+            "name": "absolute_expires_at"
+          }
+        }
+      },
+      {
+        "name": "authenticated_at",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_sessions",
+            "name": "authenticated_at"
+          }
+        }
+      },
+      {
+        "name": "assurance",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_sessions",
+            "name": "assurance"
+          }
+        }
+      },
+      {
+        "name": "fresh_assurance",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_sessions",
+            "name": "fresh_assurance"
+          }
+        }
+      },
+      {
+        "name": "classical",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_sessions",
+            "name": "classical"
+          }
+        }
+      },
+      {
+        "name": "persistent",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_sessions",
+            "name": "persistent"
+          }
+        }
+      },
+      {
+        "name": "ip",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_sessions",
+            "name": "ip"
+          }
+        }
+      },
+      {
+        "name": "user_agent",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_sessions",
+            "name": "user_agent"
+          }
+        }
+      },
+      {
+        "name": "email",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "name": "email_verified_at",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "email_verified_at"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 15,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "5a2c71e3728ad8dd020165f6200b765ad5cd88b2900de3799ee2adb6ff31e37d"
+}

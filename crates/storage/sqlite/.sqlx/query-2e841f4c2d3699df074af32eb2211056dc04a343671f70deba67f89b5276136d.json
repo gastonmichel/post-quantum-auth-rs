@@ -1,0 +1,122 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Lists the known devices of a user that do not expire before now (SES-11).\n-- Parameters: ? the user, ? the time now.\nSELECT\n    id, user_id, token_digest, label, ip, created_at,\n    last_used_at, expires_at, skip_second_factor_until\nFROM pqauth_devices\nWHERE user_id = ? AND expires_at > ?\nORDER BY id\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_devices",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "user_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_devices",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "name": "token_digest",
+        "ordinal": 2,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "pqauth_devices",
+            "name": "token_digest"
+          }
+        }
+      },
+      {
+        "name": "label",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_devices",
+            "name": "label"
+          }
+        }
+      },
+      {
+        "name": "ip",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_devices",
+            "name": "ip"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_devices",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "last_used_at",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_devices",
+            "name": "last_used_at"
+          }
+        }
+      },
+      {
+        "name": "expires_at",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_devices",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "name": "skip_second_factor_until",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_devices",
+            "name": "skip_second_factor_until"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "2e841f4c2d3699df074af32eb2211056dc04a343671f70deba67f89b5276136d"
+}

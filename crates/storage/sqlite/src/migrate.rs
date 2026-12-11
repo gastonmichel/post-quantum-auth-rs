@@ -15,11 +15,18 @@ use crate::error::store_error;
 use crate::store::SqliteStore;
 
 /// The migration files of this crate, in the sequence of application (STO-7, STO-17).
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    namespace: "kernel",
-    version: 1,
-    sql: include_str!("../migrations/kernel/0001_init.sql"),
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        namespace: "kernel",
+        version: 1,
+        sql: include_str!("../migrations/kernel/0001_init.sql"),
+    },
+    Migration {
+        namespace: "kernel",
+        version: 2,
+        sql: include_str!("../migrations/kernel/0002_kernel_tables.sql"),
+    },
+];
 
 /// The start of the SQLite message for a table that does not exist.
 const NO_SUCH_TABLE: &str = "no such table";

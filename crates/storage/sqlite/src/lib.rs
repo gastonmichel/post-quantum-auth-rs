@@ -17,9 +17,14 @@
     )
 )]
 
+mod challenges;
+mod convert;
+mod devices;
 mod error;
 mod migrate;
+mod sessions;
 mod store;
+mod users;
 
 pub use migrate::{CheckError, MIGRATIONS};
 pub use store::SqliteStore;

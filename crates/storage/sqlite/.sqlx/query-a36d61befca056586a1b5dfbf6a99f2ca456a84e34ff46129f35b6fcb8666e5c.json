@@ -1,0 +1,194 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds a challenge and its pending sign-in row, with one join (STO-12, STO-15).\n-- The row comes back also if it expired or a caller consumed it.\n-- A challenge of a deleted user gives no row (STO-19).\n-- Parameters: ? the identifier of the challenge.\nSELECT\n    c.id, c.purpose, c.user_id, c.secret_digest, c.attempts, c.max_attempts,\n    c.created_at, c.expires_at, c.consumed_at,\n    p.first_method, p.first_strength, p.first_at, p.persistent,\n    p.known_device_id, p.binding_digest\nFROM pqauth_challenges AS c\nJOIN pqauth_pending_sign_ins AS p ON p.challenge_id = c.id\nWHERE c.id = ?\n    AND (\n        c.user_id IS NULL\n        OR EXISTS (\n            SELECT 1 FROM pqauth_users AS u\n            WHERE u.id = c.user_id AND u.deleted_at IS NULL\n        )\n    )\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "purpose",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "purpose"
+          }
+        }
+      },
+      {
+        "name": "user_id",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "name": "secret_digest",
+        "ordinal": 3,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "secret_digest"
+          }
+        }
+      },
+      {
+        "name": "attempts",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "name": "max_attempts",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "max_attempts"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "expires_at",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "name": "consumed_at",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "consumed_at"
+          }
+        }
+      },
+      {
+        "name": "first_method",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_pending_sign_ins",
+            "name": "first_method"
+          }
+        }
+      },
+      {
+        "name": "first_strength",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_pending_sign_ins",
+            "name": "first_strength"
+          }
+        }
+      },
+      {
+        "name": "first_at",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_pending_sign_ins",
+            "name": "first_at"
+          }
+        }
+      },
+      {
+        "name": "persistent",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_pending_sign_ins",
+            "name": "persistent"
+          }
+        }
+      },
+      {
+        "name": "known_device_id",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_pending_sign_ins",
+            "name": "known_device_id"
+          }
+        }
+      },
+      {
+        "name": "binding_digest",
+        "ordinal": 14,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "pqauth_pending_sign_ins",
+            "name": "binding_digest"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "a36d61befca056586a1b5dfbf6a99f2ca456a84e34ff46129f35b6fcb8666e5c"
+}

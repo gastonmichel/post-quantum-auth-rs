@@ -1,0 +1,97 @@
+//! The store conformance suite on SQLite, in memory (QA-3, QA-12).
+
+use core::future::Future;
+
+use pqauth_core::ports::BoxFuture;
+use pqauth_store_sqlite::SqliteStore;
+use pqauth_testkit::conformance::ConformanceStore;
+use pqauth_types::{Timestamp, UserId};
+use sqlx::SqlitePool;
+
+use crate::support::{memory_pool, run};
+
+/// The store under test and a pool for the fixture.
+struct Case {
+    store: SqliteStore,
+    pool: SqlitePool,
+}
+
+impl ConformanceStore for Case {
+    type Store = SqliteStore;
+
+    fn store(&self) -> &SqliteStore {
+        &self.store
+    }
+
+    fn mark_user_deleted(&self, id: UserId, at: Timestamp) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            let result = sqlx::query(include_str!("../sql/user_mark_deleted.sql"))
+                .bind(at.unix_micros())
+                .bind(id.to_string())
+                .execute(&self.pool)
+                .await
+                .unwrap();
+            assert_eq!(result.rows_affected(), 1);
+        })
+    }
+}
+
+/// Runs a case on a new migrated database in memory (QA-3).
+fn harness<F: Future<Output = ()>>(case: impl FnOnce(Case) -> F) {
+    run(async {
+        let pool = memory_pool().await;
+        let store = SqliteStore::new(pool.clone());
+        let now = Timestamp::from_unix_micros(1_796_460_191_000_000).unwrap();
+        store.migrate(now).await.unwrap();
+        case(Case { store, pool }).await;
+    });
+}
+
+pqauth_testkit::store_conformance! { harness;
+    #[test] fn arc_13_create_user_then_find_user_gives_the_same_user;
+    #[test] fn arc_13_create_user_refuses_a_second_user_with_the_same_identifier;
+    #[test] fn arc_13_create_user_compares_the_lowercase_form_of_the_address;
+    #[test] fn arc_13_two_users_with_no_address_can_exist;
+    #[test] fn sto_18_a_user_with_null_columns_reads_back_with_none;
+    #[test] fn sto_19_find_user_gives_none_for_a_deleted_user;
+    #[test] fn sto_2_find_user_gives_none_for_an_unknown_user;
+    #[test] fn sto_15_find_session_gives_the_session_and_its_user;
+    #[test] fn sto_18_a_session_with_null_columns_reads_back_with_none;
+    #[test] fn ses_2_find_session_gives_none_at_the_idle_limit;
+    #[test] fn ses_2_find_session_gives_none_at_the_absolute_limit;
+    #[test] fn sto_19_find_session_gives_none_for_a_deleted_user;
+    #[test] fn ses_1_find_session_gives_none_for_an_unknown_digest;
+    #[test] fn sto_14_create_session_refuses_an_unknown_user;
+    #[test] fn sto_3_a_session_with_a_duplicate_digest_or_identifier_writes_nothing;
+    #[test] fn ses_2_touch_session_writes_only_when_last_seen_at_is_before_the_limit;
+    #[test] fn ses_3_rotate_session_replaces_the_digest_and_applies_the_rotation;
+    #[test] fn ses_3_rotate_session_with_a_wrong_digest_writes_nothing;
+    #[test] fn ses_3_rotate_session_without_a_method_keeps_the_methods;
+    #[test] fn sto_3_rotate_session_to_a_digest_that_exists_is_refused;
+    #[test] fn arc_6_rotate_session_with_a_wrong_digest_to_a_digest_that_exists_gives_false;
+    #[test] fn sto_11_a_repeated_method_updates_its_row_and_adds_no_row;
+    #[test] fn sto_15_list_sessions_gives_the_live_sessions_of_the_user_with_their_methods;
+    #[test] fn sto_19_list_sessions_gives_nothing_for_a_deleted_user;
+    #[test] fn sto_2_delete_session_deletes_only_a_session_of_the_user;
+    #[test] fn sto_2_delete_sessions_deletes_each_session_of_the_user_but_not_the_exception;
+    #[test] fn sto_14_deleting_a_session_deletes_its_methods;
+    #[test] fn sto_12_create_pending_sign_in_then_find_gives_both_rows;
+    #[test] fn sto_18_a_challenge_with_null_columns_reads_back_with_none;
+    #[test] fn sto_12_find_pending_sign_in_gives_none_for_a_challenge_with_no_flow_row;
+    #[test] fn sto_3_a_duplicate_challenge_writes_nothing;
+    #[test] fn sto_3_a_challenge_with_a_secret_digest_that_exists_writes_nothing;
+    #[test] fn sto_14_a_challenge_for_an_unknown_user_is_refused;
+    #[test] fn sto_14_a_pending_sign_in_with_an_unknown_device_is_refused;
+    #[test] fn sto_19_a_challenge_of_a_deleted_user_is_not_found_and_cannot_be_claimed;
+    #[test] fn arc_6_exactly_one_of_n_concurrent_claims_wins;
+    #[test] fn arc_6_a_claim_fails_at_the_expiry_and_after_a_claim;
+    #[test] fn cry_7_concurrent_failures_never_count_too_low_and_stop_at_the_limit;
+    #[test] fn cry_7_count_failure_stops_after_a_claim_and_at_the_expiry;
+    #[test] fn ses_10_create_device_then_find_device_gives_the_same_device;
+    #[test] fn sto_18_a_device_with_null_columns_reads_back_with_none;
+    #[test] fn ses_11_find_device_gives_none_at_the_expiry_and_for_a_different_user;
+    #[test] fn sto_14_create_device_refuses_an_unknown_user_and_a_duplicate_digest;
+    #[test] fn ses_11_touch_device_writes_the_time_the_expiry_and_the_address;
+    #[test] fn ses_11_list_devices_gives_the_devices_of_the_user_that_do_not_expire;
+    #[test] fn ses_10_delete_device_deletes_only_a_device_of_the_user;
+}

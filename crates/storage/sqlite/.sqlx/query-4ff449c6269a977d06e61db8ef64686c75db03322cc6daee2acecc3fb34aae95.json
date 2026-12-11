@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes one session of a user. The methods go with it (STO-14).\n-- Parameters: ? the user, ? the identifier of the session.\nDELETE FROM pqauth_sessions\nWHERE user_id = ? AND id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "4ff449c6269a977d06e61db8ef64686c75db03322cc6daee2acecc3fb34aae95"
+}

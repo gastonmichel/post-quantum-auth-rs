@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes a use of a known device: the time, the expiry and the address (SES-11).\n-- Parameters: ? the time of the use, ? the expiry, ? the client address as text,\n-- ? the identifier.\nUPDATE pqauth_devices\nSET last_used_at = ?, expires_at = ?, ip = ?\nWHERE id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "63acbc8a17febbdc2aa987133474ce25f85a158abbec066bc8c4451a8d9457e5"
+}
