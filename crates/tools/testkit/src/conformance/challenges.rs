@@ -195,6 +195,26 @@ pub async fn sto_19_a_challenge_of_a_deleted_user_is_not_found_and_cannot_be_cla
     assert_eq!(store.claim_challenge(other.id, at(2)).await, Ok(true));
 }
 
+/// STO-19: a deleted user looks like no user. A wrong answer for its challenge counts nothing.
+pub async fn sto_19_count_failure_counts_nothing_for_a_challenge_of_a_deleted_user<
+    S: ConformanceStore,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let deleted = given_pending(store, 1, ada.id).await;
+    let other = given_pending(store, 2, bob.id).await;
+    assert_eq!(store.count_failure(deleted.id, at(1)).await, Ok(true));
+    case.mark_user_deleted(ada.id, at(2)).await;
+    assert_eq!(store.count_failure(deleted.id, at(3)).await, Ok(false));
+    assert_eq!(case.challenge_attempts(deleted.id).await, Some(1));
+    // The challenge of a user that is not deleted still counts a failure.
+    assert_eq!(store.count_failure(other.id, at(3)).await, Ok(true));
+    assert_eq!(case.challenge_attempts(other.id).await, Some(1));
+}
+
 /// ARC-6: when N callers claim one challenge at the same time, exactly one wins.
 pub async fn arc_6_exactly_one_of_n_concurrent_claims_wins<S: ConformanceStore>(case: S) {
     let store = case.store();

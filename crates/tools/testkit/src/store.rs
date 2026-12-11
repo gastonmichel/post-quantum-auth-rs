@@ -169,6 +169,10 @@ impl crate::conformance::ConformanceStore for MemoryStore {
         self.soft_delete_user(id);
         ready(())
     }
+
+    fn challenge_attempts(&self, id: ChallengeId) -> BoxFuture<'_, Option<u32>> {
+        ready(self.challenge(id).map(|challenge| challenge.attempts))
+    }
 }
 
 impl UserStore for MemoryStore {
@@ -429,10 +433,15 @@ impl ChallengeStore for MemoryStore {
         now: Timestamp,
     ) -> BoxFuture<'_, Result<bool, StoreError>> {
         let mut state = self.lock();
+        // A challenge of a deleted user counts nothing (STO-19).
+        let user_is_live = state
+            .challenges
+            .get(&id)
+            .is_some_and(|c| state.challenge_user_is_live(c));
         let Some(challenge) = state
             .challenges
             .get_mut(&id)
-            .filter(|c| open(c, now) && c.attempts < c.max_attempts)
+            .filter(|c| user_is_live && open(c, now) && c.attempts < c.max_attempts)
         else {
             return ready(Ok(false));
         };

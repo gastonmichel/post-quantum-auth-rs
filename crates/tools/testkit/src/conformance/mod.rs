@@ -29,7 +29,7 @@ pub use users::*;
 
 use pqauth_core::Store;
 use pqauth_core::ports::BoxFuture;
-use pqauth_types::{Timestamp, UserId};
+use pqauth_types::{ChallengeId, Timestamp, UserId};
 
 /// A store that the conformance suite can examine, and its fixture (QA-3).
 ///
@@ -45,6 +45,10 @@ pub trait ConformanceStore {
 
     /// Sets the `deleted_at` time of the user `id` to `at`. The other rows of the user stay.
     fn mark_user_deleted(&self, id: UserId, at: Timestamp) -> BoxFuture<'_, ()>;
+
+    /// Reads the attempt count of the challenge `id`, also for a deleted user (STO-19).
+    /// Gives `None` if the challenge does not exist.
+    fn challenge_attempts(&self, id: ChallengeId) -> BoxFuture<'_, Option<u32>>;
 }
 
 /// The name of each case of the suite. A store crate must run each one.
@@ -84,6 +88,7 @@ pub const CASES: &[&str] = &[
     "sto_14_a_challenge_for_an_unknown_user_is_refused",
     "sto_14_a_pending_sign_in_with_an_unknown_device_is_refused",
     "sto_19_a_challenge_of_a_deleted_user_is_not_found_and_cannot_be_claimed",
+    "sto_19_count_failure_counts_nothing_for_a_challenge_of_a_deleted_user",
     "arc_6_exactly_one_of_n_concurrent_claims_wins",
     "arc_6_a_claim_fails_at_the_expiry_and_after_a_claim",
     "cry_7_concurrent_failures_never_count_too_low_and_stop_at_the_limit",
