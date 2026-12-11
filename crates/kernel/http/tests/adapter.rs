@@ -93,7 +93,7 @@ fn ses_5_the_service_examines_the_requirement_for_a_resolved_session() {
             .require(Some(session), Requirement::FreshSession)
             .is_ok()
     );
-    world.advance(Duration::from_secs(16 * 60));
+    world.advance(Duration::from_mins(16));
     assert_eq!(
         code(
             world
