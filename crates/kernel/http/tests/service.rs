@@ -1,0 +1,441 @@
+//! The rules of the service that apply to each route: problems, transports, cross-site
+//! checks, rate limits, body limits, input sources and configuration
+//! (ADP-1, ADP-8, API-1, API-2, API-3, API-4, API-5, ARC-7).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+mod world;
+
+use http::header::{AUTHORIZATION, ORIGIN};
+use http::{Method, Request};
+use pqauth_codec::origin::{Origin, TrustedOrigins};
+use pqauth_http::{AuthService, Buffered, ClientAddressSource, HttpConfigError, TrustedProxies};
+use pqauth_testkit::now_or_never;
+use world::{
+    Browser, GOOD_CODE, TestFeature, World, json, plain, problem, set_cookie, sign_in_body, text,
+};
+
+const SESSION: &str = "__Host-pqauth.session";
+
+fn expect_problem(response: &http::Response<Buffered>, status: u16, code: &str) {
+    assert_eq!(
+        problem(response),
+        (status, code.to_owned()),
+        "{}",
+        text(response)
+    );
+}
+
+// API-3, API-2
+
+#[test]
+fn api_3_an_unknown_route_is_a_not_found_problem_with_the_request_id() {
+    let world = World::new();
+    let response = world.send(plain(Method::GET, "/v1/unknown", ""));
+    expect_problem(&response, 404, "not_found");
+    let body = json(&response);
+    assert_eq!(body["type"], "https://app.example/problems/not_found");
+    assert_eq!(
+        body["request_id"],
+        response.headers()["x-request-id"].to_str().unwrap()
+    );
+    assert!(body["request_id"].as_str().unwrap().starts_with("req_"));
+}
+
+#[test]
+fn api_2_the_service_uses_the_request_id_of_the_request_again() {
+    let world = World::new();
+    let mut request = plain(Method::GET, "/v1/session", "");
+    request
+        .headers_mut()
+        .insert("x-request-id", "abc-123".parse().unwrap());
+    let response = world.send(request);
+    assert_eq!(response.headers()["x-request-id"], "abc-123");
+    assert_eq!(response.headers()["cache-control"], "no-store");
+}
+
+#[test]
+fn api_3_the_base_of_the_problem_type_is_configurable() {
+    let world = World::with(TestFeature { two_factor: false }, |builder| {
+        builder.problem_base("https://docs.example/errors/")
+    });
+    let response = world.send(plain(Method::GET, "/v1/unknown", ""));
+    assert_eq!(
+        json(&response)["type"],
+        "https://docs.example/errors/not_found"
+    );
+}
+
+#[test]
+fn api_3_a_body_that_is_not_json_is_malformed_and_json_of_a_different_shape_fails_validation() {
+    let world = World::new();
+    let mut browser = world.signed_in(world.user(1));
+    let response = browser.send(&world, Method::POST, "/v1/sessions/revoke", "{");
+    expect_problem(&response, 400, "malformed_request");
+    let response = browser.send(
+        &world,
+        Method::POST,
+        "/v1/sessions/revoke",
+        r#"{"keep_current":"yes"}"#,
+    );
+    expect_problem(&response, 422, "validation_failed");
+}
+
+// API-1
+
+#[test]
+fn api_1_the_routes_are_relative_to_the_mount_point() {
+    let world = World::with(TestFeature { two_factor: false }, |builder| {
+        builder.mount("/auth")
+    });
+    let response = world.send(plain(Method::GET, "/auth/v1/session", ""));
+    assert_eq!(response.status(), 200);
+    let response = world.send(plain(Method::GET, "/v1/session", ""));
+    expect_problem(&response, 404, "not_found");
+}
+
+#[test]
+fn api_1_a_mount_point_with_an_incorrect_form_is_a_configuration_error() {
+    let world = World::new();
+    for mount in ["auth", "/auth/"] {
+        let error = AuthService::builder(world.auth.clone())
+            .client_address(ClientAddressSource::Socket)
+            .mount(mount)
+            .build()
+            .unwrap_err();
+        assert_eq!(error, HttpConfigError::MalformedMount, "{mount}");
+    }
+}
+
+// API-5
+
+fn cross_site(world: &World, browser: &Browser, origin: &str, site: Option<&str>) -> u16 {
+    let mut request = browser.request(Method::DELETE, "/v1/session", "");
+    request
+        .headers_mut()
+        .insert(ORIGIN, origin.parse().unwrap());
+    match site {
+        Some(site) => {
+            request
+                .headers_mut()
+                .insert("sec-fetch-site", site.parse().unwrap());
+        }
+        None => {
+            request.headers_mut().remove("sec-fetch-site");
+        }
+    }
+    let response = world.send(request);
+    if response.status() == 403 {
+        expect_problem(&response, 403, "origin_not_allowed");
+    }
+    response.status().as_u16()
+}
+
+#[test]
+fn api_5_an_unsafe_request_from_another_site_with_a_cookie_is_refused() {
+    let world = World::new();
+    let browser = world.signed_in(world.user(1));
+    assert_eq!(
+        cross_site(&world, &browser, "https://evil.example", Some("cross-site")),
+        403
+    );
+    assert_eq!(
+        cross_site(&world, &browser, "https://evil.example", None),
+        403
+    );
+    let response = world.send(browser.request(Method::GET, "/v1/session", ""));
+    assert_ne!(json(&response)["session"], serde_json::Value::Null);
+}
+
+#[test]
+fn api_5_a_trusted_origin_on_a_different_site_passes() {
+    let trusted = Origin::parse("https://admin.example").unwrap();
+    let world = World::with(TestFeature { two_factor: false }, |builder| {
+        builder.trusted_origins(TrustedOrigins::new([trusted]))
+    });
+    let browser = world.signed_in(world.user(1));
+    assert_eq!(
+        cross_site(
+            &world,
+            &browser,
+            "https://admin.example",
+            Some("cross-site")
+        ),
+        204
+    );
+}
+
+#[test]
+fn api_5_a_request_with_a_cookie_and_neither_header_is_refused() {
+    let world = World::new();
+    let browser = world.signed_in(world.user(1));
+    let mut request = browser.request(Method::DELETE, "/v1/session", "");
+    request.headers_mut().remove(ORIGIN);
+    request.headers_mut().remove("sec-fetch-site");
+    expect_problem(&world.send(request), 403, "origin_not_allowed");
+}
+
+#[test]
+fn api_5_a_request_with_neither_header_and_no_cookie_passes() {
+    let world = World::new();
+    let user = world.user(1);
+    let response = world.send(plain(Method::POST, "/v1/sign-in/test", &sign_in_body(user)));
+    assert_eq!(response.status(), 200, "{}", text(&response));
+}
+
+#[test]
+fn api_5_a_request_with_bearer_authentication_does_not_get_the_check() {
+    let world = World::new();
+    let token = bearer_sign_in(&world);
+    let mut request = plain(Method::DELETE, "/v1/session", "");
+    request
+        .headers_mut()
+        .insert(AUTHORIZATION, format!("Bearer {token}").parse().unwrap());
+    request
+        .headers_mut()
+        .insert("sec-fetch-site", "cross-site".parse().unwrap());
+    assert_eq!(world.send(request).status(), 204);
+}
+
+// API-4
+
+fn bearer_sign_in(world: &World) -> String {
+    let user = world.user(1);
+    let body = format!(r#"{{"user":"{user}","token_transport":"body"}}"#);
+    let response = world.send(plain(Method::POST, "/v1/sign-in/test", &body));
+    assert_eq!(response.status(), 200, "{}", text(&response));
+    assert!(set_cookie(&response, SESSION).is_none());
+    let token = json(&response)["session_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(token.starts_with("pqs_"));
+    token
+}
+
+#[test]
+fn api_4_a_bearer_client_gets_the_token_in_the_body_and_sends_it_in_the_header() {
+    let world = World::new();
+    let token = bearer_sign_in(&world);
+    let mut request = plain(Method::GET, "/v1/session", "");
+    request
+        .headers_mut()
+        .insert(AUTHORIZATION, format!("Bearer {token}").parse().unwrap());
+    let response = world.send(request);
+    assert_eq!(json(&response)["user"]["id"], world::fixtures_user(1));
+}
+
+#[test]
+fn api_4_a_browser_never_gets_the_token_in_the_body() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    let response = browser.send(
+        &world,
+        Method::POST,
+        "/v1/sign-in/test",
+        &sign_in_body(user),
+    );
+    assert!(json(&response).get("session_token").is_none());
+    let cookie = set_cookie(&response, SESSION).unwrap();
+    assert!(cookie.secure && cookie.http_only);
+    assert_eq!(cookie.path.as_deref(), Some("/"));
+}
+
+#[test]
+fn api_4_the_body_transport_is_refused_when_the_configuration_does_not_enable_it() {
+    let world = World::local();
+    let user = world.user(1);
+    let body = format!(r#"{{"user":"{user}","token_transport":"body"}}"#);
+    let response = world.send(plain(Method::POST, "/v1/sign-in/test", &body));
+    expect_problem(&response, 422, "validation_failed");
+    assert_eq!(json(&response)["errors"][0]["field"], "token_transport");
+}
+
+#[test]
+fn api_4_the_body_transport_is_refused_for_a_browser_origin_that_is_not_permitted() {
+    let world = World::new();
+    let user = world.user(1);
+    let body = format!(r#"{{"user":"{user}","token_transport":"body"}}"#);
+    let mut request = plain(Method::POST, "/v1/sign-in/test", &body);
+    request
+        .headers_mut()
+        .insert(ORIGIN, "https://app.example".parse().unwrap());
+    expect_problem(&world.send(request), 403, "origin_not_allowed");
+}
+
+#[test]
+fn api_7_a_bearer_client_gets_the_binding_in_the_body_and_sends_it_in_the_header() {
+    let world = World::two_factor();
+    let user = world.user(1);
+    let body = format!(r#"{{"user":"{user}","token_transport":"body"}}"#);
+    let response = world.send(plain(Method::POST, "/v1/sign-in/test", &body));
+    let challenge = &json(&response)["challenge"];
+    let binding = challenge["binding"].as_str().unwrap();
+    let id = challenge["id"].as_str().unwrap();
+    let body = format!(r#"{{"method":"totp","code":"{GOOD_CODE}","token_transport":"body"}}"#);
+    let mut request = plain(Method::POST, &format!("/v1/challenges/{id}/verify"), &body);
+    request
+        .headers_mut()
+        .insert("x-pqauth-challenge", binding.parse().unwrap());
+    let response = world.send(request);
+    assert_eq!(response.status(), 200, "{}", text(&response));
+    assert!(
+        json(&response)["session_token"]
+            .as_str()
+            .unwrap()
+            .starts_with("pqs_")
+    );
+}
+
+#[test]
+fn api_4_on_plain_http_localhost_the_cookie_has_no_prefix() {
+    let world = World::local();
+    let user = world.user(1);
+    let mut request = plain(Method::POST, "/v1/sign-in/test", &sign_in_body(user));
+    request
+        .headers_mut()
+        .insert(ORIGIN, "http://localhost:3000".parse().unwrap());
+    let response = world.send(request);
+    let cookie = set_cookie(&response, "pqauth.session").unwrap();
+    assert!(!cookie.secure);
+    let mut request = plain(Method::GET, "/v1/session", "");
+    request.headers_mut().insert(
+        "cookie",
+        format!("pqauth.session={}", cookie.value).parse().unwrap(),
+    );
+    assert_eq!(
+        json(&world.send(request))["user"]["id"],
+        world::fixtures_user(1)
+    );
+}
+
+// ARC-7, ADP-8
+
+#[test]
+fn arc_7_the_limit_by_client_address_comes_before_the_parse_of_the_body() {
+    let world = World::new();
+    for _ in 0..5 {
+        let response = world.send(plain(Method::POST, "/v1/sign-in/test", "{"));
+        assert_eq!(response.status(), 422, "{}", text(&response));
+    }
+    let response = world.send(plain(Method::POST, "/v1/sign-in/test", "{"));
+    expect_problem(&response, 429, "rate_limited");
+    assert_eq!(response.headers()["retry-after"], "60");
+}
+
+#[test]
+fn arc_7_a_request_with_no_client_address_is_refused_with_validation_failed() {
+    let world = World::new();
+    let request = plain(Method::GET, "/v1/session", "");
+    let response = now_or_never(world.service.handle(request)).unwrap();
+    expect_problem(&response, 400, "validation_failed");
+}
+
+#[test]
+fn arc_7_the_service_with_no_client_address_source_is_a_configuration_error() {
+    let world = World::new();
+    let error = AuthService::builder(world.auth.clone())
+        .build()
+        .unwrap_err();
+    assert_eq!(error, HttpConfigError::NoClientAddressSource);
+}
+
+#[test]
+fn adp_8_the_service_reads_the_forwarding_header_of_a_trusted_proxy() {
+    let proxies = TrustedProxies::new(["10.0.0.0/8"]).unwrap();
+    let world = World::with(TestFeature { two_factor: false }, |builder| {
+        builder.client_address(ClientAddressSource::Proxies(proxies))
+    });
+    let send = |forwarded: &str| {
+        let mut request = plain(Method::POST, "/v1/sign-in/test", "{");
+        request
+            .headers_mut()
+            .insert("x-forwarded-for", forwarded.parse().unwrap());
+        request
+            .extensions_mut()
+            .insert(pqauth_http::PeerAddress("10.0.0.1".parse().unwrap()));
+        world.send(request).status().as_u16()
+    };
+    for _ in 0..5 {
+        assert_eq!(send("203.0.113.1"), 422);
+    }
+    assert_eq!(send("203.0.113.1"), 429);
+    assert_eq!(send("203.0.113.2"), 422);
+}
+
+// ADP-1
+
+#[test]
+fn adp_1_a_body_over_the_limit_is_refused() {
+    let world = World::with(TestFeature { two_factor: false }, |builder| {
+        builder.body_limit(16)
+    });
+    let user = world.user(1);
+    let response = world.send(plain(Method::POST, "/v1/sign-in/test", &sign_in_body(user)));
+    expect_problem(&response, 400, "malformed_request");
+}
+
+#[test]
+fn adp_1_the_service_is_a_tower_service_that_is_always_ready() {
+    use core::task::{Context, Poll, Waker};
+    use tower_service::Service;
+
+    fn is_send<T: Send>(_: &T) {}
+
+    let world = World::new();
+    let mut service = world.service.clone();
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(matches!(
+        Service::<Request<Buffered>>::poll_ready(&mut service, &mut cx),
+        Poll::Ready(Ok(()))
+    ));
+    let mut request = plain(Method::GET, "/v1/session", "");
+    request
+        .extensions_mut()
+        .insert(pqauth_http::PeerAddress(world::CLIENT.parse().unwrap()));
+    let future = service.call(request);
+    is_send(&future);
+    let response = now_or_never(future).unwrap().unwrap();
+    assert_eq!(response.status(), 200);
+}
+
+// The input sources of a feature route (API-10).
+
+#[test]
+fn api_10_a_feature_route_gets_its_path_query_form_or_no_input_as_json() {
+    let world = World::new();
+    let mut browser = world.signed_in(world.user(1));
+    let response = browser.send(&world, Method::GET, "/v1/test/echo/ada", "");
+    assert_eq!(json(&response), serde_json::json!({ "name": "ada" }));
+    let response = world.send(plain(Method::GET, "/v1/test/query?a=1&b=x%20y", ""));
+    assert_eq!(json(&response), serde_json::json!({ "a": "1", "b": "x y" }));
+    let response = world.send(plain(Method::POST, "/v1/test/form", "a=1&b=x+y"));
+    assert_eq!(json(&response), serde_json::json!({ "a": "1", "b": "x y" }));
+    let response = world.send(plain(Method::GET, "/v1/test/none", ""));
+    assert_eq!(response.status(), 204);
+}
+
+#[test]
+fn ses_5_the_service_checks_the_requirement_of_a_feature_route() {
+    let world = World::new();
+    let response = world.send(plain(Method::GET, "/v1/test/echo/ada", ""));
+    expect_problem(&response, 401, "unauthenticated");
+}
+
+#[test]
+fn arc_2_a_redirect_effect_gives_303_with_the_location() {
+    let world = World::new();
+    let response = world.send(plain(Method::POST, "/v1/test/redirect", "{}"));
+    assert_eq!(response.status(), 303);
+    assert!(
+        response.headers()["location"]
+            .to_str()
+            .unwrap()
+            .ends_with("/home")
+    );
+}

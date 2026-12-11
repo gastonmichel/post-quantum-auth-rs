@@ -156,4 +156,14 @@ impl DeviceStore for PgStore {
             Ok(result.rows_affected() > 0)
         })
     }
+
+    fn delete_devices(&self, user: UserId) -> BoxFuture<'_, Result<(), StoreError>> {
+        Box::pin(async move {
+            sqlx::query_file!("sql/kernel/devices_delete.sql", uuid(user)?)
+                .execute(&self.pool)
+                .await
+                .map_err(|e| store_error(&e))?;
+            Ok(())
+        })
+    }
 }

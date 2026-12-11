@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Marks a challenge as denied and consumes it, with one conditional update (SES-11).\n-- The first mark is true if a caller consumed the challenge before the deny. A later\n-- update keeps the first mark. After the update, no claim wins.\n-- Each SET expression reads the values of the row before the update.\n-- Parameters: $1 the identifier, $2 the time now.\nUPDATE pqauth_challenges\nSET denied_after_sign_in = COALESCE(denied_after_sign_in, consumed_at IS NOT NULL),\n    consumed_at = COALESCE(consumed_at, $2)\nWHERE id = $1 AND expires_at > $2\nRETURNING denied_after_sign_in AS \"denied_after_sign_in!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "denied_after_sign_in!",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "denied_after_sign_in"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "a31d1dac4a4c6a94aa2529157ddfd06addd3851678a5a096e1ef0bd93db3908b"
+}

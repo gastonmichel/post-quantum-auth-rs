@@ -52,6 +52,7 @@ pub async fn sign_in(cx: &amp;Cx&lt;'_&gt;, input: SignInInput) -&gt; Result&lt;
   </ul>
   <p><code>Cx</code> contains no <code>http</code> types.</p>
   <p class="why"><b>Why</b> You asked us to keep gRPC possible. If handlers read headers and write cookies, we must write them again for a second transport. With operations, a tonic service is only a second view of the same table. Also, server-side calls (<code>auth.call::&lt;SignIn&gt;(cx, input)</code>) go through the same code path as HTTP. Upstream does not do this: its direct API calls do not run the hooks and the rate limits.</p>
+  <p><strong>The in-process call</strong> (decided on 2026-12-11). An application can call an operation with no HTTP. The call takes the typed input and gives the typed output. The kernel does not serialize the data, and <code>serde_json</code> is not a normal dependency of the kernel. Only <code>pqauth-http</code> converts JSON to the types. Thus the validation rules of an input are in its types, and the two callers get the same rules.</p>
 </article>
 
 <article class="decision" id="ARC-2">
@@ -95,7 +96,7 @@ pub trait Mailer: MaybeSend + MaybeSync {
 <tbody>
 <tr><td>The repository traits (<code>UserStore</code>, <code>SessionStore</code>, <code>ChallengeStore</code> and others)</td><td>Durable storage. Each feature also defines the trait for its own tables (<a href="07-storage.html#STO-2">STO-2</a>).</td><td>store-postgres, store-sqlite, store-d1</td></tr>
 <tr><td><code>KeyValue</code></td><td>Counters and cache entries with a short life and an expiry time</td><td>in-memory (built in), SQL-backed, kv-redis, kv-workers</td></tr>
-<tr><td><code>Clock</code></td><td>The current time. <code>SystemTime::now</code> panics on wasm32, thus the kernel never calls it.</td><td>runtime-tokio (std), workers</td></tr>
+<tr><td><code>Clock</code></td><td>The current time. <code>SystemTime::now</code> panics on wasm32, thus the kernel never calls it. The port gives a <code>core::time::Duration</code> from the Unix epoch (confirmed on 2026-12-11). Thus <code>pqauth-rt</code> does not depend on <code>pqauth-types</code>. The kernel converts the value to a <code>Timestamp</code> in one function.</td><td>runtime-tokio (std), workers</td></tr>
 <tr><td><code>Entropy</code></td><td>Cryptographic random bytes</td><td>getrandom (built in), deterministic in testkit</td></tr>
 <tr><td><code>Blocking</code></td><td>Run a closure that uses much CPU time outside the async executor</td><td>runtime-tokio (<code>spawn_blocking</code>), workers (inline)</td></tr>
 <tr><td><code>Spawner</code></td><td>Run a task after the server sends the response</td><td>runtime-tokio (<code>spawn</code>), workers (<code>wait_until</code>)</td></tr>
@@ -241,6 +242,7 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
   <p>Thus a broken service behind a hook stops sign-in and sign-up until it operates again. But a hook failure never lets a user in. The time limit uses the <code>Timer</code> port.</p>
   <p class="alt"><b>Rejected</b> A mode for each hook, which the application sets to "necessary" or "advisory". Hooks that are plain functions and cannot wait for a network call.</p>
   <p><strong>Events of a stopped sign-in</strong> (confirmed on 2026-12-11). When a hook stops a sign-in, the kernel emits two events (<a href="features/platform.html#PLT-2">PLT-2</a>): <code>hook_failed</code> first, and then a failed <code>sign_in</code> with the user and the method.</p>
+  <p><strong>The time of the sign-in hooks</strong> (confirmed on 2026-12-11). The hooks <code>sign_in_completing</code> and <code>session_creating</code> run after each factor is proven, and after the kernel consumed the challenge. Thus a hook gives no decision to a person who does not have all the factors. If a hook refuses or fails, the user must start the sign-in again.</p>
 </article>
 
 <article class="decision" id="ARC-12">
@@ -309,6 +311,8 @@ pub enum ErrorCode { InvalidCredentials, EmailNotVerified, ReauthenticationRequi
     <li>A key that is shorter than 32 bytes.</li>
   </ul>
   <p>Upstream reads approximately twelve environment variables automatically. Outside production, it uses a built-in secret when you do not set a secret.</p>
+  <p><strong>The key ring</strong> (confirmed on 2026-12-11). The builder takes a <code>Keyring</code> of <code>RootKey</code> values, as the example shows. <code>RootKey::from_base64url</code> decodes and validates one key, and its error names the version of the incorrect key. The builder has no function that takes raw key bytes. Thus the application does not decode a key itself.</p>
+  <p><strong>The entropy source</strong> (decided on 2026-12-11). The runtime gives the entropy source, together with the clock, the timer and the spawner. A runtime crate uses the source of the operating system through <code>pqauth-crypto</code>. The kernel crate does not depend on <code>getrandom</code>. For tests, the builder also has an <code>entropy</code> function that replaces the source of the runtime. With no runtime and no entropy source, <code>build</code> gives a configuration error.</p>
 </article>
 
 <article class="decision" id="ARC-11">

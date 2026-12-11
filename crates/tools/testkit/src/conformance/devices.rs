@@ -183,3 +183,19 @@ pub async fn ses_10_delete_device_deletes_only_a_device_of_the_user<S: Conforman
     assert_eq!(store.delete_device(ada.id, known.id).await, Ok(false));
     assert!(store.list_devices(ada.id, at(1)).await.unwrap().is_empty());
 }
+
+/// SES-11: `delete_devices` deletes each device of the user and no device of a different user.
+pub async fn ses_11_delete_devices_deletes_each_device_of_the_user_only<S: ConformanceStore>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    store.create_device(&device(1, ada.id)).await.unwrap();
+    store.create_device(&device(2, ada.id)).await.unwrap();
+    store.create_device(&device(3, bob.id)).await.unwrap();
+    assert_eq!(store.delete_devices(ada.id).await, Ok(()));
+    assert!(store.list_devices(ada.id, at(1)).await.unwrap().is_empty());
+    assert_eq!(store.list_devices(bob.id, at(1)).await.unwrap().len(), 1);
+    assert_eq!(store.delete_devices(ada.id).await, Ok(()));
+}

@@ -39,18 +39,26 @@ impl fmt::Debug for DenySignInInput {
 
 /// The "this was not me" option of a confirmation link (SES-11).
 ///
-/// Only the holder of the link token can use it. The kernel cancels the
-/// challenge. Then it calls each `CredentialLock` (ARC-5), and each feature
-/// makes the first factors of the user unusable until a reset. Then it emits
-/// `SignInDenied` for the audit record. Last, it sends a reset link in a
-/// `ForcedPasswordReset` message. The current sessions of the user stay.
+/// Only the holder of the link token can use it, until the link expires.
+/// First, the kernel writes a deny mark on the challenge and consumes it.
+/// A sign-in that completes after the mark deletes its own session. Then
+/// the kernel calls each `CredentialLock` (ARC-5), and each feature makes the
+/// first factors of the user unusable until a reset. If a confirmation
+/// already completed the sign-in, the kernel also marks each sign-in
+/// challenge of the user, revokes all sessions of the user and deletes all
+/// known devices of the user. Then the kernel emits `SignInDenied` for the
+/// audit record and sends a reset link in a `ForcedPasswordReset` message.
+/// Last, the link expires. For a pending sign-in, the current sessions of
+/// the user stay.
 ///
 /// # Errors
 ///
-/// Returns `not_found` for an unknown challenge or a wrong link token, the
-/// error of a credential lock or of a listener, `unavailable` with no
-/// mailer, or an internal error. If a credential lock fails, the kernel
-/// sends no message, and the client can send the deny again.
+/// Returns `not_found` for an unknown challenge or a wrong link token,
+/// `challenge_expired` for an expired link or a link that a deny already
+/// used, the error of a credential lock or of a listener, `unavailable` with
+/// no mailer, or an internal error. If a step fails, the link does not
+/// expire, and the client can send the deny again. The retry does each step
+/// again.
 pub async fn deny_sign_in(
     cx: &Cx<'_>,
     id: ChallengeId,
@@ -63,20 +71,38 @@ pub async fn deny_sign_in(
         .as_ref()
         .and_then(|(challenge, _)| link_digest(challenge));
     let correct = digest_matches(Some(&input.token), link);
-    let Some(user_id) = found
-        .filter(|_| correct)
-        .and_then(|(challenge, _)| challenge.user_id)
-    else {
+    let Some(challenge) = found.filter(|_| correct).map(|(challenge, _)| challenge) else {
         return Err(AuthError::new(ErrorCode::NotFound));
     };
-    auth.store().claim_challenge(id, now).await?;
+    let Some(user_id) = challenge.user_id else {
+        return Err(AuthError::new(ErrorCode::NotFound));
+    };
+    if challenge.expires_at <= now {
+        return Err(AuthError::new(ErrorCode::ChallengeExpired));
+    }
+    // SES-11: the mark comes first. A sign-in that completes later reads it and
+    // deletes its own session. A retry of a deny that failed finds the same mark.
+    let Some(after_sign_in) = auth.store().deny_challenge(id, now).await? else {
+        return Err(AuthError::new(ErrorCode::ChallengeExpired));
+    };
     for lock in auth.contracts().credential_locks() {
         lock.lock(cx, user_id).await?;
+    }
+    if after_sign_in {
+        // SES-11: a confirmation completed the sign-in. Thus a different
+        // person has the password and can read the mailbox.
+        auth.store().deny_sign_ins(user_id, now).await?;
+        for session in auth.store().delete_sessions(user_id, None).await? {
+            emit(cx, &KernelEvent::SessionRevoked(session)).await?;
+        }
+        auth.store().delete_devices(user_id).await?;
     }
     emit(cx, &KernelEvent::SignInDenied(user_id)).await?;
     if let Some(user) = auth.store().find_user(user_id).await? {
         send_forced_reset(cx, &user, now).await?;
     }
+    // SES-11: this step comes last. Then a later deny sends no second message.
+    auth.store().expire_challenge(id, now).await?;
     let mut reply = Reply::new(());
     reply.effects.client_state.push(ClientState {
         name: CHALLENGE_COOKIE,
@@ -105,6 +131,7 @@ async fn send_forced_reset(cx: &Cx<'_>, user: &User, now: Timestamp) -> Result<(
         created_at: now,
         expires_at,
         consumed_at: None,
+        denied_after_sign_in: None,
     };
     auth.store().create_challenge(&challenge).await?;
     let message = ForcedPasswordReset {

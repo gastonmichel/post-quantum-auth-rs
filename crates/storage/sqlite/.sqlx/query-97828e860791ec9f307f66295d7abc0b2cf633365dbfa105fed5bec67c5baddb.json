@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the pending sign-in row of a challenge (STO-12). The batch of\n-- create_pending_sign_in writes the challenge row first, in the same transaction.\n-- A constraint violation aborts the batch, and no row stays (STO-3).\n-- Parameters: ? the challenge, ? the first method, ? its strength, ? its time,\n-- ? persistent, ? the known device, ? the binding digest, ? the factor kinds (TFA-1).\nINSERT INTO pqauth_pending_sign_ins (\n    challenge_id, first_method, first_strength, first_at, persistent,\n    known_device_id, binding_digest, factors\n)\nVALUES (?, ?, ?, ?, ?, ?, ?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "97828e860791ec9f307f66295d7abc0b2cf633365dbfa105fed5bec67c5baddb"
+}

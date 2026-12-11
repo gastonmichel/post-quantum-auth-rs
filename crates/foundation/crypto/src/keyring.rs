@@ -15,6 +15,7 @@
 
 use std::collections::BTreeMap;
 
+use base64ct::{Base64UrlUnpadded, Encoding};
 use pqauth_types::Secret;
 use zeroize::Zeroizing;
 
@@ -50,6 +51,11 @@ pub enum KeyringError {
         /// The version that is not in the key ring.
         version: u32,
     },
+    /// The text of the root key of this version is not base64url (ARC-10).
+    MalformedKey {
+        /// The version of the root key.
+        version: u32,
+    },
 }
 
 impl core::fmt::Display for KeyringError {
@@ -68,11 +74,50 @@ impl core::fmt::Display for KeyringError {
             Self::MissingVersion { version } => {
                 write!(f, "the key ring has no root key of version {version}")
             }
+            Self::MalformedKey { version } => {
+                write!(f, "the root key of version {version} is not base64url")
+            }
         }
     }
 }
 
 impl std::error::Error for KeyringError {}
+
+/// One root key and its version (ARC-10).
+///
+/// The `Debug` form shows no key bytes, because the key is in a `Secret`.
+#[derive(Debug)]
+pub struct RootKey {
+    version: u32,
+    key: Secret<Vec<u8>>,
+}
+
+impl RootKey {
+    /// Decodes and validates one root key from base64url text with no padding.
+    ///
+    /// # Errors
+    ///
+    /// Returns `MalformedKey` if the text is not base64url, and `KeyTooShort`
+    /// if the key has fewer than 32 bytes. Each error names `version`.
+    pub fn from_base64url(version: u32, text: &str) -> Result<Self, KeyringError> {
+        let mut buffer = Zeroizing::new(vec![0; text.len()]);
+        let bytes = Base64UrlUnpadded::decode(text, buffer.as_mut_slice())
+            .map_err(|_| KeyringError::MalformedKey { version })?;
+        if bytes.len() < MIN_ROOT_KEY_LEN {
+            return Err(KeyringError::KeyTooShort { version });
+        }
+        Ok(Self {
+            version,
+            key: Secret::new(bytes.to_vec()),
+        })
+    }
+}
+
+impl From<RootKey> for (u32, Secret<Vec<u8>>) {
+    fn from(root: RootKey) -> Self {
+        (root.version, root.key)
+    }
+}
 
 /// The versioned root key ring (CRY-3).
 ///
@@ -92,11 +137,11 @@ impl Keyring {
     /// Returns `NoKey` if `keys` is empty, `KeyTooShort` if a root key has
     /// fewer than 32 bytes, and `DuplicateVersion` if two root keys have the
     /// same version.
-    pub fn new(
-        keys: impl IntoIterator<Item = (u32, Secret<Vec<u8>>)>,
+    pub fn new<K: Into<(u32, Secret<Vec<u8>>)>>(
+        keys: impl IntoIterator<Item = K>,
     ) -> Result<Self, KeyringError> {
         let mut ring = BTreeMap::new();
-        for (version, key) in keys {
+        for (version, key) in keys.into_iter().map(Into::into) {
             if key.expose_secret().len() < MIN_ROOT_KEY_LEN {
                 return Err(KeyringError::KeyTooShort { version });
             }
@@ -161,7 +206,7 @@ impl Keyring {
 mod tests {
     use pqauth_types::Secret;
 
-    use super::{Keyring, KeyringError, PEPPER_LABEL};
+    use super::{Keyring, KeyringError, PEPPER_LABEL, RootKey};
     use crate::test_vectors::hex;
 
     fn key(byte: u8) -> Secret<Vec<u8>> {
@@ -170,7 +215,10 @@ mod tests {
 
     #[test]
     fn cry_3_the_builder_does_not_start_without_a_key() {
-        assert_eq!(Keyring::new([]).unwrap_err(), KeyringError::NoKey);
+        assert_eq!(
+            Keyring::new(Vec::<RootKey>::new()).unwrap_err(),
+            KeyringError::NoKey
+        );
     }
 
     #[test]
@@ -243,5 +291,31 @@ mod tests {
         let c = ring.derive(1, "pqauth/v1/mac/recovery-code").unwrap();
         assert_ne!(a.expose_secret(), b.expose_secret());
         assert_ne!(a.expose_secret(), c.expose_secret());
+    }
+
+    #[test]
+    fn arc_10_a_root_key_from_base64url_goes_into_the_key_ring() {
+        // 32 bytes with the value 0x42, in base64url with no padding.
+        let text = "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI";
+        let ring = Keyring::new([
+            RootKey::from_base64url(3, text).unwrap(),
+            RootKey::from_base64url(2, text).unwrap(),
+        ])
+        .unwrap();
+        assert_eq!(ring.versions().collect::<Vec<_>>(), [2, 3]);
+    }
+
+    #[test]
+    fn arc_10_the_error_of_a_root_key_names_its_version() {
+        assert_eq!(
+            RootKey::from_base64url(5, "not base64url!").unwrap_err(),
+            KeyringError::MalformedKey { version: 5 }
+        );
+        assert_eq!(
+            RootKey::from_base64url(6, "QkJC").unwrap_err(),
+            KeyringError::KeyTooShort { version: 6 }
+        );
+        let text = KeyringError::MalformedKey { version: 5 }.to_string();
+        assert!(text.contains('5'), "{text}");
     }
 }

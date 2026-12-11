@@ -12,10 +12,13 @@ mod world;
 use core::time::Duration;
 use std::sync::{Arc, Mutex};
 
-use pqauth_core::contracts::{Authenticated, Contracts, CredentialLock, FactorKind, KernelEvent};
+use pqauth_core::contracts::{
+    Authenticated, Contracts, CredentialLock, FactorKind, KernelEvent, Listener,
+};
 use pqauth_core::device::DEVICE_COOKIE;
 use pqauth_core::devices::{DenySignInInput, deny_sign_in, list_devices, revoke_device};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
+use pqauth_core::hooks::{HookDecision, HookError, Hooks, SignInCompleting};
 use pqauth_core::mail::OutboundEmail;
 use pqauth_core::operation::{OperationId, Reply, SessionEffect};
 use pqauth_core::ports::BoxFuture;
@@ -26,7 +29,7 @@ use pqauth_core::sign_in::{
     verify_challenge,
 };
 use pqauth_core::user::User;
-use pqauth_core::{AuthError, Caller, Cx, ErrorCode, Transport};
+use pqauth_core::{Auth, AuthError, Caller, Cx, ErrorCode, Transport};
 use pqauth_testkit::{FakeSpawner, TestPorts, now_or_never};
 use pqauth_types::{ChallengeId, Email, Secret, UserId};
 use world::{EventLog, GOOD_CODE, Listening, TwoFactor, World, caller_with_binding};
@@ -726,4 +729,290 @@ fn ses_11_an_email_code_sign_in_on_an_unknown_browser_needs_no_confirmation() {
     world.ports.spawner.run_until_idle();
     assert_eq!(world.ports.outbox.messages(), []);
     assert_eq!(world.ports.store.devices(user).len(), 1);
+}
+
+#[test]
+fn ses_11_a_deny_after_the_sign_in_completed_revokes_all_sessions_and_all_devices() {
+    let (world, lock) = locking_world(0);
+    let user = world.user(1);
+    let kept = known_browser(&world, user);
+    assert!(kept.session.is_some());
+    let mut attacker = Browser::default();
+    sign_in(&world, &mut attacker, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    confirm(&world, &mut attacker, id, &token).unwrap();
+    assert_eq!(world.ports.store.session_count(user), 2);
+    assert_eq!(world.ports.store.devices(user).len(), 2);
+    world.ports.spawner.run_until_idle();
+    let sent = world.ports.outbox.messages().len();
+    deny(&world, id, &token).unwrap();
+    assert_eq!(lock.locked.lock().unwrap().as_slice(), [user]);
+    assert_eq!(world.ports.store.session_count(user), 0);
+    assert!(world.ports.store.devices(user).is_empty());
+    world.ports.spawner.run_until_idle();
+    let messages = world.ports.outbox.messages();
+    assert_eq!(messages.len(), sent + 1);
+    assert!(matches!(
+        messages.last(),
+        Some(OutboundEmail::ForcedPasswordReset(_))
+    ));
+}
+
+#[test]
+fn ses_11_a_second_deny_on_the_same_challenge_sends_no_second_message() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut attacker = Browser::default();
+    sign_in(&world, &mut attacker, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    confirm(&world, &mut attacker, id, &token).unwrap();
+    deny(&world, id, &token).unwrap();
+    world.ports.spawner.run_until_idle();
+    let sent = world.ports.outbox.messages().len();
+    let error = deny(&world, id, &token).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::ChallengeExpired);
+    world.ports.spawner.run_until_idle();
+    assert_eq!(world.ports.outbox.messages().len(), sent);
+}
+
+#[test]
+fn ses_11_a_deny_with_an_expired_link_does_nothing() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut attacker = Browser::default();
+    sign_in(&world, &mut attacker, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    confirm(&world, &mut attacker, id, &token).unwrap();
+    world.advance(DAY);
+    world.ports.spawner.run_until_idle();
+    let sent = world.ports.outbox.messages().len();
+    let error = deny(&world, id, &token).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::ChallengeExpired);
+    assert_eq!(world.ports.store.session_count(user), 1);
+    world.ports.spawner.run_until_idle();
+    assert_eq!(world.ports.outbox.messages().len(), sent);
+}
+
+/// A hook that runs the deny of a stored link in `sign_in_completing`, one time.
+///
+/// Thus the deny runs after the confirmation claimed the challenge, and
+/// before the kernel writes the session.
+#[derive(Clone, Default)]
+struct DenyInHook {
+    pending: Arc<Mutex<Option<(Auth, ChallengeId, String)>>>,
+    result: Arc<Mutex<Option<Result<(), ErrorCode>>>>,
+}
+
+impl Hooks for DenyInHook {
+    fn sign_in_completing<'a>(
+        &'a self,
+        _sign_in: &'a SignInCompleting,
+    ) -> BoxFuture<'a, Result<HookDecision, HookError>> {
+        let pending = self.pending.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some((auth, id, token)) = pending {
+                let cx = Cx::new(&auth, Caller::default());
+                let input = DenySignInInput { token };
+                let result = deny_sign_in(&cx, id, &input).await;
+                *self.result.lock().unwrap() = Some(result.map(|_| ()).map_err(|e| e.code()));
+            }
+            Ok(HookDecision::Continue(()))
+        })
+    }
+}
+
+#[test]
+fn ses_11_a_deny_during_the_confirmation_leaves_no_session_and_no_device() {
+    let hook = DenyInHook::default();
+    let world = World::with({
+        let hook = hook.clone();
+        move |builder| builder.hooks(hook)
+    });
+    let user = world.user(1);
+    let mut attacker = Browser::default();
+    sign_in(&world, &mut attacker, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    *hook.pending.lock().unwrap() = Some((world.auth.clone(), id, token.clone()));
+    let error = confirm(&world, &mut attacker, id, &token).unwrap_err();
+    assert_eq!(*hook.result.lock().unwrap(), Some(Ok(())));
+    assert_eq!(error.code(), ErrorCode::ChallengeConsumed);
+    assert_eq!(world.ports.store.session_count(user), 0);
+    assert!(world.ports.store.devices(user).is_empty());
+}
+
+#[test]
+fn ses_11_a_deny_during_the_second_factor_leaves_no_session_and_no_device() {
+    let hook = DenyInHook::default();
+    let world = World::with({
+        let hook = hook.clone();
+        move |builder| builder.feature(TwoFactor).hooks(hook)
+    });
+    let user = world.user(1);
+    let mut attacker = Browser::default();
+    sign_in(&world, &mut attacker, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    let body = confirm(&world, &mut attacker, id, &token).unwrap();
+    let body = serde_json::to_value(&body).unwrap();
+    let second: ChallengeId = body["challenge"]["id"].as_str().unwrap().parse().unwrap();
+    *hook.pending.lock().unwrap() = Some((world.auth.clone(), id, token));
+    let cx = world.cx(attacker.caller());
+    let input = VerifyChallengeInput {
+        method: FactorKind::Totp,
+        token: None,
+    };
+    let result = now_or_never(verify_challenge(
+        &cx,
+        second,
+        &input,
+        RawInput { body: GOOD_CODE },
+    ))
+    .unwrap();
+    assert_eq!(*hook.result.lock().unwrap(), Some(Ok(())));
+    assert_eq!(result.unwrap_err().code(), ErrorCode::ChallengeConsumed);
+    assert_eq!(world.ports.store.session_count(user), 0);
+    assert!(world.ports.store.devices(user).is_empty());
+}
+
+/// An action that a test runs in a hook.
+type Action = Box<dyn FnOnce() + Send>;
+
+/// A hook that runs a stored action in `sign_in_completing`, one time.
+#[derive(Clone, Default)]
+struct ActInHook {
+    pending: Arc<Mutex<Option<Action>>>,
+}
+
+impl Hooks for ActInHook {
+    fn sign_in_completing<'a>(
+        &'a self,
+        _sign_in: &'a SignInCompleting,
+    ) -> BoxFuture<'a, Result<HookDecision, HookError>> {
+        if let Some(action) = self.pending.lock().unwrap().take() {
+            action();
+        }
+        Box::pin(async { Ok(HookDecision::Continue(())) })
+    }
+}
+
+/// Completes the TOTP second factor of the challenge in the body of a sign-in reply.
+fn second_factor(
+    world: &World,
+    browser: &mut Browser,
+    body: &SignInOutput,
+) -> Result<SignInOutput, AuthError> {
+    let body = serde_json::to_value(body).unwrap();
+    let id: ChallengeId = body["challenge"]["id"].as_str().unwrap().parse().unwrap();
+    let cx = world.cx(browser.caller());
+    let input = VerifyChallengeInput {
+        method: FactorKind::Totp,
+        token: None,
+    };
+    let reply = now_or_never(verify_challenge(
+        &cx,
+        id,
+        &input,
+        RawInput { body: GOOD_CODE },
+    ))
+    .unwrap()?;
+    browser.apply(&reply);
+    Ok(reply.body)
+}
+
+#[test]
+fn ses_11_a_sign_in_whose_pending_row_is_gone_at_the_last_check_keeps_no_session() {
+    let hook = ActInHook::default();
+    let world = World::with({
+        let hook = hook.clone();
+        move |builder| builder.feature(TwoFactor).hooks(hook)
+    });
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    sign_in(&world, &mut browser, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    let body = confirm(&world, &mut browser, id, &token).unwrap();
+    second_factor(&world, &mut browser, &body).unwrap();
+    assert!(browser.device.is_some());
+    let body = sign_in(&world, &mut browser, user).unwrap();
+    let before = world.ports.store.session_count(user);
+    // The store gives no pending row for a deleted user (STO-19). A cascade from
+    // the known device (SES-10, STO-14) has the same result in a SQL store.
+    let store = world.ports.store.clone();
+    *hook.pending.lock().unwrap() = Some(Box::new(move || store.soft_delete_user(user)));
+    let error = second_factor(&world, &mut browser, &body).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::ChallengeConsumed);
+    assert_eq!(world.ports.store.session_count(user), before);
+}
+
+/// A listener that fails its first `fail` calls.
+struct FailingListener(Mutex<u32>);
+
+impl Listener for FailingListener {
+    fn on<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _event: &'a KernelEvent,
+    ) -> BoxFuture<'a, Result<(), AuthError>> {
+        let mut fail = self.0.lock().unwrap();
+        let failed = *fail > 0;
+        *fail = fail.saturating_sub(1);
+        Box::pin(async move {
+            if failed {
+                Err(AuthError::new(ErrorCode::Unavailable))
+            } else {
+                Ok(())
+            }
+        })
+    }
+}
+
+/// A feature that registers a [`FailingListener`].
+struct FailingListening(Arc<FailingListener>);
+
+impl Feature for FailingListening {
+    fn id(&self) -> FeatureId {
+        FeatureId::Credentials
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.listener(self.0.clone());
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+#[test]
+fn ses_11_a_deny_that_failed_in_a_listener_completes_on_the_retry_and_sends_one_message() {
+    let listener = Arc::new(FailingListener(Mutex::new(1)));
+    let world = World::with(move |builder| builder.feature(FailingListening(listener)));
+    let user = world.user(1);
+    sign_in(&world, &mut Browser::default(), user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    let sent = world.ports.outbox.messages().len();
+    let error = deny(&world, id, &token).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::Unavailable);
+    world.ports.spawner.run_until_idle();
+    assert_eq!(world.ports.outbox.messages().len(), sent);
+    deny(&world, id, &token).unwrap();
+    world.ports.spawner.run_until_idle();
+    let messages = world.ports.outbox.messages();
+    assert_eq!(messages.len(), sent + 1);
+    assert!(matches!(
+        messages.last(),
+        Some(OutboundEmail::ForcedPasswordReset(_))
+    ));
+    let error = deny(&world, id, &token).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::ChallengeExpired);
+    world.ports.spawner.run_until_idle();
+    assert_eq!(world.ports.outbox.messages().len(), sent + 1);
 }

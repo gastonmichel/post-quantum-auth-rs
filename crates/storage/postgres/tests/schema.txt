@@ -2,6 +2,7 @@ column pqauth_challenges.attempts bigint not null default none
 column pqauth_challenges.code_mac bytea null default none
 column pqauth_challenges.consumed_at timestamp with time zone null default none
 column pqauth_challenges.created_at timestamp with time zone not null default none
+column pqauth_challenges.denied_after_sign_in boolean null default none
 column pqauth_challenges.expires_at timestamp with time zone not null default none
 column pqauth_challenges.id uuid not null default none
 column pqauth_challenges.max_attempts bigint not null default none
@@ -27,6 +28,7 @@ column pqauth_migrations.namespace text not null default none
 column pqauth_migrations.version integer not null default none
 column pqauth_pending_sign_ins.binding_digest bytea not null default none
 column pqauth_pending_sign_ins.challenge_id uuid not null default none
+column pqauth_pending_sign_ins.factors text not null default none
 column pqauth_pending_sign_ins.first_at timestamp with time zone not null default none
 column pqauth_pending_sign_ins.first_method text not null default none
 column pqauth_pending_sign_ins.first_strength text not null default none
@@ -74,6 +76,7 @@ constraint pqauth_migrations.pqauth_migrations_pkey PRIMARY KEY (namespace, vers
 constraint pqauth_migrations.pqauth_migrations_version_check CHECK ((version > 0))
 constraint pqauth_pending_sign_ins.pqauth_pending_sign_ins_binding_digest_check CHECK ((octet_length(binding_digest) = 32))
 constraint pqauth_pending_sign_ins.pqauth_pending_sign_ins_challenge_id_fkey FOREIGN KEY (challenge_id) REFERENCES pqauth_challenges(id) ON DELETE CASCADE
+constraint pqauth_pending_sign_ins.pqauth_pending_sign_ins_factors_check CHECK ((factors <> ''::text))
 constraint pqauth_pending_sign_ins.pqauth_pending_sign_ins_first_method_check CHECK ((first_method = ANY (ARRAY['password'::text, 'totp'::text, 'recovery_code'::text, 'email_code'::text, 'email_link'::text, 'provider'::text])))
 constraint pqauth_pending_sign_ins.pqauth_pending_sign_ins_first_strength_check CHECK ((first_strength = ANY (ARRAY['symmetric'::text, 'post_quantum'::text, 'classical'::text])))
 constraint pqauth_pending_sign_ins.pqauth_pending_sign_ins_known_device_id_fkey FOREIGN KEY (known_device_id) REFERENCES pqauth_devices(id) ON DELETE CASCADE

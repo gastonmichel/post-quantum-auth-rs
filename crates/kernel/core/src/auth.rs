@@ -11,13 +11,11 @@
 //! ```
 
 use core::fmt;
-use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use pqauth_codec::origin::Origin;
-use pqauth_crypto::{Keyring, MIN_ROOT_KEY_LEN};
-use pqauth_types::Secret;
+use pqauth_crypto::Keyring;
 
 use crate::challenge::ChallengeStore;
 use crate::contracts::Contracts;
@@ -50,7 +48,8 @@ impl<T> Store for T where
 {
 }
 
-/// The ports that a runtime crate gives: `Clock`, `Timer`, `Spawner` and `Blocking`.
+/// The ports that a runtime crate gives: `Clock`, `Timer`, `Spawner`,
+/// `Blocking` and the entropy source (ARC-10).
 pub trait Runtime {
     /// Gives the clock.
     fn clock(&self) -> Arc<dyn Clock>;
@@ -60,6 +59,9 @@ pub trait Runtime {
     fn spawner(&self) -> Arc<dyn Spawner>;
     /// Gives the blocking port.
     fn blocking(&self) -> Arc<dyn Blocking>;
+    /// Gives the entropy source. A runtime crate uses the source of the
+    /// operating system through `pqauth-crypto`.
+    fn entropy(&self) -> Arc<dyn Entropy>;
 }
 
 struct RuntimePorts {
@@ -67,6 +69,7 @@ struct RuntimePorts {
     timer: Arc<dyn Timer>,
     spawner: Arc<dyn Spawner>,
     blocking: Arc<dyn Blocking>,
+    entropy: Arc<dyn Entropy>,
 }
 
 struct Inner {
@@ -102,7 +105,7 @@ impl Auth {
         AuthBuilder {
             base_url: NoBaseUrl,
             store: NoStore,
-            keys: Vec::new(),
+            keyring: None,
             runtime: None,
             entropy: None,
             mailer: None,
@@ -279,7 +282,7 @@ pub struct WithStore(Arc<dyn Store>);
 pub struct AuthBuilder<U, S> {
     base_url: U,
     store: S,
-    keys: Vec<(u32, Secret<Vec<u8>>)>,
+    keyring: Option<Keyring>,
     runtime: Option<RuntimePorts>,
     entropy: Option<Arc<dyn Entropy>>,
     mailer: Option<Arc<dyn Mailer>>,
@@ -300,7 +303,7 @@ impl<U, S> AuthBuilder<U, S> {
         AuthBuilder {
             base_url,
             store,
-            keys: self.keys,
+            keyring: self.keyring,
             runtime: self.runtime,
             entropy: self.entropy,
             mailer: self.mailer,
@@ -316,16 +319,17 @@ impl<U, S> AuthBuilder<U, S> {
         }
     }
 
-    /// Sets the root keys, each with its version. The highest version is the current key.
+    /// Sets the root key ring. The highest version is the current key.
     ///
-    /// `build` validates the keys (CRY-3). There is no default key (POL-7).
+    /// [`Keyring::new`] and [`crate::RootKey::from_base64url`] validate the
+    /// keys (CRY-3). There is no default key (POL-7).
     #[must_use]
-    pub fn keyring(mut self, keys: impl IntoIterator<Item = (u32, Secret<Vec<u8>>)>) -> Self {
-        self.keys = keys.into_iter().collect();
+    pub fn keyring(mut self, keyring: Keyring) -> Self {
+        self.keyring = Some(keyring);
         self
     }
 
-    /// Sets the clock, the timer, the spawner and the blocking port.
+    /// Sets the clock, the timer, the spawner, the blocking port and the entropy source.
     #[must_use]
     #[allow(
         clippy::needless_pass_by_value,
@@ -337,11 +341,12 @@ impl<U, S> AuthBuilder<U, S> {
             timer: runtime.timer(),
             spawner: runtime.spawner(),
             blocking: runtime.blocking(),
+            entropy: runtime.entropy(),
         });
         self
     }
 
-    /// Sets the entropy source.
+    /// Sets the entropy source. It replaces the source of the runtime (for tests).
     #[must_use]
     pub fn entropy(mut self, entropy: impl Entropy + 'static) -> Self {
         self.entropy = Some(Arc::new(entropy));
@@ -451,14 +456,22 @@ impl AuthBuilder<BaseUrl, WithStore> {
     ///
     /// Returns a [`ConfigError`] with each problem that the builder found, not only the first.
     pub fn build(self) -> Result<Auth, ConfigError> {
-        let mut problems = key_problems(&self.keys);
+        let mut problems = Vec::new();
+        if self.keyring.is_none() {
+            problems.push(ConfigProblem::NoRootKey);
+        }
         if is_insecure(&self.base_url.0) {
             problems.push(ConfigProblem::InsecureBaseUrl);
         }
         if self.runtime.is_none() {
             problems.push(ConfigProblem::MissingRuntime);
         }
-        if self.entropy.is_none() {
+        let entropy = self.entropy.or_else(|| {
+            self.runtime
+                .as_ref()
+                .map(|runtime| Arc::clone(&runtime.entropy))
+        });
+        if entropy.is_none() {
             problems.push(ConfigProblem::MissingEntropy);
         }
         for feature in &self.features {
@@ -471,12 +484,9 @@ impl AuthBuilder<BaseUrl, WithStore> {
         }
         let routes = self.features.iter().flat_map(|feature| feature.routes());
         problems.extend(check_routes(routes).into_iter().map(ConfigProblem::Route));
-        let (Some(runtime), Some(entropy), Ok(keyring), true) = (
-            self.runtime,
-            self.entropy,
-            Keyring::new(self.keys),
-            problems.is_empty(),
-        ) else {
+        let (Some(runtime), Some(entropy), Some(keyring), true) =
+            (self.runtime, entropy, self.keyring, problems.is_empty())
+        else {
             return Err(ConfigError { problems });
         };
         let mut warnings = Vec::new();
@@ -512,25 +522,6 @@ impl AuthBuilder<BaseUrl, WithStore> {
     }
 }
 
-/// Finds each problem of the root keys. The rules are the rules of CRY-3.
-fn key_problems(keys: &[(u32, Secret<Vec<u8>>)]) -> Vec<ConfigProblem> {
-    if keys.is_empty() {
-        return vec![ConfigProblem::NoRootKey];
-    }
-    let mut problems = Vec::new();
-    let mut versions = BTreeSet::new();
-    for (version, key) in keys {
-        let version = *version;
-        if key.expose_secret().len() < MIN_ROOT_KEY_LEN {
-            problems.push(ConfigProblem::RootKeyTooShort { version });
-        }
-        if !versions.insert(version) {
-            problems.push(ConfigProblem::DuplicateRootKeyVersion { version });
-        }
-    }
-    problems
-}
-
 /// Returns `true` for an HTTP base URL that is not localhost (ARC-10, API-4).
 fn is_insecure(base_url: &Origin) -> bool {
     let Some(authority) = base_url.as_str().strip_prefix("http://") else {
@@ -550,16 +541,6 @@ pub enum ConfigProblem {
     InsecureBaseUrl,
     /// The application gave no root key (POL-7).
     NoRootKey,
-    /// The root key of this version has fewer than 32 bytes.
-    RootKeyTooShort {
-        /// The version of the root key.
-        version: u32,
-    },
-    /// Two root keys have the same version.
-    DuplicateRootKeyVersion {
-        /// The version that occurs two times.
-        version: u32,
-    },
     /// The application gave no runtime.
     MissingRuntime,
     /// The application gave no entropy source.
@@ -581,15 +562,6 @@ impl fmt::Display for ConfigProblem {
                 f.write_str("the base URL uses HTTP, and its host is not localhost")
             }
             Self::NoRootKey => f.write_str("the configuration has no root key"),
-            Self::RootKeyTooShort { version } => {
-                write!(
-                    f,
-                    "the root key of version {version} has fewer than 32 bytes"
-                )
-            }
-            Self::DuplicateRootKeyVersion { version } => {
-                write!(f, "two root keys have the version {version}")
-            }
             Self::MissingRuntime => f.write_str("the configuration has no runtime"),
             Self::MissingEntropy => f.write_str("the configuration has no entropy source"),
             Self::MissingMailer { feature } => write!(

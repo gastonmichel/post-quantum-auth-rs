@@ -55,7 +55,8 @@
   <ul>
     <li>Fields: each event has the time, the event kind, the outcome, the actor (user, API key, administrator, system), and the subject. It also has the method, the client address, the user agent, the request id, and a small typed payload. An event never contains a secret.</li>
     <li>Sinks: a <code>tracing</code> bridge, or an <code>EventSink</code> implementation that the application supplies. pqauth has no audit table. The application decides if it keeps the history, and for how long.</li>
-    <li>If a sink fails, the request does not fail. pqauth counts and logs the failures of the sink.</li>
+    <li>If a sink fails, the request does not fail. pqauth counts the failures of the sink, and the application reads the count through a function of <code>Auth</code>. The kernel has no log port (decided on 2026-12-11).</li>
+    <li>The kernel calls the sink in the request and waits for it (decided on 2026-12-11). Thus the event is written before the response goes out. The call has a time limit of 2 seconds, as a hook has (<a href="../05-architecture.html#ARC-8">ARC-8</a>). A sink that does not answer in time counts as a failure.</li>
     <li>If the operator configures no sink, the builder gives a warning. The reason is that such a deployment has no sign-in history to examine after an incident.</li>
     <li>The documentation contains a full example of a sink that writes to a table of the application.</li>
   </ul>

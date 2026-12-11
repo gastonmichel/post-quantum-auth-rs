@@ -1,0 +1,21 @@
+[package]
+name = "pqauth-runtime-tokio"
+description = "The tokio implementations of the Clock, Timer, Spawner, Blocking and entropy ports of pqauth."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+pqauth-core.workspace = true
+pqauth-crypto = { workspace = true, features = ["os-entropy"] }
+# Only the rt and time features (spec/03-dependencies.html).
+tokio = { workspace = true, features = ["rt", "time"] }
+
+[dev-dependencies]
+pqauth-testkit.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "test-util"] }
+
+[lints]
+workspace = true

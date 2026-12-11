@@ -94,6 +94,7 @@
   <tr><td>API stability</td><td><code>cargo semver-checks</code></td><td>A published crate breaks semver.</td></tr>
   </tbody></table></div>
   <p>pqauth has no release binaries (<a href="features/platform.html#PLT-3">PLT-3</a>). We recommend that an application builds its binary with <code>cargo auditable</code>. We publish from CI with crates.io trusted publishing. There is no long-lived registry token.</p>
+  <p><strong>One exception</strong> (decided on 2026-12-11). pqauth uses <code>http</code> 1.6.0 before the end of its 14 days. The version came out on 2026-12-01, and the period ends on 2026-12-15. <code>http</code> is the base crate of the hyper project, and its 1.x releases are small. This exception applies only to this version of this crate.</p>
 </article>
 
 <h2>Allowlist</h2>

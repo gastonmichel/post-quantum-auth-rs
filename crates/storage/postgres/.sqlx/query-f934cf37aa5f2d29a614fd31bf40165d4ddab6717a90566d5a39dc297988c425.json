@@ -1,12 +1,12 @@
 {
-  "db_name": "SQLite",
-  "query": "-- Finds a challenge and its pending sign-in row, with one join (STO-12, STO-15).\n-- The row comes back also if it expired or a caller consumed it.\n-- A challenge of a deleted user gives no row (STO-19).\n-- Parameters: ? the identifier of the challenge.\nSELECT\n    c.id, c.purpose, c.user_id, c.secret_digest, c.attempts, c.max_attempts,\n    c.created_at, c.expires_at, c.consumed_at,\n    p.first_method, p.first_strength, p.first_at, p.persistent,\n    p.known_device_id, p.binding_digest\nFROM pqauth_challenges AS c\nJOIN pqauth_pending_sign_ins AS p ON p.challenge_id = c.id\nWHERE c.id = ?\n    AND (\n        c.user_id IS NULL\n        OR EXISTS (\n            SELECT 1 FROM pqauth_users AS u\n            WHERE u.id = c.user_id AND u.deleted_at IS NULL\n        )\n    )\n",
+  "db_name": "PostgreSQL",
+  "query": "-- Finds a challenge and its pending sign-in row, with one join (STO-12, STO-15).\n-- The row comes back also if it expired or a caller consumed it.\n-- A challenge of a deleted user gives no row (STO-19).\n-- Parameters: $1 the identifier of the challenge.\nSELECT\n    c.id, c.purpose, c.user_id, c.secret_digest, c.attempts, c.max_attempts,\n    c.created_at, c.expires_at, c.consumed_at, c.denied_after_sign_in,\n    p.first_method, p.first_strength, p.first_at, p.persistent,\n    p.known_device_id, p.binding_digest, p.factors\nFROM pqauth_challenges AS c\nJOIN pqauth_pending_sign_ins AS p ON p.challenge_id = c.id\nWHERE c.id = $1\n    AND (\n        c.user_id IS NULL\n        OR EXISTS (\n            SELECT 1 FROM pqauth_users AS u\n            WHERE u.id = c.user_id AND u.deleted_at IS NULL\n        )\n    )\n",
   "describe": {
     "columns": [
       {
-        "name": "id",
         "ordinal": 0,
-        "type_info": "Text",
+        "name": "id",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "pqauth_challenges",
@@ -15,8 +15,8 @@
         }
       },
       {
-        "name": "purpose",
         "ordinal": 1,
+        "name": "purpose",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -26,9 +26,9 @@
         }
       },
       {
-        "name": "user_id",
         "ordinal": 2,
-        "type_info": "Text",
+        "name": "user_id",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "pqauth_challenges",
@@ -37,9 +37,9 @@
         }
       },
       {
-        "name": "secret_digest",
         "ordinal": 3,
-        "type_info": "Blob",
+        "name": "secret_digest",
+        "type_info": "Bytea",
         "origin": {
           "Table": {
             "table": "pqauth_challenges",
@@ -48,9 +48,9 @@
         }
       },
       {
-        "name": "attempts",
         "ordinal": 4,
-        "type_info": "Integer",
+        "name": "attempts",
+        "type_info": "Int8",
         "origin": {
           "Table": {
             "table": "pqauth_challenges",
@@ -59,9 +59,9 @@
         }
       },
       {
-        "name": "max_attempts",
         "ordinal": 5,
-        "type_info": "Integer",
+        "name": "max_attempts",
+        "type_info": "Int8",
         "origin": {
           "Table": {
             "table": "pqauth_challenges",
@@ -70,9 +70,9 @@
         }
       },
       {
-        "name": "created_at",
         "ordinal": 6,
-        "type_info": "Integer",
+        "name": "created_at",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "pqauth_challenges",
@@ -81,9 +81,9 @@
         }
       },
       {
-        "name": "expires_at",
         "ordinal": 7,
-        "type_info": "Integer",
+        "name": "expires_at",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "pqauth_challenges",
@@ -92,9 +92,9 @@
         }
       },
       {
-        "name": "consumed_at",
         "ordinal": 8,
-        "type_info": "Integer",
+        "name": "consumed_at",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "pqauth_challenges",
@@ -103,8 +103,19 @@
         }
       },
       {
-        "name": "first_method",
         "ordinal": 9,
+        "name": "denied_after_sign_in",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "denied_after_sign_in"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "first_method",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -114,8 +125,8 @@
         }
       },
       {
+        "ordinal": 11,
         "name": "first_strength",
-        "ordinal": 10,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -125,9 +136,9 @@
         }
       },
       {
+        "ordinal": 12,
         "name": "first_at",
-        "ordinal": 11,
-        "type_info": "Integer",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "pqauth_pending_sign_ins",
@@ -136,9 +147,9 @@
         }
       },
       {
+        "ordinal": 13,
         "name": "persistent",
-        "ordinal": 12,
-        "type_info": "Integer",
+        "type_info": "Bool",
         "origin": {
           "Table": {
             "table": "pqauth_pending_sign_ins",
@@ -147,9 +158,9 @@
         }
       },
       {
+        "ordinal": 14,
         "name": "known_device_id",
-        "ordinal": 13,
-        "type_info": "Text",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "pqauth_pending_sign_ins",
@@ -158,19 +169,32 @@
         }
       },
       {
+        "ordinal": 15,
         "name": "binding_digest",
-        "ordinal": 14,
-        "type_info": "Blob",
+        "type_info": "Bytea",
         "origin": {
           "Table": {
             "table": "pqauth_pending_sign_ins",
             "name": "binding_digest"
           }
         }
+      },
+      {
+        "ordinal": 16,
+        "name": "factors",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_pending_sign_ins",
+            "name": "factors"
+          }
+        }
       }
     ],
     "parameters": {
-      "Right": 1
+      "Left": [
+        "Uuid"
+      ]
     },
     "nullable": [
       false,
@@ -182,13 +206,15 @@
       false,
       false,
       true,
+      true,
       false,
       false,
       false,
       false,
       true,
+      false,
       false
     ]
   },
-  "hash": "a36d61befca056586a1b5dfbf6a99f2ca456a84e34ff46129f35b6fcb8666e5c"
+  "hash": "f934cf37aa5f2d29a614fd31bf40165d4ddab6717a90566d5a39dc297988c425"
 }

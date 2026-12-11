@@ -90,6 +90,30 @@ fn arc_7_each_class_has_the_default_limit_of_the_record() {
 }
 
 #[test]
+fn adp_8_the_ipv6_addresses_of_one_64_network_share_one_counter() {
+    let world = World::new();
+    burst(&world, "2001:db8:1:2::1", RateClass::Credential, 5);
+    assert_eq!(
+        burst(&world, "2001:db8:1:2:ffff::9", RateClass::Credential, 1),
+        [Err(ErrorCode::RateLimited)]
+    );
+    assert_eq!(
+        burst(&world, "2001:db8:1:3::1", RateClass::Credential, 1),
+        [Ok(())]
+    );
+}
+
+#[test]
+fn adp_8_an_ipv4_mapped_address_counts_as_its_plain_ipv4_address() {
+    let world = World::new();
+    burst(&world, "192.0.2.7", RateClass::Credential, 5);
+    assert_eq!(
+        burst(&world, "::ffff:192.0.2.7", RateClass::Credential, 1),
+        [Err(ErrorCode::RateLimited)]
+    );
+}
+
+#[test]
 fn arc_7_each_class_has_its_own_counter() {
     let world = World::new();
     burst(&world, "192.0.2.7", RateClass::Credential, 5);
@@ -510,7 +534,7 @@ fn adp_20_with_no_mailer_a_new_lock_sends_nothing_and_does_not_fail() {
         .base_url(fixtures::BASE_URL)
         .unwrap()
         .store(ports.store.clone())
-        .keyring([fixtures::root_key()])
+        .keyring(fixtures::keyring())
         .runtime(ports.runtime())
         .entropy(ports.entropy())
         .build()
@@ -639,6 +663,26 @@ impl ChallengeStore for NoUserLookup {
     ) -> BoxFuture<'_, Result<bool, StoreError>> {
         self.0.count_failure(id, now)
     }
+
+    fn expire_challenge(
+        &self,
+        id: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.0.expire_challenge(id, now)
+    }
+
+    fn deny_challenge(
+        &self,
+        id: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Option<bool>, StoreError>> {
+        self.0.deny_challenge(id, now)
+    }
+
+    fn deny_sign_ins(&self, user: UserId, now: Timestamp) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.0.deny_sign_ins(user, now)
+    }
 }
 
 impl DeviceStore for NoUserLookup {
@@ -668,6 +712,10 @@ impl DeviceStore for NoUserLookup {
         self.0.touch_device(id, used_at, expires_at, ip)
     }
 
+    fn delete_devices(&self, user: UserId) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.0.delete_devices(user)
+    }
+
     fn list_devices(
         &self,
         user: UserId,
@@ -689,7 +737,7 @@ fn arc_7_a_failed_user_lookup_does_not_stop_the_sign_in_locked_event_of_a_new_lo
         .base_url(fixtures::BASE_URL)
         .unwrap()
         .store(NoUserLookup(ports.store.clone()))
-        .keyring([fixtures::root_key()])
+        .keyring(fixtures::keyring())
         .runtime(ports.runtime())
         .entropy(ports.entropy())
         .mailer(ports.outbox.clone())

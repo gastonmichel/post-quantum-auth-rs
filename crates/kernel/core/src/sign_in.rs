@@ -341,7 +341,17 @@ async fn after_first_factor(
                 record(cx, failed).await;
                 return Err(error);
             }
-            GateDecision::Challenge(kinds) => methods.extend(kinds),
+            // TFA-1: an empty list is not valid for a pending second factor.
+            GateDecision::Challenge(kinds) if kinds.is_empty() => {
+                return Err(AuthError::new(ErrorCode::Internal));
+            }
+            GateDecision::Challenge(kinds) => {
+                for kind in kinds {
+                    if !methods.contains(&kind) {
+                        methods.push(kind);
+                    }
+                }
+            }
         }
     }
     if methods.is_empty() {
@@ -398,12 +408,14 @@ async fn start_challenge(
         created_at: now,
         expires_at,
         consumed_at: None,
+        denied_after_sign_in: None,
     };
     let row = PendingSignIn {
         first: pending.first,
         persistent: pending.persistent,
         known_device: pending.known_device,
         binding_digest: token::digest(&binding),
+        factors: methods.clone(),
     };
     auth.store()
         .create_pending_sign_in(&challenge, &row)
@@ -555,6 +567,12 @@ pub async fn verify_challenge(
     let Some(user_id) = challenge.user_id else {
         return Err(AuthError::new(ErrorCode::NotFound));
     };
+    // TFA-1: the kernel refuses a kind that the gate did not give, thus a feature cannot omit this check.
+    if challenge.purpose == ChallengePurpose::SignInPending
+        && !pending.factors.contains(&input.method)
+    {
+        return Err(AuthError::new(ErrorCode::ValidationFailed));
+    }
     // ARC-7: the kernel calls the identifier limit, thus a feature cannot omit it.
     limit_identifier(cx, &user_id.to_string()).await?;
     if (challenge.purpose, input.method)
@@ -609,7 +627,51 @@ pub async fn verify_challenge(
         now,
     )
     .await?;
-    sign_in_reply(cx, SignInOutcome::Complete(issued))
+    let outcome = SignInOutcome::Complete(issued);
+    undo_if_denied(cx, id, user_id, &outcome, now).await?;
+    sign_in_reply(cx, outcome)
+}
+
+/// Removes the result of a sign-in if a deny marked `challenge` (SES-11).
+///
+/// The kernel reads the mark after it writes the session and the device. If
+/// the deny writes its mark later, the deny deletes them. Thus no sequence of
+/// the two calls keeps a session after a deny.
+///
+/// If the row of `challenge` is gone, the kernel does the same work as for a
+/// mark. A deny deletes the known devices, and the cascade of the foreign key
+/// deletes the row (SES-10, STO-14). A deleted user has no row (STO-19).
+///
+/// # Errors
+///
+/// Returns `challenge_consumed` if a deny marked the challenge or if its row is gone, or an internal error.
+async fn undo_if_denied(
+    cx: &Cx<'_>,
+    challenge: ChallengeId,
+    user_id: UserId,
+    outcome: &SignInOutcome,
+    now: Timestamp,
+) -> Result<(), AuthError> {
+    let store = cx.auth().store();
+    let found = store.find_pending_sign_in(challenge).await?;
+    if found.is_some_and(|(row, _)| row.denied_after_sign_in.is_none()) {
+        return Ok(());
+    }
+    match outcome {
+        SignInOutcome::Complete(issued) => {
+            store.delete_session(user_id, issued.id).await?;
+            if let Some(token) = &issued.device {
+                let digest = token::digest(token);
+                if let Some(device) = store.find_device(user_id, &digest, now).await? {
+                    store.delete_device(user_id, device.id).await?;
+                }
+            }
+        }
+        SignInOutcome::ChallengeRequired { challenge, .. } => {
+            store.deny_challenge(*challenge, now).await?;
+        }
+    }
+    Err(AuthError::new(ErrorCode::ChallengeConsumed))
 }
 
 /// Gives the digest of the link token of a `device_confirmation` challenge.
@@ -652,6 +714,7 @@ async fn confirm_device(
         persistent: pending.persistent,
     };
     let outcome = after_first_factor(cx, &attempt, user, pending.first, None, now).await?;
+    undo_if_denied(cx, challenge.id, user_id, &outcome, now).await?;
     sign_in_reply(cx, outcome)
 }
 

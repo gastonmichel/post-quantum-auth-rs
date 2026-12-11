@@ -1,0 +1,255 @@
+//! The `tower_service::Service` over the `http` types (ADP-1).
+
+use core::convert::Infallible;
+use core::fmt::Write as _;
+use core::task::{Context, Poll};
+use std::sync::Arc;
+
+use http::request::Parts;
+use http::{Request, Response};
+use http_body::Body;
+use pqauth_core::limits::limit_address;
+use pqauth_core::ports::{BoxFuture, MaybeSend};
+use pqauth_core::sessions::require;
+use pqauth_core::{Auth, AuthError, BoxError, Cx, ErrorCode, FieldError, Transport};
+use pqauth_types::Secret;
+use serde::Deserialize;
+
+use crate::body::{AuthBody, ReadError, read};
+use crate::caller::{self, Incoming};
+use crate::config::{AuthServiceBuilder, Settings};
+use crate::cross_site;
+use crate::dispatch::{self, Matched};
+use crate::headers::REQUEST_ID;
+use crate::reply::ReplyContext;
+
+/// The HTTP service of pqauth (ADP-1).
+///
+/// The service is always ready, and it keeps no state for each connection.
+/// Each failure is a problem response. Thus the error type is `Infallible`.
+#[derive(Clone)]
+pub struct AuthService {
+    settings: Arc<Settings>,
+}
+
+impl core::fmt::Debug for AuthService {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("AuthService")
+            .field("mount", &self.settings.mount)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AuthService {
+    /// Starts the configuration of the service for `auth`.
+    pub fn builder(auth: Auth) -> AuthServiceBuilder {
+        AuthServiceBuilder::new(auth)
+    }
+
+    pub(crate) fn from_settings(settings: Arc<Settings>) -> Self {
+        Self { settings }
+    }
+
+    /// Answers one request. Use this function from an adapter that does not use tower.
+    pub async fn handle<B>(&self, request: Request<B>) -> Response<AuthBody>
+    where
+        B: Body,
+        B::Error: Into<BoxError>,
+    {
+        handle(&self.settings, request).await
+    }
+}
+
+impl<B> tower_service::Service<Request<B>> for AuthService
+where
+    B: Body + MaybeSend + 'static,
+    B::Data: MaybeSend,
+    B::Error: Into<BoxError>,
+{
+    type Response = Response<AuthBody>;
+    type Error = Infallible;
+    type Future = BoxFuture<'static, Result<Self::Response, Infallible>>;
+
+    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, request: Request<B>) -> Self::Future {
+        let settings = Arc::clone(&self.settings);
+        Box::pin(async move { Ok(handle(&settings, request).await) })
+    }
+}
+
+/// The longest request identifier that the service uses again.
+const REQUEST_ID_LEN: usize = 128;
+
+/// Gives the request identifier: the `X-Request-Id` of the request, or a new identifier (API-2, ADP-2).
+fn request_id(settings: &Settings, parts: &Parts) -> String {
+    let sent = parts
+        .headers
+        .get(REQUEST_ID)
+        .and_then(|value| value.to_str().ok())
+        .filter(|text| {
+            (1..=REQUEST_ID_LEN).contains(&text.len())
+                && text
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte))
+        });
+    if let Some(sent) = sent {
+        return sent.to_owned();
+    }
+    let mut bytes = [0_u8; 16];
+    if settings.auth.entropy().fill(&mut bytes).is_err() {
+        return String::from("req_unknown");
+    }
+    let mut id = String::from("req_");
+    for byte in bytes {
+        let _ = write!(id, "{byte:02x}");
+    }
+    id
+}
+
+#[derive(Deserialize)]
+struct TransportField {
+    #[serde(default)]
+    token_transport: Option<String>,
+}
+
+/// Gives the transport of the session token (API-4).
+///
+/// A bearer credential gives the body transport. Else a JSON body can ask
+/// for it with `"token_transport": "body"`.
+///
+/// # Errors
+///
+/// Returns `validation_failed` for an unknown transport, or for the body
+/// transport when the configuration does not enable it. Returns
+/// `origin_not_allowed` when a browser `Origin` that the configuration does
+/// not permit for the body transport asks for it.
+fn transport(
+    settings: &Settings,
+    incoming: &Incoming,
+    matched: &Matched<'_>,
+    body: &[u8],
+) -> Result<Transport, AuthError> {
+    let invalid = || {
+        AuthError::new(ErrorCode::ValidationFailed)
+            .with_field(FieldError::new("token_transport", "invalid"))
+    };
+    let asked = if incoming.bearer {
+        Transport::Body
+    } else if matched.route.input == pqauth_core::route::InputSource::Json && !body.is_empty() {
+        let field = serde_json::from_slice::<TransportField>(body)
+            .map_or(None, |field| field.token_transport);
+        match field.as_deref() {
+            None | Some("cookie") => Transport::Cookie,
+            Some("body") => Transport::Body,
+            Some(_) => return Err(invalid()),
+        }
+    } else {
+        Transport::Cookie
+    };
+    if asked == Transport::Body {
+        let Some(permitted) = &settings.bearer_origins else {
+            return Err(invalid());
+        };
+        if let Some(origin) = &incoming.caller.origin {
+            if !permitted.contains(origin) {
+                return Err(AuthError::new(ErrorCode::OriginNotAllowed));
+            }
+        } else if incoming.origin != crate::cross_site::OriginHeader::Absent {
+            return Err(AuthError::new(ErrorCode::OriginNotAllowed));
+        }
+    }
+    Ok(asked)
+}
+
+async fn handle<B>(settings: &Settings, request: Request<B>) -> Response<AuthBody>
+where
+    B: Body,
+    B::Error: Into<BoxError>,
+{
+    let (parts, body) = request.into_parts();
+    let request_id = request_id(settings, &parts);
+    let mut reply = ReplyContext {
+        settings,
+        request_id: &request_id,
+        transport: Transport::Cookie,
+        cookie_credential: None,
+        refresh_until: None,
+        clear_stale: false,
+    };
+    let path = parts.uri.path();
+    let Some(path) = path.strip_prefix(settings.mount.as_str()) else {
+        return reply.problem(&AuthError::new(ErrorCode::NotFound));
+    };
+    let auth = &settings.auth;
+    let matched = match dispatch::find(auth, &parts.method, path) {
+        Ok(matched) => matched,
+        Err(error) => return reply.problem(&error),
+    };
+    let mut incoming = match caller::read(&parts, settings, &request_id) {
+        Ok(incoming) => incoming,
+        Err(error) => return reply.problem(&error),
+    };
+    if !parts.method.is_safe() && !incoming.bearer {
+        let checked = cross_site::check(
+            incoming.sec_fetch_site.as_deref(),
+            &incoming.origin,
+            incoming.has_cookie,
+            |origin| settings.trusts(origin),
+        );
+        if let Err(error) = checked {
+            return reply.problem(&error);
+        }
+    }
+    // ARC-7: a request with no client address gets 400 validation_failed, and the kernel counts nothing.
+    if incoming.caller.client_address.is_none() {
+        let error = AuthError::new(ErrorCode::ValidationFailed)
+            .with_detail("The server does not know the client address.");
+        return reply.problem_with_status(&error, http::StatusCode::BAD_REQUEST);
+    }
+    // ARC-7: the limit by client address comes before the read of the body.
+    let limit_cx = Cx::new(auth, incoming.limit_caller());
+    if let Err(error) = limit_address(&limit_cx, matched.route.rate_class).await {
+        return reply.problem(&error);
+    }
+    drop(limit_cx);
+    let body = match read(body, settings.body_limit).await {
+        Ok(body) => body,
+        Err(ReadError::TooLarge) => {
+            let error = AuthError::new(ErrorCode::MalformedRequest)
+                .with_detail("The body is larger than the limit.");
+            return reply.problem(&error);
+        }
+        Err(ReadError::Broken) => {
+            return reply.problem(&AuthError::new(ErrorCode::MalformedRequest));
+        }
+    };
+    incoming.caller.transport = match transport(settings, &incoming, &matched, &body) {
+        Ok(transport) => transport,
+        Err(error) => return reply.problem(&error),
+    };
+    reply.transport = incoming.caller.transport;
+    let cookie_credential = incoming
+        .cookie_credential
+        .then_some(incoming.caller.credential.as_ref())
+        .flatten()
+        .map(|credential| Secret::new(credential.expose_secret().clone()));
+    let cx = match Cx::resolve(auth, incoming.caller).await {
+        Ok(cx) => cx,
+        Err(error) => return reply.problem(&error),
+    };
+    reply.cookie_credential = cookie_credential.as_ref();
+    reply.clear_stale = cookie_credential.is_some() && cx.session().is_none();
+    reply.refresh_until = cx
+        .session()
+        .and_then(|session| session.refresh_cookie_until);
+    if let Err(error) = require(&cx, matched.route.requires) {
+        return reply.problem(&error);
+    }
+    match dispatch::call(&cx, &matched, &body, parts.uri.query()).await {
+        Ok((body, effects)) => reply.success(body, &effects),
+        Err(error) => reply.problem(&error),
+    }
+}

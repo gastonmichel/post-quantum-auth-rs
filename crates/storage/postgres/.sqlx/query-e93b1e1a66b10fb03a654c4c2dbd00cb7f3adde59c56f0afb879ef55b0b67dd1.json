@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Marks each sign-in challenge of a user as denied, with one statement (SES-11).\n-- The rules are the rules of challenge_deny.sql.\n-- Parameters: $1 the user, $2 the time now.\nUPDATE pqauth_challenges\nSET denied_after_sign_in = COALESCE(denied_after_sign_in, consumed_at IS NOT NULL),\n    consumed_at = COALESCE(consumed_at, $2)\nWHERE user_id = $1\n    AND purpose IN ('sign_in_pending', 'device_confirmation')\n    AND expires_at > $2\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e93b1e1a66b10fb03a654c4c2dbd00cb7f3adde59c56f0afb879ef55b0b67dd1"
+}
