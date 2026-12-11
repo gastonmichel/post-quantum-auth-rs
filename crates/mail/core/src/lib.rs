@@ -41,6 +41,104 @@ pub struct RenderedEmail {
 /// the functions that you change.
 ///
 /// A renderer is a pure function. It does no input and output operations.
+///
+/// # HTML and templates
+///
+/// pqauth has no template engine. To make HTML, implement this trait in your
+/// crate with a template engine, for example askama or minijinja.
+///
+/// Keep the automatic HTML escaping of your template engine on. Some fields
+/// contain data from users, for example a display name or the name of an
+/// organization. Such data can contain markup.
+///
+/// The two examples below are not compiled in this crate, because
+/// `pqauth-mail` does not depend on askama or minijinja. Each example replaces
+/// only [`EmailRenderer::verify_email`]. Each other message type uses the
+/// default text. If the template fails, the email has only plain text.
+///
+/// ## askama
+///
+/// This example uses askama 0.14. askama escapes HTML automatically for a
+/// template with the `html` extension.
+///
+/// ```ignore
+/// use askama::Template;
+/// use pqauth_core::mail::VerifyEmail;
+/// use pqauth_mail::{EmailRenderer, RenderedEmail, default_text};
+///
+/// #[derive(Template)]
+/// #[template(
+///     ext = "html",
+///     source = r#"<p>Use this link to verify your email address:</p>
+/// <p><a href="{{ link }}">Verify your email address</a></p>
+/// <p>The link expires at {{ expires_at }} (UTC).</p>"#
+/// )]
+/// struct VerifyEmailHtml<'a> {
+///     link: &'a str,
+///     expires_at: String,
+/// }
+///
+/// struct AppRenderer;
+///
+/// impl EmailRenderer for AppRenderer {
+///     fn verify_email(&self, m: &VerifyEmail) -> RenderedEmail {
+///         let page = VerifyEmailHtml {
+///             link: &m.link,
+///             expires_at: m.expires_at.to_string(),
+///         };
+///         RenderedEmail {
+///             html: page.render().ok(),
+///             ..default_text::verify_email(m)
+///         }
+///     }
+/// }
+/// ```
+///
+/// ## minijinja
+///
+/// This example uses minijinja 2. minijinja escapes HTML automatically for a
+/// template with a name that ends in `.html`.
+///
+/// ```ignore
+/// use minijinja::{Environment, context};
+/// use pqauth_core::mail::VerifyEmail;
+/// use pqauth_mail::{EmailRenderer, RenderedEmail, default_text};
+///
+/// const VERIFY_EMAIL: &str = r#"<p>Use this link to verify your email address:</p>
+/// <p><a href="{{ link }}">Verify your email address</a></p>
+/// <p>The link expires at {{ expires_at }} (UTC).</p>"#;
+///
+/// struct AppRenderer {
+///     templates: Environment<'static>,
+/// }
+///
+/// impl AppRenderer {
+///     fn new() -> Result<Self, minijinja::Error> {
+///         let mut templates = Environment::new();
+///         templates.add_template("verify_email.html", VERIFY_EMAIL)?;
+///         Ok(Self { templates })
+///     }
+/// }
+///
+/// impl EmailRenderer for AppRenderer {
+///     fn verify_email(&self, m: &VerifyEmail) -> RenderedEmail {
+///         let html = self
+///             .templates
+///             .get_template("verify_email.html")
+///             .and_then(|template| {
+///                 template.render(context! {
+///                     link => &m.link,
+///                     expires_at => m.expires_at.to_string(),
+///                 })
+///             })
+///             .ok();
+///         RenderedEmail {
+///             html,
+///             ..default_text::verify_email(m)
+///         }
+///     }
+/// }
+/// ```
 pub trait EmailRenderer: MaybeSend + MaybeSync {
     /// Renders a [`VerifyEmail`] message.
     fn verify_email(&self, m: &VerifyEmail) -> RenderedEmail {
