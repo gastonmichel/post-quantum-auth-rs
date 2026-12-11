@@ -5,7 +5,10 @@
 //! contains a secret: no password, no token and no key material.
 
 use core::fmt;
+use core::future::poll_fn;
 use core::net::IpAddr;
+use core::task::Poll;
+use core::time::Duration;
 
 use pqauth_types::{ChallengeId, SessionId, Timestamp, UserId};
 use serde::Serialize;
@@ -17,10 +20,15 @@ use crate::limits::LimitScope;
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
 use crate::session::AuthMethod;
 
+/// The time limit of one call to the sink (PLT-2). It is the same as the limit of a hook (ARC-8).
+pub const SINK_TIME_LIMIT: Duration = Duration::from_secs(2);
+
 /// The port that receives the audit events (PLT-2).
 ///
-/// A failure of the sink does not fail the request. The kernel counts the
-/// failures: [`Auth::sink_failures`](crate::Auth::sink_failures).
+/// The kernel calls the sink in the request and waits for it, with a time
+/// limit of [`SINK_TIME_LIMIT`]. A failure of the sink does not fail the
+/// request. A sink that does not answer in time counts as a failure. The
+/// kernel counts the failures: [`Auth::sink_failures`](crate::Auth::sink_failures).
 pub trait EventSink: MaybeSend + MaybeSync {
     /// Receives one event.
     fn record<'a>(&'a self, event: &'a AuditEvent) -> BoxFuture<'a, Result<(), SinkError>>;
@@ -195,7 +203,16 @@ pub async fn record(cx: &Cx<'_>, event: Event) {
         user_agent: caller.user_agent.clone(),
         request_id: caller.request_id.clone(),
     };
-    if sink.record(&audit).await.is_err() {
+    let mut call = sink.record(&audit);
+    let mut limit = auth.timer().sleep(SINK_TIME_LIMIT);
+    let kept = poll_fn(|context| {
+        if let Poll::Ready(answer) = call.as_mut().poll(context) {
+            return Poll::Ready(answer.is_ok());
+        }
+        limit.as_mut().poll(context).map(|()| false)
+    })
+    .await;
+    if !kept {
         auth.count_sink_failure();
     }
 }

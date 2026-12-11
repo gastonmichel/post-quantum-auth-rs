@@ -157,6 +157,42 @@ fn plt_2_a_failed_sink_does_not_fail_the_request_and_the_kernel_counts_the_failu
     assert_eq!(world.auth.sink_failures(), 2);
 }
 
+struct Silent;
+
+impl EventSink for Silent {
+    fn record<'a>(&'a self, _event: &'a AuditEvent) -> BoxFuture<'a, Result<(), SinkError>> {
+        Box::pin(core::future::pending())
+    }
+}
+
+/// Polls `future` one time.
+fn poll_once<F: Future>(future: core::pin::Pin<&mut F>) -> core::task::Poll<F::Output> {
+    future.poll(&mut core::task::Context::from_waker(
+        core::task::Waker::noop(),
+    ))
+}
+
+#[test]
+fn plt_2_a_sink_that_does_not_answer_in_2_seconds_counts_as_a_failure() {
+    let world = World::with(|builder| builder.event_sink(Silent));
+    let user = world.user(1);
+    let cx = world.cx(caller());
+    let attempt = Authenticated::new(user).method(AuthMethod::EmailLink, Strength::Symmetric);
+    let mut future = core::pin::pin!(pqauth_core::sign_in::complete_sign_in(&cx, attempt));
+    assert!(poll_once(future.as_mut()).is_pending());
+    world.advance(core::time::Duration::from_millis(1_999));
+    assert!(poll_once(future.as_mut()).is_pending());
+    assert_eq!(world.auth.sink_failures(), 0);
+    world.advance(core::time::Duration::from_millis(1));
+    assert!(poll_once(future.as_mut()).is_pending());
+    assert_eq!(world.auth.sink_failures(), 1);
+    world.advance(core::time::Duration::from_secs(2));
+    let core::task::Poll::Ready(Ok(SignInOutcome::Complete(_))) = poll_once(future.as_mut()) else {
+        panic!("the sign-in did not complete");
+    };
+    assert_eq!(world.auth.sink_failures(), 2);
+}
+
 #[test]
 fn plt_2_without_a_sink_the_builder_gives_a_warning() {
     let world = World::new();
