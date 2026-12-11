@@ -183,7 +183,7 @@ pub static KERNEL_ROUTES: [Route; 10] = [
         || {
             OperationDoc::of::<DenySignIn>(
                 "Cancels a sign-in that the user did not start, and makes a password reset necessary.",
-                &[ErrorCode::NotFound],
+                &[ErrorCode::NotFound, ErrorCode::ChallengeExpired],
             )
         },
     ),
@@ -244,6 +244,15 @@ mod tests {
         assert_eq!(
             find(Method::Delete, "/v1/devices/{id}").requires,
             Requirement::FreshSession
+        );
+    }
+
+    #[test]
+    fn ses_11_the_deny_route_documents_not_found_and_challenge_expired() {
+        let deny = find(Method::Post, "/v1/challenges/{id}/deny");
+        assert_eq!(
+            (deny.describe)().errors,
+            [ErrorCode::NotFound, ErrorCode::ChallengeExpired]
         );
     }
 }
