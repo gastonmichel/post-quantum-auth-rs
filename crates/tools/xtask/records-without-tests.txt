@@ -52,7 +52,6 @@ API-9 not yet implemented: issue 21
 API-11 not yet implemented: issue 39
 API-13 not yet implemented: issue 21
 STO-9 not yet implemented: issue 25
-STO-10 not yet implemented: issue 24
 ADP-1 not yet implemented: issue 21
 ADP-2 not yet implemented: issue 26
 ADP-3 not yet implemented: issue 26
