@@ -148,7 +148,8 @@ pub fn email_change_approve(m: &EmailChangeApprove) -> RenderedEmail {
     );
     text.push_str(&request_paragraph(&m.request));
     text.push_str(
-        "\nIf you did not ask for this change, do not use the link. \
+        "\nIf you do not answer this message, your account stays the same.\n\
+         \nIf you did not ask for this change, do not use the link. \
          We recommend that you change your password.\n",
     );
     plain("Approve the change of your email address", text)

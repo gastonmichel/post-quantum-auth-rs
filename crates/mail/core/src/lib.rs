@@ -364,4 +364,14 @@ mod tests {
         assert!(text.contains("Password reset"));
         assert!(text.contains("2026-12-05T14:13:20Z"));
     }
+
+    #[test]
+    fn crd_6_the_approval_text_says_that_the_account_stays_the_same() {
+        let approve = one_message_of_each_type()
+            .into_iter()
+            .find(|message| matches!(message, OutboundEmail::EmailChangeApprove(_)))
+            .unwrap();
+        let text = render(&DefaultRenderer, &approve).unwrap().text;
+        assert!(text.contains("If you do not answer this message, your account stays the same."));
+    }
 }
