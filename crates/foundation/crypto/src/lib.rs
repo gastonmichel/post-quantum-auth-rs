@@ -4,7 +4,9 @@
 //! this crate the purpose. A feature never selects a primitive.
 //!
 //! No function of this crate reads the entropy of the operating system or the
-//! clock. The caller gives the entropy source as a `&dyn Entropy`.
+//! clock. The caller gives the entropy source as a `&dyn Entropy`. The one
+//! exception is `OsEntropy`, behind the feature `os-entropy`: a native runtime
+//! crate gives it to the kernel as the entropy port (ARC-10).
 #![cfg_attr(
     test,
     allow(
@@ -22,6 +24,8 @@ pub mod digest;
 mod invalid;
 mod keyring;
 pub mod mac;
+#[cfg(feature = "os-entropy")]
+mod os_entropy;
 pub mod password;
 pub mod seal;
 pub mod sig;
@@ -33,4 +37,6 @@ pub mod token;
 pub use ct::ct_eq;
 pub use invalid::Invalid;
 pub use keyring::{Keyring, KeyringError, MIN_ROOT_KEY_LEN, RootKey};
+#[cfg(feature = "os-entropy")]
+pub use os_entropy::OsEntropy;
 pub use suite::Suite;

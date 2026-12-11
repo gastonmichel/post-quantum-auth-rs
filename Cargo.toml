@@ -12,6 +12,7 @@ members = [
     "crates/storage/postgres",
     "crates/storage/sqlite",
     "crates/storage/d1",
+    "crates/runtime/tokio",
     "crates/adapters/workers",
     "crates/pqauth",
     "crates/tools/testkit",
@@ -43,6 +44,8 @@ base64ct = { version = "1.8", default-features = false }
 url = { version = "2.5.9", default-features = false, features = ["std"] }
 form_urlencoded = { version = "1.2.3", default-features = false, features = ["std"] }
 percent-encoding = { version = "2.3.2", default-features = false, features = ["std"] }
+getrandom = { version = "0.4", default-features = false }
+tokio = { version = "1.54", default-features = false }
 # The internal crates (WS-1). A crate that can be published must give a version.
 pqauth-types = { path = "crates/foundation/types", version = "0.0.0" }
 pqauth-rt = { path = "crates/foundation/rt", version = "0.0.0" }

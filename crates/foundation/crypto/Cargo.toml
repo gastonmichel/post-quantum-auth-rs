@@ -19,6 +19,12 @@ chacha20poly1305 = { workspace = true, features = ["alloc", "zeroize"] }
 ctutils.workspace = true
 argon2 = { workspace = true, features = ["alloc", "password-hash", "zeroize"] }
 base64ct.workspace = true
+# The source of the operating system (ARC-10). Only a native runtime crate enables it.
+getrandom = { workspace = true, optional = true }
+
+[features]
+# Gives OsEntropy, the entropy source of the operating system (ARC-10).
+os-entropy = ["dep:getrandom"]
 
 [dev-dependencies]
 serde_json.workspace = true
