@@ -45,6 +45,28 @@ impl State {
             .filter(|row| !row.deleted)
             .map(|row| &row.user)
     }
+
+    /// Gives `false` if the challenge has a user that is deleted (STO-19).
+    fn challenge_user_is_live(&self, challenge: &Challenge) -> bool {
+        challenge
+            .user_id
+            .is_none_or(|user| self.live_user(user).is_some())
+    }
+
+    /// The constraints of a new challenge row: a new identifier, a new secret digest
+    /// (STO-3), and a user that exists, as the foreign key of the schema (STO-14).
+    fn challenge_is_valid(&self, challenge: &Challenge) -> bool {
+        let digest = challenge.secret_digest.map(|d| *d.as_bytes());
+        !self.challenges.contains_key(&challenge.id)
+            && (digest.is_none()
+                || !self
+                    .challenges
+                    .values()
+                    .any(|c| c.secret_digest.map(|d| *d.as_bytes()) == digest))
+            && challenge
+                .user_id
+                .is_none_or(|user| self.users.contains_key(&user))
+    }
 }
 
 fn live(session: &Session, now: Timestamp) -> bool {
@@ -134,6 +156,19 @@ impl MemoryStore {
 
 fn ready<'a, T: Send + 'a>(value: T) -> BoxFuture<'a, T> {
     Box::pin(async move { value })
+}
+
+impl crate::conformance::ConformanceStore for MemoryStore {
+    type Store = Self;
+
+    fn store(&self) -> &Self {
+        self
+    }
+
+    fn mark_user_deleted(&self, id: UserId, _at: Timestamp) -> BoxFuture<'_, ()> {
+        self.soft_delete_user(id);
+        ready(())
+    }
 }
 
 impl UserStore for MemoryStore {
@@ -237,6 +272,14 @@ impl SessionStore for MemoryStore {
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
         let mut state = self.lock();
         let new_digest = *rotation.new_digest.as_bytes();
+        // The conditional update examines the old digest first: a wrong one gives `false` (ARC-6).
+        let found = state
+            .sessions
+            .get(&id)
+            .is_some_and(|row| row.digest == *old.as_bytes());
+        if !found {
+            return ready(Ok(false));
+        }
         if state.sessions.values().any(|row| row.digest == new_digest) {
             return ready(Err(StoreError::Constraint));
         }
@@ -321,7 +364,7 @@ impl ChallengeStore for MemoryStore {
         challenge: &'a Challenge,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         let mut state = self.lock();
-        if state.challenges.contains_key(&challenge.id) {
+        if !state.challenge_is_valid(challenge) {
             return ready(Err(StoreError::Constraint));
         }
         state.challenges.insert(challenge.id, challenge.clone());
@@ -334,7 +377,10 @@ impl ChallengeStore for MemoryStore {
         pending: &'a PendingSignIn,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         let mut state = self.lock();
-        if state.challenges.contains_key(&challenge.id) {
+        let unknown_device = pending
+            .known_device
+            .is_some_and(|id| !state.devices.contains_key(&id));
+        if !state.challenge_is_valid(challenge) || unknown_device {
             return ready(Err(StoreError::Constraint));
         }
         state.challenges.insert(challenge.id, challenge.clone());
@@ -350,6 +396,7 @@ impl ChallengeStore for MemoryStore {
         let found = state
             .challenges
             .get(&id)
+            .filter(|c| state.challenge_user_is_live(c))
             .zip(state.pending.get(&id))
             .map(|(challenge, pending)| (challenge.clone(), pending.clone()));
         ready(Ok(found))
@@ -361,7 +408,15 @@ impl ChallengeStore for MemoryStore {
         now: Timestamp,
     ) -> BoxFuture<'_, Result<bool, StoreError>> {
         let mut state = self.lock();
-        let Some(challenge) = state.challenges.get_mut(&id).filter(|c| open(c, now)) else {
+        let live = state
+            .challenges
+            .get(&id)
+            .is_some_and(|c| state.challenge_user_is_live(c));
+        let Some(challenge) = state
+            .challenges
+            .get_mut(&id)
+            .filter(|c| live && open(c, now))
+        else {
             return ready(Ok(false));
         };
         challenge.consumed_at = Some(now);

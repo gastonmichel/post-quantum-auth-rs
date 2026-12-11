@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes one session of a user. The methods go with it (STO-14).\n-- Parameters: $1 the user, $2 the identifier of the session.\nDELETE FROM pqauth_sessions\nWHERE user_id = $1 AND id = $2\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "430a3e9e6026a697a0d9658e1f9daaa1f8a4156b65898a977dbc81e84b459e70"
+}

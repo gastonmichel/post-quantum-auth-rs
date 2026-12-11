@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes a challenge with no flow row (ARC-6).\n-- Parameters: $1 the identifier, $2 the purpose, $3 the user, $4 the secret digest,\n-- $5 attempts, $6 max_attempts, $7 the time of creation, $8 the expiry, $9 consumed_at.\nINSERT INTO pqauth_challenges (\n    id, purpose, user_id, secret_digest, attempts, max_attempts,\n    created_at, expires_at, consumed_at\n)\nVALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Bytea",
+        "Int8",
+        "Int8",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "39eb65d807b82a7ceeabff669f030aa9a072a395686e9bf6e3fe4f0eda5f5d5a"
+}

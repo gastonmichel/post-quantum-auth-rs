@@ -18,6 +18,7 @@
 mod aead;
 mod backend;
 mod ct;
+pub mod digest;
 mod invalid;
 mod keyring;
 pub mod mac;

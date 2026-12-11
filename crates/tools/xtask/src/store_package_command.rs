@@ -41,14 +41,20 @@ fn build_case(root: &Path, crate_file: &Path, case: &Case) -> Result<(bool, Stri
         "create the case directory",
         std::fs::create_dir_all(app.join("src")),
     )?;
-    run(
-        "tar",
-        Command::new("tar")
-            .arg("-xzf")
-            .arg(crate_file)
-            .arg("-C")
-            .arg(&directory),
-    )?;
+    for file in [crate_file.to_path_buf()].into_iter().chain(
+        store_package::INTERNAL_DEPENDENCIES
+            .iter()
+            .map(|name| store_package::crate_file(&root.join("package-target"), name, version)),
+    ) {
+        run(
+            "tar",
+            Command::new("tar")
+                .arg("-xzf")
+                .arg(file)
+                .arg("-C")
+                .arg(&directory),
+        )?;
+    }
     if let Some(removed) = case.removed_file {
         let path = directory
             .join(format!("{}-{version}", store_package::PACKAGE))
@@ -90,7 +96,8 @@ fn check(root: &Path) -> Result<bool, String> {
     run(
         "cargo package",
         Command::new(cargo())
-            .args(["package", "--package", store_package::PACKAGE])
+            .arg("package")
+            .args(store_package::package_args())
             .args(["--no-verify", "--allow-dirty", "--locked", "--target-dir"])
             .arg(&package_target)
             .current_dir(workspace()),

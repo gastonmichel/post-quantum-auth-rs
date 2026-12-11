@@ -1,0 +1,19 @@
+[package]
+name = "pqauth-store-sql"
+description = "The migration runner of pqauth and the rules that all SQL store crates share."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+pqauth-core.workspace = true
+pqauth-crypto.workspace = true
+pqauth-types.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

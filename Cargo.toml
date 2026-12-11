@@ -7,6 +7,7 @@ members = [
     "crates/foundation/codec",
     "crates/foundation/jose",
     "crates/kernel/core",
+    "crates/kernel/store-sql",
     "crates/features/credentials",
     "crates/storage/postgres",
     "crates/storage/d1",
@@ -47,6 +48,7 @@ pqauth-rt = { path = "crates/foundation/rt", version = "0.0.0" }
 pqauth-codec = { path = "crates/foundation/codec", version = "0.0.0" }
 pqauth-crypto = { path = "crates/foundation/crypto", version = "0.0.0" }
 pqauth-core = { path = "crates/kernel/core", version = "0.0.0" }
+pqauth-store-sql = { path = "crates/kernel/store-sql", version = "0.0.0" }
 pqauth-testkit = { path = "crates/tools/testkit", version = "0.0.0" }
 
 [workspace.lints.rust]

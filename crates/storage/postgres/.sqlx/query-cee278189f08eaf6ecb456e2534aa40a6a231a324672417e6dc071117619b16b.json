@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Replaces the token digest of a session and applies a rotation, in one statement (SES-3).\n-- The update is conditional on the old digest. The method row is written only if the\n-- update found the session. A method that the session has gets the new strength and time.\n-- Parameters: $1 the identifier, $2 the old digest, $3 the new digest,\n-- $4 authenticated_at, $5 assurance, $6 fresh_assurance, $7 classical,\n-- $8 the method (null for no method), $9 its strength, $10 its time.\n-- Returns the count of rotated sessions: 0 or 1.\nWITH rotated AS (\n    UPDATE pqauth_sessions\n    SET token_digest = $3,\n        authenticated_at = $4,\n        assurance = $5,\n        fresh_assurance = $6,\n        classical = $7\n    WHERE id = $1 AND token_digest = $2\n    RETURNING id\n),\nmethod AS (\n    INSERT INTO pqauth_session_methods (session_id, method, strength, at)\n    SELECT rotated.id, $8, $9, $10\n    FROM rotated\n    WHERE $8::text IS NOT NULL\n    ON CONFLICT (session_id, method)\n    DO UPDATE SET strength = excluded.strength, at = excluded.at\n)\nSELECT count(*) AS \"rotated!\" FROM rotated\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "rotated!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Bytea",
+        "Timestamptz",
+        "Int2",
+        "Int2",
+        "Bool",
+        "Text",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "cee278189f08eaf6ecb456e2534aa40a6a231a324672417e6dc071117619b16b"
+}

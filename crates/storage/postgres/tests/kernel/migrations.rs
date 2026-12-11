@@ -1,0 +1,243 @@
+//! The migration runner on Postgres (STO-7, STO-16, QA-12).
+
+use pqauth_store_postgres::{CheckError, MIGRATIONS, PgStore};
+use pqauth_store_sql::{Migration, MigrationDriver as _, MigrationError};
+use pqauth_types::Timestamp;
+use sqlx::{Executor as _, PgPool, Row as _};
+
+use crate::support::{TestDatabase, run};
+
+/// The committed description of the schema that the migrations make (QA-12).
+const SCHEMA_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/schema.txt");
+
+fn now() -> Timestamp {
+    Timestamp::from_unix_micros(1_796_460_191_000_000).unwrap()
+}
+
+async fn describe(pool: &PgPool, schema: &str) -> String {
+    let rows = sqlx::query(include_str!("../sql/schema_describe.sql"))
+        .bind(schema)
+        .fetch_all(pool)
+        .await
+        .unwrap();
+    rows.iter().fold(String::new(), |mut text, row| {
+        text.push_str(&row.get::<String, _>("line"));
+        text.push('\n');
+        text
+    })
+}
+
+#[test]
+fn sto_7_migrate_applies_each_file_on_a_new_database_and_records_it() {
+    let database = TestDatabase::empty("sto_7_migrate");
+    run(async {
+        let store = PgStore::new(database.pool().await);
+        assert_eq!(store.migrate(now()).await, Ok(MIGRATIONS.len()));
+        assert_eq!(store.migrate(now()).await, Ok(0));
+        let applied = store.applied().await.unwrap();
+        assert_eq!(applied.len(), MIGRATIONS.len());
+        for (row, migration) in applied.iter().zip(MIGRATIONS) {
+            assert_eq!(row.checksum, migration.checksum().to_vec());
+        }
+    });
+}
+
+#[test]
+fn sto_7_the_check_at_startup_refuses_a_new_database_and_accepts_a_migrated_one() {
+    let database = TestDatabase::empty("sto_7_check");
+    run(async {
+        let store = PgStore::new(database.pool().await);
+        assert_eq!(
+            store.check().await,
+            Err(CheckError::Migration(MigrationError::Pending {
+                count: MIGRATIONS.len()
+            }))
+        );
+        store.migrate(now()).await.unwrap();
+        assert_eq!(store.check().await, Ok(()));
+    });
+}
+
+#[test]
+fn sto_7_a_new_database_and_a_database_that_got_each_migration_in_sequence_have_the_same_schema() {
+    let at_once = TestDatabase::empty("sto_7_at_once");
+    let in_sequence = TestDatabase::empty("sto_7_in_sequence");
+    run(async {
+        let first = PgStore::new(at_once.pool().await);
+        first.migrate(now()).await.unwrap();
+        let second = PgStore::new(in_sequence.pool().await);
+        for count in 1..=MIGRATIONS.len() {
+            pqauth_store_sql::migrate(&second, &MIGRATIONS[..count], now())
+                .await
+                .unwrap();
+        }
+        let schema = describe(&at_once.pool().await, "public").await;
+        assert_eq!(schema, describe(&in_sequence.pool().await, "public").await);
+        if std::env::var_os("PQAUTH_WRITE_SCHEMA").is_some() {
+            std::fs::write(SCHEMA_FILE, &schema).unwrap();
+        }
+        let committed = std::fs::read_to_string(SCHEMA_FILE).unwrap();
+        assert_eq!(
+            schema, committed,
+            "the schema is not the committed file. Set PQAUTH_WRITE_SCHEMA to write it again"
+        );
+    });
+}
+
+#[test]
+fn sto_7_a_migration_that_fails_has_no_effect() {
+    let database = TestDatabase::empty("sto_7_fails");
+    run(async {
+        let store = PgStore::new(database.pool().await);
+        let broken = Migration {
+            namespace: "kernel",
+            version: u32::try_from(MIGRATIONS.len() + 1).unwrap(),
+            sql: "CREATE TABLE pqauth_broken (x integer); SELECT 1 / 0;",
+        };
+        let list: Vec<Migration> = MIGRATIONS.iter().copied().chain([broken]).collect();
+        assert!(
+            pqauth_store_sql::migrate(&store, &list, now())
+                .await
+                .is_err()
+        );
+        assert_eq!(store.applied().await.unwrap().len(), MIGRATIONS.len());
+        let schema = describe(&database.pool().await, "public").await;
+        assert!(!schema.contains("pqauth_broken"));
+        assert_eq!(store.check().await, Ok(()));
+    });
+}
+
+#[test]
+fn sto_16_with_a_schema_setting_the_tables_go_into_the_schema() {
+    let database = TestDatabase::empty("sto_16_schema");
+    let reference = TestDatabase::empty("sto_16_reference");
+    run(async {
+        let pool = database.pool().await;
+        pool.execute("CREATE SCHEMA auth").await.unwrap();
+        let store = PgStore::new(pool.clone()).schema("auth").unwrap();
+        assert_eq!(store.migrate(now()).await, Ok(MIGRATIONS.len()));
+        PgStore::new(reference.pool().await)
+            .migrate(now())
+            .await
+            .unwrap();
+        // No file names a schema: the tables in auth are the tables of a usual database.
+        assert_eq!(
+            describe(&pool, "auth").await,
+            describe(&reference.pool().await, "public").await
+        );
+        assert_eq!(describe(&pool, "public").await, "");
+    });
+}
+
+#[test]
+fn sto_16_the_check_at_startup_refuses_a_search_path_that_does_not_find_the_schema() {
+    let database = TestDatabase::empty("sto_16_check");
+    run(async {
+        let pool = database.pool().await;
+        pool.execute("CREATE SCHEMA auth").await.unwrap();
+        pool.execute("CREATE SCHEMA other").await.unwrap();
+        let store = PgStore::new(pool.clone()).schema("auth").unwrap();
+        store.migrate(now()).await.unwrap();
+        assert_eq!(
+            store.check().await,
+            Err(CheckError::Schema {
+                expected: "auth".to_owned(),
+                found: None
+            })
+        );
+        PgStore::new(database.pool_with_search_path("other").await)
+            .schema("other")
+            .unwrap()
+            .migrate(now())
+            .await
+            .unwrap();
+        let wrong = PgStore::new(database.pool_with_search_path("other").await)
+            .schema("auth")
+            .unwrap();
+        assert_eq!(
+            wrong.check().await,
+            Err(CheckError::Schema {
+                expected: "auth".to_owned(),
+                found: Some("other".to_owned())
+            })
+        );
+        let right = PgStore::new(database.pool_with_search_path("auth").await)
+            .schema("auth")
+            .unwrap();
+        assert_eq!(right.check().await, Ok(()));
+    });
+}
+
+#[test]
+fn sto_16_the_runner_leaves_no_search_path_on_the_connection() {
+    let database = TestDatabase::empty("sto_16_set_local");
+    run(async {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(database.options())
+            .await
+            .unwrap();
+        pool.execute("CREATE SCHEMA auth").await.unwrap();
+        let show = || async {
+            sqlx::query(include_str!("../sql/search_path_show.sql"))
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+                .get::<String, _>("search_path")
+        };
+        let before = show().await;
+        let store = PgStore::new(pool.clone()).schema("auth").unwrap();
+        store.migrate(now()).await.unwrap();
+        assert_eq!(show().await, before);
+    });
+}
+
+#[test]
+fn sto_14_each_foreign_key_column_has_an_index() {
+    let database = TestDatabase::migrated("sto_14_index");
+    run(async {
+        let pool = database.pool().await;
+        let missing: Vec<String> =
+            sqlx::query(include_str!("../sql/foreign_keys_without_index.sql"))
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+                .iter()
+                .map(|row| row.get("foreign_key"))
+                .collect();
+        assert_eq!(missing, Vec::<String>::new());
+    });
+}
+
+#[test]
+fn sto_4_no_column_has_a_json_type() {
+    let database = TestDatabase::migrated("sto_4_json");
+    run(async {
+        let pool = database.pool().await;
+        let rows = sqlx::query(include_str!("../sql/json_columns.sql"))
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert!(rows.is_empty());
+    });
+}
+
+#[test]
+fn sto_7_two_runs_at_the_same_time_on_one_new_database_apply_each_migration_one_time() {
+    for _ in 0..5 {
+        let database = TestDatabase::empty("sto_7_two_runs");
+        run(async {
+            let first = PgStore::new(database.pool().await);
+            let second = PgStore::new(database.pool().await);
+            let one = tokio::spawn(async move { first.migrate(now()).await });
+            let two = tokio::spawn(async move { second.migrate(now()).await });
+            let (one, two) = (one.await.unwrap(), two.await.unwrap());
+            assert!(one.is_ok(), "{one:?}");
+            assert!(two.is_ok(), "{two:?}");
+            let first = PgStore::new(database.pool().await);
+            let applied = first.applied().await.unwrap();
+            assert_eq!(applied.len(), MIGRATIONS.len());
+            assert_eq!(first.check().await, Ok(()));
+        });
+    }
+}

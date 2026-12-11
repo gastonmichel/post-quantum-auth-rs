@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes a session and its methods in one statement (STO-2, STO-11).\n-- A constraint violation aborts the statement, and no row stays (STO-3).\n-- Parameters: $1 the identifier, $2 the user, $3 the token digest, $4 the time of\n-- creation, $5 last_seen_at, $6 idle_expires_at, $7 absolute_expires_at,\n-- $8 authenticated_at, $9 assurance, $10 fresh_assurance, $11 classical,\n-- $12 persistent, $13 the client address as text, $14 the user agent,\n-- $15 the methods, $16 their strengths, $17 their times.\nWITH session AS (\n    INSERT INTO pqauth_sessions (\n        id, user_id, token_digest, created_at, last_seen_at, idle_expires_at,\n        absolute_expires_at, authenticated_at, assurance, fresh_assurance,\n        classical, persistent, ip, user_agent\n    )\n    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::text::inet, $14)\n    RETURNING id\n)\nINSERT INTO pqauth_session_methods (session_id, method, strength, at)\nSELECT session.id, m.method, m.strength, m.at\nFROM session, unnest($15::text[], $16::text[], $17::timestamptz[]) AS m (method, strength, at)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bytea",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz",
+        "Int2",
+        "Int2",
+        "Bool",
+        "Bool",
+        "Text",
+        "Text",
+        "TextArray",
+        "TextArray",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0fdf5051424b2f553def8b3546aaaa1fa6f39f0f7cef18644e584088d85320c9"
+}
