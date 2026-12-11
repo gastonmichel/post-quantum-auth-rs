@@ -12,7 +12,9 @@ mod world;
 use core::time::Duration;
 use std::sync::{Arc, Mutex};
 
-use pqauth_core::contracts::{Authenticated, Contracts, CredentialLock, FactorKind, KernelEvent};
+use pqauth_core::contracts::{
+    Authenticated, Contracts, CredentialLock, FactorKind, KernelEvent, Listener,
+};
 use pqauth_core::device::DEVICE_COOKIE;
 use pqauth_core::devices::{DenySignInInput, deny_sign_in, list_devices, revoke_device};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
@@ -869,4 +871,78 @@ fn ses_11_a_deny_during_the_second_factor_leaves_no_session_and_no_device() {
     assert_eq!(result.unwrap_err().code(), ErrorCode::ChallengeConsumed);
     assert_eq!(world.ports.store.session_count(user), 0);
     assert!(world.ports.store.devices(user).is_empty());
+}
+
+/// A listener that fails its first `fail` calls.
+struct FailingListener(Mutex<u32>);
+
+impl Listener for FailingListener {
+    fn on<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _event: &'a KernelEvent,
+    ) -> BoxFuture<'a, Result<(), AuthError>> {
+        let mut fail = self.0.lock().unwrap();
+        let failed = *fail > 0;
+        *fail = fail.saturating_sub(1);
+        Box::pin(async move {
+            if failed {
+                Err(AuthError::new(ErrorCode::Unavailable))
+            } else {
+                Ok(())
+            }
+        })
+    }
+}
+
+/// A feature that registers a [`FailingListener`].
+struct FailingListening(Arc<FailingListener>);
+
+impl Feature for FailingListening {
+    fn id(&self) -> FeatureId {
+        FeatureId::Credentials
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.listener(self.0.clone());
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+#[test]
+fn ses_11_a_deny_that_failed_in_a_listener_completes_on_the_retry_and_sends_one_message() {
+    let listener = Arc::new(FailingListener(Mutex::new(1)));
+    let world = World::with(move |builder| builder.feature(FailingListening(listener)));
+    let user = world.user(1);
+    sign_in(&world, &mut Browser::default(), user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    let sent = world.ports.outbox.messages().len();
+    let error = deny(&world, id, &token).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::Unavailable);
+    world.ports.spawner.run_until_idle();
+    assert_eq!(world.ports.outbox.messages().len(), sent);
+    deny(&world, id, &token).unwrap();
+    world.ports.spawner.run_until_idle();
+    let messages = world.ports.outbox.messages();
+    assert_eq!(messages.len(), sent + 1);
+    assert!(matches!(
+        messages.last(),
+        Some(OutboundEmail::ForcedPasswordReset(_))
+    ));
+    let error = deny(&world, id, &token).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::ChallengeExpired);
+    world.ports.spawner.run_until_idle();
+    assert_eq!(world.ports.outbox.messages().len(), sent + 1);
 }
