@@ -43,6 +43,7 @@
   <tr><td><code>touch_interval</code></td><td class="num">5 minutes</td><td>This is the minimum time between two writes of <code>last_seen_at</code>. Thus, reads do not become writes.</td></tr>
   <tr><td>Sign-in without persistence</td><td class="num">24 hours idle</td><td>For "Do not remember me", the server uses a session cookie with no <code>Max-Age</code> and a shorter idle timeout.</td></tr>
   </tbody></table></div>
+  <p><strong>The cookie of a persistent session</strong> (confirmed on 2026-12-11). When a request extends the idle expiry of a persistent session, the server sets the session cookie again with the new <code>Max-Age</code>. A session that is not persistent has a cookie with no <code>Max-Age</code>, and the server does not set it again.</p>
 </article>
 
 <article class="decision" id="SES-3">
@@ -171,6 +172,13 @@
   <p>You confirmed the other details of this record on 2026-12-09.</p>
   <p><strong>Email.</strong> This record sends the message types <code>DeviceConfirmation</code> and <code>ForcedPasswordReset</code> (<a href="../08-adapters.html#ADP-20">ADP-20</a>).</p>
   <p class="alt"><b>Rejected</b> (2026-12-09) Only to cancel the sign-in and to record the event (the earlier draft). A password that an attacker knows then stays in use. To revoke also all sessions of the user. No evidence shows that a session is stolen.</p>
+  <p><strong>Default values</strong> (confirmed on 2026-12-11).</p>
+  <ul>
+    <li>A pending sign-in challenge lasts 15 minutes.</li>
+    <li>The server stores a maximum of 256 characters of the <code>User-Agent</code> text. The label of a known device has a maximum of 128 characters.</li>
+    <li>The default pages of the links are <code>/device-confirmation?challenge=…&amp;token=…</code> and <code>/reset-password?token=…</code> under the base URL (<a href="../06-http-api.html#API-6">API-6</a>). The application can configure the two paths.</li>
+    <li>With no mailer, a sign-in that must have device confirmation gives <code>503 unavailable</code>. The builder does not refuse a configuration with no mailer.</li>
+  </ul>
 </article>
 
 <article class="decision" id="SES-12">

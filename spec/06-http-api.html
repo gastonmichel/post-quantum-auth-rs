@@ -156,6 +156,7 @@ Content-Type: application/problem+json
   <p><code>GET /v1/…?limit=50&amp;cursor=…</code> returns <code>{ "items": […], "next_cursor": "…" }</code>. The maximum <code>limit</code> is 200. There is no offset pagination, and a list response contains no total.</p>
   <p>Two lists have a separate count route (decided on 2026-12-07). These lists are the user list for administrators and the member list of an organization. The route has the path of the list with <code>/count</code> at its end, and it returns <code>{ "count": 1204 }</code>. It accepts the same filters as the list. The caller must have the same permission as for the list. Thus an interface can show a number, and a list request does not pay for a count.</p>
   <p class="alt"><b>Rejected</b> Cursors with no count (the earlier draft). <code>limit</code>, <code>offset</code> and a <code>total</code> in each list response, as upstream does. With offsets, deep pages are slow, and rows can repeat while the data changes.</p>
+  <p><strong>The session list</strong> (confirmed on 2026-12-11). <code>GET /v1/sessions</code> has no cursor, because a user has few sessions.</p>
 </article>
 
 <article class="decision" id="API-9">

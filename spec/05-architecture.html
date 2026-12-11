@@ -215,6 +215,12 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
   </ul>
   <p class="why"><b>Why</b> A lock for all browsers stops a search for the password. But it lets an attacker lock out a user whose email the attacker knows. A lock for unknown browsers stops the search and keeps access for the real user on a known browser.</p>
   <p class="alt"><b>Rejected</b> Rate limits only, with no lock (this was the recommendation). A temporary lock for all browsers.</p>
+  <p><strong>Default values</strong> (confirmed on 2026-12-11).</p>
+  <ul>
+    <li>The <code>token</code> class permits 30 requests in one minute for one client address.</li>
+    <li>The <code>Retry-After</code> value of a rate limit is the full length of the window. The <code>KeyValue</code> port does not give the time that remains.</li>
+    <li>A wrong password during an active lock does not extend the lock, and the kernel sends no second notice. When the lock ends, the next wrong password in the same window starts a new lock.</li>
+  </ul>
 </article>
 
 <article class="decision" id="ARC-8">
@@ -234,6 +240,7 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
   <p>If a hook returns an error or does not answer in the time limit, the operation stops. The server sends a 503 problem response with the code <code>hook_unavailable</code>, and it emits an event.</p>
   <p>Thus a broken service behind a hook stops sign-in and sign-up until it operates again. But a hook failure never lets a user in. The time limit uses the <code>Timer</code> port.</p>
   <p class="alt"><b>Rejected</b> A mode for each hook, which the application sets to "necessary" or "advisory". Hooks that are plain functions and cannot wait for a network call.</p>
+  <p><strong>Events of a stopped sign-in</strong> (confirmed on 2026-12-11). When a hook stops a sign-in, the kernel emits two events (<a href="features/platform.html#PLT-2">PLT-2</a>): <code>hook_failed</code> first, and then a failed <code>sign_in</code> with the user and the method.</p>
 </article>
 
 <article class="decision" id="ARC-12">
