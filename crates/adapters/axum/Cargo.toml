@@ -1,0 +1,24 @@
+[package]
+name = "pqauth-axum"
+description = "The axum adapter of pqauth: the service helper, the extractors and their rejections."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+pqauth-core.workspace = true
+pqauth-http = { path = "../../kernel/http", version = "0.0.0" }
+# All default features are off. Only extractors and routing (spec/03-dependencies.html).
+axum = { version = "0.8.9", default-features = false }
+
+[dev-dependencies]
+pqauth-crypto.workspace = true
+pqauth-testkit.workspace = true
+pqauth-types.workspace = true
+serde_json.workspace = true
+tower-service.workspace = true
+
+[lints]
+workspace = true

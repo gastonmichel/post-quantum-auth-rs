@@ -1,0 +1,260 @@
+//! The axum adapter: the service helper, the extractors and their rejections (ADP-3, ADP-8).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use core::net::IpAddr;
+use core::time::Duration;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, Response, StatusCode};
+use axum::routing::get;
+use pqauth_core::session::{
+    ResolvedSession, Session as SessionRow, SessionRows, SessionStore as _,
+};
+use pqauth_core::user::User;
+use pqauth_core::{Auth, Caller, Cx};
+use pqauth_crypto::token::{self, SecretToken, TokenKind};
+use pqauth_http::{AuthService, ClientAddressSource, PeerAddress, TrustedProxies};
+use pqauth_testkit::{TestPorts, fixtures, now_or_never};
+use pqauth_types::{Email, Secret, SessionId, Timestamp};
+use tower_service::Service as _;
+
+const CLIENT: &str = "192.0.2.10";
+const TOKEN: &str = "pqs_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+struct World {
+    ports: TestPorts,
+    auth: Auth,
+    service: AuthService,
+}
+
+impl World {
+    fn new(source: ClientAddressSource) -> Self {
+        let ports = TestPorts::new();
+        let auth = pqauth_testkit::builder(&ports).unwrap().build().unwrap();
+        let service = AuthService::builder(auth.clone())
+            .client_address(source)
+            .build()
+            .unwrap();
+        Self {
+            ports,
+            auth,
+            service,
+        }
+    }
+
+    fn start() -> Timestamp {
+        Timestamp::from_unix_micros(i64::try_from(fixtures::START.as_micros()).unwrap()).unwrap()
+    }
+
+    /// Writes a user with a session for [`TOKEN`], and gives the session that the kernel resolves.
+    fn session(&self) -> ResolvedSession {
+        let now = Self::start();
+        let user = fixtures::user_id(1);
+        self.ports.store.insert_user(User {
+            id: user,
+            email: Some(Email::new("user1@example.com")),
+            email_verified_at: Some(now),
+            name: None,
+        });
+        let token = SecretToken::parse(TokenKind::Session, TOKEN).unwrap();
+        let rows = SessionRows {
+            session: SessionRow {
+                id: SessionId::new(now, [1; 10]).unwrap(),
+                user_id: user,
+                created_at: now,
+                last_seen_at: now,
+                idle_expires_at: Timestamp::from_unix_micros(now.unix_micros() + 3_600_000_000)
+                    .unwrap(),
+                absolute_expires_at: Timestamp::from_unix_micros(now.unix_micros() + 7_200_000_000)
+                    .unwrap(),
+                authenticated_at: now,
+                assurance: 1,
+                fresh_assurance: 1,
+                classical: false,
+                persistent: false,
+                ip: None,
+                user_agent: None,
+            },
+            token_digest: token::digest(&token),
+            methods: Vec::new(),
+        };
+        now_or_never(self.ports.store.create_session(&rows))
+            .unwrap()
+            .unwrap();
+        let caller = Caller {
+            credential: Some(Secret::new(TOKEN.to_owned())),
+            ..Caller::default()
+        };
+        let cx = now_or_never(Cx::resolve(&self.auth, caller))
+            .unwrap()
+            .unwrap();
+        cx.session().unwrap().clone()
+    }
+
+    fn advance(&self, by: Duration) {
+        self.ports.clock.advance(by);
+    }
+}
+
+fn send(router: &Router, request: Request<Body>) -> Response<Body> {
+    let mut router = router.clone();
+    now_or_never(router.call(request)).unwrap().unwrap()
+}
+
+fn request(path: &str) -> Request<Body> {
+    let mut request = Request::builder()
+        .uri(path)
+        .header("x-request-id", "req_axum")
+        .body(Body::empty())
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(PeerAddress(CLIENT.parse().unwrap()));
+    request
+}
+
+fn bytes(response: Response<Body>) -> (StatusCode, Vec<(String, String)>, Vec<u8>) {
+    let (parts, body) = response.into_parts();
+    // axum adds `content-length` to the response of a handler. It is not a part of the document.
+    let mut headers: Vec<(String, String)> = parts
+        .headers
+        .iter()
+        .filter(|(name, _)| *name != "content-length")
+        .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_owned()))
+        .collect();
+    headers.sort();
+    let body = now_or_never(to_bytes(body, usize::MAX)).unwrap().unwrap();
+    (parts.status, headers, body.to_vec())
+}
+
+/// Gives the response of the route `path` of the service, with no adapter.
+fn route(world: &World, path: &str) -> (StatusCode, Vec<(String, String)>, Vec<u8>) {
+    let response = now_or_never(world.service.handle(request(path))).unwrap();
+    let (parts, body) = response.into_parts();
+    bytes(Response::from_parts(
+        parts,
+        Body::from(body.bytes().to_vec()),
+    ))
+}
+
+fn code(body: &[u8]) -> String {
+    let json: serde_json::Value = serde_json::from_slice(body).unwrap();
+    json["code"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn adp_3_the_service_helper_mounts_the_routes_under_the_nest_path() {
+    let world = World::new(ClientAddressSource::Socket);
+    let router = Router::new().nest_service("/auth", pqauth_axum::service(world.service.clone()));
+    let mounted = bytes(send(&router, request("/auth/v1/devices")));
+    assert_eq!(mounted.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(code(&mounted.2), "unauthenticated");
+    assert_eq!(mounted, route(&world, "/v1/devices"));
+}
+
+fn app(world: &World) -> Router {
+    async fn session(session: pqauth_axum::Session) -> String {
+        session.0.user.id.to_string()
+    }
+    async fn optional(session: pqauth_axum::OptionalSession) -> String {
+        session
+            .0
+            .map_or_else(String::new, |s| s.user.id.to_string())
+    }
+    async fn fresh(_: pqauth_axum::Fresh, session: pqauth_axum::Session) -> String {
+        session.0.user.id.to_string()
+    }
+    async fn address(address: pqauth_axum::ClientAddress) -> String {
+        address.0.map_or_else(String::new, |a| a.to_string())
+    }
+    Router::new()
+        .route("/session", get(session))
+        .route("/optional", get(optional))
+        .route("/fresh", get(fresh))
+        .route("/address", get(address))
+        .with_state(world.service.clone())
+}
+
+#[test]
+fn adp_3_a_rejection_of_an_extractor_is_the_problem_document_of_a_route() {
+    let world = World::new(ClientAddressSource::Socket);
+    let app = app(&world);
+    let expected = route(&world, "/v1/devices");
+    assert_eq!(code(&expected.2), "unauthenticated");
+    assert_eq!(bytes(send(&app, request("/session"))), expected);
+    assert_eq!(bytes(send(&app, request("/fresh"))), expected);
+}
+
+#[test]
+fn adp_3_the_session_extractors_give_the_session_that_the_layer_stored() {
+    let world = World::new(ClientAddressSource::Socket);
+    let app = app(&world);
+    let user = fixtures::user_id(1).to_string();
+    let session = world.session();
+    let with_session = || {
+        let mut request = request("/session");
+        request.extensions_mut().insert(session.clone());
+        request
+    };
+    let (status, _, body) = bytes(send(&app, with_session()));
+    assert_eq!((status, body), (StatusCode::OK, user.clone().into_bytes()));
+    let mut optional = with_session();
+    *optional.uri_mut() = "/optional".parse().unwrap();
+    let (status, _, body) = bytes(send(&app, optional));
+    assert_eq!((status, body), (StatusCode::OK, user.into_bytes()));
+    let (status, _, body) = bytes(send(&app, request("/optional")));
+    assert_eq!((status, body), (StatusCode::OK, Vec::new()));
+}
+
+#[test]
+fn adp_3_fresh_rejects_a_session_that_is_not_fresh_with_the_problem_of_a_route() {
+    let world = World::new(ClientAddressSource::Socket);
+    let app = app(&world);
+    let session = world.session();
+    let fresh = || {
+        let mut request = request("/fresh");
+        request.extensions_mut().insert(session.clone());
+        request
+    };
+    let (status, _, _) = bytes(send(&app, fresh()));
+    assert_eq!(status, StatusCode::OK);
+    world.advance(Duration::from_mins(16));
+    let (status, headers, body) = bytes(send(&app, fresh()));
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(code(&body), "reauthentication_required");
+    assert!(headers.contains(&(
+        "content-type".to_owned(),
+        "application/problem+json".to_owned()
+    )));
+}
+
+#[test]
+fn adp_8_the_address_extractor_trusts_a_proxy_header_only_by_configuration() {
+    let forwarded = |world: &World, peer: &str| {
+        let mut request = request("/address");
+        request
+            .headers_mut()
+            .insert("x-forwarded-for", "203.0.113.9".parse().unwrap());
+        request
+            .extensions_mut()
+            .insert(PeerAddress(peer.parse::<IpAddr>().unwrap()));
+        let (_, _, body) = bytes(send(&app(world), request));
+        String::from_utf8(body).unwrap()
+    };
+    let socket = World::new(ClientAddressSource::Socket);
+    assert_eq!(forwarded(&socket, "10.0.0.1"), "10.0.0.1");
+    let proxies = TrustedProxies::new(["10.0.0.0/8"]).unwrap();
+    let behind = World::new(ClientAddressSource::Proxies(proxies));
+    assert_eq!(forwarded(&behind, "10.0.0.1"), "203.0.113.9");
+    assert_eq!(forwarded(&behind, CLIENT), CLIENT);
+    let mut no_peer = request("/address");
+    no_peer.extensions_mut().remove::<PeerAddress>();
+    let (status, _, body) = bytes(send(&app(&socket), no_peer));
+    assert_eq!((status, body), (StatusCode::OK, Vec::new()));
+}

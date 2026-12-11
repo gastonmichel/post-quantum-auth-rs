@@ -15,6 +15,7 @@ members = [
     "crates/storage/d1",
     "crates/runtime/tokio",
     "crates/adapters/workers",
+    "crates/adapters/axum",
     "crates/pqauth",
     "crates/tools/testkit",
     "crates/tools/xtask",
