@@ -713,3 +713,19 @@ fn ses_11_a_failed_credential_lock_fails_the_deny_and_sends_no_message() {
     world.ports.spawner.run_until_idle();
     assert_eq!(world.ports.outbox.messages().len(), sent + 1);
 }
+
+#[test]
+fn ses_11_an_email_code_sign_in_on_an_unknown_browser_needs_no_confirmation() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    let cx = world.cx(browser.caller());
+    let attempt = Authenticated::new(user).method(AuthMethod::EmailCode, Strength::Symmetric);
+    let outcome = world.complete(&cx, attempt).unwrap();
+    assert!(matches!(outcome, SignInOutcome::Complete(_)));
+    browser.apply(&sign_in_reply(&cx, outcome).unwrap());
+    assert!(browser.device.is_some());
+    world.ports.spawner.run_until_idle();
+    assert_eq!(world.ports.outbox.messages(), []);
+    assert_eq!(world.ports.store.devices(user).len(), 1);
+}

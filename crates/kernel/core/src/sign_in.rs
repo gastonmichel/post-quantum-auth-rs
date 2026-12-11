@@ -182,9 +182,9 @@ impl fmt::Debug for VerifyChallengeInput {
 
 /// Ends a sign-in after a successful first factor (ARC-5).
 ///
-/// On a browser with no known-device token for the user, a password or an
-/// email code gives a `device_confirmation` challenge and a link by email
-/// (SES-10). An email link and a provider are exempt (SES-11, SES-12). Then
+/// On a browser with no known-device token for the user, a password gives a
+/// `device_confirmation` challenge and a link by email (SES-10). An email
+/// link, an email code and a provider are exempt (SES-11, SES-12). Then
 /// the function runs the sign-in gates, and it issues a session or returns a
 /// challenge.
 ///
@@ -222,8 +222,11 @@ pub async fn complete_sign_in(
 }
 
 /// Gives `true` for a first factor that an unknown browser must confirm (SES-10, SES-11, SES-12).
+///
+/// An email code is exempt: the challenge binding keeps it in the browser
+/// that asked for it, and a link to the same mailbox proves nothing new.
 fn needs_confirmation(method: AuthMethod) -> bool {
-    matches!(method, AuthMethod::Password | AuthMethod::EmailCode)
+    matches!(method, AuthMethod::Password)
 }
 
 /// Gives the known device of the browser for `user`, if the cookie holds a valid token (SES-10).
