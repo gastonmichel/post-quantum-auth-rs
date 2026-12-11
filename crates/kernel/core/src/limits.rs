@@ -199,9 +199,12 @@ pub async fn limit_identifier(cx: &Cx<'_>, identifier: &str) -> Result<(), AuthE
 /// `user` as the subject. If the address of `user` is verified, the kernel
 /// also sends one `SignInLocked` message (ADP-20).
 ///
+/// The kernel emits the event before it sends the message. If the kernel
+/// cannot send the message, it continues and sends nothing (ARC-11).
+///
 /// # Errors
 ///
-/// Returns an internal error if the clock or the store fails.
+/// Returns an internal error if the clock fails.
 pub async fn count_password_failure(
     cx: &Cx<'_>,
     identifier: &str,
@@ -231,9 +234,13 @@ pub async fn count_password_failure(
         let mut locked = Event::new(EventKind::SignInLocked, Outcome::Success).actor(Actor::System);
         if let Some(user) = user {
             locked = locked.subject(user);
-            notify_lock(cx, user, now, end).await?;
         }
         record(cx, locked).await;
+        if let Some(user) = user {
+            // ARC-11: a notification has no delivery guarantee. A failed
+            // notice does not hide the result of the wrong password.
+            let _ = notify_lock(cx, user, now, end).await;
+        }
     }
     Ok(())
 }

@@ -13,6 +13,8 @@ use core::net::IpAddr;
 use core::time::Duration;
 use std::sync::Arc;
 
+use pqauth_core::challenge::{Challenge, ChallengeStore, PendingSignIn};
+use pqauth_core::device::{DeviceStore, KnownDevice};
 use pqauth_core::events::{Actor, EventKind, Outcome};
 use pqauth_core::limits::{
     Limit, LimitScope, LockPolicy, RateLimits, check_password_lock, count_password_failure,
@@ -21,10 +23,14 @@ use pqauth_core::limits::{
 use pqauth_core::mail::{OutboundEmail, SignInLocked};
 use pqauth_core::ports::{BoxFuture, KeyValue, KvError};
 use pqauth_core::route::RateClass;
-use pqauth_core::user::User;
+use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, SessionStore};
+use pqauth_core::store::{StoreError, TokenDigest};
+use pqauth_core::user::{User, UserStore};
 use pqauth_core::{Auth, AuthError, Caller, ErrorCode};
-use pqauth_testkit::{MemoryEventSink, MemoryKeyValue, TestPorts, fixtures, now_or_never};
-use pqauth_types::{Email, Secret, UserId};
+use pqauth_testkit::{
+    MemoryEventSink, MemoryKeyValue, MemoryStore, TestPorts, fixtures, now_or_never,
+};
+use pqauth_types::{ChallengeId, DeviceId, Email, Secret, SessionId, Timestamp, UserId};
 use world::World;
 
 const MINUTE: Duration = Duration::from_mins(1);
@@ -514,4 +520,197 @@ fn adp_20_with_no_mailer_a_new_lock_sends_nothing_and_does_not_fail() {
     fail_for(&world, "user1@example.com", Some(user), 10);
     assert!(lock(&world, from("192.0.2.7"), "user1@example.com", None).is_err());
     assert_eq!(world.ports.spawner.pending(), 0);
+}
+
+/// A kernel store in memory whose user lookup always fails.
+#[derive(Clone)]
+struct NoUserLookup(MemoryStore);
+
+impl UserStore for NoUserLookup {
+    fn find_user(&self, _id: UserId) -> BoxFuture<'_, Result<Option<User>, StoreError>> {
+        Box::pin(async { Err(StoreError::Unavailable) })
+    }
+
+    fn create_user<'a>(
+        &'a self,
+        user: &'a User,
+        created_at: Timestamp,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.0.create_user(user, created_at)
+    }
+}
+
+impl SessionStore for NoUserLookup {
+    fn find_session<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<(Session, User)>, StoreError>> {
+        self.0.find_session(digest, now)
+    }
+
+    fn create_session<'a>(
+        &'a self,
+        rows: &'a SessionRows,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.0.create_session(rows)
+    }
+
+    fn touch_session(
+        &self,
+        id: SessionId,
+        seen_at: Timestamp,
+        idle_expires_at: Timestamp,
+        older_than: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.0
+            .touch_session(id, seen_at, idle_expires_at, older_than)
+    }
+
+    fn rotate_session<'a>(
+        &'a self,
+        id: SessionId,
+        old: &'a TokenDigest,
+        rotation: &'a Rotation,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        self.0.rotate_session(id, old, rotation)
+    }
+
+    fn list_sessions(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Vec<(Session, Vec<MethodRecord>)>, StoreError>> {
+        self.0.list_sessions(user, now)
+    }
+
+    fn delete_session(
+        &self,
+        user: UserId,
+        id: SessionId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.0.delete_session(user, id)
+    }
+
+    fn delete_sessions(
+        &self,
+        user: UserId,
+        except: Option<SessionId>,
+    ) -> BoxFuture<'_, Result<Vec<SessionId>, StoreError>> {
+        self.0.delete_sessions(user, except)
+    }
+}
+
+impl ChallengeStore for NoUserLookup {
+    fn create_challenge<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.0.create_challenge(challenge)
+    }
+
+    fn create_pending_sign_in<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        pending: &'a PendingSignIn,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.0.create_pending_sign_in(challenge, pending)
+    }
+
+    fn find_pending_sign_in(
+        &self,
+        id: ChallengeId,
+    ) -> BoxFuture<'_, Result<Option<(Challenge, PendingSignIn)>, StoreError>> {
+        self.0.find_pending_sign_in(id)
+    }
+
+    fn claim_challenge(
+        &self,
+        id: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.0.claim_challenge(id, now)
+    }
+
+    fn count_failure(
+        &self,
+        id: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.0.count_failure(id, now)
+    }
+}
+
+impl DeviceStore for NoUserLookup {
+    fn find_device<'a>(
+        &'a self,
+        user: UserId,
+        digest: &'a TokenDigest,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<KnownDevice>, StoreError>> {
+        self.0.find_device(user, digest, now)
+    }
+
+    fn create_device<'a>(
+        &'a self,
+        device: &'a KnownDevice,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.0.create_device(device)
+    }
+
+    fn touch_device(
+        &self,
+        id: DeviceId,
+        used_at: Timestamp,
+        expires_at: Timestamp,
+        ip: Option<IpAddr>,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.0.touch_device(id, used_at, expires_at, ip)
+    }
+
+    fn list_devices(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Vec<KnownDevice>, StoreError>> {
+        self.0.list_devices(user, now)
+    }
+
+    fn delete_device(&self, user: UserId, id: DeviceId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.0.delete_device(user, id)
+    }
+}
+
+#[test]
+fn arc_7_a_failed_user_lookup_does_not_stop_the_sign_in_locked_event_of_a_new_lock() {
+    let ports = TestPorts::new();
+    let sink = MemoryEventSink::new();
+    let auth = Auth::builder()
+        .base_url(fixtures::BASE_URL)
+        .unwrap()
+        .store(NoUserLookup(ports.store.clone()))
+        .keyring([fixtures::root_key()])
+        .runtime(ports.runtime())
+        .entropy(ports.entropy())
+        .mailer(ports.outbox.clone())
+        .event_sink(sink.clone())
+        .build()
+        .unwrap();
+    let world = World { ports, auth };
+    let user = world.user(1);
+    let results: Vec<_> = (0..12)
+        .map(|_| {
+            let cx = world.cx(from("192.0.2.7"));
+            now_or_never(count_password_failure(&cx, "user1@example.com", Some(user))).unwrap()
+        })
+        .collect();
+    let locks: Vec<_> = sink
+        .events()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::SignInLocked)
+        .collect();
+    assert_eq!(locks.len(), 1);
+    assert_eq!(locks[0].subject, Some(user));
+    assert!(results.iter().all(Result::is_ok));
+    assert!(lock(&world, from("192.0.2.7"), "user1@example.com", Some(user)).is_err());
 }
