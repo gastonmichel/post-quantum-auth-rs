@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes a challenge and its pending sign-in row in one statement (STO-12).\n-- A constraint violation aborts the statement, and no row stays (STO-3).\n-- Parameters: $1 to $9 as in challenge_create.sql, $10 the first method,\n-- $11 its strength, $12 its time, $13 persistent, $14 the known device, $15 the binding digest.\nWITH challenge AS (\n    INSERT INTO pqauth_challenges (\n        id, purpose, user_id, secret_digest, attempts, max_attempts,\n        created_at, expires_at, consumed_at\n    )\n    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)\n    RETURNING id\n)\nINSERT INTO pqauth_pending_sign_ins (\n    challenge_id, first_method, first_strength, first_at, persistent,\n    known_device_id, binding_digest\n)\nSELECT challenge.id, $10, $11, $12, $13, $14, $15\nFROM challenge\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Bytea",
+        "Int8",
+        "Int8",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Bool",
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1e0dbcf8014cd636b58bd20bf93afa4c4c091c23bf28b8fcf53cb3b737f1c47f"
+}

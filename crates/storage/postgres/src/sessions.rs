@@ -1,0 +1,298 @@
+//! `SessionStore` on Postgres (SES-1, SES-2, SES-3, STO-11, STO-15).
+
+use core::net::IpAddr;
+
+use pqauth_core::ports::BoxFuture;
+use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, SessionStore};
+use pqauth_core::store::{StoreError, TokenDigest};
+use pqauth_core::user::User;
+use pqauth_store_sql::rules::{method_from_text, method_text, strength_from_text, strength_text};
+use pqauth_types::{Email, SessionId, Timestamp, UserId};
+use sqlx::types::Uuid;
+use time::OffsetDateTime;
+
+use crate::convert::{id, ip, optional_timestamp, small, time, timestamp, uuid};
+use crate::error::store_error;
+use crate::store::PgStore;
+
+/// The columns of a session row, as a statement gives them.
+struct SessionColumns {
+    id: Uuid,
+    user_id: Uuid,
+    created_at: OffsetDateTime,
+    last_seen_at: OffsetDateTime,
+    idle_expires_at: OffsetDateTime,
+    absolute_expires_at: OffsetDateTime,
+    authenticated_at: OffsetDateTime,
+    assurance: i16,
+    fresh_assurance: i16,
+    classical: bool,
+    persistent: bool,
+    ip: Option<String>,
+    user_agent: Option<String>,
+}
+
+impl SessionColumns {
+    fn session(self) -> Result<Session, StoreError> {
+        Ok(Session {
+            id: id(self.id)?,
+            user_id: id(self.user_id)?,
+            created_at: timestamp(self.created_at)?,
+            last_seen_at: timestamp(self.last_seen_at)?,
+            idle_expires_at: timestamp(self.idle_expires_at)?,
+            absolute_expires_at: timestamp(self.absolute_expires_at)?,
+            authenticated_at: timestamp(self.authenticated_at)?,
+            assurance: small(self.assurance)?,
+            fresh_assurance: small(self.fresh_assurance)?,
+            classical: self.classical,
+            persistent: self.persistent,
+            ip: ip(self.ip)?,
+            user_agent: self.user_agent,
+        })
+    }
+}
+
+/// Copies the session columns of a row of the macros into [`SessionColumns`].
+macro_rules! session_columns {
+    ($row:expr) => {
+        SessionColumns {
+            id: $row.id,
+            user_id: $row.user_id,
+            created_at: $row.created_at,
+            last_seen_at: $row.last_seen_at,
+            idle_expires_at: $row.idle_expires_at,
+            absolute_expires_at: $row.absolute_expires_at,
+            authenticated_at: $row.authenticated_at,
+            assurance: $row.assurance,
+            fresh_assurance: $row.fresh_assurance,
+            classical: $row.classical,
+            persistent: $row.persistent,
+            ip: $row.ip,
+            user_agent: $row.user_agent,
+        }
+    };
+}
+
+fn method(
+    method: Option<String>,
+    strength: Option<String>,
+    at: Option<OffsetDateTime>,
+) -> Result<Option<MethodRecord>, StoreError> {
+    match (method, strength, at) {
+        (Some(method), Some(strength), Some(at)) => Ok(Some(MethodRecord {
+            method: method_from_text(&method)?,
+            strength: strength_from_text(&strength)?,
+            at: timestamp(at)?,
+        })),
+        (None, None, None) => Ok(None),
+        _ => Err(StoreError::InvalidRow),
+    }
+}
+
+fn ip_text(value: Option<IpAddr>) -> Option<String> {
+    value.map(|address| address.to_string())
+}
+
+impl PgStore {
+    async fn create_session_rows(&self, rows: &SessionRows) -> Result<(), StoreError> {
+        let session = &rows.session;
+        let mut methods = Vec::with_capacity(rows.methods.len());
+        let mut strengths = Vec::with_capacity(rows.methods.len());
+        let mut times = Vec::with_capacity(rows.methods.len());
+        for record in &rows.methods {
+            methods.push(method_text(record.method)?.to_owned());
+            strengths.push(strength_text(record.strength)?.to_owned());
+            times.push(time(record.at)?);
+        }
+        sqlx::query_file!(
+            "sql/kernel/session_create.sql",
+            uuid(session.id)?,
+            uuid(session.user_id)?,
+            rows.token_digest.as_bytes().as_slice(),
+            time(session.created_at)?,
+            time(session.last_seen_at)?,
+            time(session.idle_expires_at)?,
+            time(session.absolute_expires_at)?,
+            time(session.authenticated_at)?,
+            i16::from(session.assurance),
+            i16::from(session.fresh_assurance),
+            session.classical,
+            session.persistent,
+            ip_text(session.ip),
+            session.user_agent.as_deref(),
+            &methods,
+            &strengths,
+            &times,
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(|e| store_error(&e))?;
+        Ok(())
+    }
+
+    async fn rotate(
+        &self,
+        session: SessionId,
+        old: &TokenDigest,
+        rotation: &Rotation,
+    ) -> Result<bool, StoreError> {
+        let (method, strength, at) = match rotation.method {
+            Some(record) => (
+                Some(method_text(record.method)?),
+                Some(strength_text(record.strength)?),
+                Some(time(record.at)?),
+            ),
+            None => (None, None, None),
+        };
+        let row = sqlx::query_file!(
+            "sql/kernel/session_rotate.sql",
+            uuid(session)?,
+            old.as_bytes().as_slice(),
+            rotation.new_digest.as_bytes().as_slice(),
+            time(rotation.authenticated_at)?,
+            i16::from(rotation.assurance),
+            i16::from(rotation.fresh_assurance),
+            rotation.classical,
+            method,
+            strength,
+            at,
+        )
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| store_error(&e))?;
+        Ok(row.rotated > 0)
+    }
+
+    async fn list(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> Result<Vec<(Session, Vec<MethodRecord>)>, StoreError> {
+        let rows = sqlx::query_file!("sql/kernel/session_list.sql", uuid(user)?, time(now)?)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+        let mut sessions: Vec<(Session, Vec<MethodRecord>)> = Vec::new();
+        for row in rows {
+            let record = method(row.method, row.strength, row.method_at)?;
+            let session_id = id::<SessionId>(row.id)?;
+            let same = sessions
+                .last()
+                .is_some_and(|(last, _)| last.id == session_id);
+            if !same {
+                let columns = session_columns!(row);
+                sessions.push((columns.session()?, Vec::new()));
+            }
+            if let (Some(record), Some((_, methods))) = (record, sessions.last_mut()) {
+                methods.push(record);
+            }
+        }
+        Ok(sessions)
+    }
+}
+
+impl SessionStore for PgStore {
+    fn find_session<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<(Session, User)>, StoreError>> {
+        Box::pin(async move {
+            let row = sqlx::query_file!(
+                "sql/kernel/session_find_by_digest.sql",
+                digest.as_bytes().as_slice(),
+                time(now)?,
+            )
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            let user = User {
+                id: id(row.user_id)?,
+                email: row.email.clone().map(Email::new),
+                email_verified_at: optional_timestamp(row.email_verified_at)?,
+                name: row.name.clone(),
+            };
+            let session = session_columns!(row).session()?;
+            Ok(Some((session, user)))
+        })
+    }
+
+    fn create_session<'a>(
+        &'a self,
+        rows: &'a SessionRows,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(self.create_session_rows(rows))
+    }
+
+    fn touch_session(
+        &self,
+        session: SessionId,
+        seen_at: Timestamp,
+        idle_expires_at: Timestamp,
+        older_than: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            let result = sqlx::query_file!(
+                "sql/kernel/session_touch.sql",
+                uuid(session)?,
+                time(seen_at)?,
+                time(idle_expires_at)?,
+                time(older_than)?,
+            )
+            .execute(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            Ok(result.rows_affected() > 0)
+        })
+    }
+
+    fn rotate_session<'a>(
+        &'a self,
+        session: SessionId,
+        old: &'a TokenDigest,
+        rotation: &'a Rotation,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        Box::pin(self.rotate(session, old, rotation))
+    }
+
+    fn list_sessions(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Vec<(Session, Vec<MethodRecord>)>, StoreError>> {
+        Box::pin(self.list(user, now))
+    }
+
+    fn delete_session(
+        &self,
+        user: UserId,
+        session: SessionId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            let result =
+                sqlx::query_file!("sql/kernel/session_delete.sql", uuid(user)?, uuid(session)?)
+                    .execute(&self.pool)
+                    .await
+                    .map_err(|e| store_error(&e))?;
+            Ok(result.rows_affected() > 0)
+        })
+    }
+
+    fn delete_sessions(
+        &self,
+        user: UserId,
+        except: Option<SessionId>,
+    ) -> BoxFuture<'_, Result<Vec<SessionId>, StoreError>> {
+        Box::pin(async move {
+            let except = except.map(uuid).transpose()?;
+            let rows = sqlx::query_file!("sql/kernel/sessions_delete.sql", uuid(user)?, except)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(|e| store_error(&e))?;
+            rows.into_iter().map(|row| id(row.id)).collect()
+        })
+    }
+}

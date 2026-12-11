@@ -3,6 +3,27 @@
 //! Each function runs one `.sql` file of the `sql/` directory. The sqlx macros check
 //! each file against the schema when the crate compiles. The committed `.sqlx` data
 //! lets an application compile the crate with no database.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )
+)]
+
+mod challenges;
+mod convert;
+mod devices;
+mod error;
+mod migrate;
+mod sessions;
+mod store;
+mod users;
+
+pub use migrate::{CheckError, MIGRATIONS};
+pub use store::{PgStore, SchemaNameError};
 
 use sqlx::PgPool;
 use time::OffsetDateTime;

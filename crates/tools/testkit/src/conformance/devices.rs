@@ -1,0 +1,185 @@
+//! The cases of `DeviceStore` (SES-10, SES-11, STO-14).
+
+#[allow(unused_imports)]
+use pqauth_core::{
+    challenge::ChallengeStore as _, device::DeviceStore as _, session::SessionStore as _,
+    user::UserStore as _,
+};
+
+use pqauth_core::device::KnownDevice;
+use pqauth_core::store::StoreError;
+
+use super::ConformanceStore;
+use super::fixtures::{assert_same_device, at, device, device_id, given_user, user_id};
+
+/// SES-10: the store gives back the device that it wrote.
+pub async fn ses_10_create_device_then_find_device_gives_the_same_device<S: ConformanceStore>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let known = device(1, ada.id);
+    store.create_device(&known).await.unwrap();
+    let found = store
+        .find_device(ada.id, &known.token_digest, at(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_same_device(&found, &known);
+}
+
+/// STO-18: each nullable column of the device row reads back as `None`.
+pub async fn sto_18_a_device_with_null_columns_reads_back_with_none<S: ConformanceStore>(case: S) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let known = KnownDevice {
+        label: None,
+        ip: None,
+        skip_second_factor_until: None,
+        ..device(1, ada.id)
+    };
+    store.create_device(&known).await.unwrap();
+    let found = store
+        .find_device(ada.id, &known.token_digest, at(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_same_device(&found, &known);
+}
+
+/// SES-11: a device ends at its expiry, and only its user finds it.
+pub async fn ses_11_find_device_gives_none_at_the_expiry_and_for_a_different_user<
+    S: ConformanceStore,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let known = device(1, ada.id);
+    store.create_device(&known).await.unwrap();
+    let digest = &known.token_digest;
+    assert!(
+        store
+            .find_device(ada.id, digest, at(599))
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        store
+            .find_device(ada.id, digest, at(600))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .find_device(bob.id, digest, at(1))
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+/// STO-14: the user of a device is a foreign key, and the token digest is unique.
+pub async fn sto_14_create_device_refuses_an_unknown_user_and_a_duplicate_digest<
+    S: ConformanceStore,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    assert_eq!(
+        store.create_device(&device(1, user_id(9))).await,
+        Err(StoreError::Constraint)
+    );
+    let known = device(1, ada.id);
+    store.create_device(&known).await.unwrap();
+    let same_digest = KnownDevice {
+        id: device_id(2),
+        ..device(1, ada.id)
+    };
+    assert_eq!(
+        store.create_device(&same_digest).await,
+        Err(StoreError::Constraint)
+    );
+    let same_id = device(1, ada.id);
+    let same_id = KnownDevice {
+        token_digest: pqauth_core::store::TokenDigest::from_bytes([42; 32]),
+        ..same_id
+    };
+    assert_eq!(
+        store.create_device(&same_id).await,
+        Err(StoreError::Constraint)
+    );
+    assert_eq!(store.list_devices(ada.id, at(1)).await.unwrap().len(), 1);
+}
+
+/// SES-11: a use of the device writes the time, the expiry and the address.
+pub async fn ses_11_touch_device_writes_the_time_the_expiry_and_the_address<S: ConformanceStore>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let known = device(1, ada.id);
+    store.create_device(&known).await.unwrap();
+    store
+        .touch_device(known.id, at(500), at(1100), None)
+        .await
+        .unwrap();
+    let found = store
+        .find_device(ada.id, &known.token_digest, at(700))
+        .await
+        .unwrap()
+        .unwrap();
+    let expected = KnownDevice {
+        last_used_at: at(500),
+        expires_at: at(1100),
+        ip: None,
+        ..known
+    };
+    assert_same_device(&found, &expected);
+    // A device that does not exist is not an error.
+    assert_eq!(
+        store
+            .touch_device(device_id(9), at(500), at(1100), None)
+            .await,
+        Ok(())
+    );
+}
+
+/// SES-11: the list has the devices of the user that do not expire before `now`.
+pub async fn ses_11_list_devices_gives_the_devices_of_the_user_that_do_not_expire<
+    S: ConformanceStore,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let live = device(1, ada.id);
+    let ended = KnownDevice {
+        expires_at: at(50),
+        ..device(2, ada.id)
+    };
+    for row in [&live, &ended, &device(3, bob.id)] {
+        store.create_device(row).await.unwrap();
+    }
+    let listed = store.list_devices(ada.id, at(50)).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_same_device(&listed[0], &live);
+}
+
+/// SES-10: a user can delete only a device of that user.
+pub async fn ses_10_delete_device_deletes_only_a_device_of_the_user<S: ConformanceStore>(case: S) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let known = device(1, ada.id);
+    store.create_device(&known).await.unwrap();
+    assert_eq!(store.delete_device(bob.id, known.id).await, Ok(false));
+    assert_eq!(store.delete_device(ada.id, known.id).await, Ok(true));
+    assert_eq!(store.delete_device(ada.id, known.id).await, Ok(false));
+    assert!(store.list_devices(ada.id, at(1)).await.unwrap().is_empty());
+}

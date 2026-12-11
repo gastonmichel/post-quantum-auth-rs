@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes a new known device (SES-10).\n-- Parameters: $1 the identifier, $2 the user, $3 the token digest, $4 the label,\n-- $5 the client address as text, $6 the time of creation, $7 the time of the last use,\n-- $8 the expiry, $9 the \"skip second factor until\" time.\nINSERT INTO pqauth_devices (\n    id, user_id, token_digest, label, ip, created_at, last_used_at, expires_at,\n    skip_second_factor_until\n)\nVALUES ($1, $2, $3, $4, $5::text::inet, $6, $7, $8, $9)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bytea",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2d31203120fc583bb7d17e01f0d26c0ab8f5a10695edff9c1e0b633c85e179e2"
+}

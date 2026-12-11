@@ -51,19 +51,8 @@ API-8 not yet implemented: issue 21
 API-9 not yet implemented: issue 21
 API-11 not yet implemented: issue 39
 API-13 not yet implemented: issue 21
-STO-1 not yet implemented: issue 23
-STO-2 not yet implemented: issue 23
-STO-3 not yet implemented: issue 23
-STO-6 not yet implemented: issue 22
-STO-7 not yet implemented: issue 22
 STO-9 not yet implemented: issue 25
 STO-10 not yet implemented: issue 24
-STO-11 not yet implemented: issue 23
-STO-14 not yet implemented: issue 23
-STO-19 not yet implemented: issue 23
-STO-15 not yet implemented: issue 23
-STO-16 not yet implemented: issue 22
-STO-13 not yet implemented: issue 23
 ADP-1 not yet implemented: issue 21
 ADP-2 not yet implemented: issue 26
 ADP-3 not yet implemented: issue 26
@@ -80,7 +69,6 @@ ADP-15 not yet implemented: issue 30
 ADP-16 not yet implemented: issue 30
 ADP-18 not yet implemented: issue 40
 ADP-19 not yet implemented: issue 40
-QA-3 not yet implemented: issue 12
 QA-4 not yet implemented: issue 29
 QA-5 not yet implemented: issue 43
 CRD-1 not yet implemented: issue 27
