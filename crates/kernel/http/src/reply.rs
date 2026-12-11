@@ -59,7 +59,8 @@ impl ReplyContext<'_> {
         }
     }
 
-    /// Makes the problem response of `error`. It also clears a stale session cookie.
+    /// Makes the problem response of `error`. It also clears a stale session cookie,
+    /// or it sets the cookie of an extended persistent session again (SES-2).
     pub(crate) fn problem(&self, error: &AuthError) -> Response<Buffered> {
         self.problem_with_status(error, problem::status(error.code()))
     }
@@ -72,8 +73,20 @@ impl ReplyContext<'_> {
     ) -> Response<Buffered> {
         let mut response =
             problem::with_status(error, status, &self.settings.problem_base, self.request_id);
-        if self.clear_stale && self.browser() {
-            self.cookie(response.headers_mut(), SESSION_COOKIE, None, None);
+        match (self.refresh_until, self.cookie_credential) {
+            (Some(until), Some(token)) if self.browser() => {
+                let max_age = self.seconds_until(until);
+                self.cookie(
+                    response.headers_mut(),
+                    SESSION_COOKIE,
+                    Some(token.expose_secret()),
+                    Some(max_age),
+                );
+            }
+            _ if self.clear_stale && self.browser() => {
+                self.cookie(response.headers_mut(), SESSION_COOKIE, None, None);
+            }
+            _ => {}
         }
         response
     }

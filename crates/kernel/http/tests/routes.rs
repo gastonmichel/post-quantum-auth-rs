@@ -97,6 +97,38 @@ fn ses_2_a_session_that_is_not_persistent_has_a_cookie_with_no_max_age() {
     assert!(set_cookie(&response, SESSION).is_none());
 }
 
+#[test]
+fn ses_2_an_error_response_also_sets_the_cookie_of_an_extended_persistent_session_again() {
+    let world = World::new();
+    let mut browser = world.signed_in(world.user(1));
+    let token = browser.cookie(SESSION).unwrap().to_owned();
+    world.advance(NOT_FRESH);
+    let response = browser.send(&world, Method::GET, "/v1/sessions", "");
+    expect_problem(&response, 403, "reauthentication_required");
+    let cookie = set_cookie(&response, SESSION).unwrap();
+    assert_eq!(cookie.value, token);
+    assert_eq!(cookie.max_age, Some(7 * 24 * 60 * 60));
+}
+
+#[test]
+fn ses_2_an_error_response_clears_a_stale_session_cookie_and_does_not_set_it() {
+    let world = World::new();
+    let mut browser = Browser::default();
+    browser
+        .cookies
+        .insert(SESSION.to_owned(), String::from("pqs_unknown"));
+    let response = browser.send(&world, Method::GET, "/v1/sessions", "");
+    expect_problem(&response, 401, "unauthenticated");
+    let cookies: Vec<_> = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter(|value| value.to_str().unwrap().starts_with(SESSION))
+        .collect();
+    assert_eq!(cookies.len(), 1);
+    assert_eq!(set_cookie(&response, SESSION).unwrap().max_age, Some(0));
+}
+
 // DELETE /v1/session (SES-6)
 
 #[test]
