@@ -2,6 +2,7 @@ column pqauth_challenges.attempts bigint not null default none
 column pqauth_challenges.code_mac bytea null default none
 column pqauth_challenges.consumed_at timestamp with time zone null default none
 column pqauth_challenges.created_at timestamp with time zone not null default none
+column pqauth_challenges.denied_after_sign_in boolean null default none
 column pqauth_challenges.expires_at timestamp with time zone not null default none
 column pqauth_challenges.id uuid not null default none
 column pqauth_challenges.max_attempts bigint not null default none

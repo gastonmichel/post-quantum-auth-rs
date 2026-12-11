@@ -56,6 +56,10 @@ pub struct Challenge {
     pub expires_at: Timestamp,
     /// The time when a caller consumed the challenge, if a caller did.
     pub consumed_at: Option<Timestamp>,
+    /// The mark of a deny (SES-11). `None` if no deny marked the challenge.
+    /// `Some(true)` if a caller consumed the challenge before the deny, thus
+    /// if the sign-in completed. The kernel never writes it on creation.
+    pub denied_after_sign_in: Option<bool>,
 }
 
 /// The flow row of a pending sign-in (STO-12, the table `pqauth_pending_sign_ins`).
@@ -118,6 +122,25 @@ pub trait ChallengeStore: MaybeSend + MaybeSync {
         id: ChallengeId,
         now: Timestamp,
     ) -> BoxFuture<'_, Result<bool, StoreError>>;
+
+    /// Marks the challenge as denied and consumes it: one conditional update (SES-11).
+    ///
+    /// The update changes the row only if the challenge does not expire before
+    /// `now`. The first mark is `true` if `consumed_at` is set, and `false` if
+    /// not. A later update keeps the first mark. The update sets `consumed_at`
+    /// to `now` if it is not set. Thus no claim wins after the mark. Gives the
+    /// mark, or `None` for an unknown or expired challenge.
+    fn deny_challenge(
+        &self,
+        id: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Option<bool>, StoreError>>;
+
+    /// Marks each sign-in challenge of `user` as denied: one statement (SES-11).
+    ///
+    /// The statement applies the rules of `deny_challenge` to each challenge
+    /// of `user` with the purpose `sign_in_pending` or `device_confirmation`.
+    fn deny_sign_ins(&self, user: UserId, now: Timestamp) -> BoxFuture<'_, Result<(), StoreError>>;
 
     /// Counts one wrong answer: one conditional update (ARC-6, CRY-7).
     ///

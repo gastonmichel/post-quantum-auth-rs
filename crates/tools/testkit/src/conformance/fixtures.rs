@@ -137,6 +137,7 @@ pub(crate) fn challenge(n: u8, user: Option<UserId>) -> Challenge {
         created_at: at(0),
         expires_at: at(600),
         consumed_at: None,
+        denied_after_sign_in: None,
     }
 }
 

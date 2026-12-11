@@ -332,3 +332,92 @@ pub async fn cry_7_count_failure_stops_after_a_claim_and_at_the_expiry<S: Confor
     assert_eq!(store.count_failure(claimed.id, at(2)).await, Ok(false));
     assert_eq!(read_challenge(store, claimed.id).await.attempts, 0);
 }
+
+/// SES-11: the first deny keeps its mark and consumes the challenge. Then no claim wins.
+pub async fn ses_11_deny_challenge_keeps_the_first_mark_and_consumes_the_challenge<
+    S: ConformanceStore,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let open = given_pending(store, 1, ada.id).await;
+    assert_eq!(store.deny_challenge(open.id, at(10)).await, Ok(Some(false)));
+    assert_eq!(store.claim_challenge(open.id, at(11)).await, Ok(false));
+    assert_eq!(store.deny_challenge(open.id, at(20)).await, Ok(Some(false)));
+    let stored = read_challenge(store, open.id).await;
+    assert_eq!(stored.denied_after_sign_in, Some(false));
+    assert_eq!(stored.consumed_at, Some(at(10)));
+    let claimed = given_pending(store, 2, ada.id).await;
+    assert_eq!(store.claim_challenge(claimed.id, at(5)).await, Ok(true));
+    assert_eq!(
+        store.deny_challenge(claimed.id, at(10)).await,
+        Ok(Some(true))
+    );
+    let stored = read_challenge(store, claimed.id).await;
+    assert_eq!(stored.denied_after_sign_in, Some(true));
+    assert_eq!(stored.consumed_at, Some(at(5)));
+    let late = given_pending(store, 3, ada.id).await;
+    assert_eq!(store.deny_challenge(late.id, at(600)).await, Ok(None));
+    let stored = read_challenge(store, late.id).await;
+    assert_eq!(
+        (stored.denied_after_sign_in, stored.consumed_at),
+        (None, None)
+    );
+    let unknown = super::fixtures::challenge_id(9);
+    assert_eq!(store.deny_challenge(unknown, at(1)).await, Ok(None));
+}
+
+/// SES-11: one statement marks each open sign-in challenge of the user, and no other challenge.
+pub async fn ses_11_deny_sign_ins_marks_each_sign_in_challenge_of_the_user<S: ConformanceStore>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let open = given_pending(store, 1, ada.id).await;
+    let claimed = given_pending(store, 2, ada.id).await;
+    assert_eq!(store.claim_challenge(claimed.id, at(5)).await, Ok(true));
+    let confirmation = Challenge {
+        purpose: ChallengePurpose::DeviceConfirmation,
+        ..challenge(3, Some(ada.id))
+    };
+    store
+        .create_pending_sign_in(&confirmation, &pending(None, 103))
+        .await
+        .unwrap();
+    let reset = Challenge {
+        purpose: ChallengePurpose::PasswordReset,
+        ..challenge(4, Some(ada.id))
+    };
+    store
+        .create_pending_sign_in(&reset, &pending(None, 104))
+        .await
+        .unwrap();
+    let other = given_pending(store, 5, bob.id).await;
+    let expired = Challenge {
+        expires_at: at(10),
+        ..challenge(6, Some(ada.id))
+    };
+    store
+        .create_pending_sign_in(&expired, &pending(None, 106))
+        .await
+        .unwrap();
+    assert_eq!(store.deny_sign_ins(ada.id, at(10)).await, Ok(()));
+    let marks = [
+        (open.id, Some(false), Some(at(10))),
+        (claimed.id, Some(true), Some(at(5))),
+        (confirmation.id, Some(false), Some(at(10))),
+        (reset.id, None, None),
+        (other.id, None, None),
+        (expired.id, None, None),
+    ];
+    for (id, mark, consumed) in marks {
+        let stored = read_challenge(store, id).await;
+        assert_eq!(
+            (stored.denied_after_sign_in, stored.consumed_at),
+            (mark, consumed),
+            "{id}"
+        );
+    }
+}

@@ -8,7 +8,7 @@ use pqauth_store_sql::rules::{
     factors_from_text, factors_text, method_from_text, method_text, purpose_from_text,
     strength_from_text, strength_text,
 };
-use pqauth_types::{ChallengeId, Timestamp};
+use pqauth_types::{ChallengeId, Timestamp, UserId};
 use sqlx::SqliteExecutor;
 
 use crate::convert::{
@@ -92,6 +92,7 @@ impl SqliteStore {
             created_at: timestamp(row.created_at)?,
             expires_at: timestamp(row.expires_at)?,
             consumed_at: optional_timestamp(row.consumed_at)?,
+            denied_after_sign_in: row.denied_after_sign_in.map(flag).transpose()?,
         };
         let pending = PendingSignIn {
             first: MethodRecord {
@@ -160,6 +161,37 @@ impl ChallengeStore for SqliteStore {
                     .await
                     .map_err(|e| store_error(&e))?;
             Ok(result.rows_affected() == 1)
+        })
+    }
+
+    fn deny_challenge(
+        &self,
+        challenge: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Option<bool>, StoreError>> {
+        Box::pin(async move {
+            let now = now.unix_micros();
+            let mark = sqlx::query_file_scalar!(
+                "sql/kernel/challenge_deny.sql",
+                now,
+                text(challenge),
+                now
+            )
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            mark.map(flag).transpose()
+        })
+    }
+
+    fn deny_sign_ins(&self, user: UserId, now: Timestamp) -> BoxFuture<'_, Result<(), StoreError>> {
+        Box::pin(async move {
+            let now = now.unix_micros();
+            sqlx::query_file!("sql/kernel/challenges_deny_user.sql", now, text(user), now)
+                .execute(&self.pool)
+                .await
+                .map_err(|e| store_error(&e))?;
+            Ok(())
         })
     }
 

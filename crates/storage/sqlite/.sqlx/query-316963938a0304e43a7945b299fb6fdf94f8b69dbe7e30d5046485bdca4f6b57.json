@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Marks a challenge as denied and consumes it, with one conditional update (SES-11).\n-- The first mark is 1 if a caller consumed the challenge before the deny. A later\n-- update keeps the first mark. After the update, no claim wins.\n-- Each SET expression reads the values of the row before the update.\n-- Parameters: ? the time now, ? the identifier, ? the time now.\nUPDATE pqauth_challenges\nSET denied_after_sign_in = COALESCE(denied_after_sign_in, consumed_at IS NOT NULL),\n    consumed_at = COALESCE(consumed_at, ?)\nWHERE id = ? AND expires_at > ?\nRETURNING denied_after_sign_in AS \"denied_after_sign_in!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "denied_after_sign_in!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "denied_after_sign_in"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "316963938a0304e43a7945b299fb6fdf94f8b69dbe7e30d5046485bdca4f6b57"
+}

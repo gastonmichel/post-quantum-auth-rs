@@ -4,4 +4,4 @@
 # A migration file never changes after a release. A test of this crate compares each
 # file with this list. When you add a migration file, add its line here.
 kernel 1 05e32ec9b73b63a58521b21ad125e00e8ae42f6aa511beca7d35f7644f3bb21c
-kernel 2 bdcc57652a8864daefe6992670d10fe238cd9a2e8566197ef0e927b6d59a8226
+kernel 2 0b179ece838f9497416dc5316b8c1db95eb17463f6f430dcf54035ef7f1b3576

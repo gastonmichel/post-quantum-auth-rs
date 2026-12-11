@@ -671,6 +671,18 @@ impl ChallengeStore for NoUserLookup {
     ) -> BoxFuture<'_, Result<bool, StoreError>> {
         self.0.expire_challenge(id, now)
     }
+
+    fn deny_challenge(
+        &self,
+        id: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Option<bool>, StoreError>> {
+        self.0.deny_challenge(id, now)
+    }
+
+    fn deny_sign_ins(&self, user: UserId, now: Timestamp) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.0.deny_sign_ins(user, now)
+    }
 }
 
 impl DeviceStore for NoUserLookup {

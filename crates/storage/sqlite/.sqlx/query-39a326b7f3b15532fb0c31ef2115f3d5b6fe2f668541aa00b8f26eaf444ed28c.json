@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Marks each sign-in challenge of a user as denied, with one statement (SES-11).\n-- The rules are the rules of challenge_deny.sql.\n-- Parameters: ? the time now, ? the user, ? the time now.\nUPDATE pqauth_challenges\nSET denied_after_sign_in = COALESCE(denied_after_sign_in, consumed_at IS NOT NULL),\n    consumed_at = COALESCE(consumed_at, ?)\nWHERE user_id = ?\n    AND purpose IN ('sign_in_pending', 'device_confirmation')\n    AND expires_at > ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "39a326b7f3b15532fb0c31ef2115f3d5b6fe2f668541aa00b8f26eaf444ed28c"
+}

@@ -8,7 +8,7 @@ use core::net::IpAddr;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use pqauth_core::challenge::{Challenge, ChallengeStore, PendingSignIn};
+use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore, PendingSignIn};
 use pqauth_core::device::{DeviceStore, KnownDevice};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, SessionStore};
@@ -440,6 +440,35 @@ impl ChallengeStore for MemoryStore {
         ready(Ok(true))
     }
 
+    fn deny_challenge(
+        &self,
+        id: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Option<bool>, StoreError>> {
+        let mut state = self.lock();
+        let mark = state
+            .challenges
+            .get_mut(&id)
+            .filter(|c| c.expires_at > now)
+            .map(|c| deny(c, now));
+        ready(Ok(mark))
+    }
+
+    fn deny_sign_ins(&self, user: UserId, now: Timestamp) -> BoxFuture<'_, Result<(), StoreError>> {
+        let mut state = self.lock();
+        for challenge in state.challenges.values_mut().filter(|c| {
+            c.user_id == Some(user)
+                && c.expires_at > now
+                && matches!(
+                    c.purpose,
+                    ChallengePurpose::SignInPending | ChallengePurpose::DeviceConfirmation
+                )
+        }) {
+            deny(challenge, now);
+        }
+        ready(Ok(()))
+    }
+
     fn count_failure(
         &self,
         id: ChallengeId,
@@ -464,6 +493,15 @@ impl ChallengeStore for MemoryStore {
         }
         ready(Ok(true))
     }
+}
+
+/// Writes the deny mark of SES-11 on `challenge`, and gives the mark.
+fn deny(challenge: &mut Challenge, now: Timestamp) -> bool {
+    let mark = *challenge
+        .denied_after_sign_in
+        .get_or_insert(challenge.consumed_at.is_some());
+    challenge.consumed_at.get_or_insert(now);
+    mark
 }
 
 impl DeviceStore for MemoryStore {
@@ -558,7 +596,6 @@ impl DeviceStore for MemoryStore {
 mod tests {
     use super::*;
     use crate::now_or_never;
-    use pqauth_core::challenge::ChallengePurpose;
     use pqauth_core::session::{AuthMethod, Strength};
 
     fn at(seconds: i64) -> Timestamp {
@@ -576,6 +613,7 @@ mod tests {
             created_at: at(0),
             expires_at: at(600),
             consumed_at: None,
+            denied_after_sign_in: None,
         }
     }
 

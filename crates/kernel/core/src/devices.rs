@@ -123,6 +123,7 @@ async fn send_forced_reset(cx: &Cx<'_>, user: &User, now: Timestamp) -> Result<(
         created_at: now,
         expires_at,
         consumed_at: None,
+        denied_after_sign_in: None,
     };
     auth.store().create_challenge(&challenge).await?;
     let message = ForcedPasswordReset {

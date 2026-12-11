@@ -4,7 +4,7 @@
 -- Parameters: ? the identifier of the challenge.
 SELECT
     c.id, c.purpose, c.user_id, c.secret_digest, c.attempts, c.max_attempts,
-    c.created_at, c.expires_at, c.consumed_at,
+    c.created_at, c.expires_at, c.consumed_at, c.denied_after_sign_in,
     p.first_method, p.first_strength, p.first_at, p.persistent,
     p.known_device_id, p.binding_digest, p.factors
 FROM pqauth_challenges AS c

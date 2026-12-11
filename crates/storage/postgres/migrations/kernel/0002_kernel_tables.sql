@@ -59,6 +59,7 @@ CREATE TABLE pqauth_challenges (
     max_attempts bigint NOT NULL CHECK (max_attempts >= 0),
     expires_at timestamptz NOT NULL,
     consumed_at timestamptz,
+    denied_after_sign_in boolean,
     created_at timestamptz NOT NULL
 );
 

@@ -408,6 +408,7 @@ async fn start_challenge(
         created_at: now,
         expires_at,
         consumed_at: None,
+        denied_after_sign_in: None,
     };
     let row = PendingSignIn {
         first: pending.first,

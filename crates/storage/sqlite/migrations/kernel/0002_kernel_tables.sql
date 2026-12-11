@@ -60,6 +60,7 @@ CREATE TABLE pqauth_challenges (
     max_attempts INTEGER NOT NULL CHECK (max_attempts >= 0),
     expires_at INTEGER NOT NULL,
     consumed_at INTEGER,
+    denied_after_sign_in INTEGER CHECK (denied_after_sign_in IN (0, 1)),
     created_at INTEGER NOT NULL
 ) STRICT;
 
