@@ -16,6 +16,7 @@ use pqauth_core::contracts::{Authenticated, Contracts, CredentialLock, FactorKin
 use pqauth_core::device::DEVICE_COOKIE;
 use pqauth_core::devices::{DenySignInInput, deny_sign_in, list_devices, revoke_device};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
+use pqauth_core::hooks::{HookDecision, HookError, Hooks, SignInCompleting};
 use pqauth_core::mail::OutboundEmail;
 use pqauth_core::operation::{OperationId, Reply, SessionEffect};
 use pqauth_core::ports::BoxFuture;
@@ -26,7 +27,7 @@ use pqauth_core::sign_in::{
     verify_challenge,
 };
 use pqauth_core::user::User;
-use pqauth_core::{AuthError, Caller, Cx, ErrorCode, Transport};
+use pqauth_core::{Auth, AuthError, Caller, Cx, ErrorCode, Transport};
 use pqauth_testkit::{FakeSpawner, TestPorts, now_or_never};
 use pqauth_types::{ChallengeId, Email, Secret, UserId};
 use world::{EventLog, GOOD_CODE, Listening, TwoFactor, World, caller_with_binding};
@@ -788,4 +789,84 @@ fn ses_11_a_deny_with_an_expired_link_does_nothing() {
     assert_eq!(world.ports.store.session_count(user), 1);
     world.ports.spawner.run_until_idle();
     assert_eq!(world.ports.outbox.messages().len(), sent);
+}
+
+/// A hook that runs the deny of a stored link in `sign_in_completing`, one time.
+///
+/// Thus the deny runs after the confirmation claimed the challenge, and
+/// before the kernel writes the session.
+#[derive(Clone, Default)]
+struct DenyInHook {
+    pending: Arc<Mutex<Option<(Auth, ChallengeId, String)>>>,
+    result: Arc<Mutex<Option<Result<(), ErrorCode>>>>,
+}
+
+impl Hooks for DenyInHook {
+    fn sign_in_completing<'a>(
+        &'a self,
+        _sign_in: &'a SignInCompleting,
+    ) -> BoxFuture<'a, Result<HookDecision, HookError>> {
+        let pending = self.pending.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some((auth, id, token)) = pending {
+                let cx = Cx::new(&auth, Caller::default());
+                let input = DenySignInInput { token };
+                let result = deny_sign_in(&cx, id, &input).await;
+                *self.result.lock().unwrap() = Some(result.map(|_| ()).map_err(|e| e.code()));
+            }
+            Ok(HookDecision::Continue(()))
+        })
+    }
+}
+
+#[test]
+fn ses_11_a_deny_during_the_confirmation_leaves_no_session_and_no_device() {
+    let hook = DenyInHook::default();
+    let world = World::with({
+        let hook = hook.clone();
+        move |builder| builder.hooks(hook)
+    });
+    let user = world.user(1);
+    let mut attacker = Browser::default();
+    sign_in(&world, &mut attacker, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    *hook.pending.lock().unwrap() = Some((world.auth.clone(), id, token.clone()));
+    let error = confirm(&world, &mut attacker, id, &token).unwrap_err();
+    assert_eq!(*hook.result.lock().unwrap(), Some(Ok(())));
+    assert_eq!(error.code(), ErrorCode::ChallengeConsumed);
+    assert_eq!(world.ports.store.session_count(user), 0);
+    assert!(world.ports.store.devices(user).is_empty());
+}
+
+#[test]
+fn ses_11_a_deny_during_the_second_factor_leaves_no_session_and_no_device() {
+    let hook = DenyInHook::default();
+    let world = World::with({
+        let hook = hook.clone();
+        move |builder| builder.feature(TwoFactor).hooks(hook)
+    });
+    let user = world.user(1);
+    let mut attacker = Browser::default();
+    sign_in(&world, &mut attacker, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    let body = confirm(&world, &mut attacker, id, &token).unwrap();
+    let body = serde_json::to_value(&body).unwrap();
+    let second: ChallengeId = body["challenge"]["id"].as_str().unwrap().parse().unwrap();
+    *hook.pending.lock().unwrap() = Some((world.auth.clone(), id, token));
+    let cx = world.cx(attacker.caller());
+    let input = VerifyChallengeInput {
+        method: FactorKind::Totp,
+        token: None,
+    };
+    let result = now_or_never(verify_challenge(
+        &cx,
+        second,
+        &input,
+        RawInput { body: GOOD_CODE },
+    ))
+    .unwrap();
+    assert_eq!(*hook.result.lock().unwrap(), Some(Ok(())));
+    assert_eq!(result.unwrap_err().code(), ErrorCode::ChallengeConsumed);
+    assert_eq!(world.ports.store.session_count(user), 0);
+    assert!(world.ports.store.devices(user).is_empty());
 }
