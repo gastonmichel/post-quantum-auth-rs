@@ -75,6 +75,16 @@ pub trait SessionEnricher: MaybeSend + MaybeSync {
     ) -> BoxFuture<'a, Result<(), AuthError>>;
 }
 
+/// A lock for the first factors of a user, after the user denies a sign-in (ARC-5, SES-11).
+///
+/// The credentials feature and each feature that holds a first factor
+/// register this contract. The kernel calls it before it sends the reset
+/// link. If it fails, the deny fails, and the client can send it again.
+pub trait CredentialLock: MaybeSend + MaybeSync {
+    /// Makes the first factors of `user` that this feature holds unusable until a reset.
+    fn lock<'a>(&'a self, cx: &'a Cx<'a>, user: UserId) -> BoxFuture<'a, Result<(), AuthError>>;
+}
+
 /// A listener for kernel events (ARC-5).
 pub trait Listener: MaybeSend + MaybeSync {
     /// Receives one kernel event.
@@ -184,9 +194,6 @@ pub enum KernelEvent {
     SessionRevoked(SessionId),
     /// The password of a user changed.
     PasswordChanged(UserId),
-    /// The password of the user must not be usable until a reset (SES-11).
-    /// The credentials feature listens for this event and sets `reset_required_at`.
-    PasswordResetRequired(UserId),
     /// The user said "this was not me" for a sign-in on an unknown browser.
     /// A different person knows the password (SES-11). This is a security event.
     SignInDenied(UserId),
@@ -199,6 +206,7 @@ pub struct Contracts {
     factor_verifiers: Vec<Arc<dyn FactorVerifier>>,
     credential_resolvers: Vec<Arc<dyn CredentialResolver>>,
     session_enrichers: Vec<Arc<dyn SessionEnricher>>,
+    credential_locks: Vec<Arc<dyn CredentialLock>>,
     listeners: Vec<Arc<dyn Listener>>,
 }
 
@@ -221,6 +229,11 @@ impl Contracts {
     /// Registers a session enricher.
     pub fn session_enricher(&mut self, enricher: Arc<dyn SessionEnricher>) {
         self.session_enrichers.push(enricher);
+    }
+
+    /// Registers a credential lock.
+    pub fn credential_lock(&mut self, lock: Arc<dyn CredentialLock>) {
+        self.credential_locks.push(lock);
     }
 
     /// Registers a listener.
@@ -250,6 +263,12 @@ impl Contracts {
     #[must_use]
     pub fn session_enrichers(&self) -> &[Arc<dyn SessionEnricher>] {
         &self.session_enrichers
+    }
+
+    /// Gives the credential locks, in the sequence of registration.
+    #[must_use]
+    pub fn credential_locks(&self) -> &[Arc<dyn CredentialLock>] {
+        &self.credential_locks
     }
 
     /// Gives the listeners, in the sequence of registration.

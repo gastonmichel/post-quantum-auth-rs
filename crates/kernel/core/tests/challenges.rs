@@ -13,6 +13,7 @@ use core::time::Duration;
 
 use pqauth_core::contracts::{Authenticated, FactorKind};
 use pqauth_core::feature::RawInput;
+use pqauth_core::limits::{Limit, RateLimits};
 use pqauth_core::operation::{Reply, SessionEffect};
 use pqauth_core::session::{AuthMethod, Strength};
 use pqauth_core::sign_in::{
@@ -286,7 +287,8 @@ fn cry_7_each_wrong_answer_counts_and_the_fifth_cancels_the_challenge() {
 
 #[test]
 fn arc_6_when_n_callers_answer_one_challenge_at_the_same_time_exactly_one_gets_a_session() {
-    let world = two_factor_world();
+    // ARC-7: the identifier limit is larger than the count of callers.
+    let world = identifier_limit_world(100);
     let user = world.user(1);
     let (id, binding, _) = pending_challenge(&world, user);
     let barrier = std::sync::Barrier::new(12);
@@ -347,4 +349,56 @@ fn session_of(reply: Reply<SignInOutput>) -> String {
         panic!("the reply does not issue the session");
     };
     issued.token.expose_secret().to_owned()
+}
+
+fn identifier_limit_world(max: u64) -> World {
+    World::with(|builder| {
+        builder.feature(TwoFactor).rate_limits(RateLimits {
+            identifier: Limit::new(max, Duration::from_mins(1)),
+            ..RateLimits::default()
+        })
+    })
+}
+
+#[test]
+fn arc_7_the_kernel_calls_the_identifier_limit_before_the_verifier_on_challenge_verification() {
+    let world = identifier_limit_world(2);
+    let user = world.user(1);
+    let (id, binding, _) = pending_challenge(&world, user);
+    for _ in 0..2 {
+        let result = verify(&world, caller_with_binding(&binding), id, b"000000");
+        assert_eq!(code_of(result), ErrorCode::InvalidCredentials);
+    }
+    let error = verify(&world, caller_with_binding(&binding), id, GOOD_CODE).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::RateLimited);
+    assert_eq!(error.retry_after(), Some(Duration::from_mins(1)));
+    assert_eq!(world.ports.store.challenge(id).unwrap().attempts, 2);
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+#[test]
+fn arc_7_a_new_challenge_for_the_same_user_gives_no_more_verifications() {
+    let world = identifier_limit_world(2);
+    let user = world.user(1);
+    let (first, binding, _) = pending_challenge(&world, user);
+    for _ in 0..2 {
+        let result = verify(&world, caller_with_binding(&binding), first, b"000000");
+        assert_eq!(code_of(result), ErrorCode::InvalidCredentials);
+    }
+    let (second, binding, _) = pending_challenge(&world, user);
+    let result = verify(&world, caller_with_binding(&binding), second, GOOD_CODE);
+    assert_eq!(code_of(result), ErrorCode::RateLimited);
+    assert_eq!(world.ports.store.challenge(second).unwrap().attempts, 0);
+}
+
+#[test]
+fn arc_7_a_wrong_binding_does_not_count_on_the_identifier_limit() {
+    let world = identifier_limit_world(1);
+    let user = world.user(1);
+    let (id, binding, _) = pending_challenge(&world, user);
+    for _ in 0..3 {
+        let result = verify(&world, caller_with_binding("wrong"), id, GOOD_CODE);
+        assert_eq!(code_of(result), ErrorCode::NotFound);
+    }
+    assert!(verify(&world, caller_with_binding(&binding), id, GOOD_CODE).is_ok());
 }

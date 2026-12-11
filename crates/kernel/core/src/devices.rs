@@ -40,15 +40,17 @@ impl fmt::Debug for DenySignInInput {
 /// The "this was not me" option of a confirmation link (SES-11).
 ///
 /// Only the holder of the link token can use it. The kernel cancels the
-/// challenge and emits `SignInDenied`. It emits `PasswordResetRequired`, and
-/// the credentials feature then marks the password as not usable. Last, it
-/// sends a reset link in a `ForcedPasswordReset` message. The current
-/// sessions of the user stay.
+/// challenge. Then it calls each `CredentialLock` (ARC-5), and each feature
+/// makes the first factors of the user unusable until a reset. Then it emits
+/// `SignInDenied` for the audit record. Last, it sends a reset link in a
+/// `ForcedPasswordReset` message. The current sessions of the user stay.
 ///
 /// # Errors
 ///
 /// Returns `not_found` for an unknown challenge or a wrong link token, the
-/// error of a listener, `unavailable` with no mailer, or an internal error.
+/// error of a credential lock or of a listener, `unavailable` with no
+/// mailer, or an internal error. If a credential lock fails, the kernel
+/// sends no message, and the client can send the deny again.
 pub async fn deny_sign_in(
     cx: &Cx<'_>,
     id: ChallengeId,
@@ -68,7 +70,9 @@ pub async fn deny_sign_in(
         return Err(AuthError::new(ErrorCode::NotFound));
     };
     auth.store().claim_challenge(id, now).await?;
-    emit(cx, &KernelEvent::PasswordResetRequired(user_id)).await?;
+    for lock in auth.contracts().credential_locks() {
+        lock.lock(cx, user_id).await?;
+    }
     emit(cx, &KernelEvent::SignInDenied(user_id)).await?;
     if let Some(user) = auth.store().find_user(user_id).await? {
         send_forced_reset(cx, &user, now).await?;

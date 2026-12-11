@@ -6,16 +6,17 @@
 
 use core::time::Duration;
 
-use pqauth_types::{Timestamp, UserId};
+use pqauth_types::{MessageId, Timestamp, UserId};
 use serde::Serialize;
 
 use crate::context::Cx;
 use crate::counters::Counted;
 use crate::error::{AuthError, ErrorCode};
 use crate::events::{Actor, Event, EventKind, Outcome, record};
-use crate::kernel::{after, now, until};
+use crate::kernel::{after, new_id, now, until};
+use crate::mail::{OutboundEmail, RequestData, SignInLocked};
 use crate::route::RateClass;
-use crate::sign_in::known_device;
+use crate::sign_in::{known_device, send_mail};
 
 /// A maximum count of requests in a fixed window (ARC-7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,19 +119,19 @@ impl RateLimits {
 /// Counts one request of the class `class` from the client address of the caller (ARC-7).
 ///
 /// The binding calls this function before it parses the body. When the
-/// kernel does not know the client address, all requests of a class share
-/// one counter.
+/// kernel does not know the client address, the kernel refuses the request
+/// and counts nothing. Thus one person cannot stop a class for all users.
 ///
 /// # Errors
 ///
+/// Returns `validation_failed` when the caller has no client address.
 /// Returns `rate_limited` with the time for `Retry-After` when the count is
 /// over the limit of the class.
 pub async fn limit_address(cx: &Cx<'_>, class: RateClass) -> Result<(), AuthError> {
     let (limit, name, scope) = cx.auth().rate_limits().of(class);
-    let address = cx
-        .caller()
-        .client_address
-        .map_or_else(|| String::from("unknown"), |address| address.to_string());
+    let Some(address) = cx.caller().client_address else {
+        return Err(AuthError::new(ErrorCode::ValidationFailed));
+    };
     count(cx, &format!("pqauth:rate:{name}:{address}"), limit, scope).await
 }
 
@@ -195,7 +196,11 @@ pub async fn limit_identifier(cx: &Cx<'_>, identifier: &str) -> Result<(), AuthE
 ///
 /// `user` is the account of `identifier`, or `None` when no account exists.
 /// For each new lock, the kernel emits one `sign_in_locked` event with
-/// `user` as the subject.
+/// `user` as the subject. If the address of `user` is verified, the kernel
+/// also sends one `SignInLocked` message (ADP-20).
+///
+/// The kernel emits the event before it sends the message. If the kernel
+/// cannot send the message, it continues and sends nothing (ARC-11).
 ///
 /// # Errors
 ///
@@ -218,6 +223,17 @@ pub async fn count_password_failure(
         if lock_end(cx, &key, now).await.is_some() {
             return Ok(());
         }
+        // ARC-7: one notice for each new lock. Many callers can read "no
+        // lock" at the same time. Only the caller that gets the count 1 of
+        // the claim starts the lock. The claim ends with the lock.
+        let claim = cx
+            .auth()
+            .counters()
+            .increment(&format!("pqauth:lock-claim:{identifier}"), policy.duration)
+            .await;
+        if alert(cx, claim).await != 1 {
+            return Ok(());
+        }
         let end = after(now, policy.duration)?;
         let value = end.unix_micros().to_be_bytes();
         let set = cx
@@ -231,8 +247,47 @@ pub async fn count_password_failure(
             locked = locked.subject(user);
         }
         record(cx, locked).await;
+        if let Some(user) = user {
+            // ARC-11: a notification has no delivery guarantee. A failed
+            // notice does not hide the result of the wrong password.
+            let _ = notify_lock(cx, user, now, end).await;
+        }
     }
     Ok(())
+}
+
+/// Sends the `SignInLocked` message to `user`, if the address of `user` is verified (ARC-7, ADP-20).
+///
+/// With no mailer, the kernel sends nothing.
+async fn notify_lock(
+    cx: &Cx<'_>,
+    user: UserId,
+    now: Timestamp,
+    end: Timestamp,
+) -> Result<(), AuthError> {
+    let auth = cx.auth();
+    if auth.mailer().is_none() {
+        return Ok(());
+    }
+    let Some(user) = auth.store().find_user(user).await? else {
+        return Ok(());
+    };
+    let (Some(email), Some(_)) = (user.email, user.email_verified_at) else {
+        return Ok(());
+    };
+    let message = SignInLocked {
+        to: email,
+        locale: cx.caller().locale.clone(),
+        message_id: new_id(auth, now, MessageId::new)?,
+        display_name: user.name,
+        occurred_at: now,
+        locked_until: end,
+        request: RequestData {
+            client_address: cx.caller().client_address,
+            user_agent: cx.caller().user_agent.clone(),
+        },
+    };
+    send_mail(cx, OutboundEmail::SignInLocked(message))
 }
 
 /// Refuses password sign-in for a locked `identifier` on an unknown browser (ARC-7, SES-10).
