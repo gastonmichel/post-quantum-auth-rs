@@ -5,4 +5,5 @@ pub mod graph;
 pub mod postgres;
 pub mod records;
 pub mod records_files;
+pub mod sqlite;
 pub mod store_package;

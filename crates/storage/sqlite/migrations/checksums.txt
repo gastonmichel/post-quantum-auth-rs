@@ -1,0 +1,6 @@
+# The committed checksums of the migration files (STO-7, QA-12).
+#
+# Each line is the namespace, the version and the SHA-256 digest of the file in hex.
+# A migration file never changes after a release. A test of this crate compares each
+# file with this list. When you add a migration file, add its line here.
+kernel 1 cbe01ef7004d97cafc6b2088833108b0b75f6df48e79660a914748373b9ba0d7

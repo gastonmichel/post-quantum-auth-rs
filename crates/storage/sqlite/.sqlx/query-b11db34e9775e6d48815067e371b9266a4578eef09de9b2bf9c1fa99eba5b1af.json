@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Adds one to a counter, in a window that starts at the first increment (STO-8).\n-- When the window of the row ended, the count starts again at one in a new window.\n-- Each expression of SET reads the values of the row before the update.\n-- Parameters: ? the key, ? the end of a new window, ? the time now, ? the time now.\n-- Returns the count after the increment.\nINSERT INTO pqauth_counters (key, count, window_end)\nVALUES (?, 1, ?)\nON CONFLICT (key) DO UPDATE SET\n    count = CASE\n        WHEN pqauth_counters.window_end <= ? THEN 1\n        ELSE pqauth_counters.count + 1\n    END,\n    window_end = CASE\n        WHEN pqauth_counters.window_end <= ? THEN excluded.window_end\n        ELSE pqauth_counters.window_end\n    END\nRETURNING count\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "count",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_counters",
+            "name": "count"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b11db34e9775e6d48815067e371b9266a4578eef09de9b2bf9c1fa99eba5b1af"
+}
