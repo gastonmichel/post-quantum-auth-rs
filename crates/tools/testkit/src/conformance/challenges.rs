@@ -164,6 +164,37 @@ pub async fn sto_14_a_pending_sign_in_with_an_unknown_device_is_refused<S: Confo
     assert_eq!(store.create_challenge(&row).await, Ok(()));
 }
 
+/// STO-19: a deleted user looks like no user. Its pending sign-in is not found and its challenge cannot be claimed.
+pub async fn sto_19_a_challenge_of_a_deleted_user_is_not_found_and_cannot_be_claimed<
+    S: ConformanceStore,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let deleted = given_pending(store, 1, ada.id).await;
+    let other = given_pending(store, 2, bob.id).await;
+    case.mark_user_deleted(ada.id, at(1)).await;
+    assert!(
+        store
+            .find_pending_sign_in(deleted.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(store.claim_challenge(deleted.id, at(2)).await, Ok(false));
+    // The challenge of a user that is not deleted stays usable.
+    assert!(
+        store
+            .find_pending_sign_in(other.id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(store.claim_challenge(other.id, at(2)).await, Ok(true));
+}
+
 /// ARC-6: when N callers claim one challenge at the same time, exactly one wins.
 pub async fn arc_6_exactly_one_of_n_concurrent_claims_wins<S: ConformanceStore>(case: S) {
     let store = case.store();

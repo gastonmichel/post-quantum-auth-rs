@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "-- Finds a challenge and its pending sign-in row, with one join (STO-12, STO-15).\n-- The row comes back also if it expired or a caller consumed it.\n-- Parameters: $1 the identifier of the challenge.\nSELECT\n    c.id, c.purpose, c.user_id, c.secret_digest, c.attempts, c.max_attempts,\n    c.created_at, c.expires_at, c.consumed_at,\n    p.first_method, p.first_strength, p.first_at, p.persistent,\n    p.known_device_id, p.binding_digest\nFROM pqauth_challenges AS c\nJOIN pqauth_pending_sign_ins AS p ON p.challenge_id = c.id\nWHERE c.id = $1\n",
+  "query": "-- Finds a challenge and its pending sign-in row, with one join (STO-12, STO-15).\n-- The row comes back also if it expired or a caller consumed it.\n-- A challenge of a deleted user gives no row (STO-19).\n-- Parameters: $1 the identifier of the challenge.\nSELECT\n    c.id, c.purpose, c.user_id, c.secret_digest, c.attempts, c.max_attempts,\n    c.created_at, c.expires_at, c.consumed_at,\n    p.first_method, p.first_strength, p.first_at, p.persistent,\n    p.known_device_id, p.binding_digest\nFROM pqauth_challenges AS c\nJOIN pqauth_pending_sign_ins AS p ON p.challenge_id = c.id\nWHERE c.id = $1\n    AND (\n        c.user_id IS NULL\n        OR EXISTS (\n            SELECT 1 FROM pqauth_users AS u\n            WHERE u.id = c.user_id AND u.deleted_at IS NULL\n        )\n    )\n",
   "describe": {
     "columns": [
       {
@@ -192,5 +192,5 @@
       false
     ]
   },
-  "hash": "65c217acea98844e8d5afcae252458fc0c5c014074e2c25e5c270bb4d0d4a932"
+  "hash": "476678dea7e10e75f7d0a2c333d4105a855088cc8a9cd58f63789ea9b44861c4"
 }

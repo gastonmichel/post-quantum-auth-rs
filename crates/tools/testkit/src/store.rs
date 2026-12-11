@@ -46,6 +46,13 @@ impl State {
             .map(|row| &row.user)
     }
 
+    /// Gives `false` if the challenge has a user that is deleted (STO-19).
+    fn challenge_user_is_live(&self, challenge: &Challenge) -> bool {
+        challenge
+            .user_id
+            .is_none_or(|user| self.live_user(user).is_some())
+    }
+
     /// The constraints of a new challenge row: a new identifier, a new secret digest
     /// (STO-3), and a user that exists, as the foreign key of the schema (STO-14).
     fn challenge_is_valid(&self, challenge: &Challenge) -> bool {
@@ -389,6 +396,7 @@ impl ChallengeStore for MemoryStore {
         let found = state
             .challenges
             .get(&id)
+            .filter(|c| state.challenge_user_is_live(c))
             .zip(state.pending.get(&id))
             .map(|(challenge, pending)| (challenge.clone(), pending.clone()));
         ready(Ok(found))
@@ -400,7 +408,15 @@ impl ChallengeStore for MemoryStore {
         now: Timestamp,
     ) -> BoxFuture<'_, Result<bool, StoreError>> {
         let mut state = self.lock();
-        let Some(challenge) = state.challenges.get_mut(&id).filter(|c| open(c, now)) else {
+        let live = state
+            .challenges
+            .get(&id)
+            .is_some_and(|c| state.challenge_user_is_live(c));
+        let Some(challenge) = state
+            .challenges
+            .get_mut(&id)
+            .filter(|c| live && open(c, now))
+        else {
             return ready(Ok(false));
         };
         challenge.consumed_at = Some(now);

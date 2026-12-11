@@ -1,5 +1,6 @@
 -- Finds a challenge and its pending sign-in row, with one join (STO-12, STO-15).
 -- The row comes back also if it expired or a caller consumed it.
+-- A challenge of a deleted user gives no row (STO-19).
 -- Parameters: $1 the identifier of the challenge.
 SELECT
     c.id, c.purpose, c.user_id, c.secret_digest, c.attempts, c.max_attempts,
@@ -9,3 +10,10 @@ SELECT
 FROM pqauth_challenges AS c
 JOIN pqauth_pending_sign_ins AS p ON p.challenge_id = c.id
 WHERE c.id = $1
+    AND (
+        c.user_id IS NULL
+        OR EXISTS (
+            SELECT 1 FROM pqauth_users AS u
+            WHERE u.id = c.user_id AND u.deleted_at IS NULL
+        )
+    )
