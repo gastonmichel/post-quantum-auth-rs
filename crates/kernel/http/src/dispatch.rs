@@ -1,0 +1,217 @@
+//! The route table and the call of the operation of a route (API-1, API-10).
+
+use pqauth_core::devices::{DenySignInInput, deny_sign_in, list_devices, revoke_device};
+use pqauth_core::feature::{Feature, RawInput};
+use pqauth_core::kernel_routes::{
+    DenySignIn, GetSession, KERNEL_ROUTES, ListDevices, ListSessions, Reauthenticate, RevokeDevice,
+    RevokeSession, RevokeSessions, SignOut, VerifyChallenge,
+};
+use pqauth_core::operation::{Effects, Operation, Reply};
+use pqauth_core::route::{InputSource, Method, Route};
+use pqauth_core::sessions::{
+    ReauthenticateInput, RevokeSessionsInput, get_session, list_sessions, reauthenticate,
+    revoke_session, revoke_sessions, sign_out,
+};
+use pqauth_core::sign_in::{VerifyChallengeInput, verify_challenge};
+use pqauth_core::{Auth, AuthError, Cx, ErrorCode};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+/// A route that matches a request, with the values of its path parameters.
+pub(crate) struct Matched<'a> {
+    pub(crate) route: &'static Route,
+    /// The feature of the route, or `None` for a kernel route.
+    pub(crate) feature: Option<&'a dyn Feature>,
+    pub(crate) params: Vec<(&'static str, String)>,
+}
+
+impl Matched<'_> {
+    fn param(&self, name: &str) -> Option<&str> {
+        self.params
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+fn method_of(method: &http::Method) -> Option<Method> {
+    Some(match *method {
+        http::Method::GET => Method::Get,
+        http::Method::POST => Method::Post,
+        http::Method::PUT => Method::Put,
+        http::Method::PATCH => Method::Patch,
+        http::Method::DELETE => Method::Delete,
+        _ => return None,
+    })
+}
+
+/// Compares the path of a request with the pattern of a route, and gives the path parameters.
+fn matches(pattern: &'static str, path: &str) -> Option<Vec<(&'static str, String)>> {
+    let mut params = Vec::new();
+    let mut parts = path.split('/');
+    for expected in pattern.split('/') {
+        let part = parts.next()?;
+        match expected
+            .strip_prefix('{')
+            .and_then(|rest| rest.strip_suffix('}'))
+        {
+            Some(name) if !part.is_empty() => params.push((name, part.to_owned())),
+            None if expected == part => {}
+            Some(_) | None => return None,
+        }
+    }
+    parts.next().is_none().then_some(params)
+}
+
+/// Finds the route of `method` and `path`: first the kernel routes, then the routes of each feature.
+///
+/// # Errors
+///
+/// Returns `404 not_found` when no route has the method and the path.
+pub(crate) fn find<'a>(
+    auth: &'a Auth,
+    method: &http::Method,
+    path: &str,
+) -> Result<Matched<'a>, AuthError> {
+    let not_found = || AuthError::new(ErrorCode::NotFound);
+    let method = method_of(method).ok_or_else(not_found)?;
+    let kernel = KERNEL_ROUTES.iter().map(|route| (route, None));
+    let features = auth.features().flat_map(|feature| {
+        feature
+            .routes()
+            .iter()
+            .map(move |route| (route, Some(feature)))
+    });
+    kernel
+        .chain(features)
+        .filter(|(route, _)| route.method == method)
+        .find_map(|(route, feature)| {
+            matches(route.path, path).map(|params| Matched {
+                route,
+                feature,
+                params,
+            })
+        })
+        .ok_or_else(not_found)
+}
+
+/// Decodes a JSON input. An empty body is the empty object.
+///
+/// # Errors
+///
+/// Returns `malformed_request` for a body that is not JSON, and `validation_failed` for JSON of a different shape.
+pub(crate) fn json<T: DeserializeOwned>(body: &[u8]) -> Result<T, AuthError> {
+    let body = if body.is_empty() { b"{}" } else { body };
+    serde_json::from_slice(body).map_err(|error| {
+        let code = if error.is_data() {
+            ErrorCode::ValidationFailed
+        } else {
+            ErrorCode::MalformedRequest
+        };
+        AuthError::new(code)
+    })
+}
+
+fn encode<T: Serialize>(reply: Reply<T>) -> Result<(Vec<u8>, Effects), AuthError> {
+    let body = serde_json::to_vec(&reply.body).map_err(|_| AuthError::new(ErrorCode::Internal))?;
+    Ok((body, reply.effects))
+}
+
+/// Parses the path parameter `id`.
+///
+/// # Errors
+///
+/// Returns `malformed_request` for an identifier that is not a `UUIDv7` in its canonical form (API-2).
+fn id<T: core::str::FromStr>(matched: &Matched<'_>) -> Result<T, AuthError> {
+    matched
+        .param("id")
+        .and_then(|text| text.parse().ok())
+        .ok_or_else(|| AuthError::new(ErrorCode::MalformedRequest))
+}
+
+/// Makes the raw input of a feature operation from the part of the request that the route names.
+fn raw_input(matched: &Matched<'_>, body: &[u8], query: Option<&str>) -> Vec<u8> {
+    let pairs = |text: &[u8]| -> serde_json::Map<String, serde_json::Value> {
+        form_urlencoded::parse(text)
+            .map(|(key, value)| (key.into_owned(), value.into_owned().into()))
+            .collect()
+    };
+    let object = match matched.route.input {
+        InputSource::Json if body.is_empty() => return b"{}".to_vec(),
+        InputSource::Json => return body.to_vec(),
+        InputSource::Form => pairs(body),
+        InputSource::Query => pairs(query.unwrap_or_default().as_bytes()),
+        InputSource::Path => matched
+            .params
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), value.clone().into()))
+            .collect(),
+        _ => return b"null".to_vec(),
+    };
+    serde_json::Value::Object(object).to_string().into_bytes()
+}
+
+/// Calls the operation of the matched route, and gives the encoded output and the effects.
+///
+/// # Errors
+///
+/// Returns the error of the input decode or of the operation.
+pub(crate) async fn call(
+    cx: &Cx<'_>,
+    matched: &Matched<'_>,
+    body: &[u8],
+    query: Option<&str>,
+) -> Result<(Vec<u8>, Effects), AuthError> {
+    if let Some(feature) = matched.feature {
+        let input = raw_input(matched, body, query);
+        let reply = feature
+            .call(cx, matched.route.operation, RawInput { body: &input })
+            .await?;
+        return Ok((reply.body, reply.effects));
+    }
+    let answer = RawInput { body };
+    match matched.route.operation {
+        GetSession::ID => encode(get_session(cx).await?),
+        SignOut::ID => encode(sign_out(cx).await?),
+        ListSessions::ID => encode(list_sessions(cx).await?),
+        RevokeSession::ID => encode(revoke_session(cx, id(matched)?).await?),
+        RevokeSessions::ID => {
+            let input: RevokeSessionsInput = json(body)?;
+            encode(revoke_sessions(cx, &input).await?)
+        }
+        ListDevices::ID => encode(list_devices(cx).await?),
+        RevokeDevice::ID => encode(revoke_device(cx, id(matched)?).await?),
+        Reauthenticate::ID => {
+            let input: ReauthenticateInput = json(body)?;
+            encode(reauthenticate(cx, &input, answer).await?)
+        }
+        VerifyChallenge::ID => {
+            let input: VerifyChallengeInput = json(body)?;
+            encode(verify_challenge(cx, id(matched)?, &input, answer).await?)
+        }
+        DenySignIn::ID => {
+            let input: DenySignInInput = json(body)?;
+            encode(deny_sign_in(cx, id(matched)?, &input).await?)
+        }
+        _ => Err(AuthError::new(ErrorCode::NotFound)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn api_1_a_pattern_matches_a_path_with_the_same_segments_and_gives_the_parameters() {
+        assert_eq!(
+            matches("/v1/sessions/{id}", "/v1/sessions/abc"),
+            Some(vec![("id", String::from("abc"))])
+        );
+        assert_eq!(matches("/v1/session", "/v1/session"), Some(vec![]));
+        assert_eq!(matches("/v1/session", "/v1/sessions"), None);
+        assert_eq!(matches("/v1/session", "/v1/session/"), None);
+        assert_eq!(matches("/v1/sessions/{id}", "/v1/sessions/"), None);
+        assert_eq!(matches("/v1/sessions/{id}", "/v1/sessions/a/b"), None);
+        assert_eq!(matches("/v1/session", "/v2/session"), None);
+    }
+}

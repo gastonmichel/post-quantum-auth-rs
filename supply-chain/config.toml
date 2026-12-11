@@ -232,6 +232,14 @@ criteria = "safe-to-deploy"
 version = "0.13.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.http]]
+version = "1.6.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.http-body]]
+version = "1.1.0"
+criteria = "safe-to-deploy"
+
 [[exemptions.hybrid-array]]
 version = "0.4.15"
 criteria = "safe-to-deploy"
@@ -598,6 +606,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.toml_write]]
 version = "0.1.2"
+criteria = "safe-to-deploy"
+
+[[exemptions.tower-service]]
+version = "0.3.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.tracing]]

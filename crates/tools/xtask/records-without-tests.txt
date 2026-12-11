@@ -44,15 +44,10 @@ QA-1 no behavior
 WS-3 not yet implemented: issue 31
 CRY-13 not yet implemented: issue 42
 CRY-10 not yet implemented: issue 40
-API-1 not yet implemented: issue 21
-API-3 not yet implemented: issue 21
 API-6 not yet implemented: issue 21
-API-8 not yet implemented: issue 21
 API-9 not yet implemented: issue 21
 API-11 not yet implemented: issue 39
-API-13 not yet implemented: issue 21
 STO-9 not yet implemented: issue 25
-ADP-1 not yet implemented: issue 21
 ADP-2 not yet implemented: issue 26
 ADP-3 not yet implemented: issue 26
 ADP-4 not yet implemented: issue 39
