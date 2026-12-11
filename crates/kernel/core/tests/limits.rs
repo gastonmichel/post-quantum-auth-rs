@@ -18,11 +18,13 @@ use pqauth_core::limits::{
     Limit, LimitScope, LockPolicy, RateLimits, check_password_lock, count_password_failure,
     limit_address, limit_identifier,
 };
+use pqauth_core::mail::{OutboundEmail, SignInLocked};
 use pqauth_core::ports::{BoxFuture, KeyValue, KvError};
 use pqauth_core::route::RateClass;
-use pqauth_core::{AuthError, Caller, ErrorCode};
-use pqauth_testkit::{MemoryEventSink, MemoryKeyValue, now_or_never};
-use pqauth_types::{Secret, UserId};
+use pqauth_core::user::User;
+use pqauth_core::{Auth, AuthError, Caller, ErrorCode};
+use pqauth_testkit::{MemoryEventSink, MemoryKeyValue, TestPorts, fixtures, now_or_never};
+use pqauth_types::{Email, Secret, UserId};
 use world::World;
 
 const MINUTE: Duration = Duration::from_mins(1);
@@ -435,4 +437,81 @@ fn arc_7_a_wrong_password_after_the_limit_starts_the_lock_again_when_the_last_lo
         .filter(|event| event.kind == EventKind::SignInLocked)
         .count();
     assert_eq!(locks, 2);
+}
+
+/// Gives the `SignInLocked` messages that the spawner sent.
+fn sign_in_locked(world: &World) -> Vec<SignInLocked> {
+    world.ports.spawner.run_until_idle();
+    world
+        .ports
+        .outbox
+        .messages()
+        .into_iter()
+        .filter_map(|message| match message {
+            OutboundEmail::SignInLocked(locked) => Some(locked),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn adp_20_each_new_lock_sends_one_sign_in_locked_message_to_a_verified_address() {
+    let world = World::new();
+    let user = world.user(1);
+    let start = world.now();
+    fail_for(&world, "user1@example.com", Some(user), 12);
+    let messages = sign_in_locked(&world);
+    assert_eq!(messages.len(), 1);
+    let message = &messages[0];
+    assert_eq!(message.to, Email::new("user1@example.com"));
+    assert_eq!(message.display_name.as_deref(), Some("User 1"));
+    assert_eq!(message.occurred_at, start);
+    assert_eq!(message.locked_until, world.now_plus(15 * MINUTE));
+    assert_eq!(
+        message.request.client_address,
+        from("192.0.2.7").client_address
+    );
+}
+
+#[test]
+fn adp_20_an_identifier_with_no_account_gets_no_sign_in_locked_message() {
+    let world = World::new();
+    fail(&world, "nobody@example.com", 10);
+    assert!(lock(&world, from("192.0.2.7"), "nobody@example.com", None).is_err());
+    assert_eq!(world.ports.spawner.pending(), 0);
+    assert_eq!(world.ports.outbox.messages(), []);
+}
+
+#[test]
+fn adp_20_an_account_with_no_verified_address_gets_no_sign_in_locked_message() {
+    let world = World::new();
+    let user = fixtures::user_id(2);
+    world.ports.store.insert_user(User {
+        id: user,
+        email: Some(Email::new("user2@example.com")),
+        email_verified_at: None,
+        name: None,
+    });
+    fail_for(&world, "user2@example.com", Some(user), 10);
+    assert!(lock(&world, from("192.0.2.7"), "user2@example.com", Some(user)).is_err());
+    assert_eq!(sign_in_locked(&world), []);
+}
+
+#[test]
+fn adp_20_with_no_mailer_a_new_lock_sends_nothing_and_does_not_fail() {
+    let ports = TestPorts::new();
+    let auth = Auth::builder()
+        .base_url(fixtures::BASE_URL)
+        .unwrap()
+        .store(ports.store.clone())
+        .keyring([fixtures::root_key()])
+        .runtime(ports.runtime())
+        .entropy(ports.entropy())
+        .build()
+        .unwrap();
+    let world = World { ports, auth };
+    let user = world.user(1);
+    fail_for(&world, "user1@example.com", Some(user), 10);
+    assert!(lock(&world, from("192.0.2.7"), "user1@example.com", None).is_err());
+    assert_eq!(world.ports.spawner.pending(), 0);
 }
