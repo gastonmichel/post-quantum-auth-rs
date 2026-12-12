@@ -2,8 +2,16 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use pqauth_core::mail::{DeliveryError, Mailer, OutboundEmail};
+use pqauth_core::mail::{
+    AccountExists, AdminPasswordReset, ApiKeyExpiring, DeliveryError, DeviceConfirmation,
+    EmailChangeApprove, EmailChangeCause, EmailChangeVerify, EmailChanged, ForcedPasswordReset,
+    Mailer, OrganizationInvitation, OutboundEmail, PasswordChangeCause, PasswordChanged,
+    PasswordReset, RecoveryCodeUsed, RequestData, SecondFactorAttempts, SecondFactorChange,
+    SecondFactorChanged, SetPasswordInvitation, SignInLink, SignInLocked, VerifyEmail,
+};
 use pqauth_core::ports::BoxFuture;
+use pqauth_mail::{DefaultRenderer, EmailRenderer, render};
+use pqauth_types::{Email, MessageId, Timestamp};
 
 /// A mailer that keeps each message in memory. A test reads the links and the codes from it.
 ///
@@ -35,6 +43,262 @@ impl Mailer for MailOutbox {
             .unwrap_or_else(PoisonError::into_inner)
             .push(message.clone());
         Box::pin(async { Ok(()) })
+    }
+}
+
+/// The values of [`one_message_of_each_type`].
+pub mod sample {
+    /// The display name in each message for an existing account. The default text does not use it.
+    pub const DISPLAY_NAME: &str = "Sample Display Name";
+    /// The raw text of the `User-Agent` header in each request data.
+    pub const USER_AGENT: &str = "SampleAgent/1.0";
+    /// The sign-in code of the `SignInLink` message.
+    pub const CODE: &str = "482913";
+    /// The name of the organization in the invitation.
+    pub const ORGANIZATION: &str = "Example Org";
+
+    /// The link of the message with the fixture number `n`.
+    #[must_use]
+    pub fn link(n: u8) -> String {
+        format!("https://app.example/link/{n}")
+    }
+}
+
+/// One message of each of the 18 types of ADP-20, with deterministic values.
+///
+/// Message number `n` (from 1) has the link [`sample::link`]`(n)`, if its type has a link.
+///
+/// # Panics
+///
+/// Does not panic: the fixture times are valid times after the Unix epoch.
+#[must_use]
+#[allow(clippy::expect_used, clippy::too_many_lines)]
+pub fn one_message_of_each_type() -> Vec<OutboundEmail> {
+    let at = |micros| Timestamp::from_unix_micros(micros).expect("the fixture time is valid");
+    let occurred_at = at(1_796_479_391_000_000);
+    let expires_at = at(1_796_480_000_000_000);
+    let id = |n| MessageId::new(occurred_at, [n; 10]).expect("the fixture time is valid");
+    let to = || Email::new("ada@example.com");
+    let new_address = || Email::new("new@example.com");
+    let name = || Some(String::from(sample::DISPLAY_NAME));
+    let request = || RequestData {
+        client_address: Some(core::net::IpAddr::from([192, 0, 2, 7])),
+        user_agent: Some(String::from(sample::USER_AGENT)),
+    };
+    let link = sample::link;
+    vec![
+        OutboundEmail::VerifyEmail(VerifyEmail {
+            to: to(),
+            locale: None,
+            message_id: id(1),
+            link: link(1),
+            expires_at,
+        }),
+        OutboundEmail::AccountExists(AccountExists {
+            to: to(),
+            locale: None,
+            message_id: id(2),
+            display_name: name(),
+            link: link(2),
+        }),
+        OutboundEmail::PasswordReset(PasswordReset {
+            to: to(),
+            locale: None,
+            message_id: id(3),
+            display_name: name(),
+            link: link(3),
+            expires_at,
+            request: request(),
+        }),
+        OutboundEmail::AdminPasswordReset(AdminPasswordReset {
+            to: to(),
+            locale: None,
+            message_id: id(4),
+            display_name: name(),
+            link: link(4),
+            expires_at,
+        }),
+        OutboundEmail::ForcedPasswordReset(ForcedPasswordReset {
+            to: to(),
+            locale: None,
+            message_id: id(5),
+            display_name: name(),
+            link: link(5),
+            expires_at,
+        }),
+        OutboundEmail::PasswordChanged(PasswordChanged {
+            to: to(),
+            locale: None,
+            message_id: id(6),
+            display_name: name(),
+            cause: PasswordChangeCause::Reset,
+            occurred_at,
+            request: request(),
+        }),
+        OutboundEmail::EmailChangeVerify(EmailChangeVerify {
+            to: new_address(),
+            locale: None,
+            message_id: id(7),
+            display_name: name(),
+            link: link(7),
+            expires_at,
+        }),
+        OutboundEmail::EmailChangeApprove(EmailChangeApprove {
+            to: to(),
+            locale: None,
+            message_id: id(8),
+            display_name: name(),
+            link: link(8),
+            expires_at,
+            new_address: new_address(),
+            request: request(),
+        }),
+        OutboundEmail::EmailChanged(EmailChanged {
+            to: to(),
+            locale: None,
+            message_id: id(9),
+            display_name: name(),
+            old_address: to(),
+            new_address: new_address(),
+            cause: EmailChangeCause::User,
+            occurred_at,
+        }),
+        OutboundEmail::DeviceConfirmation(DeviceConfirmation {
+            to: to(),
+            locale: None,
+            message_id: id(10),
+            display_name: name(),
+            link: link(10),
+            expires_at,
+            request: request(),
+        }),
+        OutboundEmail::SignInLink(SignInLink {
+            to: to(),
+            locale: None,
+            message_id: id(11),
+            link: link(11),
+            code: String::from(sample::CODE),
+            expires_at,
+            request: request(),
+        }),
+        OutboundEmail::SecondFactorChanged(SecondFactorChanged {
+            to: to(),
+            locale: None,
+            message_id: id(12),
+            display_name: name(),
+            change: SecondFactorChange::Added,
+            occurred_at,
+            request: request(),
+        }),
+        OutboundEmail::RecoveryCodeUsed(RecoveryCodeUsed {
+            to: to(),
+            locale: None,
+            message_id: id(13),
+            display_name: name(),
+            remaining: 9,
+            occurred_at,
+            request: request(),
+        }),
+        OutboundEmail::SecondFactorAttempts(SecondFactorAttempts {
+            to: to(),
+            locale: None,
+            message_id: id(14),
+            display_name: name(),
+            occurred_at,
+            request: request(),
+        }),
+        OutboundEmail::SignInLocked(SignInLocked {
+            to: to(),
+            locale: None,
+            message_id: id(15),
+            display_name: name(),
+            occurred_at,
+            locked_until: expires_at,
+            request: request(),
+        }),
+        OutboundEmail::OrganizationInvitation(OrganizationInvitation {
+            to: to(),
+            locale: None,
+            message_id: id(16),
+            link: link(16),
+            expires_at,
+            organization_name: String::from(sample::ORGANIZATION),
+            inviter_name: None,
+        }),
+        OutboundEmail::SetPasswordInvitation(SetPasswordInvitation {
+            to: to(),
+            locale: None,
+            message_id: id(17),
+            display_name: name(),
+            link: link(17),
+            expires_at,
+        }),
+        OutboundEmail::ApiKeyExpiring(ApiKeyExpiring {
+            to: to(),
+            locale: None,
+            message_id: id(18),
+            display_name: name(),
+            key_name: String::from("ci"),
+            key_prefix: String::from("pqk_ab12"),
+            expires_at,
+        }),
+    ]
+}
+
+/// Lists the message types for which `renderer` still gives the default text (ADP-20).
+///
+/// The check renders each message of [`one_message_of_each_type`] with
+/// `renderer` and with the default renderer. A type is in the list when the
+/// two results are equal. Thus an application can find a message that it did
+/// not style.
+///
+/// ```ignore
+/// assert_eq!(pqauth_testkit::mail::types_with_default_text(&MyRenderer), ["ApiKeyExpiring"]);
+/// ```
+#[must_use]
+pub fn types_with_default_text<R: EmailRenderer + ?Sized>(renderer: &R) -> Vec<&'static str> {
+    one_message_of_each_type()
+        .iter()
+        .filter(|message| render(renderer, message) == render(&DefaultRenderer, message))
+        .map(OutboundEmail::type_name)
+        .collect()
+}
+
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use pqauth_mail::RenderedEmail;
+
+    #[test]
+    fn adp_20_the_fixture_has_one_message_of_each_of_the_18_types() {
+        let mut names: Vec<&str> = one_message_of_each_type()
+            .iter()
+            .map(OutboundEmail::type_name)
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), 18);
+    }
+
+    struct OneStyledType;
+
+    impl EmailRenderer for OneStyledType {
+        fn sign_in_locked(&self, _m: &SignInLocked) -> RenderedEmail {
+            RenderedEmail {
+                subject: String::from("Locked"),
+                text: String::from("Your account is locked."),
+                html: None,
+            }
+        }
+    }
+
+    #[test]
+    fn adp_20_the_check_lists_each_message_type_that_still_uses_the_default_text() {
+        let unstyled = types_with_default_text(&OneStyledType);
+        assert_eq!(unstyled.len(), 17);
+        assert!(!unstyled.contains(&"SignInLocked"));
+        assert!(unstyled.contains(&"VerifyEmail"));
+        assert_eq!(types_with_default_text(&DefaultRenderer).len(), 18);
     }
 }
 
