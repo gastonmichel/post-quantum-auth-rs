@@ -9,16 +9,19 @@ use http::{Method, Request, Response};
 use pqauth_codec::cookie::SetCookie;
 use pqauth_codec::origin::TrustedOrigins;
 use pqauth_core::Auth;
+use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::device::{DEVICE_COOKIE, DeviceStore as _, KnownDevice};
 use pqauth_core::mail::OutboundEmail;
+use pqauth_core::ports::BoxFuture;
 use pqauth_core::ports::Clock as _;
 use pqauth_core::session::{
     AuthMethod, MethodRecord, Session, SessionRows, SessionStore as _, Strength,
 };
+use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
-use pqauth_credentials::store::{CredentialStore as _, StoredPassword};
+use pqauth_credentials::store::{CredentialStore, PendingSignUp, StoredPassword};
 use pqauth_credentials::{Credentials, CredentialsConfig};
-use pqauth_crypto::password::Argon2Params;
+use pqauth_crypto::password::{Argon2Params, PasswordHash};
 use pqauth_crypto::token::{self, TokenKind};
 use pqauth_http::{AuthService, Buffered, ClientAddressSource, PeerAddress};
 use pqauth_testkit::{FakeEntropy, TestPorts, fixtures, now_or_never};
@@ -356,4 +359,142 @@ pub fn problem(response: &Response<Buffered>) -> (u16, String) {
         .unwrap_or_default()
         .to_owned();
     (response.status().as_u16(), code)
+}
+
+/// A store that runs a hook after each read of a password. The hook gets the memory
+/// store and the user. Thus a test can change the row between the read and the write of
+/// a flow, as a concurrent request does.
+pub struct Hooked {
+    pub inner: pqauth_testkit::MemoryStore,
+    pub after_find_password:
+        Box<dyn Fn(&pqauth_testkit::MemoryStore, UserId) + Send + Sync + 'static>,
+}
+
+impl Hooked {
+    pub fn new(
+        inner: pqauth_testkit::MemoryStore,
+        hook: impl Fn(&pqauth_testkit::MemoryStore, UserId) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            inner,
+            after_find_password: Box::new(hook),
+        }
+    }
+}
+
+impl CredentialStore for Hooked {
+    fn find_user_by_email<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<User>, StoreError>> {
+        self.inner.find_user_by_email(email)
+    }
+
+    fn create_pending_sign_up<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        pending: &'a PendingSignUp,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.inner.create_pending_sign_up(challenge, pending)
+    }
+
+    fn replace_pending_sign_up<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        pending: &'a PendingSignUp,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.inner.replace_pending_sign_up(challenge, pending)
+    }
+
+    fn find_pending_sign_up<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, PendingSignUp)>, StoreError>> {
+        self.inner.find_pending_sign_up(digest)
+    }
+
+    fn expire_pending_sign_ups<'a>(
+        &'a self,
+        email: &'a Email,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.inner.expire_pending_sign_ups(email, now)
+    }
+
+    fn create_user_with_password<'a>(
+        &'a self,
+        user: &'a User,
+        password: &'a StoredPassword,
+        created_at: Timestamp,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.inner
+            .create_user_with_password(user, password, created_at)
+    }
+
+    fn find_password(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<Option<StoredPassword>, StoreError>> {
+        let found = now_or_never(self.inner.find_password(user)).unwrap();
+        (self.after_find_password)(&self.inner, user);
+        Box::pin(async move { found })
+    }
+
+    fn create_password<'a>(
+        &'a self,
+        user: UserId,
+        password: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.inner.create_password(user, password)
+    }
+
+    fn require_password_reset(
+        &self,
+        user: UserId,
+        at: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.inner.require_password_reset(user, at)
+    }
+
+    fn rehash_password<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a PasswordHash,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        self.inner.rehash_password(user, old, new)
+    }
+
+    fn find_user_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        purpose: ChallengePurpose,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+        self.inner.find_user_challenge(digest, purpose)
+    }
+
+    fn mark_email_verified(
+        &self,
+        user: UserId,
+        at: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.inner.mark_email_verified(user, at)
+    }
+
+    fn replace_password<'a>(
+        &'a self,
+        user: UserId,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        self.inner.replace_password(user, new)
+    }
+
+    fn replace_unchanged_password<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a pqauth_crypto::password::PasswordHash,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        self.inner.replace_unchanged_password(user, old, new)
+    }
 }

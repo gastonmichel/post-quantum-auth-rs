@@ -166,4 +166,17 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         user: UserId,
         new: &'a StoredPassword,
     ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
+    /// Replaces the password hash `old` of the user `user` with `new` (CRD-6, SES-11). One
+    /// conditional statement.
+    ///
+    /// The statement changes the row only if the stored hash is `old` and the row has no
+    /// reset mark. Thus a concurrent reset or deny wins. Gives `true` if the statement
+    /// wrote the row.
+    fn replace_unchanged_password<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a PasswordHash,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
 }

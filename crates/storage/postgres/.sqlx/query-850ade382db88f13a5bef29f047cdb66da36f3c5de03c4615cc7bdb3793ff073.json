@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Replaces the password of a user only if the row did not change after the read of the\n-- caller (CRD-6, SES-11). The stored hash must be the old hash, and the row must have no\n-- reset mark. Thus a concurrent reset or deny wins.\n-- Parameters: $1 the PHC string, $2 the pepper version, $3 reset_required_at,\n-- $4 updated_at, $5 the user, $6 the old PHC string.\nUPDATE pqauth_passwords\nSET hash = $1, pepper_version = $2, reset_required_at = $3, updated_at = $4\nWHERE user_id = $5 AND hash = $6 AND reset_required_at IS NULL\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Timestamptz",
+        "Timestamptz",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "850ade382db88f13a5bef29f047cdb66da36f3c5de03c4615cc7bdb3793ff073"
+}

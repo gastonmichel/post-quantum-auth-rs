@@ -578,3 +578,64 @@ where
     assert_eq!(store.replace_password(bob.id, &new).await, Ok(false));
     assert_eq!(store.find_password(bob.id).await, Ok(None));
 }
+
+/// CRD-6, SES-11: a new password replaces the row only if the stored hash is the old hash
+/// and the row has no reset mark. A stale hash and a reset mark write nothing.
+pub async fn crd_6_replace_unchanged_password_needs_the_hash_that_the_flow_read<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    let unmarked = StoredPassword {
+        reset_required_at: None,
+        ..password(5)
+    };
+    store
+        .create_user_with_password(&ada, &unmarked, at(5))
+        .await
+        .unwrap();
+    let new = StoredPassword {
+        hash: PasswordHash::from_phc("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$bmV3aGFzaG5ld2hhc2g"),
+        pepper_version: None,
+        reset_required_at: None,
+        updated_at: at(9),
+    };
+    let stale =
+        PasswordHash::from_phc("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$c3RhbGVzdGFsZXN0YWxl");
+    assert_eq!(
+        store.replace_unchanged_password(ada.id, &stale, &new).await,
+        Ok(false)
+    );
+    assert_eq!(
+        store.find_password(ada.id).await,
+        Ok(Some(unmarked.clone()))
+    );
+    store.require_password_reset(ada.id, at(7)).await.unwrap();
+    assert_eq!(
+        store
+            .replace_unchanged_password(ada.id, &unmarked.hash, &new)
+            .await,
+        Ok(false)
+    );
+    let marked = StoredPassword {
+        reset_required_at: Some(at(7)),
+        ..unmarked.clone()
+    };
+    assert_eq!(store.find_password(ada.id).await, Ok(Some(marked)));
+    let bob = user(2, Some("bob@example.com"));
+    store
+        .create_user_with_password(&bob, &unmarked, at(5))
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .replace_unchanged_password(bob.id, &unmarked.hash, &new)
+            .await,
+        Ok(true)
+    );
+    assert_eq!(store.find_password(bob.id).await, Ok(Some(new)));
+}

@@ -86,7 +86,11 @@ pub async fn change_password(
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     }
     let row = new_password(cx, config, &user, &input.new_password).await?;
-    if !store.replace_password(user.id, &row).await? {
+    // CRD-6, SES-11: a reset or a deny that completed after the read wins.
+    if !store
+        .replace_unchanged_password(user.id, &stored.hash, &row)
+        .await?
+    {
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     }
     let current_session = cx.session().map(|resolved| resolved.session.id);

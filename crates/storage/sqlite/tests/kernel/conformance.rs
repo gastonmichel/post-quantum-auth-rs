@@ -201,4 +201,5 @@ pqauth_testkit::store_conformance! { harness;
     #[test] fn crd_5_find_user_challenge_gives_the_challenge_of_a_live_user;
     #[test] fn crd_4_mark_email_verified_keeps_an_earlier_time;
     #[test] fn crd_5_replace_password_replaces_the_row_of_the_user;
+    #[test] fn crd_6_replace_unchanged_password_needs_the_hash_that_the_flow_read;
 }

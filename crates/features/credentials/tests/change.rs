@@ -14,10 +14,11 @@ use core::time::Duration;
 use http::header::COOKIE;
 use http::{Method, Request};
 use pqauth_core::mail::{OutboundEmail, PasswordChangeCause};
-use pqauth_credentials::store::CredentialStore as _;
+use pqauth_credentials::store::{CredentialStore as _, StoredPassword};
+use pqauth_crypto::password::PasswordHash;
 use pqauth_http::Buffered;
 use pqauth_testkit::now_or_never;
-use world::{Browser, World, json, problem};
+use world::{Browser, Hooked, World, json, problem};
 
 const CHANGE: &str = "/v1/password/change";
 const SET: &str = "/v1/password/set";
@@ -160,4 +161,78 @@ fn crd_6_set_password_needs_a_fresh_session() {
         problem(&response),
         (403, String::from("reauthentication_required"))
     );
+}
+
+/// The time of the fake clock at the start of a test.
+fn start() -> pqauth_types::Timestamp {
+    let micros = i64::try_from(pqauth_testkit::fixtures::START.as_micros()).unwrap();
+    pqauth_types::Timestamp::from_unix_micros(micros).unwrap()
+}
+
+/// The row that a concurrent reset writes in [`Hooked`]: a new hash and no reset mark.
+fn reset_row(at: pqauth_types::Timestamp) -> StoredPassword {
+    StoredPassword {
+        hash: PasswordHash::from_phc("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$cmVzZXRyZXNldHJlc2V0"),
+        pepper_version: None,
+        reset_required_at: None,
+        updated_at: at,
+    }
+}
+
+#[test]
+fn crd_6_a_password_change_does_not_write_over_a_reset() {
+    // A reset completes after the change read the password, and before the change writes.
+    let world = World::with_store(|memory| {
+        Hooked::new(memory, |inner, user| {
+            let row = reset_row(start());
+            now_or_never(inner.replace_password(user, &row))
+                .unwrap()
+                .unwrap();
+        })
+    });
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.session_browser(user, 1);
+    let other = world.session_browser(user, 2);
+    let response = browser.post(&world, CHANGE, &change_body(GOOD, NEW));
+    assert_eq!(response.status(), 401, "{}", world::text(&response));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    let stored = now_or_never(world.ports.store.find_password(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored, reset_row(start()));
+    assert!(current_session(&world, &other)["session"].is_object());
+    assert_eq!(world.messages(), []);
+}
+
+#[test]
+fn ses_11_a_password_change_does_not_remove_the_mark_of_a_deny() {
+    // A deny completes after the change read the password, and before the change writes.
+    let world = World::with_store(|memory| {
+        Hooked::new(memory, |inner, user| {
+            let at = start();
+            now_or_never(inner.require_password_reset(user, at))
+                .unwrap()
+                .unwrap();
+        })
+    });
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.session_browser(user, 1);
+    let other = world.session_browser(user, 2);
+    let response = browser.post(&world, CHANGE, &change_body(GOOD, NEW));
+    assert_eq!(response.status(), 401, "{}", world::text(&response));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    let stored = now_or_never(world.ports.store.find_password(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(stored.reset_required_at.is_some());
+    assert!(current_session(&world, &other)["session"].is_object());
+    assert_eq!(world.messages(), []);
 }

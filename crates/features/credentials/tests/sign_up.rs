@@ -262,6 +262,15 @@ impl CredentialStore for LosesTheRace {
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
         self.0.replace_password(user, new)
     }
+
+    fn replace_unchanged_password<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a pqauth_crypto::password::PasswordHash,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        self.0.replace_unchanged_password(user, old, new)
+    }
 }
 
 #[test]

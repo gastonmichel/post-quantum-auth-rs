@@ -525,6 +525,24 @@ impl CredentialStore for MemoryStore {
         *password = new.clone();
         ready(Ok(true))
     }
+
+    fn replace_unchanged_password<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a PasswordHash,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let Some(password) = state
+            .passwords
+            .get_mut(&user)
+            .filter(|p| p.hash == *old && p.reset_required_at.is_none())
+        else {
+            return ready(Ok(false));
+        };
+        *password = new.clone();
+        ready(Ok(true))
+    }
 }
 
 impl SessionStore for MemoryStore {
