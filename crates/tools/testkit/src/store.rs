@@ -14,8 +14,9 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, SessionStore};
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::{User, UserStore};
+use pqauth_credentials::store::{CredentialStore, PendingSignUp, StoredPassword};
 use pqauth_types::{
-    ChallengeId, DeviceId, PrincipalId, PrincipalKind, SessionId, Timestamp, UserId,
+    ChallengeId, DeviceId, Email, PrincipalId, PrincipalKind, SessionId, Timestamp, UserId,
 };
 
 #[derive(Debug)]
@@ -45,6 +46,8 @@ struct State {
     challenges: BTreeMap<ChallengeId, Challenge>,
     pending: BTreeMap<ChallengeId, PendingSignIn>,
     devices: BTreeMap<DeviceId, KnownDevice>,
+    sign_ups: BTreeMap<ChallengeId, PendingSignUp>,
+    passwords: BTreeMap<UserId, StoredPassword>,
 }
 
 impl State {
@@ -88,6 +91,10 @@ impl State {
         self.challenges
             .retain(|_, challenge| challenge.user_id != Some(user));
         self.devices.retain(|_, device| device.user_id != user);
+        self.passwords.remove(&user);
+        let challenges = &self.challenges;
+        self.sign_ups
+            .retain(|challenge, _| challenges.contains_key(challenge));
         let (challenges, devices) = (&self.challenges, &self.devices);
         self.pending.retain(|challenge, pending| {
             challenges.contains_key(challenge)
@@ -95,6 +102,17 @@ impl State {
                     .known_device
                     .is_none_or(|device| devices.contains_key(&device))
         });
+    }
+
+    /// The constraints of a new user row: a new identifier and a new address (STO-3).
+    /// The schema keeps the lowercase form of the address in the unique column `email_normalized`.
+    fn user_is_duplicate(&self, user: &User) -> bool {
+        self.principals.contains_key(&PrincipalId::from(user.id))
+            || self.users.contains_key(&user.id)
+            || self.users.values().any(|row| {
+                user.email.is_some()
+                    && normalized(row.user.email.as_ref()) == normalized(user.email.as_ref())
+            })
     }
 
     fn challenge_user_is_live(&self, challenge: &Challenge) -> bool {
@@ -117,6 +135,11 @@ impl State {
                 .user_id
                 .is_none_or(|user| self.users.contains_key(&user))
     }
+}
+
+/// Gives the lowercase form of an address, as the column `email_normalized` keeps it.
+fn normalized(email: Option<&Email>) -> Option<String> {
+    email.map(|email| email.as_str().to_lowercase())
 }
 
 fn live(session: &Session, now: Timestamp) -> bool {
@@ -284,6 +307,133 @@ impl UserStore for MemoryStore {
         }
         state.insert_user_rows(user.clone());
         ready(Ok(()))
+    }
+}
+
+impl CredentialStore for MemoryStore {
+    fn find_user_by_email<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<User>, StoreError>> {
+        let state = self.lock();
+        let wanted = Some(email.as_str().to_lowercase());
+        let found = state
+            .users
+            .values()
+            .find(|row| normalized(row.user.email.as_ref()) == wanted)
+            .and_then(|row| state.live_user(row.user.id))
+            .cloned();
+        ready(Ok(found))
+    }
+
+    fn create_pending_sign_up<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        pending: &'a PendingSignUp,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        let mut state = self.lock();
+        if !state.challenge_is_valid(challenge) {
+            return ready(Err(StoreError::Constraint));
+        }
+        state.challenges.insert(challenge.id, challenge.clone());
+        state.sign_ups.insert(challenge.id, pending.clone());
+        ready(Ok(()))
+    }
+
+    fn replace_pending_sign_up<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        pending: &'a PendingSignUp,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        let mut state = self.lock();
+        if !state.challenge_is_valid(challenge) {
+            return ready(Err(StoreError::Constraint));
+        }
+        // CRD-4: the memory store runs the batch under one lock. Thus no concurrent batch
+        // comes between the end of the earlier challenges and the write.
+        let wanted = pending.email.as_str().to_lowercase();
+        let now = challenge.created_at;
+        let ids: Vec<ChallengeId> = state
+            .sign_ups
+            .iter()
+            .filter(|(_, row)| row.email.as_str().to_lowercase() == wanted)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            if let Some(earlier) = state.challenges.get_mut(&id).filter(|c| c.expires_at > now) {
+                earlier.expires_at = now;
+            }
+        }
+        state.challenges.insert(challenge.id, challenge.clone());
+        state.sign_ups.insert(challenge.id, pending.clone());
+        ready(Ok(()))
+    }
+
+    fn find_pending_sign_up<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, PendingSignUp)>, StoreError>> {
+        let state = self.lock();
+        let found = state
+            .challenges
+            .values()
+            .find(|c| c.secret_digest.map(|d| *d.as_bytes()) == Some(*digest.as_bytes()))
+            .filter(|c| state.challenge_user_is_live(c))
+            .and_then(|c| {
+                state
+                    .sign_ups
+                    .get(&c.id)
+                    .map(|pending| (c.clone(), pending.clone()))
+            });
+        ready(Ok(found))
+    }
+
+    fn expire_pending_sign_ups<'a>(
+        &'a self,
+        email: &'a Email,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        let mut state = self.lock();
+        let wanted = email.as_str().to_lowercase();
+        let ids: Vec<ChallengeId> = state
+            .sign_ups
+            .iter()
+            .filter(|(_, pending)| pending.email.as_str().to_lowercase() == wanted)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            if let Some(challenge) = state.challenges.get_mut(&id).filter(|c| c.expires_at > now) {
+                challenge.expires_at = now;
+            }
+        }
+        ready(Ok(()))
+    }
+
+    fn create_user_with_password<'a>(
+        &'a self,
+        user: &'a User,
+        password: &'a StoredPassword,
+        _created_at: Timestamp,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        let mut state = self.lock();
+        if state.user_is_duplicate(user) {
+            return ready(Err(StoreError::Constraint));
+        }
+        state.insert_user_rows(user.clone());
+        state.passwords.insert(user.id, password.clone());
+        ready(Ok(()))
+    }
+
+    fn find_password(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<Option<StoredPassword>, StoreError>> {
+        let state = self.lock();
+        let found = state
+            .live_user(user)
+            .and_then(|_| state.passwords.get(&user))
+            .cloned();
+        ready(Ok(found))
     }
 }
 

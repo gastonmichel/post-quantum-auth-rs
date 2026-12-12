@@ -14,7 +14,45 @@ pub const URL_VARIABLE: &str = "PQAUTH_SQLX_SQLITE_URL";
 /// application (STO-7, STO-17).
 #[must_use]
 pub fn migration_directories(workspace: &Path) -> Vec<PathBuf> {
-    vec![workspace.join("crates/storage/sqlite/migrations/kernel")]
+    vec![
+        workspace.join("crates/storage/sqlite/migrations/kernel"),
+        workspace.join("crates/storage/sqlite/migrations/credentials"),
+    ]
+}
+
+/// Copies the files of each migration directory into `target`, in one sequence.
+///
+/// `cargo sqlx migrate run` reads one directory, and each feature starts its versions
+/// at 1 (STO-7). Thus each file gets a new name: the position in the sequence, the
+/// namespace, and the old name. The application order stays the same.
+///
+/// # Errors
+///
+/// An error of the file system.
+pub fn join_migrations(directories: &[PathBuf], target: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(target)?;
+    let mut position = 0_u32;
+    for directory in directories {
+        let namespace = directory
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        let mut files: Vec<PathBuf> = std::fs::read_dir(directory)?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<Result<_, _>>()?;
+        files.retain(|file| file.extension().is_some_and(|extension| extension == "sql"));
+        files.sort();
+        for file in files {
+            position += 1;
+            let name = file
+                .file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+            std::fs::copy(
+                &file,
+                target.join(format!("{position:04}_{namespace}_{name}")),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// Gives the directories of the SQLite store crates that use the checked macros of sqlx.
@@ -48,8 +86,41 @@ mod tests {
     fn sto_17_the_migrations_are_the_kernel_directory_of_the_sqlite_store() {
         assert_eq!(
             migration_directories(Path::new("/w")),
-            vec![PathBuf::from("/w/crates/storage/sqlite/migrations/kernel")]
+            vec![
+                PathBuf::from("/w/crates/storage/sqlite/migrations/kernel"),
+                PathBuf::from("/w/crates/storage/sqlite/migrations/credentials")
+            ]
         );
+    }
+
+    #[test]
+    fn sto_7_join_migrations_gives_one_sequence_for_cargo_sqlx() {
+        let root = std::env::temp_dir().join(format!("pqauth-join-test-{}", std::process::id()));
+        let kernel = root.join("kernel");
+        let feature = root.join("credentials");
+        std::fs::create_dir_all(&kernel).unwrap();
+        std::fs::create_dir_all(&feature).unwrap();
+        std::fs::write(kernel.join("0002_tables.sql"), "b").unwrap();
+        std::fs::write(kernel.join("0001_init.sql"), "a").unwrap();
+        std::fs::write(feature.join("0001_init.sql"), "c").unwrap();
+        let target = root.join("joined");
+        join_migrations(&[kernel, feature], &target).unwrap();
+        let mut names: Vec<String> = std::fs::read_dir(&target)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "0001_kernel_0001_init.sql",
+                "0002_kernel_0002_tables.sql",
+                "0003_credentials_0001_init.sql"
+            ]
+        );
+        let text = std::fs::read_to_string(target.join("0003_credentials_0001_init.sql")).unwrap();
+        assert_eq!(text, "c");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

@@ -4,7 +4,9 @@
 //! password sign-up, a first sign-in through a provider, and an email link
 //! that creates accounts. Thus each method obeys the mode.
 
-use pqauth_types::{Email, UserId};
+use core::future::Future;
+
+use pqauth_types::{Email, Timestamp, UserId};
 
 use crate::context::Cx;
 use crate::contracts::KernelEvent;
@@ -81,6 +83,34 @@ pub async fn create_user(
     new: NewUser,
     source: SignUpSource,
 ) -> Result<User, AuthError> {
+    let store = cx.auth().store();
+    create_user_with(cx, new, source, |user, at| async move {
+        store.create_user(&user, at).await
+    })
+    .await
+}
+
+/// Creates a user as [`create_user`] does, but `write` writes the user (ARC-13, STO-3).
+///
+/// Use this function when the user and the rows of a feature must be in one batch.
+/// For example, password sign-up writes the user and its password together. `write`
+/// gets the new user and the time of the sign-up. It must write the principal and the
+/// user rows as `UserStore::create_user` does (STO-20). A `Constraint` error of `write`
+/// gives `already_exists`.
+///
+/// # Errors
+///
+/// The errors of [`create_user`]. The mode check and the hook occur before `write`.
+pub async fn create_user_with<W, F>(
+    cx: &Cx<'_>,
+    new: NewUser,
+    source: SignUpSource,
+    write: W,
+) -> Result<User, AuthError>
+where
+    W: FnOnce(User, Timestamp) -> F,
+    F: Future<Output = Result<(), StoreError>>,
+{
     let auth = cx.auth();
     if !auth.sign_up_mode().permits(source) {
         return Err(AuthError::new(ErrorCode::SignUpNotPermitted));
@@ -99,7 +129,7 @@ pub async fn create_user(
         email_verified_at: view.email_verified.then_some(now),
         name: changes.name.or(view.name),
     };
-    match auth.store().create_user(&user, now).await {
+    match write(user.clone(), now).await {
         Ok(()) => {}
         Err(StoreError::Constraint) => return Err(AuthError::new(ErrorCode::AlreadyExists)),
         Err(error) => return Err(error.into()),

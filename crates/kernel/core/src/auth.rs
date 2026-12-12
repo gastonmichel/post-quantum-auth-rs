@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use pqauth_codec::origin::Origin;
 use pqauth_crypto::Keyring;
 
+use crate::breach::BreachChecker;
 use crate::challenge::ChallengeStore;
 use crate::contracts::Contracts;
 use crate::counters::Counters;
@@ -92,6 +93,7 @@ struct Inner {
     warnings: Vec<ConfigWarning>,
     hooks: Option<Arc<dyn Hooks>>,
     hook_time_limit: Duration,
+    breach_checker: Option<Arc<dyn BreachChecker>>,
 }
 
 /// The handle of pqauth. It has no type parameters, and a clone of it costs little (ARC-3).
@@ -118,6 +120,8 @@ impl Auth {
             event_sink: None,
             hooks: None,
             hook_time_limit: DEFAULT_TIME_LIMIT,
+            breach_checker: None,
+            no_breach_check: false,
         }
     }
 
@@ -257,6 +261,12 @@ impl Auth {
         self.0.hook_time_limit
     }
 
+    /// Gives the breach checker, if the application configured one (CRD-7).
+    #[must_use]
+    pub fn breach_checker(&self) -> Option<&dyn BreachChecker> {
+        self.0.breach_checker.as_deref()
+    }
+
     /// Gives the counters over the key-value port (STO-8).
     pub(crate) fn counters(&self) -> &Counters {
         &self.0.counters
@@ -295,6 +305,8 @@ pub struct AuthBuilder<U, S> {
     event_sink: Option<Arc<dyn EventSink>>,
     hooks: Option<Arc<dyn Hooks>>,
     hook_time_limit: Duration,
+    breach_checker: Option<Arc<dyn BreachChecker>>,
+    no_breach_check: bool,
 }
 
 impl<U, S> AuthBuilder<U, S> {
@@ -316,6 +328,8 @@ impl<U, S> AuthBuilder<U, S> {
             event_sink: self.event_sink,
             hooks: self.hooks,
             hook_time_limit: self.hook_time_limit,
+            breach_checker: self.breach_checker,
+            no_breach_check: self.no_breach_check,
         }
     }
 
@@ -418,6 +432,26 @@ impl<U, S> AuthBuilder<U, S> {
         self
     }
 
+    /// Sets the breach checker (CRD-7).
+    ///
+    /// Without a checker, `build` gives the warning
+    /// [`ConfigWarning::NoBreachChecker`] when a feature sets passwords.
+    #[must_use]
+    pub fn breach_checker(mut self, checker: impl BreachChecker + 'static) -> Self {
+        self.breach_checker = Some(Arc::new(checker));
+        self
+    }
+
+    /// Stops the warning [`ConfigWarning::NoBreachChecker`] (CRD-7).
+    ///
+    /// Use this setting only when the deployment compares passwords against
+    /// a blocklist by a different means, or when it accepts the risk.
+    #[must_use]
+    pub fn no_breach_check(mut self) -> Self {
+        self.no_breach_check = true;
+        self
+    }
+
     /// Adds a first-party feature. The facade calls this method from its specific method for each feature (ARC-4).
     #[doc(hidden)]
     #[must_use]
@@ -493,6 +527,10 @@ impl AuthBuilder<BaseUrl, WithStore> {
         if self.event_sink.is_none() {
             warnings.push(ConfigWarning::NoEventSink);
         }
+        let sets_passwords = self.features.iter().any(|feature| feature.sets_passwords());
+        if sets_passwords && self.breach_checker.is_none() && !self.no_breach_check {
+            warnings.push(ConfigWarning::NoBreachChecker);
+        }
         let counters = Counters::new(self.key_value.clone(), Arc::clone(&runtime.clock));
         let mut contracts = Contracts::default();
         for feature in &self.features {
@@ -518,6 +556,7 @@ impl AuthBuilder<BaseUrl, WithStore> {
             warnings,
             hooks: self.hooks,
             hook_time_limit: self.hook_time_limit,
+            breach_checker: self.breach_checker,
         })))
     }
 }
@@ -589,6 +628,10 @@ pub enum ConfigWarning {
     /// The application configured no event sink. Thus the deployment has no
     /// sign-in history to examine after an incident (PLT-2).
     NoEventSink,
+    /// A feature sets passwords, but the application configured no breach
+    /// checker. Thus the deployment does not compare passwords against a
+    /// blocklist (CRD-7).
+    NoBreachChecker,
 }
 
 impl fmt::Display for ConfigWarning {
@@ -597,6 +640,9 @@ impl fmt::Display for ConfigWarning {
             Self::NoEventSink => {
                 f.write_str("the configuration has no event sink, thus there is no sign-in history")
             }
+            Self::NoBreachChecker => f.write_str(
+                "the configuration has no breach checker, thus the deployment does not compare passwords against a blocklist",
+            ),
         }
     }
 }

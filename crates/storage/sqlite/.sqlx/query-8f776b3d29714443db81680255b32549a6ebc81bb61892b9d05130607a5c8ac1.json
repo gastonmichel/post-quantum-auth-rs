@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds the password of a user whose principal is not deleted (STO-19, STO-20).\n-- Parameters: ? the identifier of the user.\nSELECT p.hash, p.pepper_version, p.reset_required_at, p.updated_at\nFROM pqauth_passwords AS p\nJOIN pqauth_principals AS pr ON pr.id = p.user_id\nWHERE p.user_id = ? AND pr.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "hash",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passwords",
+            "name": "hash"
+          }
+        }
+      },
+      {
+        "name": "pepper_version",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passwords",
+            "name": "pepper_version"
+          }
+        }
+      },
+      {
+        "name": "reset_required_at",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passwords",
+            "name": "reset_required_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passwords",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "8f776b3d29714443db81680255b32549a6ebc81bb61892b9d05130607a5c8ac1"
+}

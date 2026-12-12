@@ -5,6 +5,7 @@ use pqauth_core::store::StoreError;
 use pqauth_core::user::{User, UserStore};
 use pqauth_store_sql::rules::normalized_email;
 use pqauth_types::{Email, Timestamp, UserId};
+use sqlx::SqliteConnection;
 
 use crate::convert::{id, optional_micros, optional_timestamp, text};
 use crate::error::store_error;
@@ -35,28 +36,42 @@ impl UserStore for SqliteStore {
         created_at: Timestamp,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(async move {
-            let created_at = created_at.unix_micros();
             // One batch: the principal row, then the user row (STO-3, STO-20). A constraint
             // violation drops the transaction, and no row stays.
             let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-            sqlx::query_file!("sql/kernel/principal_create.sql", text(user.id), created_at,)
-                .execute(&mut *transaction)
-                .await
-                .map_err(|e| store_error(&e))?;
-            sqlx::query_file!(
-                "sql/kernel/user_create.sql",
-                text(user.id),
-                user.email.as_ref().map(Email::as_str),
-                user.email.as_ref().map(normalized_email),
-                optional_micros(user.email_verified_at),
-                user.name.as_deref(),
-                created_at,
-                created_at,
-            )
-            .execute(&mut *transaction)
-            .await
-            .map_err(|e| store_error(&e))?;
+            insert_user(&mut transaction, user, created_at).await?;
             transaction.commit().await.map_err(|e| store_error(&e))
         })
     }
+}
+
+/// Writes the principal row and then the user row of `user`, in the transaction of the
+/// caller (ARC-13, STO-20).
+///
+/// This is the one helper that writes the user rows. A batch of a feature that also
+/// writes a user calls it in its transaction (STO-2).
+pub(crate) async fn insert_user(
+    connection: &mut SqliteConnection,
+    user: &User,
+    created_at: Timestamp,
+) -> Result<(), StoreError> {
+    let created_at = created_at.unix_micros();
+    sqlx::query_file!("sql/kernel/principal_create.sql", text(user.id), created_at,)
+        .execute(&mut *connection)
+        .await
+        .map_err(|e| store_error(&e))?;
+    sqlx::query_file!(
+        "sql/kernel/user_create.sql",
+        text(user.id),
+        user.email.as_ref().map(Email::as_str),
+        user.email.as_ref().map(normalized_email),
+        optional_micros(user.email_verified_at),
+        user.name.as_deref(),
+        created_at,
+        created_at,
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(|e| store_error(&e))?;
+    Ok(())
 }

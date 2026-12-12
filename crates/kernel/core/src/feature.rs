@@ -35,6 +35,12 @@ pub trait Feature: MaybeSend + MaybeSync + 'static {
     fn required_ports(&self) -> &'static [RequiredPort] {
         &[]
     }
+
+    /// Gives `true` for a feature that sets passwords. Then `build` warns if
+    /// no breach checker is configured (CRD-7).
+    fn sets_passwords(&self) -> bool {
+        false
+    }
 }
 
 /// An optional port that a feature can make necessary (ARC-10).

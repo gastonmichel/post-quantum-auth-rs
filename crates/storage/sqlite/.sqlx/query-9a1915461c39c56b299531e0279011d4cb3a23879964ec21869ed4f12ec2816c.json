@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Ends the newest mark of the pending sign-up of an address. The batch of\n-- replace_pending_sign_up runs it first (CRD-4, STO-3).\n-- Parameters: ? the lowercase form of the address.\nUPDATE pqauth_pending_sign_ups\nSET newest_for = NULL\nWHERE newest_for = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "9a1915461c39c56b299531e0279011d4cb3a23879964ec21869ed4f12ec2816c"
+}

@@ -264,7 +264,7 @@ fn sto_18_db_prepare_starts_a_server_and_deletes_it_after_the_preparation() {
         "{stdout}"
     );
     assert!(
-        lines[1].ends_with("crates/storage/sqlite/migrations/kernel"),
+        lines[1].ends_with("/migrations") && lines[1].contains("pqauth-sqlite-prepare-"),
         "{stdout}"
     );
     assert!(lines[2].ends_with("|sqlx prepare"), "{stdout}");

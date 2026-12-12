@@ -211,7 +211,10 @@ pub fn process_is_alive(pid: u32) -> bool {
 /// Slice 1.1 adds the directory of each feature here.
 #[must_use]
 pub fn migration_directories(workspace: &Path) -> Vec<PathBuf> {
-    vec![workspace.join("crates/storage/postgres/migrations/kernel")]
+    vec![
+        workspace.join("crates/storage/postgres/migrations/kernel"),
+        workspace.join("crates/storage/postgres/migrations/credentials"),
+    ]
 }
 
 /// Gives the directories of the store crates that use the checked macros of sqlx.
@@ -757,9 +760,10 @@ mod tests {
     fn sto_17_the_migrations_are_the_kernel_directory_of_the_postgres_store() {
         assert_eq!(
             migration_directories(Path::new("/w")),
-            vec![PathBuf::from(
-                "/w/crates/storage/postgres/migrations/kernel"
-            )]
+            vec![
+                PathBuf::from("/w/crates/storage/postgres/migrations/kernel"),
+                PathBuf::from("/w/crates/storage/postgres/migrations/credentials"),
+            ]
         );
     }
 
