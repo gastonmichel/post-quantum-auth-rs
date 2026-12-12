@@ -161,7 +161,7 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
   <li><strong>Size and media-type check.</strong> The body limit is 64 KiB by default. The media type must be <code>application/json</code>, unless the route declares a different type.</li>
   <li><strong>Client address.</strong> The kernel resolves it from the peer address that the adapter supplies and from the trusted-proxy configuration.</li>
   <li><strong>Rate limit</strong> by address and route class, before the kernel parses secrets.</li>
-  <li><strong>Credential resolution.</strong> The credential is a session cookie, a bearer session token, or a credential that a feature registers. The result is <code>Anonymous</code>, <code>Session</code> or <code>Authenticated</code>. The name <code>Authenticated</code> replaced <code>Principal</code> on 2026-12-12, because a principal is now an owner of data (<a href="07-storage.html#STO-20">STO-20</a>).</li>
+  <li><strong>Credential resolution.</strong> The credential is a session cookie, a bearer session token, or a credential that a feature registers. The result is <code>Anonymous</code>, <code>Session</code> or <code>Bearer</code>. The name <code>Bearer</code> replaced <code>Principal</code> on 2026-12-12, because a principal is now an owner of data (<a href="07-storage.html#STO-20">STO-20</a>).</li>
   <li><strong>Origin check</strong> for unsafe methods that authenticate with a cookie.</li>
   <li><strong>Authorization requirement</strong> that the route declares: anonymous, session, fresh session, or a permission.</li>
   <li><strong>Input decode</strong> into the input type of the operation. Also, a rate limit for each identifier, where the route declares an identifier field.</li>
