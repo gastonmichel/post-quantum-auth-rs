@@ -451,6 +451,17 @@ mod tests {
     }
 
     #[test]
+    fn adp_16_the_default_text_does_not_show_the_client_address() {
+        let address = sample::CLIENT_ADDRESS.to_string();
+        for message in one_message_of_each_type() {
+            let email = render(&DefaultRenderer, &message).unwrap();
+            for part in [&email.subject, &email.text] {
+                assert!(!part.contains(&address), "{}", message.type_name());
+            }
+        }
+    }
+
+    #[test]
     fn arc_7_the_sign_in_locked_text_says_what_continues_to_operate() {
         let locked = one_message_of_each_type()
             .into_iter()
