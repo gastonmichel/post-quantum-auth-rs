@@ -192,6 +192,8 @@ impl SessionStore for PgStore {
   <p><strong>The result of <code>increment</code></strong> (decided on 2026-12-12). <code>increment</code> returns <code>Counted { count, remaining }</code>. <code>remaining</code> is the time until the window of the key ends. The kernel uses it for the <code>Retry-After</code> header (<a href="05-architecture.html#ARC-7">ARC-7</a>). Each store reads the two values in the same atomic operation.</p>
   <p><strong>The rows of the SQL counter store</strong> (decided on 2026-12-12). One atomic upsert counts a request, and it uses the row of a key again when the window of the key ended. Two mechanisms remove the rows of keys that do not come back. The maintenance call deletes each row after its <code>window_end</code> (<a href="#STO-9">STO-9</a>). About 1 of 100 counter writes also deletes a maximum of 100 expired rows. The entropy port makes that selection, thus a test controls it.</p>
   <p>Thus the table stays small when the application does not run the maintenance call, and no request does a large delete. Upstream has no such rule, and its table grows with each new client address.</p>
+  <p><strong>The counter table is <code>UNLOGGED</code> on Postgres</strong> (decided on 2026-12-12). Postgres writes no write-ahead log for an <code>UNLOGGED</code> table. Thus a counter write costs less and does not slow the other writes. The table is not on a standby, and Postgres empties it after a crash. For a counter this is correct, because a lost counter only starts its window again.</p>
+  <p>SQLite and D1 have no such table that all connections share. They use a usual table. For SQLite, the documentation shows a separate database file for the counters.</p>
   </article>
 
 <article class="decision" id="STO-9">
