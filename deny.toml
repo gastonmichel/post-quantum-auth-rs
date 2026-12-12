@@ -18,6 +18,10 @@ version = 2
 # Only permissive licenses (DEP-3).
 allow = ["MIT", "Apache-2.0", "Unicode-3.0", "NCSA", "Zlib"]
 confidence-threshold = 0.93
+# matchit, in the tree of axum, has the license "MIT AND BSD-3-Clause". BSD-3-Clause is permissive (DEP-3).
+exceptions = [
+    { allow = ["BSD-3-Clause"], crate = "matchit" },
+]
 
 [sources]
 # Only crates.io. No git source and no alternative registry (DEP-3).

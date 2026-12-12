@@ -134,7 +134,7 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
-      - run: nix develop path:.#${{ matrix.shell }} -c cargo build --workspace --exclude xtask --exclude pqauth-store-postgres --exclude pqauth-store-sqlite --exclude pqauth-runtime-tokio --target wasm32-unknown-unknown --locked
+      - run: nix develop path:.#${{ matrix.shell }} -c cargo build --workspace --exclude xtask --exclude pqauth-store-postgres --exclude pqauth-store-sqlite --exclude pqauth-runtime-tokio --exclude pqauth-axum --target wasm32-unknown-unknown --locked
 
   # The tests of the foundation crates run on wasm32-wasip1 in wasmtime (QA-1). The tests read
   # their corpus files with absolute paths. Thus the runner gives the guest the checkout directory.

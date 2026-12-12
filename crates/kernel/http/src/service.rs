@@ -2,6 +2,7 @@
 
 use core::convert::Infallible;
 use core::fmt::Write as _;
+use core::net::IpAddr;
 use core::task::{Context, Poll};
 use std::sync::Arc;
 
@@ -10,8 +11,10 @@ use http::{Request, Response};
 use http_body::Body;
 use pqauth_core::limits::limit_address;
 use pqauth_core::ports::{BoxFuture, MaybeSend};
+use pqauth_core::route::Requirement;
+use pqauth_core::session::ResolvedSession;
 use pqauth_core::sessions::require;
-use pqauth_core::{Auth, AuthError, BoxError, Cx, ErrorCode, FieldError, Transport};
+use pqauth_core::{Auth, AuthError, BoxError, Caller, Cx, ErrorCode, FieldError, Transport};
 use pqauth_types::Secret;
 use serde::Deserialize;
 
@@ -50,6 +53,10 @@ impl AuthService {
         Self { settings }
     }
 
+    pub(crate) fn settings(&self) -> &Arc<Settings> {
+        &self.settings
+    }
+
     /// Answers one request. Use this function from an adapter that does not use tower.
     pub async fn handle<B>(&self, request: Request<B>) -> Response<AuthBody>
     where
@@ -57,6 +64,49 @@ impl AuthService {
         B::Error: Into<BoxError>,
     {
         handle(&self.settings, request).await
+    }
+
+    /// Makes the problem response of `error` for the request `parts` (ADP-3).
+    ///
+    /// The document is the same as the document of a route: the same `type`
+    /// base, the same request identifier and the same headers. An adapter
+    /// uses it for the rejection of an extractor.
+    pub fn problem(&self, parts: &Parts, error: &AuthError) -> Response<AuthBody> {
+        let request_id = request_id(&self.settings, parts);
+        let reply = ReplyContext {
+            settings: &self.settings,
+            request_id: &request_id,
+            transport: Transport::Cookie,
+            cookie_credential: None,
+            refresh_until: None,
+            clear_stale: false,
+        };
+        reply.problem(error)
+    }
+
+    /// Gives the client address of the request `parts`, with the source of the configuration (ADP-8).
+    ///
+    /// The adapter puts the socket peer address in a [`PeerAddress`](crate::PeerAddress)
+    /// extension. The service reads a forwarding header only from a trusted proxy.
+    #[must_use]
+    pub fn client_address(&self, parts: &Parts) -> Option<IpAddr> {
+        crate::address::client_address(&self.settings.client_address, parts)
+    }
+
+    /// Examines `requirement` for a session that the binding resolved before (SES-5, ADP-3).
+    ///
+    /// # Errors
+    ///
+    /// Returns the same error as a route with this requirement: for example
+    /// `unauthenticated` with no session, and `reauthentication_required` for
+    /// a session that is not fresh.
+    pub fn require(
+        &self,
+        session: Option<&ResolvedSession>,
+        requirement: Requirement,
+    ) -> Result<(), AuthError> {
+        let cx = Cx::with_session(&self.settings.auth, Caller::default(), session.cloned());
+        require(&cx, requirement)
     }
 }
 
@@ -84,7 +134,7 @@ where
 const REQUEST_ID_LEN: usize = 128;
 
 /// Gives the request identifier: the `X-Request-Id` of the request, or a new identifier (API-2, ADP-2).
-fn request_id(settings: &Settings, parts: &Parts) -> String {
+pub(crate) fn request_id(settings: &Settings, parts: &Parts) -> String {
     let sent = parts
         .headers
         .get(REQUEST_ID)

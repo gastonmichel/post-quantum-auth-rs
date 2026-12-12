@@ -10,7 +10,10 @@ use pqauth_core::device::KnownDevice;
 use pqauth_core::store::StoreError;
 
 use super::ConformanceStore;
-use super::fixtures::{assert_same_device, at, device, device_id, given_user, user_id};
+use super::fixtures::{
+    assert_same_device, at, challenge, device, device_id, given_pending, given_user, pending,
+    user_id,
+};
 
 /// SES-10: the store gives back the device that it wrote.
 pub async fn ses_10_create_device_then_find_device_gives_the_same_device<S: ConformanceStore>(
@@ -198,4 +201,54 @@ pub async fn ses_11_delete_devices_deletes_each_device_of_the_user_only<S: Confo
     assert!(store.list_devices(ada.id, at(1)).await.unwrap().is_empty());
     assert_eq!(store.list_devices(bob.id, at(1)).await.unwrap().len(), 1);
     assert_eq!(store.delete_devices(ada.id).await, Ok(()));
+}
+
+/// SES-10: a deleted known device also deletes each pending sign-in of that device.
+pub async fn ses_10_deleting_a_device_deletes_its_pending_sign_ins<S: ConformanceStore>(case: S) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    store.create_device(&device(1, ada.id)).await.unwrap();
+    store.create_device(&device(2, ada.id)).await.unwrap();
+    let first = challenge(1, Some(ada.id));
+    store
+        .create_pending_sign_in(&first, &pending(Some(device_id(1)), 7))
+        .await
+        .unwrap();
+    let second = challenge(2, Some(ada.id));
+    store
+        .create_pending_sign_in(&second, &pending(Some(device_id(2)), 8))
+        .await
+        .unwrap();
+    let no_device = given_pending(store, 3, ada.id).await;
+    assert_eq!(store.delete_device(ada.id, device_id(1)).await, Ok(true));
+    assert!(
+        store
+            .find_pending_sign_in(first.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .find_pending_sign_in(second.id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(store.delete_devices(ada.id).await, Ok(()));
+    assert!(
+        store
+            .find_pending_sign_in(second.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    // A pending sign-in with no known device stays.
+    assert!(
+        store
+            .find_pending_sign_in(no_device.id)
+            .await
+            .unwrap()
+            .is_some()
+    );
 }

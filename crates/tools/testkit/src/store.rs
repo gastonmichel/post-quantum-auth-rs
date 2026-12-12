@@ -580,14 +580,22 @@ impl DeviceStore for MemoryStore {
             .is_some_and(|device| device.user_id == user);
         if owned {
             state.devices.remove(&id);
+            // SES-10: the pending sign-ins of the device go with it, as `ON DELETE CASCADE` does.
+            state
+                .pending
+                .retain(|_, pending| pending.known_device != Some(id));
         }
         ready(Ok(owned))
     }
 
     fn delete_devices(&self, user: UserId) -> BoxFuture<'_, Result<(), StoreError>> {
-        self.lock()
-            .devices
-            .retain(|_, device| device.user_id != user);
+        let mut state = self.lock();
+        state.devices.retain(|_, device| device.user_id != user);
+        // SES-10: the pending sign-ins of the deleted devices go with them, as `ON DELETE CASCADE` does.
+        let State {
+            devices, pending, ..
+        } = &mut *state;
+        pending.retain(|_, row| row.known_device.is_none_or(|id| devices.contains_key(&id)));
         ready(Ok(()))
     }
 }
