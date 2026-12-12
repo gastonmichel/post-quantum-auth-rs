@@ -23,10 +23,23 @@ pub const MAX_LENGTH: usize = 256;
 pub const MAX_BYTES: usize = 1_024;
 
 /// The password policy (CRD-2). It follows NIST SP 800-63B: a length, and no composition rules.
+///
+/// Only [`PasswordPolicy::default`] and [`PasswordPolicy::with_min_length`] make a
+/// policy. Thus no policy has a minimum below the limits of CRD-2:
+///
+/// ```compile_fail
+/// let policy = pqauth_credentials::policy::PasswordPolicy { min_length: 0 };
+/// ```
+///
+/// ```compile_fail
+/// let mut policy = pqauth_credentials::policy::PasswordPolicy::default();
+/// policy.min_length = 0;
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PasswordPolicy {
-    /// The minimum length, in Unicode scalar values.
-    pub min_length: usize,
+    /// The minimum length, in Unicode scalar values. The field is private, thus only a
+    /// constructor sets it (CRD-2).
+    min_length: usize,
 }
 
 impl Default for PasswordPolicy {
@@ -84,6 +97,12 @@ impl PasswordPolicy {
             return Err(MinLengthError::AboveMaximum);
         }
         Ok(Self { min_length })
+    }
+
+    /// Gives the minimum length, in Unicode scalar values (CRD-2).
+    #[must_use]
+    pub const fn min_length(&self) -> usize {
+        self.min_length
     }
 
     /// Examines the normalized password `password` (CRD-2).
@@ -210,6 +229,15 @@ mod tests {
         assert_eq!(
             PasswordPolicy::with_min_length(257, false),
             Err(MinLengthError::AboveMaximum)
+        );
+    }
+
+    #[test]
+    fn crd_2_the_policy_gives_its_minimum_through_a_getter() {
+        assert_eq!(PasswordPolicy::default().min_length(), DEFAULT_MIN_LENGTH);
+        assert_eq!(
+            PasswordPolicy::with_min_length(8, true).map(|policy| policy.min_length()),
+            Ok(8)
         );
     }
 
