@@ -481,6 +481,18 @@ fn arc_7_a_post_with_no_input_must_have_a_body_of_at_least_an_empty_object() {
     expect_problem(&response, 400, "malformed_request");
 }
 
+#[test]
+fn arc_7_a_post_route_with_no_input_refuses_an_empty_body() {
+    let world = World::new();
+    let json_type = Some("application/json");
+    let response = world.send(post("/v1/test/none", "", json_type));
+    expect_problem(&response, 400, "malformed_request");
+    for body in ["{}", r#"{"a":1}"#, "text"] {
+        let response = world.send(post("/v1/test/none", body, json_type));
+        assert_eq!(response.status(), 204, "{body}: {}", text(&response));
+    }
+}
+
 // ADP-1
 
 #[test]

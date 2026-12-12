@@ -182,7 +182,10 @@ pub(crate) async fn call(
     query: Option<&str>,
 ) -> Result<(Vec<u8>, Effects), AuthError> {
     // ARC-7: a JSON body is at least `{}`. An empty body is not JSON (decided on 2026-12-12).
-    if matched.route.input == InputSource::Json && body.is_empty() {
+    // This rule also applies to each `POST` with no input. A form route keeps its own rule.
+    let json_body = matched.route.input == InputSource::Json
+        || (matched.route.method == Method::Post && matched.route.input != InputSource::Form);
+    if json_body && body.is_empty() {
         return Err(AuthError::new(ErrorCode::MalformedRequest));
     }
     if let Some(feature) = matched.feature {

@@ -294,7 +294,7 @@ const fn route<O: Operation>(
     }
 }
 
-static ROUTES: [Route; 6] = [
+static ROUTES: [Route; 7] = [
     route::<TestSignIn>(
         RouteMethod::Post,
         "/v1/sign-in/test",
@@ -321,6 +321,12 @@ static ROUTES: [Route; 6] = [
     ),
     route::<Echo>(
         RouteMethod::Get,
+        "/v1/test/none",
+        InputSource::None,
+        Requirement::Anonymous,
+    ),
+    route::<Echo>(
+        RouteMethod::Post,
         "/v1/test/none",
         InputSource::None,
         Requirement::Anonymous,
