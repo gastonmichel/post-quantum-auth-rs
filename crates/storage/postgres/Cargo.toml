@@ -12,6 +12,8 @@ include = ["/src", "/sql", "/migrations", "/.sqlx", "/sqlx.toml"]
 
 [dependencies]
 pqauth-core.workspace = true
+pqauth-credentials.workspace = true
+pqauth-crypto.workspace = true
 pqauth-store-sql.workspace = true
 pqauth-types.workspace = true
 time.workspace = true

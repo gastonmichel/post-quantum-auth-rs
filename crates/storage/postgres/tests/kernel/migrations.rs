@@ -36,7 +36,14 @@ fn sto_7_migrate_applies_each_file_on_a_new_database_and_records_it() {
         assert_eq!(store.migrate(now()).await, Ok(0));
         let applied = store.applied().await.unwrap();
         assert_eq!(applied.len(), MIGRATIONS.len());
-        for (row, migration) in applied.iter().zip(MIGRATIONS) {
+        // The rows come back in the sequence of their namespace, not of the list.
+        for migration in MIGRATIONS {
+            let row = applied
+                .iter()
+                .find(|row| {
+                    row.namespace == migration.namespace && row.version == migration.version
+                })
+                .unwrap();
             assert_eq!(row.checksum, migration.checksum().to_vec());
         }
     });
@@ -91,7 +98,16 @@ fn sto_7_a_migration_that_fails_has_no_effect() {
         let store = PgStore::new(database.pool().await);
         let broken = Migration {
             namespace: "kernel",
-            version: u32::try_from(MIGRATIONS.len() + 1).unwrap(),
+            // The next version of the kernel namespace. The list also has the
+            // migrations of the features.
+            version: u32::try_from(
+                MIGRATIONS
+                    .iter()
+                    .filter(|m| m.namespace == "kernel")
+                    .count()
+                    + 1,
+            )
+            .unwrap(),
             sql: "CREATE TABLE pqauth_broken (x integer); SELECT 1 / 0;",
         };
         let list: Vec<Migration> = MIGRATIONS.iter().copied().chain([broken]).collect();

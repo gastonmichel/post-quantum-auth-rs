@@ -1,3 +1,25 @@
 //! Password sign-up, password sign-in, email verification and password reset for pqauth.
 //!
-//! This crate is empty at this time.
+//! This milestone has sign-up (CRD-1) and email verification (CRD-4). Add the feature
+//! to the builder with [`Credentials::new`].
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )
+)]
+
+mod config;
+mod feature;
+pub mod policy;
+pub mod sign_up;
+pub mod store;
+mod support;
+pub mod verify;
+
+pub use config::CredentialsConfig;
+pub use feature::Credentials;
+pub use support::SecretText;

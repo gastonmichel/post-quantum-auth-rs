@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Finds the password of a user whose principal is not deleted (STO-19, STO-20).\n-- Parameters: $1 the identifier of the user.\nSELECT p.hash, p.pepper_version, p.reset_required_at, p.updated_at\nFROM pqauth_passwords AS p\nJOIN pqauth_principals AS pr ON pr.id = p.user_id\nWHERE p.user_id = $1 AND pr.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "hash",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passwords",
+            "name": "hash"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "pepper_version",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passwords",
+            "name": "pepper_version"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "reset_required_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passwords",
+            "name": "reset_required_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passwords",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "9d0187d46904cf30a86f7a5b413c2dbb28a17b80c13d939d45f834651ec57217"
+}

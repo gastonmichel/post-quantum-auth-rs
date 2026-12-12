@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Ends the newest mark of the pending sign-up of an address. The batch of\n-- replace_pending_sign_up runs it first (CRD-4, STO-3).\n-- Parameters: $1 the lowercase form of the address.\nUPDATE pqauth_pending_sign_ups\nSET newest_for = NULL\nWHERE newest_for = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "324fb309b3f2f41c83019a5f2134ec3432347b1b2820e21ef84894f89dbaefca"
+}

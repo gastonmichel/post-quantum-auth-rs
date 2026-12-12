@@ -186,6 +186,9 @@ impl ReplyContext<'_> {
             response
                 .headers_mut()
                 .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+            if effects.accepted {
+                *response.status_mut() = StatusCode::ACCEPTED;
+            }
             response
         };
         self.common(&mut headers);

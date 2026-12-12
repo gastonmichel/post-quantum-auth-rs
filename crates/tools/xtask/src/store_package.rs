@@ -42,8 +42,9 @@ pub const STORES: [Store; 2] = [
 /// The workspace crates that the store crate depends on. They are not on crates.io yet.
 /// Thus the check packs them with the store crate, and the sample application
 /// patches each one to its packed files.
-pub const INTERNAL_DEPENDENCIES: [&str; 6] = [
+pub const INTERNAL_DEPENDENCIES: [&str; 7] = [
     "pqauth-store-sql",
+    "pqauth-credentials",
     "pqauth-core",
     "pqauth-types",
     "pqauth-rt",
@@ -429,6 +430,11 @@ mod tests {
         assert!(INTERNAL_DEPENDENCIES.contains(&"pqauth-core"));
         // A test crate never comes into the build of an application (QA-13).
         assert!(!manifest.contains("pqauth-testkit"));
+    }
+
+    #[test]
+    fn qa_12_the_check_packs_the_credentials_feature_that_the_stores_use() {
+        assert!(INTERNAL_DEPENDENCIES.contains(&"pqauth-credentials"));
     }
 
     #[test]

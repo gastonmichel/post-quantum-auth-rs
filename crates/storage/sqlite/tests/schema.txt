@@ -2,6 +2,8 @@ index pqauth_challenges_subject_digest CREATE INDEX pqauth_challenges_subject_di
 index pqauth_challenges_user_id CREATE INDEX pqauth_challenges_user_id ON pqauth_challenges (user_id)
 index pqauth_devices_user_id CREATE INDEX pqauth_devices_user_id ON pqauth_devices (user_id)
 index pqauth_pending_sign_ins_known_device_id CREATE INDEX pqauth_pending_sign_ins_known_device_id ON pqauth_pending_sign_ins (known_device_id)
+index pqauth_pending_sign_ups_email_normalized CREATE INDEX pqauth_pending_sign_ups_email_normalized
+    ON pqauth_pending_sign_ups (email_normalized)
 index pqauth_sessions_user_id CREATE INDEX pqauth_sessions_user_id ON pqauth_sessions (user_id)
 index pqauth_users_id_kind CREATE INDEX pqauth_users_id_kind ON pqauth_users (id, kind)
 index sqlite_autoindex_pqauth_challenges_1 automatic
@@ -10,7 +12,10 @@ index sqlite_autoindex_pqauth_counters_1 automatic
 index sqlite_autoindex_pqauth_devices_1 automatic
 index sqlite_autoindex_pqauth_devices_2 automatic
 index sqlite_autoindex_pqauth_migrations_1 automatic
+index sqlite_autoindex_pqauth_passwords_1 automatic
 index sqlite_autoindex_pqauth_pending_sign_ins_1 automatic
+index sqlite_autoindex_pqauth_pending_sign_ups_1 automatic
+index sqlite_autoindex_pqauth_pending_sign_ups_2 automatic
 index sqlite_autoindex_pqauth_principals_1 automatic
 index sqlite_autoindex_pqauth_principals_2 automatic
 index sqlite_autoindex_pqauth_session_methods_1 automatic
@@ -21,7 +26,9 @@ index sqlite_autoindex_pqauth_users_2 automatic
 table pqauth_challenges CREATE TABLE pqauth_challenges (
     id TEXT PRIMARY KEY CHECK (length(id) = 36),
     purpose TEXT NOT NULL CHECK (
-        purpose IN ('sign_in_pending', 'device_confirmation', 'password_reset')
+        purpose IN (
+            'sign_in_pending', 'device_confirmation', 'password_reset', 'email_verification'
+        )
     ),
     user_id TEXT REFERENCES pqauth_users (id) ON DELETE CASCADE,
     subject_digest BLOB,
@@ -57,6 +64,13 @@ table pqauth_migrations CREATE TABLE pqauth_migrations (
     applied_at INTEGER NOT NULL,
     PRIMARY KEY (namespace, version)
 ) STRICT
+table pqauth_passwords CREATE TABLE pqauth_passwords (
+    user_id TEXT PRIMARY KEY REFERENCES pqauth_users (id) ON DELETE CASCADE,
+    hash TEXT NOT NULL CHECK (hash <> ''),
+    pepper_version INTEGER CHECK (pepper_version >= 0),
+    reset_required_at INTEGER,
+    updated_at INTEGER NOT NULL
+) STRICT
 table pqauth_pending_sign_ins CREATE TABLE pqauth_pending_sign_ins (
     challenge_id TEXT PRIMARY KEY REFERENCES pqauth_challenges (id) ON DELETE CASCADE,
     first_method TEXT NOT NULL CHECK (
@@ -71,6 +85,15 @@ table pqauth_pending_sign_ins CREATE TABLE pqauth_pending_sign_ins (
     binding_digest BLOB NOT NULL CHECK (length(binding_digest) = 32),
     -- The factor kinds that can answer the challenge, in a fixed sequence (TFA-1).
     factors TEXT NOT NULL CHECK (factors <> '')
+) STRICT
+table pqauth_pending_sign_ups CREATE TABLE pqauth_pending_sign_ups (
+    challenge_id TEXT PRIMARY KEY REFERENCES pqauth_challenges (id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    email_normalized TEXT NOT NULL,
+    name TEXT,
+    invitation_digest BLOB CHECK (length(invitation_digest) = 32),
+    binding_digest BLOB NOT NULL CHECK (length(binding_digest) = 32),
+    newest_for TEXT UNIQUE
 ) STRICT
 table pqauth_principals CREATE TABLE pqauth_principals (
     id TEXT PRIMARY KEY CHECK (length(id) = 36),

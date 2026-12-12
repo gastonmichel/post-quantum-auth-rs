@@ -26,6 +26,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 2,
         sql: include_str!("../migrations/kernel/0002_kernel_tables.sql"),
     },
+    Migration {
+        namespace: "credentials",
+        version: 1,
+        sql: include_str!("../migrations/credentials/0001_init.sql"),
+    },
 ];
 
 /// The SQLSTATE of an unknown table.
@@ -257,7 +262,7 @@ mod tests {
     fn sto_17_the_list_has_each_file_of_the_migrations_directory_in_sequence() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
         let mut found = Vec::new();
-        for namespace in ["kernel"] {
+        for namespace in ["kernel", "credentials"] {
             let mut files: Vec<String> = std::fs::read_dir(root.join(namespace))
                 .unwrap()
                 .map(|entry| entry.unwrap().file_name().into_string().unwrap())

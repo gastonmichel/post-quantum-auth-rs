@@ -79,6 +79,9 @@ pub struct Effects {
     pub redirect: Option<RedirectTarget>,
     /// Small named values bound to this client, each with a lifetime.
     pub client_state: Vec<ClientState>,
+    /// `true` when the operation accepted the request and did not show its result,
+    /// for example a sign-up (CRD-1). The HTTP binding sends the status 202.
+    pub accepted: bool,
 }
 
 /// The effect of an operation on the session (ARC-2).

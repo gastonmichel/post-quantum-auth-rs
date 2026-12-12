@@ -1061,6 +1061,18 @@ dependencies = [
 [[package]]
 name = "pqauth-credentials"
 version = "0.0.0"
+dependencies = [
+ "http",
+ "pqauth-codec",
+ "pqauth-core",
+ "pqauth-crypto",
+ "pqauth-http",
+ "pqauth-testkit",
+ "pqauth-types",
+ "serde",
+ "serde_json",
+ "unicode-normalization",
+]
 
 [[package]]
 name = "pqauth-crypto"
@@ -1141,6 +1153,8 @@ name = "pqauth-store-postgres"
 version = "0.0.0"
 dependencies = [
  "pqauth-core",
+ "pqauth-credentials",
+ "pqauth-crypto",
  "pqauth-store-sql",
  "pqauth-testkit",
  "pqauth-types",
@@ -1164,6 +1178,8 @@ name = "pqauth-store-sqlite"
 version = "0.0.0"
 dependencies = [
  "pqauth-core",
+ "pqauth-credentials",
+ "pqauth-crypto",
  "pqauth-store-sql",
  "pqauth-testkit",
  "pqauth-types",
@@ -1176,6 +1192,8 @@ name = "pqauth-testkit"
 version = "0.0.0"
 dependencies = [
  "pqauth-core",
+ "pqauth-credentials",
+ "pqauth-crypto",
  "pqauth-mail",
  "pqauth-types",
 ]

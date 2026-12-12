@@ -147,13 +147,21 @@ fn sqlite_prepare() -> ExitCode {
     }
     let url = sqlite::database_url(&directory.join("prepare.db"));
     let mut code = ExitCode::SUCCESS;
-    for source in sqlite::migration_directories(&workspace()) {
-        let status = Command::new(cargo())
-            .args(sqlite::migrate_args(&url, &source))
-            .status();
-        if exit_code("cargo sqlx migrate run", status) != ExitCode::SUCCESS {
-            code = ExitCode::FAILURE;
-        }
+    // `cargo sqlx migrate run` reads one directory. Thus the command joins the
+    // directories of the kernel and of each feature first (STO-7).
+    let source = directory.join("migrations");
+    if let Err(error) =
+        sqlite::join_migrations(&sqlite::migration_directories(&workspace()), &source)
+    {
+        eprintln!("xtask db prepare: join the migrations: {error}");
+        let _ = std::fs::remove_dir_all(&directory);
+        return ExitCode::FAILURE;
+    }
+    let status = Command::new(cargo())
+        .args(sqlite::migrate_args(&url, &source))
+        .status();
+    if exit_code("cargo sqlx migrate run", status) != ExitCode::SUCCESS {
+        code = ExitCode::FAILURE;
     }
     if code == ExitCode::SUCCESS {
         for crate_directory in sqlite::prepare_crates(&workspace()) {

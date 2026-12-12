@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Ends now each challenge of a pending sign-up for an address (CRD-4). The statement\n-- changes only a challenge that does not expire before now.\n-- Parameters: ? the time now, ? the time now, ? the lowercase form of the address.\nUPDATE pqauth_challenges\nSET expires_at = ?\nWHERE expires_at > ?\n    AND id IN (\n        SELECT challenge_id FROM pqauth_pending_sign_ups WHERE email_normalized = ?\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "4612aba99312030260282d8c8ffe7fe587e8fbcece7af93800068db31fbcfc40"
+}

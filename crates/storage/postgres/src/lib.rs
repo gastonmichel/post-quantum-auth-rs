@@ -15,6 +15,7 @@
 
 mod challenges;
 mod convert;
+mod credentials;
 mod devices;
 mod error;
 mod migrate;

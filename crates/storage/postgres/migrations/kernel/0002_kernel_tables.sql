@@ -64,7 +64,9 @@ CREATE TABLE pqauth_session_methods (
 CREATE TABLE pqauth_challenges (
     id uuid PRIMARY KEY,
     purpose text NOT NULL CHECK (
-        purpose IN ('sign_in_pending', 'device_confirmation', 'password_reset')
+        purpose IN (
+            'sign_in_pending', 'device_confirmation', 'password_reset', 'email_verification'
+        )
     ),
     user_id uuid REFERENCES pqauth_users (id) ON DELETE CASCADE,
     subject_digest bytea,

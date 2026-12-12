@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes a challenge and its pending sign-up row as the newest sign-up of the address, in\n-- one statement (CRD-4, STO-12). The batch of replace_pending_sign_up runs it last. If a\n-- concurrent batch wrote the newest row of the address first, the unique constraint of\n-- newest_for aborts the batch, and no row stays (STO-3).\n-- Parameters: $1 the identifier, $2 the purpose, $3 the secret digest, $4 attempts,\n-- $5 max_attempts, $6 the time of creation, $7 the expiry, $8 consumed_at, $9 the address,\n-- $10 its lowercase form, $11 the name, $12 the invitation digest, $13 the binding digest.\nWITH challenge AS (\n    INSERT INTO pqauth_challenges (\n        id, purpose, user_id, secret_digest, attempts, max_attempts,\n        created_at, expires_at, consumed_at\n    )\n    VALUES ($1, $2, NULL, $3, $4, $5, $6, $7, $8)\n    RETURNING id\n)\nINSERT INTO pqauth_pending_sign_ups (\n    challenge_id, email, email_normalized, name, invitation_digest, binding_digest, newest_for\n)\nSELECT challenge.id, $9, $10, $11, $12, $13, $10\nFROM challenge\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bytea",
+        "Int8",
+        "Int8",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz",
+        "Text",
+        "Text",
+        "Text",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "03cdae97db8c23a03df8208264d4b5dac87297665319a0ad94a12c1ba66fc98d"
+}

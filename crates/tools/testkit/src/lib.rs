@@ -14,6 +14,7 @@
 )]
 
 mod blocking;
+mod breach;
 mod builder;
 pub mod conformance;
 mod entropy;
@@ -27,6 +28,7 @@ mod store;
 mod time;
 
 pub use blocking::InlineBlocking;
+pub use breach::FakeBreachChecker;
 pub use builder::{FakeRuntime, TestPorts, builder, fixtures};
 pub use entropy::FakeEntropy;
 pub use events::MemoryEventSink;

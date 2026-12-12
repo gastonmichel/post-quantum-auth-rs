@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Ends now each challenge of a pending sign-up for an address (CRD-4). The statement\n-- changes only a challenge that does not expire before now.\n-- Parameters: $1 the lowercase form of the address, $2 the time now.\nUPDATE pqauth_challenges\nSET expires_at = $2\nWHERE expires_at > $2\n    AND id IN (\n        SELECT challenge_id FROM pqauth_pending_sign_ups WHERE email_normalized = $1\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b8dfd82d04a339cbadb2dbacffc4a4bbfd90101f0706cc2f7492555c771e72e1"
+}

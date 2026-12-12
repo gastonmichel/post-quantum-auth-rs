@@ -54,12 +54,15 @@ http-body = { version = "1.1", default-features = false }
 bytes = { version = "1.12", default-features = false, features = ["std"] }
 tower-service = { version = "0.3", default-features = false }
 tower-layer = { version = "0.3", default-features = false }
+# NFC for passwords (CRD-3). Only pqauth-credentials links it.
+unicode-normalization = { version = "0.1", default-features = false }
 # The internal crates (WS-1). A crate that can be published must give a version.
 pqauth-types = { path = "crates/foundation/types", version = "0.0.0" }
 pqauth-rt = { path = "crates/foundation/rt", version = "0.0.0" }
 pqauth-codec = { path = "crates/foundation/codec", version = "0.0.0" }
 pqauth-crypto = { path = "crates/foundation/crypto", version = "0.0.0" }
 pqauth-core = { path = "crates/kernel/core", version = "0.0.0" }
+pqauth-credentials = { path = "crates/features/credentials", version = "0.0.0" }
 pqauth-store-sql = { path = "crates/kernel/store-sql", version = "0.0.0" }
 pqauth-mail = { path = "crates/mail/core", version = "0.0.0" }
 pqauth-testkit = { path = "crates/tools/testkit", version = "0.0.0" }
