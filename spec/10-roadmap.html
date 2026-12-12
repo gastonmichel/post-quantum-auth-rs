@@ -126,6 +126,22 @@
 <tr><td>First-party parsers (cookies, CBOR, redirect targets)</td><td>A bug in a parser becomes a security bug.</td><td>Strict subsets, fuzzing, and property tests</td></tr>
 </tbody></table></div>
 
+<article class="decision" id="RM-3">
+  <header><span class="id">RM-3</span><span class="chip later">M2, M3</span><h3>The release workflow, and no publish to crates.io before the end of milestone 2 or 3</h3></header>
+  <p>You decided these points on 2026-12-12. We will examine the release again at the end of milestone 2 or milestone 3. Until then, the version of each crate stays <code>0.0.0</code>, and no workflow publishes.</p>
+  <ul>
+    <li><strong>The tool is release-plz.</strong> It opens a release pull request with the new version and the changelog. After the merge, it makes the tag and publishes.</li>
+    <li><strong>The credential for GitHub is a GitHub App of the project.</strong> The App has only the permissions <code>contents: write</code> and <code>pull_requests: write</code>. The workflow makes a token from the App key that lives for one hour. No personal token is in the release path.</li>
+    <li><strong>The credential for crates.io is trusted publishing.</strong> The workflow gets a short-lived token from crates.io with OIDC. The first publish of each crate must use a personal token, because crates.io permits trusted publishing only for a crate that exists. Delete that token after the first publish.</li>
+    <li><strong>All crates have one version.</strong> Each release publishes all crates, with one tag such as <code>v0.1.0-alpha.1</code>.</li>
+    <li><strong>A crate depends on a sibling crate with an exact version.</strong> An example is <code>=0.1.0-alpha.1</code>. Thus an application cannot use crates of two releases together.</li>
+    <li><strong>The first releases are pre-releases.</strong> Their form is <code>0.1.0-alpha.N</code>. Cargo does not select a pre-release unless the application names it. Each release is 0.x until the conditions for 1.0 are true (<a href="09-assurance.html#QA-8">QA-8</a>).</li>
+  </ul>
+  <p><strong>Decisions that stay open until then.</strong> The protection of the release path (environment, tag rules, signed tags). The provenance of each published crate. The form of the changelog. The policy for a yank and for a security advisory. The check of the public API (<code>cargo-semver-checks</code>).</p>
+  <p><strong>Work that the first publish must have.</strong> Seven crates have a dev-dependency on <code>pqauth-testkit</code>, and that crate depends on them. Cargo refuses this cycle at a publish unless the dev-dependency has no version. Only the root of the repository has a license file. Only <code>xtask</code> has <code>publish = false</code>. Each store crate must build its documentation with no database and no network.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-12) A workflow of our own that uses only <code>cargo publish --workspace</code> (the recommendation). <code>cargo-release</code> on the machine of a maintainer. A personal access token for release-plz. A version for each crate. A publish now of each crate that has code, to keep the names (the recommendation). A publish now of only the facade crate, which has no function yet.</p>
+</article>
+
 <p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="decisions.html">Decisions and open questions</a></p>
 </main>
 </div>
