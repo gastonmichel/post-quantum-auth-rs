@@ -141,21 +141,6 @@ fn arc_7_a_refused_request_gives_the_time_for_retry_after() {
     assert_eq!(error.retry_after(), Some(MINUTE));
 }
 
-#[test]
-fn arc_7_a_request_with_no_client_address_gives_validation_failed_and_counts_nothing() {
-    let (world, sink) = with_sink(|sink| World::with(|builder| builder.event_sink(sink.clone())));
-    for _ in 0..6 {
-        let error = address(&world, Caller::default(), RateClass::Credential).unwrap_err();
-        assert_eq!(error.code(), ErrorCode::ValidationFailed);
-    }
-    assert!(
-        !sink
-            .events()
-            .iter()
-            .any(|event| matches!(event.kind, EventKind::RateLimited(_)))
-    );
-}
-
 /// A key-value port that many `Auth` values share, as many instances share one store.
 #[derive(Clone)]
 struct Shared(Arc<MemoryKeyValue>);
@@ -950,4 +935,47 @@ fn arc_7_when_n_wrong_passwords_reach_the_limit_at_the_same_time_one_lock_sends_
     assert_eq!(locks, 1);
     assert_eq!(sign_in_locked(&world).len(), 1);
     assert!(lock(&world, from("192.0.2.7"), "user1@example.com", Some(user)).is_err());
+}
+
+#[test]
+fn arc_7_an_in_process_call_with_no_client_address_has_no_address_limit() {
+    let (world, sink) = with_sink(|sink| World::with(|builder| builder.event_sink(sink.clone())));
+    for _ in 0..6 {
+        assert!(address(&world, Caller::default(), RateClass::Credential).is_ok());
+    }
+    assert!(
+        !sink
+            .events()
+            .iter()
+            .any(|event| matches!(event.kind, EventKind::RateLimited(_)))
+    );
+    let results = burst(&world, "192.0.2.7", RateClass::Credential, 6);
+    assert_eq!(results[5], Err(ErrorCode::RateLimited));
+}
+
+#[test]
+fn arc_7_an_in_process_call_with_no_client_address_keeps_the_other_limits() {
+    let world = World::new();
+    let in_process = || world.cx(Caller::default());
+    let identifier: Vec<_> = (0..11)
+        .map(|_| now_or_never(limit_identifier(&in_process(), "ada@example.com")).unwrap())
+        .map(|result| result.map_err(|error| error.code()))
+        .collect();
+    assert_eq!(identifier[9], Ok(()));
+    assert_eq!(identifier[10], Err(ErrorCode::RateLimited));
+    let recipient: Vec<bool> = (0..4)
+        .map(|_| now_or_never(limit_recipient(&in_process(), "bob@example.com")).unwrap())
+        .collect();
+    assert_eq!(recipient, [true, true, true, false]);
+    for _ in 0..10 {
+        now_or_never(count_password_failure(
+            &in_process(),
+            "eve@example.com",
+            None,
+        ))
+        .unwrap()
+        .unwrap();
+    }
+    let error = lock(&world, Caller::default(), "eve@example.com", None).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::RateLimited);
 }
