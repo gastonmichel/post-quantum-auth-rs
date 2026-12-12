@@ -290,6 +290,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
   <ul>
     <li><code>EmailRenderer</code> is a trait with one function for each message type (<a href="#ADP-20">ADP-20</a>). The typed message has public fields, for example the link, the code, the expiry time and the locale.</li>
     <li><code>pqauth-mail</code> supplies one default renderer. It makes short plain text in English, and it is written as usual Rust functions.</li>
+    <li>The default text does not show the client address of the request or the <code>User-Agent</code> text (decided on 2026-12-12). The message type keeps these fields, thus a renderer of the application can show them.</li>
     <li>For other content or style, the application implements the trait in its own crate. It can use askama, minijinja or <code>format!</code>.</li>
     <li>The documentation has a full example for askama and for minijinja.</li>
   </ul>
