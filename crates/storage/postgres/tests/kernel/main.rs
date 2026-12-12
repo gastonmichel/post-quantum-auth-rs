@@ -10,6 +10,7 @@
 )]
 
 mod conformance;
+mod maintenance;
 mod migrations;
 mod purge;
 mod support;

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes a maximum number of expired rows (STO-8).\n-- The outer condition examines each row again. Thus a row that an increment\n-- started again after the inner select stays.\n-- Parameters: $1 the time now, $2 the maximum number of rows.\nDELETE FROM pqauth_counters\nWHERE window_end <= $1\n    AND key IN (\n        SELECT key FROM pqauth_counters WHERE window_end <= $1 LIMIT $2\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9daf817787be05cee4ae86f52e5fbc60a9fc46d76e88eb76420a0da699da6314"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes expired sessions, at most a limit of rows (STO-9, SES-2). A session is expired\n-- at its idle limit or at its absolute limit. The cascade deletes its methods (STO-14).\n-- The outer condition examines each row again, as the Postgres statement does.\n-- Parameters: ? the time now four times, ? the maximum count of rows.\nDELETE FROM pqauth_sessions\nWHERE (idle_expires_at <= ? OR absolute_expires_at <= ?)\n    AND id IN (\n        SELECT id FROM pqauth_sessions\n        WHERE idle_expires_at <= ? OR absolute_expires_at <= ?\n        LIMIT ?\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "13623af28b794cb8cfabc70799126c9b2dfcdde42928ca67b783a7ca17ba56e3"
+}

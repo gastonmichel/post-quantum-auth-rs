@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes expired sessions, at most a limit of rows (STO-9, SES-2). A session is expired\n-- at its idle limit or at its absolute limit. The cascade deletes its methods (STO-14).\n-- The outer condition examines each row again. Thus a session that a touch extended\n-- after the inner select stays.\n-- Parameters: $1 the time now, $2 the maximum count of rows.\nDELETE FROM pqauth_sessions\nWHERE (idle_expires_at <= $1 OR absolute_expires_at <= $1)\n    AND id IN (\n        SELECT id FROM pqauth_sessions\n        WHERE idle_expires_at <= $1 OR absolute_expires_at <= $1\n        LIMIT $2\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e800d96e73640924631ed8943a1119b3bb59f860a095bfaac134e24cbba4a58c"
+}

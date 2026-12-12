@@ -19,6 +19,8 @@ impl MaintenanceStore for SqliteStore {
                 "sql/kernel/sessions_delete_expired.sql",
                 now.unix_micros(),
                 now.unix_micros(),
+                now.unix_micros(),
+                now.unix_micros(),
                 i64::from(limit),
             )
             .execute(&self.pool)
@@ -54,6 +56,7 @@ impl MaintenanceStore for SqliteStore {
         Box::pin(async move {
             let result = sqlx::query_file!(
                 "sql/kernel/counters_delete_expired.sql",
+                now.unix_micros(),
                 now.unix_micros(),
                 i64::from(limit),
             )
