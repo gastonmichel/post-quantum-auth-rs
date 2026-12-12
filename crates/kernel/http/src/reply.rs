@@ -59,6 +59,27 @@ impl ReplyContext<'_> {
         }
     }
 
+    /// Sets the cookie of an extended persistent session again, or clears a stale session cookie (SES-1, SES-2).
+    ///
+    /// The session layer uses this function for the response of a route of the application.
+    pub(crate) fn session_cookie(&self, headers: &mut HeaderMap) {
+        match (self.refresh_until, self.cookie_credential) {
+            (Some(until), Some(token)) if self.browser() => {
+                let max_age = self.seconds_until(until);
+                self.cookie(
+                    headers,
+                    SESSION_COOKIE,
+                    Some(token.expose_secret()),
+                    Some(max_age),
+                );
+            }
+            _ if self.clear_stale && self.browser() => {
+                self.cookie(headers, SESSION_COOKIE, None, None);
+            }
+            _ => {}
+        }
+    }
+
     /// Makes the problem response of `error`. It also clears a stale session cookie,
     /// or it sets the cookie of an extended persistent session again (SES-2).
     pub(crate) fn problem(&self, error: &AuthError) -> Response<Buffered> {

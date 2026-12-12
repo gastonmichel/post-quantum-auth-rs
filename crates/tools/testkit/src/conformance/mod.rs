@@ -105,4 +105,5 @@ pub const CASES: &[&str] = &[
     "ses_11_list_devices_gives_the_devices_of_the_user_that_do_not_expire",
     "ses_10_delete_device_deletes_only_a_device_of_the_user",
     "ses_11_delete_devices_deletes_each_device_of_the_user_only",
+    "ses_10_deleting_a_device_deletes_its_pending_sign_ins",
 ];

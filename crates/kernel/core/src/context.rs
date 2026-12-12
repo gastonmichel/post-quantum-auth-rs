@@ -31,11 +31,12 @@ impl<'a> Cx<'a> {
         }
     }
 
-    pub(crate) fn with_session(
-        auth: &'a Auth,
-        caller: Caller,
-        session: Option<ResolvedSession>,
-    ) -> Self {
+    /// Makes the context of a call from `caller` on `auth`, with a session that [`Cx::resolve`] found before.
+    ///
+    /// A binding uses this function when it examines a requirement after it
+    /// resolved the session one time for the request (ADP-3).
+    #[must_use]
+    pub fn with_session(auth: &'a Auth, caller: Caller, session: Option<ResolvedSession>) -> Self {
         Self {
             auth,
             caller,
