@@ -57,12 +57,12 @@ pub trait FactorVerifier: MaybeSend + MaybeSync {
 
 /// A resolver for a credential that is not a session, for example an API key (ARC-5).
 pub trait CredentialResolver: MaybeSend + MaybeSync {
-    /// Gives the principal of `credential`, or `None` if this resolver does not know the credential.
+    /// Gives the bearer of `credential`, or `None` if this resolver does not know the credential.
     fn resolve<'a>(
         &'a self,
         cx: &'a Cx<'a>,
         credential: &'a str,
-    ) -> BoxFuture<'a, Result<Option<Principal>, AuthError>>;
+    ) -> BoxFuture<'a, Result<Option<Bearer>, AuthError>>;
 }
 
 /// An enricher that attaches the context of a feature to a resolved session (ARC-5).
@@ -137,15 +137,15 @@ impl Authenticated {
     }
 }
 
-/// The principal of a credential that is not a session. This type is a placeholder (ARC-5).
+/// The bearer of a credential that is not a session. This type is a placeholder (ARC-5, ARC-7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct Principal {
+pub struct Bearer {
     /// The user of the credential.
     pub user_id: UserId,
 }
 
-impl Principal {
+impl Bearer {
     /// Makes the value for `user_id`.
     #[must_use]
     pub fn new(user_id: UserId) -> Self {
