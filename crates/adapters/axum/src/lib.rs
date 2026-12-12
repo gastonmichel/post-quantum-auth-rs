@@ -38,15 +38,16 @@
 
 use core::convert::Infallible;
 use core::future::{Future, ready};
-use core::net::IpAddr;
+use core::net::{IpAddr, SocketAddr};
 
-use axum::extract::{FromRef, FromRequestParts};
+use axum::extract::{ConnectInfo, FromRef, FromRequestParts};
+use axum::http::Extensions;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 use pqauth_core::route::Requirement;
 use pqauth_core::session::ResolvedSession;
 use pqauth_core::{AuthError, ErrorCode};
-use pqauth_http::{AuthBody, AuthLayer, AuthService};
+use pqauth_http::{AuthBody, AuthLayer, AuthService, PeerAddress};
 
 /// Gives the service to mount with `Router::nest_service` (ADP-3).
 ///
@@ -168,6 +169,18 @@ where
         parts: &mut Parts,
         state: &S,
     ) -> impl Future<Output = Result<Self, Infallible>> + Send {
+        copy_peer(&mut parts.extensions);
         ready(Ok(Self(AuthService::from_ref(state).client_address(parts))))
+    }
+}
+
+/// Copies the peer address of `ConnectInfo` into a [`PeerAddress`] extension (ADP-3, ADP-8).
+///
+/// If the extensions contain no `ConnectInfo`, this function does not change
+/// them. Then a [`PeerAddress`] that the application set stays.
+fn copy_peer(extensions: &mut Extensions) {
+    if let Some(ConnectInfo(peer)) = extensions.get::<ConnectInfo<SocketAddr>>() {
+        let peer = PeerAddress(peer.ip());
+        extensions.insert(peer);
     }
 }

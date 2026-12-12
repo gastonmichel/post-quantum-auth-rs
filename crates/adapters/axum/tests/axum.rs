@@ -6,11 +6,12 @@
     clippy::indexing_slicing
 )]
 
-use core::net::IpAddr;
+use core::net::{IpAddr, SocketAddr};
 use core::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
+use axum::extract::ConnectInfo;
 use axum::http::{Request, Response, StatusCode};
 use axum::routing::get;
 use pqauth_core::session::{
@@ -305,4 +306,28 @@ fn adp_3_with_the_layer_fresh_rejects_an_old_session_with_the_403_problem() {
     let (status, _, body) = bytes(send(&app, with_cookie("/fresh")));
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(code(&body), "reauthentication_required");
+}
+
+/// Gives a request for `path` with the peer `peer` in `ConnectInfo`, and with no [`PeerAddress`].
+///
+/// `into_make_service_with_connect_info` puts the same extension in each request.
+fn connected(path: &str, peer: &str) -> Request<Body> {
+    let mut request = request(path);
+    request.extensions_mut().remove::<PeerAddress>();
+    let peer = SocketAddr::new(peer.parse().unwrap(), 50_000);
+    request.extensions_mut().insert(ConnectInfo(peer));
+    request
+}
+
+/// Gives the text that the route `/address` of [`app`] returns for `request`.
+fn address_of(world: &World, request: Request<Body>) -> String {
+    let (_, _, body) = bytes(send(&app(world), request));
+    String::from_utf8(body).unwrap()
+}
+
+#[test]
+fn adp_3_the_address_extractor_gives_the_address_of_connect_info() {
+    let world = World::new(ClientAddressSource::Socket);
+    let request = connected("/address", "198.51.100.7");
+    assert_eq!(address_of(&world, request), "198.51.100.7");
 }
