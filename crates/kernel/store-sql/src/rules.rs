@@ -88,6 +88,7 @@ pub fn purpose_from_text(text: &str) -> Result<ChallengePurpose, StoreError> {
         ChallengePurpose::SignInPending,
         ChallengePurpose::DeviceConfirmation,
         ChallengePurpose::PasswordReset,
+        ChallengePurpose::EmailVerification,
     ]
     .into_iter()
     .find(|purpose| purpose.as_str() == text)
@@ -243,6 +244,13 @@ mod tests {
             assert_eq!(purpose_from_text(purpose.as_str()), Ok(purpose));
         }
         assert_eq!(purpose_from_text("magic"), Err(StoreError::InvalidRow));
+    }
+
+    #[test]
+    fn sto_13_the_email_verification_purpose_reads_back_from_its_text() {
+        let purpose = ChallengePurpose::EmailVerification;
+        assert_eq!(purpose.as_str(), "email_verification");
+        assert_eq!(purpose_from_text("email_verification"), Ok(purpose));
     }
 
     #[test]

@@ -21,6 +21,8 @@ pub enum ChallengePurpose {
     DeviceConfirmation,
     /// A password reset.
     PasswordReset,
+    /// The verification of an address (CRD-4).
+    EmailVerification,
 }
 
 impl ChallengePurpose {
@@ -31,6 +33,7 @@ impl ChallengePurpose {
             Self::SignInPending => "sign_in_pending",
             Self::DeviceConfirmation => "device_confirmation",
             Self::PasswordReset => "password_reset",
+            Self::EmailVerification => "email_verification",
         }
     }
 }
