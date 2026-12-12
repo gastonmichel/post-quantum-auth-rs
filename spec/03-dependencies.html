@@ -95,6 +95,7 @@
   </tbody></table></div>
   <p>pqauth has no release binaries (<a href="features/platform.html#PLT-3">PLT-3</a>). We recommend that an application builds its binary with <code>cargo auditable</code>. We publish from CI with crates.io trusted publishing. There is no long-lived registry token.</p>
   <p><strong>One exception</strong> (decided on 2026-12-11). pqauth uses <code>http</code> 1.6.0 before the end of its 14 days. The version came out on 2026-12-01, and the period ends on 2026-12-15. <code>http</code> is the base crate of the hyper project, and its 1.x releases are small. This exception applies only to this version of this crate.</p>
+  <p><strong>A second exception</strong> (decided on 2026-12-12). pqauth uses <code>hyper</code> 1.13.1 and <code>hyper-util</code> 0.1.22 before the end of their 14 days. <code>hyper</code> came out on 2026-12-07, and its period ends on 2026-12-21. <code>hyper-util</code> came out on 2026-12-09, and its period ends on 2026-12-23. They come with the <code>tokio</code> feature of <code>axum</code>, which <code>ConnectInfo</code> requires (<a href="08-adapters.html#ADP-3">ADP-3</a>). This exception applies only to these two versions.</p>
   <p><strong>One license exception</strong> (decided on 2026-12-11). <code>matchit</code> has the license <code>MIT AND BSD-3-Clause</code>. BSD-3-Clause is permissive, and <code>deny.toml</code> permits it for <code>matchit</code> only. A different crate with this license must get its own decision.</p>
 </article>
 
