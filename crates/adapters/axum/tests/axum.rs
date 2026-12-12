@@ -12,8 +12,8 @@ use core::time::Duration;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::ConnectInfo;
-use axum::http::{Request, Response, StatusCode};
-use axum::routing::get;
+use axum::http::{Method, Request, Response, StatusCode};
+use axum::routing::{get, post};
 use pqauth_core::session::{
     ResolvedSession, Session as SessionRow, SessionRows, SessionStore as _,
 };
@@ -379,4 +379,51 @@ fn adp_8_connect_info_wins_over_a_peer_address_that_the_application_set() {
         .extensions_mut()
         .insert(PeerAddress(CLIENT.parse().unwrap()));
     assert_eq!(address_of(&world, request), "198.51.100.7");
+}
+
+/// Gives a cross-site `POST` request for `path` with the session cookie of [`TOKEN`] (API-5).
+fn cross_site_post(path: &str) -> Request<Body> {
+    let mut request = with_cookie(path);
+    *request.method_mut() = Method::POST;
+    let headers = request.headers_mut();
+    headers.insert("origin", "https://evil.example".parse().unwrap());
+    headers.insert("sec-fetch-site", "cross-site".parse().unwrap());
+    request
+}
+
+#[test]
+fn adp_1_after_a_failed_cross_site_check_the_session_extractors_give_origin_not_allowed() {
+    async fn session(session: pqauth_axum::Session) -> String {
+        session.0.user.id.to_string()
+    }
+    async fn optional(session: pqauth_axum::OptionalSession) -> String {
+        session
+            .0
+            .map_or_else(String::new, |s| s.user.id.to_string())
+    }
+    async fn fresh(_: pqauth_axum::Fresh) -> &'static str {
+        "fresh"
+    }
+    let world = World::new(ClientAddressSource::Socket);
+    world.session();
+    let app = Router::new()
+        .route("/session", post(session))
+        .route("/optional", post(optional))
+        .route("/fresh", post(fresh))
+        .with_state(world.service.clone())
+        .layer(pqauth_axum::layer(world.service.clone()));
+    let mut sign_out = cross_site_post("/v1/session");
+    *sign_out.method_mut() = Method::DELETE;
+    let response = now_or_never(world.service.handle(sign_out)).unwrap();
+    let (parts, body) = response.into_parts();
+    let expected = bytes(Response::from_parts(
+        parts,
+        Body::from(body.bytes().to_vec()),
+    ));
+    assert_eq!(expected.0, StatusCode::FORBIDDEN);
+    assert_eq!(code(&expected.2), "origin_not_allowed");
+    assert_eq!(bytes(send(&app, cross_site_post("/session"))), expected);
+    assert_eq!(bytes(send(&app, cross_site_post("/fresh"))), expected);
+    let (status, _, body) = bytes(send(&app, cross_site_post("/optional")));
+    assert_eq!((status, body), (StatusCode::OK, Vec::new()));
 }

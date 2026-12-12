@@ -37,5 +37,5 @@ pub use address::{ClientAddressSource, PeerAddress, TrustedProxies};
 pub use body::{AuthBody, Buffered};
 pub use config::{AuthServiceBuilder, DEFAULT_BODY_LIMIT, HttpConfigError};
 pub use headers::{CHALLENGE_BINDING, REQUEST_ID, SEC_FETCH_SITE};
-pub use layer::{AuthLayer, AuthMiddleware};
+pub use layer::{AuthLayer, AuthMiddleware, OriginRefused};
 pub use service::AuthService;
