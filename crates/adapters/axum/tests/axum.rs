@@ -258,3 +258,51 @@ fn adp_8_the_address_extractor_trusts_a_proxy_header_only_by_configuration() {
     let (status, _, body) = bytes(send(&app(&socket), no_peer));
     assert_eq!((status, body), (StatusCode::OK, Vec::new()));
 }
+
+/// Gives the application of [`app`] with the session layer, as ADP-3 shows it.
+fn app_with_layer(world: &World) -> Router {
+    app(world).layer(pqauth_axum::layer(world.service.clone()))
+}
+
+/// Gives a request for `path` with the session cookie of [`TOKEN`].
+fn with_cookie(path: &str) -> Request<Body> {
+    let mut request = request(path);
+    let cookie = format!("__Host-pqauth.session={TOKEN}");
+    request
+        .headers_mut()
+        .insert("cookie", cookie.parse().unwrap());
+    request
+}
+
+#[test]
+fn adp_3_the_layer_gives_the_session_of_the_cookie_to_the_session_extractor() {
+    let world = World::new(ClientAddressSource::Socket);
+    world.session();
+    let app = app_with_layer(&world);
+    let (status, _, body) = bytes(send(&app, with_cookie("/session")));
+    let user = fixtures::user_id(1).to_string();
+    assert_eq!((status, body), (StatusCode::OK, user.into_bytes()));
+}
+
+#[test]
+fn adp_3_with_the_layer_and_no_cookie_the_session_extractor_gives_the_401_problem() {
+    let world = World::new(ClientAddressSource::Socket);
+    world.session();
+    let app = app_with_layer(&world);
+    let expected = route(&world, "/v1/devices");
+    assert_eq!(code(&expected.2), "unauthenticated");
+    assert_eq!(bytes(send(&app, request("/session"))), expected);
+}
+
+#[test]
+fn adp_3_with_the_layer_fresh_rejects_an_old_session_with_the_403_problem() {
+    let world = World::new(ClientAddressSource::Socket);
+    world.session();
+    let app = app_with_layer(&world);
+    let (status, _, _) = bytes(send(&app, with_cookie("/fresh")));
+    assert_eq!(status, StatusCode::OK);
+    world.advance(Duration::from_mins(16));
+    let (status, _, body) = bytes(send(&app, with_cookie("/fresh")));
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(code(&body), "reauthentication_required");
+}

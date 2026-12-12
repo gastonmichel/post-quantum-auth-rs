@@ -9,7 +9,8 @@
 //! let app = Router::new()
 //!     .nest_service("/auth", pqauth_axum::service(auth.clone()))
 //!     .route("/api/me", get(me))
-//!     .with_state(auth);
+//!     .with_state(auth.clone())
+//!     .layer(pqauth_axum::layer(auth));
 //!
 //! async fn me(session: pqauth_axum::Session) -> String { … }
 //! ```
@@ -23,8 +24,8 @@
 //! from the `ConnectInfo` of its server.
 //!
 //! The session extractors read the [`ResolvedSession`] that the session layer
-//! puts in the request extensions (ADP-1). If the extensions contain no
-//! session, the request has no session.
+//! of [`layer`] puts in the request extensions (ADP-1). If the extensions
+//! contain no session, the request has no session.
 #![cfg_attr(
     test,
     allow(
@@ -45,7 +46,7 @@ use axum::response::{IntoResponse, Response};
 use pqauth_core::route::Requirement;
 use pqauth_core::session::ResolvedSession;
 use pqauth_core::{AuthError, ErrorCode};
-use pqauth_http::{AuthBody, AuthService};
+use pqauth_http::{AuthBody, AuthLayer, AuthService};
 
 /// Gives the service to mount with `Router::nest_service` (ADP-3).
 ///
@@ -54,6 +55,19 @@ use pqauth_http::{AuthBody, AuthService};
 #[must_use]
 pub fn service(service: AuthService) -> AuthService {
     service
+}
+
+/// Gives the session layer to put on the `Router` with `Router::layer` (ADP-1, ADP-3).
+///
+/// The layer resolves the session one time for each request. The session
+/// extractors then read the session that it stores.
+#[must_use]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the same argument as `service`, as ADP-3 shows it"
+)]
+pub fn layer(service: AuthService) -> AuthLayer {
+    AuthLayer::new(&service)
 }
 
 /// The rejection of an extractor: the problem document of the auth routes (ADP-3, API-3).
