@@ -24,4 +24,5 @@ pub const SCENARIOS: &[&str] = &[
     "crd_4_scenario_sign_up_verify_and_sign_in",
     "ses_11_scenario_a_deny_locks_the_password",
     "ses_11_scenario_an_unverified_address_gets_a_new_link",
+    "crd_5_scenario_a_reset_revokes_the_sessions_and_the_devices",
 ];

@@ -1,17 +1,22 @@
 //! The scenarios of the credentials feature on the store in memory (QA-4).
-#![allow(clippy::expect_used)]
 
 use core::future::Future;
+use core::pin::pin;
+use core::task::{Context, Poll, Waker};
 
-use pqauth_testkit::{MemoryStore, now_or_never};
+use pqauth_testkit::MemoryStore;
 
-/// Runs a scenario on a new store. Each future of the store in memory is ready at once.
+/// Runs a scenario on a new store. The store in memory never waits, but a scenario
+/// yields while it waits for the spawned tasks. Thus the harness polls again.
 fn harness<F: Future<Output = ()>>(case: impl FnOnce(MemoryStore) -> F) {
-    now_or_never(case(MemoryStore::new())).expect("the store in memory does not wait");
+    let mut future = pin!(case(MemoryStore::new()));
+    let mut cx = Context::from_waker(Waker::noop());
+    while future.as_mut().poll(&mut cx) == Poll::Pending {}
 }
 
 pqauth_testkit::credential_scenarios! { harness;
     #[test] fn crd_4_scenario_sign_up_verify_and_sign_in;
     #[test] fn ses_11_scenario_a_deny_locks_the_password;
     #[test] fn ses_11_scenario_an_unverified_address_gets_a_new_link;
+    #[test] fn crd_5_scenario_a_reset_revokes_the_sessions_and_the_devices;
 }

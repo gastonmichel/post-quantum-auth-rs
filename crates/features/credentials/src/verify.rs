@@ -248,7 +248,7 @@ async fn verify_existing(
 }
 
 /// Calls the breach checker, if the application configured one (CRD-7).
-async fn check_breach(
+pub(crate) async fn check_breach(
     cx: &Cx<'_>,
     config: &CredentialsConfig,
     password: &Secret<String>,
@@ -266,7 +266,7 @@ async fn check_breach(
     }
 }
 
-fn violation_code(violation: Violation) -> &'static str {
+pub(crate) fn violation_code(violation: Violation) -> &'static str {
     match violation {
         Violation::TooShort => "too_short",
         Violation::TooLong => "too_long",
@@ -274,6 +274,6 @@ fn violation_code(violation: Violation) -> &'static str {
     }
 }
 
-fn rejected(code: &'static str) -> AuthError {
+pub(crate) fn rejected(code: &'static str) -> AuthError {
     AuthError::new(ErrorCode::ValidationFailed).with_field(FieldError::new("password", code))
 }

@@ -158,4 +158,12 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         user: UserId,
         at: Timestamp,
     ) -> BoxFuture<'_, Result<(), StoreError>>;
+
+    /// Replaces the password of the user `user` with `new`, and writes its reset mark
+    /// (CRD-5, CRD-6). One statement. Gives `false` if the user has no password row.
+    fn replace_password<'a>(
+        &'a self,
+        user: UserId,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
 }

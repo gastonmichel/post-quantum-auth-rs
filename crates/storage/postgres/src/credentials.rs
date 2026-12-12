@@ -332,6 +332,27 @@ impl CredentialStore for PgStore {
             Ok(())
         })
     }
+
+    fn replace_password<'a>(
+        &'a self,
+        user: UserId,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        Box::pin(async move {
+            let result = sqlx::query_file!(
+                "sql/credentials/password_replace.sql",
+                new.hash.as_str(),
+                new.pepper_version.map(i64::from),
+                optional_time(new.reset_required_at)?,
+                time(new.updated_at)?,
+                uuid(user)?,
+            )
+            .execute(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            Ok(result.rows_affected() == 1)
+        })
+    }
 }
 
 /// Ends at `now` each challenge of a pending sign-up for the lowercase address

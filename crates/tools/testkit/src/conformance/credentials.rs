@@ -552,3 +552,29 @@ where
     let found = store.find_user(ada.id).await.unwrap().unwrap();
     assert_eq!(found.email_verified_at, Some(at(5)));
 }
+
+/// CRD-5, CRD-6: a new password replaces each column of the row, also the reset mark. A
+/// user with no password row gets `false` and no row.
+pub async fn crd_5_replace_password_replaces_the_row_of_the_user<S: ConformanceStore>(case: S)
+where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store
+        .create_user_with_password(&ada, &password(5), at(5))
+        .await
+        .unwrap();
+    let new = StoredPassword {
+        hash: PasswordHash::from_phc("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$bmV3aGFzaG5ld2hhc2g"),
+        pepper_version: None,
+        reset_required_at: None,
+        updated_at: at(9),
+    };
+    assert_eq!(store.replace_password(ada.id, &new).await, Ok(true));
+    assert_eq!(store.find_password(ada.id).await, Ok(Some(new.clone())));
+    let bob = user(2, None);
+    store.create_user(&bob, at(0)).await.unwrap();
+    assert_eq!(store.replace_password(bob.id, &new).await, Ok(false));
+    assert_eq!(store.find_password(bob.id).await, Ok(None));
+}

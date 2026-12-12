@@ -21,4 +21,5 @@ pqauth_testkit::credential_scenarios! { harness;
     #[test] fn crd_4_scenario_sign_up_verify_and_sign_in;
     #[test] fn ses_11_scenario_a_deny_locks_the_password;
     #[test] fn ses_11_scenario_an_unverified_address_gets_a_new_link;
+    #[test] fn crd_5_scenario_a_reset_revokes_the_sessions_and_the_devices;
 }

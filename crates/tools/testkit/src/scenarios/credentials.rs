@@ -1,7 +1,10 @@
 //! The flows of the credentials feature: sign-up, sign-in, deny, verification (CRD-1,
 //! CRD-4, SES-10, SES-11).
 
+use core::future::Future;
 use core::net::{IpAddr, Ipv4Addr};
+use core::pin::Pin;
+use core::task::{Context, Poll};
 
 use pqauth_core::contracts::FactorKind;
 use pqauth_core::device::DEVICE_COOKIE;
@@ -14,6 +17,7 @@ use pqauth_core::sessions::require;
 use pqauth_core::sign_in::{CHALLENGE_COOKIE, VerifyChallengeInput, verify_challenge};
 use pqauth_core::user::User;
 use pqauth_core::{Auth, Caller, Cx, ErrorCode, Store};
+use pqauth_credentials::reset::{CheckReset, RequestReset, ResetPassword};
 use pqauth_credentials::sign_in::SignIn;
 use pqauth_credentials::sign_up::SignUp;
 use pqauth_credentials::store::{CredentialStore, StoredPassword};
@@ -131,8 +135,18 @@ impl<S: Store + CredentialStore + Clone> World<S> {
     }
 
     /// Runs the spawned tasks, and gives the messages of the outbox.
-    pub(crate) fn messages(&self) -> Vec<OutboundEmail> {
-        self.ports.spawner.run_until_idle();
+    ///
+    /// A task of a real store waits for its database. Thus the function polls the tasks
+    /// again after a yield, until no task waits. A task can also spawn a task, for example
+    /// the mail of a reset request (CRD-5).
+    pub(crate) async fn messages(&self) -> Vec<OutboundEmail> {
+        loop {
+            self.ports.spawner.run_until_idle();
+            if self.ports.spawner.pending() == 0 {
+                break;
+            }
+            YieldNow(false).await;
+        }
         self.ports.outbox.messages()
     }
 
@@ -182,6 +196,23 @@ impl<S: Store + CredentialStore + Clone> World<S> {
     }
 }
 
+/// A future that is pending one time. Thus the runtime of the test can drive the I/O of
+/// the database.
+struct YieldNow(bool);
+
+impl Future for YieldNow {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        if self.0 {
+            return Poll::Ready(());
+        }
+        self.0 = true;
+        cx.waker().wake_by_ref();
+        Poll::Pending
+    }
+}
+
 /// Gives the value of the query parameter `name` of `link`.
 pub(crate) fn query(link: &str, name: &str) -> String {
     let query = link.split_once('?').unwrap().1;
@@ -217,7 +248,7 @@ pub async fn crd_4_scenario_sign_up_verify_and_sign_in<S: Store + CredentialStor
     let body = r#"{"email":"ada@example.com","name":"Ada"}"#;
     let reply = world.call(&mut browser, SignUp::ID, body).await.unwrap();
     assert_eq!(reply, r#"{"status":"verification_required"}"#);
-    let link = last_link(&world.messages(), "VerifyEmail");
+    let link = last_link(&world.messages().await, "VerifyEmail");
     let token = query(&link, "token");
     let body = format!(r#"{{"token":"{token}","password":"{GOOD}"}}"#);
     let reply = world
@@ -237,7 +268,7 @@ pub async fn crd_4_scenario_sign_up_verify_and_sign_in<S: Store + CredentialStor
         reply.contains(r#""status":"challenge_required""#),
         "{reply}"
     );
-    let link = last_link(&world.messages(), "DeviceConfirmation");
+    let link = last_link(&world.messages().await, "DeviceConfirmation");
     let id: ChallengeId = query(&link, "challenge").parse().unwrap();
     let input = VerifyChallengeInput {
         method: FactorKind::DeviceConfirmation,
@@ -280,7 +311,7 @@ pub async fn ses_11_scenario_a_deny_locks_the_password<S: Store + CredentialStor
         reply.contains(r#""status":"challenge_required""#),
         "{reply}"
     );
-    let link = last_link(&world.messages(), "DeviceConfirmation");
+    let link = last_link(&world.messages().await, "DeviceConfirmation");
     let id: ChallengeId = query(&link, "challenge").parse().unwrap();
     let cx = Cx::resolve(&world.auth, Browser::default().caller())
         .await
@@ -295,7 +326,7 @@ pub async fn ses_11_scenario_a_deny_locks_the_password<S: Store + CredentialStor
         world.sign_in(&mut attacker, 1, GOOD).await,
         Err(ErrorCode::InvalidCredentials)
     );
-    last_link(&world.messages(), "ForcedPasswordReset");
+    last_link(&world.messages().await, "ForcedPasswordReset");
 }
 
 /// SES-11, CRD-4: a correct password for an address that is not verified sends a new link.
@@ -312,7 +343,7 @@ pub async fn ses_11_scenario_an_unverified_address_gets_a_new_link<
         world.sign_in(&mut browser, 1, GOOD).await,
         Err(ErrorCode::EmailNotVerified)
     );
-    let link = last_link(&world.messages(), "VerifyEmail");
+    let link = last_link(&world.messages().await, "VerifyEmail");
     let body = format!(r#"{{"token":"{}"}}"#, query(&link, "token"));
     let reply = world
         .call(&mut browser, VerifyEmailAddress::ID, &body)
@@ -324,4 +355,77 @@ pub async fn ses_11_scenario_an_unverified_address_gets_a_new_link<
     assert!(found.email_verified_at.is_some());
     let reply = world.sign_in(&mut browser, 1, GOOD).await.unwrap();
     assert!(reply.contains(r#""status":"complete""#), "{reply}");
+}
+
+/// CRD-5, SES-6, SES-11: a reset request sends a link after the response. The reset sets
+/// the new password, revokes each session and each known device, and the browser of the
+/// reset becomes the only known device.
+pub async fn crd_5_scenario_a_reset_revokes_the_sessions_and_the_devices<
+    S: Store + CredentialStore + Clone,
+>(
+    store: S,
+) {
+    let world = World::new(store);
+    let user = world.password_user(1, true).await;
+    let mut old = Browser::default();
+    world.sign_in(&mut old, 1, GOOD).await.unwrap();
+    let link = last_link(&world.messages().await, "DeviceConfirmation");
+    let id: ChallengeId = query(&link, "challenge").parse().unwrap();
+    let input = VerifyChallengeInput {
+        method: FactorKind::DeviceConfirmation,
+        token: Some(query(&link, "token")),
+    };
+    let cx = Cx::resolve(&world.auth, old.caller()).await.unwrap();
+    let reply = verify_challenge(&cx, id, &input, RawInput { body: b"{}" })
+        .await
+        .unwrap();
+    old.apply(reply.effects);
+    assert!(old.session.is_some());
+    let mut browser = Browser::default();
+    let body = r#"{"email":"user1@example.com"}"#;
+    let reply = world
+        .call(&mut browser, RequestReset::ID, body)
+        .await
+        .unwrap();
+    assert_eq!(reply, "{}");
+    let link = last_link(&world.messages().await, "PasswordReset");
+    let token = query(&link, "token");
+    let check = format!(r#"{{"token":"{token}"}}"#);
+    let reply = world
+        .call(&mut browser, CheckReset::ID, &check)
+        .await
+        .unwrap();
+    assert!(reply.contains(r#""status":"valid""#), "{reply}");
+    let new = "a new and long enough password";
+    let body = format!(r#"{{"token":"{token}","password":"{new}"}}"#);
+    world
+        .call(&mut browser, ResetPassword::ID, &body)
+        .await
+        .unwrap();
+    assert!(browser.session.is_none());
+    assert!(browser.device.is_some());
+    let now = world.now();
+    assert_eq!(
+        world.store.list_sessions(user.id, now).await.unwrap().len(),
+        0
+    );
+    assert_eq!(
+        world.store.list_devices(user.id, now).await.unwrap().len(),
+        1
+    );
+    assert_eq!(
+        world.call(&mut browser, ResetPassword::ID, &body).await,
+        Err(ErrorCode::ChallengeConsumed)
+    );
+    assert_eq!(
+        world.sign_in(&mut browser, 1, GOOD).await,
+        Err(ErrorCode::InvalidCredentials)
+    );
+    let reply = world.sign_in(&mut browser, 1, new).await.unwrap();
+    assert!(reply.contains(r#""status":"complete""#), "{reply}");
+    let reply = world.sign_in(&mut old, 1, new).await.unwrap();
+    assert!(
+        reply.contains(r#""status":"challenge_required""#),
+        "{reply}"
+    );
 }

@@ -1,0 +1,232 @@
+//! The scenarios of the password reset (CRD-5, SES-6, SES-11, ADP-20).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+mod world;
+
+use core::time::Duration;
+
+use http::Response;
+use pqauth_core::mail::{OutboundEmail, PasswordChangeCause};
+use pqauth_http::Buffered;
+use world::{Browser, World, json, problem};
+
+const REQUEST: &str = "/v1/password/reset-request";
+const CHECK: &str = "/v1/password/reset-check";
+const RESET: &str = "/v1/password/reset";
+const SIGN_IN: &str = "/v1/sign-in/password";
+const SESSION: &str = "__Host-pqauth.session";
+const DEVICE: &str = "__Host-pqauth.device";
+const GOOD: &str = "correct horse battery staple";
+const NEW: &str = "a new and long enough password";
+
+fn email(address: &str) -> String {
+    serde_json::json!({"email": address}).to_string()
+}
+
+fn token_body(token: &str) -> String {
+    serde_json::json!({"token": token}).to_string()
+}
+
+fn reset_body(token: &str, password: &str) -> String {
+    serde_json::json!({"token": token, "password": password}).to_string()
+}
+
+fn sign_in_body(password: &str) -> String {
+    serde_json::json!({"email": "user1@example.com", "password": password}).to_string()
+}
+
+/// The status, the headers without the request identifier, and the body of a response.
+fn wire(response: &Response<Buffered>) -> (u16, Vec<(String, String)>, Vec<u8>) {
+    let headers = response
+        .headers()
+        .iter()
+        .filter(|(name, _)| name.as_str() != "x-request-id")
+        .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_owned()))
+        .collect();
+    (
+        response.status().as_u16(),
+        headers,
+        response.body().bytes().to_vec(),
+    )
+}
+
+/// Asks for a reset of the address of the user 1, and gives the token of the link.
+fn reset_token(world: &World) -> String {
+    let response = Browser::default().post(world, REQUEST, &email("user1@example.com"));
+    assert_eq!(response.status(), 202);
+    let messages = world.messages();
+    let Some(OutboundEmail::PasswordReset(message)) = messages.last() else {
+        panic!("the outbox has no PasswordReset message: {messages:?}");
+    };
+    assert!(
+        message
+            .link
+            .starts_with("https://app.example/reset-password?token=pqc_"),
+        "{}",
+        message.link
+    );
+    message.link.split_once("token=").unwrap().1.to_owned()
+}
+
+#[test]
+fn crd_5_reset_request_gives_the_same_202_for_each_address() {
+    let world = World::new();
+    world.password_user(1, GOOD);
+    let known = Browser::default().post(&world, REQUEST, &email("user1@example.com"));
+    let unknown = Browser::default().post(&world, REQUEST, &email("nobody@example.com"));
+    assert_eq!(known.status(), 202, "{}", world::text(&known));
+    assert_eq!(wire(&known), wire(&unknown));
+    let messages = world.messages();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].type_name(), "PasswordReset");
+}
+
+#[test]
+fn crd_5_reset_request_does_the_work_after_the_response() {
+    let world = World::new();
+    world.password_user(1, GOOD);
+    let response = Browser::default().post(&world, REQUEST, &email("user1@example.com"));
+    assert_eq!(response.status(), 202);
+    assert_eq!(world.ports.store.challenges().len(), 0);
+    world.messages();
+    assert_eq!(world.ports.store.challenges().len(), 1);
+}
+
+#[test]
+fn crd_5_reset_request_sends_no_link_to_an_account_with_no_password() {
+    let world = World::new();
+    world.user(1);
+    let response = Browser::default().post(&world, REQUEST, &email("user1@example.com"));
+    assert_eq!(response.status(), 202);
+    assert_eq!(world.messages(), []);
+}
+
+#[test]
+fn crd_5_reset_check_does_not_close_the_token_and_shows_the_expiry() {
+    let world = World::new();
+    world.password_user(1, GOOD);
+    let token = reset_token(&world);
+    for _ in 0..2 {
+        let response = Browser::default().post(&world, CHECK, &token_body(&token));
+        assert_eq!(response.status(), 200, "{}", world::text(&response));
+        assert_eq!(json(&response)["status"], "valid");
+    }
+    world.ports.clock.advance(Duration::from_mins(30));
+    let response = Browser::default().post(&world, CHECK, &token_body(&token));
+    assert_eq!(problem(&response), (410, String::from("challenge_expired")));
+    let response = Browser::default().post(&world, CHECK, &token_body("pqc_unknown"));
+    assert_eq!(problem(&response), (401, String::from("invalid_token")));
+}
+
+#[test]
+fn crd_5_a_reset_revokes_each_session_and_device_and_the_browser_becomes_known() {
+    let world = World::new();
+    let user = world.password_user(1, GOOD);
+    let mut old = world.known_browser(user, 1);
+    let response = old.post(&world, SIGN_IN, &sign_in_body(GOOD));
+    assert_eq!(json(&response)["status"], "complete");
+    assert_eq!(world.ports.store.session_count(user), 1);
+    let token = reset_token(&world);
+    let mut browser = Browser::default();
+    let response = browser.post(&world, RESET, &reset_body(&token, NEW));
+    assert_eq!(response.status(), 204, "{}", world::text(&response));
+    assert!(browser.cookie(SESSION).is_none());
+    assert!(browser.cookie(DEVICE).is_some());
+    assert_eq!(world.ports.store.session_count(user), 0);
+    assert_eq!(world.ports.store.devices(user).len(), 1);
+    let messages = world.messages();
+    let Some(OutboundEmail::PasswordChanged(message)) = messages.last() else {
+        panic!("the outbox has no PasswordChanged message: {messages:?}");
+    };
+    assert_eq!(message.cause, PasswordChangeCause::Reset);
+    // CRD-5: the browser of the reset is known. The next sign-in needs no confirmation.
+    let response = browser.post(&world, SIGN_IN, &sign_in_body(NEW));
+    assert_eq!(
+        json(&response)["status"],
+        "complete",
+        "{}",
+        world::text(&response)
+    );
+    let response = old.post(&world, SIGN_IN, &sign_in_body(NEW));
+    assert_eq!(json(&response)["status"], "challenge_required");
+    let response = browser.post(&world, SIGN_IN, &sign_in_body(GOOD));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+}
+
+#[test]
+fn crd_5_a_reset_token_works_one_time() {
+    let world = World::new();
+    world.password_user(1, GOOD);
+    let token = reset_token(&world);
+    let response = Browser::default().post(&world, RESET, &reset_body(&token, NEW));
+    assert_eq!(response.status(), 204);
+    let response = Browser::default().post(&world, RESET, &reset_body(&token, NEW));
+    assert_eq!(
+        problem(&response),
+        (410, String::from("challenge_consumed"))
+    );
+    let response = Browser::default().post(&world, CHECK, &token_body(&token));
+    assert_eq!(
+        problem(&response),
+        (410, String::from("challenge_consumed"))
+    );
+}
+
+#[test]
+fn crd_5_a_password_that_the_policy_rejects_keeps_the_reset_token_valid() {
+    let world = World::new();
+    world.password_user(1, GOOD);
+    let token = reset_token(&world);
+    let response = Browser::default().post(&world, RESET, &reset_body(&token, "too short"));
+    assert_eq!(problem(&response), (422, String::from("validation_failed")));
+    assert_eq!(json(&response)["errors"][0]["code"], "too_short");
+    let response = Browser::default().post(&world, RESET, &reset_body(&token, NEW));
+    assert_eq!(response.status(), 204);
+}
+
+#[test]
+fn crd_5_the_forced_reset_link_ends_the_mark_of_a_deny() {
+    let world = World::new();
+    let user = world.password_user(1, GOOD);
+    let mut attacker = Browser::default();
+    attacker.post(&world, SIGN_IN, &sign_in_body(GOOD));
+    let messages = world.messages();
+    let Some(OutboundEmail::DeviceConfirmation(message)) = messages.last() else {
+        panic!("the outbox has no DeviceConfirmation message");
+    };
+    let query = message.link.split_once('?').unwrap().1;
+    let challenge = query
+        .split('&')
+        .next()
+        .unwrap()
+        .strip_prefix("challenge=")
+        .unwrap();
+    let link_token = query.split_once("&token=").unwrap().1;
+    let path = format!("/v1/challenges/{challenge}/deny");
+    let response = Browser::default().post(&world, &path, &token_body(link_token));
+    assert_eq!(response.status(), 204);
+    let messages = world.messages();
+    let Some(OutboundEmail::ForcedPasswordReset(message)) = messages.last() else {
+        panic!("the outbox has no ForcedPasswordReset message");
+    };
+    let token = message.link.split_once("token=").unwrap().1.to_owned();
+    let mut browser = Browser::default();
+    let response = browser.post(&world, RESET, &reset_body(&token, NEW));
+    assert_eq!(response.status(), 204, "{}", world::text(&response));
+    let response = browser.post(&world, SIGN_IN, &sign_in_body(NEW));
+    assert_eq!(
+        json(&response)["status"],
+        "complete",
+        "{}",
+        world::text(&response)
+    );
+    assert_eq!(world.ports.store.devices(user).len(), 1);
+}

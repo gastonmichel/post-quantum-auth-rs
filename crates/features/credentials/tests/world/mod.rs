@@ -221,7 +221,8 @@ impl World {
 
     /// Runs the spawned tasks, and gives the messages of the outbox.
     pub fn messages(&self) -> Vec<OutboundEmail> {
-        self.ports.spawner.run_until_idle();
+        // A task can spawn a task, for example the mail of a reset request (CRD-5).
+        while self.ports.spawner.run_until_idle() > 0 {}
         self.ports.outbox.messages()
     }
 

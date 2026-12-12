@@ -254,6 +254,14 @@ impl CredentialStore for LosesTheRace {
     ) -> BoxFuture<'_, Result<(), StoreError>> {
         self.0.mark_email_verified(user, at)
     }
+
+    fn replace_password<'a>(
+        &'a self,
+        user: UserId,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        self.0.replace_password(user, new)
+    }
 }
 
 #[test]

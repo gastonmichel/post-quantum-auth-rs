@@ -13,6 +13,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::config::CredentialsConfig;
+use crate::reset::{
+    CheckReset, RequestReset, ResetPassword, check_reset, request_reset, reset_password,
+};
 use crate::sign_in::{SignIn, sign_in};
 use crate::sign_up::{SignUp, sign_up};
 use crate::store::CredentialStore;
@@ -35,7 +38,7 @@ impl Credentials {
     }
 }
 
-static ROUTES: [Route; 3] = [
+static ROUTES: [Route; 6] = [
     Route {
         method: Method::Post,
         path: "/v1/sign-up/password",
@@ -95,6 +98,62 @@ static ROUTES: [Route; 3] = [
             )
         },
     },
+    Route {
+        method: Method::Post,
+        path: "/v1/password/reset-request",
+        operation: RequestReset::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Send,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<RequestReset>(
+                "Asks for a password reset link. The response does not show if the address has an account.",
+                &[ErrorCode::ValidationFailed, ErrorCode::RateLimited],
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/password/reset-check",
+        operation: CheckReset::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Token,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<CheckReset>(
+                "Checks a password reset token and does not close it.",
+                &[
+                    ErrorCode::InvalidToken,
+                    ErrorCode::ChallengeConsumed,
+                    ErrorCode::ChallengeExpired,
+                    ErrorCode::RateLimited,
+                ],
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/password/reset",
+        operation: ResetPassword::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Token,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<ResetPassword>(
+                "Sets a new password with a reset token, and revokes each session.",
+                &[
+                    ErrorCode::InvalidToken,
+                    ErrorCode::ChallengeConsumed,
+                    ErrorCode::ChallengeExpired,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::RateLimited,
+                ],
+            )
+        },
+    },
 ];
 
 impl Feature for Credentials {
@@ -132,6 +191,12 @@ impl Feature for Credentials {
                 }
                 SignIn::ID => {
                     let reply = sign_in(cx, &self.config, store, decode(input)?).await?;
+                    encode(reply)
+                }
+                RequestReset::ID => encode(request_reset(cx, &self.store, &decode(input)?)?),
+                CheckReset::ID => encode(check_reset(cx, store, &decode(input)?).await?),
+                ResetPassword::ID => {
+                    let reply = reset_password(cx, &self.config, store, decode(input)?).await?;
                     encode(reply)
                 }
                 _ => Err(AuthError::new(ErrorCode::NotFound)),

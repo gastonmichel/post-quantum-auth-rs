@@ -147,4 +147,5 @@ pub const CASES: &[&str] = &[
     "cry_9_rehash_password_replaces_only_the_expected_hash",
     "crd_5_find_user_challenge_gives_the_challenge_of_a_live_user",
     "crd_4_mark_email_verified_keeps_an_earlier_time",
+    "crd_5_replace_password_replaces_the_row_of_the_user",
 ];
