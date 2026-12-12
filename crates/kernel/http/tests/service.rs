@@ -47,6 +47,26 @@ fn api_3_an_unknown_route_is_a_not_found_problem_with_the_request_id() {
 }
 
 #[test]
+fn api_3_a_known_path_with_a_different_method_is_405_with_allow() {
+    let world = World::new();
+    for (method, path, allow) in [
+        (Method::PUT, "/v1/session", "GET, DELETE"),
+        (Method::OPTIONS, "/v1/session", "GET, DELETE"),
+        (Method::GET, "/v1/reauthenticate", "POST"),
+        (Method::POST, "/v1/sessions/abc", "DELETE"),
+        (Method::DELETE, "/v1/test/form", "POST"),
+    ] {
+        let response = world.send(plain(method.clone(), path, "{}"));
+        expect_problem(&response, 405, "not_found");
+        assert_eq!(response.headers()["allow"], allow, "{method} {path}");
+        assert_eq!(
+            json(&response)["type"],
+            "https://app.example/problems/not_found"
+        );
+    }
+}
+
+#[test]
 fn api_2_the_service_uses_the_request_id_of_the_request_again() {
     let world = World::new();
     let mut request = plain(Method::GET, "/v1/session", "");
@@ -470,7 +490,7 @@ fn adp_1_a_body_over_the_limit_is_refused() {
     });
     let user = world.user(1);
     let response = world.send(plain(Method::POST, "/v1/sign-in/test", &sign_in_body(user)));
-    expect_problem(&response, 400, "malformed_request");
+    expect_problem(&response, 413, "malformed_request");
 }
 
 #[test]

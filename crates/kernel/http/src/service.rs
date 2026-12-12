@@ -6,7 +6,7 @@ use core::net::IpAddr;
 use core::task::{Context, Poll};
 use std::sync::Arc;
 
-use http::header::CONTENT_TYPE;
+use http::header::{ALLOW, CONTENT_TYPE};
 use http::request::Parts;
 use http::{Request, Response};
 use http_body::Body;
@@ -269,7 +269,19 @@ where
     let auth = &settings.auth;
     let matched = match dispatch::find(auth, &parts.method, path) {
         Ok(matched) => matched,
-        Err(error) => return reply.problem(&error),
+        // API-3: a known path with a different method gets 405 with `Allow` (decided on 2026-12-12).
+        Err(error) => {
+            let allowed = dispatch::allowed(auth, path);
+            if allowed.is_empty() {
+                return reply.problem(&error);
+            }
+            let status = http::StatusCode::METHOD_NOT_ALLOWED;
+            let mut response = reply.problem_with_status(&error, status);
+            if let Ok(value) = http::HeaderValue::from_str(&allowed.join(", ")) {
+                response.headers_mut().insert(ALLOW, value);
+            }
+            return response;
+        }
     };
     // ARC-7: the media-type check comes after the route match (decided on 2026-12-12).
     if let Err(error) = media_type(&parts, matched.route) {
@@ -307,7 +319,8 @@ where
         Err(ReadError::TooLarge) => {
             let error = AuthError::new(ErrorCode::MalformedRequest)
                 .with_detail("The body is larger than the limit.");
-            return reply.problem(&error);
+            // API-3: the status is 413 (decided on 2026-12-12).
+            return reply.problem_with_status(&error, http::StatusCode::PAYLOAD_TOO_LARGE);
         }
         Err(ReadError::Broken) => {
             return reply.problem(&AuthError::new(ErrorCode::MalformedRequest));
