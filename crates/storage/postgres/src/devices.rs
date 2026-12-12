@@ -85,7 +85,7 @@ impl DeviceStore for PgStore {
         device: &'a KnownDevice,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(async move {
-            sqlx::query_file!(
+            let written = sqlx::query_file!(
                 "sql/kernel/device_create.sql",
                 uuid(device.id)?,
                 uuid(device.user_id)?,
@@ -100,6 +100,9 @@ impl DeviceStore for PgStore {
             .execute(&self.pool)
             .await
             .map_err(|e| store_error(&e))?;
+            if written.rows_affected() == 0 {
+                return Err(StoreError::Deleted);
+            }
             Ok(())
         })
     }

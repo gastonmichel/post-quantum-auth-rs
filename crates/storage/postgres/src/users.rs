@@ -40,11 +40,28 @@ impl UserStore for PgStore {
 
     fn delete_user(&self, user: UserId, at: Timestamp) -> BoxFuture<'_, Result<bool, StoreError>> {
         Box::pin(async move {
-            let row = sqlx::query_file!("sql/kernel/user_delete.sql", uuid(user)?, time(at)?)
-                .fetch_optional(&self.pool)
+            // One batch: the mark on the principal, then the deletes (STO-3, STO-19). Each
+            // delete is a new statement. Thus it sees a session or a device that a write
+            // committed while the update waited for the lock of the principal row.
+            let user = uuid(user)?;
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            let marked = sqlx::query_file!("sql/kernel/user_delete.sql", user, time(at)?)
+                .fetch_optional(&mut *transaction)
                 .await
                 .map_err(|e| store_error(&e))?;
-            Ok(row.is_some())
+            if marked.is_none() {
+                return Ok(false);
+            }
+            sqlx::query_file!("sql/kernel/user_delete_sessions.sql", user)
+                .execute(&mut *transaction)
+                .await
+                .map_err(|e| store_error(&e))?;
+            sqlx::query_file!("sql/kernel/user_delete_devices.sql", user)
+                .execute(&mut *transaction)
+                .await
+                .map_err(|e| store_error(&e))?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(true)
         })
     }
 

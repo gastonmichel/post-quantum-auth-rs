@@ -2,6 +2,7 @@
 
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 use sqlx::{ConnectOptions as _, Connection as _, Executor as _};
+use sqlx::{Postgres, Transaction};
 use std::str::FromStr as _;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -80,4 +81,24 @@ pub fn run<F: std::future::Future>(future: F) -> F::Output {
         .build()
         .unwrap()
         .block_on(future)
+}
+
+/// Commits `transaction` after a different connection waits for a lock that it holds,
+/// or after `task` ends with no wait. Thus a statement that does not wait cannot stop the test.
+pub async fn commit_when_a_connection_waits<T>(
+    pool: &PgPool,
+    transaction: Transaction<'_, Postgres>,
+    task: &tokio::task::JoinHandle<T>,
+) {
+    while !task.is_finished() {
+        let waits: i64 = sqlx::query_scalar(include_str!("../sql/lock_waits.sql"))
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        if waits > 0 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    transaction.commit().await.unwrap();
 }

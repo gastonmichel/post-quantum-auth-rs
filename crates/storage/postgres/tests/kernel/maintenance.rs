@@ -14,10 +14,9 @@ use pqauth_core::store::TokenDigest;
 use pqauth_core::user::{User, UserStore as _};
 use pqauth_store_postgres::PgStore;
 use pqauth_types::{Email, SessionId, Timestamp, UserId};
-use sqlx::{PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 
-use crate::support::{TestDatabase, run};
+use crate::support::{TestDatabase, commit_when_a_connection_waits, run};
 
 fn at(seconds: i64) -> Timestamp {
     Timestamp::from_unix_micros(1_796_460_191_000_000 + seconds * 1_000_000).unwrap()
@@ -25,21 +24,6 @@ fn at(seconds: i64) -> Timestamp {
 
 fn time(at: Timestamp) -> OffsetDateTime {
     OffsetDateTime::from_unix_timestamp_nanos(i128::from(at.unix_micros()) * 1_000).unwrap()
-}
-
-/// Commits `transaction` after a different connection waits for a lock that it holds.
-async fn commit_when_a_connection_waits(pool: &PgPool, transaction: Transaction<'_, Postgres>) {
-    loop {
-        let waits: i64 = sqlx::query_scalar(include_str!("../sql/lock_waits.sql"))
-            .fetch_one(pool)
-            .await
-            .unwrap();
-        if waits > 0 {
-            break;
-        }
-        tokio::task::yield_now().await;
-    }
-    transaction.commit().await.unwrap();
 }
 
 #[test]
@@ -66,7 +50,7 @@ fn sto_9_the_delete_of_expired_counters_keeps_a_counter_that_a_concurrent_write_
             let store = store.clone();
             tokio::spawn(async move { store.delete_expired_counters(at(600), 5).await })
         };
-        commit_when_a_connection_waits(&pool, transaction).await;
+        commit_when_a_connection_waits(&pool, transaction, &cleanup).await;
 
         assert_eq!(cleanup.await.unwrap(), Ok(0));
         let key: Option<String> = sqlx::query_scalar(include_str!("../sql/counter_find.sql"))
@@ -128,7 +112,7 @@ fn sto_9_the_delete_of_expired_sessions_keeps_a_session_that_a_concurrent_touch_
             let store = store.clone();
             tokio::spawn(async move { store.delete_expired_sessions(at(600), 5).await })
         };
-        commit_when_a_connection_waits(&pool, transaction).await;
+        commit_when_a_connection_waits(&pool, transaction, &cleanup).await;
 
         assert_eq!(cleanup.await.unwrap(), Ok(0));
         let found = store

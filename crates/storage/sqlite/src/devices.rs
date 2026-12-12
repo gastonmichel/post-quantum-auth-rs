@@ -85,7 +85,7 @@ impl DeviceStore for SqliteStore {
         device: &'a KnownDevice,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(async move {
-            sqlx::query_file!(
+            let written = sqlx::query_file!(
                 "sql/kernel/device_create.sql",
                 text(device.id),
                 text(device.user_id),
@@ -96,10 +96,14 @@ impl DeviceStore for SqliteStore {
                 device.last_used_at.unix_micros(),
                 device.expires_at.unix_micros(),
                 optional_micros(device.skip_second_factor_until),
+                text(device.user_id),
             )
             .execute(&self.pool)
             .await
             .map_err(|e| store_error(&e))?;
+            if written.rows_affected() == 0 {
+                return Err(StoreError::Deleted);
+            }
             Ok(())
         })
     }

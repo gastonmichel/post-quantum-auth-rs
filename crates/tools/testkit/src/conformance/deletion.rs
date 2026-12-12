@@ -6,11 +6,14 @@ use pqauth_core::{
     user::UserStore as _,
 };
 
+use pqauth_core::store::StoreError;
 use pqauth_core::user::TableRows;
 use pqauth_types::PrincipalId;
 
 use super::ConformanceStore;
-use super::fixtures::{at, device, digest, given_pending, given_session, given_user, user_id};
+use super::fixtures::{
+    at, device, digest, given_pending, given_session, given_user, password, rows, session, user_id,
+};
 
 /// STO-19: one batch marks the principal as deleted and deletes the sessions and the
 /// known devices of the user. The rows of a different user stay.
@@ -141,4 +144,35 @@ pub async fn sto_19_purge_user_deletes_only_a_deleted_user_and_each_row_that_it_
     store.create_user(&ada, at(2)).await.unwrap();
     assert_eq!(store.list_sessions(ada.id, at(2)).await.unwrap().len(), 0);
     assert_eq!(store.find_user(bob.id).await, Ok(Some(bob)));
+}
+
+/// STO-19: the store refuses a session for a deleted user, and it writes no row. Thus a
+/// sign-in that read the user before the delete gets no session that a restore brings back.
+pub async fn sto_19_a_session_for_a_deleted_user_is_not_written<S: ConformanceStore>(case: S) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    case.mark_user_deleted(ada.id, at(1)).await;
+
+    let written = store
+        .create_session(&rows(session(1, ada.id), 1, vec![password(0)]))
+        .await;
+
+    assert_eq!(written, Err(StoreError::Deleted));
+    assert_eq!(store.restore_user(ada.id).await, Ok(true));
+    assert_eq!(store.find_session(&digest(1), at(1)).await, Ok(None));
+    assert_eq!(store.list_sessions(ada.id, at(1)).await.unwrap().len(), 0);
+}
+
+/// STO-19: the store refuses a known device for a deleted user, and it writes no row.
+pub async fn sto_19_a_known_device_for_a_deleted_user_is_not_written<S: ConformanceStore>(case: S) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    case.mark_user_deleted(ada.id, at(1)).await;
+
+    assert_eq!(
+        store.create_device(&device(1, ada.id)).await,
+        Err(StoreError::Deleted)
+    );
+    assert_eq!(store.restore_user(ada.id).await, Ok(true));
+    assert!(store.list_devices(ada.id, at(1)).await.unwrap().is_empty());
 }

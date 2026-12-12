@@ -67,6 +67,14 @@ impl State {
             .map(|row| &row.user)
     }
 
+    /// Gives `true` if the principal of `id` has the mark of a soft delete (STO-19).
+    /// A store refuses a session or a known device for this user, with no row written.
+    fn user_is_deleted(&self, id: UserId) -> bool {
+        self.principals
+            .get(&PrincipalId::from(id))
+            .is_some_and(|principal| principal.deleted)
+    }
+
     /// Gives `false` if the challenge has a user that is deleted (STO-19).
     /// Writes the principal of `user` and then the user row, as one batch (STO-3, STO-20).
     fn insert_user_rows(&mut self, user: User) {
@@ -584,6 +592,9 @@ impl SessionStore for MemoryStore {
         rows: &'a SessionRows,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         let mut state = self.lock();
+        if state.user_is_deleted(rows.session.user_id) {
+            return ready(Err(StoreError::Deleted));
+        }
         let digest = *rows.token_digest.as_bytes();
         let duplicate = state.sessions.contains_key(&rows.session.id)
             || state.sessions.values().any(|row| row.digest == digest);
@@ -882,6 +893,9 @@ impl DeviceStore for MemoryStore {
         device: &'a KnownDevice,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         let mut state = self.lock();
+        if state.user_is_deleted(device.user_id) {
+            return ready(Err(StoreError::Deleted));
+        }
         let digest = device.token_digest.as_bytes();
         let duplicate = state.devices.contains_key(&device.id)
             || state

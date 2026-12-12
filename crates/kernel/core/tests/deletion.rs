@@ -10,13 +10,15 @@ mod world;
 
 use core::time::Duration;
 
+use pqauth_core::contracts::Authenticated;
 use pqauth_core::deletion::PLAN_LIFETIME;
-use pqauth_core::events::{EventKind, Outcome};
-use pqauth_core::hooks::{HookDecision, HookError, HookName, Hooks};
+use pqauth_core::events::{AuditEvent, EventKind, EventSink, Outcome, SinkError};
+use pqauth_core::hooks::{HookDecision, HookError, HookName, Hooks, SessionCreating};
 use pqauth_core::ports::BoxFuture;
-use pqauth_core::user::{TableRows, User};
-use pqauth_core::{AuthError, ErrorCode};
-use pqauth_testkit::{MemoryEventSink, fixtures, now_or_never};
+use pqauth_core::session::{AuthMethod, Strength};
+use pqauth_core::user::{TableRows, User, UserStore as _};
+use pqauth_core::{AuthError, Caller, ErrorCode};
+use pqauth_testkit::{MemoryEventSink, MemoryStore, TestPorts, fixtures, now_or_never};
 use pqauth_types::{PrincipalId, UserId};
 use world::{World, caller_with_token};
 
@@ -263,4 +265,81 @@ fn sto_19_a_row_of_the_application_with_restrict_stops_the_purge_with_conflict()
 
     assert_eq!(error.code(), ErrorCode::Conflict);
     assert!(is_deleted(&world, user));
+}
+
+/// Deletes the user of a sign-in with the store, as a concurrent delete batch does.
+fn delete_in_the_store(store: &MemoryStore, user: UserId) {
+    let at = pqauth_types::Timestamp::from_unix_micros(0).unwrap();
+    assert_eq!(now_or_never(store.delete_user(user, at)).unwrap(), Ok(true));
+}
+
+/// Hooks that let the delete batch run after the sign-in read the user and before the
+/// session write.
+struct DeleteBeforeTheSession(MemoryStore);
+
+impl Hooks for DeleteBeforeTheSession {
+    fn session_creating<'a>(
+        &'a self,
+        session: &'a SessionCreating,
+    ) -> BoxFuture<'a, Result<HookDecision, HookError>> {
+        delete_in_the_store(&self.0, session.user_id);
+        Box::pin(async { Ok(HookDecision::Continue(())) })
+    }
+}
+
+#[test]
+fn sto_19_a_sign_in_that_read_the_user_before_the_delete_gets_no_session() {
+    let ports = TestPorts::new();
+    let store = ports.store.clone();
+    let world = World::with_ports(ports, |builder| {
+        builder.hooks(DeleteBeforeTheSession(store))
+    });
+    let user = world.user(1);
+    let attempt = Authenticated::new(user).method(AuthMethod::EmailLink, Strength::Symmetric);
+
+    let error = world
+        .complete(&world.cx(Caller::default()), attempt)
+        .unwrap_err();
+
+    assert_eq!(error.code(), ErrorCode::InvalidCredentials);
+    now_or_never(world.auth.users().restore(user))
+        .unwrap()
+        .unwrap();
+    assert_eq!(world.ports.store.session_count(user), 0);
+    assert!(world.ports.store.devices(user).is_empty());
+}
+
+/// An event sink that lets the delete batch run after the session write and before
+/// the write of the known device.
+struct DeleteAfterTheSession(MemoryStore);
+
+impl EventSink for DeleteAfterTheSession {
+    fn record<'a>(&'a self, event: &'a AuditEvent) -> BoxFuture<'a, Result<(), SinkError>> {
+        if let (EventKind::SessionCreated(_), Some(user)) = (&event.kind, event.subject) {
+            delete_in_the_store(&self.0, user);
+        }
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[test]
+fn sto_19_a_sign_in_that_the_delete_passes_after_the_session_write_gets_no_known_device() {
+    let ports = TestPorts::new();
+    let store = ports.store.clone();
+    let world = World::with_ports(ports, |builder| {
+        builder.event_sink(DeleteAfterTheSession(store))
+    });
+    let user = world.user(1);
+    let attempt = Authenticated::new(user).method(AuthMethod::EmailLink, Strength::Symmetric);
+
+    let error = world
+        .complete(&world.cx(Caller::default()), attempt)
+        .unwrap_err();
+
+    assert_eq!(error.code(), ErrorCode::InvalidCredentials);
+    now_or_never(world.auth.users().restore(user))
+        .unwrap()
+        .unwrap();
+    assert_eq!(world.ports.store.session_count(user), 0);
+    assert!(world.ports.store.devices(user).is_empty());
 }
