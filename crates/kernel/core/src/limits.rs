@@ -49,6 +49,8 @@ pub struct RateLimits {
     pub default: Limit,
     /// The limit by target identifier on sign-in and code verification.
     pub identifier: Limit,
+    /// The limit of messages for one recipient address (CRD-1).
+    pub recipient: Limit,
     /// The lock of password sign-in for unknown browsers.
     pub lock: LockPolicy,
 }
@@ -69,7 +71,8 @@ impl Default for RateLimits {
     /// minute, and 100 other requests in 10 seconds. A lock after 10 wrong
     /// passwords in 15 minutes, for 15 minutes. ARC-7 gives no value for the
     /// token class and for the identifier. The kernel uses 30 token requests
-    /// and 10 requests for one identifier in a minute.
+    /// and 10 requests for one identifier in a minute. CRD-1 gives 3 messages
+    /// for one recipient in an hour.
     fn default() -> Self {
         const MINUTE: Duration = Duration::from_mins(1);
         Self {
@@ -78,6 +81,7 @@ impl Default for RateLimits {
             token: Limit::new(30, MINUTE),
             default: Limit::new(100, Duration::from_secs(10)),
             identifier: Limit::new(10, MINUTE),
+            recipient: Limit::new(3, Duration::from_hours(1)),
             lock: LockPolicy {
                 failures: 10,
                 window: Duration::from_mins(15),
@@ -201,6 +205,19 @@ pub async fn limit_identifier(cx: &Cx<'_>, identifier: &str) -> Result<(), AuthE
     let limit = cx.auth().rate_limits().identifier;
     let key = format!("pqauth:rate:identifier:{}", normalized(identifier));
     count(cx, &key, limit, LimitScope::Identifier).await
+}
+
+/// Counts one message to the recipient `address` (ARC-7, CRD-1).
+///
+/// A route that sends a message to an address that the caller gives calls
+/// this function before it sends the message. The function gives `true` when
+/// the message is in the limit. When it gives `false`, the route sends no
+/// message. The route must not show this result to the caller.
+pub async fn limit_recipient(cx: &Cx<'_>, address: &str) -> bool {
+    let limit = cx.auth().rate_limits().recipient;
+    let key = format!("pqauth:rate:recipient:{}", normalized(address));
+    let counted = cx.auth().counters().increment(&key, limit.window).await;
+    alert(cx, counted).await <= limit.max
 }
 
 /// Counts one wrong password for `identifier` (ARC-7).

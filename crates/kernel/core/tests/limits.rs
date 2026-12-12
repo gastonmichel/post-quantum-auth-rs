@@ -18,7 +18,7 @@ use pqauth_core::device::{DeviceStore, KnownDevice};
 use pqauth_core::events::{Actor, EventKind, Outcome};
 use pqauth_core::limits::{
     Limit, LimitScope, LockPolicy, RateLimits, check_password_lock, count_password_failure,
-    limit_address, limit_identifier,
+    limit_address, limit_identifier, limit_recipient,
 };
 use pqauth_core::mail::{OutboundEmail, SignInLocked};
 use pqauth_core::ports::{BoxFuture, KeyValue, KvError};
@@ -240,6 +240,41 @@ fn sto_8_when_the_store_is_not_available_the_instance_uses_its_own_counters() {
     let results = burst(&world, "192.0.2.7", RateClass::Credential, 6);
     assert_eq!(results[..5], [Ok(()); 5]);
     assert_eq!(results[5], Err(ErrorCode::RateLimited));
+}
+
+fn recipient(world: &World, address: &str) -> bool {
+    now_or_never(limit_recipient(&world.cx(from("192.0.2.7")), address)).unwrap()
+}
+
+#[test]
+fn arc_7_the_recipient_limit_permits_3_messages_in_one_hour_for_each_address() {
+    let world = World::new();
+    assert_eq!(
+        RateLimits::default().recipient,
+        Limit::new(3, Duration::from_hours(1))
+    );
+    let results: Vec<bool> = [
+        "ada@example.com",
+        "ADA@example.com",
+        " Ada@Example.com ",
+        "ada@example.com",
+    ]
+    .into_iter()
+    .map(|address| recipient(&world, address))
+    .collect();
+    assert_eq!(results, [true, true, true, false]);
+    assert!(recipient(&world, "bob@example.com"));
+    world.ports.clock.advance(Duration::from_hours(1));
+    assert!(recipient(&world, "ada@example.com"));
+}
+
+#[test]
+fn sto_8_when_the_store_is_not_available_the_recipient_limit_uses_the_local_counters() {
+    let world = World::with(|builder| builder.key_value(Down));
+    let results: Vec<bool> = (0..4)
+        .map(|_| recipient(&world, "ada@example.com"))
+        .collect();
+    assert_eq!(results, [true, true, true, false]);
 }
 
 fn identifier(world: &World, caller: &str, name: &str) -> Result<(), ErrorCode> {
