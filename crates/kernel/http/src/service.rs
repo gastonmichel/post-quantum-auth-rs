@@ -53,6 +53,10 @@ impl AuthService {
         Self { settings }
     }
 
+    pub(crate) fn settings(&self) -> &Arc<Settings> {
+        &self.settings
+    }
+
     /// Answers one request. Use this function from an adapter that does not use tower.
     pub async fn handle<B>(&self, request: Request<B>) -> Response<AuthBody>
     where
@@ -130,7 +134,7 @@ where
 const REQUEST_ID_LEN: usize = 128;
 
 /// Gives the request identifier: the `X-Request-Id` of the request, or a new identifier (API-2, ADP-2).
-fn request_id(settings: &Settings, parts: &Parts) -> String {
+pub(crate) fn request_id(settings: &Settings, parts: &Parts) -> String {
     let sent = parts
         .headers
         .get(REQUEST_ID)

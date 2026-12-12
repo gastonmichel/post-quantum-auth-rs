@@ -6,6 +6,9 @@
 //! cross-site checks and the rate limit by client address, and it changes
 //! each error into a problem document (API-3, API-4, API-5, ARC-7).
 //!
+//! [`AuthLayer`] is the companion layer. It finds the session for the routes
+//! of the application and stores it in the request extensions (ADP-1).
+//!
 //! The crate does not depend on tokio, hyper or axum.
 #![cfg_attr(
     test,
@@ -25,6 +28,7 @@ mod cookies;
 mod cross_site;
 mod dispatch;
 mod headers;
+mod layer;
 pub mod problem;
 mod reply;
 mod service;
@@ -33,4 +37,5 @@ pub use address::{ClientAddressSource, PeerAddress, TrustedProxies};
 pub use body::{AuthBody, Buffered};
 pub use config::{AuthServiceBuilder, DEFAULT_BODY_LIMIT, HttpConfigError};
 pub use headers::{CHALLENGE_BINDING, REQUEST_ID, SEC_FETCH_SITE};
+pub use layer::{AuthLayer, AuthMiddleware};
 pub use service::AuthService;

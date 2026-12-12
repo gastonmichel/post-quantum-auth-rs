@@ -52,6 +52,7 @@ http = { version = "1.6", default-features = false, features = ["std"] }
 http-body = { version = "1.1", default-features = false }
 bytes = { version = "1.12", default-features = false, features = ["std"] }
 tower-service = { version = "0.3", default-features = false }
+tower-layer = { version = "0.3", default-features = false }
 # The internal crates (WS-1). A crate that can be published must give a version.
 pqauth-types = { path = "crates/foundation/types", version = "0.0.0" }
 pqauth-rt = { path = "crates/foundation/rt", version = "0.0.0" }

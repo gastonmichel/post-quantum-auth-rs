@@ -1,0 +1,232 @@
+//! The session layer: it finds the session for the routes of the application (ADP-1, SES-1, SES-2).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+mod world;
+
+use core::convert::Infallible;
+use core::future::{Ready, ready};
+use core::task::{Context, Poll};
+use core::time::Duration;
+use std::sync::{Arc, Mutex};
+
+use http::{Method, Request, Response};
+use pqauth_core::session::ResolvedSession;
+use pqauth_http::{AuthLayer, Buffered, PeerAddress};
+use pqauth_testkit::now_or_never;
+use tower_layer::Layer as _;
+use tower_service::Service as _;
+use world::{Browser, World, plain, problem, set_cookie, text};
+
+const SESSION: &str = "__Host-pqauth.session";
+
+/// The route of the application: it keeps the session that it gets, and it answers `200`.
+#[derive(Clone, Default)]
+struct App {
+    seen: Arc<Mutex<Vec<Option<ResolvedSession>>>>,
+}
+
+impl App {
+    fn seen(&self) -> Vec<Option<ResolvedSession>> {
+        self.seen.lock().unwrap().clone()
+    }
+}
+
+impl tower_service::Service<Request<Buffered>> for App {
+    type Response = Response<Buffered>;
+    type Error = Infallible;
+    type Future = Ready<Result<Response<Buffered>, Infallible>>;
+
+    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, request: Request<Buffered>) -> Self::Future {
+        let session = request.extensions().get::<ResolvedSession>().cloned();
+        self.seen.lock().unwrap().push(session);
+        ready(Ok(Response::new(Buffered::from("app"))))
+    }
+}
+
+/// Sends `request` through the layer to `app`.
+fn send(world: &World, app: &App, request: Request<Buffered>) -> Response<Buffered> {
+    let mut service = AuthLayer::new(&world.service).layer(app.clone());
+    now_or_never(service.call(request)).unwrap().unwrap()
+}
+
+#[test]
+fn adp_1_the_layer_stores_the_session_of_the_cookie_in_the_request_extensions() {
+    let world = World::new();
+    let user = world.user(1);
+    let browser = world.signed_in(user);
+    let app = App::default();
+    let response = send(&world, &app, browser.request(Method::GET, "/api/me", ""));
+    assert_eq!(response.status(), 200);
+    let seen = app.seen();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].as_ref().unwrap().user.id, user);
+}
+
+#[test]
+fn adp_1_with_no_credential_or_an_unknown_token_the_layer_stores_no_session_and_calls_the_route() {
+    let world = World::new();
+    let app = App::default();
+    let anonymous = Browser::default();
+    let response = send(&world, &app, anonymous.request(Method::GET, "/api/me", ""));
+    assert_eq!(response.status(), 200);
+    let mut unknown = Browser::default();
+    unknown
+        .cookies
+        .insert(SESSION.to_owned(), String::from("pqs_unknown"));
+    let response = send(&world, &app, unknown.request(Method::GET, "/api/me", ""));
+    assert_eq!(response.status(), 200);
+    let mut bearer = plain(Method::GET, "/api/me", "");
+    bearer
+        .headers_mut()
+        .insert("authorization", "Bearer pqs_unknown".parse().unwrap());
+    let response = send(&world, &app, bearer);
+    assert_eq!(response.status(), 200);
+    assert_eq!(app.seen().len(), 3);
+    assert!(app.seen().iter().all(Option::is_none));
+}
+
+#[test]
+fn adp_1_the_layer_stores_the_session_of_a_bearer_token() {
+    let world = World::new();
+    let user = world.user(1);
+    let browser = world.signed_in(user);
+    let mut request = plain(Method::GET, "/api/me", "");
+    let bearer = format!("Bearer {}", browser.cookie(SESSION).unwrap());
+    request
+        .headers_mut()
+        .insert("authorization", bearer.parse().unwrap());
+    let app = App::default();
+    let response = send(&world, &app, request);
+    assert_eq!(response.status(), 200);
+    assert_eq!(app.seen()[0].as_ref().unwrap().user.id, user);
+}
+
+#[test]
+fn adp_1_a_failure_of_the_resolve_gives_the_problem_of_a_route_and_does_not_call_the_route() {
+    let world = World::new();
+    let browser = world.signed_in(world.user(1));
+    // A clock after the last valid timestamp: the kernel cannot resolve the session.
+    world.advance(Duration::from_hours(400 * 365 * 24 * 1000));
+    let route = world.send(browser.request(Method::GET, "/v1/session", ""));
+    let app = App::default();
+    let response = send(&world, &app, browser.request(Method::GET, "/api/me", ""));
+    assert_eq!(problem(&response), problem(&route));
+    assert_eq!(problem(&response).0, 500);
+    assert!(app.seen().is_empty());
+}
+
+#[test]
+fn ses_2_the_layer_sets_the_cookie_of_an_extended_persistent_session_again() {
+    let world = World::new();
+    let browser = world.signed_in(world.user(1));
+    let token = browser.cookie(SESSION).unwrap().to_owned();
+    world.advance(Duration::from_mins(6));
+    let app = App::default();
+    let response = send(&world, &app, browser.request(Method::GET, "/api/me", ""));
+    assert_eq!(text(&response), "app");
+    let cookie = set_cookie(&response, SESSION).unwrap();
+    assert_eq!(cookie.value, token);
+    assert_eq!(cookie.max_age, Some(7 * 24 * 60 * 60));
+}
+
+#[test]
+fn ses_2_the_layer_does_not_set_the_cookie_of_a_session_that_it_did_not_extend() {
+    let world = World::new();
+    let browser = world.signed_in(world.user(1));
+    let app = App::default();
+    let response = send(&world, &app, browser.request(Method::GET, "/api/me", ""));
+    assert!(set_cookie(&response, SESSION).is_none());
+}
+
+#[test]
+fn ses_1_the_layer_clears_a_session_cookie_that_gives_no_session() {
+    let world = World::new();
+    let mut browser = Browser::default();
+    browser
+        .cookies
+        .insert(SESSION.to_owned(), String::from("pqs_unknown"));
+    let app = App::default();
+    let response = send(&world, &app, browser.request(Method::GET, "/api/me", ""));
+    assert_eq!(text(&response), "app");
+    assert_eq!(set_cookie(&response, SESSION).unwrap().max_age, Some(0));
+}
+
+/// Sends `request` from the browser through the layer to the auth routes, and keeps the cookies.
+fn send_to_auth(world: &World, browser: &mut Browser, method: Method, path: &str, body: &str) {
+    let mut request = browser.request(method, path, body);
+    request
+        .extensions_mut()
+        .insert(PeerAddress(world::CLIENT.parse().unwrap()));
+    let mut service = AuthLayer::new(&world.service).layer(world.service.clone());
+    let response = now_or_never(service.call(request)).unwrap().unwrap();
+    browser.apply(&response);
+}
+
+#[test]
+fn ses_2_the_layer_does_not_change_the_session_cookie_that_an_auth_route_sets() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut stale = Browser::default();
+    stale
+        .cookies
+        .insert(SESSION.to_owned(), String::from("pqs_unknown"));
+    send_to_auth(
+        &world,
+        &mut stale,
+        Method::POST,
+        "/v1/sign-in/test",
+        &world::sign_in_body(user),
+    );
+    let issued = stale.cookie(SESSION).unwrap();
+    assert!(issued.starts_with("pqs_") && issued != "pqs_unknown");
+    let mut extended = world.signed_in(user);
+    world.advance(Duration::from_mins(6));
+    send_to_auth(&world, &mut extended, Method::DELETE, "/v1/session", "");
+    assert!(extended.cookie(SESSION).is_none());
+}
+
+#[test]
+fn adp_1_a_cookie_header_that_is_not_valid_gives_no_session_and_the_layer_calls_the_route() {
+    let world = World::new();
+    let mut request = plain(Method::GET, "/api/me", "");
+    request.headers_mut().insert(
+        "cookie",
+        "__Host-pqauth.session=a; __Host-pqauth.session=b"
+            .parse()
+            .unwrap(),
+    );
+    let app = App::default();
+    let response = send(&world, &app, request);
+    assert_eq!(text(&response), "app");
+    assert_eq!(app.seen().len(), 1);
+    assert!(app.seen()[0].is_none());
+}
+
+#[test]
+fn adp_1_the_layer_does_not_apply_the_cross_site_check_of_the_auth_routes() {
+    let world = World::new();
+    let user = world.user(1);
+    let browser = world.signed_in(user);
+    let cross_site = || {
+        let mut request = browser.request(Method::DELETE, "/v1/session", "");
+        let headers = request.headers_mut();
+        headers.insert("origin", "https://evil.example".parse().unwrap());
+        headers.insert("sec-fetch-site", "cross-site".parse().unwrap());
+        request
+    };
+    let route = world.send(cross_site());
+    assert_eq!(problem(&route).0, 403);
+    let app = App::default();
+    let response = send(&world, &app, cross_site());
+    assert_eq!(text(&response), "app");
+    assert_eq!(app.seen()[0].as_ref().unwrap().user.id, user);
+}
