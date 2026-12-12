@@ -12,6 +12,8 @@ use sqlx::types::Uuid;
 use time::OffsetDateTime;
 
 use crate::convert::{id, ip, optional_timestamp, small, time, timestamp, uuid};
+use sqlx::PgExecutor;
+
 use crate::error::store_error;
 use crate::store::PgStore;
 
@@ -286,13 +288,21 @@ impl SessionStore for PgStore {
         user: UserId,
         except: Option<SessionId>,
     ) -> BoxFuture<'_, Result<Vec<SessionId>, StoreError>> {
-        Box::pin(async move {
-            let except = except.map(uuid).transpose()?;
-            let rows = sqlx::query_file!("sql/kernel/sessions_delete.sql", uuid(user)?, except)
-                .fetch_all(&self.pool)
-                .await
-                .map_err(|e| store_error(&e))?;
-            rows.into_iter().map(|row| id(row.id)).collect()
-        })
+        Box::pin(delete_user_sessions(&self.pool, user, except))
     }
+}
+
+/// Deletes each session of `user` but `except`, in the executor of the caller (SES-6,
+/// STO-14). Gives the identifier of each deleted session.
+pub(crate) async fn delete_user_sessions<'e>(
+    executor: impl PgExecutor<'e>,
+    user: UserId,
+    except: Option<SessionId>,
+) -> Result<Vec<SessionId>, StoreError> {
+    let except = except.map(uuid).transpose()?;
+    let rows = sqlx::query_file!("sql/kernel/sessions_delete.sql", uuid(user)?, except)
+        .fetch_all(executor)
+        .await
+        .map_err(|e| store_error(&e))?;
+    rows.into_iter().map(|row| id(row.id)).collect()
 }

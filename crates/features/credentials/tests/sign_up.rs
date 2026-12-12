@@ -271,6 +271,17 @@ impl CredentialStore for LosesTheRace {
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
         self.0.replace_unchanged_password(user, old, new)
     }
+
+    fn complete_password_reset<'a>(
+        &'a self,
+        challenge: pqauth_types::ChallengeId,
+        user: UserId,
+        password: &'a StoredPassword,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<Vec<pqauth_types::SessionId>>, StoreError>> {
+        self.0
+            .complete_password_reset(challenge, user, password, now)
+    }
 }
 
 #[test]

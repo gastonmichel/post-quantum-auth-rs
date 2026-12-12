@@ -212,4 +212,7 @@ pqauth_testkit::store_conformance! { harness;
     #[test] fn crd_4_mark_email_verified_keeps_an_earlier_time;
     #[test] fn crd_5_replace_password_replaces_the_row_of_the_user;
     #[test] fn crd_6_replace_unchanged_password_needs_the_hash_that_the_flow_read;
+    #[test] fn crd_5_complete_password_reset_claims_the_link_and_revokes_the_user;
+    #[test] fn crd_5_complete_password_reset_writes_a_first_password;
+    #[test] fn crd_5_a_complete_password_reset_that_fails_writes_no_row;
 }

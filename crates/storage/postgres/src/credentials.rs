@@ -7,10 +7,13 @@ use pqauth_core::user::User;
 use pqauth_credentials::store::{CredentialStore, PendingSignUp, StoredPassword};
 use pqauth_crypto::password::PasswordHash;
 use pqauth_store_sql::rules::{normalized_email, purpose_from_text};
-use pqauth_types::{Email, Timestamp, UserId};
+use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
 
+use crate::challenges::{claim, deny_user_sign_ins};
 use crate::convert::{count, digest, id, optional_time, optional_timestamp, time, timestamp, uuid};
+use crate::devices::delete_user_devices;
 use crate::error::store_error;
+use crate::sessions::delete_user_sessions;
 use crate::store::PgStore;
 use crate::users::insert_user;
 
@@ -226,20 +229,7 @@ impl CredentialStore for PgStore {
         user: UserId,
         password: &'a StoredPassword,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
-        Box::pin(async move {
-            sqlx::query_file!(
-                "sql/credentials/password_add.sql",
-                uuid(user)?,
-                password.hash.as_str(),
-                password.pepper_version.map(i64::from),
-                optional_time(password.reset_required_at)?,
-                time(password.updated_at)?,
-            )
-            .execute(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(())
-        })
+        Box::pin(add_password(&self.pool, user, password))
     }
 
     fn require_password_reset(
@@ -338,20 +328,7 @@ impl CredentialStore for PgStore {
         user: UserId,
         new: &'a StoredPassword,
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
-        Box::pin(async move {
-            let result = sqlx::query_file!(
-                "sql/credentials/password_replace.sql",
-                new.hash.as_str(),
-                new.pepper_version.map(i64::from),
-                optional_time(new.reset_required_at)?,
-                time(new.updated_at)?,
-                uuid(user)?,
-            )
-            .execute(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(result.rows_affected() == 1)
-        })
+        Box::pin(write_password(&self.pool, user, new))
     }
 
     fn replace_unchanged_password<'a>(
@@ -376,6 +353,32 @@ impl CredentialStore for PgStore {
             Ok(result.rows_affected() == 1)
         })
     }
+
+    fn complete_password_reset<'a>(
+        &'a self,
+        challenge: ChallengeId,
+        user: UserId,
+        password: &'a StoredPassword,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>> {
+        Box::pin(async move {
+            // One batch (CRD-5, SES-6, SES-11, STO-3): claim the link, write the password,
+            // mark the sign-ins, then delete the sessions and the devices. An error drops
+            // the transaction. Then no row changes, and the link stays valid.
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            if !claim(&mut *transaction, challenge, now).await? {
+                return Ok(None);
+            }
+            if !write_password(&mut *transaction, user, password).await? {
+                add_password(&mut *transaction, user, password).await?;
+            }
+            deny_user_sign_ins(&mut *transaction, user, now).await?;
+            let revoked = delete_user_sessions(&mut *transaction, user, None).await?;
+            delete_user_devices(&mut *transaction, user).await?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(Some(revoked))
+        })
+    }
 }
 
 /// Ends at `now` each challenge of a pending sign-up for the lowercase address
@@ -395,4 +398,46 @@ async fn expire_sign_ups<'c>(
     .await
     .map_err(|e| store_error(&e))?;
     Ok(())
+}
+
+/// Writes the first password of `user`, in the executor of the caller (CRD-6). Gives
+/// [`StoreError::Constraint`] when the user has a password or does not exist.
+async fn add_password<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    user: UserId,
+    password: &StoredPassword,
+) -> Result<(), StoreError> {
+    sqlx::query_file!(
+        "sql/credentials/password_add.sql",
+        uuid(user)?,
+        password.hash.as_str(),
+        password.pepper_version.map(i64::from),
+        optional_time(password.reset_required_at)?,
+        time(password.updated_at)?,
+    )
+    .execute(executor)
+    .await
+    .map_err(|e| store_error(&e))?;
+    Ok(())
+}
+
+/// Replaces the password of `user` with `new`, in the executor of the caller (CRD-5).
+/// Gives `false` if the user has no password row.
+async fn write_password<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    user: UserId,
+    new: &StoredPassword,
+) -> Result<bool, StoreError> {
+    let result = sqlx::query_file!(
+        "sql/credentials/password_replace.sql",
+        new.hash.as_str(),
+        new.pepper_version.map(i64::from),
+        optional_time(new.reset_required_at)?,
+        time(new.updated_at)?,
+        uuid(user)?,
+    )
+    .execute(executor)
+    .await
+    .map_err(|e| store_error(&e))?;
+    Ok(result.rows_affected() == 1)
 }

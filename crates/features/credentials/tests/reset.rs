@@ -9,11 +9,13 @@
 mod world;
 
 use core::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use http::Response;
 use pqauth_core::mail::{OutboundEmail, PasswordChangeCause};
 use pqauth_http::Buffered;
-use world::{Browser, World, json, problem};
+use world::{Browser, Hooked, World, json, problem};
 
 const REQUEST: &str = "/v1/password/reset-request";
 const CHECK: &str = "/v1/password/reset-check";
@@ -256,4 +258,27 @@ fn crd_5_a_reset_ends_each_pending_sign_in() {
     // A sign-in that starts after the reset still works.
     let response = browser.post(&world, SIGN_IN, &sign_in_body(NEW));
     assert_eq!(json(&response)["status"], "complete");
+}
+
+#[test]
+fn crd_5_a_reset_that_fails_keeps_the_link_valid() {
+    let switch = Arc::new(AtomicBool::new(true));
+    let world = World::with_store({
+        let switch = Arc::clone(&switch);
+        |memory| Hooked::failing(memory, switch)
+    });
+    let user = world.password_user(1, GOOD);
+    world.session_browser(user, 1);
+    let token = reset_token(&world);
+    // The database stops during the reset.
+    let response = Browser::default().post(&world, RESET, &reset_body(&token, NEW));
+    assert_eq!(response.status(), 500, "{}", world::text(&response));
+    assert_eq!(world.ports.store.session_count(user), 1);
+    let response = Browser::default().post(&world, CHECK, &token_body(&token));
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    // The database operates again, and the same link completes the reset.
+    switch.store(false, Ordering::SeqCst);
+    let response = Browser::default().post(&world, RESET, &reset_body(&token, NEW));
+    assert_eq!(response.status(), 204, "{}", world::text(&response));
+    assert_eq!(world.ports.store.session_count(user), 0);
 }

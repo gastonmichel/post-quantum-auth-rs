@@ -543,6 +543,59 @@ impl CredentialStore for MemoryStore {
         *password = new.clone();
         ready(Ok(true))
     }
+
+    fn complete_password_reset<'a>(
+        &'a self,
+        challenge: ChallengeId,
+        user: UserId,
+        password: &'a StoredPassword,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>> {
+        let mut state = self.lock();
+        // CRD-5, STO-3: the memory store runs the batch under one lock. Each check comes
+        // before the first write. Thus a step that fails writes no row.
+        let claimable = state
+            .challenges
+            .get(&challenge)
+            .is_some_and(|c| state.challenge_user_is_live(c) && open(c, now));
+        if !claimable {
+            return ready(Ok(None));
+        }
+        // STO-14: a password row needs its user.
+        if !state.users.contains_key(&user) {
+            return ready(Err(StoreError::Constraint));
+        }
+        if let Some(claimed) = state.challenges.get_mut(&challenge) {
+            claimed.consumed_at = Some(now);
+        }
+        state.passwords.insert(user, password.clone());
+        for sign_in in state.challenges.values_mut().filter(|c| {
+            c.user_id == Some(user)
+                && c.expires_at > now
+                && matches!(
+                    c.purpose,
+                    ChallengePurpose::SignInPending | ChallengePurpose::DeviceConfirmation
+                )
+        }) {
+            deny(sign_in, now);
+        }
+        let revoked: Vec<SessionId> = state
+            .sessions
+            .values()
+            .filter(|row| row.session.user_id == user)
+            .map(|row| row.session.id)
+            .collect();
+        for id in &revoked {
+            state.sessions.remove(id);
+        }
+        state.devices.retain(|_, device| device.user_id != user);
+        // SES-10: the pending sign-ins of the deleted devices go with them, as `ON DELETE CASCADE` does.
+        let State {
+            devices, pending, ..
+        } = &mut *state;
+        pending.retain(|_, row| row.known_device.is_none_or(|id| devices.contains_key(&id)));
+        ready(Ok(Some(revoked)))
+    }
 }
 
 impl SessionStore for MemoryStore {

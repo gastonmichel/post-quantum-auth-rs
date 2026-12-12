@@ -3,6 +3,8 @@
 #![allow(dead_code, unreachable_pub)]
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use http::header::{CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE};
 use http::{Method, Request, Response};
@@ -361,13 +363,19 @@ pub fn problem(response: &Response<Buffered>) -> (u16, String) {
     (response.status().as_u16(), code)
 }
 
+/// The hook of [`Hooked`]: it gets the memory store and the user.
+pub type PasswordHook = Box<dyn Fn(&pqauth_testkit::MemoryStore, UserId) + Send + Sync + 'static>;
+
 /// A store that runs a hook after each read of a password. The hook gets the memory
 /// store and the user. Thus a test can change the row between the read and the write of
 /// a flow, as a concurrent request does.
+///
+/// While `fail_password_writes` is `true`, each write of a password gives
+/// `StoreError::Unavailable` and writes no row, as a database that stops does.
 pub struct Hooked {
     pub inner: pqauth_testkit::MemoryStore,
-    pub after_find_password:
-        Box<dyn Fn(&pqauth_testkit::MemoryStore, UserId) + Send + Sync + 'static>,
+    pub after_find_password: PasswordHook,
+    pub fail_password_writes: Arc<AtomicBool>,
 }
 
 impl Hooked {
@@ -378,7 +386,21 @@ impl Hooked {
         Self {
             inner,
             after_find_password: Box::new(hook),
+            fail_password_writes: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// A store with no hook, in which the password writes fail while `switch` is `true`.
+    pub fn failing(inner: pqauth_testkit::MemoryStore, switch: Arc<AtomicBool>) -> Self {
+        Self {
+            inner,
+            after_find_password: Box::new(|_, _| {}),
+            fail_password_writes: switch,
+        }
+    }
+
+    fn fails(&self) -> bool {
+        self.fail_password_writes.load(Ordering::SeqCst)
     }
 }
 
@@ -445,6 +467,9 @@ impl CredentialStore for Hooked {
         user: UserId,
         password: &'a StoredPassword,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
+        if self.fails() {
+            return Box::pin(async { Err(StoreError::Unavailable) });
+        }
         self.inner.create_password(user, password)
     }
 
@@ -486,6 +511,9 @@ impl CredentialStore for Hooked {
         user: UserId,
         new: &'a StoredPassword,
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        if self.fails() {
+            return Box::pin(async { Err(StoreError::Unavailable) });
+        }
         self.inner.replace_password(user, new)
     }
 
@@ -496,6 +524,20 @@ impl CredentialStore for Hooked {
         new: &'a StoredPassword,
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
         self.inner.replace_unchanged_password(user, old, new)
+    }
+
+    fn complete_password_reset<'a>(
+        &'a self,
+        challenge: pqauth_types::ChallengeId,
+        user: UserId,
+        password: &'a StoredPassword,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<Vec<pqauth_types::SessionId>>, StoreError>> {
+        if self.fails() {
+            return Box::pin(async { Err(StoreError::Unavailable) });
+        }
+        self.inner
+            .complete_password_reset(challenge, user, password, now)
     }
 }
 

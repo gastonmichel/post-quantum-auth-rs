@@ -8,7 +8,7 @@ use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
 use pqauth_crypto::password::PasswordHash;
-use pqauth_types::{Email, Timestamp, UserId};
+use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
 
 /// The flow row of a sign-up that waits for the verification of its address
 /// (STO-12, the table `pqauth_pending_sign_ups`).
@@ -179,4 +179,23 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         old: &'a PasswordHash,
         new: &'a StoredPassword,
     ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
+    /// Completes the password reset of the challenge `challenge` for the user `user` (CRD-5,
+    /// SES-6, SES-11). One batch (STO-3).
+    ///
+    /// The batch claims the challenge at `now`, as `claim_challenge` does. Then it replaces
+    /// the password of the user with `password`, or it writes a first password. Then it
+    /// writes the deny mark on each sign-in challenge of the user, as `deny_sign_ins` does.
+    /// Last, it deletes each session and each known device of the user.
+    ///
+    /// Gives the identifiers of the deleted sessions. Gives `None` when the claim fails, and
+    /// then the batch writes no row. If a step fails, the batch writes no row, and the
+    /// challenge stays open.
+    fn complete_password_reset<'a>(
+        &'a self,
+        challenge: ChallengeId,
+        user: UserId,
+        password: &'a StoredPassword,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>>;
 }

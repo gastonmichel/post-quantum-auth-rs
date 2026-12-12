@@ -253,28 +253,26 @@ pub async fn reset_password(
     let hash = hash_password(auth, config.argon2, &password).await?;
     // The breach check and the hash take time. Thus the claim reads the clock again.
     let now = now(auth)?;
-    if !auth.store().claim_challenge(challenge.id, now).await? {
-        let expired = challenge.expires_at <= now;
-        return Err(AuthError::new(if expired {
-            ErrorCode::ChallengeExpired
-        } else {
-            ErrorCode::ChallengeConsumed
-        }));
-    }
     let row = StoredPassword {
         hash,
         pepper_version: None,
         reset_required_at: None,
         updated_at: now,
     };
-    if !store.replace_password(user.id, &row).await? {
-        store.create_password(user.id, &row).await?;
-    }
-    // CRD-5, SES-11: a sign-in that waits for a step and proved the old password ends.
-    auth.store().deny_sign_ins(user.id, now).await?;
-    // CRD-5, SES-6, SES-11: each session and each known device goes.
-    let revoked = auth.store().delete_sessions(user.id, None).await?;
-    auth.store().delete_devices(user.id).await?;
+    // CRD-5, SES-6, SES-11, STO-3: one batch claims the link, writes the password, ends
+    // each pending sign-in, and deletes each session and each known device. If a step
+    // fails, no row changes and the link stays valid.
+    let Some(revoked) = store
+        .complete_password_reset(challenge.id, user.id, &row, now)
+        .await?
+    else {
+        let expired = challenge.expires_at <= now;
+        return Err(AuthError::new(if expired {
+            ErrorCode::ChallengeExpired
+        } else {
+            ErrorCode::ChallengeConsumed
+        }));
+    };
     let mut events: Vec<KernelEvent> = revoked
         .into_iter()
         .map(KernelEvent::SessionRevoked)

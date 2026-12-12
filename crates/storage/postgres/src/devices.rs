@@ -10,6 +10,8 @@ use sqlx::types::Uuid;
 use time::OffsetDateTime;
 
 use crate::convert::{digest, id, ip, optional_time, optional_timestamp, time, timestamp, uuid};
+use sqlx::PgExecutor;
+
 use crate::error::store_error;
 use crate::store::PgStore;
 
@@ -158,12 +160,18 @@ impl DeviceStore for PgStore {
     }
 
     fn delete_devices(&self, user: UserId) -> BoxFuture<'_, Result<(), StoreError>> {
-        Box::pin(async move {
-            sqlx::query_file!("sql/kernel/devices_delete.sql", uuid(user)?)
-                .execute(&self.pool)
-                .await
-                .map_err(|e| store_error(&e))?;
-            Ok(())
-        })
+        Box::pin(delete_user_devices(&self.pool, user))
     }
+}
+
+/// Deletes each known device of `user`, in the executor of the caller (SES-11).
+pub(crate) async fn delete_user_devices<'e>(
+    executor: impl PgExecutor<'e>,
+    user: UserId,
+) -> Result<(), StoreError> {
+    sqlx::query_file!("sql/kernel/devices_delete.sql", uuid(user)?)
+        .execute(executor)
+        .await
+        .map_err(|e| store_error(&e))?;
+    Ok(())
 }
