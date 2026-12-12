@@ -220,7 +220,7 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
   <p><strong>Default values</strong> (confirmed on 2026-12-11).</p>
   <ul>
     <li>The <code>token</code> class permits 30 requests in one minute for one client address.</li>
-    <li>The <code>Retry-After</code> value of a rate limit is the full length of the window. The <code>KeyValue</code> port does not give the time that remains.</li>
+    <li>The <code>Retry-After</code> value of a rate limit is the time that remains in the window, in full seconds, with a minimum of 1 (changed on 2026-12-12). The <code>KeyValue</code> port gives this time with the count (<a href="07-storage.html#STO-8">STO-8</a>).</li>
     <li>A wrong password during an active lock does not extend the lock, and the kernel sends no second notice. When the lock ends, the next wrong password in the same window starts a new lock.</li>
   </ul>
 </article>
