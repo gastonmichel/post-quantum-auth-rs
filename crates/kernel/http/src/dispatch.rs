@@ -95,6 +95,25 @@ pub(crate) fn find<'a>(
         .ok_or_else(not_found)
 }
 
+/// Gives the methods of the routes that match `path`, for the `Allow` header (API-3, decided on 2026-12-12).
+///
+/// An empty result means that the path is unknown.
+pub(crate) fn allowed(auth: &Auth, path: &str) -> Vec<&'static str> {
+    let features = auth.features().flat_map(|feature| feature.routes().iter());
+    KERNEL_ROUTES
+        .iter()
+        .chain(features)
+        .filter(|route| matches(route.path, path).is_some())
+        .map(|route| match route.method {
+            Method::Get => "GET",
+            Method::Post => "POST",
+            Method::Put => "PUT",
+            Method::Patch => "PATCH",
+            _ => "DELETE",
+        })
+        .collect()
+}
+
 /// Decodes a JSON input. An empty body is the empty object.
 ///
 /// # Errors
@@ -162,6 +181,13 @@ pub(crate) async fn call(
     body: &[u8],
     query: Option<&str>,
 ) -> Result<(Vec<u8>, Effects), AuthError> {
+    // ARC-7: a JSON body is at least `{}`. An empty body is not JSON (decided on 2026-12-12).
+    // This rule also applies to each `POST` with no input. A form route keeps its own rule.
+    let json_body = matched.route.input == InputSource::Json
+        || (matched.route.method == Method::Post && matched.route.input != InputSource::Form);
+    if json_body && body.is_empty() {
+        return Err(AuthError::new(ErrorCode::MalformedRequest));
+    }
     if let Some(feature) = matched.feature {
         let input = raw_input(matched, body, query);
         let reply = feature

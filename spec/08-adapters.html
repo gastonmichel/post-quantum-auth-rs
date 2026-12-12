@@ -39,6 +39,9 @@ where
     <li>The service reads the request body with a hard size limit. Thus, if there is no outer limit layer, the buffer still cannot grow without a limit.</li>
     <li>The service is always ready. It keeps no state for each connection.</li>
     <li><code>AuthLayer</code> is a companion <code>tower::Layer</code>. It finds the session for the routes of the application and stores the session in the request extensions.</li>
+    <li><code>AuthLayer</code> applies the cross-site check of the auth routes to an unsafe method that has a cookie credential (decided on 2026-12-12). If the check fails, the layer stores no session, and it still calls the route. An extractor that must have a session then gives the problem document <code>origin_not_allowed</code>. A bearer token is exempt.</li>
+    <li>A failure can stop the resolve of the session. Then the layer gives the same problem document as an auth route, and it does not call the route (confirmed on 2026-12-12). A store failure gives <code>500 internal</code>.</li>
+    <li>An auth route under the layer resolves the session two times (confirmed on 2026-12-12). Only the first resolve can extend the session.</li>
   </ul>
 </article>
 
@@ -276,7 +279,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
               └─ EmailTransport   RenderedEmail ─► one connector crate</code></pre>
   <ul>
     <li><code>EmailRenderer</code> makes the content. It is a pure function with no input and output operations.</li>
-    <li><code>EmailTransport</code> sends a <code>RenderedEmail</code>. Each connector is a crate that implements this trait.</li>
+    <li><code>EmailTransport</code> sends a <code>RenderedEmail</code>. Each connector is a crate that implements this trait. The transport gets the recipient address and the message identifier in a separate <code>Envelope</code> (confirmed on 2026-12-12).</li>
     <li><code>pqauth-mail</code> joins one renderer and one transport into one <code>Mailer</code>.</li>
     <li>Plain text is mandatory in a <code>RenderedEmail</code>, and HTML is optional. A message with only text is always valid.</li>
   </ul>
@@ -289,6 +292,8 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
   <ul>
     <li><code>EmailRenderer</code> is a trait with one function for each message type (<a href="#ADP-20">ADP-20</a>). The typed message has public fields, for example the link, the code, the expiry time and the locale.</li>
     <li><code>pqauth-mail</code> supplies one default renderer. It makes short plain text in English, and it is written as usual Rust functions.</li>
+    <li>The default text does not show the client address of the request or the <code>User-Agent</code> text (decided on 2026-12-12). The message type keeps these fields, thus a renderer of the application can show them.</li>
+    <li>The default text ignores the locale of the message and shows each time in UTC (confirmed on 2026-12-12).</li>
     <li>For other content or style, the application implements the trait in its own crate. It can use askama, minijinja or <code>format!</code>.</li>
     <li>The documentation has a full example for askama and for minijinja.</li>
   </ul>

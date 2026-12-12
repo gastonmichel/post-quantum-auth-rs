@@ -11,11 +11,23 @@ use pqauth_core::session::SESSION_COOKIE;
 use pqauth_core::{Cx, Transport};
 use pqauth_types::Secret;
 
-use crate::caller;
+use crate::caller::{self, Incoming};
 use crate::config::Settings;
 use crate::cookies;
+use crate::cross_site;
 use crate::reply::ReplyContext;
 use crate::service::{AuthService, request_id};
+
+/// The marker that [`AuthLayer`] stores in the request extensions when the
+/// request fails the cross-site check (ADP-1, API-5, decided on 2026-12-12).
+///
+/// The layer applies the check of the auth routes to an unsafe method with a
+/// cookie credential. When the check fails, the layer stores no session. An
+/// extractor that must have a session then gives `origin_not_allowed`, not
+/// `unauthenticated`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OriginRefused;
 
 /// The companion `tower::Layer` of [`AuthService`] (ADP-1).
 ///
@@ -53,6 +65,21 @@ impl<S> tower_layer::Layer<S> for AuthLayer {
             inner,
         }
     }
+}
+
+/// Gives `true` when an unsafe request with a cookie credential fails the cross-site check of the auth routes (ADP-1, API-5).
+///
+/// A safe method and a bearer token do not get the check.
+fn refused(settings: &Settings, method: &http::Method, incoming: &Incoming) -> bool {
+    !method.is_safe()
+        && incoming.cookie_credential
+        && cross_site::check(
+            incoming.sec_fetch_site.as_deref(),
+            &incoming.origin,
+            incoming.has_cookie,
+            |origin| settings.trusts(origin),
+        )
+        .is_err()
 }
 
 /// The service that [`AuthLayer`] puts around the routes of the application (ADP-1).
@@ -100,7 +127,17 @@ where
             let mut cookie_credential = None;
             let mut refresh_until = None;
             let mut clear_stale = false;
-            if let Ok(mut incoming) = caller::read(&parts, &settings, &request_id) {
+            let mut read = caller::read(&parts, &settings, &request_id).ok();
+            // ADP-1: the layer applies the cross-site check of the auth routes (decided on 2026-12-12).
+            // A refused request gets no session, and the layer does not resolve or extend the session.
+            if read
+                .as_ref()
+                .is_some_and(|incoming| refused(&settings, &parts.method, incoming))
+            {
+                read = None;
+                parts.extensions.insert(OriginRefused);
+            }
+            if let Some(mut incoming) = read {
                 if incoming.bearer {
                     incoming.caller.transport = Transport::Body;
                 }

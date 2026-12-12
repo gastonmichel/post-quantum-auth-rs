@@ -150,7 +150,8 @@ impl SessionStore for PgStore {
     <li>At startup, the library compares the applied versions with the embedded versions. If the schema is older than the embedded versions, the library does not serve requests.</li>
     <li>Each table name starts with <code>pqauth_</code>. The application cannot change this prefix, because the SQL text is fixed when the code compiles (changed on 2026-12-08, <a href="#STO-18">STO-18</a>). On Postgres, the tables can be in a separate schema (<a href="#STO-16">STO-16</a>).</li>
   </ul>
-</article>
+<p><strong>After the first release, a migration file never changes</strong> (confirmed on 2026-12-12). Each schema change is then a new migration file. Before the first release, a change can go into an existing file.</p>
+  </article>
 
 <article class="decision" id="STO-8">
   <header><span class="id">STO-8</span><span class="chip agreed">Agreed</span><h3>Secondary storage is a key-value port for counters and caches, never for sessions</h3></header>

@@ -27,7 +27,9 @@
 //!
 //! The session extractors read the [`ResolvedSession`] that the session layer
 //! of [`layer`] puts in the request extensions (ADP-1). If the extensions
-//! contain no session, the request has no session.
+//! contain no session, the request has no session. If the request failed the
+//! cross-site check of the layer, `Session` and `Fresh` give the problem
+//! `origin_not_allowed`.
 #![cfg_attr(
     test,
     allow(
@@ -50,7 +52,7 @@ use axum::response::{IntoResponse, Response};
 use pqauth_core::route::Requirement;
 use pqauth_core::session::ResolvedSession;
 use pqauth_core::{AuthError, ErrorCode};
-use pqauth_http::{AuthBody, AuthLayer, AuthService, PeerAddress};
+use pqauth_http::{AuthBody, AuthLayer, AuthService, OriginRefused, PeerAddress};
 
 /// Gives the service to mount with `Router::nest_service` (ADP-3).
 ///
@@ -132,10 +134,24 @@ where
     ) -> impl Future<Output = Result<Self, Rejection>> + Send {
         let session = parts.extensions.get::<ResolvedSession>().cloned();
         ready(session.map(Self).ok_or_else(|| {
-            let error = AuthError::new(ErrorCode::Unauthenticated);
+            let error = no_session(parts);
             Rejection::new(&AuthService::from_ref(state), parts, &error)
         }))
     }
+}
+
+/// Gives the error of a request with no session (ADP-1, ADP-3).
+///
+/// A request that failed the cross-site check of the session layer gets
+/// `origin_not_allowed` (decided on 2026-12-12). Each other request gets
+/// `unauthenticated`.
+fn no_session(parts: &Parts) -> AuthError {
+    let code = if parts.extensions.get::<OriginRefused>().is_some() {
+        ErrorCode::OriginNotAllowed
+    } else {
+        ErrorCode::Unauthenticated
+    };
+    AuthError::new(code)
 }
 
 /// The session of the request, or `None` for an anonymous request (ADP-3).
@@ -174,7 +190,14 @@ where
             service
                 .require(session, Requirement::FreshSession)
                 .map(|()| Self)
-                .map_err(|error| Rejection::new(&service, parts, &error)),
+                .map_err(|error| {
+                    let error = if session.is_none() {
+                        no_session(parts)
+                    } else {
+                        error
+                    };
+                    Rejection::new(&service, parts, &error)
+                }),
         )
     }
 }

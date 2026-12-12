@@ -1,17 +1,18 @@
 //! The default plain text in English for each message type (ADP-16).
 //!
-//! The text does not use the display name of the user or the text of the
-//! `User-Agent` header. A message contains no secret other than the link or
-//! the code of its type.
+//! The text does not use the display name of the user, the client address of
+//! the request or the text of the `User-Agent` header (decided on
+//! 2026-12-12). A message contains no secret other than the link or the code
+//! of its type.
 
 use core::fmt::Write as _;
 
 use pqauth_core::mail::{
     AccountExists, AdminPasswordReset, ApiKeyExpiring, DeviceConfirmation, EmailChangeApprove,
     EmailChangeCause, EmailChangeVerify, EmailChanged, ForcedPasswordReset, OrganizationInvitation,
-    PasswordChangeCause, PasswordChanged, PasswordReset, RecoveryCodeUsed, RequestData,
-    SecondFactorAttempts, SecondFactorChange, SecondFactorChanged, SetPasswordInvitation,
-    SignInLink, SignInLocked, Timestamp, VerifyEmail,
+    PasswordChangeCause, PasswordChanged, PasswordReset, RecoveryCodeUsed, SecondFactorAttempts,
+    SecondFactorChange, SecondFactorChanged, SetPasswordInvitation, SignInLink, SignInLocked,
+    Timestamp, VerifyEmail,
 };
 
 use crate::RenderedEmail;
@@ -28,14 +29,6 @@ fn plain(subject: &str, text: String) -> RenderedEmail {
 /// The paragraph with a link and the expiry time of the link.
 fn link_paragraph(intro: &str, link: &str, expires_at: Timestamp) -> String {
     format!("{intro}\n\n{link}\n\nThe link expires at {expires_at} (UTC).\n")
-}
-
-/// The paragraph about the request, if the kernel knows the client address.
-fn request_paragraph(request: &RequestData) -> String {
-    match request.client_address {
-        Some(address) => format!("\nThe request came from the address {address}.\n"),
-        None => String::new(),
-    }
 }
 
 /// The default text of a [`VerifyEmail`] message.
@@ -72,7 +65,6 @@ pub fn password_reset(m: &PasswordReset) -> RenderedEmail {
         &m.link,
         m.expires_at,
     );
-    text.push_str(&request_paragraph(&m.request));
     text.push_str(
         "\nIf you did not ask for a new password, you can ignore this message. \
          Your password does not change.\n",
@@ -117,7 +109,6 @@ pub fn password_changed(m: &PasswordChanged) -> RenderedEmail {
         "The password of your account changed{how} at {} (UTC).\n",
         m.occurred_at
     );
-    text.push_str(&request_paragraph(&m.request));
     text.push_str("\nIf you did not change your password, reset it immediately.\n");
     plain("Your password changed", text)
 }
@@ -146,7 +137,6 @@ pub fn email_change_approve(m: &EmailChangeApprove) -> RenderedEmail {
         &m.link,
         m.expires_at,
     );
-    text.push_str(&request_paragraph(&m.request));
     text.push_str(
         "\nIf you do not answer this message, your account stays the same.\n\
          \nIf you did not ask for this change, do not use the link. \
@@ -182,7 +172,6 @@ pub fn device_confirmation(m: &DeviceConfirmation) -> RenderedEmail {
         &m.link,
         m.expires_at,
     );
-    text.push_str(&request_paragraph(&m.request));
     text.push_str("\nIf this sign-in is not yours, do not use the link to confirm it.\n");
     plain("Confirm a sign-in on a new browser", text)
 }
@@ -195,7 +184,6 @@ pub fn sign_in_link(m: &SignInLink) -> RenderedEmail {
          The link and the code expire at {} (UTC).\n",
         m.link, m.code, m.expires_at
     );
-    text.push_str(&request_paragraph(&m.request));
     text.push_str("\nIf you did not ask to sign in, you can ignore this message.\n");
     plain("Your sign-in link and code", text)
 }
@@ -215,7 +203,6 @@ pub fn second_factor_changed(m: &SecondFactorChanged) -> RenderedEmail {
         "{what}\n\nThe change occurred at {} (UTC).\n",
         m.occurred_at
     );
-    text.push_str(&request_paragraph(&m.request));
     text.push_str("\nIf you did not make this change, reset your password immediately.\n");
     plain("The second factors of your account changed", text)
 }
@@ -228,7 +215,6 @@ pub fn recovery_code_used(m: &RecoveryCodeUsed) -> RenderedEmail {
          Recovery codes that remain: {}.\n",
         m.occurred_at, m.remaining
     );
-    text.push_str(&request_paragraph(&m.request));
     text.push_str("\nIf you did not use the code, reset your password immediately.\n");
     plain("A recovery code was used", text)
 }
@@ -241,7 +227,6 @@ pub fn second_factor_attempts(m: &SecondFactorAttempts) -> RenderedEmail {
          The password of each attempt was correct.\n",
         m.occurred_at
     );
-    text.push_str(&request_paragraph(&m.request));
     text.push_str("\nIf you did not try to sign in, change your password immediately.\n");
     plain("Failed attempts at your second factor", text)
 }
@@ -258,7 +243,6 @@ pub fn sign_in_locked(m: &SignInLocked) -> RenderedEmail {
          - Password reset.\n",
         m.occurred_at, m.locked_until
     );
-    text.push_str(&request_paragraph(&m.request));
     text.push_str("\nIf you did not try to sign in, we recommend that you change your password.\n");
     plain("Password sign-in to your account is locked", text)
 }

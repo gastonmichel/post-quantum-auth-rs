@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 
 use http::{Method, Request, Response};
 use pqauth_core::session::ResolvedSession;
-use pqauth_http::{AuthLayer, Buffered, PeerAddress};
+use pqauth_http::{AuthLayer, Buffered, OriginRefused, PeerAddress};
 use pqauth_testkit::now_or_never;
 use tower_layer::Layer as _;
 use tower_service::Service as _;
@@ -28,6 +28,8 @@ const SESSION: &str = "__Host-pqauth.session";
 #[derive(Clone, Default)]
 struct App {
     seen: Arc<Mutex<Vec<Option<ResolvedSession>>>>,
+    /// For each call: `true` when the request has the marker of a failed cross-site check (ADP-1).
+    refused: Arc<Mutex<Vec<bool>>>,
 }
 
 impl App {
@@ -48,6 +50,8 @@ impl tower_service::Service<Request<Buffered>> for App {
     fn call(&mut self, request: Request<Buffered>) -> Self::Future {
         let session = request.extensions().get::<ResolvedSession>().cloned();
         self.seen.lock().unwrap().push(session);
+        let refused = request.extensions().get::<OriginRefused>().is_some();
+        self.refused.lock().unwrap().push(refused);
         ready(Ok(Response::new(Buffered::from("app"))))
     }
 }
@@ -212,7 +216,7 @@ fn adp_1_a_cookie_header_that_is_not_valid_gives_no_session_and_the_layer_calls_
 }
 
 #[test]
-fn adp_1_the_layer_does_not_apply_the_cross_site_check_of_the_auth_routes() {
+fn adp_1_the_layer_applies_the_cross_site_check_of_the_auth_routes() {
     let world = World::new();
     let user = world.user(1);
     let browser = world.signed_in(user);
@@ -225,8 +229,45 @@ fn adp_1_the_layer_does_not_apply_the_cross_site_check_of_the_auth_routes() {
     };
     let route = world.send(cross_site());
     assert_eq!(problem(&route).0, 403);
+    // A session that a resolve can extend: the refused request must not extend it.
+    world.advance(Duration::from_mins(6));
     let app = App::default();
     let response = send(&world, &app, cross_site());
     assert_eq!(text(&response), "app");
-    assert_eq!(app.seen()[0].as_ref().unwrap().user.id, user);
+    assert!(app.seen()[0].is_none());
+    assert_eq!(*app.refused.lock().unwrap(), vec![true]);
+    assert!(set_cookie(&response, SESSION).is_none());
+    let response = send(&world, &app, browser.request(Method::GET, "/api/me", ""));
+    assert_eq!(app.seen()[1].as_ref().unwrap().user.id, user);
+    assert!(!app.refused.lock().unwrap()[1]);
+    assert!(set_cookie(&response, SESSION).is_some());
+}
+
+#[test]
+fn adp_1_a_safe_method_and_a_bearer_token_do_not_get_the_cross_site_check_of_the_layer() {
+    let world = World::new();
+    let user = world.user(1);
+    let browser = world.signed_in(user);
+    let from_evil = |request: &mut Request<Buffered>| {
+        let headers = request.headers_mut();
+        headers.insert("origin", "https://evil.example".parse().unwrap());
+        headers.insert("sec-fetch-site", "cross-site".parse().unwrap());
+    };
+    let mut safe = browser.request(Method::GET, "/api/me", "");
+    from_evil(&mut safe);
+    let mut bearer = plain(Method::POST, "/api/me", "{}");
+    let token = format!("Bearer {}", browser.cookie(SESSION).unwrap());
+    bearer
+        .headers_mut()
+        .insert("authorization", token.parse().unwrap());
+    from_evil(&mut bearer);
+    let app = App::default();
+    send(&world, &app, safe);
+    send(&world, &app, bearer);
+    assert!(
+        app.seen()
+            .iter()
+            .all(|seen| seen.as_ref().unwrap().user.id == user)
+    );
+    assert_eq!(*app.refused.lock().unwrap(), vec![false, false]);
 }
