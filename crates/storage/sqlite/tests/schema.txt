@@ -44,7 +44,8 @@ table pqauth_challenges CREATE TABLE pqauth_challenges (
 table pqauth_counters CREATE TABLE pqauth_counters (
     key TEXT PRIMARY KEY,
     count INTEGER NOT NULL,
-    window_end INTEGER NOT NULL
+    window_end INTEGER NOT NULL,
+    value BLOB
 ) STRICT
 table pqauth_devices CREATE TABLE pqauth_devices (
     id TEXT PRIMARY KEY CHECK (length(id) = 36),

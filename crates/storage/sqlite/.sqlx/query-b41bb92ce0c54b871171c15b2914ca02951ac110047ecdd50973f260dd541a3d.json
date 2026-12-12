@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes the row of a key (STO-8).\n-- Parameters: ? the key.\nDELETE FROM pqauth_counters WHERE key = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "b41bb92ce0c54b871171c15b2914ca02951ac110047ecdd50973f260dd541a3d"
+}

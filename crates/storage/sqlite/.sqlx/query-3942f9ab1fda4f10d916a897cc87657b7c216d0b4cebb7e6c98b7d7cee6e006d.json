@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Sets the value of a key until a time (STO-8).\n-- Parameters: ? the key, ? the end of the life of the value, ? the value.\nINSERT INTO pqauth_counters (key, count, window_end, value)\nVALUES (?, 0, ?, ?)\nON CONFLICT (key) DO UPDATE SET\n    count = 0,\n    window_end = excluded.window_end,\n    value = excluded.value\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "3942f9ab1fda4f10d916a897cc87657b7c216d0b4cebb7e6c98b7d7cee6e006d"
+}

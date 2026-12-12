@@ -312,7 +312,8 @@ fn identifier_error(world: &World, name: &str, count: u8) -> AuthError {
             .unwrap()
             .err()
         })
-        .last()
+        .collect::<Vec<_>>()
+        .pop()
         .unwrap()
 }
 

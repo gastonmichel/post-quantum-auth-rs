@@ -3,6 +3,10 @@
 //! Each function runs one `.sql` file of the `sql/` directory. The sqlx macros check
 //! each file against the schema when the crate compiles. The committed `.sqlx` data
 //! lets an application compile the crate with no database.
+//!
+//! `PgStore` is also the SQL counter store (STO-8). Select it with
+//! `builder.counters_sql(PgStore::new(pool))`. The pool can point at a database
+//! that is not the primary database. The table `pqauth_counters` is `UNLOGGED`.
 #![cfg_attr(
     test,
     allow(
@@ -15,6 +19,7 @@
 
 mod challenges;
 mod convert;
+mod counters;
 mod credentials;
 mod devices;
 mod error;
@@ -38,11 +43,12 @@ fn offset_date_time(micros: i64) -> Result<OffsetDateTime, sqlx::Error> {
         .map_err(|error| sqlx::Error::Encode(Box::new(error)))
 }
 
-/// Adds one to the counter `key` and gives the new count (STO-8).
+/// Adds one to the counter `key` and gives the new count and the end of the window
+/// of the row (STO-8).
 ///
 /// The window of a counter starts at its first increment and ends at `window_end`.
 /// When the window ended at `now`, the count starts again at one, and the new window
-/// ends at `window_end`. The two times are counts of Unix microseconds (STO-4).
+/// ends at `window_end`. The times are counts of Unix microseconds (STO-4).
 ///
 /// # Errors
 ///
@@ -53,13 +59,19 @@ pub async fn counter_increment(
     key: &str,
     now: i64,
     window_end: i64,
-) -> Result<i64, sqlx::Error> {
+) -> Result<(i64, i64), sqlx::Error> {
     let now = offset_date_time(now)?;
     let window_end = offset_date_time(window_end)?;
     let row = sqlx::query_file!("sql/kernel/counter_increment.sql", key, now, window_end)
         .fetch_one(pool)
         .await?;
-    Ok(row.count)
+    Ok((row.count, unix_micros(row.window_end)?))
+}
+
+/// Converts the Rust type of `timestamptz` to a count of Unix microseconds (STO-4).
+fn unix_micros(time: OffsetDateTime) -> Result<i64, sqlx::Error> {
+    i64::try_from(time.unix_timestamp_nanos() / 1_000)
+        .map_err(|error| sqlx::Error::Decode(Box::new(error)))
 }
 
 #[cfg(test)]

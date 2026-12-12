@@ -74,3 +74,31 @@ macro_rules! store_conformance {
         }
     };
 }
+
+/// Runs each case of the counter suite of a SQL store (STO-8).
+///
+/// The first item is a harness: a function that takes a closure from a
+/// [`conformance::ConformanceCounters`] on an empty counter table to a future, and
+/// runs that future to completion. Then each case of [`conformance::COUNTER_CASES`]
+/// follows as `#[test] fn name;`. A generated test fails if the list does not have
+/// each case of the suite.
+#[macro_export]
+macro_rules! counter_conformance {
+    ($harness:path; $(#[test] fn $name:ident;)+) => {
+        $(
+            #[test]
+            fn $name() {
+                $harness(|store| $crate::conformance::$name(store));
+            }
+        )+
+
+        #[test]
+        fn qa_3_the_store_runs_each_case_of_the_counter_suite() {
+            let mut listed = vec![$(stringify!($name)),+];
+            listed.sort_unstable();
+            let mut cases = $crate::conformance::COUNTER_CASES.to_vec();
+            cases.sort_unstable();
+            assert_eq!(listed, cases);
+        }
+    };
+}

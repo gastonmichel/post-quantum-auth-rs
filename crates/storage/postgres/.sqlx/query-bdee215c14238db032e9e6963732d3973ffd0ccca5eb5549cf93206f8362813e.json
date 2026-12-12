@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Reads the value of a key that did not expire (STO-8). A counter has no value.\n-- Parameters: $1 the key, $2 the time now.\nSELECT value FROM pqauth_counters WHERE key = $1 AND window_end > $2\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "value",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "pqauth_counters",
+            "name": "value"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "bdee215c14238db032e9e6963732d3973ffd0ccca5eb5549cf93206f8362813e"
+}

@@ -13,6 +13,7 @@ pqauth-crypto.workspace = true
 pqauth-types.workspace = true
 
 [dev-dependencies]
+pqauth-testkit.workspace = true
 serde_json.workspace = true
 
 [lints]
