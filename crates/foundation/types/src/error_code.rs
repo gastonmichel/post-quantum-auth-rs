@@ -95,6 +95,8 @@ codes! {
     AlreadyExists = "already_exists", Conflict;
     /// The operation removes the last sign-in method of the user.
     LastSignInMethod = "last_sign_in_method", Conflict;
+    /// The operation conflicts with the state of the item (STO-19).
+    Conflict = "conflict", Conflict;
     /// The challenge expired.
     ChallengeExpired = "challenge_expired", Gone;
     /// A caller consumed the challenge already.
@@ -181,6 +183,7 @@ mod tests {
             (ErrorCode::NotFound, ErrorCategory::NotFound),
             (ErrorCode::AlreadyExists, ErrorCategory::Conflict),
             (ErrorCode::LastSignInMethod, ErrorCategory::Conflict),
+            (ErrorCode::Conflict, ErrorCategory::Conflict),
             (ErrorCode::ChallengeExpired, ErrorCategory::Gone),
             (ErrorCode::ChallengeConsumed, ErrorCategory::Gone),
             (ErrorCode::RateLimited, ErrorCategory::RateLimited),

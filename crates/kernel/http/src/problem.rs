@@ -46,6 +46,7 @@ fn title(code: ErrorCode) -> &'static str {
         ErrorCode::NotFound => "The item does not exist.",
         ErrorCode::AlreadyExists => "The item exists already.",
         ErrorCode::LastSignInMethod => "The operation removes the last sign-in method.",
+        ErrorCode::Conflict => "The operation conflicts with the state of the item.",
         ErrorCode::ChallengeExpired => "The challenge expired.",
         ErrorCode::ChallengeConsumed => "The challenge was used already.",
         ErrorCode::RateLimited => "Too many requests.",

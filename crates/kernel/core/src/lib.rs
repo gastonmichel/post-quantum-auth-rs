@@ -15,6 +15,7 @@ pub mod challenge;
 mod context;
 pub mod contracts;
 mod counters;
+pub mod deletion;
 pub mod describe;
 pub mod device;
 pub mod devices;

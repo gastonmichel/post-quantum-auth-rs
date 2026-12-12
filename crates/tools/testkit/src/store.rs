@@ -48,6 +48,8 @@ struct State {
     devices: BTreeMap<DeviceId, KnownDevice>,
     sign_ups: BTreeMap<ChallengeId, PendingSignUp>,
     passwords: BTreeMap<UserId, StoredPassword>,
+    /// The owners of the rows of an application table with `ON DELETE RESTRICT` (STO-19).
+    restricting: Vec<PrincipalId>,
 }
 
 impl State {
@@ -175,6 +177,13 @@ impl MemoryStore {
         if let Some(row) = self.lock().principals.get_mut(&PrincipalId::from(id)) {
             row.deleted = true;
         }
+    }
+
+    /// Writes a row of an application table that references the principal `owner` with
+    /// `ON DELETE RESTRICT` (STO-19, STO-20). A purge of `owner` then gives
+    /// [`StoreError::Constraint`] and changes nothing.
+    pub fn add_restricting_row(&self, owner: PrincipalId) {
+        self.lock().restricting.push(owner);
     }
 
     /// Gives a copy of the challenge `id`, if it exists.
@@ -404,6 +413,9 @@ impl UserStore for MemoryStore {
                 .principals
                 .get(&PrincipalId::from(id))
                 .is_some_and(|principal| principal.deleted);
+        if deleted && state.restricting.contains(&PrincipalId::from(id)) {
+            return ready(Err(StoreError::Constraint));
+        }
         if deleted {
             state.delete_principal(PrincipalId::from(id));
         }

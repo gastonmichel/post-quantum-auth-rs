@@ -623,6 +623,15 @@ pub(crate) async fn emit(cx: &Cx<'_>, event: &KernelEvent) -> Result<(), AuthErr
         KernelEvent::UserCreated(user) => {
             Some(Event::new(EventKind::UserCreated, Outcome::Success).subject(*user))
         }
+        KernelEvent::UserDeleted(user) => {
+            Some(Event::new(EventKind::UserDeleted, Outcome::Success).subject(*user))
+        }
+        KernelEvent::UserRestored(user) => {
+            Some(Event::new(EventKind::UserRestored, Outcome::Success).subject(*user))
+        }
+        KernelEvent::UserPurged(user) => {
+            Some(Event::new(EventKind::UserPurged, Outcome::Success).subject(*user))
+        }
         KernelEvent::SignInDenied(user) => {
             Some(Event::new(EventKind::SignInDenied, Outcome::Success).subject(*user))
         }
