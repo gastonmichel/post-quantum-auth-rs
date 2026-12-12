@@ -216,6 +216,7 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
     <li>You decided these two points on 2026-12-08. The kernel counts failures for an identifier that has no account in the same way, and the response is the same <code>429</code> with <code>Retry-After</code>. Thus the lock does not show if an account exists. The counter is in the <code>KeyValue</code> port, with the fallback of <a href="07-storage.html#STO-8">STO-8</a>.</li>
   </ul>
   <p class="why"><b>Why</b> A lock for all browsers stops a search for the password. But it lets an attacker lock out a user whose email the attacker knows. A lock for unknown browsers stops the search and keeps access for the real user on a known browser.</p>
+  <p><strong>The limits of an in-process call</strong> (decided on 2026-12-12). A call from the code of the application has no client address (<a href="#ARC-1">ARC-1</a>). Thus the limit by client address does not apply. The limit by target identifier, the limit for each recipient and the lock for unknown browsers still apply, because they protect one account or one inbox. If the application gives a client address to the call, the limit by address applies also. Upstream applies no limit to a call from the server.</p>
   <p class="alt"><b>Rejected</b> Rate limits only, with no lock (this was the recommendation). A temporary lock for all browsers.</p>
   <p><strong>Default values</strong> (confirmed on 2026-12-11).</p>
   <ul>
