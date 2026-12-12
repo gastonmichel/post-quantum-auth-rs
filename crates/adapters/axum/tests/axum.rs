@@ -340,3 +340,43 @@ fn adp_3_a_mounted_route_gets_the_address_of_connect_info() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(code(&body), "unauthenticated");
 }
+
+#[test]
+fn adp_8_with_connect_info_the_address_extractor_trusts_only_a_configured_proxy() {
+    let forwarded = |world: &World, peer: &str| {
+        let mut request = connected("/address", peer);
+        request
+            .headers_mut()
+            .insert("x-forwarded-for", "203.0.113.9".parse().unwrap());
+        address_of(world, request)
+    };
+    let proxies = TrustedProxies::new(["10.0.0.0/8"]).unwrap();
+    let behind = World::new(ClientAddressSource::Proxies(proxies));
+    assert_eq!(forwarded(&behind, "10.0.0.1"), "203.0.113.9");
+    assert_eq!(forwarded(&behind, CLIENT), CLIENT);
+}
+
+#[test]
+fn adp_8_with_no_connect_info_and_no_peer_address_there_is_no_client_address() {
+    let world = World::new(ClientAddressSource::Socket);
+    let no_peer = |path: &str| {
+        let mut request = request(path);
+        request.extensions_mut().remove::<PeerAddress>();
+        request
+    };
+    assert_eq!(address_of(&world, no_peer("/address")), "");
+    let router = Router::new().nest_service("/auth", pqauth_axum::service(world.service.clone()));
+    let (status, _, body) = bytes(send(&router, no_peer("/auth/v1/devices")));
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(code(&body), "validation_failed");
+}
+
+#[test]
+fn adp_8_connect_info_wins_over_a_peer_address_that_the_application_set() {
+    let world = World::new(ClientAddressSource::Socket);
+    let mut request = connected("/address", "198.51.100.7");
+    request
+        .extensions_mut()
+        .insert(PeerAddress(CLIENT.parse().unwrap()));
+    assert_eq!(address_of(&world, request), "198.51.100.7");
+}
