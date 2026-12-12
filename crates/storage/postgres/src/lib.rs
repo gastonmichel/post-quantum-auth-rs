@@ -18,6 +18,7 @@ mod convert;
 mod credentials;
 mod devices;
 mod error;
+mod maintenance;
 mod migrate;
 mod sessions;
 mod store;

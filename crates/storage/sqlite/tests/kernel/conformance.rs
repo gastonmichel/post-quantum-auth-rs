@@ -82,6 +82,28 @@ impl ConformanceStore for Case {
         })
     }
 
+    fn insert_counter<'a>(&'a self, key: &'a str, window_end: Timestamp) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            sqlx::query(include_str!("../sql/counter_insert.sql"))
+                .bind(key)
+                .bind(window_end.unix_micros())
+                .execute(&self.pool)
+                .await
+                .unwrap();
+        })
+    }
+
+    fn counter_exists<'a>(&'a self, key: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            let found: Option<String> = sqlx::query_scalar(include_str!("../sql/counter_find.sql"))
+                .bind(key)
+                .fetch_optional(&self.pool)
+                .await
+                .unwrap();
+            found.is_some()
+        })
+    }
+
     fn delete_principal(&self, id: PrincipalId) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             let result = sqlx::query(include_str!("../sql/principal_delete.sql"))
@@ -199,4 +221,7 @@ pqauth_testkit::store_conformance! { harness;
     #[test] fn sto_19_restore_user_brings_back_a_deleted_user_and_its_owned_rows;
     #[test] fn sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user_only;
     #[test] fn sto_19_purge_user_deletes_only_a_deleted_user_and_each_row_that_it_owns;
+    #[test] fn sto_9_delete_expired_sessions_deletes_at_most_the_limit_and_no_live_session;
+    #[test] fn sto_9_delete_expired_challenges_deletes_at_most_the_limit_and_no_open_challenge;
+    #[test] fn sto_9_delete_expired_counters_deletes_at_most_the_limit_and_no_counter_in_its_window;
 }

@@ -21,6 +21,7 @@ use pqauth_core::limits::{
     limit_address, limit_identifier, limit_recipient,
 };
 use pqauth_core::mail::{OutboundEmail, SignInLocked};
+use pqauth_core::maintenance::MaintenanceStore;
 use pqauth_core::ports::{BoxFuture, KeyValue, KvError};
 use pqauth_core::route::RateClass;
 use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, SessionStore};
@@ -889,4 +890,30 @@ fn arc_7_when_n_wrong_passwords_reach_the_limit_at_the_same_time_one_lock_sends_
     assert_eq!(locks, 1);
     assert_eq!(sign_in_locked(&world).len(), 1);
     assert!(lock(&world, from("192.0.2.7"), "user1@example.com", Some(user)).is_err());
+}
+
+impl MaintenanceStore for NoUserLookup {
+    fn delete_expired_sessions(
+        &self,
+        now: Timestamp,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        self.0.delete_expired_sessions(now, limit)
+    }
+
+    fn delete_expired_challenges(
+        &self,
+        now: Timestamp,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        self.0.delete_expired_challenges(now, limit)
+    }
+
+    fn delete_expired_counters(
+        &self,
+        now: Timestamp,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        self.0.delete_expired_counters(now, limit)
+    }
 }

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes expired challenges, at most a limit of rows (STO-9, ARC-6). The cascade\n-- deletes the flow row of each challenge (STO-12, STO-14).\n-- Parameters: $1 the time now, $2 the maximum count of rows.\nDELETE FROM pqauth_challenges\nWHERE id IN (\n    SELECT id FROM pqauth_challenges\n    WHERE expires_at <= $1\n    LIMIT $2\n)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "55057e2d611df45cb10a9986bc71833990f9ce1e36079832c38cada3e3100c1d"
+}

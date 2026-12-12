@@ -27,6 +27,7 @@ mod kernel;
 pub mod kernel_routes;
 pub mod limits;
 pub mod mail;
+pub mod maintenance;
 pub mod operation;
 pub mod ports;
 pub mod route;

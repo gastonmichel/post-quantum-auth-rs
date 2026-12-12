@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore, PendingSignIn};
 use pqauth_core::device::{DeviceStore, KnownDevice};
+use pqauth_core::maintenance::MaintenanceStore;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, SessionStore};
 use pqauth_core::store::{StoreError, TokenDigest};
@@ -50,6 +51,8 @@ struct State {
     passwords: BTreeMap<UserId, StoredPassword>,
     /// The owners of the rows of an application table with `ON DELETE RESTRICT` (STO-19).
     restricting: Vec<PrincipalId>,
+    /// The end of the window of each counter of the table `pqauth_counters` (STO-8).
+    counters: BTreeMap<String, Timestamp>,
 }
 
 impl State {
@@ -285,6 +288,15 @@ impl crate::conformance::ConformanceStore for MemoryStore {
         ready(true)
     }
 
+    fn insert_counter<'a>(&'a self, key: &'a str, window_end: Timestamp) -> BoxFuture<'a, ()> {
+        self.lock().counters.insert(key.to_owned(), window_end);
+        ready(())
+    }
+
+    fn counter_exists<'a>(&'a self, key: &'a str) -> BoxFuture<'a, bool> {
+        ready(self.lock().counters.contains_key(key))
+    }
+
     fn delete_principal(&self, id: PrincipalId) -> BoxFuture<'_, ()> {
         self.lock().delete_principal(id);
         ready(())
@@ -361,7 +373,6 @@ impl UserStore for MemoryStore {
         if !deleted {
             return ready(Ok(None));
         }
-        let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
         let sessions = state
             .sessions
             .values()
@@ -939,6 +950,81 @@ impl DeviceStore for MemoryStore {
         } = &mut *state;
         pending.retain(|_, row| row.known_device.is_none_or(|id| devices.contains_key(&id)));
         ready(Ok(()))
+    }
+}
+
+/// Gives the first `limit` keys of `keys`.
+fn first<K>(keys: impl Iterator<Item = K>, limit: u32) -> Vec<K> {
+    keys.take(usize::try_from(limit).unwrap_or(usize::MAX))
+        .collect()
+}
+
+fn count(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
+}
+
+impl MaintenanceStore for MemoryStore {
+    fn delete_expired_sessions(
+        &self,
+        now: Timestamp,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        let mut state = self.lock();
+        let expired = first(
+            state
+                .sessions
+                .iter()
+                .filter(|(_, row)| !live(&row.session, now))
+                .map(|(id, _)| *id),
+            limit,
+        );
+        for id in &expired {
+            state.sessions.remove(id);
+        }
+        ready(Ok(count(expired.len())))
+    }
+
+    fn delete_expired_challenges(
+        &self,
+        now: Timestamp,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        let mut state = self.lock();
+        let expired = first(
+            state
+                .challenges
+                .iter()
+                .filter(|(_, challenge)| challenge.expires_at <= now)
+                .map(|(id, _)| *id),
+            limit,
+        );
+        for id in &expired {
+            // The flow rows go with the challenge, as `ON DELETE CASCADE` does (STO-12).
+            state.challenges.remove(id);
+            state.pending.remove(id);
+            state.sign_ups.remove(id);
+        }
+        ready(Ok(count(expired.len())))
+    }
+
+    fn delete_expired_counters(
+        &self,
+        now: Timestamp,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        let mut state = self.lock();
+        let expired = first(
+            state
+                .counters
+                .iter()
+                .filter(|(_, window_end)| **window_end <= now)
+                .map(|(key, _)| key.clone()),
+            limit,
+        );
+        for key in &expired {
+            state.counters.remove(key);
+        }
+        ready(Ok(count(expired.len())))
     }
 }
 

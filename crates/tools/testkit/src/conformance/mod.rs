@@ -21,6 +21,7 @@ mod deletion;
 mod devices;
 mod fixtures;
 mod join;
+mod maintenance;
 mod principals;
 mod sessions;
 mod users;
@@ -29,6 +30,7 @@ pub use challenges::*;
 pub use credentials::*;
 pub use deletion::*;
 pub use devices::*;
+pub use maintenance::*;
 pub use principals::*;
 pub use sessions::*;
 pub use users::*;
@@ -70,6 +72,13 @@ pub trait ConformanceStore {
     /// Reads the attempt count of the challenge `id`, also for a deleted user (STO-19).
     /// Gives `None` if the challenge does not exist.
     fn challenge_attempts(&self, id: ChallengeId) -> BoxFuture<'_, Option<u32>>;
+
+    /// Writes the counter `key` with the count 1 and the end of window `window_end`,
+    /// with no repository function (STO-8, STO-9).
+    fn insert_counter<'a>(&'a self, key: &'a str, window_end: Timestamp) -> BoxFuture<'a, ()>;
+
+    /// Gives `true` if the counter `key` exists (STO-9).
+    fn counter_exists<'a>(&'a self, key: &'a str) -> BoxFuture<'a, bool>;
 }
 
 /// The name of each case of the suite. A store crate must run each one.
@@ -148,4 +157,7 @@ pub const CASES: &[&str] = &[
     "sto_19_restore_user_brings_back_a_deleted_user_and_its_owned_rows",
     "sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user_only",
     "sto_19_purge_user_deletes_only_a_deleted_user_and_each_row_that_it_owns",
+    "sto_9_delete_expired_sessions_deletes_at_most_the_limit_and_no_live_session",
+    "sto_9_delete_expired_challenges_deletes_at_most_the_limit_and_no_open_challenge",
+    "sto_9_delete_expired_counters_deletes_at_most_the_limit_and_no_counter_in_its_window",
 ];

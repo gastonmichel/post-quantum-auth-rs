@@ -27,6 +27,7 @@ use crate::feature::{Feature, FeatureId, RequiredPort};
 use crate::hooks::{DEFAULT_TIME_LIMIT, Hooks};
 use crate::limits::RateLimits;
 use crate::mail::Mailer;
+use crate::maintenance::MaintenanceStore;
 use crate::ports::{
     Blocking, Clock, Duration, Entropy, HttpClient, KeyValue, MaybeSend, MaybeSync, Spawner, Timer,
 };
@@ -40,12 +41,26 @@ use crate::users::SignUpMode;
 /// A store crate implements each kernel repository trait. Then this trait
 /// applies automatically.
 pub trait Store:
-    UserStore + SessionStore + ChallengeStore + DeviceStore + MaybeSend + MaybeSync + 'static
+    UserStore
+    + SessionStore
+    + ChallengeStore
+    + DeviceStore
+    + MaintenanceStore
+    + MaybeSend
+    + MaybeSync
+    + 'static
 {
 }
 
 impl<T> Store for T where
-    T: UserStore + SessionStore + ChallengeStore + DeviceStore + MaybeSend + MaybeSync + 'static
+    T: UserStore
+        + SessionStore
+        + ChallengeStore
+        + DeviceStore
+        + MaintenanceStore
+        + MaybeSend
+        + MaybeSync
+        + 'static
 {
 }
 

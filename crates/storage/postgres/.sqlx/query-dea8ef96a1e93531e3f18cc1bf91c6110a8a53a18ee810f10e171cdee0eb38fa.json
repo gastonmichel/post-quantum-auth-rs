@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes expired sessions, at most a limit of rows (STO-9, SES-2). A session is expired\n-- at its idle limit or at its absolute limit. The cascade deletes its methods (STO-14).\n-- Parameters: $1 the time now, $2 the maximum count of rows.\nDELETE FROM pqauth_sessions\nWHERE id IN (\n    SELECT id FROM pqauth_sessions\n    WHERE idle_expires_at <= $1 OR absolute_expires_at <= $1\n    LIMIT $2\n)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "dea8ef96a1e93531e3f18cc1bf91c6110a8a53a18ee810f10e171cdee0eb38fa"
+}

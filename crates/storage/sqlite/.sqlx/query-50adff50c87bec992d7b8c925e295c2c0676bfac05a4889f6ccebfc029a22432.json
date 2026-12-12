@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes counters whose window ended, at most a limit of rows (STO-8, STO-9).\n-- Parameters: ? the time now, ? the maximum count of rows.\nDELETE FROM pqauth_counters\nWHERE key IN (\n    SELECT key FROM pqauth_counters\n    WHERE window_end <= ?\n    LIMIT ?\n)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "50adff50c87bec992d7b8c925e295c2c0676bfac05a4889f6ccebfc029a22432"
+}
