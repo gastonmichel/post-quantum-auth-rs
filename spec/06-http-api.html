@@ -58,6 +58,9 @@ Content-Type: application/problem+json
   <thead><tr><th>Category</th><th>Status</th><th>Example codes</th></tr></thead>
   <tbody>
   <tr><td>Invalid input</td><td class="num">400, 422</td><td><code>malformed_request</code>, <code>validation_failed</code></td></tr>
+  <tr><td>A body over the size limit</td><td class="num">413</td><td><code>malformed_request</code></td></tr>
+  <tr><td>A media type that is not permitted</td><td class="num">415</td><td><code>malformed_request</code></td></tr>
+  <tr><td>A known path with a different method</td><td class="num">405</td><td><code>not_found</code>, with <code>Allow</code></td></tr>
   <tr><td>Unauthenticated</td><td class="num">401</td><td><code>unauthenticated</code>, <code>invalid_credentials</code>, <code>invalid_token</code></td></tr>
   <tr><td>Forbidden</td><td class="num">403</td><td><code>reauthentication_required</code>, <code>email_not_verified</code>, <code>origin_not_allowed</code>, <code>permission_denied</code></td></tr>
   <tr><td>Not found</td><td class="num">404</td><td><code>not_found</code></td></tr>
@@ -66,6 +69,7 @@ Content-Type: application/problem+json
   <tr><td>Rate limited</td><td class="num">429</td><td><code>rate_limited</code>, with <code>Retry-After</code></td></tr>
   <tr><td>Internal</td><td class="num">500, 503</td><td><code>internal</code>, <code>unavailable</code></td></tr>
   </tbody></table></div>
+  <p>Each request error has the status that RFC 9110 gives for it, and its code comes from the list above (decided on 2026-12-12). A request with no client address gets <code>400</code> with <code>validation_failed</code>. A field that is not valid gets <code>422</code>.</p>
   <p>Clients make decisions from <code>code</code>, never from <code>title</code> or <code>detail</code>. On the wire, text for persons is only in English. The client gets the localized text from the code.</p>
   <p>The OAuth routes keep the error form of their RFC (<code>error</code>, <code>error_description</code>), because the standard gives it.</p>
   <p class="alt"><b>Rejected</b> (2026-12-09) A small object with <code>code</code>, <code>message</code> and <code>request_id</code>, as upstream does. It follows no standard, and a field error has no fixed place.</p>
