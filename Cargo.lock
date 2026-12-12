@@ -1061,6 +1061,11 @@ dependencies = [
 [[package]]
 name = "pqauth-credentials"
 version = "0.0.0"
+dependencies = [
+ "pqauth-crypto",
+ "pqauth-types",
+ "unicode-normalization",
+]
 
 [[package]]
 name = "pqauth-crypto"
