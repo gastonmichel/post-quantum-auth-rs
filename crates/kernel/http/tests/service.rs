@@ -10,7 +10,7 @@
 
 mod world;
 
-use http::header::{AUTHORIZATION, ORIGIN};
+use http::header::{AUTHORIZATION, CONTENT_TYPE, ORIGIN};
 use http::{Method, Request};
 use pqauth_codec::origin::{Origin, TrustedOrigins};
 use pqauth_http::{AuthService, Buffered, ClientAddressSource, HttpConfigError, TrustedProxies};
@@ -368,6 +368,99 @@ fn adp_8_the_service_reads_the_forwarding_header_of_a_trusted_proxy() {
     assert_eq!(send("203.0.113.2"), 422);
 }
 
+// ARC-7: the media type (decided on 2026-12-12)
+
+/// Gives a `POST` request for `path` with `body` and the media type `media_type`, or with no media type.
+fn post(path: &str, body: &str, media_type: Option<&str>) -> Request<Buffered> {
+    let mut request = plain(Method::POST, path, body);
+    request.headers_mut().remove(CONTENT_TYPE);
+    if let Some(media_type) = media_type {
+        request
+            .headers_mut()
+            .insert(CONTENT_TYPE, media_type.parse().unwrap());
+    }
+    request
+}
+
+#[test]
+fn arc_7_a_post_with_no_media_type_is_refused_with_415() {
+    let world = World::new();
+    let body = sign_in_body(world.user(1));
+    let response = world.send(post("/v1/sign-in/test", &body, None));
+    expect_problem(&response, 415, "malformed_request");
+}
+
+#[test]
+fn arc_7_a_post_with_a_different_media_type_is_refused_with_415() {
+    let world = World::new();
+    let body = sign_in_body(world.user(1));
+    for media_type in [
+        "text/plain",
+        "application/x-www-form-urlencoded",
+        "application/jsonx",
+    ] {
+        let response = world.send(post("/v1/sign-in/test", &body, Some(media_type)));
+        expect_problem(&response, 415, "malformed_request");
+    }
+}
+
+#[test]
+fn arc_7_the_json_media_type_can_have_parameters() {
+    let world = World::new();
+    let body = sign_in_body(world.user(1));
+    for media_type in [
+        "application/json",
+        "application/json; charset=utf-8",
+        "Application/JSON;charset=UTF-8",
+    ] {
+        let response = world.send(post("/v1/sign-in/test", &body, Some(media_type)));
+        assert_eq!(response.status(), 200, "{media_type}: {}", text(&response));
+    }
+}
+
+#[test]
+fn arc_7_a_form_route_must_have_the_form_media_type() {
+    let world = World::new();
+    let form = "application/x-www-form-urlencoded";
+    let response = world.send(post("/v1/test/form", "a=1", Some(form)));
+    assert_eq!(json(&response), serde_json::json!({ "a": "1" }));
+    let response = world.send(post("/v1/test/form", "a=1", Some("application/json")));
+    expect_problem(&response, 415, "malformed_request");
+}
+
+#[test]
+fn arc_7_a_get_needs_no_media_type() {
+    let world = World::new();
+    let response = world.send(plain(Method::GET, "/v1/session", ""));
+    assert_eq!(response.status(), 200, "{}", text(&response));
+}
+
+#[test]
+fn arc_7_the_media_type_check_comes_before_the_client_address() {
+    let world = World::new();
+    let request = post("/v1/sign-in/test", "{}", None);
+    let response = now_or_never(world.service.handle(request)).unwrap();
+    expect_problem(&response, 415, "malformed_request");
+}
+
+#[test]
+fn arc_7_a_post_with_no_input_must_have_a_body_of_at_least_an_empty_object() {
+    let world = World::new();
+    let json_type = Some("application/json");
+    let response = world.send(post("/v1/test/redirect", "", json_type));
+    expect_problem(&response, 400, "malformed_request");
+    let response = world.send(post("/v1/test/redirect", "{}", json_type));
+    assert_eq!(response.status(), 303, "{}", text(&response));
+    let mut browser = world.signed_in(world.user(1));
+    let mut request = browser.request(Method::POST, "/v1/sessions/revoke", "");
+    request
+        .headers_mut()
+        .insert(CONTENT_TYPE, "application/json".parse().unwrap());
+    let response = world.send(request);
+    browser.apply(&response);
+    expect_problem(&response, 400, "malformed_request");
+}
+
 // ADP-1
 
 #[test]
@@ -414,7 +507,8 @@ fn api_10_a_feature_route_gets_its_path_query_form_or_no_input_as_json() {
     assert_eq!(json(&response), serde_json::json!({ "name": "ada" }));
     let response = world.send(plain(Method::GET, "/v1/test/query?a=1&b=x%20y", ""));
     assert_eq!(json(&response), serde_json::json!({ "a": "1", "b": "x y" }));
-    let response = world.send(plain(Method::POST, "/v1/test/form", "a=1&b=x+y"));
+    let form = Some("application/x-www-form-urlencoded");
+    let response = world.send(post("/v1/test/form", "a=1&b=x+y", form));
     assert_eq!(json(&response), serde_json::json!({ "a": "1", "b": "x y" }));
     let response = world.send(plain(Method::GET, "/v1/test/none", ""));
     assert_eq!(response.status(), 204);

@@ -5,7 +5,7 @@ use core::time::Duration;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use http::header::{COOKIE, ORIGIN, SET_COOKIE};
+use http::header::{CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE};
 use http::{Method, Request, Response};
 use pqauth_codec::cookie::SetCookie;
 use pqauth_codec::origin::{RedirectPolicy, TrustedOrigins};
@@ -184,6 +184,10 @@ impl Browser {
                 .collect();
             request = request.header(COOKIE, jar.join("; "));
         }
+        // ARC-7: each POST must have the media type (decided on 2026-12-12).
+        if request.method_ref() == Some(&Method::POST) {
+            request = request.header(CONTENT_TYPE, "application/json");
+        }
         request
             .body(Buffered::from(body.as_bytes().to_vec()))
             .unwrap()
@@ -216,9 +220,13 @@ impl Browser {
 
 /// A request with no cookie and no browser header: a server or a native client.
 pub fn plain(method: Method, path: &str, body: &str) -> Request<Buffered> {
-    Request::builder()
+    let mut request = Request::builder().uri(path);
+    // ARC-7: each POST must have the media type (decided on 2026-12-12).
+    if method == Method::POST {
+        request = request.header(CONTENT_TYPE, "application/json");
+    }
+    request
         .method(method)
-        .uri(path)
         .body(Buffered::from(body.as_bytes().to_vec()))
         .unwrap()
 }

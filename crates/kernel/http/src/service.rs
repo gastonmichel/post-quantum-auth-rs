@@ -6,12 +6,13 @@ use core::net::IpAddr;
 use core::task::{Context, Poll};
 use std::sync::Arc;
 
+use http::header::CONTENT_TYPE;
 use http::request::Parts;
 use http::{Request, Response};
 use http_body::Body;
 use pqauth_core::limits::limit_address;
 use pqauth_core::ports::{BoxFuture, MaybeSend};
-use pqauth_core::route::Requirement;
+use pqauth_core::route::{InputSource, Method, Requirement, Route};
 use pqauth_core::session::ResolvedSession;
 use pqauth_core::sessions::require;
 use pqauth_core::{Auth, AuthError, BoxError, Caller, Cx, ErrorCode, FieldError, Transport};
@@ -214,6 +215,38 @@ fn transport(
     Ok(asked)
 }
 
+/// Examines the media type of a request with a body (ARC-7, decided on 2026-12-12).
+///
+/// A route with a JSON input or a form input, and each `POST`, must have the
+/// media type of its input. A form input uses
+/// `application/x-www-form-urlencoded`. Each other input uses
+/// `application/json`. The media type can have parameters, for example
+/// `; charset=utf-8`.
+///
+/// # Errors
+///
+/// Returns `malformed_request` for a missing or different media type. The service gives it with the status `415`.
+fn media_type(parts: &Parts, route: &Route) -> Result<(), AuthError> {
+    let expected = match route.input {
+        InputSource::Form => "application/x-www-form-urlencoded",
+        InputSource::Json => "application/json",
+        _ if route.method == Method::Post => "application/json",
+        _ => return Ok(()),
+    };
+    let sent = parts
+        .headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|text| text.split(';').next())
+        .map(str::trim);
+    if sent.is_some_and(|sent| sent.eq_ignore_ascii_case(expected)) {
+        Ok(())
+    } else {
+        Err(AuthError::new(ErrorCode::MalformedRequest)
+            .with_detail("The media type of the body is not permitted."))
+    }
+}
+
 async fn handle<B>(settings: &Settings, request: Request<B>) -> Response<AuthBody>
 where
     B: Body,
@@ -238,6 +271,10 @@ where
         Ok(matched) => matched,
         Err(error) => return reply.problem(&error),
     };
+    // ARC-7: the media-type check comes after the route match (decided on 2026-12-12).
+    if let Err(error) = media_type(&parts, matched.route) {
+        return reply.problem_with_status(&error, http::StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
     let mut incoming = match caller::read(&parts, settings, &request_id) {
         Ok(incoming) => incoming,
         Err(error) => return reply.problem(&error),

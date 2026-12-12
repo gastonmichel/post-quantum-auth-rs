@@ -162,6 +162,10 @@ pub(crate) async fn call(
     body: &[u8],
     query: Option<&str>,
 ) -> Result<(Vec<u8>, Effects), AuthError> {
+    // ARC-7: a JSON body is at least `{}`. An empty body is not JSON (decided on 2026-12-12).
+    if matched.route.input == InputSource::Json && body.is_empty() {
+        return Err(AuthError::new(ErrorCode::MalformedRequest));
+    }
     if let Some(feature) = matched.feature {
         let input = raw_input(matched, body, query);
         let reply = feature
