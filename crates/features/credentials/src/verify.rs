@@ -1,0 +1,212 @@
+//! `POST /v1/email/verify`: the verification link of a sign-up sets the first password,
+//! creates the user, and signs in the same browser (CRD-4, CRD-1, CRD-2, CRD-3, CRD-7).
+
+use pqauth_core::challenge::ChallengePurpose;
+use pqauth_core::contracts::{Authenticated, KernelEvent};
+use pqauth_core::describe::{Describe, Schema};
+use pqauth_core::operation::{Operation, OperationId, Reply};
+use pqauth_core::session::{AuthMethod, Strength};
+use pqauth_core::sign_in::{
+    ChallengeView, SessionView, SignInStatus, UserView, complete_sign_in, sign_in_reply,
+};
+use pqauth_core::users::{NewUser, SignUpSource, create_user_with};
+use pqauth_core::{AuthError, Cx, ErrorCode, FieldError, Transport};
+use pqauth_crypto::token::{self, SecretToken, TokenKind};
+use pqauth_types::Secret;
+use serde::{Deserialize, Serialize};
+
+use crate::config::CredentialsConfig;
+use crate::policy::{Violation, normalize};
+use crate::store::{CredentialStore, StoredPassword};
+use crate::support::{SecretText, digest_matches, hash_password, now};
+
+/// The verification operation (CRD-4).
+#[derive(Debug)]
+pub struct VerifyEmailAddress;
+
+impl Operation for VerifyEmailAddress {
+    const ID: OperationId = OperationId::new("credentials.verify_email");
+    type Input = VerifyEmailInput;
+    type Output = VerifyEmailOutput;
+}
+
+pqauth_core::described! {
+    /// The input of the verification: the token of the link and the first password.
+    #[derive(Debug, Deserialize)]
+    pub struct VerifyEmailInput {
+        /// The `pqc_` token of the link.
+        pub token: SecretText,
+        /// The first password of the user (CRD-1).
+        pub password: SecretText,
+    }
+}
+
+pqauth_core::described! {
+    /// The output of the verification: `verified`, or a sign-in result (API-7).
+    #[derive(Debug, Serialize)]
+    pub struct VerifyEmailOutput {
+        /// The status.
+        pub status: VerifyStatus,
+        /// The user, for a complete sign-in.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub user: Option<UserView>,
+        /// The session, for a complete sign-in. The token is never here.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub session: Option<SessionView>,
+        /// The challenge, for a sign-in that must have a further factor.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub challenge: Option<ChallengeView>,
+    }
+}
+
+/// The status of the verification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerifyStatus {
+    /// The address is verified and the password is set. There is no session.
+    Verified,
+    /// The address is verified, and the kernel issued a session.
+    Complete,
+    /// The address is verified, and the user must answer a challenge.
+    ChallengeRequired,
+}
+
+impl Describe for VerifyStatus {
+    fn describe() -> Schema {
+        Schema::String
+    }
+}
+
+/// Verifies the address of a sign-up, sets the first password, and creates the user
+/// (CRD-4).
+///
+/// A password that does not obey the policy keeps the token valid. In the browser that
+/// signed up, the user is signed in (CRD-4, TFA-1). In a different browser, there is no
+/// session (SES-11).
+///
+/// # Errors
+///
+/// Returns `invalid_token`, `challenge_consumed`, `challenge_expired`,
+/// `validation_failed` for a password that the policy or the breach checker rejects,
+/// `already_exists`, `sign_up_not_permitted`, the error of a hook, a listener or a
+/// gate, `unavailable`, or an internal error.
+pub async fn verify_email(
+    cx: &Cx<'_>,
+    config: &CredentialsConfig,
+    store: &dyn CredentialStore,
+    input: VerifyEmailInput,
+) -> Result<Reply<VerifyEmailOutput>, AuthError> {
+    let auth = cx.auth();
+    let now = now(auth)?;
+    let Ok(link_token) = SecretToken::parse(TokenKind::OneTime, input.token.0.expose_secret())
+    else {
+        return Err(AuthError::new(ErrorCode::InvalidToken));
+    };
+    let found = store
+        .find_pending_sign_up(&token::digest(&link_token))
+        .await?;
+    let Some((challenge, pending)) =
+        found.filter(|(challenge, _)| challenge.purpose == ChallengePurpose::EmailVerification)
+    else {
+        return Err(AuthError::new(ErrorCode::InvalidToken));
+    };
+    if challenge.consumed_at.is_some() {
+        return Err(AuthError::new(ErrorCode::ChallengeConsumed));
+    }
+    if challenge.expires_at <= now {
+        return Err(AuthError::new(ErrorCode::ChallengeExpired));
+    }
+    let password = normalize(&input.password.0);
+    // CRD-4: a rejected password keeps the token valid.
+    if let Err(violation) = config.policy.check_for(&password, &pending.email) {
+        return Err(rejected(violation_code(violation)));
+    }
+    check_breach(cx, config, &password).await?;
+    let hash = hash_password(auth, config.argon2, &password).await?;
+    if !auth.store().claim_challenge(challenge.id, now).await? {
+        return Err(AuthError::new(ErrorCode::ChallengeConsumed));
+    }
+    let new = NewUser {
+        email: Some(pending.email.clone()),
+        email_verified: true,
+        name: pending.name.clone(),
+    };
+    // STO-3: the user, its principal and its password are in one batch.
+    let user = create_user_with(cx, new, SignUpSource::SignUp, |user, at| async move {
+        let row = StoredPassword {
+            hash,
+            pepper_version: None,
+            reset_required_at: None,
+            updated_at: at,
+        };
+        store.create_user_with_password(&user, &row, at).await
+    })
+    .await?;
+    let event = KernelEvent::EmailVerified(user.id);
+    for listener in auth.contracts().listeners() {
+        listener.on(cx, &event).await?;
+    }
+    let binding = cx.caller().challenge_binding.as_ref();
+    let same_browser = digest_matches(
+        binding.map(|text| text.expose_secret().as_str()),
+        &pending.binding_digest,
+    );
+    let browser = cx.caller().transport == Transport::Cookie;
+    if !(config.auto_sign_in && same_browser && browser) {
+        // SES-11: a different browser gets no session.
+        return Ok(Reply::new(VerifyEmailOutput {
+            status: VerifyStatus::Verified,
+            user: None,
+            session: None,
+            challenge: None,
+        }));
+    }
+    // CRD-4: the sign-in gates still apply (TFA-1).
+    let attempt = Authenticated::new(user.id).method(AuthMethod::EmailLink, Strength::Symmetric);
+    let outcome = complete_sign_in(cx, attempt).await?;
+    let reply = sign_in_reply(cx, outcome)?;
+    let status = match reply.body.status {
+        SignInStatus::Complete => VerifyStatus::Complete,
+        SignInStatus::ChallengeRequired => VerifyStatus::ChallengeRequired,
+    };
+    Ok(Reply {
+        body: VerifyEmailOutput {
+            status,
+            user: reply.body.user,
+            session: reply.body.session,
+            challenge: reply.body.challenge,
+        },
+        effects: reply.effects,
+    })
+}
+
+/// Calls the breach checker, if the application configured one (CRD-7).
+async fn check_breach(
+    cx: &Cx<'_>,
+    config: &CredentialsConfig,
+    password: &Secret<String>,
+) -> Result<(), AuthError> {
+    let Some(checker) = cx.auth().breach_checker() else {
+        return Ok(());
+    };
+    match checker.is_breached(password).await {
+        Ok(true) => Err(rejected("breached")),
+        // CRD-7: a failure of the checker never rejects a password, unless configured.
+        Err(_) if config.reject_on_breach_check_failure => {
+            Err(AuthError::new(ErrorCode::Unavailable))
+        }
+        Ok(false) | Err(_) => Ok(()),
+    }
+}
+
+fn violation_code(violation: Violation) -> &'static str {
+    match violation {
+        Violation::TooShort => "too_short",
+        Violation::TooLong => "too_long",
+        Violation::SameAsEmail => "same_as_email",
+    }
+}
+
+fn rejected(code: &'static str) -> AuthError {
+    AuthError::new(ErrorCode::ValidationFailed).with_field(FieldError::new("password", code))
+}

@@ -1062,9 +1062,15 @@ dependencies = [
 name = "pqauth-credentials"
 version = "0.0.0"
 dependencies = [
+ "http",
+ "pqauth-codec",
  "pqauth-core",
  "pqauth-crypto",
+ "pqauth-http",
+ "pqauth-testkit",
  "pqauth-types",
+ "serde",
+ "serde_json",
  "unicode-normalization",
 ]
 

@@ -1,0 +1,332 @@
+//! The scenarios of email verification at sign-up (CRD-4, CRD-2, CRD-3, CRD-7).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+mod world;
+
+use std::sync::{Arc, Mutex};
+
+use pqauth_core::contracts::{Contracts, KernelEvent, Listener};
+use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
+use pqauth_core::operation::OperationId;
+use pqauth_core::ports::BoxFuture;
+use pqauth_core::route::Route;
+use pqauth_core::{AuthError, Cx, ErrorCode};
+use pqauth_credentials::store::CredentialStore;
+use pqauth_crypto::password::{self, Verdict};
+use pqauth_testkit::{FakeBreachChecker, now_or_never};
+use pqauth_types::{Email, Secret};
+use world::{Browser, SMALL, World, json, problem};
+
+const SIGN_UP: &str = "/v1/sign-up/password";
+const VERIFY: &str = "/v1/email/verify";
+const SESSION: &str = "__Host-pqauth.session";
+const GOOD: &str = "correct horse battery staple";
+
+/// Signs up `ada@example.com` in a new browser, and gives the browser and the token of the link.
+fn signed_up(world: &World) -> (Browser, String) {
+    let mut browser = Browser::default();
+    let response = browser.post(
+        world,
+        SIGN_UP,
+        r#"{"email":"ada@example.com","name":"Ada"}"#,
+    );
+    assert_eq!(response.status(), 202);
+    (browser, world.verify_token())
+}
+
+fn body(token: &str, password: &str) -> String {
+    serde_json::json!({"token": token, "password": password}).to_string()
+}
+
+fn find_user(world: &World) -> Option<pqauth_core::user::User> {
+    now_or_never(
+        world
+            .ports
+            .store
+            .find_user_by_email(&Email::new("ada@example.com")),
+    )
+    .unwrap()
+    .unwrap()
+}
+
+#[test]
+fn crd_4_verification_in_the_same_browser_creates_the_user_and_signs_in() {
+    let world = World::new();
+    let (mut browser, token) = signed_up(&world);
+    let response = browser.post(&world, VERIFY, &body(&token, GOOD));
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    let output = json(&response);
+    assert_eq!(output["status"], "complete");
+    assert_eq!(output["user"]["email"], "ada@example.com");
+    assert_eq!(output["user"]["email_verified"], true);
+    assert_eq!(output["user"]["name"], "Ada");
+    assert!(browser.cookie(SESSION).is_some());
+    assert!(browser.cookie("__Host-pqauth.challenge").is_none());
+    let user = find_user(&world).unwrap();
+    assert!(user.email_verified_at.is_some());
+    let stored = now_or_never(world.ports.store.find_password(user.id))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let verdict = password::verify(&stored.hash, &Secret::new(GOOD.to_owned()), None, &SMALL);
+    assert_eq!(
+        verdict,
+        Verdict::Match {
+            needs_rehash: false
+        }
+    );
+}
+
+#[test]
+fn crd_4_verification_in_a_different_browser_sets_the_password_and_gives_no_session() {
+    let world = World::new();
+    let (_, token) = signed_up(&world);
+    let mut other = Browser::default();
+    let response = other.post(&world, VERIFY, &body(&token, GOOD));
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    assert_eq!(json(&response), serde_json::json!({"status": "verified"}));
+    assert!(other.cookie(SESSION).is_none());
+    let user = find_user(&world).unwrap();
+    assert!(
+        now_or_never(world.ports.store.find_password(user.id))
+            .unwrap()
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
+fn crd_4_with_auto_sign_in_off_the_same_browser_gets_no_session() {
+    let world = World::with(
+        |mut config| {
+            config.auto_sign_in = false;
+            config
+        },
+        |builder| builder,
+    );
+    let (mut browser, token) = signed_up(&world);
+    let response = browser.post(&world, VERIFY, &body(&token, GOOD));
+    assert_eq!(json(&response), serde_json::json!({"status": "verified"}));
+    assert!(browser.cookie(SESSION).is_none());
+}
+
+#[test]
+fn crd_4_a_password_that_the_policy_rejects_keeps_the_token_valid() {
+    let world = World::new();
+    let (mut browser, token) = signed_up(&world);
+    let response = browser.post(&world, VERIFY, &body(&token, "too short"));
+    assert_eq!(problem(&response), (422, String::from("validation_failed")));
+    assert_eq!(
+        json(&response)["errors"][0]["code"],
+        "too_short",
+        "{}",
+        world::text(&response)
+    );
+    assert!(find_user(&world).is_none());
+    let response = browser.post(&world, VERIFY, &body(&token, GOOD));
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+}
+
+#[test]
+fn crd_2_the_address_of_the_user_is_not_a_valid_password() {
+    let world = World::new();
+    let (mut browser, token) = signed_up(&world);
+    let response = browser.post(&world, VERIFY, &body(&token, "ADA@example.com"));
+    assert_eq!(problem(&response), (422, String::from("validation_failed")));
+    assert_eq!(json(&response)["errors"][0]["code"], "same_as_email");
+}
+
+#[test]
+fn crd_7_a_password_that_the_checker_finds_is_rejected() {
+    let world = World::with(
+        |config| config,
+        |builder| builder.breach_checker(FakeBreachChecker::new([GOOD])),
+    );
+    let (mut browser, token) = signed_up(&world);
+    let response = browser.post(&world, VERIFY, &body(&token, GOOD));
+    assert_eq!(problem(&response), (422, String::from("validation_failed")));
+    assert_eq!(json(&response)["errors"][0]["code"], "breached");
+    assert!(find_user(&world).is_none());
+}
+
+#[test]
+fn crd_7_a_failure_of_the_checker_does_not_reject_the_password() {
+    let world = World::with(
+        |config| config,
+        |builder| builder.breach_checker(FakeBreachChecker::failing()),
+    );
+    let (mut browser, token) = signed_up(&world);
+    let response = browser.post(&world, VERIFY, &body(&token, GOOD));
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+}
+
+#[test]
+fn crd_7_a_failure_of_the_checker_rejects_the_password_when_configured() {
+    let world = World::with(
+        |mut config| {
+            config.reject_on_breach_check_failure = true;
+            config
+        },
+        |builder| builder.breach_checker(FakeBreachChecker::failing()),
+    );
+    let (mut browser, token) = signed_up(&world);
+    let response = browser.post(&world, VERIFY, &body(&token, GOOD));
+    assert_eq!(problem(&response), (503, String::from("unavailable")));
+    assert!(find_user(&world).is_none());
+}
+
+#[test]
+fn crd_3_the_password_is_normalized_with_nfc_before_the_hash() {
+    let world = World::new();
+    let (mut browser, token) = signed_up(&world);
+    // The decomposed form: "e" and the combining acute accent.
+    let decomposed = "caf\u{65}\u{301} au lait, s'il vous pla\u{69}\u{302}t";
+    let response = browser.post(&world, VERIFY, &body(&token, decomposed));
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    let user = find_user(&world).unwrap();
+    let stored = now_or_never(world.ports.store.find_password(user.id))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let composed = Secret::new(String::from("caf\u{e9} au lait, s'il vous pla\u{ee}t"));
+    let verdict = password::verify(&stored.hash, &composed, None, &SMALL);
+    assert_eq!(
+        verdict,
+        Verdict::Match {
+            needs_rehash: false
+        }
+    );
+}
+
+#[test]
+fn crd_4_a_token_works_one_time_only() {
+    let world = World::new();
+    let (mut browser, token) = signed_up(&world);
+    let response = browser.post(&world, VERIFY, &body(&token, GOOD));
+    assert_eq!(response.status(), 200);
+    let response = Browser::default().post(&world, VERIFY, &body(&token, GOOD));
+    assert_eq!(problem(&response).1, "challenge_consumed");
+}
+
+#[test]
+fn crd_4_a_token_is_valid_for_one_hour() {
+    let world = World::new();
+    let (mut browser, token) = signed_up(&world);
+    world
+        .ports
+        .clock
+        .advance(core::time::Duration::from_secs(3600));
+    let response = browser.post(&world, VERIFY, &body(&token, GOOD));
+    assert_eq!(problem(&response).1, "challenge_expired");
+    assert!(find_user(&world).is_none());
+}
+
+#[test]
+fn crd_4_a_new_sign_up_makes_the_earlier_token_invalid() {
+    let world = World::new();
+    let (mut browser, first) = signed_up(&world);
+    let (_, second) = signed_up(&world);
+    assert_ne!(first, second);
+    let response = browser.post(&world, VERIFY, &body(&first, GOOD));
+    assert_eq!(problem(&response).1, "challenge_expired");
+    let response = browser.post(&world, VERIFY, &body(&second, GOOD));
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+}
+
+#[test]
+fn crd_4_an_unknown_token_gives_invalid_token() {
+    let world = World::new();
+    let (mut browser, _) = signed_up(&world);
+    for token in [
+        "pqc_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "not a token",
+    ] {
+        let response = browser.post(&world, VERIFY, &body(token, GOOD));
+        assert_eq!(problem(&response).1, "invalid_token");
+    }
+}
+
+#[test]
+fn crd_1_the_token_of_an_account_exists_message_never_verifies() {
+    let world = World::new();
+    world.user(1);
+    Browser::default().post(&world, SIGN_UP, r#"{"email":"user1@example.com"}"#);
+    let messages = world.messages();
+    assert!(
+        messages
+            .iter()
+            .all(|message| !format!("{message:?}").contains("pqc_"))
+    );
+}
+
+/// A feature that keeps each kernel event.
+struct Listening(Arc<Mutex<Vec<KernelEvent>>>);
+
+impl Listener for Listening {
+    fn on<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        event: &'a KernelEvent,
+    ) -> BoxFuture<'a, Result<(), AuthError>> {
+        self.0.lock().unwrap().push(event.clone());
+        Box::pin(async { Ok(()) })
+    }
+}
+
+impl Feature for Listening {
+    fn id(&self) -> FeatureId {
+        FeatureId::Admin
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.listener(Arc::new(Listening(self.0.clone())));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+#[test]
+fn crd_4_the_verification_emits_user_created_and_email_verified() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let log = events.clone();
+    let world = World::with(
+        |config| config,
+        move |builder| builder.feature(Listening(log)),
+    );
+    let (mut browser, token) = signed_up(&world);
+    browser.post(&world, VERIFY, &body(&token, GOOD));
+    let user = find_user(&world).unwrap();
+    let events = events.lock().unwrap().clone();
+    assert_eq!(
+        events[..2],
+        [
+            KernelEvent::UserCreated(user.id),
+            KernelEvent::EmailVerified(user.id)
+        ]
+    );
+}
+
+#[test]
+fn pol_8_the_debug_form_of_the_verification_input_hides_the_secrets() {
+    let input: pqauth_credentials::verify::VerifyEmailInput =
+        serde_json::from_str(&body("pqc_secret-token", GOOD)).unwrap();
+    let text = format!("{input:?}");
+    assert!(!text.contains("secret-token"), "{text}");
+    assert!(!text.contains(GOOD), "{text}");
+}
