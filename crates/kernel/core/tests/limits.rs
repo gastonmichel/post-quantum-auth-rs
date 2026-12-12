@@ -21,7 +21,7 @@ use pqauth_core::limits::{
     limit_address, limit_identifier, limit_recipient,
 };
 use pqauth_core::mail::{OutboundEmail, SignInLocked};
-use pqauth_core::ports::{BoxFuture, KeyValue, KvError};
+use pqauth_core::ports::{BoxFuture, Counted, KeyValue, KvError};
 use pqauth_core::route::RateClass;
 use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, SessionStore};
 use pqauth_core::store::{StoreError, TokenDigest};
@@ -182,7 +182,7 @@ impl KeyValue for Shared {
         &'a self,
         key: &'a str,
         window: Duration,
-    ) -> BoxFuture<'a, Result<u64, KvError>> {
+    ) -> BoxFuture<'a, Result<Counted, KvError>> {
         self.0.increment(key, window)
     }
 }
@@ -212,7 +212,7 @@ impl KeyValue for Down {
         &'a self,
         _key: &'a str,
         _window: Duration,
-    ) -> BoxFuture<'a, Result<u64, KvError>> {
+    ) -> BoxFuture<'a, Result<Counted, KvError>> {
         Box::pin(async { Err(KvError::Unavailable) })
     }
 }
@@ -836,7 +836,7 @@ impl KeyValue for Gated {
         &'a self,
         key: &'a str,
         window: Duration,
-    ) -> BoxFuture<'a, Result<u64, KvError>> {
+    ) -> BoxFuture<'a, Result<Counted, KvError>> {
         self.0.store.increment(key, window)
     }
 }

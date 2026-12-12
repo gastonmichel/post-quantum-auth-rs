@@ -54,15 +54,27 @@ pub trait KeyValue: MaybeSend + MaybeSync {
     /// Removes the value of `key`.
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), KvError>>;
 
-    /// Adds one to the counter of `key` and gives the new count.
+    /// Adds one to the counter of `key` and gives the new count and the time
+    /// that remains in the window.
     ///
     /// The add is atomic. The window starts at the first increment. After the
-    /// window, the count starts again at one.
+    /// window, the count starts again at one. The store reads the count and
+    /// the time that remains in the same atomic operation.
     fn increment<'a>(
         &'a self,
         key: &'a str,
         window: Duration,
-    ) -> BoxFuture<'a, Result<u64, KvError>>;
+    ) -> BoxFuture<'a, Result<Counted, KvError>>;
+}
+
+/// The result of [`KeyValue::increment`] (STO-8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Counted {
+    /// The count after the increment.
+    pub count: u64,
+    /// The time until the window of the key ends. The kernel uses it for the
+    /// `Retry-After` header (ARC-7).
+    pub remaining: Duration,
 }
 
 /// The key-value store cannot do the operation.
@@ -176,8 +188,13 @@ mod tests {
             &'a self,
             _key: &'a str,
             _window: Duration,
-        ) -> BoxFuture<'a, Result<u64, KvError>> {
-            Box::pin(async { Ok(1) })
+        ) -> BoxFuture<'a, Result<Counted, KvError>> {
+            Box::pin(async {
+                Ok(Counted {
+                    count: 1,
+                    remaining: Duration::from_secs(60),
+                })
+            })
         }
     }
 
@@ -190,7 +207,13 @@ mod tests {
             Err(KvError::Unavailable)
         );
         assert_eq!(ready(port.delete("k")), Ok(()));
-        assert_eq!(ready(port.increment("k", Duration::from_secs(60))), Ok(1));
+        assert_eq!(
+            ready(port.increment("k", Duration::from_secs(60))),
+            Ok(Counted {
+                count: 1,
+                remaining: Duration::from_secs(60)
+            })
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]

@@ -55,9 +55,9 @@ impl Counters {
     /// Adds one to the counter of `key` and gives the new count.
     pub(crate) async fn increment(&self, key: &str, window: Duration) -> Counted<u64> {
         if let Some(shared) = &self.shared {
-            if let Ok(value) = shared.increment(key, window).await {
+            if let Ok(counted) = shared.increment(key, window).await {
                 return Counted {
-                    value,
+                    value: counted.count,
                     outage: self.stopped(true),
                 };
             }
