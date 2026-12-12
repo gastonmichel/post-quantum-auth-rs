@@ -10,8 +10,8 @@ repository.workspace = true
 [dependencies]
 pqauth-core.workspace = true
 pqauth-http = { path = "../../kernel/http", version = "0.0.0" }
-# All default features are off. Only extractors and routing (spec/03-dependencies.html).
-axum = { version = "0.8.9", default-features = false }
+# All default features are off. Only extractors and routing, and the tokio feature for ConnectInfo (spec/03-dependencies.html).
+axum = { version = "0.8.9", default-features = false, features = ["tokio"] }
 
 [dev-dependencies]
 pqauth-crypto.workspace = true

@@ -252,8 +252,20 @@ criteria = "safe-to-deploy"
 version = "0.1.5"
 criteria = "safe-to-deploy"
 
+[[exemptions.httpdate]]
+version = "1.0.3"
+criteria = "safe-to-deploy"
+
 [[exemptions.hybrid-array]]
 version = "0.4.15"
+criteria = "safe-to-deploy"
+
+[[exemptions.hyper]]
+version = "1.13.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.hyper-util]]
+version = "0.1.22"
 criteria = "safe-to-deploy"
 
 [[exemptions.icu_collections]]
@@ -610,6 +622,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.tokio]]
 version = "1.54.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.tokio-macros]]
+version = "2.7.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.tokio-stream]]
