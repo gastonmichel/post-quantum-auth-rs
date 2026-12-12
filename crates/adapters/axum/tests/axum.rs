@@ -331,3 +331,12 @@ fn adp_3_the_address_extractor_gives_the_address_of_connect_info() {
     let request = connected("/address", "198.51.100.7");
     assert_eq!(address_of(&world, request), "198.51.100.7");
 }
+
+#[test]
+fn adp_3_a_mounted_route_gets_the_address_of_connect_info() {
+    let world = World::new(ClientAddressSource::Socket);
+    let router = Router::new().nest_service("/auth", pqauth_axum::service(world.service.clone()));
+    let (status, _, body) = bytes(send(&router, connected("/auth/v1/devices", CLIENT)));
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(code(&body), "unauthenticated");
+}

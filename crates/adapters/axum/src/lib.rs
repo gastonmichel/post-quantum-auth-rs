@@ -38,10 +38,11 @@
 
 use core::convert::Infallible;
 use core::future::{Future, ready};
+use core::task::{Context, Poll};
 use core::net::{IpAddr, SocketAddr};
 
 use axum::extract::{ConnectInfo, FromRef, FromRequestParts};
-use axum::http::Extensions;
+use axum::http::{Extensions, Request};
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 use pqauth_core::route::Requirement;
@@ -53,9 +54,34 @@ use pqauth_http::{AuthBody, AuthLayer, AuthService, PeerAddress};
 ///
 /// Build the service with no mount point: `nest_service` removes the prefix
 /// of the path before the service gets the request.
+///
+/// The service copies the peer address of `ConnectInfo` into a
+/// [`PeerAddress`] extension before the auth routes read the request.
 #[must_use]
-pub fn service(service: AuthService) -> AuthService {
-    service
+pub fn service(service: AuthService) -> RouteService {
+    RouteService(service)
+}
+
+/// The service that [`service`] gives: the [`AuthService`] that gets the peer address of `ConnectInfo` (ADP-3, ADP-8).
+#[derive(Debug, Clone)]
+pub struct RouteService(AuthService);
+
+impl<B> tower_service::Service<Request<B>> for RouteService
+where
+    AuthService: tower_service::Service<Request<B>>,
+{
+    type Response = <AuthService as tower_service::Service<Request<B>>>::Response;
+    type Error = <AuthService as tower_service::Service<Request<B>>>::Error;
+    type Future = <AuthService as tower_service::Service<Request<B>>>::Future;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        self.0.poll_ready(cx)
+    }
+
+    fn call(&mut self, mut request: Request<B>) -> Self::Future {
+        copy_peer(request.extensions_mut());
+        self.0.call(request)
+    }
 }
 
 /// Gives the session layer to put on the `Router` with `Router::layer` (ADP-1, ADP-3).

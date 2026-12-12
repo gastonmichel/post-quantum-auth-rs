@@ -12,13 +12,13 @@ pqauth-core.workspace = true
 pqauth-http = { path = "../../kernel/http", version = "0.0.0" }
 # All default features are off. Only extractors and routing, and the tokio feature for ConnectInfo (spec/03-dependencies.html).
 axum = { version = "0.8.9", default-features = false, features = ["tokio"] }
+tower-service.workspace = true
 
 [dev-dependencies]
 pqauth-crypto.workspace = true
 pqauth-testkit.workspace = true
 pqauth-types.workspace = true
 serde_json.workspace = true
-tower-service.workspace = true
 
 [lints]
 workspace = true
