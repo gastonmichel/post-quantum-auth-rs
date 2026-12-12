@@ -19,7 +19,7 @@ use crate::store::StoreError;
 use crate::user::TableRows;
 
 /// The time in which a purge accepts a plan (STO-19).
-pub const PLAN_LIFETIME: Duration = Duration::from_secs(5 * 60);
+pub const PLAN_LIFETIME: Duration = Duration::from_mins(5);
 
 /// The plan of a purge (STO-19). Only [`Users::plan_purge`] makes a plan.
 ///

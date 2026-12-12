@@ -14,7 +14,7 @@ use pqauth_core::deletion::PLAN_LIFETIME;
 use pqauth_core::events::{EventKind, Outcome};
 use pqauth_core::hooks::{HookDecision, HookError, HookName, Hooks};
 use pqauth_core::ports::BoxFuture;
-use pqauth_core::user::{TableRows, User, UserStore as _};
+use pqauth_core::user::{TableRows, User};
 use pqauth_core::{AuthError, ErrorCode};
 use pqauth_testkit::{MemoryEventSink, fixtures, now_or_never};
 use pqauth_types::{PrincipalId, UserId};
@@ -193,7 +193,7 @@ fn sto_19_a_plan_lists_the_rows_and_works_for_5_minutes() {
     let plan = now_or_never(world.auth.users().plan_purge(user))
         .unwrap()
         .unwrap();
-    assert_eq!(PLAN_LIFETIME, Duration::from_secs(5 * 60));
+    assert_eq!(PLAN_LIFETIME, Duration::from_mins(5));
     assert_eq!(plan.user(), user);
     assert!(plan.rows().contains(&TableRows {
         table: "pqauth_users",
