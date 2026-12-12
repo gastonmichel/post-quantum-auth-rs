@@ -157,16 +157,68 @@ pub async fn sign_up(
 }
 
 /// Gives the address of `text`, or `validation_failed` for a text that is not an address.
+///
+/// This is not a full RFC 5322 parser. It refuses an address with more than 254 bytes,
+/// white space, a control character, a second `@`, or an empty local part
+/// or domain.
 fn parse_email(text: &str) -> Result<Email, AuthError> {
     let text = text.trim();
     let valid = text.len() <= 254
-        && text
-            .split_once('@')
-            .is_some_and(|(local, domain)| !local.is_empty() && !domain.is_empty());
+        && !text.chars().any(|c| c.is_whitespace() || c.is_control())
+        && text.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty() && !domain.is_empty() && !domain.contains('@')
+        });
     if valid {
         Ok(Email::new(text))
     } else {
         Err(AuthError::new(ErrorCode::ValidationFailed)
             .with_field(FieldError::new("email", "invalid")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crd_1_parse_email_refuses_a_text_that_is_not_an_address() {
+        let long = format!("{}@example.com", "a".repeat(243));
+        assert_eq!(long.len(), 255);
+        for text in [
+            "a@b@c",
+            "ada lovelace@example.com",
+            "ada@exa mple.com",
+            "ada\t@example.com",
+            "ada\u{0}@example.com",
+            "ada@example.com\u{7f}",
+            "ada\u{a0}x@example.com",
+            "@example.com",
+            "ada@",
+            "@",
+            "ada",
+            "",
+            long.as_str(),
+        ] {
+            assert!(parse_email(text).is_err(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn crd_1_parse_email_keeps_the_usual_forms_of_an_address() {
+        let longest = format!("{}@example.com", "a".repeat(242));
+        assert_eq!(longest.len(), 254);
+        for text in [
+            "ada@example.com",
+            "ada+tag@example.com",
+            "ada.lovelace@mail.example.com",
+            "ada@my-example.com",
+            "Ada@Example.COM",
+            longest.as_str(),
+        ] {
+            assert_eq!(
+                parse_email(text).ok().map(|email| email.to_string()),
+                Some(text.to_owned())
+            );
+        }
     }
 }

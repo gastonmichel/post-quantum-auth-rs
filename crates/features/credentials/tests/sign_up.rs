@@ -134,3 +134,18 @@ fn crd_1_sign_up_with_a_text_that_is_not_an_address_gives_validation_failed() {
     );
     assert_eq!(world.messages(), []);
 }
+
+#[test]
+fn crd_1_sign_up_with_two_at_signs_or_a_space_gives_validation_failed() {
+    let world = World::new();
+    for email in ["a@b@c", "ada lovelace@example.com"] {
+        let body = serde_json::json!({ "email": email }).to_string();
+        let response = Browser::default().post(&world, SIGN_UP, &body);
+        assert_eq!(
+            world::problem(&response),
+            (422, String::from("validation_failed")),
+            "{email}"
+        );
+    }
+    assert_eq!(world.messages(), []);
+}
