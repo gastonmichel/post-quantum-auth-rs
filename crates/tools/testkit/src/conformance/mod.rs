@@ -17,6 +17,7 @@
 
 mod challenges;
 mod credentials;
+mod deletion;
 mod devices;
 mod fixtures;
 mod join;
@@ -26,6 +27,7 @@ mod users;
 
 pub use challenges::*;
 pub use credentials::*;
+pub use deletion::*;
 pub use devices::*;
 pub use principals::*;
 pub use sessions::*;
@@ -142,4 +144,6 @@ pub const CASES: &[&str] = &[
     "sto_3_a_user_with_password_and_a_duplicate_address_writes_nothing",
     "sto_19_find_password_gives_none_for_a_deleted_user",
     "sto_14_deleting_the_principal_deletes_the_password",
+    "sto_19_delete_user_marks_the_user_deleted_and_deletes_its_sessions_and_devices",
+    "sto_19_restore_user_brings_back_a_deleted_user_and_its_owned_rows",
 ];

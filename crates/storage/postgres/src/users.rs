@@ -37,6 +37,26 @@ impl UserStore for PgStore {
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(insert_user(&self.pool, user, created_at))
     }
+
+    fn delete_user(&self, user: UserId, at: Timestamp) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            let row = sqlx::query_file!("sql/kernel/user_delete.sql", uuid(user)?, time(at)?)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| store_error(&e))?;
+            Ok(row.is_some())
+        })
+    }
+
+    fn restore_user(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            let result = sqlx::query_file!("sql/kernel/user_restore.sql", uuid(user)?)
+                .execute(&self.pool)
+                .await
+                .map_err(|e| store_error(&e))?;
+            Ok(result.rows_affected() == 1)
+        })
+    }
 }
 
 /// Writes the principal and the user row of `user` (ARC-13, STO-20).

@@ -43,6 +43,41 @@ impl UserStore for SqliteStore {
             transaction.commit().await.map_err(|e| store_error(&e))
         })
     }
+
+    fn delete_user(&self, user: UserId, at: Timestamp) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            // One batch: the mark on the principal, then the deletes (STO-3, STO-19).
+            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
+            let marked =
+                sqlx::query_file!("sql/kernel/user_delete.sql", at.unix_micros(), text(user))
+                    .execute(&mut *transaction)
+                    .await
+                    .map_err(|e| store_error(&e))?;
+            if marked.rows_affected() == 0 {
+                return Ok(false);
+            }
+            sqlx::query_file!("sql/kernel/user_delete_sessions.sql", text(user))
+                .execute(&mut *transaction)
+                .await
+                .map_err(|e| store_error(&e))?;
+            sqlx::query_file!("sql/kernel/user_delete_devices.sql", text(user))
+                .execute(&mut *transaction)
+                .await
+                .map_err(|e| store_error(&e))?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(true)
+        })
+    }
+
+    fn restore_user(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            let result = sqlx::query_file!("sql/kernel/user_restore.sql", text(user))
+                .execute(&self.pool)
+                .await
+                .map_err(|e| store_error(&e))?;
+            Ok(result.rows_affected() == 1)
+        })
+    }
 }
 
 /// Writes the principal row and then the user row of `user`, in the transaction of the

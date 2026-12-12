@@ -597,6 +597,14 @@ impl UserStore for NoUserLookup {
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         self.0.create_user(user, created_at)
     }
+
+    fn delete_user(&self, id: UserId, at: Timestamp) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.0.delete_user(id, at)
+    }
+
+    fn restore_user(&self, id: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.0.restore_user(id)
+    }
 }
 
 impl SessionStore for NoUserLookup {

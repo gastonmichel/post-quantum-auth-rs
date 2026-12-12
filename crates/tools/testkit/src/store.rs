@@ -308,6 +308,39 @@ impl UserStore for MemoryStore {
         state.insert_user_rows(user.clone());
         ready(Ok(()))
     }
+
+    fn delete_user(&self, id: UserId, _at: Timestamp) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut guard = self.lock();
+        let state = &mut *guard;
+        if state.live_user(id).is_none() {
+            return ready(Ok(false));
+        }
+        if let Some(row) = state.principals.get_mut(&PrincipalId::from(id)) {
+            row.deleted = true;
+        }
+        state.sessions.retain(|_, row| row.session.user_id != id);
+        state.devices.retain(|_, device| device.user_id != id);
+        let devices = &state.devices;
+        state.pending.retain(|_, pending| {
+            pending
+                .known_device
+                .is_none_or(|device| devices.contains_key(&device))
+        });
+        ready(Ok(true))
+    }
+
+    fn restore_user(&self, id: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let deleted = state.users.contains_key(&id)
+            && state
+                .principals
+                .get(&PrincipalId::from(id))
+                .is_some_and(|principal| principal.deleted);
+        if deleted && let Some(row) = state.principals.get_mut(&PrincipalId::from(id)) {
+            row.deleted = false;
+        }
+        ready(Ok(deleted))
+    }
 }
 
 impl CredentialStore for MemoryStore {

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Marks a user as deleted (STO-19, CRD-10). The soft delete is on the principal (STO-20).\n-- The same batch then deletes the sessions and the known devices of the user.\n-- Parameters: ? the time of the deletion, ? the identifier of the user.\nUPDATE pqauth_principals SET deleted_at = ?\nWHERE id = ? AND kind = 'user' AND deleted_at IS NULL\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "7f0d5327f61a9f39dad20a569838815d827a9e697ddd9d443466e679ff7a5b28"
+}

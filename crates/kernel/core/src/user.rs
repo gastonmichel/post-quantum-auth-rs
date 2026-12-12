@@ -32,4 +32,16 @@ pub trait UserStore: MaybeSend + MaybeSync {
         user: &'a User,
         created_at: Timestamp,
     ) -> BoxFuture<'a, Result<(), StoreError>>;
+
+    /// Marks the user `id` as deleted at `at`, and deletes the sessions and the known
+    /// devices of the user. One batch (STO-19, CRD-10).
+    ///
+    /// The batch sets `deleted_at` of the principal. Gives `false`, and writes nothing,
+    /// if no user `id` that is not deleted exists.
+    fn delete_user(&self, id: UserId, at: Timestamp) -> BoxFuture<'_, Result<bool, StoreError>>;
+
+    /// Clears `deleted_at` of the user `id`. One statement (STO-19, CRD-10).
+    ///
+    /// Gives `false`, and writes nothing, if no deleted user `id` exists.
+    fn restore_user(&self, id: UserId) -> BoxFuture<'_, Result<bool, StoreError>>;
 }

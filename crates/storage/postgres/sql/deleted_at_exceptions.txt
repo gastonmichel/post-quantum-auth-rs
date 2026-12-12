@@ -2,3 +2,4 @@
 # and do not examine deleted_at of the principal (STO-20). A test of this crate reads
 # this file. Each line is a file path in sql/, one space, and the reason.
 kernel/user_create.sql an insert reads no user
+kernel/user_restore.sql a restore reads only a deleted user (STO-19)
