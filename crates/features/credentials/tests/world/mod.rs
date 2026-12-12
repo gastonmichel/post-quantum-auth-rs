@@ -9,13 +9,17 @@ use http::{Method, Request, Response};
 use pqauth_codec::cookie::SetCookie;
 use pqauth_codec::origin::TrustedOrigins;
 use pqauth_core::Auth;
+use pqauth_core::device::{DEVICE_COOKIE, DeviceStore as _, KnownDevice};
 use pqauth_core::mail::OutboundEmail;
+use pqauth_core::ports::Clock as _;
 use pqauth_core::user::User;
+use pqauth_credentials::store::{CredentialStore as _, StoredPassword};
 use pqauth_credentials::{Credentials, CredentialsConfig};
 use pqauth_crypto::password::Argon2Params;
+use pqauth_crypto::token::{self, TokenKind};
 use pqauth_http::{AuthService, Buffered, ClientAddressSource, PeerAddress};
-use pqauth_testkit::{TestPorts, fixtures, now_or_never};
-use pqauth_types::{Email, Timestamp, UserId};
+use pqauth_testkit::{FakeEntropy, TestPorts, fixtures, now_or_never};
+use pqauth_types::{DeviceId, Email, Secret, Timestamp, UserId};
 
 /// The address of the test client.
 pub const CLIENT: &str = "192.0.2.10";
@@ -58,6 +62,34 @@ impl World {
         )
         .build()
         .unwrap();
+        let service = AuthService::builder(auth.clone())
+            .client_address(ClientAddressSource::Socket)
+            .bearer_transport(TrustedOrigins::default())
+            .build()
+            .unwrap();
+        Self {
+            ports,
+            auth,
+            service,
+        }
+    }
+
+    /// A world with the default configuration, in which `runtime` makes the runtime from
+    /// the fake ports.
+    pub fn with_runtime<R: pqauth_core::Runtime + 'static>(
+        runtime: impl FnOnce(&TestPorts) -> R,
+    ) -> Self {
+        let ports = TestPorts::new();
+        let mut config = CredentialsConfig::default();
+        config.argon2 = SMALL;
+        let feature = Credentials::new(config, ports.store.clone());
+        let auth = pqauth_testkit::builder(&ports)
+            .unwrap()
+            .runtime(runtime(&ports))
+            .no_breach_check()
+            .feature(feature)
+            .build()
+            .unwrap();
         let service = AuthService::builder(auth.clone())
             .client_address(ClientAddressSource::Socket)
             .bearer_transport(TrustedOrigins::default())
@@ -117,6 +149,62 @@ impl World {
             name: Some(format!("User {n}")),
         });
         id
+    }
+
+    /// Writes the user `n` as [`World::user`] does, with the password `password`.
+    pub fn password_user(&self, n: u8, password: &str) -> UserId {
+        let id = self.user(n);
+        let hash = pqauth_crypto::password::hash(
+            &SMALL,
+            &Secret::new(password.to_owned()),
+            None,
+            &self.ports.entropy(),
+        )
+        .unwrap();
+        let row = StoredPassword {
+            hash,
+            pepper_version: None,
+            reset_required_at: None,
+            updated_at: self.now(),
+        };
+        now_or_never(self.ports.store.create_password(id, &row))
+            .unwrap()
+            .unwrap();
+        id
+    }
+
+    /// Gives the time of the fake clock.
+    pub fn now(&self) -> Timestamp {
+        let micros = i64::try_from(self.ports.clock.now().as_micros()).unwrap();
+        Timestamp::from_unix_micros(micros).unwrap()
+    }
+
+    /// Gives a browser with a known-device token for `user` (SES-10).
+    pub fn known_browser(&self, user: UserId, n: u8) -> Browser {
+        let parsed = token::generate(
+            TokenKind::KnownDevice,
+            &FakeEntropy::with_seed(u64::from(n)),
+        )
+        .unwrap();
+        let token = parsed.expose_secret().to_owned();
+        let now = self.now();
+        let device = KnownDevice {
+            id: DeviceId::new(now, [n; 10]).unwrap(),
+            user_id: user,
+            token_digest: token::digest(&parsed),
+            label: None,
+            ip: None,
+            created_at: now,
+            last_used_at: now,
+            expires_at: Timestamp::from_unix_micros(now.unix_micros() + 86_400_000_000).unwrap(),
+            skip_second_factor_until: None,
+        };
+        now_or_never(self.ports.store.create_device(&device))
+            .unwrap()
+            .unwrap();
+        let mut browser = Browser::default();
+        browser.cookies.insert(String::from(DEVICE_COOKIE), token);
+        browser
     }
 
     /// Runs the spawned tasks, and gives the messages of the outbox.

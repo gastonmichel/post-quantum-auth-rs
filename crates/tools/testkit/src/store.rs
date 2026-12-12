@@ -435,6 +435,31 @@ impl CredentialStore for MemoryStore {
             .cloned();
         ready(Ok(found))
     }
+
+    fn create_password<'a>(
+        &'a self,
+        user: UserId,
+        password: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        let mut state = self.lock();
+        if !state.users.contains_key(&user) || state.passwords.contains_key(&user) {
+            return ready(Err(StoreError::Constraint));
+        }
+        state.passwords.insert(user, password.clone());
+        ready(Ok(()))
+    }
+
+    fn require_password_reset(
+        &self,
+        user: UserId,
+        at: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        let mut state = self.lock();
+        if let Some(password) = state.passwords.get_mut(&user) {
+            password.reset_required_at.get_or_insert(at);
+        }
+        ready(Ok(()))
+    }
 }
 
 impl SessionStore for MemoryStore {

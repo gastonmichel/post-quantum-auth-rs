@@ -198,6 +198,45 @@ impl CredentialStore for SqliteStore {
             .transpose()
         })
     }
+
+    fn create_password<'a>(
+        &'a self,
+        user: UserId,
+        password: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            sqlx::query_file!(
+                "sql/credentials/password_add.sql",
+                text(user),
+                password.hash.as_str(),
+                password.pepper_version.map(i64::from),
+                optional_micros(password.reset_required_at),
+                password.updated_at.unix_micros(),
+            )
+            .execute(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            Ok(())
+        })
+    }
+
+    fn require_password_reset(
+        &self,
+        user: UserId,
+        at: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        Box::pin(async move {
+            sqlx::query_file!(
+                "sql/credentials/password_reset_require.sql",
+                at.unix_micros(),
+                text(user)
+            )
+            .execute(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            Ok(())
+        })
+    }
 }
 
 /// Ends at `now` each challenge of a pending sign-up for the lowercase address

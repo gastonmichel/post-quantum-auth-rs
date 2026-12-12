@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Marks the password of a user as not usable until a reset (SES-11, ARC-5). The statement\n-- keeps an earlier mark.\n-- Parameters: ? the time of the mark, ? the user.\nUPDATE pqauth_passwords\nSET reset_required_at = ?\nWHERE user_id = ? AND reset_required_at IS NULL\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "f4be4f09e62edd48689ce61e006fd4b129cc1ebfd6d4589bdee805f4e5f9dea3"
+}

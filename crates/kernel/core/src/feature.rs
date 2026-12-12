@@ -41,6 +41,12 @@ pub trait Feature: MaybeSend + MaybeSync + 'static {
     fn sets_passwords(&self) -> bool {
         false
     }
+
+    /// Gives `true` for a feature that holds a first factor. Then `build` fails if no
+    /// feature registers a `CredentialLock` (ARC-5, SES-11).
+    fn holds_first_factor(&self) -> bool {
+        false
+    }
 }
 
 /// An optional port that a feature can make necessary (ARC-10).

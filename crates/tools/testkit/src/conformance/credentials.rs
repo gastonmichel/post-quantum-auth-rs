@@ -403,3 +403,54 @@ where
     store.create_user(&ada, at(7)).await.unwrap();
     assert_eq!(store.find_password(ada.id).await, Ok(None));
 }
+
+/// CRD-6: a user with no password gets a first password. A second password and an
+/// unknown user are refused, and the first password stays.
+pub async fn crd_6_create_password_writes_only_a_first_password<S: ConformanceStore>(case: S)
+where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    assert_eq!(store.find_password(ada.id).await, Ok(None));
+    store.create_password(ada.id, &password(5)).await.unwrap();
+    assert_eq!(store.find_password(ada.id).await, Ok(Some(password(5))));
+    assert_eq!(
+        store.create_password(ada.id, &password(9)).await,
+        Err(StoreError::Constraint)
+    );
+    assert_eq!(store.find_password(ada.id).await, Ok(Some(password(5))));
+    let unknown = user(2, None);
+    assert_eq!(
+        store.create_password(unknown.id, &password(5)).await,
+        Err(StoreError::Constraint)
+    );
+}
+
+/// SES-11, ARC-5: the mark of a forced reset keeps its first time, and a user with no
+/// password gets no row.
+pub async fn ses_11_require_password_reset_keeps_the_first_mark<S: ConformanceStore>(case: S)
+where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    let row = StoredPassword {
+        reset_required_at: None,
+        ..password(5)
+    };
+    store
+        .create_user_with_password(&ada, &row, at(5))
+        .await
+        .unwrap();
+    store.require_password_reset(ada.id, at(7)).await.unwrap();
+    store.require_password_reset(ada.id, at(9)).await.unwrap();
+    let found = store.find_password(ada.id).await.unwrap().unwrap();
+    assert_eq!(found.reset_required_at, Some(at(7)));
+    assert_eq!(found.hash, row.hash);
+    let bob = user(2, None);
+    store.create_user(&bob, at(0)).await.unwrap();
+    store.require_password_reset(bob.id, at(7)).await.unwrap();
+    assert_eq!(store.find_password(bob.id).await, Ok(None));
+}

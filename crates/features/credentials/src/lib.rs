@@ -15,6 +15,7 @@
 mod config;
 mod feature;
 pub mod policy;
+pub mod sign_in;
 pub mod sign_up;
 pub mod store;
 mod support;

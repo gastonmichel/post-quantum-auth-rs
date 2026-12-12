@@ -220,6 +220,45 @@ impl CredentialStore for PgStore {
             .transpose()
         })
     }
+
+    fn create_password<'a>(
+        &'a self,
+        user: UserId,
+        password: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            sqlx::query_file!(
+                "sql/credentials/password_add.sql",
+                uuid(user)?,
+                password.hash.as_str(),
+                password.pepper_version.map(i64::from),
+                optional_time(password.reset_required_at)?,
+                time(password.updated_at)?,
+            )
+            .execute(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            Ok(())
+        })
+    }
+
+    fn require_password_reset(
+        &self,
+        user: UserId,
+        at: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        Box::pin(async move {
+            sqlx::query_file!(
+                "sql/credentials/password_reset_require.sql",
+                time(at)?,
+                uuid(user)?
+            )
+            .execute(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            Ok(())
+        })
+    }
 }
 
 /// Ends at `now` each challenge of a pending sign-up for the lowercase address

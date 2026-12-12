@@ -213,6 +213,22 @@ impl CredentialStore for LosesTheRace {
     ) -> BoxFuture<'_, Result<Option<StoredPassword>, StoreError>> {
         self.0.find_password(user)
     }
+
+    fn create_password<'a>(
+        &'a self,
+        user: UserId,
+        password: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.0.create_password(user, password)
+    }
+
+    fn require_password_reset(
+        &self,
+        user: UserId,
+        at: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.0.require_password_reset(user, at)
+    }
 }
 
 #[test]

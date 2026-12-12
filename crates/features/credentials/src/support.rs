@@ -9,7 +9,7 @@ use pqauth_core::mail::OutboundEmail;
 use pqauth_core::store::TokenDigest;
 use pqauth_core::{Auth, AuthError, Cx, ErrorCode};
 use pqauth_crypto::ct_eq;
-use pqauth_crypto::password::{self, Argon2Params, PasswordHash};
+use pqauth_crypto::password::{self, Argon2Params, PasswordHash, Verdict};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
 use pqauth_types::{IdError, Secret, Timestamp};
 use serde::{Deserialize, Deserializer};
@@ -121,6 +121,29 @@ pub(crate) async fn hash_password(
         Some(Ok(hash)) => Ok(hash),
         _ => Err(internal()),
     }
+}
+
+/// Verifies `password` against `hash` on the blocking port (CRY-9, ARC-3).
+pub(crate) async fn verify_password(
+    auth: &Auth,
+    params: Argon2Params,
+    hash: &PasswordHash,
+    password: &Secret<String>,
+) -> Verdict {
+    let input = Secret::new(password.expose_secret().clone());
+    let hash = hash.clone();
+    let result = Arc::new(Mutex::new(None));
+    let output = result.clone();
+    auth.blocking()
+        .run(Box::new(move || {
+            let verdict = password::verify(&hash, &input, None, &params);
+            if let Ok(mut slot) = output.lock() {
+                *slot = Some(verdict);
+            }
+        }))
+        .await;
+    let verdict = result.lock().ok().and_then(|mut slot| slot.take());
+    verdict.unwrap_or(Verdict::Mismatch)
 }
 
 /// A secret text in a JSON input: a password or a token. The text goes into the secret

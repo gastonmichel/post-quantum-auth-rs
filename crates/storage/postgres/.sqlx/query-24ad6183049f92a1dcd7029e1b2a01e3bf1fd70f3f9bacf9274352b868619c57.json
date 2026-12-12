@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Marks the password of a user as not usable until a reset (SES-11, ARC-5). The statement\n-- keeps an earlier mark.\n-- Parameters: $1 the time of the mark, $2 the user.\nUPDATE pqauth_passwords\nSET reset_required_at = $1\nWHERE user_id = $2 AND reset_required_at IS NULL\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "24ad6183049f92a1dcd7029e1b2a01e3bf1fd70f3f9bacf9274352b868619c57"
+}

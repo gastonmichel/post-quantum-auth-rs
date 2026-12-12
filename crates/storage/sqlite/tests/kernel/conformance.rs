@@ -195,4 +195,6 @@ pqauth_testkit::store_conformance! { harness;
     #[test] fn sto_3_a_user_with_password_and_a_duplicate_address_writes_nothing;
     #[test] fn sto_19_find_password_gives_none_for_a_deleted_user;
     #[test] fn sto_14_deleting_the_principal_deletes_the_password;
+    #[test] fn crd_6_create_password_writes_only_a_first_password;
+    #[test] fn ses_11_require_password_reset_keeps_the_first_mark;
 }

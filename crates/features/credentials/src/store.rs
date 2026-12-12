@@ -104,4 +104,25 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         &self,
         user: UserId,
     ) -> BoxFuture<'_, Result<Option<StoredPassword>, StoreError>>;
+
+    /// Writes the password of the user `user`, who has no password. One statement (CRD-6).
+    ///
+    /// Gives [`StoreError::Constraint`] when the user has a password or does not exist.
+    /// Then the statement writes no row.
+    fn create_password<'a>(
+        &'a self,
+        user: UserId,
+        password: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
+
+    /// Marks the password of the user `user` as not usable until a reset (SES-11, ARC-5).
+    /// One statement.
+    ///
+    /// The statement keeps an earlier mark. Thus a second call changes nothing. A user
+    /// with no password gets no row.
+    fn require_password_reset(
+        &self,
+        user: UserId,
+        at: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>>;
 }

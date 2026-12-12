@@ -536,6 +536,13 @@ impl AuthBuilder<BaseUrl, WithStore> {
         for feature in &self.features {
             feature.contracts(&mut contracts);
         }
+        // ARC-5, SES-11: a deny must be able to lock each first factor.
+        let first_factor = self.features.iter().any(|f| f.holds_first_factor());
+        if first_factor && contracts.credential_locks().is_empty() {
+            return Err(ConfigError {
+                problems: vec![ConfigProblem::NoCredentialLock],
+            });
+        }
         Ok(Auth(Arc::new(Inner {
             base_url: self.base_url.0,
             keyring,
@@ -591,6 +598,8 @@ pub enum ConfigProblem {
     },
     /// The route table has a problem (API-10).
     Route(RouteProblem),
+    /// A feature holds a first factor, but no feature registers a `CredentialLock` (ARC-5, SES-11).
+    NoCredentialLock,
 }
 
 impl fmt::Display for ConfigProblem {
@@ -607,6 +616,9 @@ impl fmt::Display for ConfigProblem {
                 f,
                 "the feature {} sends mail, but the configuration has no mailer",
                 feature.as_str()
+            ),
+            Self::NoCredentialLock => f.write_str(
+                "a feature holds a first factor, but no feature registers a credential lock",
             ),
             Self::Route(RouteProblem::NoDescription { method, path }) => {
                 write!(f, "the route {method:?} {path} has no description")

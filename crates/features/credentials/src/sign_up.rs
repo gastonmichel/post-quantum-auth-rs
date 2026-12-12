@@ -176,7 +176,7 @@ pub async fn sign_up(
 /// This is not a full RFC 5322 parser. It refuses an address with more than 254 bytes,
 /// white space, a control character, a second `@`, or an empty local part
 /// or domain.
-fn parse_email(text: &str) -> Result<Email, AuthError> {
+pub(crate) fn parse_email(text: &str) -> Result<Email, AuthError> {
     let text = text.trim();
     let valid = text.len() <= 254
         && !text.chars().any(|c| c.is_whitespace() || c.is_control())
