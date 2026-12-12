@@ -39,6 +39,7 @@ where
     <li>The service reads the request body with a hard size limit. Thus, if there is no outer limit layer, the buffer still cannot grow without a limit.</li>
     <li>The service is always ready. It keeps no state for each connection.</li>
     <li><code>AuthLayer</code> is a companion <code>tower::Layer</code>. It finds the session for the routes of the application and stores the session in the request extensions.</li>
+    <li><code>AuthLayer</code> applies the cross-site check of the auth routes to an unsafe method that has a cookie credential (decided on 2026-12-12). If the check fails, the layer stores no session, and it still calls the route. An extractor that must have a session then gives the problem document <code>origin_not_allowed</code>. A bearer token is exempt.</li>
   </ul>
 </article>
 
