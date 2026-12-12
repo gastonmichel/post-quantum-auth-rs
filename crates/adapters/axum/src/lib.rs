@@ -40,12 +40,12 @@
 
 use core::convert::Infallible;
 use core::future::{Future, ready};
-use core::task::{Context, Poll};
 use core::net::{IpAddr, SocketAddr};
+use core::task::{Context, Poll};
 
 use axum::extract::{ConnectInfo, FromRef, FromRequestParts};
-use axum::http::{Extensions, Request};
 use axum::http::request::Parts;
+use axum::http::{Extensions, Request};
 use axum::response::{IntoResponse, Response};
 use pqauth_core::route::Requirement;
 use pqauth_core::session::ResolvedSession;
