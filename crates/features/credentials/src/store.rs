@@ -125,4 +125,17 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         user: UserId,
         at: Timestamp,
     ) -> BoxFuture<'_, Result<(), StoreError>>;
+
+    /// Replaces the password hash `old` of the user `user` with the hash of `new` (CRY-9).
+    /// One conditional statement.
+    ///
+    /// The statement writes the hash, the pepper version and the time of `new`. It keeps
+    /// `reset_required_at`. It changes the row only if the stored hash is `old`. Thus a
+    /// concurrent change of the password wins. Gives `true` if the statement wrote the row.
+    fn rehash_password<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a PasswordHash,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
 }

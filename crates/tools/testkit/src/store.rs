@@ -15,6 +15,7 @@ use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, Session
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::{User, UserStore};
 use pqauth_credentials::store::{CredentialStore, PendingSignUp, StoredPassword};
+use pqauth_crypto::password::PasswordHash;
 use pqauth_types::{
     ChallengeId, DeviceId, Email, PrincipalId, PrincipalKind, SessionId, Timestamp, UserId,
 };
@@ -459,6 +460,22 @@ impl CredentialStore for MemoryStore {
             password.reset_required_at.get_or_insert(at);
         }
         ready(Ok(()))
+    }
+
+    fn rehash_password<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a PasswordHash,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let Some(password) = state.passwords.get_mut(&user).filter(|p| p.hash == *old) else {
+            return ready(Ok(false));
+        };
+        password.hash = new.hash.clone();
+        password.pepper_version = new.pepper_version;
+        password.updated_at = new.updated_at;
+        ready(Ok(true))
     }
 }
 

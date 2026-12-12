@@ -229,6 +229,15 @@ impl CredentialStore for LosesTheRace {
     ) -> BoxFuture<'_, Result<(), StoreError>> {
         self.0.require_password_reset(user, at)
     }
+
+    fn rehash_password<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a pqauth_crypto::password::PasswordHash,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        self.0.rehash_password(user, old, new)
+    }
 }
 
 #[test]

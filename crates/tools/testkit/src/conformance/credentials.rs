@@ -454,3 +454,36 @@ where
     store.require_password_reset(bob.id, at(7)).await.unwrap();
     assert_eq!(store.find_password(bob.id).await, Ok(None));
 }
+
+/// CRY-9: a new hash replaces the old hash and keeps the reset mark. A stale old hash
+/// writes nothing.
+pub async fn cry_9_rehash_password_replaces_only_the_expected_hash<S: ConformanceStore>(case: S)
+where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store
+        .create_user_with_password(&ada, &password(5), at(5))
+        .await
+        .unwrap();
+    let new = StoredPassword {
+        hash: PasswordHash::from_phc("$argon2id$v=19$m=16,t=1,p=1$c2FsdHNhbHQ$bmV3aGFzaG5ld2hhc2g"),
+        pepper_version: None,
+        reset_required_at: None,
+        updated_at: at(9),
+    };
+    let stale =
+        PasswordHash::from_phc("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$c3RhbGVzdGFsZXN0YWxl");
+    assert_eq!(store.rehash_password(ada.id, &stale, &new).await, Ok(false));
+    assert_eq!(store.find_password(ada.id).await, Ok(Some(password(5))));
+    assert_eq!(
+        store.rehash_password(ada.id, &password(5).hash, &new).await,
+        Ok(true)
+    );
+    let expected = StoredPassword {
+        reset_required_at: password(5).reset_required_at,
+        ..new
+    };
+    assert_eq!(store.find_password(ada.id).await, Ok(Some(expected)));
+}

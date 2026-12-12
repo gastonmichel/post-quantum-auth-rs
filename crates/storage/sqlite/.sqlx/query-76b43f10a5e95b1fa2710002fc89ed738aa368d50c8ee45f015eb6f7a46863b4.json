@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Replaces the password hash of a user with a new hash of the same password (CRY-9). The\n-- statement keeps reset_required_at. It changes the row only if the stored hash is the\n-- old hash. Thus a concurrent change of the password wins.\n-- Parameters: ? the new PHC string, ? the pepper version, ? updated_at, ? the user,\n-- ? the old PHC string.\nUPDATE pqauth_passwords\nSET hash = ?, pepper_version = ?, updated_at = ?\nWHERE user_id = ? AND hash = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "76b43f10a5e95b1fa2710002fc89ed738aa368d50c8ee45f015eb6f7a46863b4"
+}

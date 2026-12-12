@@ -17,8 +17,10 @@ use pqauth_core::Runtime;
 use pqauth_core::mail::OutboundEmail;
 use pqauth_core::ports::{Blocking, BlockingJob, BoxFuture, Clock, Entropy, Spawner, Timer};
 use pqauth_credentials::store::CredentialStore as _;
+use pqauth_crypto::password::{self, Argon2Params, Verdict};
 use pqauth_http::{Buffered, PeerAddress};
 use pqauth_testkit::{FakeRuntime, now_or_never};
+use pqauth_types::Secret;
 use world::{Browser, World, json, problem};
 
 const SIGN_IN: &str = "/v1/sign-in/password";
@@ -243,4 +245,53 @@ fn arc_5_after_a_deny_the_password_gets_invalid_credentials_until_a_reset() {
         messages.last(),
         Some(OutboundEmail::ForcedPasswordReset(_))
     ));
+}
+
+#[test]
+fn crd_2_sign_in_hashes_the_password_again_when_the_parameters_increase() {
+    let world = World::with(
+        |mut config| {
+            config.argon2 = Argon2Params {
+                memory_kib: 16,
+                iterations: 1,
+                lanes: 1,
+            };
+            config
+        },
+        |builder| builder,
+    );
+    let user = world.password_user(1, GOOD);
+    let before = now_or_never(world.ports.store.find_password(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(before.hash.as_str().contains("m=8,"));
+    let mut browser = world.known_browser(user, 1);
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    let after = now_or_never(world.ports.store.find_password(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(
+        after.hash.as_str().contains("m=16,"),
+        "{}",
+        after.hash.as_str()
+    );
+    let verdict = password::verify(
+        &after.hash,
+        &Secret::new(GOOD.to_owned()),
+        None,
+        &Argon2Params {
+            memory_kib: 16,
+            iterations: 1,
+            lanes: 1,
+        },
+    );
+    assert_eq!(
+        verdict,
+        Verdict::Match {
+            needs_rehash: false
+        }
+    );
 }

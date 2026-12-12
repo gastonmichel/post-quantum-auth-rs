@@ -12,8 +12,8 @@ use serde::Deserialize;
 use crate::config::CredentialsConfig;
 use crate::policy::normalize;
 use crate::sign_up::parse_email;
-use crate::store::CredentialStore;
-use crate::support::{SecretText, hash_password, verify_password};
+use crate::store::{CredentialStore, StoredPassword};
+use crate::support::{SecretText, hash_password, now, verify_password};
 
 /// The fixed dummy password that the server hashes for an unknown user (CRY-9).
 const DUMMY: &str = "pqauth dummy password for an unknown user";
@@ -69,13 +69,23 @@ pub async fn sign_in(
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     };
     let verdict = verify_password(cx.auth(), config.argon2, &stored.hash, &password).await;
-    let Verdict::Match { .. } = verdict else {
+    let Verdict::Match { needs_rehash } = verdict else {
         limits::count_password_failure(cx, email.as_str(), user_id).await?;
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     };
     // SES-11: until the reset, a correct password gets the same generic error.
     if stored.reset_required_at.is_some() {
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
+    }
+    // CRY-9, CRD-2: weaker stored parameters get a new hash in the same request.
+    if needs_rehash {
+        let row = StoredPassword {
+            hash: hash_password(cx.auth(), config.argon2, &password).await?,
+            pepper_version: stored.pepper_version,
+            reset_required_at: None,
+            updated_at: now(cx.auth())?,
+        };
+        store.rehash_password(user.id, &stored.hash, &row).await?;
     }
     let outcome = complete_sign_in(cx, Authenticated::new(user.id)).await?;
     sign_in_reply(cx, outcome)
