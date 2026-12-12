@@ -173,6 +173,8 @@
   </ul>
   <p>You confirmed the other details of this record on 2026-12-09.</p>
   <p><strong>Email.</strong> This record sends the message types <code>DeviceConfirmation</code> and <code>ForcedPasswordReset</code> (<a href="../08-adapters.html#ADP-20">ADP-20</a>).</p>
+  <p><strong>The deny is "at least once"</strong> (decided on 2026-12-12). Each step of the deny is safe to repeat. Two deny requests can run at the same time, and a user can try again after a failure. Then the kernel can emit <code>SignInDenied</code> two times and send two reset messages. The newest reset link is the valid one. A message that is lost is worse than a message that comes two times.</p>
+  <p>A sign-in that removes its own session after a deny emits no event of its own (confirmed on 2026-12-12). The <code>SignInDenied</code> event tells the application.</p>
   <p class="alt"><b>Rejected</b> (2026-12-09) Only to cancel the sign-in and to record the event (the earlier draft). A password that an attacker knows then stays in use. To revoke also all sessions of the user. No evidence shows that a session is stolen.</p>
   <p><strong>Default values</strong> (confirmed on 2026-12-11).</p>
   <ul>

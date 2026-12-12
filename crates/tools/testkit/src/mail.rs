@@ -50,6 +50,9 @@ impl Mailer for MailOutbox {
 pub mod sample {
     /// The display name in each message for an existing account. The default text does not use it.
     pub const DISPLAY_NAME: &str = "Sample Display Name";
+    /// The client address in each request data. The default text does not use it (ADP-16).
+    pub const CLIENT_ADDRESS: core::net::IpAddr =
+        core::net::IpAddr::V4(core::net::Ipv4Addr::new(192, 0, 2, 7));
     /// The raw text of the `User-Agent` header in each request data.
     pub const USER_AGENT: &str = "SampleAgent/1.0";
     /// The sign-in code of the `SignInLink` message.
@@ -82,7 +85,7 @@ pub fn one_message_of_each_type() -> Vec<OutboundEmail> {
     let new_address = || Email::new("new@example.com");
     let name = || Some(String::from(sample::DISPLAY_NAME));
     let request = || RequestData {
-        client_address: Some(core::net::IpAddr::from([192, 0, 2, 7])),
+        client_address: Some(sample::CLIENT_ADDRESS),
         user_agent: Some(String::from(sample::USER_AGENT)),
     };
     let link = sample::link;

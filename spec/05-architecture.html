@@ -158,7 +158,7 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
 <p>The kernel sets the order of the steps. Features cannot add steps.</p>
 <ol>
   <li><strong>Route match</strong> against the static table. Unknown paths and disabled operations return 404.</li>
-  <li><strong>Size and media-type check.</strong> The body limit is 64 KiB by default. The media type must be <code>application/json</code>, unless the route declares a different type.</li>
+  <li><strong>Size and media-type check.</strong> The body limit is 64 KiB by default. The media type must be <code>application/json</code>, unless the route declares a different type. This rule also applies to a request with no input: each <code>POST</code> must have the header, and its body is at least <code>{}</code> (decided on 2026-12-12).</li>
   <li><strong>Client address.</strong> The kernel resolves it from the peer address that the adapter supplies and from the trusted-proxy configuration.</li>
   <li><strong>Rate limit</strong> by address and route class, before the kernel parses secrets.</li>
   <li><strong>Credential resolution.</strong> The credential is a session cookie, a bearer session token, or a credential that a feature registers. The result is <code>Anonymous</code>, <code>Session</code> or <code>Bearer</code>. The name <code>Bearer</code> replaced <code>Principal</code> on 2026-12-12, because a principal is now an owner of data (<a href="07-storage.html#STO-20">STO-20</a>).</li>

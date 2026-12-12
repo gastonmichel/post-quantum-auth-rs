@@ -58,6 +58,9 @@ Content-Type: application/problem+json
   <thead><tr><th>Category</th><th>Status</th><th>Example codes</th></tr></thead>
   <tbody>
   <tr><td>Invalid input</td><td class="num">400, 422</td><td><code>malformed_request</code>, <code>validation_failed</code></td></tr>
+  <tr><td>A body over the size limit</td><td class="num">413</td><td><code>malformed_request</code></td></tr>
+  <tr><td>A media type that is not permitted</td><td class="num">415</td><td><code>malformed_request</code></td></tr>
+  <tr><td>A known path with a different method</td><td class="num">405</td><td><code>not_found</code>, with <code>Allow</code></td></tr>
   <tr><td>Unauthenticated</td><td class="num">401</td><td><code>unauthenticated</code>, <code>invalid_credentials</code>, <code>invalid_token</code></td></tr>
   <tr><td>Forbidden</td><td class="num">403</td><td><code>reauthentication_required</code>, <code>email_not_verified</code>, <code>origin_not_allowed</code>, <code>permission_denied</code></td></tr>
   <tr><td>Not found</td><td class="num">404</td><td><code>not_found</code></td></tr>
@@ -66,6 +69,7 @@ Content-Type: application/problem+json
   <tr><td>Rate limited</td><td class="num">429</td><td><code>rate_limited</code>, with <code>Retry-After</code></td></tr>
   <tr><td>Internal</td><td class="num">500, 503</td><td><code>internal</code>, <code>unavailable</code></td></tr>
   </tbody></table></div>
+  <p>Each request error has the status that RFC 9110 gives for it, and its code comes from the list above (decided on 2026-12-12). A request with no client address gets <code>400</code> with <code>validation_failed</code>. A field that is not valid gets <code>422</code>.</p>
   <p>Clients make decisions from <code>code</code>, never from <code>title</code> or <code>detail</code>. On the wire, text for persons is only in English. The client gets the localized text from the code.</p>
   <p>The OAuth routes keep the error form of their RFC (<code>error</code>, <code>error_description</code>), because the standard gives it.</p>
   <p class="alt"><b>Rejected</b> (2026-12-09) A small object with <code>code</code>, <code>message</code> and <code>request_id</code>, as upstream does. It follows no standard, and a field error has no fixed place.</p>
@@ -75,7 +79,7 @@ Content-Type: application/problem+json
   <header><span class="id">API-4</span><span class="chip agreed">Agreed</span><h3>The library has cookie and bearer transport, and the session cookie is SameSite=Strict</h3></header>
   <ul>
     <li><strong>Browsers:</strong> the server sets the session token as <code>__Host-pqauth.session</code> (<code>Secure; HttpOnly; SameSite=Strict; Path=/</code>). The token is never in a response body. <code>Lax</code> is a configuration option.</li>
-    <li><strong>Native and server clients:</strong> a sign-in request sends <code>"token_transport": "body"</code> and receives the token in JSON. Then the client presents the token as <code>Authorization: Bearer pqs_…</code>. You must enable this mode in the configuration. The server refuses this mode when the request has a browser <code>Origin</code> that the configuration does not explicitly permit for it.</li>
+    <li><strong>Native and server clients:</strong> a sign-in request sends <code>"token_transport": "body"</code> and receives the token in JSON, in the field <code>session_token</code> (confirmed on 2026-12-12). Then the client presents the token as <code>Authorization: Bearer pqs_…</code>. You must enable this mode in the configuration. The server refuses this mode when the request has a browser <code>Origin</code> that the configuration does not explicitly permit for it.</li>
     <li>The two transports go to the same session row. Upstream must have a separate bearer plugin that signs cookie values again.</li>
     <li>On plain-HTTP localhost, the name of the cookie is <code>pqauth.session</code>, without the prefix. Each other base URL without HTTPS causes a build error.</li>
     <li>An explicit option lets subdomains share a session. This option changes the cookie to <code>__Secure-</code> with a <code>Domain</code> attribute. The documentation says that this option is weaker.</li>
