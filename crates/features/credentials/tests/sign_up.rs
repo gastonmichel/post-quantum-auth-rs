@@ -227,3 +227,129 @@ fn crd_1_the_loser_of_a_sign_up_race_gives_the_same_response_and_does_the_same_w
     assert_eq!(wire(&first), wire(&second));
     assert_eq!(winner.messages(), loser.messages());
 }
+
+const HOUR: core::time::Duration = core::time::Duration::from_secs(3600);
+
+/// A world in which the limit for each recipient is `max` messages in one hour.
+fn with_recipient_limit(max: u64) -> World {
+    World::with(
+        |config| config,
+        |builder| {
+            builder.rate_limits(pqauth_core::limits::RateLimits {
+                recipient: pqauth_core::limits::Limit::new(max, HOUR),
+                ..pqauth_core::limits::RateLimits::default()
+            })
+        },
+    )
+}
+
+/// Sends a sign-up for `email` from a new browser, one minute after the last request.
+/// Thus the limit of the send class (3 in each minute) does not stop the request.
+fn later_sign_up(world: &World, email: &str) -> (Browser, http::Response<pqauth_http::Buffered>) {
+    world
+        .ports
+        .clock
+        .advance(core::time::Duration::from_secs(61));
+    let mut browser = Browser::default();
+    let body = serde_json::json!({ "email": email }).to_string();
+    let response = browser.post(world, SIGN_UP, &body);
+    assert_eq!(response.status(), 202);
+    (browser, response)
+}
+
+#[test]
+fn crd_1_over_the_recipient_limit_sign_up_sends_no_message_and_gives_the_same_response() {
+    let limited = World::new();
+    let open = with_recipient_limit(10);
+    let mut responses = Vec::new();
+    for world in [&limited, &open] {
+        for _ in 0..3 {
+            later_sign_up(world, "ada@example.com");
+        }
+        responses.push(later_sign_up(world, "ada@example.com").1);
+    }
+    assert_eq!(limited.messages().len(), 3);
+    assert_eq!(open.messages().len(), 4);
+    // QA-4: the two responses are the same byte for byte: status, headers and body.
+    assert_eq!(wire(&responses[0]), wire(&responses[1]));
+}
+
+#[test]
+fn crd_1_over_the_recipient_limit_the_earlier_link_stays_valid() {
+    let world = World::new();
+    later_sign_up(&world, "ada@example.com");
+    later_sign_up(&world, "ada@example.com");
+    let (mut browser, _) = later_sign_up(&world, "ada@example.com");
+    let token = world.verify_token();
+    later_sign_up(&world, "ada@example.com");
+    assert_eq!(world.messages().len(), 3);
+    let body = serde_json::json!({"token": token, "password": "correct horse battery staple"});
+    let response = browser.post(&world, "/v1/email/verify", &body.to_string());
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    assert!(browser.cookie("__Host-pqauth.session").is_some());
+}
+
+#[test]
+fn crd_1_after_the_window_of_the_recipient_limit_sign_up_sends_a_message_again() {
+    let world = World::new();
+    for _ in 0..4 {
+        later_sign_up(&world, "ada@example.com");
+    }
+    assert_eq!(world.messages().len(), 3);
+    world.ports.clock.advance(HOUR);
+    later_sign_up(&world, "ada@example.com");
+    assert_eq!(world.messages().len(), 4);
+}
+
+#[test]
+fn crd_1_the_recipient_limit_counts_the_normalized_address() {
+    let world = World::new();
+    for email in [
+        "ada@example.com",
+        "ADA@example.com",
+        "Ada@Example.COM",
+        "ada@EXAMPLE.com",
+    ] {
+        later_sign_up(&world, email);
+    }
+    assert_eq!(world.messages().len(), 3);
+}
+
+#[test]
+fn crd_1_a_registered_address_gets_the_same_recipient_limit() {
+    let world = World::new();
+    world.user(1);
+    for _ in 0..4 {
+        later_sign_up(&world, "user1@example.com");
+    }
+    let messages = world.messages();
+    assert_eq!(messages.len(), 3);
+    assert!(
+        messages
+            .iter()
+            .all(|message| matches!(message, OutboundEmail::AccountExists(_)))
+    );
+}
+
+#[test]
+fn crd_1_the_recipient_limit_of_one_address_does_not_affect_a_different_address() {
+    let world = World::new();
+    for _ in 0..4 {
+        later_sign_up(&world, "ada@example.com");
+    }
+    later_sign_up(&world, "bob@example.com");
+    let messages = world.messages();
+    assert_eq!(messages.len(), 4);
+    let Some(OutboundEmail::VerifyEmail(last)) = messages.last() else {
+        panic!("{messages:?}");
+    };
+    assert_eq!(last.to, Email::new("bob@example.com"));
+}
+
+#[test]
+fn arc_7_sign_up_uses_the_configured_recipient_limit() {
+    let world = with_recipient_limit(1);
+    later_sign_up(&world, "ada@example.com");
+    later_sign_up(&world, "ada@example.com");
+    assert_eq!(world.messages().len(), 1);
+}
