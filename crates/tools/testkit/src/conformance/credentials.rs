@@ -14,6 +14,7 @@ use pqauth_types::{Email, PrincipalId};
 
 use super::ConformanceStore;
 use super::fixtures::{assert_same_challenge, at, before_1970, challenge, digest, user};
+use super::join::join_all;
 
 /// A challenge of a sign-up: it has no user, and its purpose is `email_verification`.
 fn sign_up_challenge(n: u8) -> Challenge {
@@ -180,6 +181,92 @@ pub async fn crd_4_expire_pending_sign_ups_ends_the_challenges_of_the_address_on
         expires(store.find_pending_sign_up(&digest(3)).await.unwrap()),
         at(10)
     );
+}
+
+/// CRD-4: a replacement ends the earlier challenges of the address at the time of the new
+/// challenge. Only the newest token of the address stays active.
+pub async fn crd_4_replace_pending_sign_up_leaves_only_the_newest_token_of_the_address_active<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    store
+        .replace_pending_sign_up(&sign_up_challenge(1), &sign_up("Ada@Example.com", 7))
+        .await
+        .unwrap();
+    store
+        .replace_pending_sign_up(&sign_up_challenge(2), &sign_up("bob@example.com", 8))
+        .await
+        .unwrap();
+    let newest = Challenge {
+        created_at: at(60),
+        ..sign_up_challenge(3)
+    };
+    store
+        .replace_pending_sign_up(&newest, &sign_up("ada@EXAMPLE.com", 9))
+        .await
+        .unwrap();
+    let expires = |found: Option<(Challenge, PendingSignUp)>| found.unwrap().0.expires_at;
+    assert_eq!(
+        expires(store.find_pending_sign_up(&digest(1)).await.unwrap()),
+        at(60)
+    );
+    assert_eq!(
+        expires(store.find_pending_sign_up(&digest(2)).await.unwrap()),
+        at(600)
+    );
+    let (found, found_flow) = store
+        .find_pending_sign_up(&digest(3))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_same_challenge(&found, &newest);
+    assert_same_sign_up(&found_flow, &sign_up("ada@EXAMPLE.com", 9));
+}
+
+/// CRD-4, STO-3: replacements of one address at the same time leave at most one active
+/// token. A batch that loses the race gives `Constraint` and writes no row.
+pub async fn crd_4_concurrent_replacements_of_one_address_leave_one_active_token<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let rows: Vec<(Challenge, PendingSignUp)> = (1..=8)
+        .map(|n| {
+            let row = Challenge {
+                created_at: at(1),
+                ..sign_up_challenge(n)
+            };
+            (row, sign_up("ada@example.com", n + 100))
+        })
+        .collect();
+    let calls = rows
+        .iter()
+        .map(|(row, flow)| store.replace_pending_sign_up(row, flow))
+        .collect();
+    let results = join_all(calls).await;
+    let mut active = Vec::new();
+    for (n, result) in (1..=8).zip(&results) {
+        let found = store.find_pending_sign_up(&digest(n)).await.unwrap();
+        match result {
+            Ok(()) => {
+                if found.unwrap().0.expires_at > at(1) {
+                    active.push(n);
+                }
+            }
+            Err(error) => {
+                assert_eq!(*error, StoreError::Constraint);
+                assert!(found.is_none(), "a failed batch wrote a row");
+            }
+        }
+    }
+    assert_eq!(active.len(), 1, "{active:?} {results:?}");
 }
 
 /// CRD-1: the store finds a user by the lowercase form of the address.

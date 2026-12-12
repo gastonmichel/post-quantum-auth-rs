@@ -74,6 +74,59 @@ impl CredentialStore for PgStore {
         })
     }
 
+    fn replace_pending_sign_up<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        pending: &'a PendingSignUp,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            // One batch (CRD-4, STO-3): lock the address, end the newest mark of the address,
+            // end the earlier challenges, then write the new rows. If a concurrent batch
+            // wrote the newest mark first, the unique constraint aborts this batch, and the
+            // transaction writes no row.
+            let normalized = normalized_email(&pending.email);
+            let now = time(challenge.created_at)?;
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            // The lock of the address puts the batches of one address in a sequence. Without
+            // it, two batches can each hold a challenge row and wait for the other.
+            sqlx::query_file!("sql/credentials/pending_sign_up_lock.sql", normalized)
+                .fetch_one(&mut *transaction)
+                .await
+                .map_err(|e| store_error(&e))?;
+            sqlx::query_file!("sql/credentials/pending_sign_up_unmark.sql", normalized)
+                .execute(&mut *transaction)
+                .await
+                .map_err(|e| store_error(&e))?;
+            expire_sign_ups(&mut *transaction, &normalized, now).await?;
+            sqlx::query_file!(
+                "sql/credentials/pending_sign_up_replace.sql",
+                uuid(challenge.id)?,
+                challenge.purpose.as_str(),
+                challenge
+                    .secret_digest
+                    .as_ref()
+                    .map(|d| d.as_bytes().as_slice()),
+                i64::from(challenge.attempts),
+                i64::from(challenge.max_attempts),
+                time(challenge.created_at)?,
+                time(challenge.expires_at)?,
+                optional_time(challenge.consumed_at)?,
+                pending.email.as_str(),
+                normalized,
+                pending.name.as_deref(),
+                pending
+                    .invitation_digest
+                    .as_ref()
+                    .map(|d| d.as_bytes().as_slice()),
+                pending.binding_digest.as_bytes().as_slice(),
+            )
+            .execute(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            transaction.commit().await.map_err(|e| store_error(&e))
+        })
+    }
+
     fn find_pending_sign_up<'a>(
         &'a self,
         secret: &'a TokenDigest,
@@ -116,17 +169,9 @@ impl CredentialStore for PgStore {
         email: &'a Email,
         now: Timestamp,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
-        Box::pin(async move {
-            sqlx::query_file!(
-                "sql/credentials/pending_sign_ups_expire.sql",
-                normalized_email(email),
-                time(now)?
-            )
-            .execute(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(())
-        })
+        Box::pin(
+            async move { expire_sign_ups(&self.pool, &normalized_email(email), time(now)?).await },
+        )
     }
 
     fn create_user_with_password<'a>(
@@ -175,4 +220,23 @@ impl CredentialStore for PgStore {
             .transpose()
         })
     }
+}
+
+/// Ends at `now` each challenge of a pending sign-up for the lowercase address
+/// `normalized` (CRD-4). The statement changes only a challenge that does not expire
+/// before `now`.
+async fn expire_sign_ups<'c>(
+    executor: impl sqlx::PgExecutor<'c>,
+    normalized: &str,
+    now: time::OffsetDateTime,
+) -> Result<(), StoreError> {
+    sqlx::query_file!(
+        "sql/credentials/pending_sign_ups_expire.sql",
+        normalized,
+        now
+    )
+    .execute(executor)
+    .await
+    .map_err(|e| store_error(&e))?;
+    Ok(())
 }

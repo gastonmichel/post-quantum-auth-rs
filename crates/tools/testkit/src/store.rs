@@ -340,6 +340,35 @@ impl CredentialStore for MemoryStore {
         ready(Ok(()))
     }
 
+    fn replace_pending_sign_up<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        pending: &'a PendingSignUp,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        let mut state = self.lock();
+        if !state.challenge_is_valid(challenge) {
+            return ready(Err(StoreError::Constraint));
+        }
+        // CRD-4: the memory store runs the batch under one lock. Thus no concurrent batch
+        // comes between the end of the earlier challenges and the write.
+        let wanted = pending.email.as_str().to_lowercase();
+        let now = challenge.created_at;
+        let ids: Vec<ChallengeId> = state
+            .sign_ups
+            .iter()
+            .filter(|(_, row)| row.email.as_str().to_lowercase() == wanted)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            if let Some(earlier) = state.challenges.get_mut(&id).filter(|c| c.expires_at > now) {
+                earlier.expires_at = now;
+            }
+        }
+        state.challenges.insert(challenge.id, challenge.clone());
+        state.sign_ups.insert(challenge.id, pending.clone());
+        ready(Ok(()))
+    }
+
     fn find_pending_sign_up<'a>(
         &'a self,
         digest: &'a TokenDigest,

@@ -69,6 +69,44 @@ impl CredentialStore for SqliteStore {
         })
     }
 
+    fn replace_pending_sign_up<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        pending: &'a PendingSignUp,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            // One batch (CRD-4, STO-3): end the newest mark of the address, end the earlier
+            // challenges, then write the new rows. A batch that loses the race to the newest
+            // mark gets a unique violation, and the transaction writes no row.
+            let normalized = normalized_email(&pending.email);
+            let now = challenge.created_at.unix_micros();
+            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
+            sqlx::query_file!("sql/credentials/pending_sign_up_unmark.sql", normalized)
+                .execute(&mut *transaction)
+                .await
+                .map_err(|e| store_error(&e))?;
+            expire_sign_ups(&mut *transaction, &normalized, now).await?;
+            insert_challenge(&mut *transaction, challenge).await?;
+            sqlx::query_file!(
+                "sql/credentials/pending_sign_up_replace.sql",
+                text(challenge.id),
+                pending.email.as_str(),
+                normalized,
+                pending.name.as_deref(),
+                pending
+                    .invitation_digest
+                    .as_ref()
+                    .map(|d| d.as_bytes().as_slice()),
+                pending.binding_digest.as_bytes().as_slice(),
+                normalized,
+            )
+            .execute(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            transaction.commit().await.map_err(|e| store_error(&e))
+        })
+    }
+
     fn find_pending_sign_up<'a>(
         &'a self,
         secret: &'a TokenDigest,
@@ -110,18 +148,7 @@ impl CredentialStore for SqliteStore {
         now: Timestamp,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(async move {
-            let now = now.unix_micros();
-            let normalized = normalized_email(email);
-            sqlx::query_file!(
-                "sql/credentials/pending_sign_ups_expire.sql",
-                now,
-                now,
-                normalized
-            )
-            .execute(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(())
+            expire_sign_ups(&self.pool, &normalized_email(email), now.unix_micros()).await
         })
     }
 
@@ -171,4 +198,24 @@ impl CredentialStore for SqliteStore {
             .transpose()
         })
     }
+}
+
+/// Ends at `now` each challenge of a pending sign-up for the lowercase address
+/// `normalized` (CRD-4). The statement changes only a challenge that does not expire
+/// before `now`.
+async fn expire_sign_ups<'c>(
+    executor: impl sqlx::SqliteExecutor<'c>,
+    normalized: &str,
+    now: i64,
+) -> Result<(), StoreError> {
+    sqlx::query_file!(
+        "sql/credentials/pending_sign_ups_expire.sql",
+        now,
+        now,
+        normalized
+    )
+    .execute(executor)
+    .await
+    .map_err(|e| store_error(&e))?;
+    Ok(())
 }

@@ -15,6 +15,7 @@ index sqlite_autoindex_pqauth_migrations_1 automatic
 index sqlite_autoindex_pqauth_passwords_1 automatic
 index sqlite_autoindex_pqauth_pending_sign_ins_1 automatic
 index sqlite_autoindex_pqauth_pending_sign_ups_1 automatic
+index sqlite_autoindex_pqauth_pending_sign_ups_2 automatic
 index sqlite_autoindex_pqauth_principals_1 automatic
 index sqlite_autoindex_pqauth_principals_2 automatic
 index sqlite_autoindex_pqauth_session_methods_1 automatic
@@ -91,7 +92,8 @@ table pqauth_pending_sign_ups CREATE TABLE pqauth_pending_sign_ups (
     email_normalized TEXT NOT NULL,
     name TEXT,
     invitation_digest BLOB CHECK (length(invitation_digest) = 32),
-    binding_digest BLOB NOT NULL CHECK (length(binding_digest) = 32)
+    binding_digest BLOB NOT NULL CHECK (length(binding_digest) = 32),
+    newest_for TEXT UNIQUE
 ) STRICT
 table pqauth_principals CREATE TABLE pqauth_principals (
     id TEXT PRIMARY KEY CHECK (length(id) = 36),

@@ -8,8 +8,13 @@
 
 mod world;
 
+use pqauth_core::challenge::Challenge;
 use pqauth_core::mail::OutboundEmail;
-use pqauth_types::Email;
+use pqauth_core::ports::BoxFuture;
+use pqauth_core::store::{StoreError, TokenDigest};
+use pqauth_core::user::User;
+use pqauth_credentials::store::{CredentialStore, PendingSignUp, StoredPassword};
+use pqauth_types::{Email, Timestamp, UserId};
 use serde_json::json;
 use world::{Browser, World, json};
 
@@ -148,4 +153,77 @@ fn crd_1_sign_up_with_two_at_signs_or_a_space_gives_validation_failed() {
         );
     }
     assert_eq!(world.messages(), []);
+}
+
+/// A store in which each replacement of a pending sign-up loses a race: the batch gives
+/// `Constraint` and writes no row, as a database does when a concurrent request wrote first.
+struct LosesTheRace(pqauth_testkit::MemoryStore);
+
+impl CredentialStore for LosesTheRace {
+    fn find_user_by_email<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<User>, StoreError>> {
+        self.0.find_user_by_email(email)
+    }
+
+    fn create_pending_sign_up<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        pending: &'a PendingSignUp,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.0.create_pending_sign_up(challenge, pending)
+    }
+
+    fn replace_pending_sign_up<'a>(
+        &'a self,
+        _challenge: &'a Challenge,
+        _pending: &'a PendingSignUp,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async { Err(StoreError::Constraint) })
+    }
+
+    fn find_pending_sign_up<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, PendingSignUp)>, StoreError>> {
+        self.0.find_pending_sign_up(digest)
+    }
+
+    fn expire_pending_sign_ups<'a>(
+        &'a self,
+        email: &'a Email,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.0.expire_pending_sign_ups(email, now)
+    }
+
+    fn create_user_with_password<'a>(
+        &'a self,
+        user: &'a User,
+        password: &'a StoredPassword,
+        created_at: Timestamp,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.0.create_user_with_password(user, password, created_at)
+    }
+
+    fn find_password(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<Option<StoredPassword>, StoreError>> {
+        self.0.find_password(user)
+    }
+}
+
+#[test]
+fn crd_1_the_loser_of_a_sign_up_race_gives_the_same_response_and_does_the_same_work() {
+    let winner = World::new();
+    let loser = World::with_store(LosesTheRace);
+    let body = r#"{"email":"ada@example.com","name":"Ada"}"#;
+    let first = Browser::default().post(&winner, SIGN_UP, body);
+    let second = Browser::default().post(&loser, SIGN_UP, body);
+    assert_eq!(first.status(), 202);
+    // QA-4: the two responses are the same byte for byte: status, headers and body.
+    assert_eq!(wire(&first), wire(&second));
+    assert_eq!(winner.messages(), loser.messages());
 }

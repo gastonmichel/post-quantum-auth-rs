@@ -5,4 +5,4 @@
 # file with this list. When you add a migration file, add its line here.
 kernel 1 cbe01ef7004d97cafc6b2088833108b0b75f6df48e79660a914748373b9ba0d7
 kernel 2 4c151fed619569d26c3ac5ee2a731fd7bec85d5f585060802e74535824086de4
-credentials 1 0c87cb15bf26635f2c10723a2faf70b681fa52b4eec2bdbef30c74241014f2a9
+credentials 1 7fef85cf8b126965a649291ebd40ce3fabdca2fd6cf5723f7d6742a0d9fd1529

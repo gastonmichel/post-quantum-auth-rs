@@ -8,6 +8,7 @@ use pqauth_core::describe::{Describe, Schema};
 use pqauth_core::mail::{AccountExists, OutboundEmail, VerifyEmail};
 use pqauth_core::operation::{ClientState, Operation, OperationId, Reply};
 use pqauth_core::sign_in::CHALLENGE_COOKIE;
+use pqauth_core::store::StoreError;
 use pqauth_core::users::SignUpMode;
 use pqauth_core::{AuthError, Cx, ErrorCode, FieldError, Transport};
 use pqauth_crypto::token;
@@ -96,8 +97,6 @@ pub async fn sign_up(
     }
     let now = now(auth)?;
     let existing = store.find_user_by_email(&email).await?;
-    // CRD-4: a new message makes the earlier tokens of the address invalid.
-    store.expire_pending_sign_ups(&email, now).await?;
     let link_token = new_token(auth)?;
     let binding = new_token(auth)?;
     let expires_at = after(now, VERIFICATION_LIFETIME)?;
@@ -120,7 +119,13 @@ pub async fn sign_up(
         binding_digest: token::digest(&binding),
     };
     // QA-7: the path of a registered address also writes a row. Its token never leaves the server.
-    store.create_pending_sign_up(&challenge, &pending).await?;
+    // CRD-4: the same batch makes the earlier tokens of the address invalid.
+    match store.replace_pending_sign_up(&challenge, &pending).await {
+        // CRD-1: a concurrent sign-up for the address wrote first, and its link stays the
+        // only valid link. The reply and the work stay the same as for the winner.
+        Ok(()) | Err(StoreError::Constraint) => {}
+        Err(error) => return Err(error.into()),
+    }
     let message_id = new_id(auth, now, MessageId::new)?;
     let base = auth.base_url().as_str();
     let locale = cx.caller().locale.clone();

@@ -53,6 +53,21 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         pending: &'a PendingSignUp,
     ) -> BoxFuture<'a, Result<(), StoreError>>;
 
+    /// Makes the challenge and its pending sign-up row the only active sign-up of the
+    /// address (CRD-4). One batch (STO-2, STO-3).
+    ///
+    /// The batch ends at `challenge.created_at` each earlier challenge of a pending
+    /// sign-up for the address. Then it writes the two rows. The store compares the
+    /// lowercase form. A unique constraint lets one row of each address be the newest.
+    ///
+    /// Gives [`StoreError::Constraint`] when a concurrent batch for the same address
+    /// wrote its newest row first. Then the batch writes no row.
+    fn replace_pending_sign_up<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        pending: &'a PendingSignUp,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
+
     /// Finds the challenge with the secret digest `digest` and its pending
     /// sign-up row. One statement with a join (STO-15).
     ///

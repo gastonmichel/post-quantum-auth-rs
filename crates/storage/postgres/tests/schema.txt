@@ -45,6 +45,7 @@ column pqauth_pending_sign_ups.email text not null default none
 column pqauth_pending_sign_ups.email_normalized text not null default none
 column pqauth_pending_sign_ups.invitation_digest bytea null default none
 column pqauth_pending_sign_ups.name text null default none
+column pqauth_pending_sign_ups.newest_for text null default none
 column pqauth_principals.created_at timestamp with time zone not null default none
 column pqauth_principals.deleted_at timestamp with time zone null default none
 column pqauth_principals.id uuid not null default none
@@ -103,6 +104,7 @@ constraint pqauth_pending_sign_ins.pqauth_pending_sign_ins_pkey PRIMARY KEY (cha
 constraint pqauth_pending_sign_ups.pqauth_pending_sign_ups_binding_digest_check CHECK ((octet_length(binding_digest) = 32))
 constraint pqauth_pending_sign_ups.pqauth_pending_sign_ups_challenge_id_fkey FOREIGN KEY (challenge_id) REFERENCES pqauth_challenges(id) ON DELETE CASCADE
 constraint pqauth_pending_sign_ups.pqauth_pending_sign_ups_invitation_digest_check CHECK ((octet_length(invitation_digest) = 32))
+constraint pqauth_pending_sign_ups.pqauth_pending_sign_ups_newest_for_key UNIQUE (newest_for)
 constraint pqauth_pending_sign_ups.pqauth_pending_sign_ups_pkey PRIMARY KEY (challenge_id)
 constraint pqauth_principals.pqauth_principals_id_kind_key UNIQUE (id, kind)
 constraint pqauth_principals.pqauth_principals_pkey PRIMARY KEY (id)
@@ -135,6 +137,7 @@ index CREATE UNIQUE INDEX pqauth_devices_token_digest_key ON pqauth_devices USIN
 index CREATE UNIQUE INDEX pqauth_migrations_pkey ON pqauth_migrations USING btree (namespace, version)
 index CREATE UNIQUE INDEX pqauth_passwords_pkey ON pqauth_passwords USING btree (user_id)
 index CREATE UNIQUE INDEX pqauth_pending_sign_ins_pkey ON pqauth_pending_sign_ins USING btree (challenge_id)
+index CREATE UNIQUE INDEX pqauth_pending_sign_ups_newest_for_key ON pqauth_pending_sign_ups USING btree (newest_for)
 index CREATE UNIQUE INDEX pqauth_pending_sign_ups_pkey ON pqauth_pending_sign_ups USING btree (challenge_id)
 index CREATE UNIQUE INDEX pqauth_principals_id_kind_key ON pqauth_principals USING btree (id, kind)
 index CREATE UNIQUE INDEX pqauth_principals_pkey ON pqauth_principals USING btree (id)
