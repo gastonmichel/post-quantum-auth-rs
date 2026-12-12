@@ -1,11 +1,23 @@
--- The kernel tables: users, sessions and their methods, challenges, pending sign-ins
--- and known devices (STO-4, STO-11, STO-12, STO-13, STO-14, STO-19).
+-- The kernel tables: principals, users, sessions and their methods, challenges, pending sign-ins
+-- and known devices (STO-4, STO-11, STO-12, STO-13, STO-14, STO-19, STO-20).
 -- Each column has the native type of Postgres (STO-4). A closed set of values is text
 -- with a CHECK constraint (STO-13). Each foreign key names its delete action, and each
 -- foreign key column has an index (STO-14).
 
+-- The owners of data (STO-20). The kernel does not list the kinds. Each kind has its own
+-- table, with the identifier of its principal and a composite foreign key to (id, kind).
+-- The soft delete is on this table (STO-19).
+CREATE TABLE pqauth_principals (
+    id uuid PRIMARY KEY,
+    kind text NOT NULL,
+    created_at timestamptz NOT NULL,
+    deleted_at timestamptz,
+    UNIQUE (id, kind)
+);
+
 CREATE TABLE pqauth_users (
     id uuid PRIMARY KEY,
+    kind text NOT NULL CHECK (kind = 'user'),
     email text,
     email_normalized text UNIQUE,
     email_verified_at timestamptz,
@@ -13,8 +25,11 @@ CREATE TABLE pqauth_users (
     image_url text,
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
-    deleted_at timestamptz
+    FOREIGN KEY (id, kind) REFERENCES pqauth_principals (id, kind) ON DELETE CASCADE
 );
+
+-- The index of the composite foreign key (STO-14, STO-20).
+CREATE INDEX pqauth_users_id_kind ON pqauth_users (id, kind);
 
 CREATE TABLE pqauth_sessions (
     id uuid PRIMARY KEY,

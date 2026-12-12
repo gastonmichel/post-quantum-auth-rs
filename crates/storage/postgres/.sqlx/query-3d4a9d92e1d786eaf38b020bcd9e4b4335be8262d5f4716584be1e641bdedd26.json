@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "-- Finds the session of a token digest and its user, with one join (STO-15).\n-- No row if the session is past a limit or if the user is deleted (SES-2, STO-19).\n-- Parameters: $1 the token digest, $2 the time now.\nSELECT\n    s.id, s.user_id, s.created_at, s.last_seen_at, s.idle_expires_at,\n    s.absolute_expires_at, s.authenticated_at, s.assurance, s.fresh_assurance,\n    s.classical, s.persistent, host(s.ip) AS \"ip?\", s.user_agent,\n    u.email, u.email_verified_at, u.name\nFROM pqauth_sessions AS s\nJOIN pqauth_users AS u ON u.id = s.user_id\nWHERE s.token_digest = $1\n    AND s.idle_expires_at > $2\n    AND s.absolute_expires_at > $2\n    AND u.deleted_at IS NULL\n",
+  "query": "-- Finds the session of a token digest and its user in one statement with joins (STO-15).\n-- No row if the session is past a limit or if the user is deleted (SES-2, STO-19).\n-- The deleted_at column is on the principal of the user (STO-20).\n-- Parameters: $1 the token digest, $2 the time now.\nSELECT\n    s.id, s.user_id, s.created_at, s.last_seen_at, s.idle_expires_at,\n    s.absolute_expires_at, s.authenticated_at, s.assurance, s.fresh_assurance,\n    s.classical, s.persistent, host(s.ip) AS \"ip?\", s.user_agent,\n    u.email, u.email_verified_at, u.name\nFROM pqauth_sessions AS s\nJOIN pqauth_users AS u ON u.id = s.user_id\nJOIN pqauth_principals AS pr ON pr.id = u.id\nWHERE s.token_digest = $1\n    AND s.idle_expires_at > $2\n    AND s.absolute_expires_at > $2\n    AND pr.deleted_at IS NULL\n",
   "describe": {
     "columns": [
       {
@@ -200,5 +200,5 @@
       true
     ]
   },
-  "hash": "0d34147516a1df82eb58346a90b6db842ea5d5b131e0424d6e620ea5e319dd4c"
+  "hash": "3d4a9d92e1d786eaf38b020bcd9e4b4335be8262d5f4716584be1e641bdedd26"
 }

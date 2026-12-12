@@ -14,11 +14,19 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, SessionStore};
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::{User, UserStore};
-use pqauth_types::{ChallengeId, DeviceId, SessionId, Timestamp, UserId};
+use pqauth_types::{
+    ChallengeId, DeviceId, PrincipalId, PrincipalKind, SessionId, Timestamp, UserId,
+};
 
 #[derive(Debug)]
 struct UserRow {
     user: User,
+}
+
+/// The row of a principal (STO-20). The soft delete is on this row (STO-19).
+#[derive(Debug)]
+struct PrincipalRow {
+    kind: PrincipalKind,
     deleted: bool,
 }
 
@@ -31,6 +39,7 @@ struct SessionRow {
 
 #[derive(Debug, Default)]
 struct State {
+    principals: BTreeMap<PrincipalId, PrincipalRow>,
     users: BTreeMap<UserId, UserRow>,
     sessions: BTreeMap<SessionId, SessionRow>,
     challenges: BTreeMap<ChallengeId, Challenge>,
@@ -42,11 +51,52 @@ impl State {
     fn live_user(&self, id: UserId) -> Option<&User> {
         self.users
             .get(&id)
-            .filter(|row| !row.deleted)
+            .filter(|_| {
+                self.principals
+                    .get(&PrincipalId::from(id))
+                    .is_some_and(|principal| !principal.deleted)
+            })
             .map(|row| &row.user)
     }
 
     /// Gives `false` if the challenge has a user that is deleted (STO-19).
+    /// Writes the principal of `user` and then the user row, as one batch (STO-3, STO-20).
+    fn insert_user_rows(&mut self, user: User) {
+        self.principals.insert(
+            PrincipalId::from(user.id),
+            PrincipalRow {
+                kind: PrincipalKind::USER,
+                deleted: false,
+            },
+        );
+        self.users.insert(user.id, UserRow { user });
+    }
+
+    /// Deletes the principal `id` and each row that it owns, as `ON DELETE CASCADE` does (STO-14).
+    fn delete_principal(&mut self, id: PrincipalId) {
+        self.principals.remove(&id);
+        let Some(user) = self
+            .users
+            .keys()
+            .copied()
+            .find(|user| PrincipalId::from(*user) == id)
+        else {
+            return;
+        };
+        self.users.remove(&user);
+        self.sessions.retain(|_, row| row.session.user_id != user);
+        self.challenges
+            .retain(|_, challenge| challenge.user_id != Some(user));
+        self.devices.retain(|_, device| device.user_id != user);
+        let (challenges, devices) = (&self.challenges, &self.devices);
+        self.pending.retain(|challenge, pending| {
+            challenges.contains_key(challenge)
+                && pending
+                    .known_device
+                    .is_none_or(|device| devices.contains_key(&device))
+        });
+    }
+
     fn challenge_user_is_live(&self, challenge: &Challenge) -> bool {
         challenge
             .user_id
@@ -94,19 +144,12 @@ impl MemoryStore {
 
     /// Writes a user row. The credentials feature creates users. A test uses this function.
     pub fn insert_user(&self, user: User) {
-        let id = user.id;
-        self.lock().users.insert(
-            id,
-            UserRow {
-                user,
-                deleted: false,
-            },
-        );
+        self.lock().insert_user_rows(user);
     }
 
-    /// Marks the user as deleted (STO-19).
+    /// Marks the principal of the user as deleted (STO-19, STO-20).
     pub fn soft_delete_user(&self, id: UserId) {
-        if let Some(row) = self.lock().users.get_mut(&id) {
+        if let Some(row) = self.lock().principals.get_mut(&PrincipalId::from(id)) {
             row.deleted = true;
         }
     }
@@ -173,6 +216,47 @@ impl crate::conformance::ConformanceStore for MemoryStore {
     fn challenge_attempts(&self, id: ChallengeId) -> BoxFuture<'_, Option<u32>> {
         ready(self.challenge(id).map(|challenge| challenge.attempts))
     }
+
+    fn principal_kind(&self, id: PrincipalId) -> BoxFuture<'_, Option<PrincipalKind>> {
+        ready(self.lock().principals.get(&id).map(|row| row.kind.clone()))
+    }
+
+    /// The store in memory takes part with the rule of the composite foreign key: a user
+    /// row must have a principal of the kind `user` with the same identifier (STO-20).
+    fn insert_user_row_of_kind<'a>(
+        &'a self,
+        id: UserId,
+        kind: &'a PrincipalKind,
+    ) -> BoxFuture<'a, bool> {
+        let mut state = self.lock();
+        state
+            .principals
+            .entry(PrincipalId::from(id))
+            .or_insert_with(|| PrincipalRow {
+                kind: kind.clone(),
+                deleted: false,
+            });
+        let principal_is_a_user = state
+            .principals
+            .get(&PrincipalId::from(id))
+            .is_some_and(|row| row.kind == PrincipalKind::USER);
+        if !principal_is_a_user || state.users.contains_key(&id) {
+            return ready(false);
+        }
+        let user = User {
+            id,
+            email: None,
+            email_verified_at: None,
+            name: None,
+        };
+        state.users.insert(id, UserRow { user });
+        ready(true)
+    }
+
+    fn delete_principal(&self, id: PrincipalId) -> BoxFuture<'_, ()> {
+        self.lock().delete_principal(id);
+        ready(())
+    }
 }
 
 impl UserStore for MemoryStore {
@@ -190,20 +274,15 @@ impl UserStore for MemoryStore {
         let normalized = |email: &Option<pqauth_types::Email>| {
             email.as_ref().map(|email| email.as_str().to_lowercase())
         };
-        let duplicate = state.users.contains_key(&user.id)
+        let duplicate = state.principals.contains_key(&PrincipalId::from(user.id))
+            || state.users.contains_key(&user.id)
             || state.users.values().any(|row| {
                 user.email.is_some() && normalized(&row.user.email) == normalized(&user.email)
             });
         if duplicate {
             return ready(Err(StoreError::Constraint));
         }
-        state.users.insert(
-            user.id,
-            UserRow {
-                user: user.clone(),
-                deleted: false,
-            },
-        );
+        state.insert_user_rows(user.clone());
         ready(Ok(()))
     }
 }

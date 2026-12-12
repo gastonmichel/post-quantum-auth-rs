@@ -4,13 +4,15 @@
 mod email;
 mod error_code;
 mod id;
+mod principal;
 mod secret;
 mod text_serde;
 mod timestamp;
 
 pub use email::Email;
 pub use error_code::{ErrorCategory, ErrorCode};
-pub use id::{ChallengeId, DeviceId, IdError, MessageId, SessionId, UserId};
+pub use id::{ChallengeId, DeviceId, IdError, MessageId, PrincipalId, SessionId, UserId};
+pub use principal::{PrincipalKind, PrincipalKindError};
 pub use secret::Secret;
 pub use timestamp::{Timestamp, TimestampError};
 

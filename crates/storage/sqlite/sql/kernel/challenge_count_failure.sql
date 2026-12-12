@@ -1,6 +1,6 @@
 -- Counts one wrong answer with one conditional update (ARC-6, CRY-7).
 -- The update that reaches the limit also consumes the challenge.
--- The statement counts nothing for a challenge of a deleted user (STO-19).
+-- The statement counts nothing for a challenge of a deleted user (STO-19, STO-20).
 -- Parameters: ? the time now, ? the identifier, ? the time now.
 UPDATE pqauth_challenges
 SET attempts = attempts + 1,
@@ -12,7 +12,7 @@ WHERE id = ?
     AND (
         user_id IS NULL
         OR EXISTS (
-            SELECT 1 FROM pqauth_users AS u
-            WHERE u.id = pqauth_challenges.user_id AND u.deleted_at IS NULL
+            SELECT 1 FROM pqauth_principals AS pr
+            WHERE pr.id = pqauth_challenges.user_id AND pr.deleted_at IS NULL
         )
     )

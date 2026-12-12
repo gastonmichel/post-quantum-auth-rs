@@ -34,6 +34,10 @@ column pqauth_pending_sign_ins.first_method text not null default none
 column pqauth_pending_sign_ins.first_strength text not null default none
 column pqauth_pending_sign_ins.known_device_id uuid null default none
 column pqauth_pending_sign_ins.persistent boolean not null default none
+column pqauth_principals.created_at timestamp with time zone not null default none
+column pqauth_principals.deleted_at timestamp with time zone null default none
+column pqauth_principals.id uuid not null default none
+column pqauth_principals.kind text not null default none
 column pqauth_session_methods.at timestamp with time zone not null default none
 column pqauth_session_methods.method text not null default none
 column pqauth_session_methods.session_id uuid not null default none
@@ -53,12 +57,12 @@ column pqauth_sessions.token_digest bytea not null default none
 column pqauth_sessions.user_agent text null default none
 column pqauth_sessions.user_id uuid not null default none
 column pqauth_users.created_at timestamp with time zone not null default none
-column pqauth_users.deleted_at timestamp with time zone null default none
 column pqauth_users.email text null default none
 column pqauth_users.email_normalized text null default none
 column pqauth_users.email_verified_at timestamp with time zone null default none
 column pqauth_users.id uuid not null default none
 column pqauth_users.image_url text null default none
+column pqauth_users.kind text not null default none
 column pqauth_users.name text null default none
 column pqauth_users.updated_at timestamp with time zone not null default none
 constraint pqauth_challenges.pqauth_challenges_attempts_check CHECK ((attempts >= 0))
@@ -81,6 +85,8 @@ constraint pqauth_pending_sign_ins.pqauth_pending_sign_ins_first_method_check CH
 constraint pqauth_pending_sign_ins.pqauth_pending_sign_ins_first_strength_check CHECK ((first_strength = ANY (ARRAY['symmetric'::text, 'post_quantum'::text, 'classical'::text])))
 constraint pqauth_pending_sign_ins.pqauth_pending_sign_ins_known_device_id_fkey FOREIGN KEY (known_device_id) REFERENCES pqauth_devices(id) ON DELETE CASCADE
 constraint pqauth_pending_sign_ins.pqauth_pending_sign_ins_pkey PRIMARY KEY (challenge_id)
+constraint pqauth_principals.pqauth_principals_id_kind_key UNIQUE (id, kind)
+constraint pqauth_principals.pqauth_principals_pkey PRIMARY KEY (id)
 constraint pqauth_session_methods.pqauth_session_methods_method_check CHECK ((method = ANY (ARRAY['password'::text, 'totp'::text, 'recovery_code'::text, 'email_code'::text, 'email_link'::text, 'provider'::text])))
 constraint pqauth_session_methods.pqauth_session_methods_pkey PRIMARY KEY (session_id, method)
 constraint pqauth_session_methods.pqauth_session_methods_session_id_fkey FOREIGN KEY (session_id) REFERENCES pqauth_sessions(id) ON DELETE CASCADE
@@ -92,12 +98,15 @@ constraint pqauth_sessions.pqauth_sessions_token_digest_check CHECK ((octet_leng
 constraint pqauth_sessions.pqauth_sessions_token_digest_key UNIQUE (token_digest)
 constraint pqauth_sessions.pqauth_sessions_user_id_fkey FOREIGN KEY (user_id) REFERENCES pqauth_users(id) ON DELETE CASCADE
 constraint pqauth_users.pqauth_users_email_normalized_key UNIQUE (email_normalized)
+constraint pqauth_users.pqauth_users_id_kind_fkey FOREIGN KEY (id, kind) REFERENCES pqauth_principals(id, kind) ON DELETE CASCADE
+constraint pqauth_users.pqauth_users_kind_check CHECK ((kind = 'user'::text))
 constraint pqauth_users.pqauth_users_pkey PRIMARY KEY (id)
 index CREATE INDEX pqauth_challenges_subject_digest ON pqauth_challenges USING btree (subject_digest)
 index CREATE INDEX pqauth_challenges_user_id ON pqauth_challenges USING btree (user_id)
 index CREATE INDEX pqauth_devices_user_id ON pqauth_devices USING btree (user_id)
 index CREATE INDEX pqauth_pending_sign_ins_known_device_id ON pqauth_pending_sign_ins USING btree (known_device_id)
 index CREATE INDEX pqauth_sessions_user_id ON pqauth_sessions USING btree (user_id)
+index CREATE INDEX pqauth_users_id_kind ON pqauth_users USING btree (id, kind)
 index CREATE UNIQUE INDEX pqauth_challenges_pkey ON pqauth_challenges USING btree (id)
 index CREATE UNIQUE INDEX pqauth_challenges_secret_digest_key ON pqauth_challenges USING btree (secret_digest)
 index CREATE UNIQUE INDEX pqauth_counters_pkey ON pqauth_counters USING btree (key)
@@ -105,6 +114,8 @@ index CREATE UNIQUE INDEX pqauth_devices_pkey ON pqauth_devices USING btree (id)
 index CREATE UNIQUE INDEX pqauth_devices_token_digest_key ON pqauth_devices USING btree (token_digest)
 index CREATE UNIQUE INDEX pqauth_migrations_pkey ON pqauth_migrations USING btree (namespace, version)
 index CREATE UNIQUE INDEX pqauth_pending_sign_ins_pkey ON pqauth_pending_sign_ins USING btree (challenge_id)
+index CREATE UNIQUE INDEX pqauth_principals_id_kind_key ON pqauth_principals USING btree (id, kind)
+index CREATE UNIQUE INDEX pqauth_principals_pkey ON pqauth_principals USING btree (id)
 index CREATE UNIQUE INDEX pqauth_session_methods_pkey ON pqauth_session_methods USING btree (session_id, method)
 index CREATE UNIQUE INDEX pqauth_sessions_pkey ON pqauth_sessions USING btree (id)
 index CREATE UNIQUE INDEX pqauth_sessions_token_digest_key ON pqauth_sessions USING btree (token_digest)

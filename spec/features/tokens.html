@@ -14,7 +14,7 @@
 <main>
 
 <header class="page-head">
-  <p class="eyebrow">Feature · pqauth-tokens, pqauth-api-keys, pqauth-organization-api-keys · milestone 1</p>
+  <p class="eyebrow">Feature · pqauth-tokens, pqauth-api-keys · milestone 1</p>
   <h1>Tokens and API keys</h1>
   <p class="lede">This page tells about JWTs that ML-DSA signs and that other services can verify offline. It also tells about the key set that these services use to verify the JWTs, and about API keys with a long life for programs.</p>
 </header>
@@ -136,18 +136,18 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
 
 <article class="decision" id="AKY-1">
   <header><span class="id">AKY-1</span><span class="chip agreed">Agreed</span><h3>An API key is a bearer secret for a principal, and it expires after 90 days by default</h3></header>
-  <p>This record applies to the two types of key: the key of a user and the key of an organization (<a href="#AKY-3">AKY-3</a>).</p>
+  <p>This record applies to each key. The owner of a key is one principal: a user, an organization, or a kind that a later feature adds (<a href="#AKY-3">AKY-3</a>, <a href="../07-storage.html#STO-20">STO-20</a>).</p>
   <ul>
-    <li>The format is a prefix plus 32 random bytes. The prefix is <code>pqk_</code> for a user key and <code>pqo_</code> for an organization key. The server stores only a digest of the key. The server shows the key one time only.</li>
+    <li>The format is a prefix plus 32 random bytes. The prefix is <code>pqk_</code> for each key (changed on 2026-12-12). The server stores only a digest of the key. The server shows the key one time only.</li>
     <li>The server stores the first eight characters separately. Thus users can identify a key in a list.</li>
     <li>The client sends the key in the header <code>Authorization: Bearer pqk_…</code>. The prefix sends the key to the <code>CredentialResolver</code> of this feature. All credential types use one header. There is no <code>x-api-key</code> header.</li>
-    <li>A request that a user key authenticates has <code>Principal::ApiKey { key_id, user_id, scopes }</code>. Some routes must have a session, for example the routes that change a password or manage factors. These routes reject a key. Upstream can make a false full session from a key.</li>
-    <li>The owner of a key is one user or one organization, and the two types are different features with different tables (<a href="#AKY-3">AKY-3</a>).</li>
+    <li>A request that a key authenticates has <code>Bearer::ApiKey { key_id, owner, scopes }</code>. The <code>owner</code> holds the identifier and the kind of the principal. Some routes must have a session, for example the routes that change a password or manage factors. These routes reject a key. Upstream can make a false full session from a key.</li>
+    <li>The owner of a key is one principal. One feature and one table hold the keys of each kind of owner (<a href="#AKY-3">AKY-3</a>).</li>
     <li>Each key has a name, an expiry, a list of scopes, and an optional rate limit for the key. The scopes are <code>resource:action</code> strings that the access engine checks.</li>
     <li>A user cannot give a key a scope that the user does not have. The server applies this rule when the user creates a key and when the user changes its scopes (decided on 2026-12-08).</li>
     <li>A user key never has more access than its user has at the time of the request. If the user loses a permission, the key loses it also.</li>
     <li>Expiry (decided on 2026-12-07). A new key expires after 90 days, unless the user who creates it selects a different time. The application sets the maximum time that a user can select. The application also decides if the option "no expiry" is available. By default, this option is not available.</li>
-    <li>The server sends a notice by email 7 days before a key expires. The maintenance call sends these notices (<a href="../07-storage.html#STO-9">STO-9</a>). For a user key, the notice goes to the user. <a href="#AKY-3">AKY-3</a> gives the recipient for an organization key.</li>
+    <li>The server sends a notice by email 7 days before a key expires. The maintenance call sends these notices (<a href="../07-storage.html#STO-9">STO-9</a>). For a user key, the notice goes to the user. <a href="#AKY-3">AKY-3</a> gives the recipient for a key of a different kind.</li>
     <li>The server updates <code>last_used_at</code> one time in each minute at maximum.</li>
     <li>A user must have a fresh session to create a key. A revocation has an immediate effect.</li>
   </ul>
@@ -156,30 +156,31 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
 </article>
 
 <article class="decision" id="AKY-3">
-  <header><span class="id">AKY-3</span><span class="chip agreed">Agreed</span><h3>The key of a user and the key of an organization are two features</h3></header>
-  <p>You decided this on 2026-12-08. The earlier draft had one table with two owner columns. The api-keys feature does not depend on the organizations feature, thus that table had no foreign key to an organization (<a href="../07-storage.html#STO-14">STO-14</a>).</p>
+  <header><span class="id">AKY-3</span><span class="chip agreed">Agreed</span><h3>One feature and one table hold the keys of each kind of principal</h3></header>
+  <p>You decided this on 2026-12-12. It replaces the decision of 2026-12-08, which had two features and two tables. The owner of a key is a row of <code>pqauth_principals</code> (<a href="../07-storage.html#STO-20">STO-20</a>). Thus the api-keys feature has a foreign key to the owner, and it does not depend on the organizations feature.</p>
+  <ul>
+    <li><strong>One crate.</strong> <code>pqauth-api-keys</code> with the facade feature <code>api-keys</code>. The crates <code>pqauth-organization-api-keys</code> and <code>pqauth-api-key-engine</code> do not exist.</li>
+    <li><strong>One table.</strong> <code>pqauth_api_keys</code> has <code>owner_id</code>, a foreign key to <code>pqauth_principals</code> with <code>CASCADE</code>. It has <code>created_by</code>, a foreign key to <code>pqauth_users</code> with <code>SET NULL</code>. The owner says to whom the key belongs. The creator says who made it.</li>
+    <li><strong>One prefix.</strong> Each key starts with <code>pqk_</code>. The server does one lookup in one table. The prefix does not show the kind of the owner.</li>
+    <li><strong>One variant.</strong> A request that a key authenticates has <code>Bearer::ApiKey { key_id, owner, scopes }</code>. A route that must have a user examines the kind of the owner when the request runs. The compiler does not enforce this rule.</li>
+    <li><strong>Two groups of routes.</strong> <code>/v1/api-keys</code> manages the keys of the user who calls. <code>/v1/principals/{id}/api-keys</code> manages the keys of a different principal, for example an organization.</li>
+  </ul>
+  <p><strong>The rules that are different for each kind.</strong> The feature that owns a kind registers a <code>KeyOwnerPolicy</code> contract (<a href="../05-architecture.html#ARC-5">ARC-5</a>). The api-keys feature has the policy for the kind <code>user</code>. If no feature registers a policy for a kind, a principal of that kind cannot have a key.</p>
   <div class="scroll"><table>
-  <thead><tr><th>Item</th><th>User key</th><th>Organization key</th></tr></thead>
+  <thead><tr><th>Item</th><th>Kind <code>user</code></th><th>Kind <code>organization</code></th></tr></thead>
   <tbody>
-  <tr><td>Crate and facade feature</td><td><code>pqauth-api-keys</code>, <code>api-keys</code></td><td><code>pqauth-organization-api-keys</code>, <code>organization-api-keys</code>. The crate depends on the organizations feature.</td></tr>
-  <tr><td>Table</td><td><code>pqauth_api_keys</code> with <code>user_id</code> (not null, cascade)</td><td><code>pqauth_organization_api_keys</code> with <code>organization_id</code> (not null, cascade) and <code>created_by</code> (set null)</td></tr>
-  <tr><td>Prefix</td><td><code>pqk_</code></td><td><code>pqo_</code></td></tr>
-  <tr><td>Principal</td><td><code>Principal::ApiKey { key_id, user_id, scopes }</code></td><td><code>Principal::OrganizationKey { key_id, organization_id, scopes }</code></td></tr>
-  <tr><td>Routes</td><td><code>/v1/api-keys</code></td><td><code>/v1/organizations/{id}/api-keys</code></td></tr>
+  <tr><td>Who gives the policy</td><td>The api-keys feature</td><td>The organizations feature</td></tr>
   <tr><td>Who creates a key</td><td>The user, with a fresh session</td><td>A member with the <code>api_key</code> permission in that organization, with a fresh session</td></tr>
   <tr><td>What the key can do</td><td>Its scopes, limited by the permissions of the user at the time of each request</td><td>Its scopes. They are fixed when the member creates the key, and the member cannot give a scope that the member does not have.</td></tr>
   <tr><td>The creator loses a permission or leaves</td><td>The key loses that permission, or the cascade removes the key with the user</td><td>No effect. The key belongs to the organization. A member with the permission can revoke it.</td></tr>
   <tr><td>The expiry notice</td><td>To the user</td><td>To the creator. If the creator is gone, to the owners of the organization.</td></tr>
   </tbody></table></div>
-  <ul>
-    <li><strong>The prefix selects the feature.</strong> The kernel sends a credential to its resolver by the prefix. Thus the server does one lookup in one table, and a secret scanner can tell the two types apart.</li>
-    <li><strong>The type of the principal says what the key is.</strong> An organization key has no user. A route that must have a user does not accept <code>Principal::OrganizationKey</code>, and the compiler enforces this.</li>
-    <li><strong>The two features are independent.</strong> An application can enable one of them or the two. The shared code is in <code>pqauth-api-key-engine</code>: the key format, the expiry rule and the validation of names and scopes. This crate has no tables and no routes, as <code>pqauth-access</code> has none.</li>
-    <li><strong>The rules of <a href="#AKY-1">AKY-1</a> apply to the two types:</strong> the digest, the one header, the expiry of 90 days, the scopes and the rate limit.</li>
-  </ul>
+  <p><strong>The rules of <a href="#AKY-1">AKY-1</a> apply to each kind:</strong> the digest, the one header, the expiry of 90 days, the scopes and the rate limit. A later kind, for example a service account, adds one policy and no table.</p>
   <p>A SCIM connection of milestone 3 uses a token of an organization in the same form (<a href="enterprise.html#ENT-5">ENT-5</a>). We will examine then if this feature supplies that token.</p>
-  <p class="why"><b>Why</b> Each table has one owner column that is never null, with a foreign key and a cascade. No migration depends on a pair of features.</p>
-  <p class="alt"><b>Rejected</b> One table with two nullable owner columns and a migration that adds the foreign key when the two features are enabled (the recommendation). A link table in the organizations feature. A dependency from api-keys to organizations. No organization keys in milestone 1. For the shared code: the organization feature depends on <code>pqauth-api-keys</code>.</p>
+  <p class="why"><b>Why</b> The table has one owner column that is never null, with a foreign key and a cascade. A table of the library or of the application references one principal, and it does not have one column for each kind of owner.</p>
+  <p><strong>What this decision costs.</strong> A route that must have a user refused an organization key when the code compiled. It now refuses the key when the request runs. The rules for each kind are in a contract and not in separate crates.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-12) One table with a variant for each kind of owner, which keeps the check of the compiler (the recommendation). Two features with two tables (the decision of 2026-12-08). A prefix for each kind of owner. A small crate with the routes of each kind.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-08) One table with two nullable owner columns. A link table in the organizations feature. A dependency from api-keys to organizations. No organization keys in milestone 1.</p>
 </article>
 
 <article class="decision" id="AKY-2">
@@ -196,9 +197,9 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
 <tr><td><code>POST /v1/api-keys</code></td><td>fresh session</td><td>The key record and, one time only, the secret</td></tr>
 <tr><td><code>GET /v1/api-keys</code></td><td>session</td><td>A list without secrets</td></tr>
 <tr><td><code>GET /v1/api-keys/{id}</code>, <code>PATCH</code>, <code>DELETE</code></td><td>session. Delete must have a fresh session.</td><td>Read, rename or change scopes and expiry, revoke</td></tr>
-<tr><td><code>POST /v1/organizations/{id}/api-keys</code></td><td>fresh session and the <code>api_key</code> permission</td><td>The key record of the organization and, one time only, the secret</td></tr>
-<tr><td><code>GET /v1/organizations/{id}/api-keys</code>, <code>GET …/{key}</code>, <code>PATCH</code>, <code>DELETE</code></td><td>session and the <code>api_key</code> permission. Delete must have a fresh session.</td><td>List, read, change, revoke</td></tr>
-<tr><td><code>GET /v1/principal</code></td><td>any credential</td><td>The identity of this credential. A service can use this route to validate a key that it got from a different party.</td></tr>
+<tr><td><code>POST /v1/principals/{id}/api-keys</code></td><td>fresh session, and the <code>KeyOwnerPolicy</code> of the kind permits the caller</td><td>The key record of the principal and, one time only, the secret (<a href="#AKY-3">AKY-3</a>)</td></tr>
+<tr><td><code>GET /v1/principals/{id}/api-keys</code>, <code>GET …/{key}</code>, <code>PATCH</code>, <code>DELETE</code></td><td>session, and the policy permits the caller. Delete must have a fresh session.</td><td>List, read, change, revoke</td></tr>
+<tr><td><code>GET /v1/identity</code></td><td>any credential</td><td>The identity of this credential. A service can use this route to validate a key that it got from a different party.</td></tr>
 </tbody></table></div>
 
 <h2>Data</h2>
@@ -206,10 +207,8 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
 <thead><tr><th>Table</th><th>Columns</th></tr></thead>
 <tbody>
 <tr><td><code>pqauth_signing_keys</code></td><td><code>kid</code> (primary key), <code>suite</code>, <code>algorithm</code>, <code>public_key</code>, <code>seed_sealed</code> (null with an external signer), <code>sealed_key_version</code> (null with an external signer), <code>external_key_ref</code> (the identifier of the KMS key, null with a sealed seed), <code>state</code>, <code>created_at</code>, <code>activate_at</code>, <code>retire_at</code>, <code>remove_at</code></td></tr>
-<tr><td><code>pqauth_api_keys</code></td><td><code>id</code>, <code>user_id</code> (cascade), <code>name</code>, <code>display_prefix</code>, <code>key_digest</code> (unique), <code>rate_limit</code>, <code>expires_at</code>, <code>last_used_at</code>, <code>created_at</code></td></tr>
+<tr><td><code>pqauth_api_keys</code></td><td><code>id</code>, <code>owner_id</code> (a principal, cascade), <code>created_by</code> (a user, set null), <code>name</code>, <code>display_prefix</code>, <code>key_digest</code> (unique), <code>rate_limit</code>, <code>expires_at</code>, <code>last_used_at</code>, <code>created_at</code></td></tr>
 <tr><td><code>pqauth_api_key_scopes</code></td><td><code>api_key_id</code> (cascade), <code>scope</code>. One row for each scope of the key (<a href="../07-storage.html#STO-11">STO-11</a>).</td></tr>
-<tr><td><code>pqauth_organization_api_keys</code></td><td><code>id</code>, <code>organization_id</code> (cascade), <code>created_by</code> (set null), <code>name</code>, <code>display_prefix</code>, <code>key_digest</code> (unique), <code>rate_limit</code>, <code>expires_at</code>, <code>last_used_at</code>, <code>created_at</code> (<a href="#AKY-3">AKY-3</a>)</td></tr>
-<tr><td><code>pqauth_organization_api_key_scopes</code></td><td><code>api_key_id</code> (cascade), <code>scope</code></td></tr>
 </tbody></table></div>
 
 <p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="organizations.html">Next: organizations and admin</a></p>

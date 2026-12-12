@@ -1,4 +1,5 @@
-# The committed list of STO-19: the statements that name pqauth_users and do not examine
-# deleted_at. A test of this crate reads this file. Each line is a file path in sql/,
-# one space, and the reason.
+# The committed list of STO-19: the statements that name pqauth_users or pqauth_principals
+# and do not examine deleted_at of the principal (STO-20). A test of this crate reads
+# this file. Each line is a file path in sql/, one space, and the reason.
+kernel/principal_create.sql an insert reads no user
 kernel/user_create.sql an insert reads no user

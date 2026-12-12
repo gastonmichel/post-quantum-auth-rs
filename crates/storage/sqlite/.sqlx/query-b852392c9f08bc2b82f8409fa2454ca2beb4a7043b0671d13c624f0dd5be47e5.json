@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the principal of a new user (STO-20). The user row comes next, in the same batch\n-- (STO-3). A duplicate identifier is a constraint error.\n-- Parameters: ? the identifier, ? the time of creation.\nINSERT INTO pqauth_principals (id, kind, created_at) VALUES (?, 'user', ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "b852392c9f08bc2b82f8409fa2454ca2beb4a7043b0671d13c624f0dd5be47e5"
+}

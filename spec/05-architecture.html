@@ -140,9 +140,10 @@ pub trait Feature: MaybeSend + MaybeSync + 'static {
   <tbody>
   <tr><td><code>SignInGate</code></td><td>two-factor, admin (bans), organizations (membership policy)</td><td>A first factor was successful. A gate can permit, refuse, or ask for one more challenge.</td></tr>
   <tr><td><code>FactorVerifier</code></td><td>two-factor (TOTP, recovery code), passwordless (email OTP), and passkeys when we make them</td><td>The user answers a pending challenge.</td></tr>
-  <tr><td><code>CredentialResolver</code></td><td>api-keys, organization-api-keys, tokens, oauth-provider</td><td>A request contains a credential that is not a session (API key, JWT, access token).</td></tr>
+  <tr><td><code>CredentialResolver</code></td><td>api-keys, tokens, oauth-provider</td><td>A request contains a credential that is not a session (API key, JWT, access token).</td></tr>
   <tr><td><code>SessionEnricher</code></td><td>organizations (active organization)</td><td>The kernel resolves a session. The enricher attaches context that the feature owns.</td></tr>
   <tr><td><code>CredentialLock</code></td><td>credentials, and each feature that holds a first factor</td><td>A user denies a sign-in (<a href="features/sessions.html#SES-11">SES-11</a>). The kernel tells the feature to make the first factor of the user unusable until a reset.</td></tr>
+  <tr><td><code>KeyOwnerPolicy</code></td><td>api-keys (kind <code>user</code>), organizations (kind <code>organization</code>)</td><td>A caller manages the API keys of a principal, or a key of that principal expires soon (<a href="features/tokens.html#AKY-3">AKY-3</a>). The policy says if the caller can manage the keys, which scopes the key can have, and who gets the expiry notice.</td></tr>
   <tr><td><code>Listener</code></td><td>any</td><td>A kernel event occurs: user created, user deleted, user restored, user purged, email verified, session revoked, password changed.</td></tr>
   </tbody></table></div>
   <p>Each sign-in method ends with a call to one kernel function. This function runs the gates. Then it issues a session or returns a challenge:</p>
@@ -160,7 +161,7 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
   <li><strong>Size and media-type check.</strong> The body limit is 64 KiB by default. The media type must be <code>application/json</code>, unless the route declares a different type.</li>
   <li><strong>Client address.</strong> The kernel resolves it from the peer address that the adapter supplies and from the trusted-proxy configuration.</li>
   <li><strong>Rate limit</strong> by address and route class, before the kernel parses secrets.</li>
-  <li><strong>Credential resolution.</strong> The credential is a session cookie, a bearer session token, or a credential that a feature registers. The result is <code>Anonymous</code>, <code>Session</code> or <code>Principal</code>.</li>
+  <li><strong>Credential resolution.</strong> The credential is a session cookie, a bearer session token, or a credential that a feature registers. The result is <code>Anonymous</code>, <code>Session</code> or <code>Bearer</code>. The name <code>Bearer</code> replaced <code>Principal</code> on 2026-12-12, because a principal is now an owner of data (<a href="07-storage.html#STO-20">STO-20</a>).</li>
   <li><strong>Origin check</strong> for unsafe methods that authenticate with a cookie.</li>
   <li><strong>Authorization requirement</strong> that the route declares: anonymous, session, fresh session, or a permission.</li>
   <li><strong>Input decode</strong> into the input type of the operation. Also, a rate limit for each identifier, where the route declares an identifier field.</li>
@@ -247,7 +248,7 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
 
 <article class="decision" id="ARC-12">
   <header><span class="id">ARC-12</span><span class="chip agreed">Agreed</span><h3>pqauth tables hold no application data</h3></header>
-  <p>The user row holds only the data that pqauth itself must have: identifier, email and its verification state, name, image and timestamps. A ban is in a table of the admin feature (<a href="07-storage.html#STO-6">STO-6</a>). There are no JSON metadata objects and no columns that the application declares. A plan, a preference or a company name goes in a table that the application owns, with the user id as its key.</p>
+  <p>The user row holds only the data that pqauth itself must have: identifier, email and its verification state, name, image and timestamps. A ban is in a table of the admin feature (<a href="07-storage.html#STO-6">STO-6</a>). There are no JSON metadata objects and no columns that the application declares. A plan, a preference or a company name goes in a table that the application owns, with the user id as its key. A table of the application can also have a foreign key to <code>pqauth_principals</code>, when its owner can be a user or an organization (<a href="07-storage.html#STO-20">STO-20</a>).</p>
   <ul>
     <li>The schema, the migrations and the generated clients are the same in each deployment.</li>
     <li>No request can write free-form data into the tables of pqauth. Thus a full class of questions about size, injection and privilege does not apply. An example of such a question: which fields can a user set about the user's own account?</li>

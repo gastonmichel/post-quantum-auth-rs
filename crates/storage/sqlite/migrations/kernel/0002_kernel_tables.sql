@@ -1,12 +1,24 @@
--- The kernel tables: users, sessions and their methods, challenges, pending sign-ins
--- and known devices (STO-4, STO-11, STO-12, STO-13, STO-14, STO-19).
+-- The kernel tables: principals, users, sessions and their methods, challenges, pending sign-ins
+-- and known devices (STO-4, STO-11, STO-12, STO-13, STO-14, STO-19, STO-20).
 -- Each table is STRICT (STO-13). An identifier is TEXT in the lowercase UUID form, a
 -- time is INTEGER Unix microseconds, a digest is BLOB, and a boolean is INTEGER 0 or 1
 -- (STO-4). A closed set of values is TEXT with a CHECK constraint (STO-13). Each foreign
 -- key names its delete action, and each foreign key column has an index (STO-14).
 
+-- The owners of data (STO-20). The kernel does not list the kinds. Each kind has its own
+-- table, with the identifier of its principal and a composite foreign key to (id, kind).
+-- The soft delete is on this table (STO-19).
+CREATE TABLE pqauth_principals (
+    id TEXT PRIMARY KEY CHECK (length(id) = 36),
+    kind TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    UNIQUE (id, kind)
+) STRICT;
+
 CREATE TABLE pqauth_users (
     id TEXT PRIMARY KEY CHECK (length(id) = 36),
+    kind TEXT NOT NULL CHECK (kind = 'user'),
     email TEXT,
     email_normalized TEXT UNIQUE,
     email_verified_at INTEGER,
@@ -14,8 +26,11 @@ CREATE TABLE pqauth_users (
     image_url TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
-    deleted_at INTEGER
+    FOREIGN KEY (id, kind) REFERENCES pqauth_principals (id, kind) ON DELETE CASCADE
 ) STRICT;
+
+-- The index of the composite foreign key (STO-14, STO-20).
+CREATE INDEX pqauth_users_id_kind ON pqauth_users (id, kind);
 
 CREATE TABLE pqauth_sessions (
     id TEXT PRIMARY KEY CHECK (length(id) = 36),

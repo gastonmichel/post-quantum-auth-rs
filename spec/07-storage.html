@@ -221,8 +221,7 @@ impl SessionStore for PgStore {
   <thead><tr><th>Item</th><th>Child table</th><th>Parent key</th></tr></thead>
   <tbody>
   <tr><td>An identity of a provider</td><td><code>pqauth_identity_scopes</code></td><td><code>identity_id</code></td></tr>
-  <tr><td>An API key of a user</td><td><code>pqauth_api_key_scopes</code></td><td><code>api_key_id</code></td></tr>
-  <tr><td>An API key of an organization</td><td><code>pqauth_organization_api_key_scopes</code></td><td><code>api_key_id</code></td></tr>
+  <tr><td>An API key</td><td><code>pqauth_api_key_scopes</code></td><td><code>api_key_id</code></td></tr>
   <tr><td>An OAuth client</td><td><code>pqauth_oauth_client_scopes</code></td><td><code>client_id</code></td></tr>
   <tr><td>An OAuth resource</td><td><code>pqauth_oauth_resource_scopes</code></td><td><code>resource_id</code></td></tr>
   <tr><td>An OAuth grant</td><td><code>pqauth_oauth_grant_scopes</code></td><td><code>grant_id</code></td></tr>
@@ -289,13 +288,13 @@ impl SessionStore for PgStore {
   </ul>
   <p><strong>What the cascade gives.</strong> A usual deletion is a soft delete and removes no user row (<a href="#STO-19">STO-19</a>). When pqauth purges a user, it deletes the user row, and the database removes the rows of that user in each table. This includes the tables of a feature that is not in the build but has tables in the database. The earlier draft removed these rows with a list of deletes in one batch (<a href="features/credentials.html#CRD-10">CRD-10</a>).</p>
   <p><strong>What the cascade does not replace.</strong> A feature examines its own rules before a delete. For example, the organizations feature refuses to remove the last owner (<a href="features/organizations.html#ORG-4">ORG-4</a>).</p>
-  <p><strong>A reference between two features</strong> (decided on 2026-12-08). Sometimes a row of one feature must reference a row of a different feature, and neither crate depends on the other. Then a third crate that depends on the two owns that table. The key of an organization is the example: <code>pqauth-organization-api-keys</code> depends on the organizations feature and owns its table (<a href="features/tokens.html#AKY-3">AKY-3</a>). No migration depends on a pair of features.</p>
+  <p><strong>A reference between two features</strong> (decided on 2026-12-08, changed on 2026-12-12). Sometimes a row of one feature must reference a row of a different feature, and neither crate depends on the other. If the row that it references is an owner, the column references <code>pqauth_principals</code>, which is a kernel table (<a href="#STO-20">STO-20</a>). The key of an organization is the example (<a href="features/tokens.html#AKY-3">AKY-3</a>). In all other cases, a third crate that depends on the two owns that table. No migration depends on a pair of features.</p>
   <p class="alt"><b>Rejected</b> References that only the code examines, as the generic adapter of upstream permits. For an actor column: <code>RESTRICT</code>, <code>CASCADE</code>, and a different action for each column.</p>
 </article>
 
 <article class="decision" id="STO-19">
   <header><span class="id">STO-19</span><span class="chip agreed">Agreed</span><h3>A deletion is a soft delete, and a purge is a separate step with three checks</h3></header>
-  <p>You decided this on 2026-12-09. A user and an organization have three states.</p>
+  <p>You decided this on 2026-12-09. A principal has three states (<a href="#STO-20">STO-20</a>). A user and an organization are principals.</p>
   <div class="scroll"><table>
   <thead><tr><th>State</th><th>What it is</th><th>How a row gets there</th></tr></thead>
   <tbody>
@@ -305,10 +304,10 @@ impl SessionStore for PgStore {
   </tbody></table></div>
   <p><strong>The soft delete.</strong></p>
   <ul>
-    <li><strong>Only users and organizations have it.</strong> They are the two owners of data. A session, a token and a challenge stay rows that the server removes, because a revoked credential must not stay.</li>
+    <li><strong>Only principals have it.</strong> They are the owners of data. The <code>deleted_at</code> column is on <code>pqauth_principals</code> and not on the table of each kind (changed on 2026-12-12). A session, a token and a challenge stay rows that the server removes, because a revoked credential must not stay.</li>
     <li><strong>It fails in the safe direction.</strong> One batch sets <code>deleted_at</code> and removes the sessions, the known devices and the OAuth tokens of the user.</li>
     <li><strong>Owned data stays but is inactive.</strong> The password, the factors, the memberships and the API keys stay. They do not operate while their owner is deleted, and a restore brings them back.</li>
-    <li><strong>The request path has no new round trip.</strong> The session statement already joins the user (<a href="#STO-15">STO-15</a>), and it gets one condition on <code>deleted_at</code>.</li>
+    <li><strong>The request path has no new round trip.</strong> The session statement already joins the user (<a href="#STO-15">STO-15</a>). It also joins the principal of the user on the primary key, and it examines <code>deleted_at</code> there.</li>
     <li><strong>A deleted user looks like no user.</strong> Sign-in gives <code>invalid_credentials</code>, with the same work and the same time as for an unknown address.</li>
     <li><strong>The address stays reserved until the purge.</strong> The unique constraint on the address does not change. Thus a restore cannot conflict with a new account.</li>
     <li><strong>A restore does not sign the user in.</strong> The user signs in again with the credentials that stayed.</li>
@@ -319,15 +318,48 @@ impl SessionStore for PgStore {
     <li><strong>Plan.</strong> The application first calls <code>plan_purge</code>. The result lists the number of rows in each table that the purge removes, and each row that only loses its actor. The plan expires after 5 minutes, and the purge call must pass it back.</li>
     <li><strong>Permission.</strong> The admin route has its own permission, <code>user:purge</code>, and it must have a fresh session at assurance 2. The <code>user:delete</code> permission does not permit a purge.</li>
   </ol>
-  <p><strong>What the purge does.</strong> It deletes the row. The foreign keys then remove all owned data with <code>CASCADE</code>, and they set each actor column to null (<a href="#STO-14">STO-14</a>). You confirmed <code>SET NULL</code> for actor columns on 2026-12-09. Thus a ban or a key of an organization stays when the purge removes the person who created it.</p>
+  <p><strong>What the purge does.</strong> It deletes the principal row. The foreign keys then remove the row of its kind. They also remove all owned data with <code>CASCADE</code>, and they set each actor column to null (<a href="#STO-14">STO-14</a>). You confirmed <code>SET NULL</code> for actor columns on 2026-12-09. Thus a ban or a key of an organization stays when the purge removes the person who created it.</p>
   <p><strong>A purge is never automatic by default.</strong> The application can set a retention time. Then the maintenance call purges each row that was deleted before that time (<a href="#STO-9">STO-9</a>). The documentation says that a soft delete is not erasure under data-protection law, and that only a purge removes the personal data.</p>
   <p><strong>The main risk is a statement that does not examine <code>deleted_at</code>.</strong></p>
   <ul>
-    <li>An <code>xtask</code> check reads the SQL files. Each statement that reads a user or an organization must examine <code>deleted_at</code>, or be in a committed list of exceptions. The functions for restore, purge and the administrator list are such exceptions.</li>
+    <li>An <code>xtask</code> check reads the SQL files. Each statement that reads a user or an organization must examine <code>deleted_at</code> of the principal, or be in a committed list of exceptions. The functions for restore, purge and the administrator list are such exceptions.</li>
     <li>The conformance suite runs each repository function with a deleted user and with a deleted organization (<a href="09-assurance.html#QA-3">QA-3</a>).</li>
   </ul>
+  <p><strong>A table of the application can stop a purge</strong> (decided on 2026-12-12). We recommend <code>ON DELETE RESTRICT</code> for a foreign key from the application to <code>pqauth_principals</code> (<a href="#STO-20">STO-20</a>). The purge then fails with no change while rows of the application reference the principal. The error is <code>conflict</code>, and <code>plan_purge</code> cannot count these rows. Thus the application deletes its rows first, for example when it gets the <code>user_deleted</code> event or before it calls <code>purge</code>.</p>
   <p>The plan lifetime, the name of the permission and the retention setting are proposals that you accepted with the model.</p>
   <p class="alt"><b>Rejected</b> A deletion that removes the row at once (the earlier draft). <code>CASCADE</code> for actor columns at a purge. A purge that the server refuses while a row names the user as its actor.</p>
+</article>
+
+<article class="decision" id="STO-20">
+  <header><span class="id">STO-20</span><span class="chip agreed">Agreed</span><h3>A principal is the owner of data, and each owner has one row in a kernel table</h3></header>
+  <p>You decided this on 2026-12-12. A user, an organization, a team and a service account are principals. A table of the library or of the application can reference one principal. It does not have one column for each kind of owner.</p>
+<pre><code>pqauth_principals (kernel)
+  id          identifier, primary key (UUIDv7)
+  kind        text, not null      -- 'user', 'organization', ...
+  created_at  timestamp
+  deleted_at  timestamp, nullable -- the soft delete (STO-19)
+  UNIQUE (id, kind)
+
+pqauth_users
+  id    primary key
+  kind  text, not null, CHECK (kind = 'user')
+  FOREIGN KEY (id, kind) REFERENCES pqauth_principals (id, kind) ON DELETE CASCADE</code></pre>
+  <ul>
+    <li><strong>The row of a kind uses the identifier of its principal.</strong> The identifier of a user is the identifier of its principal. Thus each <code>user_id</code> foreign key stays as it is. The tables of sessions, credentials and factors do not change.</li>
+    <li><strong>The kernel does not list the kinds.</strong> <code>kind</code> is open text, and each feature has its own value. The kernel has <code>user</code>. A feature table references the kernel table, and the kernel table never references a feature table (<a href="#STO-6">STO-6</a>).</li>
+    <li><strong>The database binds a row to its kind.</strong> The table of each kind has a <code>kind</code> column with one permitted value and a composite foreign key to <code>(id, kind)</code>. Thus a user row cannot reference a principal of the kind <code>organization</code>.</li>
+    <li><strong>One batch writes the two rows.</strong> The batch inserts the principal first and then the row of its kind (<a href="#STO-3">STO-3</a>, <a href="#STO-14">STO-14</a>). A principal with no row of its kind is possible only after a defect, and it owns nothing.</li>
+    <li><strong>A table can accept only one kind.</strong> It adds an <code>owner_kind</code> column with a <code>CHECK</code>, and a composite foreign key to <code>(id, kind)</code>. Postgres, SQLite and D1 support composite foreign keys.</li>
+    <li><strong>The owner and the actor are different columns.</strong> <code>owner_id</code> is a principal: the row belongs to it, and the delete action is <code>CASCADE</code>. <code>created_by</code> is a user: that person did the action, and the delete action is <code>SET NULL</code>.</li>
+    <li><strong>The soft delete is on the principal.</strong> A query over owned data examines one column for each kind of owner (<a href="#STO-19">STO-19</a>).</li>
+  </ul>
+  <p><strong>The types in Rust.</strong> <code>pqauth-types</code> has <code>PrincipalId</code> and <code>PrincipalKind</code>. A <code>UserId</code> converts to a <code>PrincipalId</code> with no query. The enum for a credential that is not a session has the name <code>Bearer</code>, not <code>Principal</code>, so that one name has one meaning.</p>
+  <p><strong>The contract with the application.</strong> The table name <code>pqauth_principals</code> and its columns <code>id</code> and <code>kind</code> are a stable format. They do not change after version 1.0. A table of the application can have a foreign key to them (<a href="05-architecture.html#ARC-12">ARC-12</a>).</p>
+  <p>We recommend <code>ON DELETE RESTRICT</code> for that foreign key. Do not use <code>CASCADE</code> there without a review. A purge in pqauth then deletes the data of the application with no step in the code of the application.</p>
+  <p><strong>The kinds and their milestones.</strong> The kernel creates the table and the kind <code>user</code> in slice 1.1. The organizations feature adds <code>organization</code>. A team and a service account come in a later milestone, and each one is a row of its kind that also references its organization.</p>
+  <p class="why"><b>Why</b> The API keys had two tables because the api-keys feature had no table of an organization that it was permitted to reference (<a href="features/tokens.html#AKY-3">AKY-3</a>). An application had the same problem for a project that a user or an organization can own. One parent table removes the two problems, and a purge stays one delete.</p>
+  <p><strong>What this decision costs.</strong> Each user and each organization has one more row. The session statement has one more join. The table is a public format, so its shape cannot change after version 1.0.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-12) A closed list of kinds in a <code>CHECK</code> of the kernel table. A row of a kind with no binding to its kind. <code>deleted_at</code> on the table of each kind, or on the two tables. The table name <code>pqauth_owners</code>. A recommendation of <code>CASCADE</code> for the application.</p>
 </article>
 
 <article class="decision" id="STO-15">
@@ -483,18 +515,29 @@ impl SessionStore for PgStore {
 <h2>Kernel schema</h2>
 <p>The column types are the logical types from <a href="#STO-4">STO-4</a>. Each feature page specifies the tables of that feature.</p>
 
+<h3><code>pqauth_principals</code></h3>
+<div class="scroll"><table>
+<thead><tr><th>Column</th><th>Type</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td><code>id</code></td><td>identifier, primary key</td><td>UUIDv7 (<a href="#STO-20">STO-20</a>)</td></tr>
+<tr><td><code>kind</code></td><td>text</td><td>The kernel writes <code>user</code>. Unique together with <code>id</code>.</td></tr>
+<tr><td><code>created_at</code></td><td>timestamp</td><td></td></tr>
+<tr><td><code>deleted_at</code></td><td>timestamp, nullable</td><td>The time of the soft delete. Null for an active principal (<a href="#STO-19">STO-19</a>).</td></tr>
+</tbody></table></div>
+
 <h3><code>pqauth_users</code></h3>
 <div class="scroll"><table>
 <thead><tr><th>Column</th><th>Type</th><th>Notes</th></tr></thead>
 <tbody>
-<tr><td><code>id</code></td><td>identifier, primary key</td><td>UUIDv7</td></tr>
+<tr><td><code>id</code></td><td>identifier, primary key</td><td>The identifier of the principal of the user</td></tr>
+<tr><td><code>kind</code></td><td>text</td><td>Always <code>user</code>. With <code>id</code>, it is the foreign key to <code>pqauth_principals</code> (cascade).</td></tr>
 <tr><td><code>email</code></td><td>text, nullable</td><td>The address as the user typed it. The column is nullable because a provider can return no address (<a href="features/oauth-client.html#OAC-8">OAC-8</a>). Also, milestone 2 can add anonymous users and users with only a username. Upstream makes an email necessary and makes up placeholder addresses.</td></tr>
 <tr><td><code>email_normalized</code></td><td>text, nullable, unique</td><td>The lowercase form, for lookup</td></tr>
 <tr><td><code>email_verified_at</code></td><td>timestamp, nullable</td><td>The time of verification, not only a yes or no value</td></tr>
 <tr><td><code>name</code>, <code>image_url</code></td><td>text, nullable</td><td></td></tr>
 <tr><td><code>created_at</code>, <code>updated_at</code></td><td>timestamp</td><td></td></tr>
-<tr><td><code>deleted_at</code></td><td>timestamp, nullable</td><td>The time of the soft delete. Null for an active user (<a href="#STO-19">STO-19</a>).</td></tr>
 </tbody></table></div>
+<p>The user row has no <code>deleted_at</code> column. The time of the soft delete is on the principal.</p>
 
 <h3><code>pqauth_sessions</code></h3>
 <div class="scroll"><table>

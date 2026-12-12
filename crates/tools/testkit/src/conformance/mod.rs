@@ -19,17 +19,19 @@ mod challenges;
 mod devices;
 mod fixtures;
 mod join;
+mod principals;
 mod sessions;
 mod users;
 
 pub use challenges::*;
 pub use devices::*;
+pub use principals::*;
 pub use sessions::*;
 pub use users::*;
 
 use pqauth_core::Store;
 use pqauth_core::ports::BoxFuture;
-use pqauth_types::{ChallengeId, Timestamp, UserId};
+use pqauth_types::{ChallengeId, PrincipalId, PrincipalKind, Timestamp, UserId};
 
 /// A store that the conformance suite can examine, and its fixture (QA-3).
 ///
@@ -43,8 +45,23 @@ pub trait ConformanceStore {
     /// Gives the store under test.
     fn store(&self) -> &Self::Store;
 
-    /// Sets the `deleted_at` time of the user `id` to `at`. The other rows of the user stay.
+    /// Sets the `deleted_at` time of the principal of the user `id` to `at` (STO-19, STO-20).
+    /// The other rows of the user stay.
     fn mark_user_deleted(&self, id: UserId, at: Timestamp) -> BoxFuture<'_, ()>;
+
+    /// Gives the kind of the principal `id`, or `None` if the principal does not exist (STO-20).
+    fn principal_kind(&self, id: PrincipalId) -> BoxFuture<'_, Option<PrincipalKind>>;
+
+    /// Writes a principal row of the kind `kind`, then a user row with the identifier `id`,
+    /// with no repository function. Gives `true` if the store accepts the user row (STO-20).
+    fn insert_user_row_of_kind<'a>(
+        &'a self,
+        id: UserId,
+        kind: &'a PrincipalKind,
+    ) -> BoxFuture<'a, bool>;
+
+    /// Deletes the principal row `id`, as the purge does (STO-19, STO-20).
+    fn delete_principal(&self, id: PrincipalId) -> BoxFuture<'_, ()>;
 
     /// Reads the attempt count of the challenge `id`, also for a deleted user (STO-19).
     /// Gives `None` if the challenge does not exist.
@@ -106,4 +123,8 @@ pub const CASES: &[&str] = &[
     "ses_10_delete_device_deletes_only_a_device_of_the_user",
     "ses_11_delete_devices_deletes_each_device_of_the_user_only",
     "ses_10_deleting_a_device_deletes_its_pending_sign_ins",
+    "sto_20_create_user_writes_a_principal_of_the_kind_user_with_the_same_identifier",
+    "sto_3_a_user_with_a_duplicate_address_writes_no_principal",
+    "sto_20_the_store_refuses_a_user_row_whose_principal_has_a_different_kind",
+    "sto_20_deleting_the_principal_deletes_the_user_and_each_row_that_it_owns",
 ];

@@ -102,6 +102,15 @@ identifiers! {
     DeviceId;
     /// The identifier of an email message. It does not change on a retry (ADP-20).
     MessageId;
+    /// The identifier of a principal: an owner of data (STO-20).
+    PrincipalId;
+}
+
+/// The identifier of a user is the identifier of its principal (STO-20).
+impl From<UserId> for PrincipalId {
+    fn from(user: UserId) -> Self {
+        Self(user.0)
+    }
 }
 
 #[cfg(test)]
@@ -221,6 +230,21 @@ mod tests {
                 "text: {text:?}"
             );
         }
+    }
+
+    #[test]
+    fn sto_20_a_principal_identifier_is_an_identifier_with_a_text_form() {
+        assert_text_round_trip(0x5EED_2003, PrincipalId::new);
+        assert_json_round_trip(0x5EED_2004, PrincipalId::new);
+    }
+
+    #[test]
+    fn sto_20_a_user_identifier_converts_to_the_principal_identifier_with_the_same_value() {
+        let text = "0193a5e2-7c3b-7d4e-8f1a-2b3c4d5e6f70";
+        let user: UserId = text.parse().unwrap();
+        let principal = PrincipalId::from(user);
+        assert_eq!(principal.to_string(), text);
+        assert_eq!(principal, text.parse::<PrincipalId>().unwrap());
     }
 
     #[test]

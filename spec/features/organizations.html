@@ -206,7 +206,7 @@ Router::new()
 <div class="scroll"><table>
 <thead><tr><th>Table</th><th>Columns</th></tr></thead>
 <tbody>
-<tr><td><code>pqauth_organizations</code></td><td><code>id</code>, <code>name</code>, <code>slug</code> (unique), <code>logo_url</code>, <code>owner_count</code> (<a href="#ORG-4">ORG-4</a>), <code>created_at</code>, <code>updated_at</code>, <code>deleted_at</code> (nullable, <a href="../07-storage.html#STO-19">STO-19</a>)</td></tr>
+<tr><td><code>pqauth_organizations</code></td><td><code>id</code>, <code>name</code>, <code>slug</code> (unique), <code>logo_url</code>, <code>owner_count</code> (<a href="#ORG-4">ORG-4</a>), <code>created_at</code>, <code>updated_at</code>. The <code>id</code> is the identifier of its principal, and <code>kind</code> is always <code>organization</code> (<a href="../07-storage.html#STO-20">STO-20</a>). The time of the soft delete is on the principal (<a href="../07-storage.html#STO-19">STO-19</a>).</td></tr>
 <tr><td><code>pqauth_memberships</code></td><td><code>organization_id</code>, <code>user_id</code> (composite primary key, both cascade), <code>source</code> (manual, invitation, and later SSO or SCIM), <code>created_at</code></td></tr>
 <tr><td><code>pqauth_membership_roles</code></td><td><code>organization_id</code>, <code>user_id</code>, <code>role</code> (composite primary key)</td></tr>
 <tr><td><code>pqauth_invitations</code></td><td><code>id</code>, <code>organization_id</code>, <code>email_normalized</code>, <code>inviter_id</code>, <code>token_digest</code> (unique), <code>status</code>, <code>expires_at</code>, <code>created_at</code></td></tr>
