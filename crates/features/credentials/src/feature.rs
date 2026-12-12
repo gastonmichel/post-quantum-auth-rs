@@ -12,6 +12,7 @@ use pqauth_types::UserId;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::change::{ChangePassword, SetPassword, change_password, set_password};
 use crate::config::CredentialsConfig;
 use crate::reset::{
     CheckReset, RequestReset, ResetPassword, check_reset, request_reset, reset_password,
@@ -38,7 +39,7 @@ impl Credentials {
     }
 }
 
-static ROUTES: [Route; 6] = [
+static ROUTES: [Route; 8] = [
     Route {
         method: Method::Post,
         path: "/v1/sign-up/password",
@@ -154,6 +155,48 @@ static ROUTES: [Route; 6] = [
             )
         },
     },
+    Route {
+        method: Method::Post,
+        path: "/v1/password/change",
+        operation: ChangePassword::ID,
+        input: InputSource::Json,
+        requires: Requirement::FreshSession,
+        rate_class: RateClass::Credential,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<ChangePassword>(
+                "Changes the password, revokes the other sessions and rotates the session token.",
+                &[
+                    ErrorCode::Unauthenticated,
+                    ErrorCode::ReauthenticationRequired,
+                    ErrorCode::InvalidCredentials,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::RateLimited,
+                ],
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/password/set",
+        operation: SetPassword::ID,
+        input: InputSource::Json,
+        requires: Requirement::FreshSession,
+        rate_class: RateClass::Credential,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<SetPassword>(
+                "Sets a first password for an account that has no password.",
+                &[
+                    ErrorCode::Unauthenticated,
+                    ErrorCode::ReauthenticationRequired,
+                    ErrorCode::AlreadyExists,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::RateLimited,
+                ],
+            )
+        },
+    },
 ];
 
 impl Feature for Credentials {
@@ -197,6 +240,14 @@ impl Feature for Credentials {
                 CheckReset::ID => encode(check_reset(cx, store, &decode(input)?).await?),
                 ResetPassword::ID => {
                     let reply = reset_password(cx, &self.config, store, decode(input)?).await?;
+                    encode(reply)
+                }
+                ChangePassword::ID => {
+                    let reply = change_password(cx, &self.config, store, decode(input)?).await?;
+                    encode(reply)
+                }
+                SetPassword::ID => {
+                    let reply = set_password(cx, &self.config, store, decode(input)?).await?;
                     encode(reply)
                 }
                 _ => Err(AuthError::new(ErrorCode::NotFound)),

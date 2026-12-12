@@ -17,6 +17,7 @@ use pqauth_core::sessions::require;
 use pqauth_core::sign_in::{CHALLENGE_COOKIE, VerifyChallengeInput, verify_challenge};
 use pqauth_core::user::User;
 use pqauth_core::{Auth, Caller, Cx, ErrorCode, Store};
+use pqauth_credentials::change::{ChangePassword, SetPassword};
 use pqauth_credentials::reset::{CheckReset, RequestReset, ResetPassword};
 use pqauth_credentials::sign_in::SignIn;
 use pqauth_credentials::sign_up::SignUp;
@@ -428,4 +429,75 @@ pub async fn crd_5_scenario_a_reset_revokes_the_sessions_and_the_devices<
         reply.contains(r#""status":"challenge_required""#),
         "{reply}"
     );
+}
+
+/// Signs `browser` in as the user `n`, and confirms the device with the link of the outbox.
+async fn confirmed_sign_in<S: Store + CredentialStore + Clone>(
+    world: &World<S>,
+    browser: &mut Browser,
+    n: u8,
+) {
+    world.sign_in(browser, n, GOOD).await.unwrap();
+    let link = last_link(&world.messages().await, "DeviceConfirmation");
+    let id: ChallengeId = query(&link, "challenge").parse().unwrap();
+    let input = VerifyChallengeInput {
+        method: FactorKind::DeviceConfirmation,
+        token: Some(query(&link, "token")),
+    };
+    let cx = Cx::resolve(&world.auth, browser.caller()).await.unwrap();
+    let reply = verify_challenge(&cx, id, &input, RawInput { body: b"{}" })
+        .await
+        .unwrap();
+    browser.apply(reply.effects);
+    assert!(browser.session.is_some());
+}
+
+/// CRD-6, SES-3, SES-6: a password change revokes the other sessions, rotates the token of
+/// the request, and keeps the known devices. A user with a password cannot set a first one.
+pub async fn crd_6_scenario_a_change_revokes_the_other_sessions<
+    S: Store + CredentialStore + Clone,
+>(
+    store: S,
+) {
+    let world = World::new(store);
+    let user = world.password_user(1, true).await;
+    let mut browser = Browser::default();
+    confirmed_sign_in(&world, &mut browser, 1).await;
+    let mut other = Browser::default();
+    confirmed_sign_in(&world, &mut other, 1).await;
+    let before = browser.session.clone();
+    let new = "a new and long enough password";
+    let body = format!(r#"{{"current_password":"{GOOD}","new_password":"{new}"}}"#);
+    world
+        .call(&mut browser, ChangePassword::ID, &body)
+        .await
+        .unwrap();
+    assert!(browser.session.is_some());
+    assert_ne!(browser.session, before);
+    let now = world.now();
+    assert_eq!(
+        world.store.list_sessions(user.id, now).await.unwrap().len(),
+        1
+    );
+    assert_eq!(
+        world.store.list_devices(user.id, now).await.unwrap().len(),
+        2
+    );
+    assert_eq!(
+        world.call(&mut other, ChangePassword::ID, &body).await,
+        Err(ErrorCode::Unauthenticated)
+    );
+    let set = format!(r#"{{"password":"{new}"}}"#);
+    assert_eq!(
+        world.call(&mut browser, SetPassword::ID, &set).await,
+        Err(ErrorCode::AlreadyExists)
+    );
+    let mut third = Browser::default();
+    assert_eq!(
+        world.sign_in(&mut third, 1, GOOD).await,
+        Err(ErrorCode::InvalidCredentials)
+    );
+    let mut known = other;
+    let reply = world.sign_in(&mut known, 1, new).await.unwrap();
+    assert!(reply.contains(r#""status":"complete""#), "{reply}");
 }

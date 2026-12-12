@@ -12,6 +12,9 @@ use pqauth_core::Auth;
 use pqauth_core::device::{DEVICE_COOKIE, DeviceStore as _, KnownDevice};
 use pqauth_core::mail::OutboundEmail;
 use pqauth_core::ports::Clock as _;
+use pqauth_core::session::{
+    AuthMethod, MethodRecord, Session, SessionRows, SessionStore as _, Strength,
+};
 use pqauth_core::user::User;
 use pqauth_credentials::store::{CredentialStore as _, StoredPassword};
 use pqauth_credentials::{Credentials, CredentialsConfig};
@@ -19,7 +22,7 @@ use pqauth_crypto::password::Argon2Params;
 use pqauth_crypto::token::{self, TokenKind};
 use pqauth_http::{AuthService, Buffered, ClientAddressSource, PeerAddress};
 use pqauth_testkit::{FakeEntropy, TestPorts, fixtures, now_or_never};
-use pqauth_types::{DeviceId, Email, Secret, Timestamp, UserId};
+use pqauth_types::{DeviceId, Email, Secret, SessionId, Timestamp, UserId};
 
 /// The address of the test client.
 pub const CLIENT: &str = "192.0.2.10";
@@ -216,6 +219,51 @@ impl World {
             .unwrap();
         let mut browser = Browser::default();
         browser.cookies.insert(String::from(DEVICE_COOKIE), token);
+        browser
+    }
+
+    /// Gives a browser with a fresh session of `user`, with the method `password` (SES-5).
+    /// The session row comes directly from the store.
+    pub fn session_browser(&self, user: UserId, n: u8) -> Browser {
+        let parsed = token::generate(
+            TokenKind::Session,
+            &FakeEntropy::with_seed(1_000 + u64::from(n)),
+        )
+        .unwrap();
+        let now = self.now();
+        let later = Timestamp::from_unix_micros(now.unix_micros() + 86_400_000_000).unwrap();
+        let session = Session {
+            id: SessionId::new(now, [n; 10]).unwrap(),
+            user_id: user,
+            created_at: now,
+            last_seen_at: now,
+            idle_expires_at: later,
+            absolute_expires_at: later,
+            authenticated_at: now,
+            assurance: 1,
+            fresh_assurance: 1,
+            classical: false,
+            persistent: true,
+            ip: None,
+            user_agent: None,
+        };
+        let rows = SessionRows {
+            session,
+            token_digest: token::digest(&parsed),
+            methods: vec![MethodRecord {
+                method: AuthMethod::Password,
+                strength: Strength::Symmetric,
+                at: now,
+            }],
+        };
+        now_or_never(self.ports.store.create_session(&rows))
+            .unwrap()
+            .unwrap();
+        let mut browser = Browser::default();
+        browser.cookies.insert(
+            String::from("__Host-pqauth.session"),
+            parsed.expose_secret().to_owned(),
+        );
         browser
     }
 

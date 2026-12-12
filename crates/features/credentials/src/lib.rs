@@ -12,6 +12,7 @@
     )
 )]
 
+pub mod change;
 mod config;
 mod feature;
 pub mod policy;
