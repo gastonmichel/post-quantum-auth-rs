@@ -1,12 +1,12 @@
 {
-  "db_name": "PostgreSQL",
-  "query": "-- Lists the live sessions of a user that is not deleted, each with its methods,\n-- in one statement with a join (STO-15, STO-19). One row for each method, and one\n-- row with null method columns for a session with no method.\n-- Parameters: $1 the user, $2 the time now.\nSELECT\n    s.id, s.user_id, s.created_at, s.last_seen_at, s.idle_expires_at,\n    s.absolute_expires_at, s.authenticated_at, s.assurance, s.fresh_assurance,\n    s.classical, s.persistent, host(s.ip) AS \"ip?\", s.user_agent,\n    m.method AS \"method?\", m.strength AS \"strength?\", m.at AS \"method_at?\"\nFROM pqauth_sessions AS s\nJOIN pqauth_users AS u ON u.id = s.user_id\nLEFT JOIN pqauth_session_methods AS m ON m.session_id = s.id\nWHERE s.user_id = $1\n    AND u.deleted_at IS NULL\n    AND s.idle_expires_at > $2\n    AND s.absolute_expires_at > $2\nORDER BY s.id, m.method\n",
+  "db_name": "SQLite",
+  "query": "-- Lists the live sessions of a user that is not deleted, each with its methods,\n-- in one statement with a join (STO-15, STO-19, STO-20). One row for each method, and one\n-- row with null method columns for a session with no method.\n-- Parameters: ? the user, ? the time now, ? the time now.\nSELECT\n    s.id, s.user_id, s.created_at, s.last_seen_at, s.idle_expires_at,\n    s.absolute_expires_at, s.authenticated_at, s.assurance, s.fresh_assurance,\n    s.classical, s.persistent, s.ip, s.user_agent,\n    m.method AS \"method?\", m.strength AS \"strength?\", m.at AS \"method_at?\"\nFROM pqauth_sessions AS s\nJOIN pqauth_users AS u ON u.id = s.user_id\nJOIN pqauth_principals AS pr ON pr.id = u.id\nLEFT JOIN pqauth_session_methods AS m ON m.session_id = s.id\nWHERE s.user_id = ?\n    AND pr.deleted_at IS NULL\n    AND s.idle_expires_at > ?\n    AND s.absolute_expires_at > ?\nORDER BY s.id, m.method\n",
   "describe": {
     "columns": [
       {
-        "ordinal": 0,
         "name": "id",
-        "type_info": "Uuid",
+        "ordinal": 0,
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "pqauth_sessions",
@@ -15,9 +15,9 @@
         }
       },
       {
-        "ordinal": 1,
         "name": "user_id",
-        "type_info": "Uuid",
+        "ordinal": 1,
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "pqauth_sessions",
@@ -26,9 +26,9 @@
         }
       },
       {
-        "ordinal": 2,
         "name": "created_at",
-        "type_info": "Timestamptz",
+        "ordinal": 2,
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "pqauth_sessions",
@@ -37,9 +37,9 @@
         }
       },
       {
-        "ordinal": 3,
         "name": "last_seen_at",
-        "type_info": "Timestamptz",
+        "ordinal": 3,
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "pqauth_sessions",
@@ -48,9 +48,9 @@
         }
       },
       {
-        "ordinal": 4,
         "name": "idle_expires_at",
-        "type_info": "Timestamptz",
+        "ordinal": 4,
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "pqauth_sessions",
@@ -59,9 +59,9 @@
         }
       },
       {
-        "ordinal": 5,
         "name": "absolute_expires_at",
-        "type_info": "Timestamptz",
+        "ordinal": 5,
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "pqauth_sessions",
@@ -70,9 +70,9 @@
         }
       },
       {
-        "ordinal": 6,
         "name": "authenticated_at",
-        "type_info": "Timestamptz",
+        "ordinal": 6,
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "pqauth_sessions",
@@ -81,9 +81,9 @@
         }
       },
       {
-        "ordinal": 7,
         "name": "assurance",
-        "type_info": "Int2",
+        "ordinal": 7,
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "pqauth_sessions",
@@ -92,9 +92,9 @@
         }
       },
       {
-        "ordinal": 8,
         "name": "fresh_assurance",
-        "type_info": "Int2",
+        "ordinal": 8,
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "pqauth_sessions",
@@ -103,9 +103,9 @@
         }
       },
       {
-        "ordinal": 9,
         "name": "classical",
-        "type_info": "Bool",
+        "ordinal": 9,
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "pqauth_sessions",
@@ -114,9 +114,9 @@
         }
       },
       {
-        "ordinal": 10,
         "name": "persistent",
-        "type_info": "Bool",
+        "ordinal": 10,
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "pqauth_sessions",
@@ -125,14 +125,19 @@
         }
       },
       {
+        "name": "ip",
         "ordinal": 11,
-        "name": "ip?",
         "type_info": "Text",
-        "origin": "Expression"
+        "origin": {
+          "Table": {
+            "table": "pqauth_sessions",
+            "name": "ip"
+          }
+        }
       },
       {
-        "ordinal": 12,
         "name": "user_agent",
+        "ordinal": 12,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -142,8 +147,8 @@
         }
       },
       {
-        "ordinal": 13,
         "name": "method?",
+        "ordinal": 13,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -153,8 +158,8 @@
         }
       },
       {
-        "ordinal": 14,
         "name": "strength?",
+        "ordinal": 14,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -164,9 +169,9 @@
         }
       },
       {
-        "ordinal": 15,
         "name": "method_at?",
-        "type_info": "Timestamptz",
+        "ordinal": 15,
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "pqauth_session_methods",
@@ -176,10 +181,7 @@
       }
     ],
     "parameters": {
-      "Left": [
-        "Uuid",
-        "Timestamptz"
-      ]
+      "Right": 3
     },
     "nullable": [
       false,
@@ -193,12 +195,12 @@
       false,
       false,
       false,
-      null,
       true,
-      false,
-      false,
-      false
+      true,
+      true,
+      true,
+      true
     ]
   },
-  "hash": "4b883a3a8c3e39ae6505664b30b7c8c720239bf88d8abca21df1d6364673d789"
+  "hash": "86b574c0d8ee632b8e3f5abe66192c756aa0c2cb81e1cc98bb6082c1669c9a53"
 }

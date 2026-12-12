@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes a new user and its principal in one statement (ARC-13, STO-3, STO-20).\n-- The statement inserts the principal first and then the user row. A duplicate\n-- identifier or address aborts the statement, and no row stays.\n-- Parameters: $1 the identifier, $2 the address, $3 its lowercase form,\n-- $4 the time of the verification, $5 the name, $6 the time of creation.\nWITH principal AS (\n    INSERT INTO pqauth_principals (id, kind, created_at)\n    VALUES ($1, 'user', $6)\n    RETURNING id\n)\nINSERT INTO pqauth_users (\n    id, kind, email, email_normalized, email_verified_at, name, created_at, updated_at\n)\nVALUES ((SELECT id FROM principal), 'user', $2, $3, $4, $5, $6, $6)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7a593791c594d2d4ea0012a2bb1ad6398dd56c2a5440e931c0d82814c21af7de"
+}

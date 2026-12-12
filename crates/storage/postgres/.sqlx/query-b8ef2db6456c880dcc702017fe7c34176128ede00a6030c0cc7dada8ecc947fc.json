@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Claims a challenge with one conditional update (ARC-6, STO-3).\n-- Exactly one caller changes the row. The count of affected rows tells the winner.\n-- The statement does not claim a challenge of a deleted user (STO-19, STO-20).\n-- Parameters: $1 the identifier, $2 the time now.\nUPDATE pqauth_challenges\nSET consumed_at = $2\nWHERE id = $1\n    AND consumed_at IS NULL\n    AND expires_at > $2\n    AND (\n        user_id IS NULL\n        OR EXISTS (\n            SELECT 1 FROM pqauth_principals AS pr\n            WHERE pr.id = pqauth_challenges.user_id AND pr.deleted_at IS NULL\n        )\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b8ef2db6456c880dcc702017fe7c34176128ede00a6030c0cc7dada8ecc947fc"
+}

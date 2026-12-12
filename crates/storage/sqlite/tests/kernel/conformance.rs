@@ -5,7 +5,7 @@ use core::future::Future;
 use pqauth_core::ports::BoxFuture;
 use pqauth_store_sqlite::SqliteStore;
 use pqauth_testkit::conformance::ConformanceStore;
-use pqauth_types::{ChallengeId, Timestamp, UserId};
+use pqauth_types::{ChallengeId, PrincipalId, PrincipalKind, Timestamp, UserId};
 use sqlx::SqlitePool;
 
 use crate::support::{memory_pool, run};
@@ -45,6 +45,71 @@ impl ConformanceStore for Case {
                     .unwrap();
             attempts.map(|count| u32::try_from(count).unwrap())
         })
+    }
+
+    fn principal_kind(&self, id: PrincipalId) -> BoxFuture<'_, Option<PrincipalKind>> {
+        Box::pin(async move {
+            let kind: Option<String> =
+                sqlx::query_scalar(include_str!("../sql/principal_kind.sql"))
+                    .bind(id.to_string())
+                    .fetch_optional(&self.pool)
+                    .await
+                    .unwrap();
+            kind.map(|kind| kind.parse().unwrap())
+        })
+    }
+
+    fn insert_user_row_of_kind<'a>(
+        &'a self,
+        id: UserId,
+        kind: &'a PrincipalKind,
+    ) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            sqlx::query(include_str!("../sql/principal_insert.sql"))
+                .bind(id.to_string())
+                .bind(kind.as_str())
+                .bind(0_i64)
+                .execute(&self.pool)
+                .await
+                .unwrap();
+            let result = sqlx::query(include_str!("../sql/user_row_insert.sql"))
+                .bind(id.to_string())
+                .bind(0_i64)
+                .bind(0_i64)
+                .execute(&self.pool)
+                .await;
+            accepted(result)
+        })
+    }
+
+    fn delete_principal(&self, id: PrincipalId) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            let result = sqlx::query(include_str!("../sql/principal_delete.sql"))
+                .bind(id.to_string())
+                .execute(&self.pool)
+                .await
+                .unwrap();
+            assert_eq!(result.rows_affected(), 1);
+        })
+    }
+}
+
+/// Gives `true` for a write that the database accepted, and `false` for a write that a
+/// foreign key refused. Any other error is a failure of the test.
+fn accepted<T>(result: Result<T, sqlx::Error>) -> bool {
+    match result {
+        Ok(_) => true,
+        Err(error) => {
+            let kind = error
+                .as_database_error()
+                .map(sqlx::error::DatabaseError::kind);
+            assert_eq!(
+                kind,
+                Some(sqlx::error::ErrorKind::ForeignKeyViolation),
+                "{error}"
+            );
+            false
+        }
     }
 }
 
@@ -113,4 +178,8 @@ pqauth_testkit::store_conformance! { harness;
     #[test] fn ses_10_delete_device_deletes_only_a_device_of_the_user;
     #[test] fn ses_11_delete_devices_deletes_each_device_of_the_user_only;
     #[test] fn ses_10_deleting_a_device_deletes_its_pending_sign_ins;
+    #[test] fn sto_20_create_user_writes_a_principal_of_the_kind_user_with_the_same_identifier;
+    #[test] fn sto_3_a_user_with_a_duplicate_address_writes_no_principal;
+    #[test] fn sto_20_the_store_refuses_a_user_row_whose_principal_has_a_different_kind;
+    #[test] fn sto_20_deleting_the_principal_deletes_the_user_and_each_row_that_it_owns;
 }

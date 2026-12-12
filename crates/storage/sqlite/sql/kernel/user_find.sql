@@ -1,5 +1,6 @@
--- Finds a user that is not deleted (STO-19).
+-- Finds a user whose principal is not deleted (STO-19, STO-20).
 -- Parameters: ? the identifier of the user.
-SELECT id, email, email_verified_at, name
-FROM pqauth_users
-WHERE id = ? AND deleted_at IS NULL
+SELECT u.id, u.email, u.email_verified_at, u.name
+FROM pqauth_users AS u
+JOIN pqauth_principals AS pr ON pr.id = u.id
+WHERE u.id = ? AND pr.deleted_at IS NULL

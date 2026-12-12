@@ -1,4 +1,4 @@
-//! `UserStore` on SQLite (ARC-13, STO-19).
+//! `UserStore` on SQLite (ARC-13, STO-19, STO-20).
 
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
@@ -36,6 +36,13 @@ impl UserStore for SqliteStore {
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(async move {
             let created_at = created_at.unix_micros();
+            // One batch: the principal row, then the user row (STO-3, STO-20). A constraint
+            // violation drops the transaction, and no row stays.
+            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
+            sqlx::query_file!("sql/kernel/principal_create.sql", text(user.id), created_at,)
+                .execute(&mut *transaction)
+                .await
+                .map_err(|e| store_error(&e))?;
             sqlx::query_file!(
                 "sql/kernel/user_create.sql",
                 text(user.id),
@@ -46,10 +53,10 @@ impl UserStore for SqliteStore {
                 created_at,
                 created_at,
             )
-            .execute(&self.pool)
+            .execute(&mut *transaction)
             .await
             .map_err(|e| store_error(&e))?;
-            Ok(())
+            transaction.commit().await.map_err(|e| store_error(&e))
         })
     }
 }

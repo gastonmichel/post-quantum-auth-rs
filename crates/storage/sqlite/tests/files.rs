@@ -100,11 +100,12 @@ fn sto_19_each_statement_that_reads_a_user_examines_deleted_at() {
     let mut users = 0;
     for file in statement_files() {
         let code = code(&file);
-        if !code.contains("pqauth_users") {
+        // The deleted_at column is on the principal of the user (STO-20).
+        if !code.contains("pqauth_users") && !code.contains("pqauth_principals") {
             continue;
         }
         users += 1;
-        let examined = code.contains("deleted_at IS NULL");
+        let examined = code.contains("pqauth_principals") && code.contains("deleted_at IS NULL");
         assert!(
             examined != exceptions.contains(&file.as_str()),
             "{file}: examine deleted_at, or put the file in the list (but not both)"
@@ -142,7 +143,8 @@ fn sto_1_the_store_crate_has_no_tls_feature_and_no_runtime_feature_of_its_own() 
 
 /// The SQLite files that are not a Postgres file. SQLite cannot write two tables in
 /// one statement. Thus a batch of STO-2 runs these files in one transaction.
-const SQLITE_ONLY: [&str; 3] = [
+const SQLITE_ONLY: [&str; 4] = [
+    "kernel/principal_create.sql",
     "kernel/session_method_create.sql",
     "kernel/session_method_upsert.sql",
     "kernel/transaction_begin.sql",

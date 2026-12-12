@@ -64,4 +64,8 @@ pqauth_testkit::store_conformance! { harness;
     #[test] fn ses_10_delete_device_deletes_only_a_device_of_the_user;
     #[test] fn ses_11_delete_devices_deletes_each_device_of_the_user_only;
     #[test] fn ses_10_deleting_a_device_deletes_its_pending_sign_ins;
+    #[test] fn sto_20_create_user_writes_a_principal_of_the_kind_user_with_the_same_identifier;
+    #[test] fn sto_3_a_user_with_a_duplicate_address_writes_no_principal;
+    #[test] fn sto_20_the_store_refuses_a_user_row_whose_principal_has_a_different_kind;
+    #[test] fn sto_20_deleting_the_principal_deletes_the_user_and_each_row_that_it_owns;
 }
