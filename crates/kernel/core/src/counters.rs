@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::ports::{Clock, KeyValue};
+use crate::ports::{self, Clock, KeyValue};
 
 /// The maximum count of keys in the local counters.
 pub(crate) const LOCAL_CAPACITY: usize = 10_000;
@@ -52,12 +52,13 @@ impl Counters {
         }
     }
 
-    /// Adds one to the counter of `key` and gives the new count.
-    pub(crate) async fn increment(&self, key: &str, window: Duration) -> Counted<u64> {
+    /// Adds one to the counter of `key` and gives the new count and the time
+    /// that remains in the window.
+    pub(crate) async fn increment(&self, key: &str, window: Duration) -> Counted<ports::Counted> {
         if let Some(shared) = &self.shared {
-            if let Ok(counted) = shared.increment(key, window).await {
+            if let Ok(value) = shared.increment(key, window).await {
                 return Counted {
-                    value: counted.count,
+                    value,
                     outage: self.stopped(true),
                 };
             }
@@ -168,7 +169,7 @@ impl Local {
         f(&mut entries, now)
     }
 
-    fn increment(&self, key: &str, window: Duration) -> u64 {
+    fn increment(&self, key: &str, window: Duration) -> ports::Counted {
         self.with_entries(key, true, |entries, now| {
             let entry = entries.entry(key.to_owned()).or_insert_with(|| Entry {
                 value: 0_u64.to_be_bytes().to_vec(),
@@ -178,7 +179,10 @@ impl Local {
                 .map_or(0, u64::from_be_bytes)
                 .saturating_add(1);
             entry.value = count.to_be_bytes().to_vec();
-            count
+            ports::Counted {
+                count,
+                remaining: entry.expires_at.saturating_sub(now),
+            }
         })
     }
 
@@ -252,10 +256,10 @@ mod tests {
     #[test]
     fn sto_8_the_window_of_a_local_counter_starts_at_the_first_increment() {
         let (clock, local) = local(8);
-        assert_eq!(local.increment("c", Duration::from_secs(60)), 1);
+        assert_eq!(local.increment("c", Duration::from_secs(60)).count, 1);
         clock.0.store(1_059, Ordering::SeqCst);
-        assert_eq!(local.increment("c", Duration::from_secs(60)), 2);
+        assert_eq!(local.increment("c", Duration::from_secs(60)).count, 2);
         clock.0.store(1_060, Ordering::SeqCst);
-        assert_eq!(local.increment("c", Duration::from_secs(60)), 1);
+        assert_eq!(local.increment("c", Duration::from_secs(60)).count, 1);
     }
 }

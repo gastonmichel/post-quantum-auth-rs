@@ -242,6 +242,80 @@ fn sto_8_when_the_store_is_not_available_the_instance_uses_its_own_counters() {
     assert_eq!(results[5], Err(ErrorCode::RateLimited));
 }
 
+#[test]
+fn arc_7_retry_after_is_the_time_that_remains_in_the_window() {
+    let store = |world: &World| MemoryKeyValue::new(Arc::new(world.ports.clock.clone()));
+    let first = World::new();
+    let shared = World::with_ports(first.ports.clone(), |builder| {
+        builder.key_value(store(&first))
+    });
+    for world in [&shared, &World::with(|builder| builder.key_value(Down))] {
+        burst(world, "192.0.2.7", RateClass::Credential, 5);
+        world.advance(Duration::from_millis(20_500));
+        let error = address(world, from("192.0.2.7"), RateClass::Credential).unwrap_err();
+        assert_eq!(error.retry_after(), Some(Duration::from_millis(39_500)));
+        let error = identifier_error(world, "ada@example.com", 11);
+        assert_eq!(error.retry_after(), Some(MINUTE));
+    }
+}
+
+/// A key-value port that gives a count over each limit and no time that remains.
+struct Ended;
+
+impl KeyValue for Ended {
+    fn get<'a>(&'a self, _key: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, KvError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn set<'a>(
+        &'a self,
+        _key: &'a str,
+        _value: &'a [u8],
+        _ttl: Duration,
+    ) -> BoxFuture<'a, Result<(), KvError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn delete<'a>(&'a self, _key: &'a str) -> BoxFuture<'a, Result<(), KvError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn increment<'a>(
+        &'a self,
+        _key: &'a str,
+        _window: Duration,
+    ) -> BoxFuture<'a, Result<Counted, KvError>> {
+        Box::pin(async {
+            Ok(Counted {
+                count: u64::MAX,
+                remaining: Duration::ZERO,
+            })
+        })
+    }
+}
+
+#[test]
+fn arc_7_retry_after_is_a_minimum_of_one_second() {
+    let world = World::with(|builder| builder.key_value(Ended));
+    let error = address(&world, from("192.0.2.7"), RateClass::Credential).unwrap_err();
+    assert_eq!(error.retry_after(), Some(Duration::from_secs(1)));
+}
+
+/// Sends `count` requests for `name` from different addresses, and gives the last error.
+fn identifier_error(world: &World, name: &str, count: u8) -> AuthError {
+    (0..count)
+        .filter_map(|n| {
+            now_or_never(limit_identifier(
+                &world.cx(from(&format!("192.0.2.{n}"))),
+                name,
+            ))
+            .unwrap()
+            .err()
+        })
+        .last()
+        .unwrap()
+}
+
 fn recipient(world: &World, address: &str) -> bool {
     now_or_never(limit_recipient(&world.cx(from("192.0.2.7")), address)).unwrap()
 }

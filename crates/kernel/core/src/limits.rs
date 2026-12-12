@@ -158,8 +158,10 @@ fn group(address: IpAddr) -> String {
 async fn count(cx: &Cx<'_>, key: &str, limit: Limit, scope: LimitScope) -> Result<(), AuthError> {
     let counted = cx.auth().counters().increment(key, limit.window).await;
     let counted = alert(cx, counted).await;
-    if counted > limit.max {
-        return Err(refuse(cx, scope, limit.window).await);
+    if counted.count > limit.max {
+        // ARC-7: Retry-After is the time that remains in the window, with a minimum of 1 second.
+        let retry_after = counted.remaining.max(Duration::from_secs(1));
+        return Err(refuse(cx, scope, retry_after).await);
     }
     Ok(())
 }
@@ -217,7 +219,7 @@ pub async fn limit_recipient(cx: &Cx<'_>, address: &str) -> bool {
     let limit = cx.auth().rate_limits().recipient;
     let key = format!("pqauth:rate:recipient:{}", normalized(address));
     let counted = cx.auth().counters().increment(&key, limit.window).await;
-    alert(cx, counted).await <= limit.max
+    alert(cx, counted).await.count <= limit.max
 }
 
 /// Counts one wrong password for `identifier` (ARC-7).
@@ -249,7 +251,7 @@ pub async fn count_password_failure(
         .counters()
         .increment(&format!("pqauth:failures:{identifier}"), policy.window)
         .await;
-    if alert(cx, failures).await >= policy.failures {
+    if alert(cx, failures).await.count >= policy.failures {
         let now = now(cx.auth())?;
         let key = format!("pqauth:lock:{identifier}");
         if lock_end(cx, &key, now).await.is_some() {
@@ -263,7 +265,7 @@ pub async fn count_password_failure(
             .counters()
             .increment(&format!("pqauth:lock-claim:{identifier}"), policy.duration)
             .await;
-        if alert(cx, claim).await != 1 {
+        if alert(cx, claim).await.count != 1 {
             return Ok(());
         }
         let end = after(now, policy.duration)?;
