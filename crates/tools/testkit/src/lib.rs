@@ -21,7 +21,7 @@ mod events;
 mod future;
 mod http;
 mod key_value;
-mod mail;
+pub mod mail;
 mod spawner;
 mod store;
 mod time;

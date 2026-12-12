@@ -14,6 +14,7 @@ members = [
     "crates/storage/sqlite",
     "crates/storage/d1",
     "crates/runtime/tokio",
+    "crates/mail/core",
     "crates/adapters/workers",
     "crates/pqauth",
     "crates/tools/testkit",
@@ -58,6 +59,7 @@ pqauth-codec = { path = "crates/foundation/codec", version = "0.0.0" }
 pqauth-crypto = { path = "crates/foundation/crypto", version = "0.0.0" }
 pqauth-core = { path = "crates/kernel/core", version = "0.0.0" }
 pqauth-store-sql = { path = "crates/kernel/store-sql", version = "0.0.0" }
+pqauth-mail = { path = "crates/mail/core", version = "0.0.0" }
 pqauth-testkit = { path = "crates/tools/testkit", version = "0.0.0" }
 
 [workspace.lints.rust]

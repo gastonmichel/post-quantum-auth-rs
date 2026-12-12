@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 pqauth-core.workspace = true
+pqauth-mail.workspace = true
 pqauth-types.workspace = true
 
 [lints]
