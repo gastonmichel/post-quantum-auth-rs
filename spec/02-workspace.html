@@ -197,7 +197,7 @@ pedantic = { level = "warn", priority = -1 }</code></pre>
   <tbody>
   <tr><td><code>x86_64-unknown-linux-gnu</code>, <code>aarch64-unknown-linux-gnu</code></td><td>all</td><td>RustCrypto</td><td>build, test</td></tr>
   <tr><td><code>aarch64-apple-darwin</code>, <code>x86_64-pc-windows-msvc</code></td><td>none</td><td>RustCrypto</td><td>No CI job. We expect that the crates build and operate on these targets, because no first-party code is specific to an operating system. The documentation says that CI does not test them. You confirmed this on 2026-12-09.</td></tr>
-  <tr><td><code>wasm32-unknown-unknown</code></td><td>foundation, kernel, features, interop, Workers adapters, D1 and KV stores</td><td>RustCrypto</td><td>build, and integration tests in a local Workers runtime, on a Linux runner</td></tr>
+  <tr><td><code>wasm32-unknown-unknown</code></td><td>foundation, kernel, features, mail, interop, Workers adapters, D1 and KV stores</td><td>RustCrypto</td><td>build, and integration tests in a local Workers runtime, on a Linux runner</td></tr>
   </tbody></table></div>
   <p>Each part of this record follows from a decision that you made: CI only on Linux (2026-12-08), the two targets with no CI job (2026-12-09), the backend (<a href="04-cryptography.html#CRY-1">CRY-1</a>) and the MSRV (<a href="#WS-4">WS-4</a>). Thus the record is agreed.</p>
 </article>
