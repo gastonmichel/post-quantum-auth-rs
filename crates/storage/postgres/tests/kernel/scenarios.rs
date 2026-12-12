@@ -1,0 +1,22 @@
+//! The scenarios of the credentials feature on Postgres (QA-4).
+
+use core::future::Future;
+
+use pqauth_store_postgres::PgStore;
+
+use crate::support::{TestDatabase, run};
+
+/// Runs a scenario on a new copy of the migrated template.
+fn harness<F: Future<Output = ()>>(case: impl FnOnce(PgStore) -> F) {
+    let database = TestDatabase::migrated("qa_4");
+    run(async {
+        let pool = database.pool().await;
+        case(PgStore::new(pool)).await;
+    });
+}
+
+pqauth_testkit::credential_scenarios! { harness;
+    #[test] fn crd_4_scenario_sign_up_verify_and_sign_in;
+    #[test] fn ses_11_scenario_a_deny_locks_the_password;
+    #[test] fn ses_11_scenario_an_unverified_address_gets_a_new_link;
+}

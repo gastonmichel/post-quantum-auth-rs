@@ -23,6 +23,7 @@ mod future;
 mod http;
 mod key_value;
 pub mod mail;
+pub mod scenarios;
 mod spawner;
 mod store;
 mod time;
@@ -69,6 +70,31 @@ macro_rules! store_conformance {
             let mut listed = vec![$(stringify!($name)),+];
             listed.sort_unstable();
             let mut cases = $crate::conformance::CASES.to_vec();
+            cases.sort_unstable();
+            assert_eq!(listed, cases);
+        }
+    };
+}
+
+/// Runs each case of [`scenarios`] with `$harness`, and checks that the list names each
+/// case (QA-4).
+///
+/// `$harness` takes a function that gets the store and gives a future.
+#[macro_export]
+macro_rules! credential_scenarios {
+    ($harness:path; $(#[test] fn $name:ident;)+) => {
+        $(
+            #[test]
+            fn $name() {
+                $harness(|store| $crate::scenarios::$name(store));
+            }
+        )+
+
+        #[test]
+        fn qa_4_the_store_runs_each_scenario_of_the_credentials_feature() {
+            let mut listed = vec![$(stringify!($name)),+];
+            listed.sort_unstable();
+            let mut cases = $crate::scenarios::SCENARIOS.to_vec();
             cases.sort_unstable();
             assert_eq!(listed, cases);
         }

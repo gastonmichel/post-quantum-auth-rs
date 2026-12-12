@@ -214,7 +214,7 @@ fn arc_7_an_identifier_with_no_account_gets_the_same_lock() {
     world.ports.clock.advance(Duration::from_mins(2));
     let response = sign_in_from(&world, 20, "nobody@example.com", GOOD);
     assert_eq!(problem(&response), (429, String::from("rate_limited")));
-    assert!(world.messages().is_empty());
+    assert_eq!(world.messages(), []);
 }
 
 #[test]
@@ -339,7 +339,7 @@ fn ses_11_a_correct_password_for_an_unverified_address_sends_the_verification_li
         problem(&response),
         (401, String::from("invalid_credentials"))
     );
-    assert!(world.messages().is_empty());
+    assert_eq!(world.messages(), []);
     let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
     assert_eq!(
         problem(&response),
