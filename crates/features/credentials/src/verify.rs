@@ -123,8 +123,22 @@ pub async fn verify_email(
     }
     check_breach(cx, config, &password).await?;
     let hash = hash_password(auth, config.argon2, &password).await?;
-    if !auth.store().claim_challenge(challenge.id, now).await? {
-        return Err(AuthError::new(ErrorCode::ChallengeConsumed));
+    // CRD-4: the breach check and the hash take time. Thus the claim reads the clock again.
+    let claimed_at = crate::support::now(auth)?;
+    if !auth
+        .store()
+        .claim_challenge(challenge.id, claimed_at)
+        .await?
+    {
+        let found = store
+            .find_pending_sign_up(&token::digest(&link_token))
+            .await?;
+        let expired = found.is_some_and(|(row, _)| row.expires_at <= claimed_at);
+        return Err(AuthError::new(if expired {
+            ErrorCode::ChallengeExpired
+        } else {
+            ErrorCode::ChallengeConsumed
+        }));
     }
     let new = NewUser {
         email: Some(pending.email.clone()),

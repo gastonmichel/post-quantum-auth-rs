@@ -330,3 +330,70 @@ fn pol_8_the_debug_form_of_the_verification_input_hides_the_secrets() {
     assert!(!text.contains("secret-token"), "{text}");
     assert!(!text.contains(GOOD), "{text}");
 }
+
+/// The action that [`Waiting`] runs during the breach check.
+type Action = Arc<Mutex<Option<Box<dyn Fn() + Send + Sync>>>>;
+
+/// A breach checker that runs an action during the check, as a slow checker lets other
+/// requests and the clock move on. It finds no password.
+struct Waiting(Action);
+
+impl pqauth_core::breach::BreachChecker for Waiting {
+    fn is_breached<'a>(
+        &'a self,
+        _password: &'a Secret<String>,
+    ) -> BoxFuture<'a, Result<bool, pqauth_core::breach::BreachCheckError>> {
+        if let Some(action) = self.0.lock().unwrap().as_ref() {
+            action();
+        }
+        Box::pin(async { Ok(false) })
+    }
+}
+
+/// A world with the checker [`Waiting`], and the slot of its action.
+fn waiting_world() -> (World, Action) {
+    let action: Action = Arc::new(Mutex::new(None));
+    let slot = action.clone();
+    let world = World::with(
+        |config| config,
+        move |builder| builder.breach_checker(Waiting(slot)),
+    );
+    (world, action)
+}
+
+#[test]
+fn crd_4_a_token_that_expires_during_the_breach_check_creates_no_user() {
+    let (world, action) = waiting_world();
+    let (mut browser, token) = signed_up(&world);
+    world
+        .ports
+        .clock
+        .advance(core::time::Duration::from_mins(59));
+    let clock = world.ports.clock.clone();
+    *action.lock().unwrap() = Some(Box::new(move || {
+        clock.advance(core::time::Duration::from_mins(2));
+    }));
+    let response = browser.post(&world, VERIFY, &body(&token, GOOD));
+    assert_eq!(problem(&response), (410, String::from("challenge_expired")));
+    assert!(find_user(&world).is_none());
+}
+
+#[test]
+fn crd_4_a_new_sign_up_during_the_breach_check_ends_the_token() {
+    let (world, action) = waiting_world();
+    let (mut browser, token) = signed_up(&world);
+    let clock = world.ports.clock.clone();
+    let store = world.ports.store.clone();
+    *action.lock().unwrap() = Some(Box::new(move || {
+        // A second sign-up for the address ends the token one second later.
+        clock.advance(core::time::Duration::from_secs(1));
+        let micros = i64::try_from(pqauth_core::ports::Clock::now(&clock).as_micros()).unwrap();
+        let now = pqauth_types::Timestamp::from_unix_micros(micros).unwrap();
+        now_or_never(store.expire_pending_sign_ups(&Email::new("ada@example.com"), now))
+            .unwrap()
+            .unwrap();
+    }));
+    let response = browser.post(&world, VERIFY, &body(&token, GOOD));
+    assert_eq!(problem(&response), (410, String::from("challenge_expired")));
+    assert!(find_user(&world).is_none());
+}
