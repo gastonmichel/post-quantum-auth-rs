@@ -198,4 +198,6 @@ pqauth_testkit::store_conformance! { harness;
     #[test] fn crd_6_create_password_writes_only_a_first_password;
     #[test] fn ses_11_require_password_reset_keeps_the_first_mark;
     #[test] fn cry_9_rehash_password_replaces_only_the_expected_hash;
+    #[test] fn crd_5_find_user_challenge_gives_the_challenge_of_a_live_user;
+    #[test] fn crd_4_mark_email_verified_keeps_an_earlier_time;
 }

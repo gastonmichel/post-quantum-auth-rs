@@ -8,6 +8,7 @@ use pqauth_core::{
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::store::StoreError;
+use pqauth_core::user::User;
 use pqauth_credentials::store::{CredentialStore, PendingSignUp, StoredPassword};
 use pqauth_crypto::password::PasswordHash;
 use pqauth_types::{Email, PrincipalId};
@@ -486,4 +487,68 @@ where
         ..new
     };
     assert_eq!(store.find_password(ada.id).await, Ok(Some(expected)));
+}
+
+/// STO-12, STO-19: a challenge of a user is found by its digest and its purpose. A
+/// different purpose, a challenge with no user and a deleted user give `None`.
+pub async fn crd_5_find_user_challenge_gives_the_challenge_of_a_live_user<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let reset = Challenge {
+        purpose: ChallengePurpose::PasswordReset,
+        consumed_at: Some(at(3)),
+        ..challenge(1, Some(ada.id))
+    };
+    store.create_challenge(&reset).await.unwrap();
+    store.create_challenge(&sign_up_challenge(2)).await.unwrap();
+    let found = store
+        .find_user_challenge(&digest(1), ChallengePurpose::PasswordReset)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_same_challenge(&found, &reset);
+    assert!(
+        store
+            .find_user_challenge(&digest(1), ChallengePurpose::EmailVerification)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .find_user_challenge(&digest(2), ChallengePurpose::EmailVerification)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    case.mark_user_deleted(ada.id, at(4)).await;
+    assert!(
+        store
+            .find_user_challenge(&digest(1), ChallengePurpose::PasswordReset)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+/// CRD-4: the mark keeps an earlier time.
+pub async fn crd_4_mark_email_verified_keeps_an_earlier_time<S: ConformanceStore>(case: S)
+where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = User {
+        email_verified_at: None,
+        ..user(1, Some("ada@example.com"))
+    };
+    store.create_user(&ada, at(0)).await.unwrap();
+    store.mark_email_verified(ada.id, at(5)).await.unwrap();
+    store.mark_email_verified(ada.id, at(9)).await.unwrap();
+    let found = store.find_user(ada.id).await.unwrap().unwrap();
+    assert_eq!(found.email_verified_at, Some(at(5)));
 }

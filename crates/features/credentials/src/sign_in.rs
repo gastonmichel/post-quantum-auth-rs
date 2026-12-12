@@ -1,19 +1,26 @@
 //! `POST /v1/sign-in/password`: password sign-in (SES-10, SES-11, CRY-9, ARC-7, QA-7).
 
+use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::contracts::Authenticated;
 use pqauth_core::limits;
+use pqauth_core::mail::{OutboundEmail, VerifyEmail};
 use pqauth_core::operation::{Operation, OperationId, Reply};
+use pqauth_core::route::RateClass;
 use pqauth_core::sign_in::{SignInOutput, complete_sign_in, sign_in_reply};
+use pqauth_core::user::User;
 use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_crypto::password::Verdict;
-use pqauth_types::Secret;
+use pqauth_crypto::token;
+use pqauth_types::{ChallengeId, MessageId, Secret};
 use serde::Deserialize;
 
 use crate::config::CredentialsConfig;
 use crate::policy::normalize;
-use crate::sign_up::parse_email;
+use crate::sign_up::{VERIFICATION_LIFETIME, parse_email};
 use crate::store::{CredentialStore, StoredPassword};
-use crate::support::{SecretText, hash_password, now, verify_password};
+use crate::support::{
+    SecretText, after, hash_password, new_id, new_token, now, send_mail, verify_password,
+};
 
 /// The fixed dummy password that the server hashes for an unknown user (CRY-9).
 const DUMMY: &str = "pqauth dummy password for an unknown user";
@@ -36,7 +43,14 @@ pqauth_core::described! {
         pub email: String,
         /// The password.
         pub password: SecretText,
+        /// `false` for "do not remember me" (SES-2). The default is `true`.
+        #[serde(default = "remember")]
+        pub remember_me: bool,
     }
+}
+
+const fn remember() -> bool {
+    true
 }
 
 /// Signs in with an email address and a password (SES-10).
@@ -87,6 +101,63 @@ pub async fn sign_in(
         };
         store.rehash_password(user.id, &stored.hash, &row).await?;
     }
-    let outcome = complete_sign_in(cx, Authenticated::new(user.id)).await?;
-    sign_in_reply(cx, outcome)
+    let attempt = Authenticated::new(user.id).persistent(input.remember_me);
+    match complete_sign_in(cx, attempt).await {
+        Ok(outcome) => sign_in_reply(cx, outcome),
+        Err(error) if error.code() == ErrorCode::EmailNotVerified => {
+            // SES-11, CRD-4: after a correct password, the link comes again.
+            send_verification(cx, config, &user).await?;
+            Err(error)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Sends a new verification link for the address of the existing user `user`, in the
+/// limits of the send class and of the recipient (SES-11, CRD-4, ARC-7).
+///
+/// Over a limit, the function sends no message, and the caller gets the same error.
+async fn send_verification(
+    cx: &Cx<'_>,
+    config: &CredentialsConfig,
+    user: &User,
+) -> Result<(), AuthError> {
+    let Some(email) = &user.email else {
+        return Ok(());
+    };
+    if limits::limit_address(cx, RateClass::Send).await.is_err()
+        || !limits::limit_recipient(cx, email.as_str()).await
+    {
+        return Ok(());
+    }
+    let auth = cx.auth();
+    let now = now(auth)?;
+    let link_token = new_token(auth)?;
+    let expires_at = after(now, VERIFICATION_LIFETIME)?;
+    let challenge = Challenge {
+        id: new_id(auth, now, ChallengeId::new)?,
+        purpose: ChallengePurpose::EmailVerification,
+        user_id: Some(user.id),
+        secret_digest: Some(token::digest(&link_token)),
+        attempts: 0,
+        max_attempts: auth.session_config().max_attempts,
+        created_at: now,
+        expires_at,
+        consumed_at: None,
+        denied_after_sign_in: None,
+    };
+    auth.store().create_challenge(&challenge).await?;
+    let message = VerifyEmail {
+        to: email.clone(),
+        locale: cx.caller().locale.clone(),
+        message_id: new_id(auth, now, MessageId::new)?,
+        link: format!(
+            "{}{}?token={}",
+            auth.base_url().as_str(),
+            config.verify_page,
+            link_token.expose_secret()
+        ),
+        expires_at,
+    };
+    send_mail(cx, OutboundEmail::VerifyEmail(message))
 }

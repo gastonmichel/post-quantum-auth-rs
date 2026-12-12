@@ -3,7 +3,7 @@
 //! The feature holds no SQL. Each store crate implements this trait with its
 //! own SQL files. Each method is one statement or one batch (STO-3).
 
-use pqauth_core::challenge::Challenge;
+use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
@@ -138,4 +138,24 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         old: &'a PasswordHash,
         new: &'a StoredPassword,
     ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
+    /// Finds the challenge with the secret digest `digest` and the purpose `purpose`, for a
+    /// user that is not deleted (STO-19). One statement.
+    ///
+    /// A challenge with no user is not found. Gives the row also if it expired or a caller
+    /// consumed it. The flows of this method have no flow row (STO-12).
+    fn find_user_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        purpose: ChallengePurpose,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>>;
+
+    /// Marks the address of the user `user` as verified at `at` (CRD-4, SES-11). One
+    /// statement. The statement keeps an earlier time, and it changes no deleted user
+    /// (STO-19).
+    fn mark_email_verified(
+        &self,
+        user: UserId,
+        at: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>>;
 }

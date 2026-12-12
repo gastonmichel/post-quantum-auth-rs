@@ -1,6 +1,6 @@
 //! `CredentialStore` on Postgres (CRD-1, CRD-4, STO-3, STO-12).
 
-use pqauth_core::challenge::Challenge;
+use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
@@ -279,6 +279,57 @@ impl CredentialStore for PgStore {
             .await
             .map_err(|e| store_error(&e))?;
             Ok(result.rows_affected() == 1)
+        })
+    }
+
+    fn find_user_challenge<'a>(
+        &'a self,
+        secret: &'a TokenDigest,
+        purpose: ChallengePurpose,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+        Box::pin(async move {
+            let secret = secret.as_bytes().as_slice();
+            let row = sqlx::query_file!(
+                "sql/credentials/user_challenge_find.sql",
+                secret,
+                purpose.as_str()
+            )
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            row.map(|row| {
+                Ok(Challenge {
+                    id: id(row.id)?,
+                    purpose: purpose_from_text(&row.purpose)?,
+                    user_id: row.user_id.map(id).transpose()?,
+                    secret_digest: row.secret_digest.as_deref().map(digest).transpose()?,
+                    attempts: count(row.attempts)?,
+                    max_attempts: count(row.max_attempts)?,
+                    created_at: timestamp(row.created_at)?,
+                    expires_at: timestamp(row.expires_at)?,
+                    consumed_at: optional_timestamp(row.consumed_at)?,
+                    denied_after_sign_in: row.denied_after_sign_in,
+                })
+            })
+            .transpose()
+        })
+    }
+
+    fn mark_email_verified(
+        &self,
+        user: UserId,
+        at: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        Box::pin(async move {
+            sqlx::query_file!(
+                "sql/credentials/user_email_verify.sql",
+                time(at)?,
+                uuid(user)?
+            )
+            .execute(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            Ok(())
         })
     }
 }

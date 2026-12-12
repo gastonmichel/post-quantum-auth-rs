@@ -173,6 +173,18 @@ impl World {
         id
     }
 
+    /// Writes the user `n` with the password `password` and an address that is not verified.
+    pub fn unverified_password_user(&self, n: u8, password: &str) -> UserId {
+        let id = self.password_user(n, password);
+        self.ports.store.insert_user(User {
+            id,
+            email: Some(Email::new(format!("user{n}@example.com"))),
+            email_verified_at: None,
+            name: Some(format!("User {n}")),
+        });
+        id
+    }
+
     /// Gives the time of the fake clock.
     pub fn now(&self) -> Timestamp {
         let micros = i64::try_from(self.ports.clock.now().as_micros()).unwrap();

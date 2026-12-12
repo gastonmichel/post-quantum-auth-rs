@@ -477,6 +477,41 @@ impl CredentialStore for MemoryStore {
         password.updated_at = new.updated_at;
         ready(Ok(true))
     }
+
+    fn find_user_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        purpose: ChallengePurpose,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+        let state = self.lock();
+        let found = state
+            .challenges
+            .values()
+            .find(|c| {
+                c.purpose == purpose
+                    && c.secret_digest.map(|d| *d.as_bytes()) == Some(*digest.as_bytes())
+            })
+            .filter(|c| {
+                c.user_id
+                    .is_some_and(|user| state.live_user(user).is_some())
+            })
+            .cloned();
+        ready(Ok(found))
+    }
+
+    fn mark_email_verified(
+        &self,
+        user: UserId,
+        at: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        let mut state = self.lock();
+        if state.live_user(user).is_some()
+            && let Some(row) = state.users.get_mut(&user)
+        {
+            row.user.email_verified_at.get_or_insert(at);
+        }
+        ready(Ok(()))
+    }
 }
 
 impl SessionStore for MemoryStore {

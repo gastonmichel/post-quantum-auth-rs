@@ -9,13 +9,14 @@ use serde::{Deserialize, Serialize};
 use crate::auth::Auth;
 use crate::context::{Caller, Cx, Transport};
 use crate::contracts::{FactorKind, KernelEvent};
+use crate::device::DEVICE_COOKIE;
 use crate::device::KnownDevice;
 use crate::error::{AuthError, ErrorCode};
 use crate::events::{Actor, Event, EventKind, Outcome, record};
 use crate::feature::RawInput;
 use crate::hooks::{SessionCreating, SignInCompleting, session_creating, sign_in_completing};
 use crate::kernel::{after, before, new_id, new_token, now};
-use crate::operation::{IssuedSession, Reply, SessionEffect};
+use crate::operation::{ClientState, IssuedSession, Reply, SessionEffect};
 use crate::route::Requirement;
 use crate::session::{
     AuthMethod, MethodRecord, ResolvedSession, Rotation, Session, SessionRows, Strength,
@@ -174,6 +175,25 @@ pub(crate) async fn issue_session(
         device,
         device_extended: known_device.is_some(),
     })
+}
+
+/// Makes the browser of the request a new known device of `user` (SES-10, SES-11, CRD-5).
+///
+/// A feature calls this function when a link proves control of the mailbox in this
+/// browser and creates no session. Gives the effect that sets the known-device cookie,
+/// or `None` for a client that is not a browser.
+///
+/// # Errors
+///
+/// Returns an internal error if a port fails.
+pub async fn remember_browser(cx: &Cx<'_>, user: UserId) -> Result<Option<ClientState>, AuthError> {
+    let now = now(cx.auth())?;
+    let token = mark_device(cx, user, None, now).await?;
+    Ok(token.map(|token| ClientState {
+        name: DEVICE_COOKIE,
+        value: Some(token.expose_secret().to_owned()),
+        max_age: cx.auth().session_config().known_device_lifetime,
+    }))
 }
 
 /// Writes a use of `known_device`, or a new device for a browser. Gives the token of a new device (SES-10, SES-11).

@@ -145,4 +145,6 @@ pub const CASES: &[&str] = &[
     "crd_6_create_password_writes_only_a_first_password",
     "ses_11_require_password_reset_keeps_the_first_mark",
     "cry_9_rehash_password_replaces_only_the_expected_hash",
+    "crd_5_find_user_challenge_gives_the_challenge_of_a_live_user",
+    "crd_4_mark_email_verified_keeps_an_earlier_time",
 ];

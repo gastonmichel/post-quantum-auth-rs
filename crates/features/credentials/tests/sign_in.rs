@@ -295,3 +295,95 @@ fn crd_2_sign_in_hashes_the_password_again_when_the_parameters_increase() {
         }
     );
 }
+
+/// Gives the `Set-Cookie` text of the session cookie of `response`.
+fn session_cookie(response: &Response<Buffered>) -> String {
+    response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|value| value.to_str().unwrap().to_owned())
+        .find(|value| value.starts_with(SESSION))
+        .unwrap()
+}
+
+#[test]
+fn ses_2_remember_me_false_gives_a_session_cookie_with_no_max_age() {
+    let world = World::new();
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.known_browser(user, 1);
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert!(session_cookie(&response).contains("Max-Age="));
+    let mut browser = world.known_browser(user, 2);
+    let request = serde_json::json!({
+        "email": "user1@example.com",
+        "password": GOOD,
+        "remember_me": false,
+    });
+    let response = browser.post(&world, SIGN_IN, &request.to_string());
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    assert!(!session_cookie(&response).contains("Max-Age="));
+}
+
+#[test]
+fn ses_11_a_correct_password_for_an_unverified_address_sends_the_verification_link_again() {
+    let world = World::new();
+    world.unverified_password_user(1, GOOD);
+    let mut browser = Browser::default();
+    let response = browser.post(
+        &world,
+        SIGN_IN,
+        &body("user1@example.com", "a wrong password, but long"),
+    );
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    assert!(world.messages().is_empty());
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_eq!(
+        problem(&response),
+        (403, String::from("email_not_verified"))
+    );
+    let messages = world.messages();
+    let [OutboundEmail::VerifyEmail(message)] = messages.as_slice() else {
+        panic!("the outbox does not have one VerifyEmail message: {messages:?}");
+    };
+    assert_eq!(message.to.as_str(), "user1@example.com");
+    assert!(
+        message
+            .link
+            .starts_with("https://app.example/verify-email?token=pqc_")
+    );
+}
+
+#[test]
+fn ses_11_the_verification_link_verifies_the_address_and_the_browser_becomes_known() {
+    let world = World::new();
+    let user = world.unverified_password_user(1, GOOD);
+    let mut browser = Browser::default();
+    browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    let token = world.verify_token();
+    let verify = serde_json::json!({"token": token}).to_string();
+    let response = browser.post(&world, "/v1/email/verify", &verify);
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    assert_eq!(json(&response), serde_json::json!({"status": "verified"}));
+    assert!(browser.cookie(SESSION).is_none());
+    assert!(browser.cookie("__Host-pqauth.device").is_some());
+    let found = now_or_never(
+        world
+            .ports
+            .store
+            .find_user_by_email(&pqauth_types::Email::new("user1@example.com")),
+    )
+    .unwrap()
+    .unwrap()
+    .unwrap();
+    assert_eq!(found.id, user);
+    assert!(found.email_verified_at.is_some());
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    assert_eq!(json(&response)["status"], "complete");
+    let response = Browser::default().post(&world, "/v1/email/verify", &verify);
+    assert_eq!(problem(&response).1, "challenge_consumed");
+}

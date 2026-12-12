@@ -238,6 +238,22 @@ impl CredentialStore for LosesTheRace {
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
         self.0.rehash_password(user, old, new)
     }
+
+    fn find_user_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        purpose: pqauth_core::challenge::ChallengePurpose,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+        self.0.find_user_challenge(digest, purpose)
+    }
+
+    fn mark_email_verified(
+        &self,
+        user: UserId,
+        at: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.0.mark_email_verified(user, at)
+    }
 }
 
 #[test]
