@@ -6,6 +6,9 @@ use pqauth_core::{
     user::UserStore as _,
 };
 
+use pqauth_core::user::TableRows;
+use pqauth_types::PrincipalId;
+
 use super::ConformanceStore;
 use super::fixtures::{at, device, digest, given_pending, given_session, given_user, user_id};
 
@@ -71,4 +74,71 @@ pub async fn sto_19_restore_user_brings_back_a_deleted_user_and_its_owned_rows<
     );
     assert_eq!(store.restore_user(ada.id).await, Ok(false));
     assert_eq!(store.restore_user(user_id(9)).await, Ok(false));
+}
+
+/// STO-19: the plan of a purge counts the rows that the purge removes in each table.
+/// The store counts only for a deleted user.
+pub async fn sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user_only<
+    S: ConformanceStore,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    given_session(store, 1, ada.id).await;
+    given_session(store, 2, bob.id).await;
+    given_pending(store, 1, ada.id).await;
+    given_pending(store, 2, bob.id).await;
+    store.create_device(&device(1, ada.id)).await.unwrap();
+    assert_eq!(store.count_purge(ada.id).await, Ok(None));
+
+    // The fixture keeps the sessions and the devices. Thus each table has a row to count.
+    case.mark_user_deleted(ada.id, at(1)).await;
+
+    let expected = [
+        ("pqauth_principals", 1),
+        ("pqauth_users", 1),
+        ("pqauth_sessions", 1),
+        ("pqauth_session_methods", 1),
+        ("pqauth_challenges", 1),
+        ("pqauth_pending_sign_ins", 1),
+        ("pqauth_devices", 1),
+        ("pqauth_passwords", 0),
+    ]
+    .map(|(table, rows)| TableRows { table, rows })
+    .to_vec();
+    assert_eq!(store.count_purge(ada.id).await, Ok(Some(expected)));
+    assert_eq!(store.count_purge(bob.id).await, Ok(None));
+    assert_eq!(store.count_purge(user_id(9)).await, Ok(None));
+}
+
+/// STO-19: only a deleted user can be purged. The purge deletes the principal, and the
+/// foreign keys delete each row that the user owns (STO-14, STO-20).
+pub async fn sto_19_purge_user_deletes_only_a_deleted_user_and_each_row_that_it_owns<
+    S: ConformanceStore,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    given_session(store, 1, ada.id).await;
+    let challenge = given_pending(store, 1, ada.id).await;
+
+    assert_eq!(store.purge_user(ada.id).await, Ok(false));
+    assert_eq!(store.find_user(ada.id).await, Ok(Some(ada.clone())));
+
+    case.mark_user_deleted(ada.id, at(1)).await;
+    assert_eq!(store.purge_user(ada.id).await, Ok(true));
+
+    assert_eq!(case.principal_kind(PrincipalId::from(ada.id)).await, None);
+    assert_eq!(case.challenge_attempts(challenge.id).await, None);
+    assert_eq!(store.count_purge(ada.id).await, Ok(None));
+    assert_eq!(store.purge_user(ada.id).await, Ok(false));
+    assert_eq!(store.purge_user(user_id(9)).await, Ok(false));
+    // The identifier and the address are free again, and the new user owns nothing.
+    store.create_user(&ada, at(2)).await.unwrap();
+    assert!(store.list_sessions(ada.id, at(2)).await.unwrap().is_empty());
+    assert_eq!(store.find_user(bob.id).await, Ok(Some(bob)));
 }

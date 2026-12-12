@@ -13,7 +13,7 @@ use pqauth_core::device::{DeviceStore, KnownDevice};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, SessionStore};
 use pqauth_core::store::{StoreError, TokenDigest};
-use pqauth_core::user::{User, UserStore};
+use pqauth_core::user::{TableRows, User, UserStore};
 use pqauth_credentials::store::{CredentialStore, PendingSignUp, StoredPassword};
 use pqauth_types::{
     ChallengeId, DeviceId, Email, PrincipalId, PrincipalKind, SessionId, Timestamp, UserId,
@@ -338,6 +338,74 @@ impl UserStore for MemoryStore {
                 .is_some_and(|principal| principal.deleted);
         if deleted && let Some(row) = state.principals.get_mut(&PrincipalId::from(id)) {
             row.deleted = false;
+        }
+        ready(Ok(deleted))
+    }
+
+    fn count_purge(&self, id: UserId) -> BoxFuture<'_, Result<Option<Vec<TableRows>>, StoreError>> {
+        let state = self.lock();
+        let deleted = state.users.contains_key(&id)
+            && state
+                .principals
+                .get(&PrincipalId::from(id))
+                .is_some_and(|principal| principal.deleted);
+        if !deleted {
+            return ready(Ok(None));
+        }
+        let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+        let sessions = state
+            .sessions
+            .values()
+            .filter(|row| row.session.user_id == id);
+        let methods: usize = sessions.clone().map(|row| row.methods.len()).sum();
+        let challenges = |challenge: &ChallengeId| {
+            state
+                .challenges
+                .get(challenge)
+                .is_some_and(|row| row.user_id == Some(id))
+        };
+        let devices = |device: &DeviceId| {
+            state
+                .devices
+                .get(device)
+                .is_some_and(|row| row.user_id == id)
+        };
+        let pending = state.pending.iter().filter(|(challenge, pending)| {
+            challenges(challenge) || pending.known_device.as_ref().is_some_and(devices)
+        });
+        let rows = [
+            ("pqauth_principals", 1),
+            ("pqauth_users", 1),
+            ("pqauth_sessions", count(sessions.count())),
+            ("pqauth_session_methods", count(methods)),
+            (
+                "pqauth_challenges",
+                count(state.challenges.keys().filter(|c| challenges(c)).count()),
+            ),
+            ("pqauth_pending_sign_ins", count(pending.count())),
+            (
+                "pqauth_devices",
+                count(state.devices.keys().filter(|d| devices(d)).count()),
+            ),
+            (
+                "pqauth_passwords",
+                count(usize::from(state.passwords.contains_key(&id))),
+            ),
+        ];
+        ready(Ok(Some(
+            rows.map(|(table, rows)| TableRows { table, rows }).to_vec(),
+        )))
+    }
+
+    fn purge_user(&self, id: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let deleted = state.users.contains_key(&id)
+            && state
+                .principals
+                .get(&PrincipalId::from(id))
+                .is_some_and(|principal| principal.deleted);
+        if deleted {
+            state.delete_principal(PrincipalId::from(id));
         }
         ready(Ok(deleted))
     }

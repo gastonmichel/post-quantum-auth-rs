@@ -11,4 +11,5 @@
 
 mod conformance;
 mod migrations;
+mod purge;
 mod support;

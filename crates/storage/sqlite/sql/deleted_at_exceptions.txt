@@ -4,3 +4,5 @@
 kernel/principal_create.sql an insert reads no user
 kernel/user_create.sql an insert reads no user
 kernel/user_restore.sql a restore reads only a deleted user (STO-19)
+kernel/user_count_purge.sql the plan of a purge reads only a deleted user (STO-19)
+kernel/user_purge.sql a purge reads only a deleted user (STO-19)

@@ -25,7 +25,7 @@ use pqauth_core::ports::{BoxFuture, KeyValue, KvError};
 use pqauth_core::route::RateClass;
 use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, SessionStore};
 use pqauth_core::store::{StoreError, TokenDigest};
-use pqauth_core::user::{User, UserStore};
+use pqauth_core::user::{TableRows, User, UserStore};
 use pqauth_core::{Auth, AuthError, Caller, ErrorCode};
 use pqauth_testkit::{
     MemoryEventSink, MemoryKeyValue, MemoryStore, TestPorts, fixtures, now_or_never,
@@ -604,6 +604,14 @@ impl UserStore for NoUserLookup {
 
     fn restore_user(&self, id: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
         self.0.restore_user(id)
+    }
+
+    fn count_purge(&self, id: UserId) -> BoxFuture<'_, Result<Option<Vec<TableRows>>, StoreError>> {
+        self.0.count_purge(id)
+    }
+
+    fn purge_user(&self, id: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.0.purge_user(id)
     }
 }
 

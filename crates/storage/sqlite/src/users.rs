@@ -2,7 +2,7 @@
 
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
-use pqauth_core::user::{User, UserStore};
+use pqauth_core::user::{TableRows, User, UserStore};
 use pqauth_store_sql::rules::normalized_email;
 use pqauth_types::{Email, Timestamp, UserId};
 use sqlx::SqliteConnection;
@@ -72,6 +72,45 @@ impl UserStore for SqliteStore {
     fn restore_user(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
         Box::pin(async move {
             let result = sqlx::query_file!("sql/kernel/user_restore.sql", text(user))
+                .execute(&self.pool)
+                .await
+                .map_err(|e| store_error(&e))?;
+            Ok(result.rows_affected() == 1)
+        })
+    }
+    fn count_purge(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<Option<Vec<TableRows>>, StoreError>> {
+        Box::pin(async move {
+            let row = sqlx::query_file!("sql/kernel/user_count_purge.sql", text(user))
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| store_error(&e))?;
+            row.map(|row| {
+                let rows = [
+                    ("pqauth_principals", 1),
+                    ("pqauth_users", row.users),
+                    ("pqauth_sessions", row.sessions),
+                    ("pqauth_session_methods", row.session_methods),
+                    ("pqauth_challenges", row.challenges),
+                    ("pqauth_pending_sign_ins", row.pending_sign_ins),
+                    ("pqauth_devices", row.devices),
+                    ("pqauth_passwords", row.passwords),
+                ];
+                rows.into_iter()
+                    .map(|(table, rows)| {
+                        let rows = u64::try_from(rows).map_err(|_| StoreError::InvalidRow)?;
+                        Ok(TableRows { table, rows })
+                    })
+                    .collect()
+            })
+            .transpose()
+        })
+    }
+    fn purge_user(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            let result = sqlx::query_file!("sql/kernel/user_purge.sql", text(user))
                 .execute(&self.pool)
                 .await
                 .map_err(|e| store_error(&e))?;
