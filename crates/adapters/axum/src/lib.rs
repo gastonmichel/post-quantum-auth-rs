@@ -1,0 +1,173 @@
+//! The axum adapter of pqauth (ADP-3).
+//!
+//! The crate contains the helper that mounts the service of `pqauth-http` in
+//! an axum `Router`, the extractors of the session and of the client address,
+//! and their rejection type. A rejection is the same problem document that
+//! the auth routes return.
+//!
+//! ```text
+//! let app = Router::new()
+//!     .nest_service("/auth", pqauth_axum::service(auth.clone()))
+//!     .route("/api/me", get(me))
+//!     .with_state(auth.clone())
+//!     .layer(pqauth_axum::layer(auth));
+//!
+//! async fn me(session: pqauth_axum::Session) -> String { … }
+//! ```
+//!
+//! The extractors get the [`AuthService`] from the state of the router, with
+//! `FromRef`.
+//!
+//! The service and the address extractor read the socket peer address from
+//! the [`PeerAddress`](pqauth_http::PeerAddress) extension of the request
+//! (ADP-8). The application puts this extension in each request, for example
+//! from the `ConnectInfo` of its server.
+//!
+//! The session extractors read the [`ResolvedSession`] that the session layer
+//! of [`layer`] puts in the request extensions (ADP-1). If the extensions
+//! contain no session, the request has no session.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )
+)]
+
+use core::convert::Infallible;
+use core::future::{Future, ready};
+use core::net::IpAddr;
+
+use axum::extract::{FromRef, FromRequestParts};
+use axum::http::request::Parts;
+use axum::response::{IntoResponse, Response};
+use pqauth_core::route::Requirement;
+use pqauth_core::session::ResolvedSession;
+use pqauth_core::{AuthError, ErrorCode};
+use pqauth_http::{AuthBody, AuthLayer, AuthService};
+
+/// Gives the service to mount with `Router::nest_service` (ADP-3).
+///
+/// Build the service with no mount point: `nest_service` removes the prefix
+/// of the path before the service gets the request.
+#[must_use]
+pub fn service(service: AuthService) -> AuthService {
+    service
+}
+
+/// Gives the session layer to put on the `Router` with `Router::layer` (ADP-1, ADP-3).
+///
+/// The layer resolves the session one time for each request. The session
+/// extractors then read the session that it stores.
+#[must_use]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the same argument as `service`, as ADP-3 shows it"
+)]
+pub fn layer(service: AuthService) -> AuthLayer {
+    AuthLayer::new(&service)
+}
+
+/// The rejection of an extractor: the problem document of the auth routes (ADP-3, API-3).
+#[derive(Debug)]
+pub struct Rejection(axum::http::Response<AuthBody>);
+
+impl Rejection {
+    fn new(service: &AuthService, parts: &Parts, error: &AuthError) -> Self {
+        Self(service.problem(parts, error))
+    }
+}
+
+impl IntoResponse for Rejection {
+    fn into_response(self) -> Response {
+        self.0.into_response()
+    }
+}
+
+/// The session of the request. With no session, the rejection is a `401` problem (ADP-3).
+#[derive(Debug, Clone)]
+pub struct Session(pub ResolvedSession);
+
+impl<S> FromRequestParts<S> for Session
+where
+    AuthService: FromRef<S>,
+    S: Send + Sync,
+{
+    type Rejection = Rejection;
+
+    fn from_request_parts(
+        parts: &mut Parts,
+        state: &S,
+    ) -> impl Future<Output = Result<Self, Rejection>> + Send {
+        let session = parts.extensions.get::<ResolvedSession>().cloned();
+        ready(session.map(Self).ok_or_else(|| {
+            let error = AuthError::new(ErrorCode::Unauthenticated);
+            Rejection::new(&AuthService::from_ref(state), parts, &error)
+        }))
+    }
+}
+
+/// The session of the request, or `None` for an anonymous request (ADP-3).
+#[derive(Debug, Clone)]
+pub struct OptionalSession(pub Option<ResolvedSession>);
+
+impl<S: Send + Sync> FromRequestParts<S> for OptionalSession {
+    type Rejection = Infallible;
+
+    fn from_request_parts(
+        parts: &mut Parts,
+        _state: &S,
+    ) -> impl Future<Output = Result<Self, Infallible>> + Send {
+        ready(Ok(Self(parts.extensions.get::<ResolvedSession>().cloned())))
+    }
+}
+
+/// A fresh session (SES-5). A session that is not fresh gets a `403` problem, and no session gets a `401` problem (ADP-3).
+#[derive(Debug, Clone, Copy)]
+pub struct Fresh;
+
+impl<S> FromRequestParts<S> for Fresh
+where
+    AuthService: FromRef<S>,
+    S: Send + Sync,
+{
+    type Rejection = Rejection;
+
+    fn from_request_parts(
+        parts: &mut Parts,
+        state: &S,
+    ) -> impl Future<Output = Result<Self, Rejection>> + Send {
+        let service = AuthService::from_ref(state);
+        let session = parts.extensions.get::<ResolvedSession>();
+        ready(
+            service
+                .require(session, Requirement::FreshSession)
+                .map(|()| Self)
+                .map_err(|error| Rejection::new(&service, parts, &error)),
+        )
+    }
+}
+
+/// The client address of the request, or `None` if the service does not know it (ADP-8).
+///
+/// The address comes from the source of the configuration of the service. The
+/// extractor trusts a forwarding header only from a configured proxy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClientAddress(pub Option<IpAddr>);
+
+impl<S> FromRequestParts<S> for ClientAddress
+where
+    AuthService: FromRef<S>,
+    S: Send + Sync,
+{
+    type Rejection = Infallible;
+
+    fn from_request_parts(
+        parts: &mut Parts,
+        state: &S,
+    ) -> impl Future<Output = Result<Self, Infallible>> + Send {
+        ready(Ok(Self(AuthService::from_ref(state).client_address(parts))))
+    }
+}
