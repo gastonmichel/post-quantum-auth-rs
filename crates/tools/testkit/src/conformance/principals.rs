@@ -96,7 +96,7 @@ pub async fn sto_20_deleting_the_principal_deletes_the_user_and_each_row_that_it
     assert_eq!(store.find_session(&digest(1), at(1)).await, Ok(None));
     // The identifier and the address are free again, and the new user owns nothing.
     store.create_user(&ada, at(2)).await.unwrap();
-    assert!(store.list_sessions(ada.id, at(2)).await.unwrap().is_empty());
+    assert_eq!(store.list_sessions(ada.id, at(2)).await.unwrap().len(), 0);
     assert!(store.list_devices(ada.id, at(2)).await.unwrap().is_empty());
     assert!(
         store
