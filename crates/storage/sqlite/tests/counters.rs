@@ -87,3 +87,18 @@ fn sto_4_counter_increment_compares_times_at_the_limits_and_before_1970() {
         assert_eq!(increment("before-1970", -1, 0).await.unwrap(), (1, 0));
     });
 }
+
+#[test]
+fn sto_8_the_counter_table_has_an_index_on_the_window_end() {
+    run(async {
+        let pool = pool().await;
+        // The cleanup of expired rows finds them with this index, not with a scan.
+        let indexes: Vec<String> = sqlx::query_scalar(include_str!("sql/index_first_column.sql"))
+            .bind("pqauth_counters")
+            .bind("window_end")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(indexes, ["pqauth_counters_window_end"]);
+    });
+}

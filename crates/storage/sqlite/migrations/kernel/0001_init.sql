@@ -8,3 +8,5 @@ CREATE TABLE pqauth_counters (
     window_end INTEGER NOT NULL,
     value BLOB
 ) STRICT;
+-- The cleanup of expired rows finds them with this index, not with a scan (STO-8).
+CREATE INDEX pqauth_counters_window_end ON pqauth_counters (window_end);

@@ -9,3 +9,5 @@ CREATE UNLOGGED TABLE pqauth_counters (
     window_end timestamptz NOT NULL,
     value bytea
 );
+-- The cleanup of expired rows finds them with this index, not with a scan (STO-8).
+CREATE INDEX pqauth_counters_window_end ON pqauth_counters (window_end);

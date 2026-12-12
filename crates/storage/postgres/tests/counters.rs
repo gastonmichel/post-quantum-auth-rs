@@ -166,3 +166,19 @@ fn sto_8_the_counter_table_is_unlogged_on_postgres() {
         assert_eq!(persistence, "p");
     });
 }
+
+#[test]
+fn sto_8_the_counter_table_has_an_index_on_the_window_end() {
+    let database = TestDatabase::create("sto_8_window_end_index");
+    run(async {
+        let pool = database.pool().await;
+        // The cleanup of expired rows finds them with this index, not with a scan.
+        let indexes: Vec<String> = sqlx::query_scalar(include_str!("sql/index_first_column.sql"))
+            .bind("pqauth_counters")
+            .bind("window_end")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(indexes, ["pqauth_counters_window_end"]);
+    });
+}
