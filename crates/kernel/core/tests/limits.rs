@@ -646,6 +646,7 @@ fn adp_20_with_no_mailer_a_new_lock_sends_nothing_and_does_not_fail() {
         .keyring(fixtures::keyring())
         .runtime(ports.runtime())
         .entropy(ports.entropy())
+        .key_value(MemoryKeyValue::new(Arc::new(ports.clock.clone())))
         .build()
         .unwrap();
     let world = World { ports, auth };
@@ -851,6 +852,7 @@ fn arc_7_a_failed_user_lookup_does_not_stop_the_sign_in_locked_event_of_a_new_lo
         .entropy(ports.entropy())
         .mailer(ports.outbox.clone())
         .event_sink(sink.clone())
+        .key_value(MemoryKeyValue::new(Arc::new(ports.clock.clone())))
         .build()
         .unwrap();
     let world = World { ports, auth };

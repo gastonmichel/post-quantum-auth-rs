@@ -6,7 +6,8 @@ use pqauth_core::ports::{Blocking, Clock, Entropy, Spawner, Timer};
 use pqauth_core::{Auth, AuthBuilder, BaseUrl, ConfigError, Runtime, WithStore};
 
 use crate::{
-    FakeClock, FakeEntropy, FakeHttpClient, FakeSpawner, InlineBlocking, MailOutbox, MemoryStore,
+    FakeClock, FakeEntropy, FakeHttpClient, FakeSpawner, InlineBlocking, MailOutbox,
+    MemoryKeyValue, MemoryStore,
 };
 
 /// Values that do not change from one test to the next.
@@ -137,6 +138,8 @@ impl Default for TestPorts {
 
 /// Gives a builder with the fixtures and the fake ports of `ports`. The test can add more items.
 ///
+/// The counter store is a [`MemoryKeyValue`] on the clock of `ports` (STO-8).
+///
 /// # Errors
 ///
 /// Returns the error of [`AuthBuilder::base_url`]. The fixture base URL is valid.
@@ -148,7 +151,8 @@ pub fn builder(ports: &TestPorts) -> Result<AuthBuilder<BaseUrl, WithStore>, Con
         .runtime(ports.runtime())
         .entropy(ports.entropy())
         .mailer(ports.outbox.clone())
-        .http_client(ports.http.clone()))
+        .http_client(ports.http.clone())
+        .key_value(MemoryKeyValue::new(Arc::new(ports.clock.clone()))))
 }
 
 #[cfg(test)]

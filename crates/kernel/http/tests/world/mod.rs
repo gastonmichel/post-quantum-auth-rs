@@ -24,7 +24,7 @@ use pqauth_core::sign_in::{complete_sign_in, sign_in_reply};
 use pqauth_core::user::User;
 use pqauth_core::{Auth, AuthError, Cx, ErrorCode};
 use pqauth_http::{AuthService, AuthServiceBuilder, Buffered, ClientAddressSource, PeerAddress};
-use pqauth_testkit::{TestPorts, fixtures, now_or_never};
+use pqauth_testkit::{MemoryKeyValue, TestPorts, fixtures, now_or_never};
 use pqauth_types::{ChallengeId, Email, UserId};
 use serde::Deserialize;
 
@@ -83,6 +83,7 @@ impl World {
             .runtime(ports.runtime())
             .entropy(ports.entropy())
             .mailer(ports.outbox.clone())
+            .key_value(MemoryKeyValue::new(Arc::new(ports.clock.clone())))
             .feature(TestFeature { two_factor: false })
             .build()
             .unwrap();

@@ -1,9 +1,9 @@
 //! The counters of the kernel over the `KeyValue` port, with local counters
 //! as the fallback (STO-8).
 //!
-//! When the application configures no key-value store, the kernel uses its
-//! local counters. When the store is not available, the instance uses its
-//! local counters until the store is available again. Thus the limits become
+//! The application must select a counter store: the builder has no default
+//! (STO-8). When the store is not available, the instance uses its local
+//! counters until the store is available again. Thus the limits become
 //! weaker, but they are always present.
 
 use core::time::Duration;

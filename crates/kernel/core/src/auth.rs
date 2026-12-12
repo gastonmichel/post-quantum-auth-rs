@@ -381,7 +381,11 @@ impl<U, S> AuthBuilder<U, S> {
         self
     }
 
-    /// Sets the key-value store.
+    /// Selects the counter store: an implementation of the `KeyValue` port
+    /// from the application (STO-8).
+    ///
+    /// The builder has no default counter store. Without a selection, `build`
+    /// gives [`ConfigProblem::NoCounterStore`].
     #[must_use]
     pub fn key_value(mut self, store: impl KeyValue + 'static) -> Self {
         self.key_value = Some(Arc::new(store));
@@ -508,6 +512,9 @@ impl AuthBuilder<BaseUrl, WithStore> {
         if entropy.is_none() {
             problems.push(ConfigProblem::MissingEntropy);
         }
+        if self.key_value.is_none() {
+            problems.push(ConfigProblem::NoCounterStore);
+        }
         for feature in &self.features {
             let needs_mailer = feature.required_ports().contains(&RequiredPort::Mailer);
             if needs_mailer && self.mailer.is_none() {
@@ -584,6 +591,8 @@ pub enum ConfigProblem {
     MissingRuntime,
     /// The application gave no entropy source.
     MissingEntropy,
+    /// The application selected no counter store (STO-8).
+    NoCounterStore,
     /// The feature sends mail, but the application configured no mailer.
     MissingMailer {
         /// The feature that must have a mailer.
@@ -603,6 +612,9 @@ impl fmt::Display for ConfigProblem {
             Self::NoRootKey => f.write_str("the configuration has no root key"),
             Self::MissingRuntime => f.write_str("the configuration has no runtime"),
             Self::MissingEntropy => f.write_str("the configuration has no entropy source"),
+            Self::NoCounterStore => f.write_str(
+                "the configuration has no counter store: call counters_sql or key_value",
+            ),
             Self::MissingMailer { feature } => write!(
                 f,
                 "the feature {} sends mail, but the configuration has no mailer",
