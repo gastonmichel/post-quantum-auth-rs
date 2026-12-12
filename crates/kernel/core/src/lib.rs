@@ -10,6 +10,7 @@
 )]
 
 mod auth;
+pub mod breach;
 pub mod challenge;
 mod context;
 pub mod contracts;
