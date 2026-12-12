@@ -262,3 +262,63 @@ fn sto_8_build_fails_when_the_application_selects_no_counter_store() {
     let text = ConfigProblem::NoCounterStore.to_string();
     assert!(text.contains("counter store"), "{text}");
 }
+
+/// What the builder gave to a SQL counter store at build.
+type Given = std::sync::Arc<std::sync::Mutex<Option<(core::time::Duration, [u8; 8])>>>;
+
+/// A SQL counter store that records the clock time and the entropy that it gets.
+struct RecordingCounters(Given);
+
+impl pqauth_core::SqlCounters for RecordingCounters {
+    fn into_key_value(
+        self: Box<Self>,
+        clock: std::sync::Arc<dyn pqauth_core::ports::Clock>,
+        entropy: std::sync::Arc<dyn Entropy>,
+    ) -> std::sync::Arc<dyn pqauth_core::ports::KeyValue> {
+        let mut bytes = [0_u8; 8];
+        entropy.fill(&mut bytes).unwrap();
+        *self.0.lock().unwrap() = Some((clock.now(), bytes));
+        std::sync::Arc::new(MemoryKeyValue::new(clock))
+    }
+}
+
+fn without_counters(ports: &TestPorts) -> AuthBuilder<BaseUrl, WithStore> {
+    Auth::builder()
+        .base_url(fixtures::BASE_URL)
+        .unwrap()
+        .store(MemoryStore::new())
+        .runtime(ports.runtime())
+        .keyring(fixtures::keyring())
+}
+
+#[test]
+fn sto_8_counters_sql_gets_the_clock_and_the_entropy_source_of_the_runtime() {
+    let ports = TestPorts::new();
+    let given = Given::default();
+    let auth = without_counters(&ports)
+        .counters_sql(RecordingCounters(given.clone()))
+        .build()
+        .unwrap();
+    assert!(auth.key_value().is_some());
+    let mut expected = [0_u8; 8];
+    ports.entropy().fill(&mut expected).unwrap();
+    assert_eq!(*given.lock().unwrap(), Some((fixtures::START, expected)));
+}
+
+#[test]
+fn sto_8_the_last_selection_of_a_counter_store_applies() {
+    let ports = TestPorts::new();
+    let given = Given::default();
+    without_counters(&ports)
+        .counters_sql(RecordingCounters(given.clone()))
+        .key_value(counters(&ports))
+        .build()
+        .unwrap();
+    assert_eq!(*given.lock().unwrap(), None);
+    without_counters(&ports)
+        .key_value(counters(&ports))
+        .counters_sql(RecordingCounters(given.clone()))
+        .build()
+        .unwrap();
+    assert!(given.lock().unwrap().is_some());
+}

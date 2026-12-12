@@ -65,6 +65,21 @@ pub trait Runtime {
     fn entropy(&self) -> Arc<dyn Entropy>;
 }
 
+/// The SQL counter store of a store crate, before the build (STO-8).
+///
+/// A store crate implements this trait. The builder gives the clock and the
+/// entropy source of the runtime to the store at build. The store uses the
+/// entropy source to select the writes that also delete expired rows. Thus a
+/// test controls that selection.
+pub trait SqlCounters: MaybeSend + MaybeSync + 'static {
+    /// Gives the `KeyValue` port of the store, with the clock and the entropy source.
+    fn into_key_value(
+        self: Box<Self>,
+        clock: Arc<dyn Clock>,
+        entropy: Arc<dyn Entropy>,
+    ) -> Arc<dyn KeyValue>;
+}
+
 struct RuntimePorts {
     clock: Arc<dyn Clock>,
     timer: Arc<dyn Timer>,
@@ -113,6 +128,7 @@ impl Auth {
             mailer: None,
             http_client: None,
             key_value: None,
+            counters_sql: None,
             features: Vec::new(),
             sessions: SessionConfig::default(),
             rate_limits: RateLimits::default(),
@@ -298,6 +314,7 @@ pub struct AuthBuilder<U, S> {
     mailer: Option<Arc<dyn Mailer>>,
     http_client: Option<Arc<dyn HttpClient>>,
     key_value: Option<Arc<dyn KeyValue>>,
+    counters_sql: Option<Box<dyn SqlCounters>>,
     features: Vec<Arc<dyn Feature>>,
     sessions: SessionConfig,
     rate_limits: RateLimits,
@@ -321,6 +338,7 @@ impl<U, S> AuthBuilder<U, S> {
             mailer: self.mailer,
             http_client: self.http_client,
             key_value: self.key_value,
+            counters_sql: self.counters_sql,
             features: self.features,
             sessions: self.sessions,
             rate_limits: self.rate_limits,
@@ -389,6 +407,19 @@ impl<U, S> AuthBuilder<U, S> {
     #[must_use]
     pub fn key_value(mut self, store: impl KeyValue + 'static) -> Self {
         self.key_value = Some(Arc::new(store));
+        self.counters_sql = None;
+        self
+    }
+
+    /// Selects the SQL counter store of a store crate (STO-8).
+    ///
+    /// The store uses the table `pqauth_counters`. Its pool can point at a
+    /// database that is not the primary database. The last selection of a
+    /// counter store applies.
+    #[must_use]
+    pub fn counters_sql(mut self, counters: impl SqlCounters) -> Self {
+        self.counters_sql = Some(Box::new(counters));
+        self.key_value = None;
         self
     }
 
@@ -512,7 +543,7 @@ impl AuthBuilder<BaseUrl, WithStore> {
         if entropy.is_none() {
             problems.push(ConfigProblem::MissingEntropy);
         }
-        if self.key_value.is_none() {
+        if self.key_value.is_none() && self.counters_sql.is_none() {
             problems.push(ConfigProblem::NoCounterStore);
         }
         for feature in &self.features {
@@ -538,7 +569,11 @@ impl AuthBuilder<BaseUrl, WithStore> {
         if sets_passwords && self.breach_checker.is_none() && !self.no_breach_check {
             warnings.push(ConfigWarning::NoBreachChecker);
         }
-        let counters = Counters::new(self.key_value.clone(), Arc::clone(&runtime.clock));
+        let key_value = self.key_value.or_else(|| {
+            self.counters_sql
+                .map(|sql| sql.into_key_value(Arc::clone(&runtime.clock), Arc::clone(&entropy)))
+        });
+        let counters = Counters::new(key_value.clone(), Arc::clone(&runtime.clock));
         let mut contracts = Contracts::default();
         for feature in &self.features {
             feature.contracts(&mut contracts);
@@ -551,7 +586,7 @@ impl AuthBuilder<BaseUrl, WithStore> {
             entropy,
             mailer: self.mailer,
             http_client: self.http_client,
-            key_value: self.key_value,
+            key_value,
             features: self.features,
             contracts,
             sessions: self.sessions,
