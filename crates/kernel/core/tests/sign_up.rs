@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use pqauth_core::contracts::KernelEvent;
 use pqauth_core::user::User;
-use pqauth_core::users::{NewUser, SignUpMode, SignUpSource, create_user};
+use pqauth_core::users::{NewUser, SignUpMode, SignUpSource, create_user, create_user_with};
 use pqauth_core::{AuthError, Caller, ErrorCode};
 use pqauth_testkit::now_or_never;
 use pqauth_types::Email;
@@ -90,5 +90,54 @@ fn arc_13_a_second_account_with_the_same_address_gives_already_exists() {
     let world = World::new();
     create(&world, SignUpSource::SignUp).unwrap();
     let error = create(&world, SignUpSource::SignUp).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::AlreadyExists);
+}
+
+#[test]
+fn arc_13_create_user_with_writes_the_user_through_the_batch_of_the_feature() {
+    let log = Arc::new(EventLog::default());
+    let world = World::with(|builder| builder.feature(Listening(log.clone())));
+    let written = std::sync::Mutex::new(None);
+    let store = world.auth.store();
+    let user = now_or_never(create_user_with(
+        &world.cx(Caller::default()),
+        ada(),
+        SignUpSource::SignUp,
+        |user, at| {
+            *written.lock().unwrap() = Some((user.clone(), at));
+            async move { store.create_user(&user, at).await }
+        },
+    ))
+    .unwrap()
+    .unwrap();
+    assert_eq!(*written.lock().unwrap(), Some((user.clone(), world.now())));
+    assert_eq!(log.events(), [KernelEvent::UserCreated(user.id)]);
+}
+
+#[test]
+fn arc_13_create_user_with_obeys_the_mode_and_does_not_call_the_writer() {
+    let world = in_mode(SignUpMode::Closed);
+    let error = now_or_never(create_user_with(
+        &world.cx(Caller::default()),
+        ada(),
+        SignUpSource::SignUp,
+        |_, _| async { panic!("the writer must not run") },
+    ))
+    .unwrap()
+    .unwrap_err();
+    assert_eq!(error.code(), ErrorCode::SignUpNotPermitted);
+}
+
+#[test]
+fn arc_13_create_user_with_gives_already_exists_for_a_constraint_of_the_batch() {
+    let world = World::new();
+    let error = now_or_never(create_user_with(
+        &world.cx(Caller::default()),
+        ada(),
+        SignUpSource::SignUp,
+        |_, _| async { Err(pqauth_core::store::StoreError::Constraint) },
+    ))
+    .unwrap()
+    .unwrap_err();
     assert_eq!(error.code(), ErrorCode::AlreadyExists);
 }
