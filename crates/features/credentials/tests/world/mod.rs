@@ -498,3 +498,32 @@ impl CredentialStore for Hooked {
         self.inner.replace_unchanged_password(user, old, new)
     }
 }
+
+/// Gives the challenge identifier and the token of the last `DeviceConfirmation` link.
+pub fn confirmation_link(world: &World) -> (String, String) {
+    let messages = world.messages();
+    let Some(OutboundEmail::DeviceConfirmation(message)) = messages.last() else {
+        panic!("the outbox has no DeviceConfirmation message: {messages:?}");
+    };
+    let query = message.link.split_once('?').unwrap().1;
+    let value = |name: &str| {
+        query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(&format!("{name}=")))
+            .unwrap()
+            .to_owned()
+    };
+    (value("challenge"), value("token"))
+}
+
+/// Answers the device confirmation `challenge` with the link token `token` from `browser`
+/// (SES-10).
+pub fn confirm_device(
+    world: &World,
+    browser: &mut Browser,
+    challenge: &str,
+    token: &str,
+) -> Response<Buffered> {
+    let body = serde_json::json!({"method": "device_confirmation", "token": token}).to_string();
+    browser.post(world, &format!("/v1/challenges/{challenge}/verify"), &body)
+}

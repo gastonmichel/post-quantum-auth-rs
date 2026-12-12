@@ -270,6 +270,8 @@ pub async fn reset_password(
     if !store.replace_password(user.id, &row).await? {
         store.create_password(user.id, &row).await?;
     }
+    // CRD-5, SES-11: a sign-in that waits for a step and proved the old password ends.
+    auth.store().deny_sign_ins(user.id, now).await?;
     // CRD-5, SES-6, SES-11: each session and each known device goes.
     let revoked = auth.store().delete_sessions(user.id, None).await?;
     auth.store().delete_devices(user.id).await?;

@@ -230,3 +230,30 @@ fn crd_5_the_forced_reset_link_ends_the_mark_of_a_deny() {
     );
     assert_eq!(world.ports.store.devices(user).len(), 1);
 }
+
+#[test]
+fn crd_5_a_reset_ends_each_pending_sign_in() {
+    let world = World::new();
+    let user = world.password_user(1, GOOD);
+    // A sign-in with the old password waits for its device confirmation.
+    let mut pending = Browser::default();
+    let response = pending.post(&world, SIGN_IN, &sign_in_body(GOOD));
+    assert_eq!(json(&response)["status"], "challenge_required");
+    let (challenge, link_token) = world::confirmation_link(&world);
+    let token = reset_token(&world);
+    let mut browser = Browser::default();
+    let response = browser.post(&world, RESET, &reset_body(&token, NEW));
+    assert_eq!(response.status(), 204, "{}", world::text(&response));
+    let response = world::confirm_device(&world, &mut pending, &challenge, &link_token);
+    assert_eq!(
+        problem(&response),
+        (410, String::from("challenge_consumed")),
+        "{}",
+        world::text(&response)
+    );
+    assert!(pending.cookie(SESSION).is_none());
+    assert_eq!(world.ports.store.session_count(user), 0);
+    // A sign-in that starts after the reset still works.
+    let response = browser.post(&world, SIGN_IN, &sign_in_body(NEW));
+    assert_eq!(json(&response)["status"], "complete");
+}

@@ -236,3 +236,30 @@ fn ses_11_a_password_change_does_not_remove_the_mark_of_a_deny() {
     assert!(current_session(&world, &other)["session"].is_object());
     assert_eq!(world.messages(), []);
 }
+
+#[test]
+fn crd_6_a_password_change_ends_each_pending_sign_in() {
+    let world = World::new();
+    let user = world.password_user(1, GOOD);
+    // A sign-in with the old password waits for its device confirmation.
+    let mut pending = Browser::default();
+    let response = pending.post(&world, SIGN_IN, &sign_in_body(GOOD));
+    assert_eq!(json(&response)["status"], "challenge_required");
+    let (challenge, link_token) = world::confirmation_link(&world);
+    let mut browser = world.session_browser(user, 1);
+    let response = browser.post(&world, CHANGE, &change_body(GOOD, NEW));
+    assert_eq!(response.status(), 204, "{}", world::text(&response));
+    let response = world::confirm_device(&world, &mut pending, &challenge, &link_token);
+    assert_eq!(
+        problem(&response),
+        (410, String::from("challenge_consumed")),
+        "{}",
+        world::text(&response)
+    );
+    assert!(pending.cookie(SESSION).is_none());
+    assert_eq!(world.ports.store.session_count(user), 1);
+    // A sign-in that starts after the change still works.
+    let mut known = world.known_browser(user, 3);
+    let response = known.post(&world, SIGN_IN, &sign_in_body(NEW));
+    assert_eq!(json(&response)["status"], "complete");
+}

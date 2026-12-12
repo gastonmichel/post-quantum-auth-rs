@@ -93,6 +93,8 @@ pub async fn change_password(
     {
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     }
+    // CRD-6, SES-11: a sign-in that waits for a step and proved the old password ends.
+    auth.store().deny_sign_ins(user.id, row.updated_at).await?;
     let current_session = cx.session().map(|resolved| resolved.session.id);
     let revoked = auth
         .store()
