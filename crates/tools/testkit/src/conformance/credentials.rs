@@ -1,0 +1,318 @@
+//! The cases of `CredentialStore` (CRD-1, CRD-4, STO-3, STO-12, STO-14, STO-19).
+
+#[allow(unused_imports)]
+use pqauth_core::{
+    challenge::ChallengeStore as _, device::DeviceStore as _, session::SessionStore as _,
+    user::UserStore as _,
+};
+
+use pqauth_core::challenge::{Challenge, ChallengePurpose};
+use pqauth_core::store::StoreError;
+use pqauth_credentials::store::{CredentialStore, PendingSignUp, StoredPassword};
+use pqauth_crypto::password::PasswordHash;
+use pqauth_types::{Email, PrincipalId};
+
+use super::ConformanceStore;
+use super::fixtures::{assert_same_challenge, at, before_1970, challenge, digest, user};
+
+/// A challenge of a sign-up: it has no user, and its purpose is `email_verification`.
+fn sign_up_challenge(n: u8) -> Challenge {
+    Challenge {
+        purpose: ChallengePurpose::EmailVerification,
+        ..challenge(n, None)
+    }
+}
+
+fn sign_up(email: &str, binding: u8) -> PendingSignUp {
+    PendingSignUp {
+        email: Email::new(email),
+        name: Some(String::from("Ada")),
+        invitation_digest: Some(digest(200)),
+        binding_digest: digest(binding),
+    }
+}
+
+fn assert_same_sign_up(found: &PendingSignUp, expected: &PendingSignUp) {
+    assert_eq!(found.email, expected.email);
+    assert_eq!(found.name, expected.name);
+    assert_eq!(
+        found.invitation_digest.map(|d| *d.as_bytes()),
+        expected.invitation_digest.map(|d| *d.as_bytes())
+    );
+    assert_eq!(
+        found.binding_digest.as_bytes(),
+        expected.binding_digest.as_bytes()
+    );
+}
+
+fn password(seconds: i64) -> StoredPassword {
+    StoredPassword {
+        hash: PasswordHash::from_phc("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo"),
+        pepper_version: Some(3),
+        reset_required_at: Some(before_1970()),
+        updated_at: at(seconds),
+    }
+}
+
+/// STO-12: one batch writes the challenge and the pending sign-up, and one join reads them by the digest.
+pub async fn crd_1_create_pending_sign_up_then_find_gives_both_rows<S: ConformanceStore>(case: S)
+where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let row = sign_up_challenge(1);
+    let flow = sign_up("Ada@Example.com", 7);
+    store.create_pending_sign_up(&row, &flow).await.unwrap();
+    let (found, found_flow) = store
+        .find_pending_sign_up(&digest(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_same_challenge(&found, &row);
+    assert_same_sign_up(&found_flow, &flow);
+    assert!(
+        store
+            .find_pending_sign_up(&digest(2))
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+/// STO-18: each nullable column of a pending sign-up reads back as `None`.
+pub async fn sto_18_a_pending_sign_up_with_null_columns_reads_back_with_none<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let row = sign_up_challenge(1);
+    let flow = PendingSignUp {
+        name: None,
+        invitation_digest: None,
+        ..sign_up("ada@example.com", 7)
+    };
+    store.create_pending_sign_up(&row, &flow).await.unwrap();
+    let (_, found_flow) = store
+        .find_pending_sign_up(&digest(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_same_sign_up(&found_flow, &flow);
+}
+
+/// STO-3: a pending sign-up with a secret digest that exists writes no row.
+pub async fn sto_3_a_pending_sign_up_with_a_duplicate_secret_digest_writes_nothing<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    store
+        .create_pending_sign_up(&sign_up_challenge(1), &sign_up("ada@example.com", 7))
+        .await
+        .unwrap();
+    let copy = Challenge {
+        id: sign_up_challenge(2).id,
+        ..sign_up_challenge(1)
+    };
+    assert_eq!(
+        store
+            .create_pending_sign_up(&copy, &sign_up("bob@example.com", 8))
+            .await,
+        Err(StoreError::Constraint)
+    );
+    // The batch wrote no challenge row: the identifier is still free.
+    let free = Challenge {
+        secret_digest: Some(digest(3)),
+        ..copy
+    };
+    assert_eq!(
+        store
+            .create_pending_sign_up(&free, &sign_up("bob@example.com", 8))
+            .await,
+        Ok(())
+    );
+}
+
+/// CRD-4: a new message ends the open challenges of the same address, and only of that address.
+pub async fn crd_4_expire_pending_sign_ups_ends_the_challenges_of_the_address_only<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    store
+        .create_pending_sign_up(&sign_up_challenge(1), &sign_up("Ada@Example.com", 7))
+        .await
+        .unwrap();
+    store
+        .create_pending_sign_up(&sign_up_challenge(2), &sign_up("bob@example.com", 8))
+        .await
+        .unwrap();
+    let ended = Challenge {
+        expires_at: at(10),
+        ..sign_up_challenge(3)
+    };
+    store
+        .create_pending_sign_up(&ended, &sign_up("ada@example.com", 9))
+        .await
+        .unwrap();
+    store
+        .expire_pending_sign_ups(&Email::new("ADA@example.com"), at(60))
+        .await
+        .unwrap();
+    let expires = |found: Option<(Challenge, PendingSignUp)>| found.unwrap().0.expires_at;
+    assert_eq!(
+        expires(store.find_pending_sign_up(&digest(1)).await.unwrap()),
+        at(60)
+    );
+    assert_eq!(
+        expires(store.find_pending_sign_up(&digest(2)).await.unwrap()),
+        at(600)
+    );
+    // A challenge that expired before `now` keeps its expiry.
+    assert_eq!(
+        expires(store.find_pending_sign_up(&digest(3)).await.unwrap()),
+        at(10)
+    );
+}
+
+/// CRD-1: the store finds a user by the lowercase form of the address.
+pub async fn crd_1_find_user_by_email_compares_the_lowercase_form<S: ConformanceStore>(case: S)
+where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("Ada@Example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    assert_eq!(
+        store
+            .find_user_by_email(&Email::new("ada@EXAMPLE.com"))
+            .await,
+        Ok(Some(ada))
+    );
+    assert_eq!(
+        store
+            .find_user_by_email(&Email::new("bob@example.com"))
+            .await,
+        Ok(None)
+    );
+}
+
+/// STO-19: the lookup by address gives no deleted user.
+pub async fn sto_19_find_user_by_email_gives_none_for_a_deleted_user<S: ConformanceStore>(case: S)
+where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    case.mark_user_deleted(ada.id, at(1)).await;
+    assert_eq!(
+        store
+            .find_user_by_email(&Email::new("ada@example.com"))
+            .await,
+        Ok(None)
+    );
+}
+
+/// STO-3, STO-20: one batch writes the principal, the user and the password.
+pub async fn sto_3_create_user_with_password_writes_the_user_and_its_password<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store
+        .create_user_with_password(&ada, &password(5), at(5))
+        .await
+        .unwrap();
+    assert_eq!(store.find_user(ada.id).await, Ok(Some(ada.clone())));
+    assert_eq!(store.find_password(ada.id).await, Ok(Some(password(5))));
+    assert_eq!(
+        case.principal_kind(PrincipalId::from(ada.id)).await,
+        Some(pqauth_types::PrincipalKind::USER)
+    );
+}
+
+/// STO-18: each nullable column of a password reads back as `None`.
+pub async fn sto_18_a_password_with_null_columns_reads_back_with_none<S: ConformanceStore>(case: S)
+where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, None);
+    let row = StoredPassword {
+        pepper_version: None,
+        reset_required_at: None,
+        ..password(5)
+    };
+    store
+        .create_user_with_password(&ada, &row, at(5))
+        .await
+        .unwrap();
+    assert_eq!(store.find_password(ada.id).await, Ok(Some(row)));
+}
+
+/// STO-3: a duplicate address aborts the batch, and no user, principal or password stays.
+pub async fn sto_3_a_user_with_password_and_a_duplicate_address_writes_nothing<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    store
+        .create_user(&user(1, Some("ada@example.com")), at(0))
+        .await
+        .unwrap();
+    let copy = user(2, Some("ADA@example.com"));
+    assert_eq!(
+        store
+            .create_user_with_password(&copy, &password(5), at(5))
+            .await,
+        Err(StoreError::Constraint)
+    );
+    assert_eq!(store.find_user(copy.id).await, Ok(None));
+    assert_eq!(store.find_password(copy.id).await, Ok(None));
+    assert_eq!(case.principal_kind(PrincipalId::from(copy.id)).await, None);
+}
+
+/// STO-19: the password of a deleted user is not found.
+pub async fn sto_19_find_password_gives_none_for_a_deleted_user<S: ConformanceStore>(case: S)
+where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store
+        .create_user_with_password(&ada, &password(5), at(5))
+        .await
+        .unwrap();
+    case.mark_user_deleted(ada.id, at(6)).await;
+    assert_eq!(store.find_password(ada.id).await, Ok(None));
+}
+
+/// STO-14: a purge deletes the principal, and the cascade deletes the password.
+pub async fn sto_14_deleting_the_principal_deletes_the_password<S: ConformanceStore>(case: S)
+where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store
+        .create_user_with_password(&ada, &password(5), at(5))
+        .await
+        .unwrap();
+    case.delete_principal(PrincipalId::from(ada.id)).await;
+    // A new user with the same identifier has no password.
+    store.create_user(&ada, at(7)).await.unwrap();
+    assert_eq!(store.find_password(ada.id).await, Ok(None));
+}

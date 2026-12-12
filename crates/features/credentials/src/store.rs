@@ -1,0 +1,92 @@
+//! The repository trait of the credentials feature (STO-2, STO-12).
+//!
+//! The feature holds no SQL. Each store crate implements this trait with its
+//! own SQL files. Each method is one statement or one batch (STO-3).
+
+use pqauth_core::challenge::Challenge;
+use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
+use pqauth_core::store::{StoreError, TokenDigest};
+use pqauth_core::user::User;
+use pqauth_crypto::password::PasswordHash;
+use pqauth_types::{Email, Timestamp, UserId};
+
+/// The flow row of a sign-up that waits for the verification of its address
+/// (STO-12, the table `pqauth_pending_sign_ups`).
+#[derive(Debug, Clone)]
+pub struct PendingSignUp {
+    /// The address, as the user typed it.
+    pub email: Email,
+    /// The display name, if the user gave one.
+    pub name: Option<String>,
+    /// The digest of the invitation token, if the request had one (ORG-3).
+    pub invitation_digest: Option<TokenDigest>,
+    /// The digest of the secret that binds the sign-up to its browser (CRD-4).
+    pub binding_digest: TokenDigest,
+}
+
+/// The password row of a user (the table `pqauth_passwords`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredPassword {
+    /// The password hash: an Argon2id PHC string (CRY-9).
+    pub hash: PasswordHash,
+    /// The root key version of the pepper, or `None` without a pepper (CRY-9).
+    pub pepper_version: Option<u32>,
+    /// The time when a reset became necessary, if one is necessary (SES-11).
+    pub reset_required_at: Option<Timestamp>,
+    /// The time of the last change.
+    pub updated_at: Timestamp,
+}
+
+/// The repository trait of the credentials feature (STO-2).
+pub trait CredentialStore: MaybeSend + MaybeSync {
+    /// Finds the user with the address `email`. The store compares the
+    /// lowercase form. One statement. Gives `None` for a deleted user (STO-19).
+    fn find_user_by_email<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<User>, StoreError>>;
+
+    /// Writes the challenge and its pending sign-up row. One batch (STO-12).
+    fn create_pending_sign_up<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        pending: &'a PendingSignUp,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
+
+    /// Finds the challenge with the secret digest `digest` and its pending
+    /// sign-up row. One statement with a join (STO-15).
+    ///
+    /// Gives the row also if it expired or a caller consumed it.
+    fn find_pending_sign_up<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, PendingSignUp)>, StoreError>>;
+
+    /// Ends at `now` each challenge of a pending sign-up for the address
+    /// `email` (CRD-4). One statement. The store compares the lowercase form.
+    ///
+    /// The statement changes only a challenge that does not expire before `now`.
+    fn expire_pending_sign_ups<'a>(
+        &'a self,
+        email: &'a Email,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
+
+    /// Writes the principal, the user and the password of the user. One batch (STO-3, STO-20).
+    ///
+    /// Gives [`StoreError::Constraint`] when a user with the same identifier
+    /// or the same address exists. Then the batch writes no row.
+    fn create_user_with_password<'a>(
+        &'a self,
+        user: &'a User,
+        password: &'a StoredPassword,
+        created_at: Timestamp,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
+
+    /// Finds the password of the user `user`. One statement. Gives `None` for
+    /// a user with no password and for a deleted user (STO-19).
+    fn find_password(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<Option<StoredPassword>, StoreError>>;
+}

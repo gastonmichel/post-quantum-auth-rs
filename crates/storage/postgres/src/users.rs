@@ -5,6 +5,7 @@ use pqauth_core::store::StoreError;
 use pqauth_core::user::{User, UserStore};
 use pqauth_store_sql::rules::normalized_email;
 use pqauth_types::{Email, Timestamp, UserId};
+use sqlx::PgExecutor;
 
 use crate::convert::{id, optional_time, optional_timestamp, time, uuid};
 use crate::error::store_error;
@@ -34,20 +35,30 @@ impl UserStore for PgStore {
         user: &'a User,
         created_at: Timestamp,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
-        Box::pin(async move {
-            sqlx::query_file!(
-                "sql/kernel/user_create.sql",
-                uuid(user.id)?,
-                user.email.as_ref().map(Email::as_str),
-                user.email.as_ref().map(normalized_email),
-                optional_time(user.email_verified_at)?,
-                user.name.as_deref(),
-                time(created_at)?,
-            )
-            .execute(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(())
-        })
+        Box::pin(insert_user(&self.pool, user, created_at))
     }
+}
+
+/// Writes the principal and the user row of `user` (ARC-13, STO-20).
+///
+/// This is the one helper that writes the user rows. A batch of a feature that also
+/// writes a user calls it in its transaction (STO-2).
+pub(crate) async fn insert_user<'e>(
+    executor: impl PgExecutor<'e>,
+    user: &User,
+    created_at: Timestamp,
+) -> Result<(), StoreError> {
+    sqlx::query_file!(
+        "sql/kernel/user_create.sql",
+        uuid(user.id)?,
+        user.email.as_ref().map(Email::as_str),
+        user.email.as_ref().map(normalized_email),
+        optional_time(user.email_verified_at)?,
+        user.name.as_deref(),
+        time(created_at)?,
+    )
+    .execute(executor)
+    .await
+    .map_err(|e| store_error(&e))?;
+    Ok(())
 }

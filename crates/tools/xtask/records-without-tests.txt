@@ -60,12 +60,7 @@ ADP-18 not yet implemented: issue 40
 ADP-19 not yet implemented: issue 40
 QA-4 not yet implemented: issue 29
 QA-5 not yet implemented: issue 43
-CRD-1 not yet implemented: issue 27
-CRD-2 not yet implemented: issue 27
-CRD-3 not yet implemented: issue 27
-CRD-4 not yet implemented: issue 27
 CRD-5 not yet implemented: issue 28
-CRD-7 not yet implemented: issue 27
 CRD-10 not yet implemented: issue 25
 ENT-4 not yet implemented: issue 45
 OAC-1 not yet implemented: issue 40

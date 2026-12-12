@@ -17,9 +17,9 @@ use crate::convert::{
 use crate::error::store_error;
 use crate::store::SqliteStore;
 
-/// Writes the challenge row. `create_challenge` and the batch of
-/// `create_pending_sign_in` use it (STO-12).
-async fn insert_challenge<'c>(
+/// Writes the challenge row. `create_challenge` and the batches of
+/// `create_pending_sign_in` and `create_pending_sign_up` use it (STO-12).
+pub(crate) async fn insert_challenge<'c>(
     executor: impl SqliteExecutor<'c>,
     challenge: &Challenge,
 ) -> Result<(), StoreError> {

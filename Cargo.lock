@@ -1062,6 +1062,7 @@ dependencies = [
 name = "pqauth-credentials"
 version = "0.0.0"
 dependencies = [
+ "pqauth-core",
  "pqauth-crypto",
  "pqauth-types",
  "unicode-normalization",
@@ -1146,6 +1147,8 @@ name = "pqauth-store-postgres"
 version = "0.0.0"
 dependencies = [
  "pqauth-core",
+ "pqauth-credentials",
+ "pqauth-crypto",
  "pqauth-store-sql",
  "pqauth-testkit",
  "pqauth-types",
@@ -1169,6 +1172,8 @@ name = "pqauth-store-sqlite"
 version = "0.0.0"
 dependencies = [
  "pqauth-core",
+ "pqauth-credentials",
+ "pqauth-crypto",
  "pqauth-store-sql",
  "pqauth-testkit",
  "pqauth-types",
@@ -1181,6 +1186,8 @@ name = "pqauth-testkit"
 version = "0.0.0"
 dependencies = [
  "pqauth-core",
+ "pqauth-credentials",
+ "pqauth-crypto",
  "pqauth-mail",
  "pqauth-types",
 ]
