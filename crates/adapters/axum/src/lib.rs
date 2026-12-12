@@ -18,10 +18,12 @@
 //! The extractors get the [`AuthService`] from the state of the router, with
 //! `FromRef`.
 //!
-//! The service and the address extractor read the socket peer address from
-//! the [`PeerAddress`](pqauth_http::PeerAddress) extension of the request
-//! (ADP-8). The application puts this extension in each request, for example
-//! from the `ConnectInfo` of its server.
+//! The service and the address extractor get the socket peer address from
+//! the `ConnectInfo<SocketAddr>` extension of the request (ADP-3, ADP-8).
+//! Thus, serve the application with
+//! `into_make_service_with_connect_info::<SocketAddr>()`. If the request has
+//! no `ConnectInfo`, they read a [`PeerAddress`] that the application set.
+//! If the request has neither, the client address is unknown.
 //!
 //! The session extractors read the [`ResolvedSession`] that the session layer
 //! of [`layer`] puts in the request extensions (ADP-1). If the extensions
