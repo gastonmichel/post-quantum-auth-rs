@@ -338,8 +338,9 @@ async fn complete_with_code(
     let Some((challenge, pending)) = found.filter(|_| bound) else {
         return Err(AuthError::new(ErrorCode::NotFound));
     };
-    // PWL-2: without `same_device: false`, the challenge has no code.
-    let Some(tag) = pending.code else {
+    // PWL-2: without `same_device: false`, the challenge has no code. The configuration at
+    // the time of the answer decides, also for a challenge with a code MAC (PWL-1).
+    let (false, Some(tag)) = (config.same_device, pending.code) else {
         return Err(AuthError::new(ErrorCode::ValidationFailed));
     };
     check_open(&challenge, now)?;

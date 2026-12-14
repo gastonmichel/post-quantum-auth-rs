@@ -334,3 +334,22 @@ fn pwl_1_a_link_for_an_earlier_address_gives_no_session_and_verifies_nothing() {
         .unwrap();
     assert_eq!(stored.email_verified_at, None);
 }
+
+#[test]
+fn pwl_2_a_code_from_an_earlier_configuration_gives_422() {
+    let world = relaxed();
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    let challenge = ask(&world, &mut browser, "user1@example.com");
+    let code = world.last_link().code;
+    // The application turns same_device on again. The stored challenge keeps its code MAC.
+    let strict = World::on_ports(
+        world.ports.clone(),
+        |config| config,
+        |builder| builder,
+        |ports| ports.store.clone(),
+    );
+    let response = browser.type_code(&strict, &challenge, &code);
+    assert_eq!(problem(&response), (422, String::from("validation_failed")));
+    assert_eq!(strict.ports.store.session_count(user), 0);
+}

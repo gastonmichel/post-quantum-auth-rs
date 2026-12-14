@@ -56,7 +56,17 @@ impl World {
         auth: impl FnOnce(Builder) -> Builder,
         store: impl FnOnce(&TestPorts) -> S,
     ) -> Self {
-        let ports = TestPorts::new();
+        Self::on_ports(TestPorts::new(), configure, auth, store)
+    }
+
+    /// A world on the fake ports `ports`. Two worlds on the same ports share the store
+    /// and the clock, as two configurations of one deployment do.
+    pub fn on_ports<S: PasswordlessStore + 'static>(
+        ports: TestPorts,
+        configure: impl FnOnce(PasswordlessConfig) -> PasswordlessConfig,
+        auth: impl FnOnce(Builder) -> Builder,
+        store: impl FnOnce(&TestPorts) -> S,
+    ) -> Self {
         let feature = Passwordless::new(configure(PasswordlessConfig::default()), store(&ports));
         let auth = auth(pqauth_testkit::builder(&ports).unwrap().feature(feature))
             .build()
