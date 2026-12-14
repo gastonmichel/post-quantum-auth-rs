@@ -16,6 +16,7 @@
 use std::collections::BTreeMap;
 
 use base64ct::{Base64UrlUnpadded, Encoding};
+use pqauth_rt::{Entropy, EntropyError};
 use pqauth_types::Secret;
 use zeroize::Zeroizing;
 
@@ -117,6 +118,20 @@ impl From<RootKey> for (u32, Secret<Vec<u8>>) {
     fn from(root: RootKey) -> Self {
         (root.version, root.key)
     }
+}
+
+/// Makes a new root key of 32 random bytes from `entropy` (CRY-3, PLT-3).
+///
+/// Gives the key as base64url text with no padding. [`RootKey::from_base64url`]
+/// reads this text.
+///
+/// # Errors
+///
+/// Returns `EntropyError` if the entropy source fails. Then no key is made.
+pub fn generate_root_key(entropy: &dyn Entropy) -> Result<Secret<String>, EntropyError> {
+    let mut random = Zeroizing::new([0; MIN_ROOT_KEY_LEN]);
+    entropy.fill(random.as_mut())?;
+    Ok(Secret::new(Base64UrlUnpadded::encode_string(random.as_ref())))
 }
 
 /// The versioned root key ring (CRY-3).
@@ -317,5 +332,26 @@ mod tests {
         );
         let text = KeyringError::MalformedKey { version: 5 }.to_string();
         assert!(text.contains('5'), "{text}");
+    }
+
+    /// An entropy source that gives the same byte each time.
+    struct Fixed(u8);
+
+    impl pqauth_rt::Entropy for Fixed {
+        fn fill(&self, dest: &mut [u8]) -> Result<(), pqauth_rt::EntropyError> {
+            dest.fill(self.0);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn cry_3_a_new_root_key_is_32_random_bytes_in_base64url() {
+        let text = super::generate_root_key(&Fixed(0x42)).unwrap();
+        assert_eq!(
+            text.expose_secret(),
+            "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI"
+        );
+        let root = RootKey::from_base64url(1, text.expose_secret()).unwrap();
+        assert!(Keyring::new([root]).is_ok());
     }
 }
