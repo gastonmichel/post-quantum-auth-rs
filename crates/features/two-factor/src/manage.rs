@@ -7,6 +7,8 @@ use core::time::Duration;
 
 use pqauth_core::mail::SecondFactorChange;
 use pqauth_core::operation::{Operation, OperationId, Reply};
+use pqauth_core::route::Requirement;
+use pqauth_core::sessions::require;
 use pqauth_core::user::User;
 use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_crypto::seal::{self, SealPurpose};
@@ -144,14 +146,15 @@ pub async fn get_status(
 ///
 /// # Errors
 ///
-/// Returns `unauthenticated` with no session, `already_exists` when the user has an active
+/// Returns `unauthenticated` with no session, `reauthentication_required` for a session
+/// that is not fresh, `already_exists` when the user has an active
 /// factor, or an internal error.
 pub async fn enroll_totp(
     cx: &Cx<'_>,
     config: &TwoFactorConfig,
     store: &dyn TwoFactorStore,
 ) -> Result<Reply<TotpEnrollment>, AuthError> {
-    let user = session_user(cx)?;
+    let user = fresh_session_user(cx)?;
     let auth = cx.auth();
     let mut key = Zeroizing::new([0_u8; totp::SECRET_LEN]);
     auth.entropy().fill(key.as_mut()).map_err(|_| internal())?;
@@ -204,7 +207,8 @@ pub async fn enroll_totp(
 ///
 /// # Errors
 ///
-/// Returns `unauthenticated` with no session, `not_found` with no pending factor,
+/// Returns `unauthenticated` with no session, `reauthentication_required` for a session
+/// that is not fresh, `not_found` with no pending factor,
 /// `challenge_expired` for a pending factor older than 10 minutes, `invalid_credentials`
 /// for a wrong code, or an internal error.
 pub async fn confirm_totp(
@@ -212,7 +216,7 @@ pub async fn confirm_totp(
     store: &dyn TwoFactorStore,
     input: CodeInput,
 ) -> Result<Reply<RecoveryCodes>, AuthError> {
-    let user = session_user(cx)?;
+    let user = fresh_session_user(cx)?;
     let auth = cx.auth();
     let Some(stored) = store.find_totp(user.id).await? else {
         return Err(AuthError::new(ErrorCode::NotFound));
@@ -250,10 +254,10 @@ pub async fn confirm_totp(
 ///
 /// # Errors
 ///
-/// Returns `unauthenticated` with no session, `not_found` with no active factor, or an
-/// internal error.
+/// Returns `unauthenticated` with no session, `reauthentication_required` for a session
+/// that is not fresh, `not_found` with no active factor, or an internal error.
 pub async fn delete_totp(cx: &Cx<'_>, store: &dyn TwoFactorStore) -> Result<Reply<()>, AuthError> {
-    let user = session_user(cx)?;
+    let user = fresh_session_user(cx)?;
     if !store.delete_totp(user.id).await? {
         return Err(AuthError::new(ErrorCode::NotFound));
     }
@@ -267,13 +271,13 @@ pub async fn delete_totp(cx: &Cx<'_>, store: &dyn TwoFactorStore) -> Result<Repl
 ///
 /// # Errors
 ///
-/// Returns `unauthenticated` with no session, `not_found` with no active factor, or an
-/// internal error.
+/// Returns `unauthenticated` with no session, `reauthentication_required` for a session
+/// that is not fresh, `not_found` with no active factor, or an internal error.
 pub async fn replace_recovery_codes(
     cx: &Cx<'_>,
     store: &dyn TwoFactorStore,
 ) -> Result<Reply<RecoveryCodes>, AuthError> {
-    let user = session_user(cx)?;
+    let user = fresh_session_user(cx)?;
     let (codes, rows) = new_recovery_codes(cx.auth(), user.id)?;
     if !store.replace_recovery_codes(user.id, &rows).await? {
         return Err(AuthError::new(ErrorCode::NotFound));
@@ -301,6 +305,13 @@ fn percent_encode(text: &str) -> String {
         }
     }
     encoded
+}
+
+/// Gives the user of a fresh session of the request (SES-5, TFA-8). The function examines
+/// the session itself, thus a caller that does not use the route cannot omit the check.
+fn fresh_session_user(cx: &Cx<'_>) -> Result<User, AuthError> {
+    require(cx, Requirement::FreshSession)?;
+    session_user(cx)
 }
 
 /// Gives the user of the session of the request.

@@ -334,3 +334,47 @@ fn tfa_3_a_new_enrollment_between_the_read_and_the_confirmation_stays_pending() 
     assert_eq!(stored.status, TotpStatus::Pending);
     assert_eq!(stored, second_row);
 }
+
+#[test]
+fn ses_5_each_public_change_function_examines_the_fresh_session_itself() {
+    use pqauth_core::{Caller, Cx};
+    use pqauth_testkit::now_or_never;
+    use pqauth_two_factor::SecretText;
+    use pqauth_two_factor::TwoFactorConfig;
+    use pqauth_two_factor::manage::{
+        CodeInput, confirm_totp, delete_totp, enroll_totp, replace_recovery_codes,
+    };
+    use pqauth_types::Secret;
+
+    let world = World::new();
+    let user = world.user(1);
+    let browser = world.session_browser(user, 1);
+    world.advance(Duration::from_mins(16));
+    let caller = Caller {
+        credential: Some(Secret::new(browser.cookies[world::SESSION_COOKIE].clone())),
+        ..Caller::default()
+    };
+    let cx = now_or_never(Cx::resolve(&world.auth, caller))
+        .unwrap()
+        .unwrap();
+    assert!(cx.session().is_some());
+    let store = &world.ports.store;
+    let config = TwoFactorConfig::default();
+    let code = || CodeInput {
+        code: SecretText(Secret::new(String::from("123456"))),
+    };
+    let codes = [
+        now_or_never(enroll_totp(&cx, &config, store))
+            .unwrap()
+            .map(|_| ()),
+        now_or_never(confirm_totp(&cx, store, code()))
+            .unwrap()
+            .map(|_| ()),
+        now_or_never(delete_totp(&cx, store)).unwrap().map(|_| ()),
+        now_or_never(replace_recovery_codes(&cx, store))
+            .unwrap()
+            .map(|_| ()),
+    ]
+    .map(|result| result.unwrap_err().code());
+    assert_eq!(codes, [pqauth_core::ErrorCode::ReauthenticationRequired; 4]);
+}
