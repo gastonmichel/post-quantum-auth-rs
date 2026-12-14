@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes a maximum number of expired rows (STO-8).\n-- Parameters: ? the time now, ? the time now, ? the maximum number of rows.\nDELETE FROM pqauth_counters\nWHERE window_end <= ?\n    AND key IN (\n        SELECT key FROM pqauth_counters WHERE window_end <= ? LIMIT ?\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "da4060adbb79e830ddaae2ed545ccfc115d643f697f0449d65f3c0f9a61f1ace"
+}

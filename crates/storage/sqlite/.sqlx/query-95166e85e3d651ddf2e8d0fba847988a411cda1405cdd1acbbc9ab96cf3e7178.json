@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes a new known device (SES-10).\n-- The insert writes no row if the principal of the user has the mark of a soft delete\n-- (STO-19). One statement holds the write lock of the database. Thus the delete batch\n-- cannot run between the read of the mark and the insert. An unknown user goes to the\n-- insert, and the foreign key refuses it (STO-14).\n-- Parameters: ? the identifier, ? the user, ? the token digest, ? the label,\n-- ? the client address as text, ? the time of creation, ? the time of the last use,\n-- ? the expiry, ? the \"skip second factor until\" time, ? the user again.\nINSERT INTO pqauth_devices (\n    id, user_id, token_digest, label, ip, created_at, last_used_at, expires_at,\n    skip_second_factor_until\n)\nSELECT ?, ?, ?, ?, ?, ?, ?, ?, ?\nWHERE (SELECT deleted_at IS NULL FROM pqauth_principals WHERE id = ?) IS NOT FALSE\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "95166e85e3d651ddf2e8d0fba847988a411cda1405cdd1acbbc9ab96cf3e7178"
+}

@@ -15,6 +15,7 @@ pub mod challenge;
 mod context;
 pub mod contracts;
 mod counters;
+pub mod deletion;
 pub mod describe;
 pub mod device;
 pub mod devices;
@@ -26,6 +27,7 @@ mod kernel;
 pub mod kernel_routes;
 pub mod limits;
 pub mod mail;
+pub mod maintenance;
 pub mod operation;
 pub mod ports;
 pub mod route;
@@ -38,7 +40,7 @@ pub mod users;
 
 pub use auth::{
     Auth, AuthBuilder, BaseUrl, ConfigError, ConfigProblem, ConfigWarning, NoBaseUrl, NoStore,
-    Runtime, Store, WithStore,
+    Runtime, SqlCounters, Store, WithStore,
 };
 pub use context::{Caller, Cx, Transport};
 pub use error::{AuthError, BoxError, ErrorCategory, ErrorCode, FieldError};

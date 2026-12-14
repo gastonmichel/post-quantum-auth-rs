@@ -22,6 +22,8 @@ pub enum StoreError {
     Constraint,
     /// A row failed the conversion to its domain type.
     InvalidRow,
+    /// The user of the row is deleted. The store wrote no row (STO-19).
+    Deleted,
 }
 
 impl fmt::Display for StoreError {
@@ -30,6 +32,7 @@ impl fmt::Display for StoreError {
             Self::Unavailable => "the database is not available",
             Self::Constraint => "a constraint of the database aborted the batch",
             Self::InvalidRow => "a row of the database is not valid",
+            Self::Deleted => "the user of the row is deleted",
         })
     }
 }

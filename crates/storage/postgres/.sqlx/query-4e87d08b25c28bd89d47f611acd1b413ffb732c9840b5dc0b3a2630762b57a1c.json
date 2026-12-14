@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes each known device of a user, in the batch of the soft delete (STO-19, CRD-10).\n-- Parameters: $1 the user.\nDELETE FROM pqauth_devices\nWHERE user_id = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4e87d08b25c28bd89d47f611acd1b413ffb732c9840b5dc0b3a2630762b57a1c"
+}

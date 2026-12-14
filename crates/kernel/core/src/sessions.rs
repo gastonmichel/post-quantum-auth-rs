@@ -22,6 +22,7 @@ use crate::session::{
     AuthMethod, MethodRecord, ResolvedSession, Rotation, Session, SessionRows, Strength,
 };
 use crate::sign_in::{SessionView, UserView, second_factor};
+use crate::store::StoreError;
 use crate::user::User;
 
 /// The maximum count of characters of a stored `User-Agent` text.
@@ -151,7 +152,10 @@ pub(crate) async fn issue_session(
         token_digest: token::digest(&token),
         methods,
     };
-    auth.store().create_session(&rows).await?;
+    auth.store()
+        .create_session(&rows)
+        .await
+        .map_err(refused_for_a_deleted_user)?;
     let mut sign_in = Event::new(EventKind::SignIn, Outcome::Success)
         .actor(Actor::User(user.id))
         .subject(user.id);
@@ -225,8 +229,22 @@ async fn mark_device(
         expires_at,
         skip_second_factor_until: None,
     };
-    auth.store().create_device(&device).await?;
+    auth.store()
+        .create_device(&device)
+        .await
+        .map_err(refused_for_a_deleted_user)?;
     Ok(Some(token))
+}
+
+/// Gives `invalid_credentials` when the store refuses a row for a deleted user (STO-19).
+///
+/// A delete batch can run after the sign-in read the user. Then the sign-in gets the
+/// same refusal as a sign-in for a deleted user.
+fn refused_for_a_deleted_user(error: StoreError) -> AuthError {
+    match error {
+        StoreError::Deleted => AuthError::new(ErrorCode::InvalidCredentials),
+        other => other.into(),
+    }
 }
 
 /// The maximum count of characters of the label of a device.
@@ -642,6 +660,15 @@ pub(crate) async fn emit(cx: &Cx<'_>, event: &KernelEvent) -> Result<(), AuthErr
         }
         KernelEvent::UserCreated(user) => {
             Some(Event::new(EventKind::UserCreated, Outcome::Success).subject(*user))
+        }
+        KernelEvent::UserDeleted(user) => {
+            Some(Event::new(EventKind::UserDeleted, Outcome::Success).subject(*user))
+        }
+        KernelEvent::UserRestored(user) => {
+            Some(Event::new(EventKind::UserRestored, Outcome::Success).subject(*user))
+        }
+        KernelEvent::UserPurged(user) => {
+            Some(Event::new(EventKind::UserPurged, Outcome::Success).subject(*user))
         }
         KernelEvent::SignInDenied(user) => {
             Some(Event::new(EventKind::SignInDenied, Outcome::Success).subject(*user))

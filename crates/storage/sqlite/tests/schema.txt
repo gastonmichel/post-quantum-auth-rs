@@ -1,5 +1,6 @@
 index pqauth_challenges_subject_digest CREATE INDEX pqauth_challenges_subject_digest ON pqauth_challenges (subject_digest)
 index pqauth_challenges_user_id CREATE INDEX pqauth_challenges_user_id ON pqauth_challenges (user_id)
+index pqauth_counters_window_end CREATE INDEX pqauth_counters_window_end ON pqauth_counters (window_end)
 index pqauth_devices_user_id CREATE INDEX pqauth_devices_user_id ON pqauth_devices (user_id)
 index pqauth_pending_sign_ins_known_device_id CREATE INDEX pqauth_pending_sign_ins_known_device_id ON pqauth_pending_sign_ins (known_device_id)
 index pqauth_pending_sign_ups_email_normalized CREATE INDEX pqauth_pending_sign_ups_email_normalized
@@ -44,7 +45,8 @@ table pqauth_challenges CREATE TABLE pqauth_challenges (
 table pqauth_counters CREATE TABLE pqauth_counters (
     key TEXT PRIMARY KEY,
     count INTEGER NOT NULL,
-    window_end INTEGER NOT NULL
+    window_end INTEGER NOT NULL,
+    value BLOB
 ) STRICT
 table pqauth_devices CREATE TABLE pqauth_devices (
     id TEXT PRIMARY KEY CHECK (length(id) = 36),

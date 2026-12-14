@@ -7,6 +7,16 @@
 //! The files use only the `?` parameter, because the D1 store reads the same files
 //! (STO-17). A time is a count of Unix microseconds, and an identifier is its text
 //! form (STO-4).
+//!
+//! `SqliteStore` is also the SQL counter store (STO-8). We recommend a separate
+//! database file for the counters. Thus the counter writes do not go to the main
+//! database:
+//!
+//! ```ignore
+//! let builder = builder
+//!     .store(SqliteStore::new(main_pool))
+//!     .counters_sql(SqliteStore::new(counter_pool));
+//! ```
 #![cfg_attr(
     test,
     allow(
@@ -19,9 +29,11 @@
 
 mod challenges;
 mod convert;
+mod counters;
 mod credentials;
 mod devices;
 mod error;
+mod maintenance;
 mod migrate;
 mod sessions;
 mod store;
@@ -32,11 +44,12 @@ pub use store::SqliteStore;
 
 use sqlx::SqlitePool;
 
-/// Adds one to the counter `key` and gives the new count (STO-8).
+/// Adds one to the counter `key` and gives the new count and the end of the window
+/// of the row (STO-8).
 ///
 /// The window of a counter starts at its first increment and ends at `window_end`.
 /// When the window ended at `now`, the count starts again at one, and the new window
-/// ends at `window_end`. The two times are counts of Unix microseconds (STO-4).
+/// ends at `window_end`. The times are counts of Unix microseconds (STO-4).
 ///
 /// # Errors
 ///
@@ -46,7 +59,7 @@ pub async fn counter_increment(
     key: &str,
     now: i64,
     window_end: i64,
-) -> Result<i64, sqlx::Error> {
+) -> Result<(i64, i64), sqlx::Error> {
     let row = sqlx::query_file!(
         "sql/kernel/counter_increment.sql",
         key,
@@ -56,5 +69,5 @@ pub async fn counter_increment(
     )
     .fetch_one(pool)
     .await?;
-    Ok(row.count)
+    Ok((row.count, row.window_end))
 }

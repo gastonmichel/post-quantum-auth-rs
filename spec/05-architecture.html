@@ -95,7 +95,7 @@ pub trait Mailer: MaybeSend + MaybeSync {
 <thead><tr><th>Port</th><th>Purpose</th><th>Implementations</th></tr></thead>
 <tbody>
 <tr><td>The repository traits (<code>UserStore</code>, <code>SessionStore</code>, <code>ChallengeStore</code> and others)</td><td>Durable storage. Each feature also defines the trait for its own tables (<a href="07-storage.html#STO-2">STO-2</a>).</td><td>store-postgres, store-sqlite, store-d1</td></tr>
-<tr><td><code>KeyValue</code></td><td>Counters and cache entries with a short life and an expiry time</td><td>in-memory (built in), SQL-backed, kv-redis, kv-workers</td></tr>
+<tr><td><code>KeyValue</code></td><td>Counters and cache entries with a short life and an expiry time</td><td>SQL-backed, kv-redis, kv-workers</td></tr>
 <tr><td><code>Clock</code></td><td>The current time. <code>SystemTime::now</code> panics on wasm32, thus the kernel never calls it. The port gives a <code>core::time::Duration</code> from the Unix epoch (confirmed on 2026-12-11). Thus <code>pqauth-rt</code> does not depend on <code>pqauth-types</code>. The kernel converts the value to a <code>Timestamp</code> in one function.</td><td>runtime-tokio (std), workers</td></tr>
 <tr><td><code>Entropy</code></td><td>Cryptographic random bytes</td><td>getrandom (built in), deterministic in testkit</td></tr>
 <tr><td><code>Blocking</code></td><td>Run a closure that uses much CPU time outside the async executor</td><td>runtime-tokio (<code>spawn_blocking</code>), workers (inline)</td></tr>
@@ -217,11 +217,13 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
   </ul>
   <p class="why"><b>Why</b> A lock for all browsers stops a search for the password. But it lets an attacker lock out a user whose email the attacker knows. A lock for unknown browsers stops the search and keeps access for the real user on a known browser.</p>
   <p><strong>A limit for each recipient of a message</strong> (decided on 2026-12-12). A route that sends a message to an address that the caller gives also counts the messages for each recipient. Sign-up is the first such route (<a href="features/credentials.html#CRD-1">CRD-1</a>). The route never shows that this limit stopped a message.</p>
+  <p><strong>The limits of an in-process call</strong> (decided on 2026-12-12). A call from the code of the application has no client address (<a href="#ARC-1">ARC-1</a>). Thus the limit by client address does not apply. Three limits still apply: the limit by target identifier, the limit for each recipient and the lock for unknown browsers. They protect one account or one inbox. If the application gives a client address to the call, the limit by address applies also.</p>
+  <p>Upstream applies no limit to a call from the server.</p>
   <p class="alt"><b>Rejected</b> Rate limits only, with no lock (this was the recommendation). A temporary lock for all browsers.</p>
   <p><strong>Default values</strong> (confirmed on 2026-12-11).</p>
   <ul>
     <li>The <code>token</code> class permits 30 requests in one minute for one client address.</li>
-    <li>The <code>Retry-After</code> value of a rate limit is the full length of the window. The <code>KeyValue</code> port does not give the time that remains.</li>
+    <li>The <code>Retry-After</code> value of a rate limit is the time that remains in the window, in full seconds, with a minimum of 1 (changed on 2026-12-12). The <code>KeyValue</code> port gives this time with the count (<a href="07-storage.html#STO-8">STO-8</a>).</li>
     <li>A wrong password during an active lock does not extend the lock, and the kernel sends no second notice. When the lock ends, the next wrong password in the same window starts a new lock.</li>
   </ul>
 </article>

@@ -12,6 +12,7 @@
     )
 )]
 
+pub mod counters;
 mod migration;
 pub mod rules;
 mod runner;

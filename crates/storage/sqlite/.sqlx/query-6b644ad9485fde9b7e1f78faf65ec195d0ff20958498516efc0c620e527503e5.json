@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes expired challenges, at most a limit of rows (STO-9, ARC-6). The cascade\n-- deletes the flow row of each challenge (STO-12, STO-14).\n-- Parameters: ? the time now, ? the maximum count of rows.\nDELETE FROM pqauth_challenges\nWHERE id IN (\n    SELECT id FROM pqauth_challenges\n    WHERE expires_at <= ?\n    LIMIT ?\n)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "6b644ad9485fde9b7e1f78faf65ec195d0ff20958498516efc0c620e527503e5"
+}

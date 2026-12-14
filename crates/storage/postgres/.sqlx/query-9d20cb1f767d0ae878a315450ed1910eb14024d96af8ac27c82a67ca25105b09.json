@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes the row of a key (STO-8).\n-- Parameters: $1 the key.\nDELETE FROM pqauth_counters WHERE key = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9d20cb1f767d0ae878a315450ed1910eb14024d96af8ac27c82a67ca25105b09"
+}

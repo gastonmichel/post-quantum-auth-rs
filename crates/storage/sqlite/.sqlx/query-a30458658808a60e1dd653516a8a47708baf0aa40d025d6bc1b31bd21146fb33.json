@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Reads the value of a key that did not expire (STO-8). A counter has no value.\n-- Parameters: ? the key, ? the time now.\nSELECT value FROM pqauth_counters WHERE key = ? AND window_end > ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "value",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "pqauth_counters",
+            "name": "value"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "a30458658808a60e1dd653516a8a47708baf0aa40d025d6bc1b31bd21146fb33"
+}

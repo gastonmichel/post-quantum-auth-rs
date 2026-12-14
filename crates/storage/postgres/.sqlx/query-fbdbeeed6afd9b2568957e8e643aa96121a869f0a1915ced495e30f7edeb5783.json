@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes each session of a user, in the batch of the soft delete (STO-19, CRD-10).\n-- Parameters: $1 the user.\nDELETE FROM pqauth_sessions\nWHERE user_id = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fbdbeeed6afd9b2568957e8e643aa96121a869f0a1915ced495e30f7edeb5783"
+}

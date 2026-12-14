@@ -1,7 +1,7 @@
 -- Adds one to a counter, in a window that starts at the first increment (STO-8).
 -- When the window of the row ended, the count starts again at one in a new window.
 -- Parameters: $1 the key, $2 the time now, $3 the end of a new window.
--- Returns the count after the increment.
+-- Returns the count after the increment and the end of the window of the row.
 INSERT INTO pqauth_counters (key, count, window_end)
 VALUES ($1, 1, $3)
 ON CONFLICT (key) DO UPDATE SET
@@ -13,4 +13,4 @@ ON CONFLICT (key) DO UPDATE SET
         WHEN pqauth_counters.window_end <= $2 THEN $3
         ELSE pqauth_counters.window_end
     END
-RETURNING count
+RETURNING count, window_end
