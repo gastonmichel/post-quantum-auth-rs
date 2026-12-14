@@ -8,7 +8,9 @@ use pqauth_core::limits;
 use pqauth_core::mail::{OutboundEmail, RequestData, SignInLink};
 use pqauth_core::operation::{ClientState, Operation, OperationId, Reply};
 use pqauth_core::session::{AuthMethod, Strength};
-use pqauth_core::sign_in::{CHALLENGE_COOKIE, SignInOutput, complete_sign_in, sign_in_reply};
+use pqauth_core::sign_in::{
+    CHALLENGE_COOKIE, SignInOutput, complete_sign_in, sign_in_reply, undo_sign_in,
+};
 use pqauth_core::store::StoreError;
 use pqauth_core::users::{NewUser, SignUpMode, SignUpSource, create_user};
 use pqauth_core::{AuthError, Cx, ErrorCode, Transport};
@@ -429,6 +431,13 @@ async fn finish(
         .method(method, Strength::Symmetric)
         .persistent(pending.persistent);
     let outcome = complete_sign_in(cx, attempt).await?;
+    // SES-11: a deny or a password reset can mark the challenge after the claim. The
+    // feature reads the mark after the session write, as the kernel does for a pending
+    // sign-in. A challenge that the store does not give back has a deleted user (STO-19).
+    let found = store.find_email_sign_in(challenge.id).await?;
+    if !found.is_some_and(|(row, _)| row.denied_after_sign_in.is_none()) {
+        undo_sign_in(cx, user, &outcome, now).await?;
+    }
     sign_in_reply(cx, outcome)
 }
 

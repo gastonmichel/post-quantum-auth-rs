@@ -372,6 +372,19 @@ impl UserStore for MemoryStore {
         }
         state.sessions.retain(|_, row| row.session.user_id != id);
         state.devices.retain(|_, device| device.user_id != id);
+        // SES-11, PWL-1: the batch writes the deny mark, as `deny_sign_ins` does.
+        for challenge in state.challenges.values_mut().filter(|c| {
+            c.user_id == Some(id)
+                && c.expires_at > at
+                && matches!(
+                    c.purpose,
+                    ChallengePurpose::SignInPending
+                        | ChallengePurpose::DeviceConfirmation
+                        | ChallengePurpose::EmailSignIn
+                )
+        }) {
+            deny(challenge, at);
+        }
         let devices = &state.devices;
         state.pending.retain(|_, pending| {
             pending
@@ -729,7 +742,9 @@ impl CredentialStore for MemoryStore {
                 && c.expires_at > now
                 && matches!(
                     c.purpose,
-                    ChallengePurpose::SignInPending | ChallengePurpose::DeviceConfirmation
+                    ChallengePurpose::SignInPending
+                        | ChallengePurpose::DeviceConfirmation
+                        | ChallengePurpose::EmailSignIn
                 )
         }) {
             deny(sign_in, now);
@@ -1009,7 +1024,9 @@ impl ChallengeStore for MemoryStore {
                 && c.expires_at > now
                 && matches!(
                     c.purpose,
-                    ChallengePurpose::SignInPending | ChallengePurpose::DeviceConfirmation
+                    ChallengePurpose::SignInPending
+                        | ChallengePurpose::DeviceConfirmation
+                        | ChallengePurpose::EmailSignIn
                 )
         }) {
             deny(challenge, now);

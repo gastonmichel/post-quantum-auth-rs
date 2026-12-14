@@ -47,6 +47,9 @@ pub trait UserStore: MaybeSend + MaybeSync {
     ///
     /// The batch sets `deleted_at` of the principal. Gives `false`, and writes nothing,
     /// if no user `id` that is not deleted exists.
+    ///
+    /// The batch also writes the deny mark on each sign-in challenge of the user, as
+    /// `deny_sign_ins` does. Thus a restore does not open a sign-in again (SES-11, PWL-1).
     fn delete_user(&self, id: UserId, at: Timestamp) -> BoxFuture<'_, Result<bool, StoreError>>;
 
     /// Clears `deleted_at` of the user `id`. One statement (STO-19, CRD-10).

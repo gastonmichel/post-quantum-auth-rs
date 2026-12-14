@@ -1150,6 +1150,7 @@ dependencies = [
  "http",
  "pqauth-codec",
  "pqauth-core",
+ "pqauth-credentials",
  "pqauth-crypto",
  "pqauth-http",
  "pqauth-testkit",

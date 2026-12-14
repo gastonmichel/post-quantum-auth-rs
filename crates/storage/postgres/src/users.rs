@@ -7,6 +7,7 @@ use pqauth_store_sql::rules::normalized_email;
 use pqauth_types::{Email, Timestamp, UserId};
 use sqlx::PgExecutor;
 
+use crate::challenges::deny_user_sign_ins;
 use crate::convert::{id, optional_time, optional_timestamp, time, uuid};
 use crate::error::store_error;
 use crate::store::PgStore;
@@ -43,6 +44,7 @@ impl UserStore for PgStore {
             // One batch: the mark on the principal, then the deletes (STO-3, STO-19). Each
             // delete is a new statement. Thus it sees a session or a device that a write
             // committed while the update waited for the lock of the principal row.
+            let user_id = user;
             let user = uuid(user)?;
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
             let marked = sqlx::query_file!("sql/kernel/user_delete.sql", user, time(at)?)
@@ -60,6 +62,8 @@ impl UserStore for PgStore {
                 .execute(&mut *transaction)
                 .await
                 .map_err(|e| store_error(&e))?;
+            // SES-11, PWL-1: a restore does not open a sign-in again.
+            deny_user_sign_ins(&mut *transaction, user_id, at).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(true)
         })

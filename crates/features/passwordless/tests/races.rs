@@ -11,11 +11,14 @@ mod world;
 
 use core::time::Duration;
 
-use pqauth_core::challenge::{Challenge, ChallengePurpose};
+use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
+use pqauth_core::user::UserStore as _;
+use pqauth_credentials::store::{CredentialStore as _, StoredPassword};
+use pqauth_crypto::password::PasswordHash;
 use pqauth_crypto::token::{self, TokenKind};
 use pqauth_passwordless::store::{PasswordlessStore as _, PendingEmailSignIn};
 use pqauth_testkit::{FakeEntropy, MemoryStore, now_or_never};
-use pqauth_types::{ChallengeId, Email, Timestamp};
+use pqauth_types::{ChallengeId, Email, Timestamp, UserId};
 use world::hooked::{Hooked, Steps};
 use world::{Browser, World, json, problem};
 
@@ -127,5 +130,129 @@ fn pwl_1_a_link_that_expires_during_the_completion_gives_no_session() {
     }));
     let response = browser.open_link(&world, &token);
     assert_eq!(problem(&response), (410, String::from("challenge_expired")));
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+/// Completes a password reset of `user` with the store batch of the credentials feature
+/// (CRD-5, SES-11).
+fn reset(store: &MemoryStore, user: UserId, now: Timestamp) {
+    let challenge = Challenge {
+        id: ChallengeId::new(now, [8; 10]).unwrap(),
+        purpose: ChallengePurpose::PasswordReset,
+        user_id: Some(user),
+        secret_digest: None,
+        attempts: 0,
+        max_attempts: 5,
+        created_at: now,
+        expires_at: at(now.unix_micros() + 600_000_000),
+        consumed_at: None,
+        denied_after_sign_in: None,
+    };
+    now_or_never(store.create_challenge(&challenge))
+        .unwrap()
+        .unwrap();
+    let password = StoredPassword {
+        hash: PasswordHash::from_phc("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo"),
+        pepper_version: None,
+        reset_required_at: None,
+        updated_at: now,
+    };
+    let revoked = now_or_never(store.complete_password_reset(challenge.id, user, &password, now))
+        .unwrap()
+        .unwrap();
+    assert!(revoked.is_some());
+}
+
+/// Denies the sign-ins of `user`, as the deny route does (SES-11).
+fn deny(store: &MemoryStore, user: UserId, now: Timestamp) {
+    now_or_never(store.deny_sign_ins(user, now))
+        .unwrap()
+        .unwrap();
+}
+
+#[test]
+fn ses_11_a_password_reset_ends_an_open_email_link() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    browser.ask(&world, "user1@example.com");
+    reset(&world.ports.store, user, world.now());
+    let response = browser.open_link(&world, &world.link_token());
+    assert_eq!(problem(&response).0, 410, "{}", json(&response));
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+#[test]
+fn ses_11_a_deny_ends_an_open_email_code() {
+    let world = World::with(
+        |mut config| {
+            config.same_device = false;
+            config
+        },
+        |builder| builder,
+    );
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    let response = browser.ask(&world, "user1@example.com");
+    let challenge = json(&response)["challenge_id"].as_str().unwrap().to_owned();
+    deny(&world.ports.store, user, world.now());
+    let response = browser.type_code(&world, &challenge, &world.last_link().code);
+    assert_eq!(problem(&response).0, 410, "{}", json(&response));
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+#[test]
+fn ses_11_a_password_reset_after_the_claim_removes_the_session_of_the_link() {
+    let steps = Steps::default();
+    let world = hooked(true, &steps);
+    let user = world.unverified_user(1);
+    let mut browser = Browser::default();
+    browser.ask(&world, "user1@example.com");
+    let (store, now) = (world.ports.store.clone(), world.now());
+    *steps.after_verify.lock().unwrap() = Some(Box::new(move || reset(&store, user, now)));
+    let response = browser.open_link(&world, &world.link_token());
+    assert_eq!(
+        problem(&response),
+        (410, String::from("challenge_consumed")),
+        "{}",
+        json(&response)
+    );
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+#[test]
+fn ses_11_a_deny_after_the_claim_removes_the_session_of_the_code() {
+    let steps = Steps::default();
+    let world = hooked(false, &steps);
+    let user = world.unverified_user(1);
+    let mut browser = Browser::default();
+    let response = browser.ask(&world, "user1@example.com");
+    let challenge = json(&response)["challenge_id"].as_str().unwrap().to_owned();
+    let (store, now) = (world.ports.store.clone(), world.now());
+    *steps.after_verify.lock().unwrap() = Some(Box::new(move || deny(&store, user, now)));
+    let response = browser.type_code(&world, &challenge, &world.last_link().code);
+    assert_eq!(
+        problem(&response),
+        (410, String::from("challenge_consumed")),
+        "{}",
+        json(&response)
+    );
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+#[test]
+fn ses_11_a_deletion_ends_an_open_email_link_also_after_a_restore() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    browser.ask(&world, "user1@example.com");
+    let store = &world.ports.store;
+    assert_eq!(
+        now_or_never(store.delete_user(user, world.now())).unwrap(),
+        Ok(true)
+    );
+    assert_eq!(now_or_never(store.restore_user(user)).unwrap(), Ok(true));
+    let response = browser.open_link(&world, &world.link_token());
+    assert_eq!(problem(&response).0, 410, "{}", json(&response));
     assert_eq!(world.ports.store.session_count(user), 0);
 }

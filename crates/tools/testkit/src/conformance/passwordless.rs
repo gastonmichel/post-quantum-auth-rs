@@ -293,6 +293,69 @@ pub async fn pwl_1_concurrent_replacements_of_one_address_leave_one_active_chall
     assert_eq!(active.len(), 1, "{active:?} {results:?}");
 }
 
+/// SES-11: a deny and a password reset end each open email sign-in of the user. A claimed
+/// challenge gets the mark of a deny after the sign-in, and another user keeps its own.
+pub async fn ses_11_deny_sign_ins_marks_each_email_sign_in_of_the_user<S: ConformanceStore>(case: S)
+where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let bob = user(2, Some("bob@example.com"));
+    store.create_user(&bob, at(0)).await.unwrap();
+    let open = sign_in_challenge(1, Some(ada.id));
+    let claimed = sign_in_challenge(2, Some(ada.id));
+    let other = sign_in_challenge(3, Some(bob.id));
+    for (row, email, binding) in [
+        (&open, "ada@example.com", 7),
+        (&claimed, "ada.old@example.com", 8),
+        (&other, "bob@example.com", 9),
+    ] {
+        store
+            .replace_email_sign_in(row, &sign_in(email, binding))
+            .await
+            .unwrap();
+    }
+    assert_eq!(store.claim_challenge(claimed.id, at(5)).await, Ok(true));
+    assert_eq!(store.deny_sign_ins(ada.id, at(10)).await, Ok(()));
+    let marks = [
+        (open.id, Some(false), Some(at(10))),
+        (claimed.id, Some(true), Some(at(5))),
+        (other.id, None, None),
+    ];
+    for (id, mark, consumed) in marks {
+        let (stored, _) = store.find_email_sign_in(id).await.unwrap().unwrap();
+        assert_eq!(
+            (stored.denied_after_sign_in, stored.consumed_at),
+            (mark, consumed),
+            "{id}"
+        );
+    }
+    assert_eq!(store.claim_challenge(open.id, at(11)).await, Ok(false));
+}
+
+/// SES-11, STO-19: a deletion ends each open email sign-in of the user. Thus a restore
+/// does not make the link valid again.
+pub async fn ses_11_delete_user_ends_the_email_sign_ins_of_the_user<S: ConformanceStore>(case: S)
+where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let row = sign_in_challenge(1, Some(ada.id));
+    store
+        .replace_email_sign_in(&row, &sign_in("ada@example.com", 7))
+        .await
+        .unwrap();
+    assert_eq!(store.delete_user(ada.id, at(1)).await, Ok(true));
+    assert_eq!(store.restore_user(ada.id).await, Ok(true));
+    let (stored, _) = store.find_email_sign_in(row.id).await.unwrap().unwrap();
+    assert_eq!(stored.consumed_at, Some(at(1)));
+    assert_eq!(store.claim_challenge(row.id, at(2)).await, Ok(false));
+}
+
 /// STO-19: the finds give no challenge of a deleted user. A challenge with no user stays.
 pub async fn sto_19_find_email_sign_in_gives_none_for_a_deleted_user<S: ConformanceStore>(case: S)
 where

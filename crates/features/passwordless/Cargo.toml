@@ -17,6 +17,9 @@ serde_json.workspace = true
 [dev-dependencies]
 http.workspace = true
 pqauth-codec.workspace = true
+# The tests run the store batch of a password reset (SES-11). A dev-dependency is not an
+# edge of the crate graph (WS-2).
+pqauth-credentials.workspace = true
 pqauth-http = { path = "../../kernel/http" }
 pqauth-testkit.workspace = true
 

@@ -145,7 +145,8 @@ pub trait ChallengeStore: MaybeSend + MaybeSync {
     /// Marks each sign-in challenge of `user` as denied: one statement (SES-11).
     ///
     /// The statement applies the rules of `deny_challenge` to each challenge
-    /// of `user` with the purpose `sign_in_pending` or `device_confirmation`.
+    /// of `user` with the purpose `sign_in_pending`, `device_confirmation` or
+    /// `email_sign_in` (PWL-1).
     fn deny_sign_ins(&self, user: UserId, now: Timestamp) -> BoxFuture<'_, Result<(), StoreError>>;
 
     /// Counts one wrong answer: one conditional update (ARC-6, CRY-7).
