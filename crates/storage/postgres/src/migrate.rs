@@ -284,8 +284,11 @@ mod tests {
     }
 
     /// Gives the names of the tables that the `CREATE TABLE` statements of `sql` make.
+    /// An `UNLOGGED` table is also a table (STO-8).
     fn created_tables(sql: &str) -> Vec<String> {
-        let lower = sql.to_lowercase();
+        let lower = sql
+            .to_lowercase()
+            .replace("create unlogged table ", "create table ");
         lower
             .split("create table ")
             .skip(1)

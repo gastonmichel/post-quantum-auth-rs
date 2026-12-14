@@ -4,7 +4,7 @@ use core::time::Duration;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use pqauth_core::ports::{BoxFuture, Clock, KeyValue, KvError};
+use pqauth_core::ports::{BoxFuture, Clock, Counted, KeyValue, KvError};
 
 #[derive(Debug)]
 struct Entry {
@@ -78,8 +78,8 @@ impl KeyValue for MemoryKeyValue {
         &'a self,
         key: &'a str,
         window: Duration,
-    ) -> BoxFuture<'a, Result<u64, KvError>> {
-        let count = self.with_live_entry(key, |entries, now| {
+    ) -> BoxFuture<'a, Result<Counted, KvError>> {
+        let counted = self.with_live_entry(key, |entries, now| {
             let previous = entries
                 .get(key)
                 .and_then(|entry| <[u8; 8]>::try_from(entry.value.as_slice()).ok())
@@ -91,9 +91,12 @@ impl KeyValue for MemoryKeyValue {
             let count = previous.unwrap_or(0).saturating_add(1);
             let value = count.to_be_bytes().to_vec();
             entries.insert(key.to_owned(), Entry { value, expires_at });
-            count
+            Counted {
+                count,
+                remaining: expires_at.saturating_sub(now),
+            }
         });
-        Box::pin(async move { Ok(count) })
+        Box::pin(async move { Ok(counted) })
     }
 }
 
@@ -101,7 +104,7 @@ impl KeyValue for MemoryKeyValue {
 mod tests {
     use super::*;
     use crate::{FakeClock, now_or_never};
-    use pqauth_core::ports::KeyValue;
+    use pqauth_core::ports::{Counted, KeyValue};
 
     const START: Duration = Duration::from_secs(1_796_479_391);
 
@@ -140,7 +143,9 @@ mod tests {
             Ok(Some(b"2".to_vec()))
         );
         assert_eq!(
-            now_or_never(store.increment("new", Duration::from_secs(60))).unwrap(),
+            now_or_never(store.increment("new", Duration::from_secs(60)))
+                .unwrap()
+                .map(|counted| counted.count),
             Ok(1)
         );
         assert_eq!(now_or_never(store.get("old")).unwrap(), Ok(None));
@@ -172,10 +177,44 @@ mod tests {
     }
 
     #[test]
-    fn qa_11_the_window_of_a_memory_counter_starts_at_the_first_increment() {
+    fn sto_8_increment_returns_the_time_that_remains() {
         let (clock, store) = store();
         let window = Duration::from_secs(60);
         let increment = || now_or_never(store.increment("c", window)).unwrap();
+        assert_eq!(
+            increment(),
+            Ok(Counted {
+                count: 1,
+                remaining: window
+            })
+        );
+        clock.advance(Duration::from_millis(20_500));
+        assert_eq!(
+            increment(),
+            Ok(Counted {
+                count: 2,
+                remaining: Duration::from_millis(39_500)
+            })
+        );
+        clock.advance(Duration::from_millis(39_500));
+        assert_eq!(
+            increment(),
+            Ok(Counted {
+                count: 1,
+                remaining: window
+            })
+        );
+    }
+
+    #[test]
+    fn qa_11_the_window_of_a_memory_counter_starts_at_the_first_increment() {
+        let (clock, store) = store();
+        let window = Duration::from_secs(60);
+        let increment = || {
+            now_or_never(store.increment("c", window))
+                .unwrap()
+                .map(|counted| counted.count)
+        };
         assert_eq!(increment(), Ok(1));
         clock.advance(Duration::from_secs(59));
         assert_eq!(increment(), Ok(2));

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use pqauth_core::Runtime;
 use pqauth_runtime_tokio::TokioRuntime;
-use pqauth_testkit::{MemoryStore, fixtures};
+use pqauth_testkit::{FakeClock, MemoryKeyValue, MemoryStore, fixtures};
 
 /// Runs `test` on a tokio runtime with one thread. With `paused`, the tokio clock does not move by itself.
 fn run<F: Future<Output = ()>>(paused: bool, test: F) {
@@ -80,6 +80,9 @@ fn arc_10_the_tokio_runtime_gives_the_entropy_source_to_the_builder() {
         .store(MemoryStore::new())
         .keyring(fixtures::keyring())
         .runtime(TokioRuntime::new())
+        .key_value(MemoryKeyValue::new(Arc::new(FakeClock::new(
+            fixtures::START,
+        ))))
         .build()
         .unwrap();
     // The test reads no random bytes: an empty buffer does not call the operating system.

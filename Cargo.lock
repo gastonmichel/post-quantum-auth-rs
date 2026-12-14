@@ -1169,6 +1169,7 @@ version = "0.0.0"
 dependencies = [
  "pqauth-core",
  "pqauth-crypto",
+ "pqauth-testkit",
  "pqauth-types",
  "serde_json",
 ]

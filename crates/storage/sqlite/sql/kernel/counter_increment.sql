@@ -2,7 +2,7 @@
 -- When the window of the row ended, the count starts again at one in a new window.
 -- Each expression of SET reads the values of the row before the update.
 -- Parameters: ? the key, ? the end of a new window, ? the time now, ? the time now.
--- Returns the count after the increment.
+-- Returns the count after the increment and the end of the window of the row.
 INSERT INTO pqauth_counters (key, count, window_end)
 VALUES (?, 1, ?)
 ON CONFLICT (key) DO UPDATE SET
@@ -14,4 +14,4 @@ ON CONFLICT (key) DO UPDATE SET
         WHEN pqauth_counters.window_end <= ? THEN excluded.window_end
         ELSE pqauth_counters.window_end
     END
-RETURNING count
+RETURNING count, window_end

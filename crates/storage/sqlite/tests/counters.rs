@@ -51,10 +51,10 @@ fn sto_17_counter_increment_counts_in_the_window_and_starts_again_after_it() {
         let increment = |now: i64| {
             pqauth_store_sqlite::counter_increment(&pool, "sign-in:a", now, now + window)
         };
-        assert_eq!(increment(at(0)).await.unwrap(), 1);
-        assert_eq!(increment(at(59)).await.unwrap(), 2);
-        assert_eq!(increment(at(60)).await.unwrap(), 1);
-        assert_eq!(increment(at(61)).await.unwrap(), 2);
+        assert_eq!(increment(at(0)).await.unwrap(), (1, at(0) + window));
+        assert_eq!(increment(at(59)).await.unwrap(), (2, at(0) + window));
+        assert_eq!(increment(at(60)).await.unwrap(), (1, at(60) + window));
+        assert_eq!(increment(at(61)).await.unwrap(), (2, at(60) + window));
     });
 }
 
@@ -67,20 +67,38 @@ fn sto_4_counter_increment_compares_times_at_the_limits_and_before_1970() {
         };
         assert_eq!(
             increment("limits", MIN_MICROS, MAX_MICROS).await.unwrap(),
-            1
+            (1, MAX_MICROS)
         );
         assert_eq!(
             increment("limits", MAX_MICROS - 1, MAX_MICROS)
                 .await
                 .unwrap(),
-            2
+            (2, MAX_MICROS)
         );
         assert_eq!(
             increment("limits", MAX_MICROS, MAX_MICROS).await.unwrap(),
-            1
+            (1, MAX_MICROS)
         );
-        assert_eq!(increment("before-1970", MIN_MICROS, -1).await.unwrap(), 1);
-        assert_eq!(increment("before-1970", -2, -1).await.unwrap(), 2);
-        assert_eq!(increment("before-1970", -1, 0).await.unwrap(), 1);
+        assert_eq!(
+            increment("before-1970", MIN_MICROS, -1).await.unwrap(),
+            (1, -1)
+        );
+        assert_eq!(increment("before-1970", -2, -1).await.unwrap(), (2, -1));
+        assert_eq!(increment("before-1970", -1, 0).await.unwrap(), (1, 0));
+    });
+}
+
+#[test]
+fn sto_8_the_counter_table_has_an_index_on_the_window_end() {
+    run(async {
+        let pool = pool().await;
+        // The cleanup of expired rows finds them with this index, not with a scan.
+        let indexes: Vec<String> = sqlx::query_scalar(include_str!("sql/index_first_column.sql"))
+            .bind("pqauth_counters")
+            .bind("window_end")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(indexes, ["pqauth_counters_window_end"]);
     });
 }
