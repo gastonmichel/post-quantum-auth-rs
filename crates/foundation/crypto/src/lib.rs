@@ -7,6 +7,10 @@
 //! clock. The caller gives the entropy source as a `&dyn Entropy`. The one
 //! exception is `OsEntropy`, behind the feature `os-entropy`: a native runtime
 //! crate gives it to the kernel as the entropy port (ARC-10).
+//!
+//! The module `password` is behind the feature `password`. Only the credentials
+//! feature crate enables it. Thus an application with no passwords compiles no
+//! password code (WS-3).
 #![cfg_attr(
     test,
     allow(
@@ -26,6 +30,7 @@ mod keyring;
 pub mod mac;
 #[cfg(feature = "os-entropy")]
 mod os_entropy;
+#[cfg(feature = "password")]
 pub mod password;
 pub mod seal;
 pub mod sig;

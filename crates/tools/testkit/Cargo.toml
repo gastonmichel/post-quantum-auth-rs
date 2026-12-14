@@ -10,7 +10,8 @@ repository.workspace = true
 [dependencies]
 pqauth-core.workspace = true
 pqauth-credentials.workspace = true
-pqauth-crypto.workspace = true
+# The fixtures of the credentials feature use the password hash (WS-3).
+pqauth-crypto = { workspace = true, features = ["password"] }
 pqauth-mail.workspace = true
 pqauth-types.workspace = true
 

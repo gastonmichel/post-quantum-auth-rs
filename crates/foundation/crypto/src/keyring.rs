@@ -28,6 +28,7 @@ pub const MIN_ROOT_KEY_LEN: usize = 32;
 const DERIVED_KEY_LEN: usize = 32;
 
 /// The label of the optional password pepper (CRY-3, CRY-9).
+#[cfg(any(feature = "password", test))]
 pub(crate) const PEPPER_LABEL: &str = "pqauth/v1/pepper/password";
 
 /// The reason why the key ring refused a root key or a version.
