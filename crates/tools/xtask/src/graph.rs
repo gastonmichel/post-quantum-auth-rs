@@ -340,6 +340,7 @@ fn normal_tree<'a>(metadata: &'a Value, root: &'a str) -> BTreeSet<&'a str> {
     requested.insert(root, BTreeSet::from(["default".to_owned()]));
     loop {
         let mut added: Vec<(&str, String)> = Vec::new();
+        let mut reached: Vec<&str> = Vec::new();
         for (id, features) in &requested {
             let Some(package) = packages.get(id) else {
                 continue;
@@ -375,9 +376,17 @@ fn normal_tree<'a>(metadata: &'a Value, root: &'a str) -> BTreeSet<&'a str> {
                         .map(|(_, feature)| (*feature).to_owned()),
                 );
                 added.extend(wanted.into_iter().map(|feature| (target, feature)));
+                reached.push(target);
             }
         }
+        // A dependency with no feature is also in the tree.
         let mut changed = false;
+        for target in reached {
+            if !requested.contains_key(target) {
+                requested.insert(target, BTreeSet::new());
+                changed = true;
+            }
+        }
         for (target, feature) in added {
             changed |= requested.entry(target).or_default().insert(feature);
         }
@@ -1264,5 +1273,20 @@ mod tests {
             ]),
         );
         assert_eq!(password_code(&metadata), vec![]);
+    }
+
+    #[test]
+    fn ws_3_a_dependency_on_argon2_with_no_default_features_and_no_features_fails() {
+        let mut argon2 = declared("argon2", None, false, &[]);
+        argon2["uses_default_features"] = json!(false);
+        let metadata = password_metadata(
+            true,
+            &password_feature(),
+            &json!([declared("pqauth-crypto", None, false, &[]), argon2]),
+        );
+        assert_eq!(
+            password_code(&metadata),
+            password_code_violations(&["pqauth-core"])
+        );
     }
 }
