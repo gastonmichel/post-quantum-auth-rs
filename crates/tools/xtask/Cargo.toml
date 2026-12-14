@@ -11,5 +11,10 @@ publish = false
 [dependencies]
 serde_json.workspace = true
 
+# The workspace tests run the store crates with the credentials feature on (STO-2).
+[dev-dependencies]
+pqauth-store-postgres = { path = "../../storage/postgres", features = ["credentials"] }
+pqauth-store-sqlite = { path = "../../storage/sqlite", features = ["credentials"] }
+
 [lints]
 workspace = true

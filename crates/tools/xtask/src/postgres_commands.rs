@@ -117,7 +117,7 @@ fn db_prepare() -> ExitCode {
     let mut code = ExitCode::SUCCESS;
     for directory in crates {
         let status = Command::new(cargo())
-            .args(["sqlx", "prepare"])
+            .args(postgres::prepare_args())
             .current_dir(&directory)
             .env(
                 "PQAUTH_SQLX_POSTGRES_URL",
@@ -166,7 +166,7 @@ fn sqlite_prepare() -> ExitCode {
     if code == ExitCode::SUCCESS {
         for crate_directory in sqlite::prepare_crates(&workspace()) {
             let status = Command::new(cargo())
-                .args(["sqlx", "prepare"])
+                .args(postgres::prepare_args())
                 .current_dir(&crate_directory)
                 .env(sqlite::URL_VARIABLE, &url)
                 .status();

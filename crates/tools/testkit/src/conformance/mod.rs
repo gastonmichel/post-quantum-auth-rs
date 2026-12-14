@@ -3,7 +3,9 @@
 //! Each function of this module is one case of the suite. A case is generic over a
 //! [`ConformanceStore`], and it states the contract of the kernel repository traits.
 //! Each store crate runs all the cases with the macro
-//! [`store_conformance!`](crate::store_conformance). Thus each database gives the same
+//! [`store_conformance!`](crate::store_conformance), and the cases of
+//! [`CREDENTIAL_CASES`] with [`credential_conformance!`](crate::credential_conformance)
+//! when it has the credentials feature. Thus each database gives the same
 //! results for the same sequence of calls (QA-12).
 //!
 //! The cases are test code. Thus a failed case panics.
@@ -143,6 +145,21 @@ pub const CASES: &[&str] = &[
     "sto_3_a_user_with_a_duplicate_address_writes_no_principal",
     "sto_20_the_store_refuses_a_user_row_whose_principal_has_a_different_kind",
     "sto_20_deleting_the_principal_deletes_the_user_and_each_row_that_it_owns",
+    "sto_19_delete_user_marks_the_user_deleted_and_deletes_its_sessions_and_devices",
+    "sto_19_restore_user_brings_back_a_deleted_user_and_its_owned_rows",
+    "sto_19_purge_user_deletes_only_a_deleted_user_and_each_row_that_it_owns",
+    "sto_19_a_session_for_a_deleted_user_is_not_written",
+    "sto_19_a_known_device_for_a_deleted_user_is_not_written",
+    "sto_9_delete_expired_sessions_deletes_at_most_the_limit_and_no_live_session",
+    "sto_9_delete_expired_challenges_deletes_at_most_the_limit_and_no_open_challenge",
+    "sto_9_delete_expired_counters_deletes_at_most_the_limit_and_no_counter_in_its_window",
+];
+
+/// The name of each case that uses the credentials feature (STO-2): the cases of
+/// `CredentialStore` and the purge plan with its password count. A store crate with the
+/// credentials feature must run each one, with the macro
+/// [`credential_conformance!`](crate::credential_conformance).
+pub const CREDENTIAL_CASES: &[&str] = &[
     "crd_1_create_pending_sign_up_then_find_gives_both_rows",
     "sto_18_a_pending_sign_up_with_null_columns_reads_back_with_none",
     "sto_3_a_pending_sign_up_with_a_duplicate_secret_digest_writes_nothing",
@@ -175,13 +192,6 @@ pub const CASES: &[&str] = &[
     "crd_6_create_email_change_then_find_gives_the_change_from_each_link",
     "crd_6_answer_email_change_applies_the_change_after_both_links",
     "crd_6_answer_email_change_with_a_taken_address_writes_no_row",
-    "sto_19_delete_user_marks_the_user_deleted_and_deletes_its_sessions_and_devices",
-    "sto_19_restore_user_brings_back_a_deleted_user_and_its_owned_rows",
+    // The plan counts the password rows (STO-19).
     "sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user_only",
-    "sto_19_purge_user_deletes_only_a_deleted_user_and_each_row_that_it_owns",
-    "sto_19_a_session_for_a_deleted_user_is_not_written",
-    "sto_19_a_known_device_for_a_deleted_user_is_not_written",
-    "sto_9_delete_expired_sessions_deletes_at_most_the_limit_and_no_live_session",
-    "sto_9_delete_expired_challenges_deletes_at_most_the_limit_and_no_open_challenge",
-    "sto_9_delete_expired_counters_deletes_at_most_the_limit_and_no_counter_in_its_window",
 ];

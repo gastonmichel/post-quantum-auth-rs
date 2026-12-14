@@ -1,6 +1,7 @@
 -- Counts the rows that a purge of a deleted user removes, in each table that the
 -- foreign keys reach from the user (STO-14, STO-19). The purge deletes the principal
 -- (STO-20). This statement reads a deleted user. Thus it is in the list of exceptions.
+-- It counts only the kernel tables. Each feature counts its own tables (STO-2).
 -- Parameters: ? the identifier of the user.
 -- Returns one row, or no row if no deleted user exists.
 SELECT
@@ -18,7 +19,6 @@ SELECT
         LEFT JOIN pqauth_devices AS d ON d.id = p.known_device_id
         WHERE c.user_id = pr.id OR d.user_id = pr.id
     ) AS "pending_sign_ins!: i64",
-    (SELECT count(*) FROM pqauth_devices AS d WHERE d.user_id = pr.id) AS "devices!: i64",
-    (SELECT count(*) FROM pqauth_passwords AS pw WHERE pw.user_id = pr.id) AS "passwords!: i64"
+    (SELECT count(*) FROM pqauth_devices AS d WHERE d.user_id = pr.id) AS "devices!: i64"
 FROM pqauth_principals AS pr
 WHERE pr.id = ? AND pr.kind = 'user' AND pr.deleted_at IS NOT NULL

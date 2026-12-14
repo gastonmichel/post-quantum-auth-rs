@@ -85,6 +85,13 @@ impl UserStore for PgStore {
                 .fetch_optional(&self.pool)
                 .await
                 .map_err(|e| store_error(&e))?;
+            // A feature counts its own tables when the kernel statement finds the
+            // deleted user (STO-2).
+            #[cfg(feature = "credentials")]
+            let passwords = match row {
+                Some(_) => crate::credentials::count_purge_passwords(self, user).await?,
+                None => 0,
+            };
             row.map(|row| {
                 let rows = [
                     ("pqauth_principals", 1),
@@ -94,7 +101,8 @@ impl UserStore for PgStore {
                     ("pqauth_challenges", row.challenges),
                     ("pqauth_pending_sign_ins", row.pending_sign_ins),
                     ("pqauth_devices", row.devices),
-                    ("pqauth_passwords", row.passwords),
+                    #[cfg(feature = "credentials")]
+                    ("pqauth_passwords", passwords),
                 ];
                 rows.into_iter()
                     .map(|(table, rows)| {
