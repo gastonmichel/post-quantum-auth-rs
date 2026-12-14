@@ -6,9 +6,26 @@
 //! region `us-east-1`, the service `service` and the time
 //! `2015-08-30T12:36:00Z`. Each expected value is a copy of the file
 //! `header-signature.txt` or `header-canonical-request.txt` of the case.
+//!
+//! The suite has 38 cases. These tests use 37 of them:
+//!
+//! - 24 cases give a signature. The test `adp_18_sigv4_suite_get_space`
+//!   covers `get-space-normalized` and `get-space-unnormalized`. These two
+//!   cases have the same request and the same signature.
+//! - The case `get-header-value-multiline` has a line break in a header
+//!   value. The crate refuses this value, thus the test expects the refusal.
+//! - The cases `get-relative`, `get-relative-relative`, `get-slash`,
+//!   `get-slash-dot-slash`, `get-slash-pointless-dot` and `get-slashes` have
+//!   a path that is not normalized. Each case has a `-normalized` folder and
+//!   an `-unnormalized` folder with the same request. The crate refuses this
+//!   path, thus one test for each pair expects the refusal.
+//!
+//! The tests do not use the case `post-sts-header-after`. In this case the
+//! session token is not in the signed headers. The crate always signs the
+//! session token (ADP-18).
 #![allow(clippy::unwrap_used)]
 
-use pqauth_aws_sigv4::{Credentials, Payload, Request, SigningParams, sign};
+use pqauth_aws_sigv4::{Credentials, Payload, Request, SigningError, SigningParams, sign};
 use pqauth_types::{Secret, Timestamp};
 
 const ACCESS_KEY_ID: &str = "AKIDEXAMPLE";
@@ -283,4 +300,184 @@ fn adp_18_sigv4_suite_post_x_www_form_urlencoded() {
             "d3875051da38690788ef43de4db0d8f280229d82040bfac253562e56c3f20e0b"
         )
     );
+}
+
+#[test]
+fn adp_18_sigv4_suite_post_header_key_case() {
+    assert_eq!(
+        authorization("POST", "/", "", &[HOST]),
+        expected(
+            "host;x-amz-date",
+            "5da7c1a2acd57cee7505fc6676e4e544621c30862966e37dddb68e92efbe5d6b"
+        )
+    );
+}
+
+#[test]
+fn adp_18_sigv4_suite_post_header_key_sort() {
+    assert_eq!(
+        authorization("POST", "/", "", &[HOST, ("My-Header1", "value1")]),
+        expected(
+            "host;my-header1;x-amz-date",
+            "c5410059b04c1ee005303aed430f6e6645f61f4dc9e1461ec8f8916fdf18852c"
+        )
+    );
+}
+
+#[test]
+fn adp_18_sigv4_suite_get_vanilla_empty_query_key() {
+    assert_eq!(
+        authorization("GET", "/", "Param1=value1", &[HOST]),
+        expected(
+            "host;x-amz-date",
+            "a67d582fa61cc504c4bae71f336f98b97f1ea3c7a6bfe1b6e45aec72011b9aeb"
+        )
+    );
+}
+
+#[test]
+fn adp_18_sigv4_suite_get_vanilla_query() {
+    assert_eq!(
+        authorization("GET", "/", "", &[HOST]),
+        expected(
+            "host;x-amz-date",
+            "5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31"
+        )
+    );
+}
+
+#[test]
+fn adp_18_sigv4_suite_post_vanilla_empty_query_value() {
+    assert_eq!(
+        authorization("POST", "/", "Param1=value1", &[HOST]),
+        expected(
+            "host;x-amz-date",
+            "28038455d6de14eafc1f9222cf5aa6f1a96197d7deb8263271d420d138af7f11"
+        )
+    );
+}
+
+#[test]
+fn adp_18_sigv4_suite_post_vanilla_query() {
+    assert_eq!(
+        authorization("POST", "/", "Param1=value1", &[HOST]),
+        expected(
+            "host;x-amz-date",
+            "28038455d6de14eafc1f9222cf5aa6f1a96197d7deb8263271d420d138af7f11"
+        )
+    );
+}
+
+#[test]
+fn adp_18_sigv4_suite_post_sts_header_before() {
+    let token = "AQoDYXdzEPT//////////wEXAMPLEtc764bNrC9SAPBSM22wDOk4x4HIZ8j4FZTwdQWLWsKWHGBuFqwAeMicRXmxfpSPfIeoIYRqTflfKD8YUuwthAx7mSEI/qkPpKPi/kMcGdQrmGdeehM4IC1NtBmUpp2wUE8phUZampKsburEDy0KPkyQDYwT7WZ0wq5VSXDvp75YU9HFvlRd8Tx6q6fE8YQcHNVXAkiY9q6d+xo0rKwT38xVqr7ZD0u0iPPkUL64lIZbqBAz+scqKmlzm8FDrypNC9Yjc8fPOLn9FX9KSYvKTr4rvx3iSIlTJabIQwj2ICCR/oLxBA==";
+    let credentials = credentials().with_session_token(Secret::new(token.to_owned()));
+    let request = Request {
+        method: "POST",
+        path: "/",
+        query: "",
+        headers: &[HOST],
+        payload: Payload::Bytes(b""),
+    };
+    let signed = sign(&request, &params(), &credentials).unwrap();
+    assert_eq!(signed.get("x-amz-security-token"), Some(token));
+    assert_eq!(
+        signed.get("authorization").unwrap(),
+        expected(
+            "host;x-amz-date;x-amz-security-token",
+            "85d96828115b5dc0cfc3bd16ad9e210dd772bbebba041836c64533a82be05ead"
+        )
+    );
+}
+
+#[test]
+fn adp_18_sigv4_suite_post_x_www_form_urlencoded_parameters() {
+    let request = Request {
+        method: "POST",
+        path: "/",
+        query: "",
+        headers: &[
+            (
+                "Content-Type",
+                "application/x-www-form-urlencoded; charset=utf-8",
+            ),
+            HOST,
+            ("Content-Length", "13"),
+        ],
+        payload: Payload::Bytes(b"Param1=value1"),
+    };
+    let params = SigningParams {
+        content_sha256_header: true,
+        ..params()
+    };
+    let signed = sign(&request, &params, &credentials()).unwrap();
+    assert_eq!(
+        signed.get("x-amz-content-sha256"),
+        Some("9095672bbd1f56dfc5b65f3e153adc8731a4a654192329106275f4c7b24d0b6e")
+    );
+    assert_eq!(
+        signed.get("authorization").unwrap(),
+        expected(
+            "content-length;content-type;host;x-amz-content-sha256;x-amz-date",
+            "328d1b9eaadca9f5818ef05e8392801e091653bafec24fcab71e7344e7f51422"
+        )
+    );
+}
+
+/// Signs a request with an empty body and gives the error.
+fn refusal(path: &str, headers: &[(&str, &str)]) -> SigningError {
+    let request = Request {
+        method: "GET",
+        path,
+        query: "",
+        headers,
+        payload: Payload::Bytes(b""),
+    };
+    sign(&request, &params(), &credentials()).unwrap_err()
+}
+
+/// The suite signs the value with the line breaks changed to spaces. The
+/// crate refuses a value with a line break (ADP-18).
+#[test]
+fn adp_18_sigv4_suite_get_header_value_multiline_is_refused() {
+    assert_eq!(
+        refusal(
+            "/",
+            &[HOST, ("My-Header1", "value1\n  value2\n     value3")]
+        ),
+        SigningError::InvalidHeader
+    );
+}
+
+#[test]
+fn adp_18_sigv4_suite_get_relative_is_refused() {
+    assert_eq!(refusal("/example/..", &[HOST]), SigningError::InvalidPath);
+}
+
+#[test]
+fn adp_18_sigv4_suite_get_relative_relative_is_refused() {
+    assert_eq!(
+        refusal("/example1/example2/../..", &[HOST]),
+        SigningError::InvalidPath
+    );
+}
+
+#[test]
+fn adp_18_sigv4_suite_get_slash_is_refused() {
+    assert_eq!(refusal("//", &[HOST]), SigningError::InvalidPath);
+}
+
+#[test]
+fn adp_18_sigv4_suite_get_slash_dot_slash_is_refused() {
+    assert_eq!(refusal("/./", &[HOST]), SigningError::InvalidPath);
+}
+
+#[test]
+fn adp_18_sigv4_suite_get_slash_pointless_dot_is_refused() {
+    assert_eq!(refusal("/./example", &[HOST]), SigningError::InvalidPath);
+}
+
+#[test]
+fn adp_18_sigv4_suite_get_slashes_is_refused() {
+    assert_eq!(refusal("//example//", &[HOST]), SigningError::InvalidPath);
 }
