@@ -65,12 +65,23 @@ pub struct RawInput<'a> {
 }
 
 /// The raw reply of an operation, before the binding encodes it.
-#[derive(Debug)]
+///
+/// The body can hold a secret, for example a TOTP secret or recovery codes (TFA-3, TFA-4).
+/// Thus the `Debug` form shows only the length of the body.
 pub struct RawReply {
     /// The encoded output.
     pub body: Vec<u8>,
     /// The effects that the binding applies.
     pub effects: Effects,
+}
+
+impl core::fmt::Debug for RawReply {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("RawReply")
+            .field("body_len", &self.body.len())
+            .field("effects", &self.effects)
+            .finish()
+    }
 }
 
 macro_rules! features {

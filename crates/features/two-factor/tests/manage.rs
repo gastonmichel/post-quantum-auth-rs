@@ -378,3 +378,97 @@ fn ses_5_each_public_change_function_examines_the_fresh_session_itself() {
     .map(|result| result.unwrap_err().code());
     assert_eq!(codes, [pqauth_core::ErrorCode::ReauthenticationRequired; 4]);
 }
+
+#[test]
+fn tfa_3_tfa_4_the_debug_form_of_each_secret_value_does_not_show_it() {
+    use pqauth_testkit::now_or_never;
+    use pqauth_two_factor::manage::{CodeInput, RecoveryCodes};
+    use pqauth_two_factor::store::TwoFactorStore as _;
+    use pqauth_two_factor::{SecretText, recovery, totp};
+    use pqauth_types::Secret;
+
+    let world = World::new();
+    let user = world.user(1);
+    let mut browser = world.session_browser(user, 1);
+    let response = browser.post(&world, "/v1/two-factor/totp/enroll", "{}");
+    let body = json(&response);
+    let secret = body["secret"].as_str().unwrap().to_owned();
+    let uri = body["otpauth_uri"].as_str().unwrap().to_owned();
+    let code = world.code(&secret);
+    let confirm = serde_json::json!({"code": code}).to_string();
+    let response = browser.post(&world, "/v1/two-factor/totp/confirm", &confirm);
+    let codes: Vec<String> = json(&response)["recovery_codes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|code| code.as_str().unwrap().to_owned())
+        .collect();
+    let key = base32::decode(&secret).unwrap();
+    let stored = now_or_never(world.ports.store.find_totp(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let forms = [
+        format!("{stored:?}"),
+        format!("{:?}", world.ports.store),
+        format!(
+            "{:?}",
+            CodeInput {
+                code: SecretText(Secret::new(code.clone())),
+            }
+        ),
+        format!(
+            "{:?}",
+            RecoveryCodes {
+                recovery_codes: codes
+                    .iter()
+                    .map(|code| SecretText(Secret::new(code.clone())))
+                    .collect(),
+            }
+        ),
+        format!("{:?}", SecretText(Secret::new(uri.clone()))),
+        format!("{:?}", totp::code(&key, 1, totp::DIGITS).unwrap()),
+        format!("{:?}", recovery::format(7)),
+    ];
+    // The raw reply of the feature holds the body of the response: the new recovery codes.
+    let reply = {
+        use pqauth_core::feature::{Feature as _, RawInput};
+        use pqauth_core::operation::Operation as _;
+        use pqauth_core::{Caller, Cx};
+        use pqauth_two_factor::manage::ReplaceRecoveryCodes;
+        use pqauth_two_factor::{TwoFactor, TwoFactorConfig};
+
+        let token = browser.cookies[world::SESSION_COOKIE].clone();
+        let caller = Caller {
+            credential: Some(Secret::new(token)),
+            ..Caller::default()
+        };
+        let cx = now_or_never(Cx::resolve(&world.auth, caller))
+            .unwrap()
+            .unwrap();
+        let feature = TwoFactor::new(TwoFactorConfig::default(), world.ports.store.clone());
+        let call = feature.call(&cx, ReplaceRecoveryCodes::ID, RawInput { body: b"{}" });
+        now_or_never(call).unwrap().unwrap()
+    };
+    let body = format!("{:?}", reply.body);
+    assert!(body.len() > 100);
+    let forms: Vec<String> = forms.into_iter().chain([format!("{reply:?}")]).collect();
+    assert!(!forms[7].contains(&body[1..body.len() - 1]), "{}", forms[7]);
+    let hidden = [
+        secret.as_str(),
+        uri.as_str(),
+        code.as_str(),
+        codes[0].as_str(),
+    ];
+    for form in &forms {
+        for value in hidden {
+            assert!(!form.contains(value), "{form}");
+        }
+    }
+    assert!(
+        !forms[5].chars().any(|c| c.is_ascii_digit()),
+        "{}",
+        forms[5]
+    );
+    assert!(forms[6].contains("REDACTED"), "{}", forms[6]);
+}
