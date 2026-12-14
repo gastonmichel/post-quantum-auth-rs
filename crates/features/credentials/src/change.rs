@@ -2,6 +2,7 @@
 //! `POST /v1/password/set` (CRD-6, SES-3, SES-6).
 
 use pqauth_core::contracts::KernelEvent;
+use pqauth_core::limits;
 use pqauth_core::mail::PasswordChangeCause;
 use pqauth_core::operation::{Operation, OperationId, Reply, SessionEffect};
 use pqauth_core::sessions::{emit, rotate_token};
@@ -66,7 +67,8 @@ pqauth_core::described! {
 /// # Errors
 ///
 /// Returns `unauthenticated` with no session, `invalid_credentials` for a wrong current
-/// password, `validation_failed`, `unavailable`, or an internal error.
+/// password and while the lock of the user applies (ARC-7), `validation_failed`,
+/// `unavailable`, or an internal error.
 pub async fn change_password(
     cx: &Cx<'_>,
     config: &CredentialsConfig,
@@ -75,13 +77,28 @@ pub async fn change_password(
 ) -> Result<Reply<()>, AuthError> {
     let auth = cx.auth();
     let user = session_user(cx)?;
+    // CRD-6, ARC-7: the change counts the wrong passwords of the user, as sign-in does.
+    let identifier = user
+        .email
+        .as_ref()
+        .map_or_else(|| user.id.to_string(), |email| email.as_str().to_owned());
+    if limits::check_password_lock(cx, &identifier, Some(user.id))
+        .await
+        .is_err()
+    {
+        return Err(AuthError::new(ErrorCode::InvalidCredentials));
+    }
     let Some(stored) = store.find_password(user.id).await? else {
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     };
     let current = normalize(&input.current_password.0);
     let verdict = verify_password(auth, config.argon2, &stored.hash, &current).await;
+    if !matches!(verdict, Verdict::Match { .. }) {
+        limits::count_password_failure(cx, &identifier, Some(user.id)).await?;
+        return Err(AuthError::new(ErrorCode::InvalidCredentials));
+    }
     // ARC-5, SES-11: a password that a deny locked gives the same error as a wrong one.
-    if !matches!(verdict, Verdict::Match { .. }) || stored.reset_required_at.is_some() {
+    if stored.reset_required_at.is_some() {
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     }
     let row = new_password(cx, config, &user, &input.new_password).await?;

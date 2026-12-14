@@ -356,3 +356,38 @@ fn crd_6_a_password_change_that_fails_changes_no_row() {
     let response = browser.post(&world, CHANGE, &change_body(GOOD, NEW));
     assert_eq!(response.status(), 204, "{}", world::text(&response));
 }
+
+#[test]
+fn crd_6_a_wrong_current_password_counts_for_the_lock() {
+    let world = World::with(
+        |config| config,
+        |builder| {
+            let mut limits = pqauth_core::limits::RateLimits::default();
+            limits.lock.failures = 2;
+            builder.rate_limits(limits)
+        },
+    );
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.session_browser(user, 1);
+    let wrong = change_body("a wrong password, but long", NEW);
+    for _ in 0..2 {
+        let response = browser.post(&world, CHANGE, &wrong);
+        assert_eq!(
+            problem(&response),
+            (401, String::from("invalid_credentials"))
+        );
+    }
+    // ARC-7: the lock applies, and the correct password gets the same generic error.
+    let response = browser.post(&world, CHANGE, &change_body(GOOD, NEW));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    // The password sign-in of an unknown browser counts the same failures.
+    world.ports.clock.advance(Duration::from_mins(1));
+    let response = Browser::default().post(&world, SIGN_IN, &sign_in_body(GOOD));
+    assert_eq!(problem(&response), (429, String::from("rate_limited")));
+    let mut known = world.known_browser(user, 3);
+    let response = known.post(&world, SIGN_IN, &sign_in_body(GOOD));
+    assert_eq!(json(&response)["status"], "complete");
+}
