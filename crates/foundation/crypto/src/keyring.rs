@@ -131,7 +131,9 @@ impl From<RootKey> for (u32, Secret<Vec<u8>>) {
 pub fn generate_root_key(entropy: &dyn Entropy) -> Result<Secret<String>, EntropyError> {
     let mut random = Zeroizing::new([0; MIN_ROOT_KEY_LEN]);
     entropy.fill(random.as_mut())?;
-    Ok(Secret::new(Base64UrlUnpadded::encode_string(random.as_ref())))
+    Ok(Secret::new(Base64UrlUnpadded::encode_string(
+        random.as_ref(),
+    )))
 }
 
 /// The versioned root key ring (CRY-3).
