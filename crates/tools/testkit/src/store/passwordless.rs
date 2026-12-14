@@ -58,8 +58,9 @@ impl PasswordlessStore for MemoryStore {
             .map(|(id, _)| *id)
             .collect();
         for id in ids {
+            // PWL-1: the expiry is the time of creation. Thus no claim time can undo the end.
             if let Some(earlier) = state.challenges.get_mut(&id).filter(|c| c.expires_at > now) {
-                earlier.expires_at = now;
+                earlier.expires_at = earlier.created_at;
             }
         }
         state.challenges.insert(challenge.id, challenge.clone());

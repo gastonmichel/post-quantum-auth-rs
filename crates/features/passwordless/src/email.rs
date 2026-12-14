@@ -303,7 +303,7 @@ async fn complete_with_link(
     if !binding_matches(cx, Some(&pending)) {
         return Err(AuthError::new(ErrorCode::WrongBrowser));
     }
-    claim(cx, &challenge, now).await?;
+    let claimed_at = claim(cx, store, &challenge).await?;
     finish(
         cx,
         config,
@@ -311,7 +311,7 @@ async fn complete_with_link(
         &challenge,
         &pending,
         AuthMethod::EmailLink,
-        now,
+        claimed_at,
     )
     .await
 }
@@ -349,7 +349,7 @@ async fn complete_with_code(
         auth.store().count_failure(challenge.id, now).await?;
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     }
-    claim(cx, &challenge, now).await?;
+    let claimed_at = claim(cx, store, &challenge).await?;
     finish(
         cx,
         config,
@@ -357,19 +357,38 @@ async fn complete_with_code(
         &challenge,
         &pending,
         AuthMethod::EmailCode,
-        now,
+        claimed_at,
     )
     .await
 }
 
-/// Claims the challenge with one conditional update (ARC-6). The link and the code
-/// share the challenge, thus the first answer closes it (PWL-1).
-async fn claim(cx: &Cx<'_>, challenge: &Challenge, now: Timestamp) -> Result<(), AuthError> {
-    if cx.auth().store().claim_challenge(challenge.id, now).await? {
-        Ok(())
-    } else {
-        Err(AuthError::new(ErrorCode::ChallengeConsumed))
+/// Claims the challenge with one conditional update (ARC-6), and gives the time of the
+/// claim. The link and the code share the challenge, thus the first answer closes it
+/// (PWL-1).
+///
+/// The store reads take time. Thus the claim reads the clock again, and the store
+/// examines the expiry with the time of the claim (PWL-1).
+async fn claim(
+    cx: &Cx<'_>,
+    store: &dyn PasswordlessStore,
+    challenge: &Challenge,
+) -> Result<Timestamp, AuthError> {
+    let claimed_at = now(cx.auth())?;
+    if cx
+        .auth()
+        .store()
+        .claim_challenge(challenge.id, claimed_at)
+        .await?
+    {
+        return Ok(claimed_at);
     }
+    let found = store.find_email_sign_in(challenge.id).await?;
+    let expired = found.is_some_and(|(row, _)| row.expires_at <= claimed_at);
+    Err(AuthError::new(if expired {
+        ErrorCode::ChallengeExpired
+    } else {
+        ErrorCode::ChallengeConsumed
+    }))
 }
 
 /// Finds or creates the user of a completed challenge, marks the address as verified,

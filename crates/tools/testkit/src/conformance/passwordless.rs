@@ -218,10 +218,37 @@ pub async fn pwl_1_replace_email_sign_in_leaves_only_the_newest_challenge_of_the
                 .expires_at
         }
     };
-    assert_eq!(expiry(1).await, at(5));
+    // The new expiry of a replaced challenge is its own time of creation.
+    assert_eq!(expiry(1).await, at(0));
     assert_eq!(expiry(2).await, at(600));
     assert_eq!(expiry(3).await, at(600));
     assert_eq!(expiry(4).await, at(-1));
+}
+
+/// PWL-1: a new request ends the earlier challenge of the address for each claim time.
+/// Thus a completion that read the clock before the new request cannot claim it.
+pub async fn pwl_1_a_replaced_challenge_cannot_be_claimed_at_an_earlier_time<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let first = sign_in_challenge(1, None);
+    store
+        .replace_email_sign_in(&first, &sign_in("ada@example.com", 7))
+        .await
+        .unwrap();
+    let newest = Challenge {
+        created_at: at(5),
+        ..sign_in_challenge(2, None)
+    };
+    store
+        .replace_email_sign_in(&newest, &sign_in("ADA@example.com", 8))
+        .await
+        .unwrap();
+    assert_eq!(store.claim_challenge(first.id, at(3)).await, Ok(false));
+    assert_eq!(store.claim_challenge(first.id, at(0)).await, Ok(false));
+    assert_eq!(store.claim_challenge(newest.id, at(6)).await, Ok(true));
 }
 
 /// PWL-1, STO-3: of concurrent requests for one address, exactly one challenge stays

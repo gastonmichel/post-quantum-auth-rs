@@ -2,6 +2,8 @@
 //! feature, the HTTP service, and a browser.
 #![allow(dead_code, unreachable_pub)]
 
+pub mod hooked;
+
 use std::collections::BTreeMap;
 
 use http::header::{CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE};
@@ -13,6 +15,7 @@ use pqauth_core::mail::{OutboundEmail, SignInLink};
 use pqauth_core::ports::Clock as _;
 use pqauth_core::user::User;
 use pqauth_http::{AuthService, Buffered, ClientAddressSource, PeerAddress};
+use pqauth_passwordless::store::PasswordlessStore;
 use pqauth_passwordless::{Passwordless, PasswordlessConfig};
 use pqauth_testkit::{TestPorts, fixtures, now_or_never};
 use pqauth_types::{Email, Timestamp, UserId};
@@ -44,11 +47,17 @@ impl World {
         configure: impl FnOnce(PasswordlessConfig) -> PasswordlessConfig,
         auth: impl FnOnce(Builder) -> Builder,
     ) -> Self {
+        Self::with_store(configure, auth, |ports| ports.store.clone())
+    }
+
+    /// A world whose feature uses the store that `store` makes from the fake ports.
+    pub fn with_store<S: PasswordlessStore + 'static>(
+        configure: impl FnOnce(PasswordlessConfig) -> PasswordlessConfig,
+        auth: impl FnOnce(Builder) -> Builder,
+        store: impl FnOnce(&TestPorts) -> S,
+    ) -> Self {
         let ports = TestPorts::new();
-        let feature = Passwordless::new(
-            configure(PasswordlessConfig::default()),
-            ports.store.clone(),
-        );
+        let feature = Passwordless::new(configure(PasswordlessConfig::default()), store(&ports));
         let auth = auth(pqauth_testkit::builder(&ports).unwrap().feature(feature))
             .build()
             .unwrap();

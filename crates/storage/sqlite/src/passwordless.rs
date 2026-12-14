@@ -97,7 +97,6 @@ impl PasswordlessStore for SqliteStore {
             sqlx::query_file!(
                 "sql/passwordless/email_sign_ins_expire.sql",
                 now,
-                now,
                 normalized
             )
             .execute(&mut *transaction)

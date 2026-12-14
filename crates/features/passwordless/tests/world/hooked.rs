@@ -1,0 +1,88 @@
+//! A store that runs a step of the test between two calls of the feature. Thus a test can
+//! put a concurrent operation at an exact place in a request, with no thread.
+
+use std::sync::{Arc, Mutex};
+
+use pqauth_core::challenge::Challenge;
+use pqauth_core::ports::BoxFuture;
+use pqauth_core::store::{StoreError, TokenDigest};
+use pqauth_core::user::User;
+use pqauth_passwordless::store::{PasswordlessStore, PendingEmailSignIn};
+use pqauth_testkit::MemoryStore;
+use pqauth_types::{ChallengeId, Email, Timestamp, UserId};
+
+/// A step of the test. It runs one time.
+pub type Step = Box<dyn FnOnce() + Send>;
+
+/// The place of a step: one step for each place.
+#[derive(Clone, Default)]
+pub struct Steps {
+    /// Runs after the feature reads the challenge, before the claim.
+    pub after_find: Arc<Mutex<Option<Step>>>,
+    /// Runs after the feature marks the address as verified, before the session.
+    pub after_verify: Arc<Mutex<Option<Step>>>,
+}
+
+fn run(place: &Mutex<Option<Step>>) {
+    let step = place.lock().unwrap().take();
+    if let Some(step) = step {
+        step();
+    }
+}
+
+/// The memory store of the feature, with the steps of the test.
+pub struct Hooked {
+    pub inner: MemoryStore,
+    pub steps: Steps,
+}
+
+impl PasswordlessStore for Hooked {
+    fn find_user_by_email<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<User>, StoreError>> {
+        self.inner.find_user_by_email(email)
+    }
+
+    fn replace_email_sign_in<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        pending: &'a PendingEmailSignIn,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.inner.replace_email_sign_in(challenge, pending)
+    }
+
+    fn find_email_sign_in_by_token<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, PendingEmailSignIn)>, StoreError>> {
+        Box::pin(async move {
+            let found = self.inner.find_email_sign_in_by_token(digest).await;
+            run(&self.steps.after_find);
+            found
+        })
+    }
+
+    fn find_email_sign_in(
+        &self,
+        id: ChallengeId,
+    ) -> BoxFuture<'_, Result<Option<(Challenge, PendingEmailSignIn)>, StoreError>> {
+        Box::pin(async move {
+            let found = self.inner.find_email_sign_in(id).await;
+            run(&self.steps.after_find);
+            found
+        })
+    }
+
+    fn mark_email_verified(
+        &self,
+        user: UserId,
+        at: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        Box::pin(async move {
+            let verified = self.inner.mark_email_verified(user, at).await;
+            run(&self.steps.after_verify);
+            verified
+        })
+    }
+}

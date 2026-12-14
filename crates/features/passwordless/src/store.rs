@@ -40,9 +40,10 @@ pub trait PasswordlessStore: MaybeSend + MaybeSync {
     /// Makes the challenge and its flow row the only active email sign-in of the address
     /// (PWL-1). One batch (STO-2, STO-3).
     ///
-    /// The batch ends at `challenge.created_at` each earlier challenge of an email sign-in
-    /// for the address. Then it writes the challenge with the MAC of the code, and the flow
-    /// row. The store compares the lowercase form. A unique constraint lets one row of each
+    /// The batch ends each earlier challenge of an email sign-in for the address that does
+    /// not expire before `challenge.created_at`. The new expiry of such a challenge is its
+    /// own time of creation, thus no claim time can claim it. Then the batch writes the
+    /// challenge with the MAC of the code, and the flow row. The store compares the lowercase form. A unique constraint lets one row of each
     /// address be the newest.
     ///
     /// Gives [`StoreError::Constraint`] when a concurrent batch for the same address wrote
