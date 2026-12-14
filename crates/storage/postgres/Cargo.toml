@@ -22,7 +22,7 @@ sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio
 # One cargo feature for each feature crate (STO-2, WS-3). It gates the dependency, the SQL
 # files, the trait implementation and the migration namespace. No feature is on by default.
 [features]
-credentials = ["dep:pqauth-credentials", "pqauth-crypto/password"]
+credentials = ["dep:pqauth-credentials"]
 
 [dev-dependencies]
 pqauth-testkit.workspace = true
