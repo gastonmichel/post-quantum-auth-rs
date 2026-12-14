@@ -1,6 +1,11 @@
 //! The tests of the facade: the builder, the cargo features and the re-exports (WS-3).
 //!
 //! CI runs these tests with each set of cargo features. Some tests apply only to one set.
+//!
+//! A test here does not assert that a store crate has no SQL of a feature. Cargo unifies
+//! the features of a shared dependency over the crates of one build. Thus a different
+//! crate can enable a feature of the store crate. `cargo xtask check-graph` examines the
+//! facade manifest for that rule (WS-3, STO-2).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -76,25 +81,11 @@ fn ws_3_the_credentials_feature_gives_a_sign_in_method() {
     assert!(auth.routes().count() > 0);
 }
 
-#[cfg(all(feature = "postgres", not(feature = "credentials")))]
-#[test]
-fn ws_3_the_postgres_store_has_no_credentials_sql_without_the_credentials_feature() {
-    let migrations = pqauth::store::postgres::MIGRATIONS;
-    assert!(!migrations.iter().any(|m| m.namespace == "credentials"));
-}
-
 #[cfg(all(feature = "postgres", feature = "credentials"))]
 #[test]
 fn ws_3_the_credentials_feature_adds_the_credentials_sql_to_the_postgres_store() {
     let migrations = pqauth::store::postgres::MIGRATIONS;
     assert!(migrations.iter().any(|m| m.namespace == "credentials"));
-}
-
-#[cfg(all(feature = "sqlite", not(feature = "credentials")))]
-#[test]
-fn ws_3_the_sqlite_store_has_no_credentials_sql_without_the_credentials_feature() {
-    let migrations = pqauth::store::sqlite::MIGRATIONS;
-    assert!(!migrations.iter().any(|m| m.namespace == "credentials"));
 }
 
 #[cfg(all(feature = "sqlite", feature = "credentials"))]

@@ -66,6 +66,17 @@ pub enum Violation {
         /// The store crate.
         store: String,
     },
+    /// A facade feature enables the SQL of the feature `sql` in a store crate, but the
+    /// facade feature does not enable the feature crate `sql` (WS-3, STO-2). An empty
+    /// `feature` is the dependency entry of the store crate.
+    FacadeStoreSql {
+        /// The facade feature.
+        feature: String,
+        /// The store crate.
+        store: String,
+        /// The cargo feature of the store crate.
+        sql: String,
+    },
     /// A workspace crate is not in a folder of a tier (WS-1).
     NoTier {
         /// The name of the crate.
@@ -356,20 +367,23 @@ pub fn facade_features(metadata: &Value) -> Vec<Violation> {
             place_of(name).is_some_and(|(_, folder)| folder.starts_with("crates/storage/"))
         })
         .collect();
-    for dependency in list(facade.package, "dependencies") {
-        let name = text(dependency, "name");
-        let optional = dependency.get("optional").and_then(Value::as_bool) == Some(true);
-        if stores.contains(&name) && !optional {
-            violations.push(Violation::FacadeStoreNotOptional {
-                store: name.to_owned(),
-            });
-        }
-    }
+    violations.extend(store_dependencies(facade.package, &stores));
     let Some(table) = features.as_object() else {
         return violations;
     };
+    let enables_feature_crate = |feature: &str| {
+        list(features, feature)
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|item| {
+                item.strip_prefix("dep:")
+                    .and_then(place_of)
+                    .is_some_and(|(place, _)| matches!(place, Place::Tier(Tier::Features, _)))
+            })
+    };
     for feature in table.keys() {
-        for store in activated(features, feature) {
+        let (reached, dependencies) = walk(features, feature);
+        for store in dependencies {
             if stores.contains(&store) && store_feature(store) != feature {
                 violations.push(Violation::FacadeActivatesStore {
                     feature: feature.clone(),
@@ -377,16 +391,28 @@ pub fn facade_features(metadata: &Value) -> Vec<Violation> {
                 });
             }
         }
+        // The SQL of a feature comes only with the facade feature of the same name.
+        for local in &reached {
+            for item in list(features, local).iter().filter_map(Value::as_str) {
+                let Some((name, sql)) = item.split_once('/') else {
+                    continue;
+                };
+                let store = name.trim_end_matches('?');
+                if stores.contains(&store) && !(reached.contains(sql) && enables_feature_crate(sql))
+                {
+                    violations.push(Violation::FacadeStoreSql {
+                        feature: feature.clone(),
+                        store: store.to_owned(),
+                        sql: sql.to_owned(),
+                    });
+                }
+            }
+        }
         let items: Vec<&str> = list(features, feature)
             .iter()
             .filter_map(Value::as_str)
             .collect();
-        let enables_feature_crate = items.iter().any(|item| {
-            item.strip_prefix("dep:")
-                .and_then(place_of)
-                .is_some_and(|(place, _)| matches!(place, Place::Tier(Tier::Features, _)))
-        });
-        if !enables_feature_crate {
+        if !enables_feature_crate(feature) {
             continue;
         }
         for store in &stores {
@@ -402,10 +428,43 @@ pub fn facade_features(metadata: &Value) -> Vec<Violation> {
         }
     }
     for store in &stores {
-        if !activated(features, store_feature(store)).contains(store) {
+        if !walk(features, store_feature(store)).1.contains(store) {
             violations.push(Violation::FacadeNoStoreFeature {
                 store: (*store).to_owned(),
             });
+        }
+    }
+    violations
+}
+
+/// Examines the store dependencies of the facade (WS-3, STO-2).
+///
+/// Each store dependency is optional, and its entry enables no cargo feature of the
+/// store crate. Thus only a facade feature enables the SQL of a feature.
+fn store_dependencies(facade: &Value, stores: &[&str]) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    for dependency in list(facade, "dependencies") {
+        if text(dependency, "kind") == "dev" {
+            continue;
+        }
+        let name = text(dependency, "name");
+        let optional = dependency.get("optional").and_then(Value::as_bool) == Some(true);
+        if stores.contains(&name) && !optional {
+            violations.push(Violation::FacadeStoreNotOptional {
+                store: name.to_owned(),
+            });
+        }
+        if stores.contains(&name) {
+            for sql in list(dependency, "features")
+                .iter()
+                .filter_map(Value::as_str)
+            {
+                violations.push(Violation::FacadeStoreSql {
+                    feature: String::new(),
+                    store: name.to_owned(),
+                    sql: sql.to_owned(),
+                });
+            }
         }
     }
     violations
@@ -416,12 +475,13 @@ fn store_feature(store: &str) -> &str {
     store.strip_prefix("pqauth-store-").unwrap_or(store)
 }
 
-/// Gives each dependency that the cargo feature `feature` activates (WS-3).
+/// Gives each local feature that the cargo feature `feature` enables, with `feature`
+/// itself, and each dependency that it activates (WS-3).
 ///
 /// The walk follows the local feature graph to its end. A `dep:` entry and a
 /// `crate/feature` entry activate the dependency. A weak `crate?/feature` entry does
 /// not activate it. An unknown feature activates nothing.
-fn activated<'a>(features: &'a Value, feature: &'a str) -> BTreeSet<&'a str> {
+fn walk<'a>(features: &'a Value, feature: &'a str) -> (BTreeSet<&'a str>, BTreeSet<&'a str>) {
     let mut seen = BTreeSet::new();
     let mut dependencies = BTreeSet::new();
     let mut stack = vec![feature];
@@ -443,7 +503,7 @@ fn activated<'a>(features: &'a Value, feature: &'a str) -> BTreeSet<&'a str> {
             }
         }
     }
-    dependencies
+    (seen, dependencies)
 }
 
 /// The crates of classical primitives that only an interop crate can link (DEP-3).
@@ -1281,6 +1341,46 @@ mod tests {
             facade_features(&metadata),
             vec![Violation::FacadeStoreNotOptional {
                 store: "pqauth-store-sqlite".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn ws_3_a_store_feature_that_enables_the_sql_of_a_feature_fails() {
+        // Then the facade feature `postgres` alone gives the SQL of the credentials feature.
+        let features = facade_features_with(
+            "postgres",
+            &json!([
+                "dep:pqauth-store-postgres",
+                "pqauth-store-postgres?/credentials",
+            ]),
+        );
+        let metadata = facade_metadata(&features);
+        assert_eq!(
+            facade_features(&metadata),
+            vec![Violation::FacadeStoreSql {
+                feature: "postgres".into(),
+                store: "pqauth-store-postgres".into(),
+                sql: "credentials".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn ws_3_a_store_dependency_of_the_facade_with_features_fails() {
+        let mut metadata = facade_metadata(&facade_features_of_ws_3());
+        *metadata.pointer_mut("/packages/0/dependencies/1").unwrap() = json!({
+            "name": "pqauth-store-postgres",
+            "kind": null,
+            "optional": true,
+            "features": ["credentials"],
+        });
+        assert_eq!(
+            facade_features(&metadata),
+            vec![Violation::FacadeStoreSql {
+                feature: String::new(),
+                store: "pqauth-store-postgres".into(),
+                sql: "credentials".into(),
             }]
         );
     }
