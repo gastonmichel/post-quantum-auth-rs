@@ -7,6 +7,29 @@
 //!
 //! The crate parses the arguments with first-party code. It reads no
 //! environment variable and no configuration file (ARC-10).
+//!
+//! This is a sketch of the main function of an application on Postgres:
+//!
+//! ```ignore
+//! let args = std::env::args_os().skip(1);                  // myapp auth migrate --plan
+//! let command = pqauth_cli::Command::parse(args)?;         // None: not an auth command
+//! if let Some(pqauth_cli::Command::GenerateRootKey) = command {
+//!     return Ok(pqauth_cli::generate_root_key()?);         // runs before a root key exists
+//! }
+//! let store = PgStore::new(pool);
+//! let auth = build_auth(store.clone())?;                   // the same value that the server uses
+//! if let Some(command) = command {
+//!     let migrations = pqauth_cli::Migrations::new(&store, pqauth_store_postgres::MIGRATIONS);
+//!     let mut out = std::io::stdout();
+//!     return Ok(pqauth_cli::run_with(command, &auth, Some(migrations), &mut out).await?);
+//! }
+//! ```
+//!
+//! The commands of this release are `auth migrate [--plan]`, `auth keys generate-root`,
+//! `auth keys rotate`, `auth keys list` and `auth keys status`. The parser gives
+//! [`ParseError::NotAvailable`] for the other commands of PLT-3.
+//!
+//! Only `auth keys generate-root` prints a secret: the new root key.
 #![cfg_attr(
     test,
     allow(

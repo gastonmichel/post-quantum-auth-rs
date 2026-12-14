@@ -5,7 +5,8 @@ use std::io::{self, Write};
 
 use pqauth_core::Auth;
 use pqauth_core::ports::Entropy;
-use pqauth_store_sql::{Migration, MigrationDriver};
+use pqauth_store_sql::{Migration, MigrationDriver, MigrationError};
+use pqauth_types::Timestamp;
 
 use crate::command::Command;
 
@@ -23,6 +24,10 @@ pub enum CliError {
     NoSigningKeys,
     /// The kernel failed.
     Auth(pqauth_core::AuthError),
+    /// The migration runner failed (STO-7).
+    Migration(MigrationError),
+    /// The clock port gave a time that is not valid.
+    Clock,
 }
 
 impl fmt::Display for CliError {
@@ -37,6 +42,8 @@ impl fmt::Display for CliError {
                 "no enabled feature has signing keys: there is no signing key to rotate",
             ),
             Self::Auth(error) => write!(f, "the auth command failed: {error}"),
+            Self::Migration(error) => fmt::Display::fmt(error, f),
+            Self::Clock => f.write_str("the clock gave a time that is not valid"),
         }
     }
 }
@@ -46,6 +53,7 @@ impl std::error::Error for CliError {
         match self {
             Self::Output(error) => Some(error),
             Self::Auth(error) => Some(error),
+            Self::Migration(error) => Some(error),
             _ => None,
         }
     }
@@ -137,9 +145,18 @@ pub async fn run_with(
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
     match command {
-        Command::Migrate { .. } => {
-            let _ = migrations.ok_or(CliError::NoMigrations)?;
-            Err(CliError::NoMigrations)
+        Command::Migrate { plan } => {
+            let migrations = migrations.ok_or(CliError::NoMigrations)?;
+            if plan {
+                print_plan(migrations, out).await
+            } else {
+                let now = now(auth)?;
+                let count = pqauth_store_sql::migrate(migrations.driver, migrations.list, now)
+                    .await
+                    .map_err(CliError::Migration)?;
+                writeln!(out, "applied {count} migrations")?;
+                Ok(())
+            }
         }
         Command::GenerateRootKey => generate_root_key_to(auth.entropy(), out),
         Command::RotateKeys => Err(CliError::NoSigningKeys),
@@ -165,6 +182,38 @@ pub async fn run_with(
             Ok(())
         }
     }
+}
+
+/// Prints the SQL of each migration that the database did not get. Writes nothing to
+/// the database (STO-7).
+async fn print_plan(migrations: Migrations<'_>, out: &mut dyn Write) -> Result<(), CliError> {
+    let applied = migrations
+        .driver
+        .applied()
+        .await
+        .map_err(|error| CliError::Migration(error.into()))?;
+    let pending = pqauth_store_sql::plan(migrations.list, &applied).map_err(CliError::Migration)?;
+    if pending.is_empty() {
+        writeln!(out, "-- the database has all the pqauth migrations")?;
+    }
+    for migration in pending {
+        writeln!(
+            out,
+            "-- pqauth migration {} {}",
+            migration.namespace, migration.version
+        )?;
+        out.write_all(migration.sql.as_bytes())?;
+        if !migration.sql.ends_with('\n') {
+            writeln!(out)?;
+        }
+    }
+    Ok(())
+}
+
+/// Gives the time of the clock port of `auth`.
+fn now(auth: &Auth) -> Result<Timestamp, CliError> {
+    let micros = i64::try_from(auth.clock().now().as_micros()).map_err(|_| CliError::Clock)?;
+    Timestamp::from_unix_micros(micros).map_err(|_| CliError::Clock)
 }
 
 /// Gives the marker of the current root key version.
