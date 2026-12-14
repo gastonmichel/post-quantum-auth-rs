@@ -204,6 +204,19 @@ pqauth_testkit::store_conformance! { harness;
     #[test] fn sto_3_a_user_with_a_duplicate_address_writes_no_principal;
     #[test] fn sto_20_the_store_refuses_a_user_row_whose_principal_has_a_different_kind;
     #[test] fn sto_20_deleting_the_principal_deletes_the_user_and_each_row_that_it_owns;
+    #[test] fn sto_19_delete_user_marks_the_user_deleted_and_deletes_its_sessions_and_devices;
+    #[test] fn sto_19_restore_user_brings_back_a_deleted_user_and_its_owned_rows;
+    #[test] fn sto_19_purge_user_deletes_only_a_deleted_user_and_each_row_that_it_owns;
+    #[test] fn sto_19_a_session_for_a_deleted_user_is_not_written;
+    #[test] fn sto_19_a_known_device_for_a_deleted_user_is_not_written;
+    #[test] fn sto_9_delete_expired_sessions_deletes_at_most_the_limit_and_no_live_session;
+    #[test] fn sto_9_delete_expired_challenges_deletes_at_most_the_limit_and_no_open_challenge;
+    #[test] fn sto_9_delete_expired_counters_deletes_at_most_the_limit_and_no_counter_in_its_window;
+}
+
+// The cases of `CredentialStore` run only with the credentials feature (STO-2).
+#[cfg(feature = "credentials")]
+pqauth_testkit::credential_conformance! { harness;
     #[test] fn crd_1_create_pending_sign_up_then_find_gives_both_rows;
     #[test] fn sto_18_a_pending_sign_up_with_null_columns_reads_back_with_none;
     #[test] fn sto_3_a_pending_sign_up_with_a_duplicate_secret_digest_writes_nothing;
@@ -227,13 +240,5 @@ pqauth_testkit::store_conformance! { harness;
     #[test] fn crd_5_complete_password_reset_claims_the_link_and_revokes_the_user;
     #[test] fn crd_5_complete_password_reset_writes_a_first_password;
     #[test] fn crd_5_a_complete_password_reset_that_fails_writes_no_row;
-    #[test] fn sto_19_delete_user_marks_the_user_deleted_and_deletes_its_sessions_and_devices;
-    #[test] fn sto_19_restore_user_brings_back_a_deleted_user_and_its_owned_rows;
     #[test] fn sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user_only;
-    #[test] fn sto_19_purge_user_deletes_only_a_deleted_user_and_each_row_that_it_owns;
-    #[test] fn sto_19_a_session_for_a_deleted_user_is_not_written;
-    #[test] fn sto_19_a_known_device_for_a_deleted_user_is_not_written;
-    #[test] fn sto_9_delete_expired_sessions_deletes_at_most_the_limit_and_no_live_session;
-    #[test] fn sto_9_delete_expired_challenges_deletes_at_most_the_limit_and_no_open_challenge;
-    #[test] fn sto_9_delete_expired_counters_deletes_at_most_the_limit_and_no_counter_in_its_window;
 }

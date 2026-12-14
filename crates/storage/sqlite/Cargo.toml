@@ -12,12 +12,17 @@ include = ["/src", "/sql", "/migrations", "/.sqlx", "/sqlx.toml"]
 
 [dependencies]
 pqauth-core.workspace = true
-pqauth-credentials.workspace = true
+pqauth-credentials = { workspace = true, optional = true }
 pqauth-crypto.workspace = true
 pqauth-store-sql.workspace = true
 pqauth-types.workspace = true
 # The feature sqlite-bundled compiles the SQLite C library (approved on 2026-12-11).
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "macros", "sqlx-toml", "sqlite-bundled"] }
+
+# One cargo feature for each feature crate (STO-2, WS-3). It gates the dependency, the SQL
+# files, the trait implementation and the migration namespace. No feature is on by default.
+[features]
+credentials = ["dep:pqauth-credentials"]
 
 [dev-dependencies]
 pqauth-testkit.workspace = true

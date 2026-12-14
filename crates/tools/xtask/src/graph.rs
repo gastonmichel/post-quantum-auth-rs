@@ -29,6 +29,14 @@ pub enum Violation {
         /// The crate of the classical primitive.
         primitive: String,
     },
+    /// A store crate has a dependency on a feature crate that a cargo feature of the
+    /// same name does not gate, or that is on by default (STO-2, WS-3).
+    StoreFeature {
+        /// The store crate.
+        from: String,
+        /// The feature crate.
+        to: String,
+    },
     /// A workspace crate is not in a folder of a tier (WS-1).
     NoTier {
         /// The name of the crate.
@@ -200,6 +208,85 @@ pub fn check(metadata: &Value) -> Vec<Violation> {
     }
     violations.extend(quarantine(metadata, &members));
     violations
+}
+
+/// Examines the dependencies of each store crate on a feature crate (STO-2, WS-3).
+///
+/// Each dependency of a store crate on a feature crate must be optional. A cargo feature
+/// with the folder name of the feature crate enables it, and the default features do not
+/// enable that cargo feature or the dependency, at any level. Thus a store crate with the cargo feature off has no
+/// dependency on the feature crate.
+#[must_use]
+pub fn store_features(metadata: &Value) -> Vec<Violation> {
+    let members = members(metadata);
+    let mut violations = Vec::new();
+    for member in &members {
+        if !member.folder.starts_with("crates/storage/") {
+            continue;
+        }
+        let features = member.package.get("features").unwrap_or(&Value::Null);
+        for dependency in list(member.package, "dependencies") {
+            if text(dependency, "kind") == "dev" {
+                continue;
+            }
+            let name = text(dependency, "name");
+            let Some(Place::Tier(Tier::Features, feature)) = members
+                .iter()
+                .find(|other| other.name == name)
+                .map(|other| &other.place)
+            else {
+                continue;
+            };
+            let optional = dependency.get("optional").and_then(Value::as_bool) == Some(true);
+            let gated = list(features, feature)
+                .iter()
+                .any(|item| item.as_str() == Some(&format!("dep:{name}")));
+            let on_by_default = default_enables(features, feature, name);
+            if !optional || !gated || on_by_default {
+                violations.push(Violation::StoreFeature {
+                    from: member.name.to_owned(),
+                    to: name.to_owned(),
+                });
+            }
+        }
+    }
+    violations
+}
+
+/// Gives `true` if the default features enable the cargo feature `feature` or the
+/// dependency `dependency` (STO-2, WS-3).
+///
+/// The walk follows each feature that `default` enables, through each level. A `dep:`
+/// entry and a `crate/feature` entry enable the dependency. A weak `crate?/feature`
+/// entry does not enable it.
+fn default_enables(features: &Value, feature: &str, dependency: &str) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut stack = vec!["default"];
+    while let Some(next) = stack.pop() {
+        if next == feature {
+            return true;
+        }
+        if !seen.insert(next) {
+            continue;
+        }
+        for item in list(features, next).iter().filter_map(Value::as_str) {
+            let enabled = item
+                .strip_prefix("dep:")
+                .or_else(|| item.split_once('/').map(|(name, _)| name));
+            if enabled == Some(dependency) {
+                return true;
+            }
+            if let Some((name, _)) = item.split_once('/') {
+                // A `crate/feature` entry also enables the feature with the name `crate`.
+                if !name.ends_with('?') {
+                    stack.push(name);
+                }
+            } else if !item.starts_with("dep:") {
+                stack.push(item);
+            }
+        }
+    }
+    false
 }
 
 /// The crates of classical primitives that only an interop crate can link (DEP-3).
@@ -659,5 +746,159 @@ mod tests {
                 to: "pqauth-credentials".into(),
             }]
         );
+    }
+
+    /// Makes a fixture of `cargo metadata` with one store crate that depends on the
+    /// credentials crate. `optional` and `features` are the values of the store manifest.
+    fn store_metadata(optional: bool, features: &Value) -> Value {
+        json!({
+            "packages": [
+                {
+                    "name": "pqauth-store-sqlite",
+                    "id": "pqauth-store-sqlite 0.0.0",
+                    "manifest_path": "/w/crates/storage/sqlite/Cargo.toml",
+                    "dependencies": [
+                        { "name": "pqauth-credentials", "kind": null, "optional": optional },
+                        { "name": "pqauth-core", "kind": null, "optional": false },
+                        { "name": "pqauth-testkit", "kind": "dev", "optional": false },
+                    ],
+                    "features": features,
+                },
+                {
+                    "name": "pqauth-credentials",
+                    "id": "pqauth-credentials 0.0.0",
+                    "manifest_path": "/w/crates/features/credentials/Cargo.toml",
+                    "dependencies": [],
+                    "features": {},
+                },
+                {
+                    "name": "pqauth-core",
+                    "id": "pqauth-core 0.0.0",
+                    "manifest_path": "/w/crates/kernel/core/Cargo.toml",
+                    "dependencies": [],
+                    "features": {},
+                },
+                {
+                    "name": "pqauth-testkit",
+                    "id": "pqauth-testkit 0.0.0",
+                    "manifest_path": "/w/crates/tools/testkit/Cargo.toml",
+                    "dependencies": [{ "name": "pqauth-credentials", "kind": null, "optional": false }],
+                    "features": {},
+                },
+            ],
+            "workspace_members": [
+                "pqauth-store-sqlite 0.0.0",
+                "pqauth-credentials 0.0.0",
+                "pqauth-core 0.0.0",
+                "pqauth-testkit 0.0.0",
+            ],
+            "workspace_root": "/w",
+            "resolve": { "nodes": [] },
+        })
+    }
+
+    fn store_feature_violation() -> Vec<Violation> {
+        vec![Violation::StoreFeature {
+            from: "pqauth-store-sqlite".into(),
+            to: "pqauth-credentials".into(),
+        }]
+    }
+
+    #[test]
+    fn sto_2_a_store_crate_with_an_optional_feature_crate_and_a_cargo_feature_of_the_same_name_passes()
+     {
+        let metadata = store_metadata(true, &json!({ "credentials": ["dep:pqauth-credentials"] }));
+        assert_eq!(store_features(&metadata), vec![]);
+    }
+
+    #[test]
+    fn sto_2_a_store_crate_without_the_credentials_feature_has_no_dependency_on_pqauth_credentials()
+    {
+        let metadata = store_metadata(false, &json!({}));
+        assert_eq!(store_features(&metadata), store_feature_violation());
+    }
+
+    #[test]
+    fn sto_2_a_store_crate_with_no_cargo_feature_for_the_feature_crate_fails() {
+        let metadata = store_metadata(true, &json!({ "other": ["dep:pqauth-credentials"] }));
+        assert_eq!(store_features(&metadata), store_feature_violation());
+    }
+
+    #[test]
+    fn sto_2_a_store_crate_with_the_cargo_feature_of_a_feature_crate_in_its_default_fails() {
+        let metadata = store_metadata(
+            true,
+            &json!({
+                "credentials": ["dep:pqauth-credentials"],
+                "default": ["credentials"],
+            }),
+        );
+        assert_eq!(store_features(&metadata), store_feature_violation());
+    }
+
+    /// Makes the fixture of a store crate with the credentials feature and the `default`
+    /// list and the other features of `extra`.
+    fn store_metadata_with_default(extra: &Value) -> Value {
+        let mut features = extra.as_object().unwrap().clone();
+        features.insert("credentials".into(), json!(["dep:pqauth-credentials"]));
+        store_metadata(true, &Value::Object(features))
+    }
+
+    #[test]
+    fn sto_2_a_store_crate_with_the_feature_crate_as_a_dep_entry_in_its_default_fails() {
+        let metadata = store_metadata_with_default(&json!({
+            "default": ["dep:pqauth-credentials"],
+        }));
+        assert_eq!(store_features(&metadata), store_feature_violation());
+    }
+
+    #[test]
+    fn sto_2_a_store_crate_with_an_alias_of_one_level_in_its_default_fails() {
+        let metadata = store_metadata_with_default(&json!({
+            "default": ["passwords"],
+            "passwords": ["credentials"],
+        }));
+        assert_eq!(store_features(&metadata), store_feature_violation());
+    }
+
+    #[test]
+    fn sto_2_a_store_crate_with_an_alias_of_two_levels_in_its_default_fails() {
+        let metadata = store_metadata_with_default(&json!({
+            "default": ["everything"],
+            "everything": ["passwords"],
+            "passwords": ["dep:pqauth-credentials"],
+        }));
+        assert_eq!(store_features(&metadata), store_feature_violation());
+    }
+
+    #[test]
+    fn sto_2_a_store_crate_with_a_feature_of_the_feature_crate_in_its_default_fails() {
+        let metadata = store_metadata_with_default(&json!({
+            "default": ["extra"],
+            "extra": ["pqauth-credentials/serde"],
+        }));
+        assert_eq!(store_features(&metadata), store_feature_violation());
+    }
+
+    #[test]
+    fn sto_2_a_weak_feature_of_the_feature_crate_in_the_default_passes() {
+        // A weak entry enables the feature only when a different entry enables the
+        // dependency. Thus it does not enable the dependency.
+        let metadata = store_metadata_with_default(&json!({
+            "default": ["extra"],
+            "extra": ["pqauth-credentials?/serde"],
+        }));
+        assert_eq!(store_features(&metadata), vec![]);
+    }
+
+    #[test]
+    fn sto_2_a_default_that_enables_only_other_features_passes() {
+        let metadata = store_metadata_with_default(&json!({
+            "default": ["tracing", "a"],
+            "tracing": [],
+            "a": ["b", "pqauth-core/std"],
+            "b": ["a"],
+        }));
+        assert_eq!(store_features(&metadata), vec![]);
     }
 }

@@ -224,6 +224,14 @@ pub fn prepare_crates(workspace: &Path) -> Vec<PathBuf> {
     vec![workspace.join("crates/storage/postgres")]
 }
 
+/// Gives the arguments of `cargo` that write the `.sqlx` data of a store crate (STO-18).
+/// The store crate compiles with each cargo feature on. Thus the data has the statements
+/// of each feature (STO-2).
+#[must_use]
+pub fn prepare_args() -> Vec<&'static str> {
+    vec!["sqlx", "prepare", "--", "--all-features"]
+}
+
 /// Gives the arguments of `initdb` for a new data directory (QA-16).
 #[must_use]
 pub fn initdb_args(data: &Path) -> Vec<OsString> {
@@ -765,6 +773,11 @@ mod tests {
                 PathBuf::from("/w/crates/storage/postgres/migrations/credentials"),
             ]
         );
+    }
+
+    #[test]
+    fn sto_2_db_prepare_compiles_each_cargo_feature_of_the_store() {
+        assert_eq!(prepare_args(), ["sqlx", "prepare", "--", "--all-features"]);
     }
 
     #[test]

@@ -72,6 +72,7 @@ Content-Type: application/problem+json
   <p>Each request error has the status that RFC 9110 gives for it, and its code comes from the list above (decided on 2026-12-12). A request with no client address gets <code>400</code> with <code>validation_failed</code>. A field that is not valid gets <code>422</code>.</p>
   <p>Clients make decisions from <code>code</code>, never from <code>title</code> or <code>detail</code>. On the wire, text for persons is only in English. The client gets the localized text from the code.</p>
   <p>The OAuth routes keep the error form of their RFC (<code>error</code>, <code>error_description</code>), because the standard gives it.</p>
+  <p><strong>Methods of a known path</strong> (confirmed on 2026-12-14). <code>OPTIONS</code> and <code>HEAD</code> on a known path get <code>405</code> with <code>Allow</code>. A CORS layer answers a preflight request before pqauth. The <code>Allow</code> header lists the methods of each route pattern that matches the path.</p>
   <p class="alt"><b>Rejected</b> (2026-12-09) A small object with <code>code</code>, <code>message</code> and <code>request_id</code>, as upstream does. It follows no standard, and a field error has no fixed place.</p>
 </article>
 

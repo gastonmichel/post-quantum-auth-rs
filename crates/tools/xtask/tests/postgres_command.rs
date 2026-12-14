@@ -258,7 +258,10 @@ fn sto_18_db_prepare_starts_a_server_and_deletes_it_after_the_preparation() {
     assert!(output.status.success(), "{stdout}");
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines.len(), 3, "{stdout}");
-    assert!(lines[0].ends_with("|sqlx prepare"), "{stdout}");
+    assert!(
+        lines[0].ends_with("|sqlx prepare -- --all-features"),
+        "{stdout}"
+    );
     assert!(
         lines[1].contains("|sqlx migrate run --database-url sqlite://"),
         "{stdout}"
@@ -267,7 +270,10 @@ fn sto_18_db_prepare_starts_a_server_and_deletes_it_after_the_preparation() {
         lines[1].ends_with("/migrations") && lines[1].contains("pqauth-sqlite-prepare-"),
         "{stdout}"
     );
-    assert!(lines[2].ends_with("|sqlx prepare"), "{stdout}");
+    assert!(
+        lines[2].ends_with("|sqlx prepare -- --all-features"),
+        "{stdout}"
+    );
     assert_eq!(run_directories(&root), Vec::<PathBuf>::new());
     // The SQLite step deletes its directory.
     let left: Vec<_> = std::fs::read_dir(&root)
