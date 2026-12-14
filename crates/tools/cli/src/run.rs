@@ -20,8 +20,6 @@ pub enum CliError {
     Entropy,
     /// The command `migrate` has no migrations: the application gave no [`Migrations`].
     NoMigrations,
-    /// No enabled feature has signing keys. Thus `keys rotate` has nothing to rotate (TOK-2).
-    NoSigningKeys,
     /// The kernel failed.
     Auth(pqauth_core::AuthError),
     /// The migration runner failed (STO-7).
@@ -37,9 +35,6 @@ impl fmt::Display for CliError {
             Self::Entropy => f.write_str("the entropy source failed"),
             Self::NoMigrations => f.write_str(
                 "the application gave no migrations: give the store and its migrations to run_with",
-            ),
-            Self::NoSigningKeys => f.write_str(
-                "no enabled feature has signing keys: there is no signing key to rotate",
             ),
             Self::Auth(error) => write!(f, "the auth command failed: {error}"),
             Self::Migration(error) => fmt::Display::fmt(error, f),
@@ -159,7 +154,6 @@ pub async fn run_with(
             }
         }
         Command::GenerateRootKey => generate_root_key_to(auth.entropy(), out),
-        Command::RotateKeys => Err(CliError::NoSigningKeys),
         Command::ListKeys => {
             let current = auth.keyring().current_version();
             for version in auth.keyring().versions() {

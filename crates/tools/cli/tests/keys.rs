@@ -75,15 +75,6 @@ fn plt_3_cry_3_the_keys_commands_print_no_key_bytes() {
 }
 
 #[test]
-fn plt_3_tok_2_keys_rotate_fails_when_no_feature_has_signing_keys() {
-    let ports = TestPorts::new();
-    let error = run(&auth(&ports), Command::RotateKeys).unwrap_err();
-    assert!(matches!(error, CliError::NoSigningKeys), "{error:?}");
-    let text = error.to_string();
-    assert!(text.contains("signing key"), "{text}");
-}
-
-#[test]
 fn plt_3_keys_generate_root_through_run_uses_the_entropy_port_of_auth() {
     let ports = TestPorts::new();
     let text = run(&auth(&ports), Command::GenerateRootKey).unwrap();

@@ -19,8 +19,6 @@ pub enum Command {
     /// `auth keys generate-root`: print a new root key (CRY-3). This command does not
     /// use the `Auth` value. Run it with [`generate_root_key`](crate::generate_root_key).
     GenerateRootKey,
-    /// `auth keys rotate`: start a rotation of the signing keys (TOK-2).
-    RotateKeys,
     /// `auth keys list`: print the versions of the root key ring (CRY-3).
     ListKeys,
     /// `auth keys status`: print the count of rows that use each root key version (CRY-3).
@@ -133,10 +131,11 @@ fn parse_words(words: &[&str]) -> Result<Command, ParseError> {
         ["keys", "generate-root", rest @ ..] => {
             (Command::GenerateRootKey, "keys generate-root", rest)
         }
-        ["keys", "rotate", rest @ ..] => (Command::RotateKeys, "keys rotate", rest),
         ["keys", "list", rest @ ..] => (Command::ListKeys, "keys list", rest),
         ["keys", "status", rest @ ..] => (Command::KeyStatus, "keys status", rest),
         ["keys", "add", ..] => return Err(ParseError::NotAvailable("keys add")),
+        // No feature has signing keys before TOK-2 (PLT-3).
+        ["keys", "rotate", ..] => return Err(ParseError::NotAvailable("keys rotate")),
         ["keys", "revoke", ..] => return Err(ParseError::NotAvailable("keys revoke")),
         ["admin", "create", ..] => return Err(ParseError::NotAvailable("admin create")),
         ["openapi", ..] => return Err(ParseError::NotAvailable("openapi")),
@@ -205,10 +204,6 @@ mod tests {
         assert_eq!(
             parse(&["auth", "keys", "generate-root"]),
             Ok(Some(Command::GenerateRootKey))
-        );
-        assert_eq!(
-            parse(&["auth", "keys", "rotate"]),
-            Ok(Some(Command::RotateKeys))
         );
         assert_eq!(
             parse(&["auth", "keys", "list"]),
@@ -313,6 +308,7 @@ mod tests {
         for (args, name) in [
             (&["auth", "keys", "add"][..], "keys add"),
             (&["auth", "keys", "add", "--kms", "arn"][..], "keys add"),
+            (&["auth", "keys", "rotate"][..], "keys rotate"),
             (&["auth", "keys", "revoke"][..], "keys revoke"),
             (&["auth", "admin", "create"][..], "admin create"),
             (&["auth", "openapi"][..], "openapi"),

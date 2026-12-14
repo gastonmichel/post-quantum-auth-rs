@@ -26,8 +26,9 @@
 //! ```
 //!
 //! The commands of this release are `auth migrate [--plan]`, `auth keys generate-root`,
-//! `auth keys rotate`, `auth keys list` and `auth keys status`. The parser gives
-//! [`ParseError::NotAvailable`] for the other commands of PLT-3.
+//! `auth keys list` and `auth keys status`. The parser gives
+//! [`ParseError::NotAvailable`] for the other commands of PLT-3. `auth keys rotate` is
+//! not available until a feature has signing keys (TOK-2).
 //!
 //! Only `auth keys generate-root` prints a secret: the new root key.
 #![cfg_attr(
