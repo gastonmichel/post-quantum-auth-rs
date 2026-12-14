@@ -6,13 +6,15 @@
 //!
 //! ```toml
 //! [dependencies]
-//! pqauth = { version = "0.1", features = ["credentials", "two-factor", "tokens", "postgres"] }
+//! pqauth = { version = "0.1", features = ["credentials", "postgres"] }
 //! pqauth-axum = "0.1"
 //! pqauth-runtime-tokio = "0.1"
+//! # The application makes the pool. Add the TLS feature of sqlx here (STO-1).
+//! sqlx = { version = "0.9", default-features = false, features = ["postgres"] }
 //! ```
 //!
-//! The features `two-factor` and `tokens` come in a later change. At this time, the
-//! facade has these features:
+//! At this time, the facade has these features. The other features of WS-3, for example
+//! `two-factor` and `tokens`, come in a later change.
 //!
 //! | Feature | Adds | Path |
 //! |---|---|---|
@@ -21,25 +23,40 @@
 //! | `sqlite` | `pqauth-store-sqlite`, with the SQL of each enabled feature | `pqauth::store::sqlite` |
 //!
 //! The facade enables each feature in the selected store crate (STO-2). Thus the
-//! application lists each feature one time. pqauth has no TLS feature (STO-1). The
-//! application makes the pool, and it selects the TLS feature of sqlx in its own manifest.
+//! application lists each feature one time. pqauth has no TLS feature (STO-1).
 //!
-//! Start the builder with [`builder`]. If no feature gives a sign-in method, `build`
-//! gives an error that names the features:
+//! # The builder
+//!
+//! Start the builder with [`Auth::builder`] or with [`builder`]. The builder has one
+//! method for each feature, for example `.credentials(config)` (ARC-4). The feature uses
+//! the store of the builder. Thus the store must implement the repository trait of the
+//! feature (STO-2):
 //!
 //! ```ignore
-//! use pqauth::credentials::{Credentials, CredentialsConfig};
+//! use pqauth::credentials::CredentialsConfig;
 //! use pqauth::store::postgres::PgStore;
+//! use pqauth_runtime_tokio::TokioRuntime;
 //!
-//! let auth = pqauth::builder()
+//! let auth = pqauth::Auth::builder()
 //!     .base_url("https://app.example.com")?
 //!     .keyring(keyring)
 //!     .store(PgStore::new(pool.clone()))
 //!     .runtime(TokioRuntime::new())
 //!     .mailer(mailer)
-//!     .counters_sql(PgStore::new(pool.clone()))
-//!     .feature(Credentials::new(CredentialsConfig::default(), PgStore::new(pool)))
+//!     .counters_sql(PgStore::new(pool))
+//!     .credentials(CredentialsConfig::default())
 //!     .build()?;
+//! ```
+//!
+//! `build` validates the configuration and gives all problems together (ARC-10). If no
+//! feature gives a sign-in method, `build` gives [`ConfigProblem::NoSignInMethod`] with
+//! the names of [`SIGN_IN_FEATURES`] (WS-3).
+//!
+//! [`Auth`] contains the handle of the kernel. A crate such as `pqauth-http` takes the
+//! handle of the kernel. Use `auth.into()` to give it:
+//!
+//! ```ignore
+//! let service = pqauth_http::AuthService::builder(auth.into()).build()?;
 //! ```
 //!
 //! # What the facade does not export
