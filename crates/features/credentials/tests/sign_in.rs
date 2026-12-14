@@ -387,3 +387,20 @@ fn ses_11_the_verification_link_verifies_the_address_and_the_browser_becomes_kno
     let response = Browser::default().post(&world, "/v1/email/verify", &verify);
     assert_eq!(problem(&response).1, "challenge_consumed");
 }
+
+#[test]
+fn crd_4_a_new_link_for_an_existing_account_ends_the_earlier_link() {
+    let world = World::new();
+    world.unverified_password_user(1, GOOD);
+    let mut browser = Browser::default();
+    browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    let first = world.verify_token();
+    browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    let second = world.verify_token();
+    assert_ne!(first, second);
+    let verify = |token: &str| serde_json::json!({"token": token}).to_string();
+    let response = Browser::default().post(&world, "/v1/email/verify", &verify(&first));
+    assert_eq!(problem(&response), (410, String::from("challenge_expired")));
+    let response = Browser::default().post(&world, "/v1/email/verify", &verify(&second));
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+}

@@ -1,5 +1,6 @@
--- The tables of the credentials feature: the password of a user, and the flow row of a
--- sign-up that waits for the verification of its address (CRD-1, CRD-4, CRY-9, STO-12).
+-- The tables of the credentials feature: the password of a user, the flow row of a
+-- sign-up that waits for the verification of its address, and the flow row of an email
+-- change (CRD-1, CRD-4, CRD-6, CRY-9, STO-12).
 -- Each foreign key names its delete action, and each foreign key column has an index
 -- (STO-14). The primary key of each table is also the index of its foreign key.
 
@@ -32,3 +33,21 @@ CREATE TABLE pqauth_pending_sign_ups (
 -- A new message for an address ends the earlier challenges of that address (CRD-4).
 CREATE INDEX pqauth_pending_sign_ups_email_normalized
     ON pqauth_pending_sign_ups (email_normalized);
+
+-- The flow row of an email change (CRD-6, STO-12). Each user has one row, thus the user is
+-- the primary key. A new request deletes the row of the user. email is the new address.
+-- The row references its two challenges: the link to the new address and the link to the
+-- old address. approve_challenge_id is null when the old address was never verified.
+-- session_id is the session that asked for the change. The change keeps this session.
+CREATE TABLE pqauth_pending_email_changes (
+    user_id uuid PRIMARY KEY REFERENCES pqauth_users (id) ON DELETE CASCADE,
+    email text NOT NULL,
+    email_normalized text NOT NULL,
+    verify_challenge_id uuid NOT NULL UNIQUE
+        REFERENCES pqauth_challenges (id) ON DELETE CASCADE,
+    approve_challenge_id uuid UNIQUE REFERENCES pqauth_challenges (id) ON DELETE CASCADE,
+    session_id uuid REFERENCES pqauth_sessions (id) ON DELETE SET NULL
+);
+
+CREATE INDEX pqauth_pending_email_changes_session_id
+    ON pqauth_pending_email_changes (session_id);

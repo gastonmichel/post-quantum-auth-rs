@@ -421,3 +421,52 @@ pub async fn ses_11_deny_sign_ins_marks_each_sign_in_challenge_of_the_user<S: Co
         );
     }
 }
+
+/// SES-11, CRD-5, STO-3: one batch ends the earlier challenges of the user with the same
+/// purpose and writes the new challenge. The challenges of a different purpose or of a
+/// different user stay. A challenge with no user writes nothing.
+pub async fn ses_11_replace_challenge_leaves_one_open_challenge_of_the_user_and_purpose<
+    S: ConformanceStore,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let reset = ChallengePurpose::PasswordReset;
+    for (n, owner, purpose) in [
+        (1, ada.id, reset),
+        (2, ada.id, reset),
+        (3, bob.id, reset),
+        (4, ada.id, ChallengePurpose::EmailVerification),
+    ] {
+        let link = Challenge {
+            purpose,
+            ..challenge(n, Some(owner))
+        };
+        store.create_challenge(&link).await.unwrap();
+    }
+    let newest = Challenge {
+        purpose: reset,
+        created_at: at(10),
+        ..challenge(5, Some(ada.id))
+    };
+    store.replace_challenge(&newest).await.unwrap();
+    for (n, open) in [(1, false), (2, false), (3, true), (4, true), (5, true)] {
+        assert_eq!(
+            store
+                .claim_challenge(super::fixtures::challenge_id(n), at(10))
+                .await,
+            Ok(open),
+            "challenge {n}"
+        );
+    }
+    let orphan = Challenge {
+        purpose: reset,
+        ..challenge(6, None)
+    };
+    assert_eq!(
+        store.replace_challenge(&orphan).await,
+        Err(StoreError::Constraint)
+    );
+}

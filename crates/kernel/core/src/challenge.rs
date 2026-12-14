@@ -23,6 +23,10 @@ pub enum ChallengePurpose {
     PasswordReset,
     /// The verification of an address (CRD-4).
     EmailVerification,
+    /// The link to the new address of an email change (CRD-6).
+    EmailChangeVerify,
+    /// The link to the old address of an email change (CRD-6).
+    EmailChangeApprove,
 }
 
 impl ChallengePurpose {
@@ -34,6 +38,8 @@ impl ChallengePurpose {
             Self::DeviceConfirmation => "device_confirmation",
             Self::PasswordReset => "password_reset",
             Self::EmailVerification => "email_verification",
+            Self::EmailChangeVerify => "email_change_verify",
+            Self::EmailChangeApprove => "email_change_approve",
         }
     }
 }
@@ -86,6 +92,18 @@ pub struct PendingSignIn {
 pub trait ChallengeStore: MaybeSend + MaybeSync {
     /// Writes a challenge with no flow row.
     fn create_challenge<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
+
+    /// Ends the earlier challenges of the user of `challenge` with the same purpose at
+    /// `challenge.created_at`, then writes `challenge` with no flow row. One batch (CRD-5,
+    /// SES-11, STO-3).
+    ///
+    /// Two batches of one user and purpose run one after the other. Thus one challenge of
+    /// the user and purpose stays open. Gives [`StoreError::Constraint`], and writes
+    /// nothing, for a challenge with no user.
+    fn replace_challenge<'a>(
         &'a self,
         challenge: &'a Challenge,
     ) -> BoxFuture<'a, Result<(), StoreError>>;

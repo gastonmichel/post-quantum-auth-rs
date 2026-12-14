@@ -8,3 +8,4 @@ kernel/user_count_purge.sql the plan of a purge reads only a deleted user (STO-1
 kernel/user_purge.sql a purge reads only a deleted user (STO-19)
 kernel/users_list_deleted.sql the maintenance call lists only deleted users (STO-9, STO-19)
 kernel/user_purge_deleted_before.sql the purge of the maintenance call reads only a deleted user (STO-9, STO-19)
+credentials/user_find_deleted_by_email.sql a sign-up reads only a deleted user (CRD-1)

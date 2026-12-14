@@ -675,6 +675,15 @@ impl UserStore for NoUserLookup {
     fn purge_user(&self, id: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
         self.0.purge_user(id)
     }
+
+    fn set_user_email<'a>(
+        &'a self,
+        id: UserId,
+        email: &'a Email,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<pqauth_core::user::EmailReplaced>, StoreError>> {
+        self.0.set_user_email(id, email, at)
+    }
 }
 
 impl SessionStore for NoUserLookup {
@@ -739,6 +748,13 @@ impl SessionStore for NoUserLookup {
 }
 
 impl ChallengeStore for NoUserLookup {
+    fn replace_challenge<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.0.replace_challenge(challenge)
+    }
+
     fn create_challenge<'a>(
         &'a self,
         challenge: &'a Challenge,

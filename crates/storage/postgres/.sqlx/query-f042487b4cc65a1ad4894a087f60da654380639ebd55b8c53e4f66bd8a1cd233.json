@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks the pending email change of a user, and reads it with the current address (CRD-6,\n-- STO-3). The batch of answer_email_change runs it first. Thus the answers to the two links\n-- run one after the other. A change of a deleted user gives no row (STO-19).\n-- Parameters: $1 the user.\nSELECT\n    p.email, p.verify_challenge_id, p.approve_challenge_id,\n    p.session_id, u.email AS old_email\nFROM pqauth_pending_email_changes AS p\nJOIN pqauth_users AS u ON u.id = p.user_id\nJOIN pqauth_principals AS pr ON pr.id = p.user_id\nWHERE p.user_id = $1 AND pr.deleted_at IS NULL\nFOR UPDATE OF p\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_pending_email_changes",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "verify_challenge_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_pending_email_changes",
+            "name": "verify_challenge_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "approve_challenge_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_pending_email_changes",
+            "name": "approve_challenge_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "session_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_pending_email_changes",
+            "name": "session_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "old_email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "email"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "f042487b4cc65a1ad4894a087f60da654380639ebd55b8c53e4f66bd8a1cd233"
+}

@@ -5,6 +5,7 @@ use core::time::Duration;
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::describe::{Describe, Schema};
+use pqauth_core::events::{Event, EventKind, Outcome, record};
 use pqauth_core::limits;
 use pqauth_core::mail::{AccountExists, OutboundEmail, VerifyEmail};
 use pqauth_core::operation::{ClientState, Operation, OperationId, Reply};
@@ -74,9 +75,10 @@ impl Describe for SignUpStatus {
 /// A new address gets a `VerifyEmail` message. An address that has an account gets an
 /// `AccountExists` message. Both paths do the same store calls and use the same
 /// entropy, and they give the same reply (QA-7). In a mode other than `Open`, sign-up
-/// sends no message, but it gives the same reply (ARC-13). Over the limit of the
-/// recipient (ARC-7), sign-up does not write the pending sign-up and sends no message,
-/// but it gives the same reply (CRD-1).
+/// sends no message, but it gives the same reply (ARC-13). For the address of a deleted
+/// account, sign-up sends no message and emits `sign_up_for_deleted_account` (CRD-1). Over
+/// the limit of the recipient (ARC-7), sign-up does not write the pending sign-up and sends
+/// no message, but it gives the same reply (CRD-1).
 ///
 /// # Errors
 ///
@@ -103,6 +105,9 @@ pub async fn sign_up(
     let permitted = limits::limit_recipient(cx, email.as_str()).await;
     let now = now(auth)?;
     let existing = store.find_user_by_email(&email).await?;
+    // CRD-1: a deleted account keeps its address until the purge. The server sends no
+    // message, and the application gets an event.
+    let deleted = store.find_deleted_user_by_email(&email).await?;
     let link_token = new_token(auth)?;
     let binding = new_token(auth)?;
     let expires_at = after(now, VERIFICATION_LIFETIME)?;
@@ -157,7 +162,10 @@ pub async fn sign_up(
             expires_at,
         }),
     };
-    if permitted {
+    if let Some(user) = deleted {
+        let event = Event::new(EventKind::SignUpForDeletedAccount, Outcome::Failure).subject(user);
+        record(cx, event).await;
+    } else if permitted {
         send_mail(cx, message)?;
     }
     // CRD-4: the cookie proves later that the verification occurs in the same browser.
