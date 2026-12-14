@@ -20,7 +20,7 @@ use pqauth_credentials::store::CredentialStore;
 use pqauth_crypto::password::{self, Verdict};
 use pqauth_testkit::{FakeBreachChecker, now_or_never};
 use pqauth_types::{Email, Secret};
-use world::{Browser, SMALL, World, json, problem};
+use world::{Browser, SMALL, World, declared, json, problem};
 
 const SIGN_UP: &str = "/v1/sign-up/password";
 const VERIFY: &str = "/v1/email/verify";
@@ -178,6 +178,11 @@ fn crd_7_a_failure_of_the_checker_rejects_the_password_when_configured() {
     let response = browser.post(&world, VERIFY, &body(&token, GOOD));
     assert_eq!(problem(&response), (503, String::from("unavailable")));
     assert!(find_user(&world).is_none());
+}
+
+#[test]
+fn crd_7_the_verify_route_declares_the_503_of_a_failed_breach_check() {
+    assert!(declared(&World::new(), VERIFY).contains(&"unavailable"));
 }
 
 #[test]

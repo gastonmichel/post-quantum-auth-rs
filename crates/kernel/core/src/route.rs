@@ -103,6 +103,11 @@ pub struct OperationDoc {
     pub output: Schema,
     /// The error codes that the operation can return.
     pub errors: &'static [ErrorCode],
+    /// `true` when the operation can create or replace a session for a client
+    /// with the body transport (API-4). The HTTP binding then puts the token in
+    /// the field `session_token`. The binding refuses to do this for an
+    /// operation that does not declare it.
+    pub issues_session: bool,
 }
 
 impl OperationDoc {
@@ -114,7 +119,15 @@ impl OperationDoc {
             input: O::Input::describe(),
             output: O::Output::describe(),
             errors,
+            issues_session: false,
         }
+    }
+
+    /// Declares that the operation can create or replace a session for a client with the body transport (API-4).
+    #[must_use]
+    pub fn issues_session(mut self) -> Self {
+        self.issues_session = true;
+        self
     }
 }
 

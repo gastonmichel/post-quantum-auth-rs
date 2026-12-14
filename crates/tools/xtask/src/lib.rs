@@ -2,6 +2,7 @@
 
 pub mod allowlist;
 pub mod graph;
+pub mod openapi;
 pub mod postgres;
 pub mod records;
 pub mod records_files;
