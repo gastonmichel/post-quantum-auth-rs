@@ -10,7 +10,26 @@ use pqauth_core::SqlCounters;
 use pqauth_core::ports::{BoxFuture, Clock, Entropy, KeyValue, KvError};
 use pqauth_store_sql::counters::{CounterDriver, SqlKeyValue};
 
+use sqlx::SqlitePool;
+
 use crate::{SqliteStore, counter_increment};
+
+/// Deletes at most `limit` counter rows with a window that ended at `now`, and gives
+/// the number of rows that it deleted (STO-8, STO-9). `now` is a count of Unix
+/// microseconds.
+///
+/// This is the one helper that runs `counters_delete_expired.sql` (STO-17). The
+/// counter store and `MaintenanceStore` call it.
+pub(crate) async fn delete_expired_counters(
+    pool: &SqlitePool,
+    now: i64,
+    limit: i64,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query_file!("sql/kernel/counters_delete_expired.sql", now, now, limit)
+        .execute(pool)
+        .await?;
+    Ok(result.rows_affected())
+}
 
 /// Each error of the database makes the store not available. Then the kernel
 /// uses its local counters (STO-8).
@@ -83,8 +102,7 @@ impl CounterDriver for SqliteStore {
 
     fn delete_expired(&self, now: i64, limit: i64) -> BoxFuture<'_, Result<(), KvError>> {
         Box::pin(async move {
-            sqlx::query_file!("sql/kernel/counters_delete_expired.sql", now, now, limit)
-                .execute(&self.pool)
+            delete_expired_counters(&self.pool, now, limit)
                 .await
                 .map_err(unavailable)?;
             Ok(())

@@ -5,6 +5,7 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
 use pqauth_types::Timestamp;
 
+use crate::counters::delete_expired_counters;
 use crate::error::store_error;
 use crate::store::SqliteStore;
 
@@ -54,16 +55,9 @@ impl MaintenanceStore for SqliteStore {
         limit: u32,
     ) -> BoxFuture<'_, Result<u64, StoreError>> {
         Box::pin(async move {
-            let result = sqlx::query_file!(
-                "sql/kernel/counters_delete_expired.sql",
-                now.unix_micros(),
-                now.unix_micros(),
-                i64::from(limit),
-            )
-            .execute(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(result.rows_affected())
+            delete_expired_counters(&self.pool, now.unix_micros(), i64::from(limit))
+                .await
+                .map_err(|e| store_error(&e))
         })
     }
 }
