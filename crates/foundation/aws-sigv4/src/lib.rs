@@ -10,8 +10,9 @@
 //! not confirm the signing name of SES (ADP-18).
 //!
 //! The canonical URI encodes the path one more time, as AWS does for each
-//! service other than S3. The crate does not remove dot segments or double
-//! slashes from the path. Give a normalized path.
+//! service other than S3. The crate does not normalize the path. It refuses a
+//! path that is not empty and does not start with `/`, and a path with a
+//! segment `.`, a segment `..` or an empty segment (`//`).
 #![cfg_attr(
     test,
     allow(
@@ -186,6 +187,9 @@ pub enum SigningError {
     /// A header name is not an HTTP field name (RFC 9110), or a header value
     /// has a control character other than the horizontal tab.
     InvalidHeader,
+    /// The path is not empty and does not start with `/`, or the path has a
+    /// segment `.`, a segment `..` or an empty segment (`//`).
+    InvalidPath,
 }
 
 /// Calculates the headers that sign `request` with Signature Version 4.
@@ -198,6 +202,9 @@ pub fn sign(
     params: &SigningParams<'_>,
     credentials: &Credentials,
 ) -> Result<SignedHeaders, SigningError> {
+    if !is_normalized_path(request.path) {
+        return Err(SigningError::InvalidPath);
+    }
     let amz_date = amz_date(params.time);
     let date = amz_date.get(..8).unwrap_or_default();
     let payload_hash = hex(&match request.payload {
@@ -315,6 +322,25 @@ fn is_field_value(value: &str) -> bool {
 /// changes each sequence of spaces in the value to one space.
 fn trim_value(value: &str) -> String {
     value.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Gives `true` if `path` is empty, or starts with `/` and has no segment
+/// `.`, no segment `..` and no empty segment. The last segment can be empty.
+fn is_normalized_path(path: &str) -> bool {
+    if path.is_empty() {
+        return true;
+    }
+    let Some(rest) = path.strip_prefix('/') else {
+        return false;
+    };
+    let mut segments = rest.split('/').peekable();
+    while let Some(segment) = segments.next() {
+        let last = segments.peek().is_none();
+        if segment == "." || segment == ".." || (segment.is_empty() && !last) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Gives the canonical URI. The function encodes the path as it goes on the
@@ -636,6 +662,36 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn adp_18_sigv4_a_path_that_is_not_absolute_or_not_normalized_is_refused() {
+        for path in [
+            "a", "a/b", "/.", "/..", "/./", "/../a", "/a/.", "/a/..", "//", "/a//b", "//a",
+        ] {
+            let headers = [("Host", "example.amazonaws.com")];
+            let request = Request {
+                path,
+                ..request(&headers, Payload::Bytes(b""))
+            };
+            assert_eq!(
+                sign(&request, &params(), &credentials()).map(|_| ()),
+                Err(SigningError::InvalidPath),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn adp_18_sigv4_an_empty_path_and_a_trailing_slash_are_accepted() {
+        for path in ["", "/", "/a/", "/a/b", "/a.b/..c/.d"] {
+            let headers = [("Host", "example.amazonaws.com")];
+            let request = Request {
+                path,
+                ..request(&headers, Payload::Bytes(b""))
+            };
+            assert!(sign(&request, &params(), &credentials()).is_ok(), "{path}");
+        }
     }
 
     #[test]
