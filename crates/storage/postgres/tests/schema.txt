@@ -129,6 +129,7 @@ index CREATE INDEX pqauth_counters_window_end ON pqauth_counters USING btree (wi
 index CREATE INDEX pqauth_devices_user_id ON pqauth_devices USING btree (user_id)
 index CREATE INDEX pqauth_pending_sign_ins_known_device_id ON pqauth_pending_sign_ins USING btree (known_device_id)
 index CREATE INDEX pqauth_pending_sign_ups_email_normalized ON pqauth_pending_sign_ups USING btree (email_normalized)
+index CREATE INDEX pqauth_principals_deleted ON pqauth_principals USING btree (id) WHERE (deleted_at IS NOT NULL)
 index CREATE INDEX pqauth_sessions_user_id ON pqauth_sessions USING btree (user_id)
 index CREATE INDEX pqauth_users_id_kind ON pqauth_users USING btree (id, kind)
 index CREATE UNIQUE INDEX pqauth_challenges_pkey ON pqauth_challenges USING btree (id)

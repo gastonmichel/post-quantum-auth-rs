@@ -1,5 +1,6 @@
 //! The purge with the tables of an application on Postgres (STO-14, STO-19, STO-20).
 
+use pqauth_core::maintenance::MaintenanceStore as _;
 use pqauth_core::store::StoreError;
 use pqauth_core::user::{User, UserStore as _};
 use pqauth_store_postgres::PgStore;
@@ -96,6 +97,42 @@ fn sto_19_an_application_row_with_restrict_stops_the_purge_with_no_change() {
         )
         .await;
         assert_eq!(store.purge_user(ada.id).await, Ok(true));
+    });
+}
+
+#[test]
+fn sto_9_an_application_row_with_restrict_stops_the_purge_of_maintenance_with_no_change() {
+    let database = TestDatabase::migrated("sto_9");
+    run(async {
+        let pool = database.pool().await;
+        let store = PgStore::new(pool.clone());
+        let ada = user(1);
+        store.create_user(&ada, at(0)).await.unwrap();
+        execute(
+            &pool,
+            include_str!("../sql/application_projects_create.sql"),
+        )
+        .await;
+        sqlx::query(include_str!("../sql/application_project_insert.sql"))
+            .bind(1)
+            .bind(uuid(ada.id))
+            .execute(&pool)
+            .await
+            .unwrap();
+        store.delete_user(ada.id, at(1)).await.unwrap();
+
+        assert_eq!(
+            store.purge_deleted_user(ada.id, at(2)).await,
+            Err(StoreError::Constraint)
+        );
+        assert!(store.count_purge(ada.id).await.unwrap().is_some());
+
+        execute(
+            &pool,
+            include_str!("../sql/application_projects_delete.sql"),
+        )
+        .await;
+        assert_eq!(store.purge_deleted_user(ada.id, at(2)).await, Ok(true));
     });
 }
 

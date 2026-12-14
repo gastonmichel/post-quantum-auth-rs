@@ -31,6 +31,8 @@ struct UserRow {
 struct PrincipalRow {
     kind: PrincipalKind,
     deleted: bool,
+    /// The time of the soft delete, if the store knows it (STO-9).
+    deleted_at: Option<Timestamp>,
 }
 
 #[derive(Debug)]
@@ -52,6 +54,9 @@ struct State {
     passwords: BTreeMap<UserId, StoredPassword>,
     /// The owners of the rows of an application table with `ON DELETE RESTRICT` (STO-19).
     restricting: Vec<PrincipalId>,
+    /// The principals whose purge in the maintenance call fails as a database that is
+    /// not available fails (STO-9).
+    unavailable_purges: Vec<PrincipalId>,
     /// The end of the window of each counter of the table `pqauth_counters` (STO-8).
     counters: BTreeMap<String, Timestamp>,
 }
@@ -84,6 +89,7 @@ impl State {
             PrincipalRow {
                 kind: PrincipalKind::USER,
                 deleted: false,
+                deleted_at: None,
             },
         );
         self.users.insert(user.id, UserRow { user });
@@ -198,6 +204,12 @@ impl MemoryStore {
         self.lock().restricting.push(owner);
     }
 
+    /// Makes the purge of the maintenance call fail for `owner` with
+    /// [`StoreError::Unavailable`], as a database that is not available fails (STO-9).
+    pub fn add_unavailable_purge(&self, owner: PrincipalId) {
+        self.lock().unavailable_purges.push(owner);
+    }
+
     /// Gives a copy of the challenge `id`, if it exists.
     #[must_use]
     pub fn challenge(&self, id: ChallengeId) -> Option<Challenge> {
@@ -252,8 +264,11 @@ impl crate::conformance::ConformanceStore for MemoryStore {
         self
     }
 
-    fn mark_user_deleted(&self, id: UserId, _at: Timestamp) -> BoxFuture<'_, ()> {
+    fn mark_user_deleted(&self, id: UserId, at: Timestamp) -> BoxFuture<'_, ()> {
         self.soft_delete_user(id);
+        if let Some(row) = self.lock().principals.get_mut(&PrincipalId::from(id)) {
+            row.deleted_at = Some(at);
+        }
         ready(())
     }
 
@@ -279,6 +294,7 @@ impl crate::conformance::ConformanceStore for MemoryStore {
             .or_insert_with(|| PrincipalRow {
                 kind: kind.clone(),
                 deleted: false,
+                deleted_at: None,
             });
         let principal_is_a_user = state
             .principals
@@ -339,7 +355,7 @@ impl UserStore for MemoryStore {
         ready(Ok(()))
     }
 
-    fn delete_user(&self, id: UserId, _at: Timestamp) -> BoxFuture<'_, Result<bool, StoreError>> {
+    fn delete_user(&self, id: UserId, at: Timestamp) -> BoxFuture<'_, Result<bool, StoreError>> {
         let mut guard = self.lock();
         let state = &mut *guard;
         if state.live_user(id).is_none() {
@@ -347,6 +363,7 @@ impl UserStore for MemoryStore {
         }
         if let Some(row) = state.principals.get_mut(&PrincipalId::from(id)) {
             row.deleted = true;
+            row.deleted_at = Some(at);
         }
         state.sessions.retain(|_, row| row.session.user_id != id);
         state.devices.retain(|_, device| device.user_id != id);
@@ -368,6 +385,7 @@ impl UserStore for MemoryStore {
                 .is_some_and(|principal| principal.deleted);
         if deleted && let Some(row) = state.principals.get_mut(&PrincipalId::from(id)) {
             row.deleted = false;
+            row.deleted_at = None;
         }
         ready(Ok(deleted))
     }
@@ -1200,6 +1218,46 @@ impl MaintenanceStore for MemoryStore {
             state.counters.remove(key);
         }
         ready(Ok(count(expired.len())))
+    }
+
+    fn list_deleted_users(
+        &self,
+        before: Timestamp,
+        after: Option<UserId>,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<Vec<UserId>, StoreError>> {
+        let state = self.lock();
+        let deleted = state.users.keys().copied().filter(|user| {
+            after.is_none_or(|after| *user > after)
+                && state
+                    .principals
+                    .get(&PrincipalId::from(*user))
+                    .is_some_and(|row| row.deleted && row.deleted_at.is_some_and(|at| at < before))
+        });
+        ready(Ok(first(deleted, limit)))
+    }
+
+    fn purge_deleted_user(
+        &self,
+        id: UserId,
+        before: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        if state.unavailable_purges.contains(&PrincipalId::from(id)) {
+            return ready(Err(StoreError::Unavailable));
+        }
+        let deleted = state.users.contains_key(&id)
+            && state
+                .principals
+                .get(&PrincipalId::from(id))
+                .is_some_and(|row| row.deleted && row.deleted_at.is_some_and(|at| at < before));
+        if deleted && state.restricting.contains(&PrincipalId::from(id)) {
+            return ready(Err(StoreError::Constraint));
+        }
+        if deleted {
+            state.delete_principal(PrincipalId::from(id));
+        }
+        ready(Ok(deleted))
     }
 }
 

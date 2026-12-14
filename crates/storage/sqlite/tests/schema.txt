@@ -5,6 +5,7 @@ index pqauth_devices_user_id CREATE INDEX pqauth_devices_user_id ON pqauth_devic
 index pqauth_pending_sign_ins_known_device_id CREATE INDEX pqauth_pending_sign_ins_known_device_id ON pqauth_pending_sign_ins (known_device_id)
 index pqauth_pending_sign_ups_email_normalized CREATE INDEX pqauth_pending_sign_ups_email_normalized
     ON pqauth_pending_sign_ups (email_normalized)
+index pqauth_principals_deleted CREATE INDEX pqauth_principals_deleted ON pqauth_principals (id) WHERE deleted_at IS NOT NULL
 index pqauth_sessions_user_id CREATE INDEX pqauth_sessions_user_id ON pqauth_sessions (user_id)
 index pqauth_users_id_kind CREATE INDEX pqauth_users_id_kind ON pqauth_users (id, kind)
 index sqlite_autoindex_pqauth_challenges_1 automatic

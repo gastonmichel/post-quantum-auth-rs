@@ -12,7 +12,7 @@ use core::time::Duration;
 
 use pqauth_core::contracts::Authenticated;
 use pqauth_core::deletion::PLAN_LIFETIME;
-use pqauth_core::events::{AuditEvent, EventKind, EventSink, Outcome, SinkError};
+use pqauth_core::events::{Actor, AuditEvent, EventKind, EventSink, Outcome, SinkError};
 use pqauth_core::hooks::{HookDecision, HookError, HookName, Hooks, SessionCreating};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::{AuthMethod, Strength};
@@ -342,4 +342,36 @@ fn sto_19_a_sign_in_that_the_delete_passes_after_the_session_write_gets_no_known
         .unwrap();
     assert_eq!(world.ports.store.session_count(user), 0);
     assert!(world.ports.store.devices(user).is_empty());
+}
+
+#[test]
+fn plt_2_the_events_of_delete_restore_and_purge_have_the_actor_system() {
+    let sink = MemoryEventSink::new();
+    let world = World::with(|builder| builder.event_sink(sink.clone()));
+    let user = deleted_user(&world);
+    now_or_never(world.auth.users().restore(user))
+        .unwrap()
+        .unwrap();
+    now_or_never(world.auth.users().delete(user))
+        .unwrap()
+        .unwrap();
+    let plan = now_or_never(world.auth.users().plan_purge(user))
+        .unwrap()
+        .unwrap();
+    now_or_never(world.auth.users().purge(plan))
+        .unwrap()
+        .unwrap();
+
+    let events = sink.events();
+    let kinds: Vec<EventKind> = events.iter().map(|event| event.kind.clone()).collect();
+    assert_eq!(
+        kinds,
+        [
+            EventKind::UserDeleted,
+            EventKind::UserRestored,
+            EventKind::UserDeleted,
+            EventKind::UserPurged
+        ]
+    );
+    assert!(events.iter().all(|event| event.actor == Actor::System));
 }
