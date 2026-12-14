@@ -26,7 +26,7 @@ const IPV4_REFUSED: [([u8; 4], u8); 15] = [
     ([240, 0, 0, 0], 4),     // Reserved, and the limited broadcast address.
 ];
 
-/// The IPv6 ranges in 2000::/3 that are not public, as (first address, prefix length).
+/// The IPv6 ranges in `2000::/3` that are not public, as (first address, prefix length).
 const IPV6_REFUSED: [(u128, u8); 4] = [
     (0x2001_0000 << 96, 23), // IETF protocol assignments, with Teredo and benchmarking.
     (0x2001_0db8 << 96, 32), // Documentation.

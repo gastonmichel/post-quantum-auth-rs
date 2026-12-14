@@ -164,3 +164,20 @@ async fn adp_7_an_ip_literal_in_the_url_is_checked_with_no_lookup() {
         assert!(engine.resolver().lookups.lock().unwrap().is_empty());
     }
 }
+
+#[tokio::test]
+async fn adp_7_the_hyper_client_refuses_an_address_that_is_not_public() {
+    use pqauth_rt::HttpClient;
+    let client = crate::HyperClient::new(super::fake_tls::client_config(&[]));
+    for url in [
+        "https://127.0.0.1/",
+        "https://[fd00::1]/",
+        "https://169.254.169.254/",
+    ] {
+        assert_eq!(
+            client.send(get(url)).await,
+            Err(HttpClientError::ForbiddenAddress),
+            "{url}"
+        );
+    }
+}

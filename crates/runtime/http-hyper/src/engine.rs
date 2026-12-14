@@ -8,7 +8,10 @@ use std::time::Duration;
 
 use http::header::HOST;
 use http::uri::{PathAndQuery, Scheme};
-use http::{Method, Uri};
+use http::{Method, Uri, Version};
+use hyper::body::Incoming;
+use hyper_util::client::legacy::connect::Connection;
+use hyper_util::rt::TokioExecutor;
 use pqauth_rt::{HttpClientError, OutboundMethod, OutboundRequest, OutboundResponse};
 
 use crate::address;
@@ -46,6 +49,11 @@ impl<R: Resolve, T: Transport> Engine<R, T> {
         &self.resolver
     }
 
+    #[cfg(test)]
+    pub(crate) fn transport(&self) -> &T {
+        &self.transport
+    }
+
     /// Sends one request.
     pub(crate) async fn send(
         &self,
@@ -72,35 +80,22 @@ impl<R: Resolve, T: Transport> Engine<R, T> {
             return Err(HttpClientError::ForbiddenAddress);
         }
         let io = self.connect(&addresses, port, &uri).await?;
-        let request = request(&uri, req)?;
+        // The protocol that the server selected with ALPN.
+        let h2 = io.connected().is_negotiated_h2();
+        let request = request(&uri, req, h2)?;
         let cap = self.max_response_size;
-        let (mut sender, connection) = hyper::client::conn::http1::handshake(io)
-            .await
-            .map_err(|_| HttpClientError::Transport)?;
-        drive(connection, async move {
-            let response = sender
-                .send_request(request)
+        if h2 {
+            let (mut sender, connection) =
+                hyper::client::conn::http2::handshake(TokioExecutor::new(), io)
+                    .await
+                    .map_err(|_| HttpClientError::Transport)?;
+            drive(connection, response(sender.send_request(request), cap)).await
+        } else {
+            let (mut sender, connection) = hyper::client::conn::http1::handshake(io)
                 .await
                 .map_err(|_| HttpClientError::Transport)?;
-            let status = response.status().as_u16();
-            let headers = response
-                .headers()
-                .iter()
-                .map(|(name, value)| {
-                    (
-                        name.as_str().to_owned(),
-                        String::from_utf8_lossy(value.as_bytes()).into_owned(),
-                    )
-                })
-                .collect();
-            let body = body::read(response.into_body(), cap).await?;
-            Ok(OutboundResponse {
-                status,
-                headers,
-                body,
-            })
-        })
-        .await
+            drive(connection, response(sender.send_request(request), cap)).await
+        }
     }
 
     /// Returns the addresses of `host`. An IP literal needs no lookup.
@@ -142,8 +137,38 @@ impl<R: Resolve, T: Transport> Engine<R, T> {
     }
 }
 
-/// Builds the HTTP/1.1 request in origin form, with the `host` header.
-fn request(uri: &Uri, req: OutboundRequest) -> Result<http::Request<Full>, HttpClientError> {
+/// Waits for the response, and reads its body up to `cap` bytes.
+async fn response(
+    sent: impl Future<Output = Result<http::Response<Incoming>, hyper::Error>>,
+    cap: usize,
+) -> Result<OutboundResponse, HttpClientError> {
+    let response = sent.await.map_err(|_| HttpClientError::Transport)?;
+    let status = response.status().as_u16();
+    let headers = response
+        .headers()
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.as_str().to_owned(),
+                String::from_utf8_lossy(value.as_bytes()).into_owned(),
+            )
+        })
+        .collect();
+    let body = body::read(response.into_body(), cap).await?;
+    Ok(OutboundResponse {
+        status,
+        headers,
+        body,
+    })
+}
+
+/// Builds the request. HTTP/1.1 uses the origin form and the `host` header.
+/// HTTP/2 uses the absolute form, with no user information.
+fn request(
+    uri: &Uri,
+    req: OutboundRequest,
+    h2: bool,
+) -> Result<http::Request<Full>, HttpClientError> {
     let method = match req.method {
         OutboundMethod::Get => Method::GET,
         OutboundMethod::Post => Method::POST,
@@ -155,10 +180,14 @@ fn request(uri: &Uri, req: OutboundRequest) -> Result<http::Request<Full>, HttpC
         None => host.to_owned(),
     };
     let target = uri.path_and_query().map_or("/", PathAndQuery::as_str);
-    let mut builder = http::Request::builder()
-        .method(method)
-        .uri(target)
-        .header(HOST, host);
+    let mut builder = http::Request::builder().method(method);
+    builder = if h2 {
+        builder
+            .version(Version::HTTP_2)
+            .uri(format!("https://{host}{target}"))
+    } else {
+        builder.uri(target).header(HOST, host)
+    };
     for (name, value) in &req.headers {
         builder = builder.header(name.as_str(), value.as_str());
     }
