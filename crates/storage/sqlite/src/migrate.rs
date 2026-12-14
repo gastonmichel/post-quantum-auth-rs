@@ -239,7 +239,14 @@ impl MigrationDriver for SqliteStore {
         for migration in pending {
             let namespace = migration.namespace;
             let version = migration.version;
-            script.push_str(&format!("-- pqauth migration {namespace} {version}\n"));
+            let header = [
+                "-- pqauth migration ",
+                namespace,
+                " ",
+                &version.to_string(),
+                "\n",
+            ];
+            script.push_str(&header.concat());
             push_statement(&mut script, TRANSACTION_BEGIN, &[]);
             script.push_str(migration.sql);
             if !migration.sql.ends_with('\n') {

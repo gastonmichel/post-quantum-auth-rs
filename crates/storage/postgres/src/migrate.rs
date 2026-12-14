@@ -306,7 +306,14 @@ impl MigrationDriver for PgStore {
         for migration in pending {
             let namespace = migration.namespace;
             let version = migration.version;
-            script.push_str(&format!("-- pqauth migration {namespace} {version}\n"));
+            let header = [
+                "-- pqauth migration ",
+                namespace,
+                " ",
+                &version.to_string(),
+                "\n",
+            ];
+            script.push_str(&header.concat());
             self.push_plan_begin(&mut script, false);
             script.push_str(migration.sql);
             if !migration.sql.ends_with('\n') {
