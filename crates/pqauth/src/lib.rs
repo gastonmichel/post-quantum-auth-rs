@@ -13,6 +13,9 @@ pub mod store {
     /// The Postgres store (cargo feature `postgres`).
     #[cfg(feature = "postgres")]
     pub use pqauth_store_postgres as postgres;
+    /// The SQLite store (cargo feature `sqlite`).
+    #[cfg(feature = "sqlite")]
+    pub use pqauth_store_sqlite as sqlite;
 }
 
 /// The facade features that give a sign-in method (WS-3).

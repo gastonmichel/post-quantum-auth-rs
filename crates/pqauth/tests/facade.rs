@@ -66,3 +66,17 @@ fn ws_3_the_credentials_feature_adds_the_credentials_sql_to_the_postgres_store()
     let migrations = pqauth::store::postgres::MIGRATIONS;
     assert!(migrations.iter().any(|m| m.namespace == "credentials"));
 }
+
+#[cfg(all(feature = "sqlite", not(feature = "credentials")))]
+#[test]
+fn ws_3_the_sqlite_store_has_no_credentials_sql_without_the_credentials_feature() {
+    let migrations = pqauth::store::sqlite::MIGRATIONS;
+    assert!(!migrations.iter().any(|m| m.namespace == "credentials"));
+}
+
+#[cfg(all(feature = "sqlite", feature = "credentials"))]
+#[test]
+fn ws_3_the_credentials_feature_adds_the_credentials_sql_to_the_sqlite_store() {
+    let migrations = pqauth::store::sqlite::MIGRATIONS;
+    assert!(migrations.iter().any(|m| m.namespace == "credentials"));
+}
