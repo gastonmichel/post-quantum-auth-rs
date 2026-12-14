@@ -1034,6 +1034,7 @@ dependencies = [
  "pqauth-types",
  "serde_json",
  "tower-http",
+ "tower-layer",
  "tower-service",
 ]
 

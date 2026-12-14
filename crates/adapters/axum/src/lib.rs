@@ -296,8 +296,87 @@ pub fn cors(service: &AuthService) -> tower_http::cors::CorsLayer {
 /// installed (ADP-1).
 #[cfg(feature = "tower-http")]
 #[must_use]
-pub fn body_limit(service: &AuthService) -> tower_http::limit::RequestBodyLimitLayer {
-    tower_http::limit::RequestBodyLimitLayer::new(service.body_limit())
+pub fn body_limit(service: &AuthService) -> BodyLimitLayer {
+    BodyLimitLayer {
+        service: service.clone(),
+        limit: tower_http::limit::RequestBodyLimitLayer::new(service.body_limit()),
+    }
+}
+
+/// The outer body limit layer that [`body_limit`] gives (ADP-2).
+///
+/// The layer contains the `RequestBodyLimitLayer` of tower-http. A request
+/// body that is larger than the limit gets status `413` with the problem
+/// document of the service, on each route.
+#[cfg(feature = "tower-http")]
+#[derive(Debug, Clone)]
+pub struct BodyLimitLayer {
+    service: AuthService,
+    limit: tower_http::limit::RequestBodyLimitLayer,
+}
+
+#[cfg(feature = "tower-http")]
+impl<S> tower_layer::Layer<S> for BodyLimitLayer {
+    type Service = BodyLimit<S>;
+
+    fn layer(&self, inner: S) -> BodyLimit<S> {
+        BodyLimit {
+            service: self.service.clone(),
+            inner: self.limit.layer(inner),
+        }
+    }
+}
+
+/// The service of the [`BodyLimitLayer`] (ADP-2).
+#[cfg(feature = "tower-http")]
+#[derive(Debug, Clone)]
+pub struct BodyLimit<S> {
+    service: AuthService,
+    inner: tower_http::limit::RequestBodyLimit<S>,
+}
+
+#[cfg(feature = "tower-http")]
+impl<S> tower_service::Service<Request<axum::body::Body>> for BodyLimit<S>
+where
+    tower_http::limit::RequestBodyLimit<S>: tower_service::Service<Request<axum::body::Body>>,
+    <tower_http::limit::RequestBodyLimit<S> as tower_service::Service<
+        Request<axum::body::Body>,
+    >>::Response: IntoResponse,
+    <tower_http::limit::RequestBodyLimit<S> as tower_service::Service<
+        Request<axum::body::Body>,
+    >>::Future: Send + 'static,
+{
+    type Response = Response;
+    type Error = <tower_http::limit::RequestBodyLimit<S> as tower_service::Service<
+        Request<axum::body::Body>,
+    >>::Error;
+    type Future =
+        core::pin::Pin<Box<dyn Future<Output = Result<Response, Self::Error>> + Send + 'static>>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        self.inner.poll_ready(cx)
+    }
+
+    fn call(&mut self, request: Request<axum::body::Body>) -> Self::Future {
+        use axum::http::header::CONTENT_LENGTH;
+
+        let (parts, body) = request.into_parts();
+        // The same rule as `RequestBodyLimit`: a `Content-Length` over the limit.
+        let too_large = parts
+            .headers
+            .get(CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok()?.parse::<usize>().ok())
+            .is_some_and(|length| length > self.service.body_limit());
+        let problem = too_large.then(|| self.service.body_too_large(&parts));
+        let response = self.inner.call(Request::from_parts(parts, body));
+        Box::pin(async move {
+            let response = response.await?;
+            Ok(problem.map_or_else(
+                || response.into_response(),
+                IntoResponse::into_response,
+            ))
+        })
+    }
 }
 
 /// Gives the layer that marks the credential headers as sensitive (ADP-2).

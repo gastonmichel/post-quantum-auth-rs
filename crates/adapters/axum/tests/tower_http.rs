@@ -213,3 +213,96 @@ fn adp_2_the_sensitive_headers_layer_marks_the_credentials() {
     assert_eq!(response.status(), StatusCode::OK);
     assert!(response.headers()["set-cookie"].is_sensitive());
 }
+
+/// The service of ADP-3 with a body limit of 16 bytes.
+fn limited_service() -> AuthService {
+    let ports = TestPorts::new();
+    let auth = pqauth_testkit::builder(&ports).unwrap().build().unwrap();
+    AuthService::builder(auth)
+        .client_address(ClientAddressSource::Socket)
+        .body_limit(16)
+        .build()
+        .unwrap()
+}
+
+/// The router of ADP-3 with the auth routes, an application route and, if `outer` is `true`, the outer body limit layer.
+fn limit_app(service: &AuthService, outer: bool) -> Router {
+    let app = Router::new()
+        .nest_service("/auth", pqauth_axum::service(service.clone()))
+        .route(
+            "/upload",
+            post(|body: axum::body::Bytes| async move { body.len().to_string() }),
+        );
+    if outer {
+        app.layer(pqauth_axum::body_limit(service))
+    } else {
+        app
+    }
+}
+
+/// A POST request with a JSON body of `body`, the request id `req-413` and a peer address.
+fn post_to(path: &str, body: Body) -> Request<Body> {
+    let mut request = Request::builder()
+        .method(Method::POST)
+        .uri(path)
+        .header("content-type", "application/json")
+        .header("x-request-id", "req-413")
+        .body(body)
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(pqauth_http::PeerAddress("192.0.2.10".parse().unwrap()));
+    request
+}
+
+/// A POST request with a body of `bytes` bytes and its `Content-Length`.
+fn post_with_length(path: &str, bytes: usize) -> Request<Body> {
+    let mut request = post_to(path, Body::from(vec![b'a'; bytes]));
+    request.headers_mut().insert("content-length", bytes.into());
+    request
+}
+
+/// Gives the status, the content type and the body of `response`.
+fn parts_of(response: Response<Body>) -> (StatusCode, Option<String>, String) {
+    let status = response.status();
+    let content_type = header(&response, "content-type").map(str::to_owned);
+    let bytes = now_or_never(axum::body::to_bytes(response.into_body(), usize::MAX))
+        .unwrap()
+        .unwrap();
+    (
+        status,
+        content_type,
+        String::from_utf8(bytes.to_vec()).unwrap(),
+    )
+}
+
+/// The response of the service, with no outer layer, to a body of 17 bytes.
+fn service_problem(service: &AuthService) -> (StatusCode, Option<String>, String) {
+    let app = limit_app(service, false);
+    let response = send(&app, post_with_length("/auth/v1/sessions/revoke", 17));
+    let problem = parts_of(response);
+    assert_eq!(problem.0, StatusCode::PAYLOAD_TOO_LARGE, "{}", problem.2);
+    assert_eq!(
+        problem.1.as_deref(),
+        Some("application/problem+json"),
+        "{}",
+        problem.2
+    );
+    problem
+}
+
+#[test]
+fn adp_2_the_body_limit_layer_gives_the_problem_document_on_an_auth_route() {
+    let service = limited_service();
+    let app = limit_app(&service, true);
+    let response = send(&app, post_with_length("/auth/v1/sessions/revoke", 17));
+    assert_eq!(parts_of(response), service_problem(&service));
+}
+
+#[test]
+fn adp_2_the_body_limit_layer_gives_the_problem_document_on_an_application_route() {
+    let service = limited_service();
+    let app = limit_app(&service, true);
+    let response = send(&app, post_with_length("/upload", 17));
+    assert_eq!(parts_of(response), service_problem(&service));
+}
