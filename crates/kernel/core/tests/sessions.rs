@@ -231,3 +231,40 @@ fn ses_8_the_session_of_a_deleted_user_does_not_resolve() {
             .is_none()
     );
 }
+
+#[test]
+fn ses_11_remember_browser_makes_the_browser_a_known_device() {
+    use pqauth_core::device::DEVICE_COOKIE;
+    use pqauth_core::sessions::remember_browser;
+    use pqauth_testkit::now_or_never;
+
+    let world = World::new();
+    let user = world.user(1);
+    let cx = world.cx(pqauth_core::Caller::default());
+    let state = now_or_never(remember_browser(&cx, user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(state.name, DEVICE_COOKIE);
+    assert_eq!(
+        state.max_age,
+        world.auth.session_config().known_device_lifetime
+    );
+    let token = state.value.unwrap();
+    assert!(token.starts_with("pqd_"), "{token}");
+    let parsed = pqauth_crypto::token::SecretToken::parse(
+        pqauth_crypto::token::TokenKind::KnownDevice,
+        &token,
+    )
+    .unwrap();
+    let digest = pqauth_crypto::token::digest(&parsed);
+    let device = now_or_never(pqauth_core::device::DeviceStore::find_device(
+        &world.ports.store,
+        user,
+        &digest,
+        world.now(),
+    ))
+    .unwrap()
+    .unwrap();
+    assert!(device.is_some());
+}
