@@ -480,3 +480,31 @@ fn arc_7_a_known_browser_gets_no_exemption_from_the_lock_at_a_password_change() 
     let response = sign_in.post(&world, SIGN_IN, &sign_in_body(GOOD));
     assert_eq!(json(&response)["status"], "complete");
 }
+
+#[test]
+fn cry_9_each_new_password_hash_gets_a_salt_from_the_entropy_port() {
+    let world = World::new();
+    let first = world.password_user(1, GOOD);
+    let second = world.password_user(2, GOOD);
+    for (n, user) in [(1, first), (2, second)] {
+        let mut browser = world.session_browser(user, n);
+        let response = browser.post(&world, CHANGE, &change_body(GOOD, NEW));
+        assert_eq!(response.status(), 204, "{}", world::text(&response));
+    }
+    let hash = |user| {
+        now_or_never(world.ports.store.find_password(user))
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .hash
+    };
+    let (first, second) = (hash(first), hash(second));
+    // The same password with a different salt gives a different PHC string.
+    assert_ne!(first.as_str(), second.as_str());
+    // A salt of 16 zero bytes is "AAAAAAAAAAAAAAAAAAAAAA" in the PHC string.
+    assert!(
+        !first.as_str().contains("$AAAAAAAAAAAAAAAAAAAAAA$"),
+        "{}",
+        first.as_str()
+    );
+}
