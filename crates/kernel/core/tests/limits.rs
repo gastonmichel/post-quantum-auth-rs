@@ -681,7 +681,7 @@ impl UserStore for NoUserLookup {
         id: UserId,
         email: &'a Email,
         at: Timestamp,
-    ) -> BoxFuture<'a, Result<Option<(Option<Email>, Vec<SessionId>)>, StoreError>> {
+    ) -> BoxFuture<'a, Result<Option<pqauth_core::user::EmailReplaced>, StoreError>> {
         self.0.set_user_email(id, email, at)
     }
 }

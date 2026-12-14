@@ -474,7 +474,7 @@ impl UserStore for MemoryStore {
         id: UserId,
         email: &'a Email,
         at: Timestamp,
-    ) -> BoxFuture<'a, Result<Option<(Option<Email>, Vec<SessionId>)>, StoreError>> {
+    ) -> BoxFuture<'a, Result<Option<pqauth_core::user::EmailReplaced>, StoreError>> {
         let mut guard = self.lock();
         let state = &mut *guard;
         if state.live_user(id).is_none() {

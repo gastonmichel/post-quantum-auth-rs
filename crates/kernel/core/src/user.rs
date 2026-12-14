@@ -27,6 +27,10 @@ pub struct TableRows {
     pub rows: u64,
 }
 
+/// The result of `set_user_email`: the address that the write replaced, and the identifiers
+/// of the deleted sessions (CRD-6).
+pub type EmailReplaced = (Option<Email>, Vec<SessionId>);
+
 /// The repository trait of the user row for the kernel (STO-2).
 pub trait UserStore: MaybeSend + MaybeSync {
     /// Finds the user `id`. One statement. Gives `None` for a deleted user (STO-19).
@@ -86,5 +90,5 @@ pub trait UserStore: MaybeSend + MaybeSync {
         id: UserId,
         email: &'a Email,
         at: Timestamp,
-    ) -> BoxFuture<'a, Result<Option<(Option<Email>, Vec<SessionId>)>, StoreError>>;
+    ) -> BoxFuture<'a, Result<Option<EmailReplaced>, StoreError>>;
 }

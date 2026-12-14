@@ -4,7 +4,7 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
 use pqauth_core::user::{TableRows, User, UserStore};
 use pqauth_store_sql::rules::normalized_email;
-use pqauth_types::{Email, SessionId, Timestamp, UserId};
+use pqauth_types::{Email, Timestamp, UserId};
 use sqlx::PgExecutor;
 
 use crate::challenges::deny_user_sign_ins;
@@ -137,7 +137,7 @@ impl UserStore for PgStore {
         user: UserId,
         email: &'a Email,
         at: Timestamp,
-    ) -> BoxFuture<'a, Result<Option<(Option<Email>, Vec<SessionId>)>, StoreError>> {
+    ) -> BoxFuture<'a, Result<Option<pqauth_core::user::EmailReplaced>, StoreError>> {
         Box::pin(async move {
             // One batch (CRD-5, CRD-6, STO-3): write the address, end the links of an email
             // change and the reset links, then delete the sessions and the devices. An error or a write that does not
