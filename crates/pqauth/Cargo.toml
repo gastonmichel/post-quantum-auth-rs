@@ -10,8 +10,8 @@ repository.workspace = true
 [dependencies]
 pqauth-core.workspace = true
 pqauth-credentials = { workspace = true, optional = true }
-pqauth-store-postgres = { path = "../storage/postgres", version = "0.0.0", optional = true }
-pqauth-store-sqlite = { path = "../storage/sqlite", version = "0.0.0", optional = true }
+pqauth-store-postgres = { workspace = true, optional = true }
+pqauth-store-sqlite = { workspace = true, optional = true }
 
 # Each facade feature enables one feature crate (WS-3). No feature is on by default.
 [features]
