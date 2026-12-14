@@ -29,6 +29,7 @@ mod cross_site;
 mod dispatch;
 mod headers;
 mod layer;
+pub mod openapi;
 pub mod problem;
 mod reply;
 mod service;

@@ -13,6 +13,8 @@
 // feature on. The scenarios also run only with the feature (STO-2).
 mod conformance;
 mod counter_conformance;
+#[cfg(feature = "credentials")]
+mod credentials;
 mod deletion;
 mod maintenance;
 mod migrations;

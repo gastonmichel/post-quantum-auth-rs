@@ -18,7 +18,7 @@ use pqauth_credentials::store::{CredentialStore as _, StoredPassword};
 use pqauth_crypto::password::PasswordHash;
 use pqauth_http::Buffered;
 use pqauth_testkit::now_or_never;
-use world::{Browser, Hooked, World, json, problem};
+use world::{Browser, Hooked, World, breach_check_down, declared, json, problem};
 
 const CHANGE: &str = "/v1/password/change";
 const SET: &str = "/v1/password/set";
@@ -261,5 +261,222 @@ fn crd_6_a_password_change_ends_each_pending_sign_in() {
     // A sign-in that starts after the change still works.
     let mut known = world.known_browser(user, 3);
     let response = known.post(&world, SIGN_IN, &sign_in_body(NEW));
+    assert_eq!(json(&response)["status"], "complete");
+}
+
+#[test]
+fn crd_7_a_password_change_gives_the_declared_503_when_the_breach_check_fails() {
+    let world = breach_check_down();
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.session_browser(user, 1);
+    let response = browser.post(&world, CHANGE, &change_body(GOOD, NEW));
+    assert_eq!(problem(&response), (503, String::from("unavailable")));
+    assert!(declared(&world, CHANGE).contains(&"unavailable"));
+}
+
+#[test]
+fn crd_7_set_password_gives_the_declared_503_when_the_breach_check_fails() {
+    let world = breach_check_down();
+    let user = world.user(1);
+    let mut browser = world.session_browser(user, 1);
+    let body = serde_json::json!({"password": NEW}).to_string();
+    let response = browser.post(&world, SET, &body);
+    assert_eq!(problem(&response), (503, String::from("unavailable")));
+    assert!(declared(&world, SET).contains(&"unavailable"));
+}
+
+/// A feature with a listener that fails for each kernel event.
+struct FailingListener;
+
+impl pqauth_core::contracts::Listener for FailingListener {
+    fn on<'a>(
+        &'a self,
+        _cx: &'a pqauth_core::Cx<'a>,
+        _event: &'a pqauth_core::contracts::KernelEvent,
+    ) -> pqauth_core::ports::BoxFuture<'a, Result<(), pqauth_core::AuthError>> {
+        Box::pin(async {
+            Err(pqauth_core::AuthError::new(
+                pqauth_core::ErrorCode::Unavailable,
+            ))
+        })
+    }
+}
+
+impl pqauth_core::feature::Feature for FailingListener {
+    fn id(&self) -> pqauth_core::feature::FeatureId {
+        pqauth_core::feature::FeatureId::Admin
+    }
+
+    fn routes(&self) -> &'static [pqauth_core::route::Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut pqauth_core::contracts::Contracts) {
+        reg.listener(std::sync::Arc::new(FailingListener));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a pqauth_core::Cx<'a>,
+        _op: pqauth_core::operation::OperationId,
+        _input: pqauth_core::feature::RawInput<'a>,
+    ) -> pqauth_core::ports::BoxFuture<
+        'a,
+        Result<pqauth_core::feature::RawReply, pqauth_core::AuthError>,
+    > {
+        Box::pin(async {
+            Err(pqauth_core::AuthError::new(
+                pqauth_core::ErrorCode::NotFound,
+            ))
+        })
+    }
+}
+
+#[test]
+fn arc_8_a_failed_listener_does_not_fail_a_password_change() {
+    let world = World::with(|config| config, |builder| builder.feature(FailingListener));
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.session_browser(user, 1);
+    world.session_browser(user, 2);
+    let response = browser.post(&world, CHANGE, &change_body(GOOD, NEW));
+    assert_eq!(response.status(), 204, "{}", world::text(&response));
+    assert_eq!(world.ports.store.session_count(user), 1);
+    assert!(
+        world
+            .messages()
+            .iter()
+            .any(|message| matches!(message, OutboundEmail::PasswordChanged(_)))
+    );
+}
+
+#[test]
+fn crd_6_a_password_change_that_fails_changes_no_row() {
+    let switch = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let failing = switch.clone();
+    let world = World::with_store(move |memory| Hooked::failing(memory, failing));
+    let user = world.password_user(1, GOOD);
+    let mut pending = Browser::default();
+    let response = pending.post(&world, SIGN_IN, &sign_in_body(GOOD));
+    assert_eq!(json(&response)["status"], "challenge_required");
+    let (challenge, link_token) = world::confirmation_link(&world);
+    let mut browser = world.session_browser(user, 1);
+    let other = world.session_browser(user, 2);
+    let sent = world.messages().len();
+    let response = browser.post(&world, CHANGE, &change_body(GOOD, NEW));
+    // The database stops during the batch.
+    assert_eq!(problem(&response), (500, String::from("internal")));
+    assert_eq!(world.messages().len(), sent);
+    assert!(current_session(&world, &other)["session"].is_object());
+    let mut known = world.known_browser(user, 3);
+    let response = known.post(&world, SIGN_IN, &sign_in_body(GOOD));
+    assert_eq!(json(&response)["status"], "complete");
+    // The pending sign-in did not get the deny mark.
+    let response = world::confirm_device(&world, &mut pending, &challenge, &link_token);
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    switch.store(false, std::sync::atomic::Ordering::SeqCst);
+    let response = browser.post(&world, CHANGE, &change_body(GOOD, NEW));
+    assert_eq!(response.status(), 204, "{}", world::text(&response));
+}
+
+#[test]
+fn crd_6_a_wrong_current_password_counts_for_the_lock() {
+    let world = World::with(
+        |config| config,
+        |builder| {
+            let mut limits = pqauth_core::limits::RateLimits::default();
+            limits.lock.failures = 2;
+            builder.rate_limits(limits)
+        },
+    );
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.session_browser(user, 1);
+    let wrong = change_body("a wrong password, but long", NEW);
+    for _ in 0..2 {
+        let response = browser.post(&world, CHANGE, &wrong);
+        assert_eq!(
+            problem(&response),
+            (401, String::from("invalid_credentials"))
+        );
+    }
+    // ARC-7: the lock applies, and the correct password gets the same generic error.
+    let response = browser.post(&world, CHANGE, &change_body(GOOD, NEW));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    // The password sign-in of an unknown browser counts the same failures.
+    world.ports.clock.advance(Duration::from_mins(1));
+    let response = Browser::default().post(&world, SIGN_IN, &sign_in_body(GOOD));
+    assert_eq!(problem(&response), (429, String::from("rate_limited")));
+    let mut known = world.known_browser(user, 3);
+    let response = known.post(&world, SIGN_IN, &sign_in_body(GOOD));
+    assert_eq!(json(&response)["status"], "complete");
+}
+
+#[test]
+fn crd_6_set_password_sends_the_notice_and_revokes_the_other_sessions() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut browser = world.session_browser(user, 1);
+    let other = world.session_browser(user, 2);
+    world.known_browser(user, 3);
+    let body = serde_json::json!({"password": NEW}).to_string();
+    let response = browser.post(&world, SET, &body);
+    assert_eq!(response.status(), 204, "{}", world::text(&response));
+    assert!(current_session(&world, &browser)["session"].is_object());
+    assert!(current_session(&world, &other)["session"].is_null());
+    assert_eq!(world.ports.store.session_count(user), 1);
+    assert_eq!(world.ports.store.devices(user).len(), 1);
+    let messages = world.messages();
+    let Some(OutboundEmail::PasswordChanged(message)) = messages.last() else {
+        panic!("the outbox has no PasswordChanged message: {messages:?}");
+    };
+    assert_eq!(message.cause, PasswordChangeCause::Change);
+}
+
+#[test]
+fn arc_7_a_known_browser_gets_no_exemption_from_the_lock_at_a_password_change() {
+    let world = World::with(
+        |config| config,
+        |builder| {
+            let mut limits = pqauth_core::limits::RateLimits::default();
+            limits.lock.failures = 2;
+            builder.rate_limits(limits)
+        },
+    );
+    let user = world.password_user(1, GOOD);
+    for n in 1..=2 {
+        let response = Browser::default().post(
+            &world,
+            SIGN_IN,
+            &sign_in_body(&format!("a wrong password, number {n}")),
+        );
+        assert_eq!(
+            problem(&response),
+            (401, String::from("invalid_credentials"))
+        );
+    }
+    // The browser has a session and a valid known device cookie of the user.
+    let known = world.known_browser(user, 3);
+    let mut browser = world.session_browser(user, 1);
+    for (name, value) in &known.cookies {
+        browser.cookies.insert(name.clone(), value.clone());
+    }
+    for current in ["a wrong password, but long", GOOD] {
+        let response = browser.post(&world, CHANGE, &change_body(current, NEW));
+        assert_eq!(
+            response.status(),
+            401,
+            "{current}: {}",
+            world::text(&response)
+        );
+        assert_eq!(
+            problem(&response),
+            (401, String::from("invalid_credentials"))
+        );
+    }
+    // The password did not change, and the sign-in keeps its exemption.
+    let mut sign_in = world.known_browser(user, 4);
+    let response = sign_in.post(&world, SIGN_IN, &sign_in_body(GOOD));
     assert_eq!(json(&response)["status"], "complete");
 }

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the links of an email change that no caller consumed (CRD-6). The change applies\n-- when the count is 0.\n-- Parameters: ? the challenge of the link to the new address, ? the challenge of the\n-- link to the old address or NULL.\nSELECT count(*) AS \"open!: i64\"\nFROM pqauth_challenges\nWHERE (id = ? OR id = ?) AND consumed_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "open!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "0e6499b0c56c754258c218c94c72638d2154679c4ccbb2e7f63244690ea73bd0"
+}

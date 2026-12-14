@@ -1,4 +1,4 @@
-//! `UserStore` on Postgres (ARC-13, STO-19).
+//! `UserStore` on Postgres (ARC-13, CRD-6, STO-19).
 
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
@@ -9,7 +9,9 @@ use sqlx::PgExecutor;
 
 use crate::challenges::deny_user_sign_ins;
 use crate::convert::{id, optional_time, optional_timestamp, time, uuid};
+use crate::devices::delete_user_devices;
 use crate::error::store_error;
+use crate::sessions::delete_user_sessions;
 use crate::store::PgStore;
 
 impl UserStore for PgStore {
@@ -99,6 +101,11 @@ impl UserStore for PgStore {
                 Some(_) => crate::passwordless::count_purge_email_sign_ins(self, user).await?,
                 None => 0,
             };
+            #[cfg(feature = "credentials")]
+            let email_changes = match row {
+                Some(_) => crate::credentials::count_purge_email_changes(self, user).await?,
+                None => 0,
+            };
             row.map(|row| {
                 let rows = [
                     ("pqauth_principals", 1),
@@ -112,6 +119,8 @@ impl UserStore for PgStore {
                     ("pqauth_passwords", passwords),
                     #[cfg(feature = "passwordless")]
                     ("pqauth_pending_email_sign_ins", email_sign_ins),
+                    #[cfg(feature = "credentials")]
+                    ("pqauth_pending_email_changes", email_changes),
                 ];
                 rows.into_iter()
                     .map(|(table, rows)| {
@@ -130,6 +139,47 @@ impl UserStore for PgStore {
                 .await
                 .map_err(|e| store_error(&e))?;
             Ok(result.rows_affected() == 1)
+        })
+    }
+
+    fn set_user_email<'a>(
+        &'a self,
+        user: UserId,
+        email: &'a Email,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<pqauth_core::user::EmailReplaced>, StoreError>> {
+        Box::pin(async move {
+            // One batch (CRD-5, CRD-6, STO-3): write the address, end the links of an email
+            // change and the reset links, then delete the sessions and the devices. An error or a write that does not
+            // apply drops the transaction. Then no row changes.
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            // CRD-6: the address that the write replaces. On Postgres the read locks the user
+            // row. Thus a second batch at the same time waits, and then reads this write.
+            let current =
+                sqlx::query_file_scalar!("sql/kernel/user_email_current.sql", uuid(user)?)
+                    .fetch_optional(&mut *transaction)
+                    .await
+                    .map_err(|e| store_error(&e))?;
+            let Some(replaced) = current else {
+                return Ok(None);
+            };
+            if !write_user_email(&mut *transaction, user, email, at).await? {
+                return Ok(None);
+            }
+            sqlx::query_file!(
+                "sql/kernel/user_email_links_expire.sql",
+                time(at)?,
+                uuid(user)?
+            )
+            .execute(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            // SES-11: a pending sign-in or device confirmation stops in the same batch.
+            deny_user_sign_ins(&mut *transaction, user, at).await?;
+            let revoked = delete_user_sessions(&mut *transaction, user, None).await?;
+            delete_user_devices(&mut *transaction, user).await?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(Some((replaced.map(Email::new), revoked)))
         })
     }
 }
@@ -156,4 +206,25 @@ pub(crate) async fn insert_user<'e>(
     .await
     .map_err(|e| store_error(&e))?;
     Ok(())
+}
+
+/// Writes `email` as the address of `user`, verified at `at`, in the executor of the caller
+/// (CRD-6). Gives `false` if no user `user` that is not deleted exists.
+pub(crate) async fn write_user_email<'e>(
+    executor: impl PgExecutor<'e>,
+    user: UserId,
+    email: &Email,
+    at: Timestamp,
+) -> Result<bool, StoreError> {
+    let result = sqlx::query_file!(
+        "sql/kernel/user_email_set.sql",
+        email.as_str(),
+        normalized_email(email),
+        time(at)?,
+        uuid(user)?,
+    )
+    .execute(executor)
+    .await
+    .map_err(|e| store_error(&e))?;
+    Ok(result.rows_affected() == 1)
 }

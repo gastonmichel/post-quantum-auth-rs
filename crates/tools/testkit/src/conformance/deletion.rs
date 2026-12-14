@@ -6,13 +6,16 @@ use pqauth_core::{
     user::UserStore as _,
 };
 
+use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::store::StoreError;
 use pqauth_core::user::TableRows;
-use pqauth_types::PrincipalId;
+use pqauth_credentials::store::{CredentialStore, PendingEmailChange};
+use pqauth_types::{Email, PrincipalId};
 
 use super::ConformanceStore;
 use super::fixtures::{
-    at, device, digest, given_pending, given_session, given_user, password, rows, session, user_id,
+    at, challenge, device, digest, given_pending, given_session, given_user, password, rows,
+    session, user_id,
 };
 
 /// STO-19: one batch marks the principal as deleted and deletes the sessions and the
@@ -85,7 +88,9 @@ pub async fn sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user
     S: ConformanceStore,
 >(
     case: S,
-) {
+) where
+    S::Store: CredentialStore,
+{
     let store = case.store();
     let ada = given_user(store, 1).await;
     let bob = given_user(store, 2).await;
@@ -94,6 +99,22 @@ pub async fn sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user
     given_pending(store, 1, ada.id).await;
     given_pending(store, 2, bob.id).await;
     store.create_device(&device(1, ada.id)).await.unwrap();
+    // The pending email change of the user, with its link challenge (CRD-6).
+    let verify = Challenge {
+        purpose: ChallengePurpose::EmailChangeVerify,
+        ..challenge(9, Some(ada.id))
+    };
+    let change = PendingEmailChange {
+        user_id: ada.id,
+        email: Email::new("ada.new@example.com"),
+        verify: verify.id,
+        approve: None,
+        session: None,
+    };
+    store
+        .create_email_change(&change, &verify, None)
+        .await
+        .unwrap();
     assert_eq!(store.count_purge(ada.id).await, Ok(None));
 
     // The fixture keeps the sessions and the devices. Thus each table has a row to count.
@@ -104,10 +125,11 @@ pub async fn sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user
         ("pqauth_users", 1),
         ("pqauth_sessions", 1),
         ("pqauth_session_methods", 1),
-        ("pqauth_challenges", 1),
+        ("pqauth_challenges", 2),
         ("pqauth_pending_sign_ins", 1),
         ("pqauth_devices", 1),
         ("pqauth_passwords", 0),
+        ("pqauth_pending_email_changes", 1),
     ]
     .map(|(table, rows)| TableRows { table, rows })
     .to_vec();

@@ -250,6 +250,16 @@ fn api_4_a_bearer_client_gets_the_token_in_the_body_and_sends_it_in_the_header()
 }
 
 #[test]
+fn api_10_the_binding_puts_no_session_token_in_the_body_of_an_operation_that_does_not_declare_it() {
+    let world = World::new();
+    let user = world.user(1);
+    let body = format!(r#"{{"user":"{user}","token_transport":"body"}}"#);
+    let response = world.send(plain(Method::POST, "/v1/sign-in/undeclared", &body));
+    expect_problem(&response, 500, "internal");
+    assert!(!text(&response).contains("pqs_"));
+}
+
+#[test]
 fn api_4_a_browser_never_gets_the_token_in_the_body() {
     let world = World::new();
     let user = world.user(1);
@@ -487,9 +497,19 @@ fn arc_7_a_post_route_with_no_input_refuses_an_empty_body() {
     let json_type = Some("application/json");
     let response = world.send(post("/v1/test/none", "", json_type));
     expect_problem(&response, 400, "malformed_request");
-    for body in ["{}", r#"{"a":1}"#, "text"] {
+    for body in ["{}", r#"{"a":1}"#] {
         let response = world.send(post("/v1/test/none", body, json_type));
         assert_eq!(response.status(), 204, "{body}: {}", text(&response));
+    }
+}
+
+#[test]
+fn arc_7_a_post_with_no_input_refuses_a_body_that_is_not_a_json_object() {
+    let json_type = Some("application/json");
+    for body in ["text", "[]", "1", "null", r#""{}""#, "{"] {
+        let world = World::new();
+        let response = world.send(post("/v1/test/none", body, json_type));
+        expect_problem(&response, 400, "malformed_request");
     }
 }
 

@@ -590,7 +590,7 @@ pub async fn revoke_session(cx: &Cx<'_>, id: SessionId) -> Result<Reply<()>, Aut
     {
         return Err(AuthError::new(ErrorCode::NotFound));
     }
-    emit(cx, &KernelEvent::SessionRevoked(id)).await?;
+    emit(cx, &KernelEvent::SessionRevoked(id)).await;
     let mut reply = Reply::new(());
     if id == resolved.session.id {
         reply.effects.session = SessionEffect::Clear;
@@ -625,7 +625,7 @@ pub async fn revoke_sessions(
         .delete_sessions(resolved.user.id, except)
         .await?;
     for id in deleted {
-        emit(cx, &KernelEvent::SessionRevoked(id)).await?;
+        emit(cx, &KernelEvent::SessionRevoked(id)).await;
     }
     let mut reply = Reply::new(());
     if !input.keep_current {
@@ -646,14 +646,17 @@ pub async fn sign_out(cx: &Cx<'_>) -> Result<Reply<()>, AuthError> {
         .store()
         .delete_session(resolved.user.id, id)
         .await?;
-    emit(cx, &KernelEvent::SessionRevoked(id)).await?;
+    emit(cx, &KernelEvent::SessionRevoked(id)).await;
     let mut reply = Reply::new(());
     reply.effects.session = SessionEffect::Clear;
     Ok(reply)
 }
 
-/// Gives `event` to each listener, in the sequence of registration (ARC-5).
-pub(crate) async fn emit(cx: &Cx<'_>, event: &KernelEvent) -> Result<(), AuthError> {
+/// Gives `event` to each listener, in the sequence of registration (ARC-5, ARC-8).
+///
+/// A listener runs after the write. Thus a failed listener does not fail the request. The
+/// kernel runs the other listeners, and emits one `listener_failed` event for each failure.
+pub async fn emit(cx: &Cx<'_>, event: &KernelEvent) {
     let audit = match event {
         KernelEvent::SessionRevoked(id) => {
             Some(Event::new(EventKind::SessionRevoked(*id), Outcome::Success))
@@ -679,7 +682,8 @@ pub(crate) async fn emit(cx: &Cx<'_>, event: &KernelEvent) -> Result<(), AuthErr
         record(cx, audit).await;
     }
     for listener in cx.auth().contracts().listeners() {
-        listener.on(cx, event).await?;
+        if listener.on(cx, event).await.is_err() {
+            record(cx, Event::new(EventKind::ListenerFailed, Outcome::Failure)).await;
+        }
     }
-    Ok(())
 }

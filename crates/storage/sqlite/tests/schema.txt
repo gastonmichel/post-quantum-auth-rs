@@ -2,6 +2,8 @@ index pqauth_challenges_subject_digest CREATE INDEX pqauth_challenges_subject_di
 index pqauth_challenges_user_id CREATE INDEX pqauth_challenges_user_id ON pqauth_challenges (user_id)
 index pqauth_counters_window_end CREATE INDEX pqauth_counters_window_end ON pqauth_counters (window_end)
 index pqauth_devices_user_id CREATE INDEX pqauth_devices_user_id ON pqauth_devices (user_id)
+index pqauth_pending_email_changes_session_id CREATE INDEX pqauth_pending_email_changes_session_id
+    ON pqauth_pending_email_changes (session_id)
 index pqauth_pending_email_sign_ins_email_normalized CREATE INDEX pqauth_pending_email_sign_ins_email_normalized
     ON pqauth_pending_email_sign_ins (email_normalized)
 index pqauth_pending_sign_ins_known_device_id CREATE INDEX pqauth_pending_sign_ins_known_device_id ON pqauth_pending_sign_ins (known_device_id)
@@ -17,6 +19,9 @@ index sqlite_autoindex_pqauth_devices_1 automatic
 index sqlite_autoindex_pqauth_devices_2 automatic
 index sqlite_autoindex_pqauth_migrations_1 automatic
 index sqlite_autoindex_pqauth_passwords_1 automatic
+index sqlite_autoindex_pqauth_pending_email_changes_1 automatic
+index sqlite_autoindex_pqauth_pending_email_changes_2 automatic
+index sqlite_autoindex_pqauth_pending_email_changes_3 automatic
 index sqlite_autoindex_pqauth_pending_email_sign_ins_1 automatic
 index sqlite_autoindex_pqauth_pending_email_sign_ins_2 automatic
 index sqlite_autoindex_pqauth_pending_sign_ins_1 automatic
@@ -34,7 +39,7 @@ table pqauth_challenges CREATE TABLE pqauth_challenges (
     purpose TEXT NOT NULL CHECK (
         purpose IN (
             'sign_in_pending', 'device_confirmation', 'password_reset', 'email_verification',
-            'email_sign_in'
+            'email_sign_in', 'email_change_verify', 'email_change_approve'
         )
     ),
     user_id TEXT REFERENCES pqauth_users (id) ON DELETE CASCADE,
@@ -78,6 +83,15 @@ table pqauth_passwords CREATE TABLE pqauth_passwords (
     pepper_version INTEGER CHECK (pepper_version >= 0),
     reset_required_at INTEGER,
     updated_at INTEGER NOT NULL
+) STRICT
+table pqauth_pending_email_changes CREATE TABLE pqauth_pending_email_changes (
+    user_id TEXT PRIMARY KEY REFERENCES pqauth_users (id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    email_normalized TEXT NOT NULL,
+    verify_challenge_id TEXT NOT NULL UNIQUE
+        REFERENCES pqauth_challenges (id) ON DELETE CASCADE,
+    approve_challenge_id TEXT UNIQUE REFERENCES pqauth_challenges (id) ON DELETE CASCADE,
+    session_id TEXT REFERENCES pqauth_sessions (id) ON DELETE SET NULL
 ) STRICT
 table pqauth_pending_email_sign_ins CREATE TABLE pqauth_pending_email_sign_ins (
     challenge_id TEXT PRIMARY KEY REFERENCES pqauth_challenges (id) ON DELETE CASCADE,

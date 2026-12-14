@@ -106,7 +106,7 @@ pub async fn sign_in(
         Ok(outcome) => sign_in_reply(cx, outcome),
         Err(error) if error.code() == ErrorCode::EmailNotVerified => {
             // SES-11, CRD-4: after a correct password, the link comes again.
-            send_verification(cx, config, &user).await?;
+            send_verification(cx, config, store, &user).await?;
             Err(error)
         }
         Err(error) => Err(error),
@@ -120,6 +120,7 @@ pub async fn sign_in(
 async fn send_verification(
     cx: &Cx<'_>,
     config: &CredentialsConfig,
+    store: &dyn CredentialStore,
     user: &User,
 ) -> Result<(), AuthError> {
     let Some(email) = &user.email else {
@@ -146,7 +147,8 @@ async fn send_verification(
         consumed_at: None,
         denied_after_sign_in: None,
     };
-    auth.store().create_challenge(&challenge).await?;
+    // CRD-4: the new link ends the earlier links of the account.
+    store.replace_user_challenge(&challenge).await?;
     let message = VerifyEmail {
         to: email.clone(),
         locale: cx.caller().locale.clone(),

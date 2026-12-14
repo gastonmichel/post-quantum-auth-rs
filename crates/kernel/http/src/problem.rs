@@ -29,7 +29,7 @@ pub fn status(code: ErrorCode) -> StatusCode {
 }
 
 /// Gives the English title of `code`. A client makes decisions from the code, never from the title.
-fn title(code: ErrorCode) -> &'static str {
+pub(crate) fn title(code: ErrorCode) -> &'static str {
     match code {
         ErrorCode::MalformedRequest => "The request is not well formed.",
         ErrorCode::ValidationFailed => "The request is not valid.",

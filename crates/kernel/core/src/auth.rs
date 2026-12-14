@@ -592,6 +592,11 @@ impl AuthBuilder<BaseUrl, WithStore> {
             }
             problems.extend(feature.config_problems());
         }
+        problems.extend(
+            self.rate_limits
+                .zero_limits()
+                .map(|limit| ConfigProblem::ZeroLimit { limit }),
+        );
         let routes = self.features.iter().flat_map(|feature| feature.routes());
         problems.extend(check_routes(routes).into_iter().map(ConfigProblem::Route));
         let (Some(runtime), Some(entropy), Some(keyring), true) =
@@ -692,6 +697,11 @@ pub enum ConfigProblem {
         /// The name of the setting in the configuration of the feature.
         setting: &'static str,
     },
+    /// A limit has a maximum of 0 or a window of 0, or the lock has a duration of 0 (ARC-7).
+    ZeroLimit {
+        /// The name of the limit.
+        limit: &'static str,
+    },
 }
 
 impl fmt::Display for ConfigProblem {
@@ -712,6 +722,12 @@ impl fmt::Display for ConfigProblem {
                 "the feature {} sends mail, but the configuration has no mailer",
                 feature.as_str()
             ),
+            Self::ZeroLimit { limit } => {
+                write!(
+                    f,
+                    "the limit {limit} has a maximum of 0, a window of 0 or a lock duration of 0"
+                )
+            }
             Self::NoCredentialLock => f.write_str(
                 "a feature holds a first factor, but no feature registers a credential lock",
             ),

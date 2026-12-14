@@ -6,7 +6,7 @@ use pqauth_core::contracts::{Authenticated, KernelEvent};
 use pqauth_core::describe::{Describe, Schema};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::session::{AuthMethod, Strength};
-use pqauth_core::sessions::remember_browser;
+use pqauth_core::sessions::{emit, remember_browser};
 use pqauth_core::sign_in::{
     ChallengeView, SessionView, SignInStatus, UserView, complete_sign_in, sign_in_reply,
 };
@@ -91,8 +91,8 @@ impl Describe for VerifyStatus {
 ///
 /// Returns `invalid_token`, `challenge_consumed`, `challenge_expired`,
 /// `validation_failed` for a password that the policy or the breach checker rejects,
-/// `already_exists`, `sign_up_not_permitted`, the error of a hook, a listener or a
-/// gate, `unavailable`, or an internal error.
+/// `already_exists`, `sign_up_not_permitted`, the error of a hook or a gate,
+/// `unavailable`, or an internal error.
 pub async fn verify_email(
     cx: &Cx<'_>,
     config: &CredentialsConfig,
@@ -162,10 +162,7 @@ pub async fn verify_email(
         store.create_user_with_password(&user, &row, at).await
     })
     .await?;
-    let event = KernelEvent::EmailVerified(user.id);
-    for listener in auth.contracts().listeners() {
-        listener.on(cx, &event).await?;
-    }
+    emit(cx, &KernelEvent::EmailVerified(user.id)).await;
     let binding = cx.caller().challenge_binding.as_ref();
     let same_browser = digest_matches(
         binding.map(|text| text.expose_secret().as_str()),
@@ -230,11 +227,12 @@ async fn verify_existing(
     if !auth.store().claim_challenge(challenge.id, now).await? {
         return Err(AuthError::new(ErrorCode::ChallengeConsumed));
     }
-    store.mark_email_verified(user, now).await?;
-    let event = KernelEvent::EmailVerified(user);
-    for listener in auth.contracts().listeners() {
-        listener.on(cx, &event).await?;
+    // SES-11: a write that changes no row gives no known device. For example, a change of
+    // the address verified a different address after the link was sent.
+    if !store.mark_email_verified(user, now).await? {
+        return Err(AuthError::new(ErrorCode::InvalidToken));
     }
+    emit(cx, &KernelEvent::EmailVerified(user)).await;
     let mut reply = Reply::new(VerifyEmailOutput {
         status: VerifyStatus::Verified,
         user: None,

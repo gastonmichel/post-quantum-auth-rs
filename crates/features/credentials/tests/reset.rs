@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use http::Response;
 use pqauth_core::mail::{OutboundEmail, PasswordChangeCause};
 use pqauth_http::Buffered;
-use world::{Browser, Hooked, World, json, problem};
+use world::{Browser, Hooked, World, breach_check_down, declared, json, problem};
 
 const REQUEST: &str = "/v1/password/reset-request";
 const CHECK: &str = "/v1/password/reset-check";
@@ -281,4 +281,117 @@ fn crd_5_a_reset_that_fails_keeps_the_link_valid() {
     let response = Browser::default().post(&world, RESET, &reset_body(&token, NEW));
     assert_eq!(response.status(), 204, "{}", world::text(&response));
     assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+#[test]
+fn crd_7_a_reset_gives_the_declared_503_when_the_breach_check_fails() {
+    let world = breach_check_down();
+    world.password_user(1, GOOD);
+    let token = reset_token(&world);
+    let response = Browser::default().post(&world, RESET, &reset_body(&token, NEW));
+    assert_eq!(problem(&response), (503, String::from("unavailable")));
+    assert!(declared(&world, RESET).contains(&"unavailable"));
+}
+
+/// Writes one more open reset link of `user` directly in the store, and gives its token.
+fn extra_reset_link(world: &World, user: pqauth_types::UserId) -> String {
+    use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
+    use pqauth_crypto::token::{self, TokenKind};
+    let link = token::generate(
+        TokenKind::OneTime,
+        &pqauth_testkit::FakeEntropy::with_seed(77),
+    )
+    .unwrap();
+    let now = world.now();
+    let challenge = Challenge {
+        id: pqauth_types::ChallengeId::new(now, [77; 10]).unwrap(),
+        purpose: ChallengePurpose::PasswordReset,
+        user_id: Some(user),
+        secret_digest: Some(token::digest(&link)),
+        attempts: 0,
+        max_attempts: 5,
+        created_at: now,
+        expires_at: pqauth_types::Timestamp::from_unix_micros(now.unix_micros() + 1_800_000_000)
+            .unwrap(),
+        consumed_at: None,
+        denied_after_sign_in: None,
+    };
+    pqauth_testkit::now_or_never(world.ports.store.create_challenge(&challenge))
+        .unwrap()
+        .unwrap();
+    link.expose_secret().to_owned()
+}
+
+/// Asks the check route about `token`, and gives the status and the problem code.
+fn check(world: &World, token: &str) -> (u16, String) {
+    let response = Browser::default().post(world, CHECK, &token_body(token));
+    if response.status() == 200 {
+        return (200, String::new());
+    }
+    problem(&response)
+}
+
+#[test]
+fn crd_5_a_new_reset_request_ends_the_earlier_reset_link() {
+    let world = World::new();
+    world.password_user(1, GOOD);
+    let first = reset_token(&world);
+    let second = reset_token(&world);
+    assert_ne!(first, second);
+    assert_eq!(
+        check(&world, &first),
+        (410, String::from("challenge_expired"))
+    );
+    assert_eq!(check(&world, &second), (200, String::new()));
+}
+
+#[test]
+fn crd_5_a_completed_reset_ends_each_open_reset_link() {
+    let world = World::new();
+    let user = world.password_user(1, GOOD);
+    let token = reset_token(&world);
+    let extra = extra_reset_link(&world, user);
+    let response = Browser::default().post(&world, RESET, &reset_body(&token, NEW));
+    assert_eq!(response.status(), 204, "{}", world::text(&response));
+    assert_eq!(
+        check(&world, &extra),
+        (410, String::from("challenge_expired"))
+    );
+}
+
+#[test]
+fn crd_5_a_password_change_ends_each_open_reset_link() {
+    let world = World::new();
+    let user = world.password_user(1, GOOD);
+    let token = reset_token(&world);
+    let mut browser = world.session_browser(user, 1);
+    let body = serde_json::json!({"current_password": GOOD, "new_password": NEW}).to_string();
+    let response = browser.post(&world, "/v1/password/change", &body);
+    assert_eq!(response.status(), 204, "{}", world::text(&response));
+    assert_eq!(
+        check(&world, &token),
+        (410, String::from("challenge_expired"))
+    );
+}
+
+#[test]
+fn crd_5_a_deny_ends_each_open_reset_link() {
+    let world = World::new();
+    world.password_user(1, GOOD);
+    let token = reset_token(&world);
+    Browser::default().post(&world, SIGN_IN, &sign_in_body(GOOD));
+    let (challenge, link_token) = world::confirmation_link(&world);
+    let path = format!("/v1/challenges/{challenge}/deny");
+    let response = Browser::default().post(&world, &path, &token_body(&link_token));
+    assert_eq!(response.status(), 204, "{}", world::text(&response));
+    assert_eq!(
+        check(&world, &token),
+        (410, String::from("challenge_expired"))
+    );
+    let messages = world.messages();
+    let Some(OutboundEmail::ForcedPasswordReset(message)) = messages.last() else {
+        panic!("the outbox has no ForcedPasswordReset message");
+    };
+    let forced = message.link.split_once("token=").unwrap().1.to_owned();
+    assert_eq!(check(&world, &forced), (200, String::new()));
 }

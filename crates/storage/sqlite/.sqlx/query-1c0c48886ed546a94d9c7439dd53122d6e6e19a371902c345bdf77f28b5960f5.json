@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the pending email change rows that a purge of a user removes (CRD-6, STO-2,\n-- STO-19). The kernel statement user_count_purge.sql first finds the deleted user.\n-- Parameters: ? the identifier of the user.\nSELECT count(*) AS \"email_changes!: i64\" FROM pqauth_pending_email_changes WHERE user_id = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "email_changes!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1c0c48886ed546a94d9c7439dd53122d6e6e19a371902c345bdf77f28b5960f5"
+}

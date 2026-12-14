@@ -464,7 +464,7 @@ where
 
 /// CRD-1, STO-19: the store finds the deleted user that keeps an address until the purge.
 /// It compares the lowercase form, and it never gives a user that is not deleted.
-pub async fn crd_1_find_deleted_user_by_email_gives_only_a_deleted_user<S: ConformanceStore>(
+pub async fn pwl_3_find_deleted_user_by_email_gives_only_a_deleted_user<S: ConformanceStore>(
     case: S,
 ) where
     S::Store: PasswordlessStore,
