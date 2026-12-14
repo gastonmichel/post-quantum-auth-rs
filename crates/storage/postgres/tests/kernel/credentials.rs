@@ -7,7 +7,7 @@
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::store::TokenDigest;
 use pqauth_core::user::{User, UserStore as _};
-use pqauth_credentials::store::CredentialStore as _;
+use pqauth_credentials::store::{CredentialStore as _, PendingEmailChange};
 use pqauth_store_postgres::PgStore;
 use pqauth_types::{ChallengeId, Email, Timestamp, UserId};
 use sqlx::types::Uuid;
@@ -97,5 +97,50 @@ fn crd_5_two_concurrent_reset_requests_of_one_user_leave_one_open_link() {
             }
         }
         assert_eq!(open, 1);
+    });
+}
+
+/// Two email change requests of one user at the same time both succeed, and the second
+/// replaces the row of the first.
+#[test]
+fn crd_6_two_concurrent_email_change_requests_of_one_user_leave_one_pending_row() {
+    let database = TestDatabase::migrated("crd_6_change_race");
+    run(async {
+        let pool = database.pool().await;
+        let store = PgStore::new(pool.clone());
+        let ada = user();
+        store.create_user(&ada, at(0)).await.unwrap();
+        let lock = lock_user_row(&pool, ada.id).await;
+
+        let requests: Vec<_> = [2, 3]
+            .into_iter()
+            .map(|n| {
+                let store = store.clone();
+                tokio::spawn(async move {
+                    let verify = link(n, ada.id, ChallengePurpose::EmailChangeVerify);
+                    let pending = PendingEmailChange {
+                        user_id: ada.id,
+                        email: Email::new(format!("new{n}@example.com")),
+                        verify: verify.id,
+                        approve: None,
+                        session: None,
+                    };
+                    store.create_email_change(&pending, &verify, None).await
+                })
+            })
+            .collect();
+        commit_when_connections_wait(&pool, lock, 2, &requests).await;
+        for request in requests {
+            assert_eq!(request.await.unwrap(), Ok(()));
+        }
+
+        let mut pending = 0;
+        for n in [2, 3] {
+            let digest = TokenDigest::from_bytes([n; 32]);
+            if store.find_email_change(&digest).await.unwrap().is_some() {
+                pending += 1;
+            }
+        }
+        assert_eq!(pending, 1);
     });
 }

@@ -483,6 +483,15 @@ impl CredentialStore for PgStore {
             // challenges, then write the new row. A constraint violation drops the
             // transaction, and no row changes.
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            // The lock puts the requests of one user in a sequence. Without it, two requests
+            // can each delete no row, and the second insert fails.
+            sqlx::query_file!(
+                "sql/credentials/email_change_request_lock.sql",
+                uuid(pending.user_id)?
+            )
+            .fetch_one(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
             delete_email_change(&mut *transaction, pending.user_id).await?;
             insert_challenge(&mut *transaction, verify).await?;
             if let Some(approve) = approve {
