@@ -263,3 +263,67 @@ fn crd_6_a_password_change_ends_each_pending_sign_in() {
     let response = known.post(&world, SIGN_IN, &sign_in_body(NEW));
     assert_eq!(json(&response)["status"], "complete");
 }
+
+/// A feature with a listener that fails for each kernel event.
+struct FailingListener;
+
+impl pqauth_core::contracts::Listener for FailingListener {
+    fn on<'a>(
+        &'a self,
+        _cx: &'a pqauth_core::Cx<'a>,
+        _event: &'a pqauth_core::contracts::KernelEvent,
+    ) -> pqauth_core::ports::BoxFuture<'a, Result<(), pqauth_core::AuthError>> {
+        Box::pin(async {
+            Err(pqauth_core::AuthError::new(
+                pqauth_core::ErrorCode::Unavailable,
+            ))
+        })
+    }
+}
+
+impl pqauth_core::feature::Feature for FailingListener {
+    fn id(&self) -> pqauth_core::feature::FeatureId {
+        pqauth_core::feature::FeatureId::Admin
+    }
+
+    fn routes(&self) -> &'static [pqauth_core::route::Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut pqauth_core::contracts::Contracts) {
+        reg.listener(std::sync::Arc::new(FailingListener));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a pqauth_core::Cx<'a>,
+        _op: pqauth_core::operation::OperationId,
+        _input: pqauth_core::feature::RawInput<'a>,
+    ) -> pqauth_core::ports::BoxFuture<
+        'a,
+        Result<pqauth_core::feature::RawReply, pqauth_core::AuthError>,
+    > {
+        Box::pin(async {
+            Err(pqauth_core::AuthError::new(
+                pqauth_core::ErrorCode::NotFound,
+            ))
+        })
+    }
+}
+
+#[test]
+fn arc_8_a_failed_listener_does_not_fail_a_password_change() {
+    let world = World::with(|config| config, |builder| builder.feature(FailingListener));
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.session_browser(user, 1);
+    world.session_browser(user, 2);
+    let response = browser.post(&world, CHANGE, &change_body(GOOD, NEW));
+    assert_eq!(response.status(), 204, "{}", world::text(&response));
+    assert_eq!(world.ports.store.session_count(user), 1);
+    assert!(
+        world
+            .messages()
+            .iter()
+            .any(|message| matches!(message, OutboundEmail::PasswordChanged(_)))
+    );
+}

@@ -999,17 +999,13 @@ impl Feature for FailingListening {
 }
 
 #[test]
-fn ses_11_a_deny_that_failed_in_a_listener_completes_on_the_retry_and_sends_one_message() {
+fn arc_8_a_deny_with_a_failed_listener_completes_and_sends_one_message() {
     let listener = Arc::new(FailingListener(Mutex::new(1)));
     let world = World::with(move |builder| builder.feature(FailingListening(listener)));
     let user = world.user(1);
     sign_in(&world, &mut Browser::default(), user).unwrap();
     let (id, token) = confirmation_link(&world);
     let sent = world.ports.outbox.messages().len();
-    let error = deny(&world, id, &token).unwrap_err();
-    assert_eq!(error.code(), ErrorCode::Unavailable);
-    world.ports.spawner.run_until_idle();
-    assert_eq!(world.ports.outbox.messages().len(), sent);
     deny(&world, id, &token).unwrap();
     world.ports.spawner.run_until_idle();
     let messages = world.ports.outbox.messages();

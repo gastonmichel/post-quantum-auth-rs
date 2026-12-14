@@ -55,7 +55,7 @@ impl fmt::Debug for DenySignInInput {
 ///
 /// Returns `not_found` for an unknown challenge or a wrong link token,
 /// `challenge_expired` for an expired link or a link that a deny already
-/// used, the error of a credential lock or of a listener, `unavailable` with
+/// used, the error of a credential lock, `unavailable` with
 /// no mailer, or an internal error. If a step fails, the link does not
 /// expire, and the client can send the deny again. The retry does each step
 /// again.
@@ -93,11 +93,11 @@ pub async fn deny_sign_in(
         // person has the password and can read the mailbox.
         auth.store().deny_sign_ins(user_id, now).await?;
         for session in auth.store().delete_sessions(user_id, None).await? {
-            emit(cx, &KernelEvent::SessionRevoked(session)).await?;
+            emit(cx, &KernelEvent::SessionRevoked(session)).await;
         }
         auth.store().delete_devices(user_id).await?;
     }
-    emit(cx, &KernelEvent::SignInDenied(user_id)).await?;
+    emit(cx, &KernelEvent::SignInDenied(user_id)).await;
     if let Some(user) = auth.store().find_user(user_id).await? {
         send_forced_reset(cx, &user, now).await?;
     }

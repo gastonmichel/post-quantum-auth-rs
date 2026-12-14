@@ -77,7 +77,7 @@ impl Users<'_> {
     /// # Errors
     ///
     /// Returns `not_found` for an unknown or a deleted user, the error of a hook that
-    /// refuses, `hook_unavailable`, the error of a listener, or an internal error.
+    /// refuses, `hook_unavailable`, or an internal error.
     pub async fn delete(&self, user: UserId) -> Result<(), AuthError> {
         let cx = Cx::new(self.auth, Caller::default());
         let store = self.auth.store();
@@ -88,7 +88,8 @@ impl Users<'_> {
         if !store.delete_user(user, now(self.auth)?).await? {
             return Err(AuthError::new(ErrorCode::NotFound));
         }
-        emit(&cx, &KernelEvent::UserDeleted(user)).await
+        emit(&cx, &KernelEvent::UserDeleted(user)).await;
+        Ok(())
     }
 
     /// Restores the deleted user `user` (STO-19, CRD-10).
@@ -98,14 +99,15 @@ impl Users<'_> {
     ///
     /// # Errors
     ///
-    /// Returns `not_found` if no deleted user `user` exists, the error of a listener,
-    /// or an internal error.
+    /// Returns `not_found` if no deleted user `user` exists, or an internal
+    /// error.
     pub async fn restore(&self, user: UserId) -> Result<(), AuthError> {
         let cx = Cx::new(self.auth, Caller::default());
         if !self.auth.store().restore_user(user).await? {
             return Err(AuthError::new(ErrorCode::NotFound));
         }
-        emit(&cx, &KernelEvent::UserRestored(user)).await
+        emit(&cx, &KernelEvent::UserRestored(user)).await;
+        Ok(())
     }
 
     /// Makes the plan of a purge of the deleted user `user` (STO-19).
@@ -145,8 +147,8 @@ impl Users<'_> {
     ///
     /// Returns `conflict` for a plan that is too old, the error of a hook that refuses,
     /// `hook_unavailable`, `not_found` if no deleted user exists, `conflict` while a row
-    /// of the application references the user with `ON DELETE RESTRICT`, the error of
-    /// a listener, or an internal error.
+    /// of the application references the user with `ON DELETE RESTRICT`, or an
+    /// internal error.
     pub async fn purge(&self, plan: PurgePlan) -> Result<(), AuthError> {
         let cx = Cx::new(self.auth, Caller::default());
         if now(self.auth)? > after(plan.made_at, PLAN_LIFETIME)? {
@@ -160,6 +162,7 @@ impl Users<'_> {
             Err(StoreError::Constraint) => return Err(AuthError::new(ErrorCode::Conflict)),
             Err(error) => return Err(error.into()),
         }
-        emit(&cx, &KernelEvent::UserPurged(plan.user)).await
+        emit(&cx, &KernelEvent::UserPurged(plan.user)).await;
+        Ok(())
     }
 }

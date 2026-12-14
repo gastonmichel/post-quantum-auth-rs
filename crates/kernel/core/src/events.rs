@@ -99,6 +99,8 @@ pub enum EventKind {
     SignInDenied,
     /// A hook failed or did not answer in its time limit (ARC-8).
     HookFailed(HookName),
+    /// A listener of a kernel event failed after the write (ARC-8). The request did not fail.
+    ListenerFailed,
     /// A rate limit or the lock stopped a request (ARC-7).
     RateLimited(LimitScope),
     /// Wrong passwords locked password sign-in for an identifier (ARC-7).

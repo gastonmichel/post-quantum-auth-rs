@@ -4,7 +4,7 @@
 use pqauth_core::contracts::KernelEvent;
 use pqauth_core::mail::PasswordChangeCause;
 use pqauth_core::operation::{Operation, OperationId, Reply, SessionEffect};
-use pqauth_core::sessions::rotate_token;
+use pqauth_core::sessions::{emit, rotate_token};
 use pqauth_core::user::User;
 use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_crypto::password::Verdict;
@@ -66,8 +66,7 @@ pqauth_core::described! {
 /// # Errors
 ///
 /// Returns `unauthenticated` with no session, `invalid_credentials` for a wrong current
-/// password, `validation_failed`, `unavailable`, the error of a listener, or an internal
-/// error.
+/// password, `validation_failed`, `unavailable`, or an internal error.
 pub async fn change_password(
     cx: &Cx<'_>,
     config: &CredentialsConfig,
@@ -105,10 +104,9 @@ pub async fn change_password(
         .map(KernelEvent::SessionRevoked)
         .collect();
     events.push(KernelEvent::PasswordChanged(user.id));
+    // ARC-8: a listener runs after the write, and its failure does not fail the request.
     for event in &events {
-        for listener in auth.contracts().listeners() {
-            listener.on(cx, event).await?;
-        }
+        emit(cx, event).await;
     }
     let mut reply = Reply::new(());
     reply.effects.session = SessionEffect::Issue(rotate_token(cx).await?);
