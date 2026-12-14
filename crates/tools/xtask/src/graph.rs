@@ -1339,7 +1339,10 @@ mod tests {
     #[test]
     fn ws_3_a_dependency_on_argon2_with_no_default_features_and_no_features_fails() {
         let mut argon2 = declared("argon2", None, false, &[]);
-        argon2["uses_default_features"] = json!(false);
+        argon2
+            .as_object_mut()
+            .expect("a declared dependency is an object")
+            .insert("uses_default_features".into(), json!(false));
         let metadata = password_metadata(
             true,
             &password_feature(),
@@ -1354,7 +1357,10 @@ mod tests {
     #[test]
     fn ws_3_a_dependency_on_pqauth_credentials_for_one_platform_does_not_permit_argon2() {
         let mut credentials = declared("pqauth-credentials", None, false, &[]);
-        credentials["target"] = json!("cfg(windows)");
+        credentials
+            .as_object_mut()
+            .expect("a declared dependency is an object")
+            .insert("target".into(), json!("cfg(windows)"));
         let metadata = password_metadata(
             true,
             &password_feature(),
@@ -1372,7 +1378,10 @@ mod tests {
     #[test]
     fn ws_3_a_path_to_argon2_for_one_platform_counts() {
         let mut crypto = declared("pqauth-crypto", None, false, &["password"]);
-        crypto["target"] = json!("cfg(windows)");
+        crypto
+            .as_object_mut()
+            .expect("a declared dependency is an object")
+            .insert("target".into(), json!("cfg(windows)"));
         let metadata = password_metadata(true, &password_feature(), &json!([crypto]));
         assert_eq!(
             password_code(&metadata),
