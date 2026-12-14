@@ -1245,6 +1245,14 @@ impl SessionStore for MemoryStore {
 }
 
 impl ChallengeStore for MemoryStore {
+    fn replace_challenge<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        // CRD-5, SES-11: the batch of `replace_user_challenge`. One lock runs it.
+        CredentialStore::replace_user_challenge(self, challenge)
+    }
+
     fn create_challenge<'a>(
         &'a self,
         challenge: &'a Challenge,

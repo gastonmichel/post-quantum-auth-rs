@@ -96,6 +96,18 @@ pub trait ChallengeStore: MaybeSend + MaybeSync {
         challenge: &'a Challenge,
     ) -> BoxFuture<'a, Result<(), StoreError>>;
 
+    /// Ends the earlier challenges of the user of `challenge` with the same purpose at
+    /// `challenge.created_at`, then writes `challenge` with no flow row. One batch (CRD-5,
+    /// SES-11, STO-3).
+    ///
+    /// Two batches of one user and purpose run one after the other. Thus one challenge of
+    /// the user and purpose stays open. Gives [`StoreError::Constraint`], and writes
+    /// nothing, for a challenge with no user.
+    fn replace_challenge<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
+
     /// Writes the challenge and its pending sign-in row. One batch (STO-12).
     fn create_pending_sign_in<'a>(
         &'a self,

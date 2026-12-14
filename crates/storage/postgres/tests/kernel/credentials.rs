@@ -4,7 +4,7 @@
 //! challenge of the user, after the batch ended or deleted the earlier rows. Then the
 //! test commits, and the two batches continue at the same time.
 
-use pqauth_core::challenge::{Challenge, ChallengePurpose};
+use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
 use pqauth_core::store::TokenDigest;
 use pqauth_core::user::{User, UserStore as _};
 use pqauth_credentials::store::{CredentialStore as _, PendingEmailChange};
@@ -80,6 +80,50 @@ fn crd_5_two_concurrent_reset_requests_of_one_user_leave_one_open_link() {
         commit_when_connections_wait(&pool, lock, 2, &requests).await;
         for request in requests {
             request.await.unwrap().unwrap();
+        }
+
+        let mut open = 0;
+        for n in [2, 3] {
+            let found = store
+                .find_user_challenge(
+                    &TokenDigest::from_bytes([n; 32]),
+                    ChallengePurpose::PasswordReset,
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            if found.expires_at > at(1) {
+                open += 1;
+            }
+        }
+        assert_eq!(open, 1);
+    });
+}
+
+/// Two forced resets of one user at the same time leave one open link (SES-11, CRD-5).
+#[test]
+fn ses_11_two_concurrent_forced_resets_of_one_user_leave_one_open_link() {
+    let database = TestDatabase::migrated("ses_11_forced_reset_race");
+    run(async {
+        let pool = database.pool().await;
+        let store = PgStore::new(pool.clone());
+        let ada = user();
+        store.create_user(&ada, at(0)).await.unwrap();
+        let lock = lock_user_row(&pool, ada.id).await;
+
+        let denies: Vec<_> = [2, 3]
+            .into_iter()
+            .map(|n| {
+                let store = store.clone();
+                tokio::spawn(async move {
+                    let link = link(n, ada.id, ChallengePurpose::PasswordReset);
+                    store.replace_challenge(&link).await
+                })
+            })
+            .collect();
+        commit_when_connections_wait(&pool, lock, 2, &denies).await;
+        for deny in denies {
+            deny.await.unwrap().unwrap();
         }
 
         let mut open = 0;

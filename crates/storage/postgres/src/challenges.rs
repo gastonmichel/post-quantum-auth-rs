@@ -1,6 +1,6 @@
 //! `ChallengeStore` on Postgres (ARC-6, CRY-7, STO-12).
 
-use pqauth_core::challenge::{Challenge, ChallengeStore, PendingSignIn};
+use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore, PendingSignIn};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::MethodRecord;
 use pqauth_core::store::StoreError;
@@ -56,6 +56,13 @@ impl PgStore {
 }
 
 impl ChallengeStore for PgStore {
+    fn replace_challenge<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(replace_user_challenge(self, challenge))
+    }
+
     fn create_challenge<'a>(
         &'a self,
         challenge: &'a Challenge,
@@ -228,6 +235,59 @@ pub(crate) async fn deny_user_sign_ins<'e>(
         "sql/kernel/challenges_deny_user.sql",
         uuid(user)?,
         time(now)?
+    )
+    .execute(executor)
+    .await
+    .map_err(|e| store_error(&e))?;
+    Ok(())
+}
+
+/// Ends the earlier challenges of the user of `challenge` with the same purpose, then writes
+/// `challenge`. One batch (CRD-4, CRD-5, SES-11, STO-3). `replace_challenge` of the kernel
+/// and `replace_user_challenge` of the credentials feature call it.
+pub(crate) async fn replace_user_challenge(
+    store: &PgStore,
+    challenge: &Challenge,
+) -> Result<(), StoreError> {
+    // A constraint violation drops the transaction, and no row changes.
+    let Some(user) = challenge.user_id else {
+        return Err(StoreError::Constraint);
+    };
+    let mut transaction = store.pool.begin().await.map_err(|e| store_error(&e))?;
+    // The lock puts the batches of one user and purpose in a sequence. Without it,
+    // two batches can each end the earlier challenges, and two challenges stay open.
+    sqlx::query_file!(
+        "sql/kernel/user_challenge_lock.sql",
+        uuid(user)?,
+        challenge.purpose.as_str()
+    )
+    .fetch_one(&mut *transaction)
+    .await
+    .map_err(|e| store_error(&e))?;
+    expire_user_challenges(
+        &mut *transaction,
+        user,
+        challenge.purpose,
+        challenge.created_at,
+    )
+    .await?;
+    insert_challenge(&mut *transaction, challenge).await?;
+    transaction.commit().await.map_err(|e| store_error(&e))
+}
+
+/// Ends at `now` each challenge of `user` with the purpose `purpose`, in the executor of the
+/// caller (CRD-4, CRD-5, SES-11).
+pub(crate) async fn expire_user_challenges<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    user: UserId,
+    purpose: ChallengePurpose,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    sqlx::query_file!(
+        "sql/kernel/user_challenges_expire.sql",
+        time(now)?,
+        uuid(user)?,
+        purpose.as_str(),
     )
     .execute(executor)
     .await

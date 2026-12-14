@@ -546,6 +546,35 @@ fn ses_11_this_was_not_me_cancels_the_challenge_and_forces_a_password_reset() {
 }
 
 #[test]
+fn ses_11_the_forced_reset_ends_each_earlier_reset_link_of_the_user() {
+    use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
+    let world = World::new();
+    let user = world.user(1);
+    // An earlier reset link of the user is open. The kernel writes the forced reset with
+    // no help from a credential lock.
+    let earlier = Challenge {
+        id: ChallengeId::new(world.now(), [77; 10]).unwrap(),
+        purpose: ChallengePurpose::PasswordReset,
+        user_id: Some(user),
+        secret_digest: Some(pqauth_core::store::TokenDigest::from_bytes([77; 32])),
+        attempts: 0,
+        max_attempts: 5,
+        created_at: world.now(),
+        expires_at: world.now_plus(Duration::from_mins(30)),
+        consumed_at: None,
+        denied_after_sign_in: None,
+    };
+    now_or_never(world.ports.store.create_challenge(&earlier))
+        .unwrap()
+        .unwrap();
+    sign_in(&world, &mut Browser::default(), user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    deny(&world, id, &token).unwrap();
+    let found = world.ports.store.challenge(earlier.id).unwrap();
+    assert!(found.expires_at <= world.now(), "{found:?}");
+}
+
+#[test]
 fn ses_11_this_was_not_me_needs_the_link_token() {
     let world = World::new();
     let user = world.user(1);

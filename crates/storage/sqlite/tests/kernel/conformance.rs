@@ -193,6 +193,7 @@ pqauth_testkit::store_conformance! { harness;
     #[test] fn ses_11_expire_challenge_ends_the_challenge_one_time;
     #[test] fn ses_11_deny_challenge_keeps_the_first_mark_and_consumes_the_challenge;
     #[test] fn ses_11_deny_sign_ins_marks_each_sign_in_challenge_of_the_user;
+    #[test] fn ses_11_replace_challenge_leaves_one_open_challenge_of_the_user_and_purpose;
     #[test] fn cry_7_concurrent_failures_never_count_too_low_and_stop_at_the_limit;
     #[test] fn cry_7_count_failure_stops_after_a_claim_and_at_the_expiry;
     #[test] fn ses_10_create_device_then_find_device_gives_the_same_device;

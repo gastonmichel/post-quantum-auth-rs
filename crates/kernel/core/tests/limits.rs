@@ -748,6 +748,13 @@ impl SessionStore for NoUserLookup {
 }
 
 impl ChallengeStore for NoUserLookup {
+    fn replace_challenge<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.0.replace_challenge(challenge)
+    }
+
     fn create_challenge<'a>(
         &'a self,
         challenge: &'a Challenge,

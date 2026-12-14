@@ -11,7 +11,9 @@ use pqauth_crypto::password::PasswordHash;
 use pqauth_store_sql::rules::{normalized_email, purpose_from_text};
 use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
 
-use crate::challenges::{claim, deny_user_sign_ins, insert_challenge};
+use crate::challenges::{
+    claim, deny_user_sign_ins, expire_user_challenges, insert_challenge, replace_user_challenge,
+};
 use crate::convert::{
     count, digest, flag, id, optional_micros, optional_timestamp, text, timestamp,
 };
@@ -419,24 +421,7 @@ impl CredentialStore for SqliteStore {
         &'a self,
         challenge: &'a Challenge,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
-        Box::pin(async move {
-            // One batch (CRD-4, CRD-5, STO-3): end the earlier challenges of the user with the
-            // same purpose, then write the challenge. A constraint violation drops the
-            // transaction, and no row changes.
-            let Some(user) = challenge.user_id else {
-                return Err(StoreError::Constraint);
-            };
-            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-            expire_user_challenges(
-                &mut *transaction,
-                user,
-                challenge.purpose,
-                challenge.created_at,
-            )
-            .await?;
-            insert_challenge(&mut *transaction, challenge).await?;
-            transaction.commit().await.map_err(|e| store_error(&e))
-        })
+        Box::pin(replace_user_challenge(self, challenge))
     }
 
     fn create_email_change<'a>(
@@ -634,28 +619,6 @@ async fn write_unchanged_password<'c>(
     .await
     .map_err(|e| store_error(&e))?;
     Ok(result.rows_affected() == 1)
-}
-
-/// Ends at `now` each challenge of `user` with the purpose `purpose`, in the executor of the
-/// caller (CRD-4, CRD-5).
-async fn expire_user_challenges<'c>(
-    executor: impl sqlx::SqliteExecutor<'c>,
-    user: UserId,
-    purpose: ChallengePurpose,
-    now: Timestamp,
-) -> Result<(), StoreError> {
-    let now = now.unix_micros();
-    sqlx::query_file!(
-        "sql/credentials/user_challenges_expire.sql",
-        now,
-        text(user),
-        purpose.as_str(),
-        now,
-    )
-    .execute(executor)
-    .await
-    .map_err(|e| store_error(&e))?;
-    Ok(())
 }
 
 /// Ends at `now` each challenge of a pending sign-up for the lowercase address
