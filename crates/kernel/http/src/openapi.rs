@@ -133,6 +133,19 @@ fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Result<Value, O
     let mut responses = Map::new();
     if doc.output == Schema::Empty {
         responses.insert("204".into(), json!({ "description": "No content." }));
+        // API-4: a client with the body transport gets the token of the new session.
+        if doc.issues_session {
+            let token = json!({
+                "type": "object",
+                "properties": { SESSION_TOKEN_FIELD: { "type": "string" } },
+                "required": [SESSION_TOKEN_FIELD],
+            });
+            let rotated = json!({
+                "description": "The operation succeeded and gives the new session token to a client with the body transport.",
+                "content": { "application/json": { "schema": token } },
+            });
+            responses.insert("200".into(), rotated);
+        }
     } else {
         // A sign-up answers 202 and other operations answer 200 (CRD-1). The route table does not tell which.
         let mut output = schema(&doc.output, schemas)?;
@@ -523,6 +536,27 @@ mod tests {
             post["requestBody"]["content"]["application/json"]["schema"],
             json!({ "$ref": "#/components/schemas/SignInInput" })
         );
+    }
+
+    #[test]
+    fn api_4_an_operation_with_no_output_that_issues_a_session_also_answers_200_with_the_session_token()
+     {
+        let rotate = Route {
+            describe: || sign_out_doc().issues_session(),
+            ..SIGN_OUT
+        };
+        let doc = parse(&document(&[rotate]).unwrap());
+        let responses = &doc["paths"]["/v1/session"]["delete"]["responses"];
+        assert_eq!(responses["204"], json!({ "description": "No content." }));
+        assert_eq!(
+            responses["200"]["content"],
+            json!({ "application/json": { "schema": {
+                "type": "object",
+                "properties": { "session_token": { "type": "string" } },
+                "required": ["session_token"],
+            } } })
+        );
+        assert_eq!(responses["2XX"], Value::Null);
     }
 
     #[test]
