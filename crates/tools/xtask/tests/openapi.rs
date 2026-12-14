@@ -13,3 +13,12 @@ fn api_10_the_committed_openapi_json_is_the_generated_document() {
         xtask::openapi::FILE
     );
 }
+
+#[test]
+fn api_10_the_openapi_document_has_the_routes_of_the_passwordless_feature() {
+    let generated = xtask::openapi::generate().unwrap();
+    let document: serde_json::Value = serde_json::from_str(&generated).unwrap();
+    for path in ["/v1/sign-in/email", "/v1/sign-in/email/complete"] {
+        assert!(document["paths"][path].is_object(), "{path}");
+    }
+}

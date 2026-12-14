@@ -2118,6 +2118,7 @@ version = "0.0.0"
 dependencies = [
  "pqauth-credentials",
  "pqauth-http",
+ "pqauth-passwordless",
  "pqauth-store-postgres",
  "pqauth-store-sqlite",
  "pqauth-testkit",
