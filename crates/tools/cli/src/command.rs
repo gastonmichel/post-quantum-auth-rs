@@ -28,15 +28,27 @@ pub enum Command {
 }
 
 /// The arguments are not a valid auth command (PLT-3).
+///
+/// An error does not contain the text of an argument, because an argument can be a
+/// secret. It gives the position of the argument: 1 is the prefix, 2 is the word after
+/// the prefix.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ParseError {
     /// The arguments have the prefix, but no command name.
     MissingCommand,
     /// The command name is not known.
-    UnknownCommand(String),
-    /// The command does not know this argument.
-    UnknownArgument(String),
+    UnknownCommand {
+        /// The position of the first word that is not known.
+        position: usize,
+    },
+    /// The command does not know an argument.
+    UnknownArgument {
+        /// The name of the command, for example `keys list`.
+        command: &'static str,
+        /// The position of the argument.
+        position: usize,
+    },
     /// The command is in PLT-3, but this release does not have it.
     NotAvailable(&'static str),
     /// An argument is not valid Unicode.
@@ -47,10 +59,13 @@ impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::MissingCommand => f.write_str("the auth command has no name"),
-            Self::UnknownCommand(name) => write!(f, "the auth command {name} is not known"),
-            Self::UnknownArgument(argument) => {
-                write!(f, "the auth command does not know the argument {argument}")
+            Self::UnknownCommand { position } => {
+                write!(f, "the auth command at position {position} is not known")
             }
+            Self::UnknownArgument { command, position } => write!(
+                f,
+                "the auth command {command} does not know the argument at position {position}"
+            ),
             Self::NotAvailable(name) => {
                 write!(
                     f,
@@ -94,27 +109,33 @@ impl Command {
 
 /// Parses the words after the prefix.
 fn parse_words(words: &[&str]) -> Result<Command, ParseError> {
-    let (command, rest) = match words {
+    let (command, name, rest) = match words {
         [] | ["keys" | "admin"] => return Err(ParseError::MissingCommand),
-        ["migrate", "--plan", rest @ ..] => (Command::Migrate { plan: true }, rest),
-        ["migrate", rest @ ..] => (Command::Migrate { plan: false }, rest),
-        ["keys", "generate-root", rest @ ..] => (Command::GenerateRootKey, rest),
-        ["keys", "rotate", rest @ ..] => (Command::RotateKeys, rest),
-        ["keys", "list", rest @ ..] => (Command::ListKeys, rest),
-        ["keys", "status", rest @ ..] => (Command::KeyStatus, rest),
+        ["migrate", "--plan", rest @ ..] => (Command::Migrate { plan: true }, "migrate", rest),
+        ["migrate", rest @ ..] => (Command::Migrate { plan: false }, "migrate", rest),
+        ["keys", "generate-root", rest @ ..] => {
+            (Command::GenerateRootKey, "keys generate-root", rest)
+        }
+        ["keys", "rotate", rest @ ..] => (Command::RotateKeys, "keys rotate", rest),
+        ["keys", "list", rest @ ..] => (Command::ListKeys, "keys list", rest),
+        ["keys", "status", rest @ ..] => (Command::KeyStatus, "keys status", rest),
         ["keys", "add", ..] => return Err(ParseError::NotAvailable("keys add")),
         ["keys", "revoke", ..] => return Err(ParseError::NotAvailable("keys revoke")),
         ["admin", "create", ..] => return Err(ParseError::NotAvailable("admin create")),
         ["openapi", ..] => return Err(ParseError::NotAvailable("openapi")),
         ["doctor", ..] => return Err(ParseError::NotAvailable("doctor")),
-        [group @ ("keys" | "admin"), name, ..] => {
-            return Err(ParseError::UnknownCommand(format!("{group} {name}")));
-        }
-        [name, ..] => return Err(ParseError::UnknownCommand((*name).to_owned())),
+        ["keys" | "admin", _, ..] => return Err(ParseError::UnknownCommand { position: 3 }),
+        [_, ..] => return Err(ParseError::UnknownCommand { position: 2 }),
     };
-    match rest.first() {
-        None => Ok(command),
-        Some(argument) => Err(ParseError::UnknownArgument((*argument).to_owned())),
+    if rest.is_empty() {
+        Ok(command)
+    } else {
+        // The prefix, the words of the command, then the first unknown argument.
+        let position = 1 + (words.len() - rest.len()) + 1;
+        Err(ParseError::UnknownArgument {
+            command: name,
+            position,
+        })
     }
 }
 
@@ -178,35 +199,85 @@ mod tests {
     }
 
     #[test]
-    fn plt_3_an_unknown_command_is_an_error_that_names_it() {
+    fn plt_3_an_unknown_command_is_an_error_that_gives_its_position() {
         assert_eq!(
             parse(&["auth", "frobnicate"]),
-            Err(ParseError::UnknownCommand("frobnicate".to_owned()))
+            Err(ParseError::UnknownCommand { position: 2 })
         );
         assert_eq!(
             parse(&["auth", "keys", "delete"]),
-            Err(ParseError::UnknownCommand("keys delete".to_owned()))
+            Err(ParseError::UnknownCommand { position: 3 })
         );
-        let text = ParseError::UnknownCommand("frobnicate".to_owned()).to_string();
-        assert!(text.contains("frobnicate"), "{text}");
+        let text = ParseError::UnknownCommand { position: 2 }.to_string();
+        assert!(text.contains("position 2"), "{text}");
     }
 
     #[test]
-    fn plt_3_an_unknown_argument_is_an_error_that_names_it() {
+    fn plt_3_an_unknown_argument_is_an_error_that_gives_the_command_and_the_position() {
         assert_eq!(
             parse(&["auth", "migrate", "--force"]),
-            Err(ParseError::UnknownArgument("--force".to_owned()))
+            Err(ParseError::UnknownArgument {
+                command: "migrate",
+                position: 3
+            })
         );
         assert_eq!(
             parse(&["auth", "migrate", "--plan", "--plan"]),
-            Err(ParseError::UnknownArgument("--plan".to_owned()))
+            Err(ParseError::UnknownArgument {
+                command: "migrate",
+                position: 4
+            })
         );
         assert_eq!(
             parse(&["auth", "keys", "list", "--all"]),
-            Err(ParseError::UnknownArgument("--all".to_owned()))
+            Err(ParseError::UnknownArgument {
+                command: "keys list",
+                position: 4
+            })
         );
-        let text = ParseError::UnknownArgument("--force".to_owned()).to_string();
-        assert!(text.contains("--force"), "{text}");
+        let text = ParseError::UnknownArgument {
+            command: "keys list",
+            position: 4,
+        }
+        .to_string();
+        assert!(
+            text.contains("keys list") && text.contains("position 4"),
+            "{text}"
+        );
+    }
+
+    /// The text of a secret that an operator puts in the wrong place.
+    const SECRET: &str = "c2VjcmV0LXJvb3Qta2V5LXRleHQ";
+
+    /// Gives `true` if the `Display` or the `Debug` form of `error` contains `SECRET`.
+    fn shows_the_secret(error: &ParseError) -> bool {
+        error.to_string().contains(SECRET) || format!("{error:?}").contains(SECRET)
+    }
+
+    #[test]
+    fn plt_3_a_parser_error_does_not_contain_the_text_of_a_flag() {
+        let flag = format!("--root-key={SECRET}");
+        for args in [
+            ["auth", "keys", "list", flag.as_str()],
+            ["auth", "migrate", "--plan", flag.as_str()],
+        ] {
+            let error = parse(&args).unwrap_err();
+            assert!(!shows_the_secret(&error), "{error:?}");
+        }
+    }
+
+    #[test]
+    fn plt_3_a_parser_error_does_not_contain_the_text_of_a_positional_argument() {
+        for args in [
+            &["auth", SECRET][..],
+            &["auth", "keys", SECRET][..],
+            &["auth", "admin", SECRET][..],
+            &["auth", "keys", "status", SECRET][..],
+            &["auth", "migrate", SECRET][..],
+        ] {
+            let error = parse(args).unwrap_err();
+            assert!(!shows_the_secret(&error), "{args:?}");
+        }
     }
 
     #[test]
