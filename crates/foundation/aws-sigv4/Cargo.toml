@@ -1,0 +1,16 @@
+[package]
+name = "pqauth-aws-sigv4"
+description = "AWS Signature Version 4 for the header form, for the KMS signer and the SES connector."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+pqauth-types.workspace = true
+pqauth-crypto.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

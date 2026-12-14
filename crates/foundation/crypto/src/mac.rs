@@ -143,7 +143,7 @@ pub fn verify(ring: &Keyring, purpose: MacPurpose, msg: &[u8], tag: &Tag) -> Res
 /// # Errors
 ///
 /// Returns `Invalid` if the backend refuses the key. HMAC accepts a key of
-/// each length, thus this error does not occur with the RustCrypto backend.
+/// each length, thus this error does not occur with the backend of `RustCrypto`.
 pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> Result<[u8; 32], Invalid> {
     Active::hmac_sha256(key, msg)
 }
@@ -298,7 +298,7 @@ mod tests {
         );
     }
 
-    /// RFC 4231, test case 2. SigV4 uses this primitive with keys and messages
+    /// RFC 4231, test case 2. Signature Version 4 uses this primitive with keys and messages
     /// that AWS gives (ADP-18, CRY-13).
     #[test]
     fn adp_18_hmac_sha_256_of_a_third_party_protocol_is_rfc_4231() {
