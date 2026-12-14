@@ -47,6 +47,10 @@ fn disabled(namespace: &str) -> bool {
 /// it (STO-16).
 const SEARCH_PATH_SET_LOCAL: &str = include_str!("../sql/runner/search_path_set_local.sql");
 
+/// The statement that creates the schema of the setting if it does not exist. The runner
+/// and the plan use it (STO-16).
+const SCHEMA_CREATE: &str = include_str!("../sql/runner/schema_create.sql");
+
 /// The statement that waits for the lock of the runner. The runner and the plan use it
 /// (STO-7).
 const MIGRATIONS_LOCK: &str = include_str!("../sql/runner/migrations_lock.sql");
@@ -95,7 +99,7 @@ impl PgStore {
     ///
     /// `now` comes from the clock port. With a schema setting, each transaction of
     /// the runner sets the search path to the schema only for itself (STO-16).
-    /// The schema must exist.
+    /// The first transaction creates the schema if it does not exist.
     ///
     /// # Errors
     ///
@@ -133,10 +137,22 @@ impl PgStore {
     }
 
     /// Starts a transaction. With a schema setting, the search path of the
-    /// transaction is the schema (SET LOCAL, STO-16).
-    async fn runner_transaction(&self) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+    /// transaction is the schema (SET LOCAL, STO-16). If `create_schema` is `true`, the
+    /// transaction first creates the schema if it does not exist, as the plan does.
+    async fn runner_transaction(
+        &self,
+        create_schema: bool,
+    ) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
         let mut transaction = self.pool.begin().await?;
         if let Some(schema) = &self.schema {
+            if create_schema {
+                let mut create = String::new();
+                push_statement(&mut create, SCHEMA_CREATE, &[format!("\"{schema}\"")]);
+                // The schema name has only lower-case letters, digits and underscores (STO-16).
+                sqlx::raw_sql(sqlx::AssertSqlSafe(create))
+                    .execute(&mut *transaction)
+                    .await?;
+            }
             sqlx::query(SEARCH_PATH_SET_LOCAL)
                 .bind(format!("\"{schema}\""))
                 .execute(&mut *transaction)
@@ -155,7 +171,7 @@ impl PgStore {
     }
 
     async fn prepare_table(&self) -> Result<(), sqlx::Error> {
-        let mut transaction = self.runner_transaction().await?;
+        let mut transaction = self.runner_transaction(true).await?;
         Self::lock(&mut transaction).await?;
         sqlx::query(MIGRATIONS_PREPARE)
             .execute(&mut *transaction)
@@ -164,7 +180,7 @@ impl PgStore {
     }
 
     async fn applied_rows(&self) -> Result<Vec<Applied>, sqlx::Error> {
-        let mut transaction = self.runner_transaction().await?;
+        let mut transaction = self.runner_transaction(false).await?;
         let rows = sqlx::query(include_str!("../sql/runner/migrations_applied.sql"))
             .fetch_all(&mut *transaction)
             .await;
@@ -198,7 +214,7 @@ impl PgStore {
         let version = i32::try_from(migration.version)
             .map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
         let applied_at = crate::offset_date_time(applied_at.unix_micros())?;
-        let mut transaction = self.runner_transaction().await?;
+        let mut transaction = self.runner_transaction(false).await?;
         Self::lock(&mut transaction).await?;
         // A different run can apply the migration after this run read the applied list.
         let found: Option<Vec<u8>> =
@@ -262,8 +278,7 @@ impl PgStore {
         push_statement(script, include_str!("../sql/runner/plan_begin.sql"), &[]);
         if let Some(schema) = &self.schema {
             if create_schema {
-                let create = include_str!("../sql/runner/plan_schema_create.sql");
-                push_statement(script, create, &[format!("\"{schema}\"")]);
+                push_statement(script, SCHEMA_CREATE, &[format!("\"{schema}\"")]);
             }
             let search_path = text_literal(&format!("\"{schema}\""));
             push_statement(script, SEARCH_PATH_SET_LOCAL, &[search_path]);

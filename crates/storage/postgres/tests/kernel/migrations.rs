@@ -198,6 +198,26 @@ fn sto_16_with_a_schema_setting_the_tables_go_into_the_schema() {
 }
 
 #[test]
+fn sto_16_migrate_creates_the_schema_of_the_setting_if_it_does_not_exist() {
+    let database = TestDatabase::empty("sto_16_create");
+    let reference = TestDatabase::empty("sto_16_create_reference");
+    run(async {
+        let pool = database.pool().await;
+        let store = PgStore::new(pool.clone()).schema("auth_new").unwrap();
+        assert_eq!(store.migrate(now()).await, Ok(MIGRATIONS.len()));
+        PgStore::new(reference.pool().await)
+            .migrate(now())
+            .await
+            .unwrap();
+        assert_eq!(
+            describe(&pool, "auth_new").await,
+            describe(&reference.pool().await, "public").await
+        );
+        assert_eq!(describe(&pool, "public").await, "");
+    });
+}
+
+#[test]
 fn sto_16_the_check_at_startup_refuses_a_search_path_that_does_not_find_the_schema() {
     let database = TestDatabase::empty("sto_16_check");
     run(async {
