@@ -90,12 +90,23 @@ pub async fn commit_when_a_connection_waits<T>(
     transaction: Transaction<'_, Postgres>,
     task: &tokio::task::JoinHandle<T>,
 ) {
-    while !task.is_finished() {
+    commit_when_connections_wait(pool, transaction, 1, core::slice::from_ref(task)).await;
+}
+
+/// Commits `transaction` after `count` different connections wait for a lock, or after
+/// each task of `tasks` ends.
+pub async fn commit_when_connections_wait<T>(
+    pool: &PgPool,
+    transaction: Transaction<'_, Postgres>,
+    count: i64,
+    tasks: &[tokio::task::JoinHandle<T>],
+) {
+    while !tasks.iter().all(tokio::task::JoinHandle::is_finished) {
         let waits: i64 = sqlx::query_scalar(include_str!("../sql/lock_waits.sql"))
             .fetch_one(pool)
             .await
             .unwrap();
-        if waits > 0 {
+        if waits >= count {
             break;
         }
         tokio::task::yield_now().await;

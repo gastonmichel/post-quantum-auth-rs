@@ -450,6 +450,16 @@ impl CredentialStore for PgStore {
                 return Err(StoreError::Constraint);
             };
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            // The lock puts the batches of one user and purpose in a sequence. Without it,
+            // two batches can each end the earlier challenges, and two challenges stay open.
+            sqlx::query_file!(
+                "sql/credentials/user_challenge_lock.sql",
+                uuid(user)?,
+                challenge.purpose.as_str()
+            )
+            .fetch_one(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
             expire_user_challenges(
                 &mut *transaction,
                 user,
