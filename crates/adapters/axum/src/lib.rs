@@ -436,16 +436,19 @@ impl http_body::Body for Counted {
 
 /// Gives the layer that marks the credential headers as sensitive (ADP-2).
 ///
-/// The layer marks `Authorization` and `Cookie` in the request and
-/// `Set-Cookie` in the response. A log or trace layer then hides their values.
+/// The layer marks `Authorization`, `Cookie` and `X-Pqauth-Challenge` in the
+/// request and `Set-Cookie` in the response. A log or trace layer then hides
+/// their values.
 #[cfg(feature = "tower-http")]
 #[must_use]
 pub fn sensitive_headers() -> tower_http::sensitive_headers::SetSensitiveHeadersLayer {
     use axum::http::header::{AUTHORIZATION, COOKIE, SET_COOKIE};
+    use pqauth_http::CHALLENGE_BINDING;
 
     tower_http::sensitive_headers::SetSensitiveHeadersLayer::new([
         AUTHORIZATION,
         COOKIE,
         SET_COOKIE,
+        CHALLENGE_BINDING,
     ])
 }

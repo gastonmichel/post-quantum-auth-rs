@@ -369,3 +369,22 @@ fn adp_2_the_body_limit_layer_keeps_a_broken_body_apart_from_a_body_over_the_lim
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body.contains("\"code\":\"malformed_request\""), "{body}");
 }
+
+#[test]
+fn adp_2_the_sensitive_headers_layer_marks_the_challenge_binding() {
+    async fn handler(request: Request<Body>) -> StatusCode {
+        let value = &request.headers()[pqauth_http::CHALLENGE_BINDING];
+        assert!(value.is_sensitive());
+        StatusCode::OK
+    }
+    let app = Router::new()
+        .route("/me", post(handler))
+        .layer(pqauth_axum::sensitive_headers());
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/me")
+        .header("x-pqauth-challenge", "binding")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(send(&app, request).status(), StatusCode::OK);
+}
