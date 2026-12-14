@@ -154,7 +154,7 @@ pub const CASES: &[&str] = &[
     "sto_9_delete_expired_counters_deletes_at_most_the_limit_and_no_counter_in_its_window",
 ];
 
-/// The name of each case that needs the credentials feature (STO-2): the cases of
+/// The name of each case that uses the credentials feature (STO-2): the cases of
 /// `CredentialStore` and the purge plan with its password count. A store crate with the
 /// credentials feature must run each one, with the macro
 /// [`credential_conformance!`](crate::credential_conformance).

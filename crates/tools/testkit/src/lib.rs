@@ -79,7 +79,7 @@ macro_rules! store_conformance {
 /// Runs each case of [`conformance::CREDENTIAL_CASES`] with `$harness` (QA-3, STO-2).
 ///
 /// The harness and the list are as for [`store_conformance!`]. A generated test fails
-/// if the list does not have each case that needs the credentials feature.
+/// if the list does not have each case that uses the credentials feature.
 #[macro_export]
 macro_rules! credential_conformance {
     ($harness:path; $(#[test] fn $name:ident;)+) => {

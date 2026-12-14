@@ -228,7 +228,7 @@ pqauth_testkit::store_conformance! { harness;
     #[test] fn sto_9_delete_expired_counters_deletes_at_most_the_limit_and_no_counter_in_its_window;
 }
 
-// The cases of `CredentialStore` need the credentials feature (STO-2).
+// The cases of `CredentialStore` run only with the credentials feature (STO-2).
 #[cfg(feature = "credentials")]
 pqauth_testkit::credential_conformance! { harness;
     #[test] fn crd_1_create_pending_sign_up_then_find_gives_both_rows;
