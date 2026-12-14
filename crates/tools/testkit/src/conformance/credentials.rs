@@ -9,13 +9,15 @@ use pqauth_core::{
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::store::StoreError;
 use pqauth_core::user::User;
-use pqauth_credentials::store::{CredentialStore, PendingSignUp, StoredPassword};
+use pqauth_credentials::store::{
+    CredentialStore, EmailChangeStep, PendingEmailChange, PendingSignUp, StoredPassword,
+};
 use pqauth_crypto::password::PasswordHash;
 use pqauth_types::{Email, PrincipalId, UserId};
 
 use super::ConformanceStore;
 use super::fixtures::{
-    self, assert_same_challenge, at, before_1970, challenge, device, digest, given_pending,
+    self, assert_same_challenge, at, before_1970, challenge, challenge_id, device, digest, given_pending,
     read_challenge, rows, session, session_id, user,
 };
 use super::join::join_all;
@@ -1064,5 +1066,166 @@ pub async fn crd_1_find_deleted_user_by_email_gives_only_a_deleted_user<S: Confo
             .find_deleted_user_by_email(&Email::new("eve@example.com"))
             .await,
         Ok(None)
+    );
+}
+
+/// The pending email change of `user` to `new`, with the link challenges 11 and 12 (or
+/// only 11 when `approve` is `false`), for the session 1.
+fn email_change(user: UserId, new: &str, approve: bool) -> (PendingEmailChange, Vec<Challenge>) {
+    let verify = user_challenge(11, user, ChallengePurpose::EmailChangeVerify, 0);
+    let mut links = vec![verify.clone()];
+    if approve {
+        links.push(user_challenge(12, user, ChallengePurpose::EmailChangeApprove, 0));
+    }
+    let pending = PendingEmailChange {
+        user_id: user,
+        email: Email::new(new),
+        verify: verify.id,
+        approve: approve.then(|| challenge_id(12)),
+        session: Some(session_id(1)),
+    };
+    (pending, links)
+}
+
+/// CRD-6, STO-3, STO-12: one batch writes the challenges and the pending email change. A
+/// new change of the user replaces the earlier row. Each link finds the row with one
+/// statement. A batch that fails writes no row.
+pub async fn crd_6_create_email_change_then_find_gives_the_change_from_each_link<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    fixtures::given_session(store, 1, ada.id).await;
+    let (pending, links) = email_change(ada.id, "Ada.New@example.com", true);
+    store
+        .create_email_change(&pending, &links[0], links.get(1))
+        .await
+        .unwrap();
+    for (n, link) in [(11, &links[0]), (12, &links[1])] {
+        let (found, row) = store.find_email_change(&digest(n)).await.unwrap().unwrap();
+        assert_same_challenge(&found, link);
+        assert_eq!(row, pending);
+    }
+    assert!(store.find_email_change(&digest(99)).await.unwrap().is_none());
+    let verify = user_challenge(13, ada.id, ChallengePurpose::EmailChangeVerify, 5);
+    let newer = PendingEmailChange {
+        verify: verify.id,
+        approve: None,
+        session: None,
+        ..pending.clone()
+    };
+    store
+        .create_email_change(&newer, &verify, None)
+        .await
+        .unwrap();
+    assert!(store.find_email_change(&digest(11)).await.unwrap().is_none());
+    assert!(store.find_email_change(&digest(12)).await.unwrap().is_none());
+    let (_, row) = store.find_email_change(&digest(13)).await.unwrap().unwrap();
+    assert_eq!(row, newer);
+    let failed = PendingEmailChange {
+        verify: challenge_id(14),
+        session: Some(session_id(9)),
+        ..newer.clone()
+    };
+    let link = user_challenge(14, ada.id, ChallengePurpose::EmailChangeVerify, 6);
+    assert_eq!(
+        store.create_email_change(&failed, &link, None).await,
+        Err(StoreError::Constraint)
+    );
+    assert!(store.find_email_change(&digest(14)).await.unwrap().is_none());
+    let (_, row) = store.find_email_change(&digest(13)).await.unwrap().unwrap();
+    assert_eq!(row, newer);
+}
+
+/// CRD-6, SES-6, STO-3: the change applies only after the two links. Then the batch writes
+/// the new address as verified, deletes the pending change and deletes each other session.
+/// The known devices stay.
+pub async fn crd_6_answer_email_change_applies_the_change_after_both_links<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    fixtures::given_session(store, 1, ada.id).await;
+    fixtures::given_session(store, 2, ada.id).await;
+    store.create_device(&device(1, ada.id)).await.unwrap();
+    let (pending, links) = email_change(ada.id, "Ada.New@example.com", true);
+    store
+        .create_email_change(&pending, &links[0], links.get(1))
+        .await
+        .unwrap();
+    assert_eq!(
+        store.answer_email_change(ada.id, links[1].id, at(10)).await,
+        Ok(EmailChangeStep::Waiting)
+    );
+    assert_eq!(
+        store.answer_email_change(ada.id, links[1].id, at(11)).await,
+        Ok(EmailChangeStep::NotClaimed)
+    );
+    assert_eq!(store.find_user(ada.id).await.unwrap().unwrap().email, ada.email);
+    assert_eq!(
+        store.answer_email_change(ada.id, links[0].id, at(12)).await,
+        Ok(EmailChangeStep::Applied {
+            old: ada.email.clone(),
+            new: Email::new("Ada.New@example.com"),
+            revoked: vec![session_id(2)],
+        })
+    );
+    let changed = store.find_user(ada.id).await.unwrap().unwrap();
+    assert_eq!(changed.email, Some(Email::new("Ada.New@example.com")));
+    assert_eq!(changed.email_verified_at, Some(at(12)));
+    assert_eq!(
+        store
+            .find_user_by_email(&Email::new("ada.new@EXAMPLE.com"))
+            .await
+            .unwrap()
+            .map(|u| u.id),
+        Some(ada.id)
+    );
+    assert!(store.find_email_change(&digest(11)).await.unwrap().is_none());
+    assert_eq!(sessions_and_devices(&case, ada.id).await, (1, 1));
+    assert_eq!(
+        store.answer_email_change(ada.id, links[0].id, at(13)).await,
+        Ok(EmailChangeStep::Replaced)
+    );
+}
+
+/// CRD-6, STO-3: when a different user has the new address, the batch writes no row, and
+/// the link stays open. A link after its expiry is not claimed.
+pub async fn crd_6_answer_email_change_with_a_taken_address_writes_no_row<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    fixtures::given_session(store, 1, ada.id).await;
+    store
+        .create_user(&user(2, Some("new@example.com")), at(0))
+        .await
+        .unwrap();
+    let (pending, links) = email_change(ada.id, "NEW@example.com", false);
+    store
+        .create_email_change(&pending, &links[0], None)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.answer_email_change(ada.id, links[0].id, at(10)).await,
+        Err(StoreError::Constraint)
+    );
+    let (link, _) = store.find_email_change(&digest(11)).await.unwrap().unwrap();
+    assert_eq!(link.consumed_at, None);
+    assert_eq!(store.find_user(ada.id).await.unwrap().unwrap().email, ada.email);
+    assert_eq!(
+        store.answer_email_change(ada.id, links[0].id, at(600)).await,
+        Ok(EmailChangeStep::NotClaimed)
     );
 }

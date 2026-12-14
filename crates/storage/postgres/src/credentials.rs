@@ -1,10 +1,12 @@
-//! `CredentialStore` on Postgres (CRD-1, CRD-4, STO-3, STO-12).
+//! `CredentialStore` on Postgres (CRD-1, CRD-4, CRD-6, STO-3, STO-12).
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
-use pqauth_credentials::store::{CredentialStore, PendingSignUp, StoredPassword};
+use pqauth_credentials::store::{
+    CredentialStore, EmailChangeStep, PendingEmailChange, PendingSignUp, StoredPassword,
+};
 use pqauth_crypto::password::PasswordHash;
 use pqauth_store_sql::rules::{normalized_email, purpose_from_text};
 use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
@@ -460,6 +462,135 @@ impl CredentialStore for PgStore {
         })
     }
 
+    fn create_email_change<'a>(
+        &'a self,
+        pending: &'a PendingEmailChange,
+        verify: &'a Challenge,
+        approve: Option<&'a Challenge>,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            // One batch (CRD-6, STO-3, STO-12): delete the earlier change of the user, write the
+            // challenges, then write the new row. A constraint violation drops the
+            // transaction, and no row changes.
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            delete_email_change(&mut *transaction, pending.user_id).await?;
+            insert_challenge(&mut *transaction, verify).await?;
+            if let Some(approve) = approve {
+                insert_challenge(&mut *transaction, approve).await?;
+            }
+            sqlx::query_file!(
+                "sql/credentials/email_change_create.sql",
+                uuid(pending.user_id)?,
+                pending.email.as_str(),
+                normalized_email(&pending.email),
+                uuid(pending.verify)?,
+                pending.approve.map(uuid).transpose()?,
+                pending.session.map(uuid).transpose()?,
+            )
+            .execute(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            transaction.commit().await.map_err(|e| store_error(&e))
+        })
+    }
+
+    fn find_email_change<'a>(
+        &'a self,
+        secret: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, PendingEmailChange)>, StoreError>> {
+        Box::pin(async move {
+            let row = sqlx::query_file!(
+                "sql/credentials/email_change_find.sql",
+                secret.as_bytes().as_slice()
+            )
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            let challenge = Challenge {
+                id: id(row.id)?,
+                purpose: purpose_from_text(&row.purpose)?,
+                user_id: row.user_id.map(id).transpose()?,
+                secret_digest: row.secret_digest.as_deref().map(digest).transpose()?,
+                attempts: count(row.attempts)?,
+                max_attempts: count(row.max_attempts)?,
+                created_at: timestamp(row.created_at)?,
+                expires_at: timestamp(row.expires_at)?,
+                consumed_at: optional_timestamp(row.consumed_at)?,
+                denied_after_sign_in: row.denied_after_sign_in,
+            };
+            let pending = PendingEmailChange {
+                user_id: id(row.pending_user_id)?,
+                email: Email::new(row.email),
+                verify: id(row.verify_challenge_id)?,
+                approve: row.approve_challenge_id.map(id).transpose()?,
+                session: row.session_id.map(id).transpose()?,
+            };
+            Ok(Some((challenge, pending)))
+        })
+    }
+
+    fn answer_email_change(
+        &self,
+        user: UserId,
+        challenge: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<EmailChangeStep, StoreError>> {
+        Box::pin(async move {
+            // One batch (CRD-6, SES-6, STO-3): lock the pending change, claim the link, then
+            // apply the change if no link stays open. An error or a step that does not apply
+            // drops the transaction. Then no row changes, and the link stays open.
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            let row = sqlx::query_file!("sql/credentials/email_change_lock.sql", uuid(user)?)
+                .fetch_optional(&mut *transaction)
+                .await
+                .map_err(|e| store_error(&e))?;
+            let link = uuid(challenge)?;
+            let Some(row) = row.filter(|row| {
+                row.verify_challenge_id == link || row.approve_challenge_id == Some(link)
+            }) else {
+                return Ok(EmailChangeStep::Replaced);
+            };
+            if !claim(&mut *transaction, challenge, now).await? {
+                return Ok(EmailChangeStep::NotClaimed);
+            }
+            let open = sqlx::query_file!(
+                "sql/credentials/email_change_open_count.sql",
+                row.verify_challenge_id,
+                row.approve_challenge_id,
+            )
+            .fetch_one(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?
+            .open;
+            if open > 0 {
+                transaction.commit().await.map_err(|e| store_error(&e))?;
+                return Ok(EmailChangeStep::Waiting);
+            }
+            sqlx::query_file!(
+                "sql/credentials/user_email_replace.sql",
+                row.email,
+                row.email_normalized,
+                time(now)?,
+                uuid(user)?,
+            )
+            .execute(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            delete_email_change(&mut *transaction, user).await?;
+            let keep = row.session_id.map(id).transpose()?;
+            let revoked = delete_user_sessions(&mut *transaction, user, keep).await?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(EmailChangeStep::Applied {
+                old: row.old_email.map(Email::new),
+                new: Email::new(row.email),
+                revoked,
+            })
+        })
+    }
+
     fn end_reset_links(
         &self,
         user: UserId,
@@ -472,6 +603,18 @@ impl CredentialStore for PgStore {
             now,
         ))
     }
+}
+
+/// Deletes the pending email change of `user`, in the executor of the caller (CRD-6).
+async fn delete_email_change<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    user: UserId,
+) -> Result<(), StoreError> {
+    sqlx::query_file!("sql/credentials/email_change_delete.sql", uuid(user)?)
+        .execute(executor)
+        .await
+        .map_err(|e| store_error(&e))?;
+    Ok(())
 }
 
 /// Replaces the password hash `old` of `user` with `new`, in the executor of the caller

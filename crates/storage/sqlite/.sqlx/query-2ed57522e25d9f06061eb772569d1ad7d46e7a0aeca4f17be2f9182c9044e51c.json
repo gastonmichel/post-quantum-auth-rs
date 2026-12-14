@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the new address of a user as verified (CRD-6). The unique lowercase form refuses\n-- an address of a different user. The statement changes no user whose principal is\n-- deleted (STO-19, STO-20).\n-- Parameters: ? the new address, ? its lowercase form, ? the time of the change, ? the\n-- time of the change again, ? the user.\nUPDATE pqauth_users\nSET email = ?, email_normalized = ?, email_verified_at = ?, updated_at = ?\nWHERE id = ?\n    AND EXISTS (\n        SELECT 1 FROM pqauth_principals AS pr\n        WHERE pr.id = pqauth_users.id AND pr.deleted_at IS NULL\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "2ed57522e25d9f06061eb772569d1ad7d46e7a0aeca4f17be2f9182c9044e51c"
+}

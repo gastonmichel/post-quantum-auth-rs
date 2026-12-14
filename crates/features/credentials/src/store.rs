@@ -24,6 +24,45 @@ pub struct PendingSignUp {
     pub binding_digest: TokenDigest,
 }
 
+/// The flow row of an email change (CRD-6, STO-12, the table
+/// `pqauth_pending_email_changes`). Each user has one row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingEmailChange {
+    /// The user that changes the address.
+    pub user_id: UserId,
+    /// The new address, as the user typed it.
+    pub email: Email,
+    /// The challenge of the link to the new address.
+    pub verify: ChallengeId,
+    /// The challenge of the link to the old address. `None` when the old address was never
+    /// verified.
+    pub approve: Option<ChallengeId>,
+    /// The session that asked for the change. The change keeps this session.
+    pub session: Option<SessionId>,
+}
+
+/// The result of an answer to a link of an email change (CRD-6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EmailChangeStep {
+    /// The claim failed: a caller consumed the link, or the link expired. No row changed.
+    NotClaimed,
+    /// The pending change of the user does not hold the link. A new request replaced it.
+    /// No row changed.
+    Replaced,
+    /// The batch consumed the link. The other link waits for its answer.
+    Waiting,
+    /// The batch consumed the link and applied the change.
+    Applied {
+        /// The address before the change.
+        old: Option<Email>,
+        /// The new address.
+        new: Email,
+        /// The identifiers of the deleted sessions.
+        revoked: Vec<SessionId>,
+    },
+}
+
 /// The password row of a user (the table `pqauth_passwords`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredPassword {
@@ -250,6 +289,48 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         &'a self,
         challenge: &'a Challenge,
     ) -> BoxFuture<'a, Result<(), StoreError>>;
+
+    /// Writes the pending email change `pending` and its challenges (CRD-6). One batch
+    /// (STO-3, STO-12).
+    ///
+    /// The batch deletes the earlier pending change of the user first. Thus the earlier
+    /// links end. Then it writes `verify`, `approve` and the row. Gives
+    /// [`StoreError::Constraint`] when a challenge exists, or the user or the session does
+    /// not exist. Then the batch writes no row.
+    fn create_email_change<'a>(
+        &'a self,
+        pending: &'a PendingEmailChange,
+        verify: &'a Challenge,
+        approve: Option<&'a Challenge>,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
+
+    /// Finds the challenge with the secret digest `digest` and the pending email change that
+    /// holds it, for a user that is not deleted (CRD-6, STO-19). One statement with a join
+    /// (STO-15).
+    ///
+    /// Gives the row also if it expired or a caller consumed it.
+    fn find_email_change<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, PendingEmailChange)>, StoreError>>;
+
+    /// Answers the link `challenge` of the pending email change of the user `user` (CRD-6,
+    /// SES-6). One batch (STO-3).
+    ///
+    /// The batch locks the pending change, and claims the challenge at `now`, as
+    /// `claim_challenge` does. When the other challenge of the change is also consumed, or
+    /// the change has no other challenge, the batch applies the change. It writes the new
+    /// address as verified at `now`, deletes the pending change, and deletes each session of
+    /// the user but the session of the change. The known devices stay.
+    ///
+    /// Gives [`StoreError::Constraint`] when a different user has the new address. Then the
+    /// batch writes no row, and the link stays open.
+    fn answer_email_change(
+        &self,
+        user: UserId,
+        challenge: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<EmailChangeStep, StoreError>>;
 
     /// Ends at `now` each open reset link of the user `user` (CRD-5, SES-11). One statement.
     fn end_reset_links(

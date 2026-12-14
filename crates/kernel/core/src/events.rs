@@ -98,6 +98,8 @@ pub enum EventKind {
     /// A person signed up with the address of a deleted account (CRD-1). The server sent
     /// no message. The application decides what to do.
     SignUpForDeletedAccount,
+    /// The email address of a user changed (CRD-6).
+    EmailChanged,
     /// The user said "this was not me" for a sign-in on an unknown browser (SES-11).
     SignInDenied,
     /// A hook failed or did not answer in its time limit (ARC-8).

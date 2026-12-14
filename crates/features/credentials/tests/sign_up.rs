@@ -323,6 +323,34 @@ impl CredentialStore for LosesTheRace {
     ) -> BoxFuture<'_, Result<(), StoreError>> {
         self.0.end_reset_links(user, now)
     }
+
+    fn create_email_change<'a>(
+        &'a self,
+        pending: &'a pqauth_credentials::store::PendingEmailChange,
+        verify: &'a Challenge,
+        approve: Option<&'a Challenge>,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.0.create_email_change(pending, verify, approve)
+    }
+
+    fn find_email_change<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<
+        'a,
+        Result<Option<(Challenge, pqauth_credentials::store::PendingEmailChange)>, StoreError>,
+    > {
+        self.0.find_email_change(digest)
+    }
+
+    fn answer_email_change(
+        &self,
+        user: UserId,
+        challenge: pqauth_types::ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<pqauth_credentials::store::EmailChangeStep, StoreError>> {
+        self.0.answer_email_change(user, challenge, now)
+    }
 }
 
 #[test]

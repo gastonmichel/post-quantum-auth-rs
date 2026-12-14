@@ -586,6 +586,34 @@ impl CredentialStore for Hooked {
     ) -> BoxFuture<'_, Result<(), StoreError>> {
         self.inner.end_reset_links(user, now)
     }
+
+    fn create_email_change<'a>(
+        &'a self,
+        pending: &'a pqauth_credentials::store::PendingEmailChange,
+        verify: &'a Challenge,
+        approve: Option<&'a Challenge>,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.inner.create_email_change(pending, verify, approve)
+    }
+
+    fn find_email_change<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<
+        'a,
+        Result<Option<(Challenge, pqauth_credentials::store::PendingEmailChange)>, StoreError>,
+    > {
+        self.inner.find_email_change(digest)
+    }
+
+    fn answer_email_change(
+        &self,
+        user: UserId,
+        challenge: pqauth_types::ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<pqauth_credentials::store::EmailChangeStep, StoreError>> {
+        self.inner.answer_email_change(user, challenge, now)
+    }
 }
 
 /// Gives the challenge identifier and the token of the last `DeviceConfirmation` link.

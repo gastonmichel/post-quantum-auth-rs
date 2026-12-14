@@ -15,7 +15,9 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, SessionStore};
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::{TableRows, User, UserStore};
-use pqauth_credentials::store::{CredentialStore, PendingSignUp, StoredPassword};
+use pqauth_credentials::store::{
+    CredentialStore, EmailChangeStep, PendingEmailChange, PendingSignUp, StoredPassword,
+};
 use pqauth_crypto::password::PasswordHash;
 use pqauth_types::{
     ChallengeId, DeviceId, Email, PrincipalId, PrincipalKind, SessionId, Timestamp, UserId,
@@ -50,6 +52,8 @@ struct State {
     devices: BTreeMap<DeviceId, KnownDevice>,
     sign_ups: BTreeMap<ChallengeId, PendingSignUp>,
     passwords: BTreeMap<UserId, StoredPassword>,
+    /// The pending email change of each user (CRD-6).
+    email_changes: BTreeMap<UserId, PendingEmailChange>,
     /// The owners of the rows of an application table with `ON DELETE RESTRICT` (STO-19).
     restricting: Vec<PrincipalId>,
     /// The end of the window of each counter of the table `pqauth_counters` (STO-8).
@@ -106,6 +110,7 @@ impl State {
             .retain(|_, challenge| challenge.user_id != Some(user));
         self.devices.retain(|_, device| device.user_id != user);
         self.passwords.remove(&user);
+        self.email_changes.remove(&user);
         let challenges = &self.challenges;
         self.sign_ups
             .retain(|challenge, _| challenges.contains_key(challenge));
@@ -840,6 +845,131 @@ impl CredentialStore for MemoryStore {
         expire_user_challenges(&mut state, user, ChallengePurpose::PasswordReset, now);
         ready(Ok(()))
     }
+
+    fn create_email_change<'a>(
+        &'a self,
+        pending: &'a PendingEmailChange,
+        verify: &'a Challenge,
+        approve: Option<&'a Challenge>,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        let mut state = self.lock();
+        // CRD-6, STO-3: each check comes before the first write. Thus a batch that fails
+        // writes no row.
+        let distinct = approve.is_none_or(|approve| {
+            approve.id != verify.id && approve.secret_digest.map(|d| *d.as_bytes())
+                != verify.secret_digest.map(|d| *d.as_bytes())
+        });
+        let valid = state.users.contains_key(&pending.user_id)
+            && pending
+                .session
+                .is_none_or(|session| state.sessions.contains_key(&session))
+            && state.challenge_is_valid(verify)
+            && approve.is_none_or(|approve| state.challenge_is_valid(approve))
+            && distinct;
+        if !valid {
+            return ready(Err(StoreError::Constraint));
+        }
+        state.email_changes.remove(&pending.user_id);
+        state.challenges.insert(verify.id, verify.clone());
+        if let Some(approve) = approve {
+            state.challenges.insert(approve.id, approve.clone());
+        }
+        state
+            .email_changes
+            .insert(pending.user_id, pending.clone());
+        ready(Ok(()))
+    }
+
+    fn find_email_change<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, PendingEmailChange)>, StoreError>> {
+        let state = self.lock();
+        let found = state
+            .challenges
+            .values()
+            .find(|c| c.secret_digest.map(|d| *d.as_bytes()) == Some(*digest.as_bytes()))
+            .filter(|c| {
+                c.user_id
+                    .is_some_and(|user| state.live_user(user).is_some())
+            })
+            .and_then(|c| {
+                state
+                    .email_changes
+                    .values()
+                    .find(|row| row.verify == c.id || row.approve == Some(c.id))
+                    .map(|row| (c.clone(), row.clone()))
+            });
+        ready(Ok(found))
+    }
+
+    fn answer_email_change(
+        &self,
+        user: UserId,
+        challenge: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<EmailChangeStep, StoreError>> {
+        let mut state = self.lock();
+        // CRD-6, STO-3: the memory store runs the batch under one lock. Each check comes
+        // before the first write.
+        let Some(row) = state
+            .email_changes
+            .get(&user)
+            .filter(|row| row.verify == challenge || row.approve == Some(challenge))
+            .cloned()
+        else {
+            return ready(Ok(EmailChangeStep::Replaced));
+        };
+        let claimable = state
+            .challenges
+            .get(&challenge)
+            .is_some_and(|c| state.challenge_user_is_live(c) && open(c, now));
+        if !claimable {
+            return ready(Ok(EmailChangeStep::NotClaimed));
+        }
+        let consumed = |id: ChallengeId| {
+            id == challenge
+                || state
+                    .challenges
+                    .get(&id)
+                    .is_some_and(|c| c.consumed_at.is_some())
+        };
+        let ready_to_apply = consumed(row.verify) && row.approve.is_none_or(consumed);
+        let wanted = Some(row.email.as_str().to_lowercase());
+        let taken = state
+            .users
+            .values()
+            .any(|other| other.user.id != user && normalized(other.user.email.as_ref()) == wanted);
+        if ready_to_apply && taken {
+            return ready(Err(StoreError::Constraint));
+        }
+        if let Some(claimed) = state.challenges.get_mut(&challenge) {
+            claimed.consumed_at = Some(now);
+        }
+        if !ready_to_apply {
+            return ready(Ok(EmailChangeStep::Waiting));
+        }
+        let Some(found) = state.users.get_mut(&user) else {
+            return ready(Err(StoreError::Constraint));
+        };
+        let old = found.user.email.replace(row.email.clone());
+        found.user.email_verified_at = Some(now);
+        state.email_changes.remove(&user);
+        let revoked: Vec<SessionId> = state
+            .sessions
+            .values()
+            .filter(|s| s.session.user_id == user && Some(s.session.id) != row.session)
+            .map(|s| s.session.id)
+            .collect();
+        for id in &revoked {
+            state.sessions.remove(id);
+        }
+        ready(Ok(EmailChangeStep::Applied {
+            old,
+            new: row.email,
+            revoked,
+        }))
+    }
 }
 
 /// Ends at `now` each challenge of `user` with the purpose `purpose`, as the statement
@@ -1307,6 +1437,9 @@ impl MaintenanceStore for MemoryStore {
             state.challenges.remove(id);
             state.pending.remove(id);
             state.sign_ups.remove(id);
+            state
+                .email_changes
+                .retain(|_, row| row.verify != *id && row.approve != Some(*id));
         }
         ready(Ok(count(expired.len())))
     }
