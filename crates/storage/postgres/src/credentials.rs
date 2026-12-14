@@ -17,7 +17,7 @@ use crate::devices::delete_user_devices;
 use crate::error::store_error;
 use crate::sessions::delete_user_sessions;
 use crate::store::PgStore;
-use crate::users::insert_user;
+use crate::users::{insert_user, write_user_email};
 
 impl CredentialStore for PgStore {
     fn find_user_by_email<'a>(
@@ -569,23 +569,17 @@ impl CredentialStore for PgStore {
                 transaction.commit().await.map_err(|e| store_error(&e))?;
                 return Ok(EmailChangeStep::Waiting);
             }
-            sqlx::query_file!(
-                "sql/credentials/user_email_replace.sql",
-                row.email,
-                row.email_normalized,
-                time(now)?,
-                uuid(user)?,
-            )
-            .execute(&mut *transaction)
-            .await
-            .map_err(|e| store_error(&e))?;
+            let new = Email::new(row.email);
+            if !write_user_email(&mut *transaction, user, &new, now).await? {
+                return Ok(EmailChangeStep::NotClaimed);
+            }
             delete_email_change(&mut *transaction, user).await?;
             let keep = row.session_id.map(id).transpose()?;
             let revoked = delete_user_sessions(&mut *transaction, user, keep).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(EmailChangeStep::Applied {
                 old: row.old_email.map(Email::new),
-                new: Email::new(row.email),
+                new,
                 revoked,
             })
         })

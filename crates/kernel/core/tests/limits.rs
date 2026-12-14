@@ -675,6 +675,15 @@ impl UserStore for NoUserLookup {
     fn purge_user(&self, id: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
         self.0.purge_user(id)
     }
+
+    fn set_user_email<'a>(
+        &'a self,
+        id: UserId,
+        email: &'a Email,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>> {
+        self.0.set_user_email(id, email, at)
+    }
 }
 
 impl SessionStore for NoUserLookup {

@@ -1,4 +1,4 @@
-//! The cases of `UserStore` (ARC-13, STO-19).
+//! The cases of `UserStore` (ARC-13, CRD-6, STO-19).
 
 #[allow(unused_imports)]
 use pqauth_core::{
@@ -6,12 +6,15 @@ use pqauth_core::{
     user::UserStore as _,
 };
 
+use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::store::StoreError;
 use pqauth_core::user::User;
 use pqauth_types::Email;
 
 use super::ConformanceStore;
-use super::fixtures::{at, user, user_id};
+use super::fixtures::{
+    at, challenge, challenge_id, device, given_session, session_id, user, user_id,
+};
 
 /// ARC-13: the store keeps the address as the user typed it.
 pub async fn arc_13_create_user_then_find_user_gives_the_same_user<S: ConformanceStore>(case: S) {
@@ -99,4 +102,61 @@ pub async fn sto_19_find_user_gives_none_for_a_deleted_user<S: ConformanceStore>
 pub async fn sto_2_find_user_gives_none_for_an_unknown_user<S: ConformanceStore>(case: S) {
     let store = case.store();
     assert_eq!(store.find_user(user_id(9)).await, Ok(None));
+}
+
+/// CRD-6, STO-3: one batch writes the new address as verified, ends each open link of an
+/// email change of the user, and deletes the sessions and the known devices of the user.
+/// The rows of a different user stay. An address of a different user writes nothing.
+pub async fn crd_6_set_user_email_writes_the_address_and_revokes_the_user<S: ConformanceStore>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let bob = user(2, Some("bob@example.com"));
+    store.create_user(&bob, at(0)).await.unwrap();
+    for (n, owner) in [(1, ada.id), (2, bob.id)] {
+        given_session(store, n, owner).await;
+        store.create_device(&device(n, owner)).await.unwrap();
+        let link = Challenge {
+            purpose: ChallengePurpose::EmailChangeApprove,
+            ..challenge(n, Some(owner))
+        };
+        store.create_challenge(&link).await.unwrap();
+    }
+    assert_eq!(
+        store
+            .set_user_email(ada.id, &Email::new("BOB@example.com"), at(5))
+            .await,
+        Err(StoreError::Constraint)
+    );
+    assert_eq!(store.find_user(ada.id).await, Ok(Some(ada.clone())));
+    assert_eq!(
+        store
+            .set_user_email(ada.id, &Email::new("Ada.New@example.com"), at(10))
+            .await,
+        Ok(Some(vec![session_id(1)]))
+    );
+    let changed = store.find_user(ada.id).await.unwrap().unwrap();
+    assert_eq!(changed.email, Some(Email::new("Ada.New@example.com")));
+    assert_eq!(changed.email_verified_at, Some(at(10)));
+    assert!(!store.claim_challenge(challenge_id(1), at(10)).await.unwrap());
+    assert!(store.claim_challenge(challenge_id(2), at(10)).await.unwrap());
+    assert!(store.list_sessions(ada.id, at(10)).await.unwrap().is_empty());
+    assert!(store.list_devices(ada.id, at(10)).await.unwrap().is_empty());
+    assert_eq!(store.list_sessions(bob.id, at(10)).await.unwrap().len(), 1);
+    assert_eq!(store.list_devices(bob.id, at(10)).await.unwrap().len(), 1);
+    assert_eq!(
+        store
+            .set_user_email(user_id(9), &Email::new("eve@example.com"), at(10))
+            .await,
+        Ok(None)
+    );
+    case.mark_user_deleted(bob.id, at(11)).await;
+    assert_eq!(
+        store
+            .set_user_email(bob.id, &Email::new("eve@example.com"), at(12))
+            .await,
+        Ok(None)
+    );
 }

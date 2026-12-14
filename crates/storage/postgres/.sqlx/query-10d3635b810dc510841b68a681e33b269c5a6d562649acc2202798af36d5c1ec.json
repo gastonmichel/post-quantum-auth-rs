@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Ends now each open link of an email change of a user (CRD-6). The call of set_email runs\n-- it. Thus a link of an earlier request cannot apply a different address later.\n-- Parameters: $1 the time now, $2 the user.\nUPDATE pqauth_challenges\nSET expires_at = $1\nWHERE user_id = $2\n    AND purpose IN ('email_change_verify', 'email_change_approve')\n    AND expires_at > $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "10d3635b810dc510841b68a681e33b269c5a6d562649acc2202798af36d5c1ec"
+}

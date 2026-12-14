@@ -10,16 +10,19 @@ mod world;
 
 use core::time::Duration;
 
+use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
 use pqauth_core::contracts::Authenticated;
 use pqauth_core::deletion::PLAN_LIFETIME;
 use pqauth_core::events::{AuditEvent, EventKind, EventSink, Outcome, SinkError};
 use pqauth_core::hooks::{HookDecision, HookError, HookName, Hooks, SessionCreating};
+use pqauth_core::mail::{EmailChangeCause, OutboundEmail};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::{AuthMethod, Strength};
 use pqauth_core::user::{TableRows, User, UserStore as _};
 use pqauth_core::{AuthError, Caller, ErrorCode};
 use pqauth_testkit::{MemoryEventSink, MemoryStore, TestPorts, fixtures, now_or_never};
-use pqauth_types::{PrincipalId, UserId};
+use pqauth_core::store::TokenDigest;
+use pqauth_types::{ChallengeId, Email, PrincipalId, UserId};
 use world::{World, caller_with_token};
 
 /// Gives the kind and the subject of each event of `sink` with the outcome success.
@@ -342,4 +345,132 @@ fn sto_19_a_sign_in_that_the_delete_passes_after_the_session_write_gets_no_known
         .unwrap();
     assert_eq!(world.ports.store.session_count(user), 0);
     assert!(world.ports.store.devices(user).is_empty());
+}
+
+/// Gives the recipient and the cause of each `EmailChanged` message of the outbox.
+fn email_notices(world: &World) -> Vec<(String, EmailChangeCause)> {
+    world.ports.spawner.run_until_idle();
+    world
+        .ports
+        .outbox
+        .messages()
+        .into_iter()
+        .filter_map(|message| match message {
+            OutboundEmail::EmailChanged(notice) => Some((notice.to.to_string(), notice.cause)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn crd_6_set_email_writes_the_address_and_revokes_the_sessions_and_known_devices() {
+    let sink = MemoryEventSink::new();
+    let world = World::with(|builder| builder.event_sink(sink.clone()));
+    let user = world.user(1);
+    world.sign_in(user);
+    assert_eq!(world.ports.store.devices(user).len(), 1);
+
+    now_or_never(
+        world
+            .auth
+            .users()
+            .set_email(user, Email::new("New@example.com")),
+    )
+    .unwrap()
+    .unwrap();
+
+    let found = now_or_never(world.auth.store().find_user(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.email, Some(Email::new("New@example.com")));
+    assert_eq!(found.email_verified_at, Some(world.now()));
+    assert_eq!(world.ports.store.session_count(user), 0);
+    assert!(world.ports.store.devices(user).is_empty());
+    assert!(successes(&sink).contains(&(EventKind::EmailChanged, Some(user))));
+    assert_eq!(
+        email_notices(&world),
+        [
+            (String::from("user1@example.com"), EmailChangeCause::Administrator),
+            (String::from("New@example.com"), EmailChangeCause::Administrator),
+        ]
+    );
+}
+
+#[test]
+fn crd_6_set_email_refuses_the_address_of_a_different_user() {
+    let world = World::new();
+    let user = world.user(1);
+    world.user(2);
+    world.sign_in(user);
+
+    let result = now_or_never(
+        world
+            .auth
+            .users()
+            .set_email(user, Email::new("USER2@example.com")),
+    )
+    .unwrap();
+
+    assert_eq!(result.unwrap_err().code(), ErrorCode::AlreadyExists);
+    let found = now_or_never(world.auth.store().find_user(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.email, Some(Email::new("user1@example.com")));
+    assert_eq!(world.ports.store.session_count(user), 1);
+    assert_eq!(email_notices(&world), []);
+}
+
+#[test]
+fn crd_6_set_email_of_an_unknown_or_a_deleted_user_is_not_found() {
+    let world = World::new();
+    let user = world.user(1);
+    now_or_never(world.auth.users().delete(user))
+        .unwrap()
+        .unwrap();
+    for id in [user, fixtures::user_id(9)] {
+        let result = now_or_never(
+            world
+                .auth
+                .users()
+                .set_email(id, Email::new("new@example.com")),
+        )
+        .unwrap();
+        assert_eq!(result.unwrap_err().code(), ErrorCode::NotFound);
+    }
+    assert_eq!(email_notices(&world), []);
+}
+
+#[test]
+fn crd_6_set_email_ends_each_open_link_of_an_email_change() {
+    let world = World::new();
+    let user = world.user(1);
+    let link = Challenge {
+        id: ChallengeId::new(world.now(), [5; 10]).unwrap(),
+        purpose: ChallengePurpose::EmailChangeVerify,
+        user_id: Some(user),
+        secret_digest: Some(TokenDigest::from_bytes([5; 32])),
+        attempts: 0,
+        max_attempts: 5,
+        created_at: world.now(),
+        expires_at: world.now_plus(Duration::from_hours(1)),
+        consumed_at: None,
+        denied_after_sign_in: None,
+    };
+    now_or_never(world.auth.store().create_challenge(&link))
+        .unwrap()
+        .unwrap();
+
+    now_or_never(
+        world
+            .auth
+            .users()
+            .set_email(user, Email::new("new@example.com")),
+    )
+    .unwrap()
+    .unwrap();
+
+    let ended = world.ports.store.challenge(link.id).unwrap();
+    assert_eq!(ended.expires_at, world.now());
 }

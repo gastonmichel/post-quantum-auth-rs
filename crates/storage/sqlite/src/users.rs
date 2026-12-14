@@ -4,11 +4,13 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
 use pqauth_core::user::{TableRows, User, UserStore};
 use pqauth_store_sql::rules::normalized_email;
-use pqauth_types::{Email, Timestamp, UserId};
+use pqauth_types::{Email, SessionId, Timestamp, UserId};
 use sqlx::SqliteConnection;
 
 use crate::convert::{id, optional_micros, optional_timestamp, text};
+use crate::devices::delete_user_devices;
 use crate::error::store_error;
+use crate::sessions::delete_user_sessions;
 use crate::store::SqliteStore;
 
 impl UserStore for SqliteStore {
@@ -117,6 +119,33 @@ impl UserStore for SqliteStore {
             Ok(result.rows_affected() == 1)
         })
     }
+
+    fn set_user_email<'a>(
+        &'a self,
+        user: UserId,
+        email: &'a Email,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>> {
+        Box::pin(async move {
+            // One batch (CRD-6, STO-3): write the address, end the links of an email change,
+            // then delete the sessions and the devices. An error or a write that does not
+            // apply drops the transaction. Then no row changes.
+            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
+            if !write_user_email(&mut *transaction, user, email, at).await? {
+                return Ok(None);
+            }
+            let now = at.unix_micros();
+            let owner = text(user);
+            sqlx::query_file!("sql/kernel/user_email_links_expire.sql", now, owner, now)
+                .execute(&mut *transaction)
+                .await
+                .map_err(|e| store_error(&e))?;
+            let revoked = delete_user_sessions(&mut *transaction, user, None).await?;
+            delete_user_devices(&mut *transaction, user).await?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(Some(revoked))
+        })
+    }
 }
 
 /// Writes the principal row and then the user row of `user`, in the transaction of the
@@ -148,4 +177,29 @@ pub(crate) async fn insert_user(
     .await
     .map_err(|e| store_error(&e))?;
     Ok(())
+}
+
+/// Writes `email` as the address of `user`, verified at `at`, in the executor of the caller
+/// (CRD-6). Gives `false` if no user `user` that is not deleted exists.
+pub(crate) async fn write_user_email<'c>(
+    executor: impl sqlx::SqliteExecutor<'c>,
+    user: UserId,
+    email: &Email,
+    at: Timestamp,
+) -> Result<bool, StoreError> {
+    let normalized = normalized_email(email);
+    let at = at.unix_micros();
+    let user = text(user);
+    let result = sqlx::query_file!(
+        "sql/kernel/user_email_set.sql",
+        email.as_str(),
+        normalized,
+        at,
+        at,
+        user,
+    )
+    .execute(executor)
+    .await
+    .map_err(|e| store_error(&e))?;
+    Ok(result.rows_affected() == 1)
 }

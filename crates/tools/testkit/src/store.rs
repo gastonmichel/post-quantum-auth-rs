@@ -446,6 +446,55 @@ impl UserStore for MemoryStore {
         }
         ready(Ok(deleted))
     }
+
+    fn set_user_email<'a>(
+        &'a self,
+        id: UserId,
+        email: &'a Email,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>> {
+        let mut guard = self.lock();
+        let state = &mut *guard;
+        if state.live_user(id).is_none() {
+            return ready(Ok(None));
+        }
+        // CRD-6, STO-3: the check of the unique address comes before the first write.
+        let wanted = Some(email.as_str().to_lowercase());
+        let taken = state
+            .users
+            .values()
+            .any(|other| other.user.id != id && normalized(other.user.email.as_ref()) == wanted);
+        if taken {
+            return ready(Err(StoreError::Constraint));
+        }
+        if let Some(row) = state.users.get_mut(&id) {
+            row.user.email = Some(email.clone());
+            row.user.email_verified_at = Some(at);
+        }
+        for link in [
+            ChallengePurpose::EmailChangeVerify,
+            ChallengePurpose::EmailChangeApprove,
+        ] {
+            expire_user_challenges(state, id, link, at);
+        }
+        let revoked: Vec<SessionId> = state
+            .sessions
+            .values()
+            .filter(|row| row.session.user_id == id)
+            .map(|row| row.session.id)
+            .collect();
+        for session in &revoked {
+            state.sessions.remove(session);
+        }
+        state.devices.retain(|_, device| device.user_id != id);
+        let devices = &state.devices;
+        state.pending.retain(|_, pending| {
+            pending
+                .known_device
+                .is_none_or(|device| devices.contains_key(&device))
+        });
+        ready(Ok(Some(revoked)))
+    }
 }
 
 impl CredentialStore for MemoryStore {

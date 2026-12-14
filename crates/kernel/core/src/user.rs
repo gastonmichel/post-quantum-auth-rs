@@ -1,6 +1,6 @@
 //! The user row of the kernel and its repository trait (STO-2).
 
-use pqauth_types::{Email, Timestamp, UserId};
+use pqauth_types::{Email, SessionId, Timestamp, UserId};
 
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
 use crate::store::StoreError;
@@ -67,4 +67,19 @@ pub trait UserStore: MaybeSend + MaybeSync {
     /// `id` exists. Gives [`StoreError::Constraint`], and writes nothing, if a foreign
     /// key with `ON DELETE RESTRICT` refuses the delete.
     fn purge_user(&self, id: UserId) -> BoxFuture<'_, Result<bool, StoreError>>;
+
+    /// Writes `email` as the address of the user `id`, verified at `at` (CRD-6). One batch
+    /// (STO-3).
+    ///
+    /// The batch also ends at `at` each open link of an email change of the user, and it
+    /// deletes the sessions and the known devices of the user. Gives the identifiers of the
+    /// deleted sessions. Gives `None`, and writes nothing, if no user `id` that is not
+    /// deleted exists. Gives [`StoreError::Constraint`], and writes nothing, when a
+    /// different user has the address.
+    fn set_user_email<'a>(
+        &'a self,
+        id: UserId,
+        email: &'a Email,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>>;
 }

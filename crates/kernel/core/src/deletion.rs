@@ -1,4 +1,5 @@
-//! The soft delete, the restore and the purge of a user (STO-19, CRD-10).
+//! The soft delete, the restore and the purge of a user (STO-19, CRD-10), and the email
+//! change by the application (CRD-6).
 //!
 //! These are server-side functions. pqauth has no route that a user can call to
 //! delete the account. The application calls a function when all of its own
@@ -6,15 +7,18 @@
 
 use core::time::Duration;
 
-use pqauth_types::{Timestamp, UserId};
+use pqauth_types::{Email, MessageId, Timestamp, UserId};
 
 use crate::auth::Auth;
 use crate::context::{Caller, Cx};
 use crate::contracts::KernelEvent;
 use crate::error::{AuthError, ErrorCode};
 use crate::hooks::{user_deleting, user_purging};
-use crate::kernel::{after, now};
+use crate::events::{Event, EventKind, Outcome, record};
+use crate::kernel::{after, new_id, now};
+use crate::mail::{EmailChangeCause, EmailChanged, OutboundEmail};
 use crate::sessions::emit;
+use crate::sign_in::send_mail;
 use crate::store::StoreError;
 use crate::user::TableRows;
 
@@ -163,6 +167,61 @@ impl Users<'_> {
             Err(error) => return Err(error.into()),
         }
         emit(&cx, &KernelEvent::UserPurged(plan.user)).await;
+        Ok(())
+    }
+
+    /// Writes `email` as the verified address of the user `user` (CRD-6).
+    ///
+    /// Call this function when the user lost the old mailbox and the application verified
+    /// the user by its own means. One batch writes the address, ends each open link of an
+    /// email change, and deletes the sessions and the known devices of the user. Then the
+    /// kernel records the audit event `email_changed` and sends the `EmailChanged` notice to
+    /// the old address and to the new address. This function does not validate the text
+    /// of the address.
+    ///
+    /// # Errors
+    ///
+    /// Returns `not_found` for an unknown or a deleted user, `already_exists` when a
+    /// different user has the address, `unavailable` with no mailer, or an internal error.
+    pub async fn set_email(&self, user: UserId, email: Email) -> Result<(), AuthError> {
+        let cx = Cx::new(self.auth, Caller::default());
+        let store = self.auth.store();
+        let Some(found) = store.find_user(user).await? else {
+            return Err(AuthError::new(ErrorCode::NotFound));
+        };
+        // ADP-20: the notices go after the write. Thus the mailer must exist before it.
+        if self.auth.mailer().is_none() {
+            return Err(AuthError::new(ErrorCode::Unavailable));
+        }
+        let at = now(self.auth)?;
+        let revoked = match store.set_user_email(user, &email, at).await {
+            Ok(Some(revoked)) => revoked,
+            Ok(None) => return Err(AuthError::new(ErrorCode::NotFound)),
+            Err(StoreError::Constraint) => return Err(AuthError::new(ErrorCode::AlreadyExists)),
+            Err(error) => return Err(error.into()),
+        };
+        for session in revoked {
+            emit(&cx, &KernelEvent::SessionRevoked(session)).await;
+        }
+        record(
+            &cx,
+            Event::new(EventKind::EmailChanged, Outcome::Success).subject(user),
+        )
+        .await;
+        let recipients = found.email.clone().into_iter().chain([email.clone()]);
+        for to in recipients {
+            let message = EmailChanged {
+                to,
+                locale: cx.caller().locale.clone(),
+                message_id: new_id(self.auth, at, MessageId::new)?,
+                display_name: found.name.clone(),
+                old_address: found.email.clone().unwrap_or_else(|| email.clone()),
+                new_address: email.clone(),
+                cause: EmailChangeCause::Administrator,
+                occurred_at: at,
+            };
+            send_mail(&cx, OutboundEmail::EmailChanged(message))?;
+        }
         Ok(())
     }
 }

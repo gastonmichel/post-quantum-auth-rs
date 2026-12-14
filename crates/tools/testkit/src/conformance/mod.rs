@@ -92,6 +92,7 @@ pub const CASES: &[&str] = &[
     "sto_18_a_user_with_null_columns_reads_back_with_none",
     "sto_19_find_user_gives_none_for_a_deleted_user",
     "sto_2_find_user_gives_none_for_an_unknown_user",
+    "crd_6_set_user_email_writes_the_address_and_revokes_the_user",
     "sto_15_find_session_gives_the_session_and_its_user",
     "sto_18_a_session_with_null_columns_reads_back_with_none",
     "ses_2_find_session_gives_none_at_the_idle_limit",

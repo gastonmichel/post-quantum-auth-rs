@@ -1,11 +1,11 @@
 {
-  "db_name": "SQLite",
-  "query": "-- Reads the pending email change of a user with the current address (CRD-6, STO-3). The\n-- batch of answer_email_change runs it in a write transaction. Thus the answers to the two\n-- links run one after the other. A change of a deleted user gives no row (STO-19).\n-- Parameters: ? the user.\nSELECT\n    p.email, p.email_normalized, p.verify_challenge_id, p.approve_challenge_id,\n    p.session_id, u.email AS old_email\nFROM pqauth_pending_email_changes AS p\nJOIN pqauth_users AS u ON u.id = p.user_id\nJOIN pqauth_principals AS pr ON pr.id = p.user_id\nWHERE p.user_id = ? AND pr.deleted_at IS NULL\n",
+  "db_name": "PostgreSQL",
+  "query": "-- Locks the pending email change of a user, and reads it with the current address (CRD-6,\n-- STO-3). The batch of answer_email_change runs it first. Thus the answers to the two links\n-- run one after the other. A change of a deleted user gives no row (STO-19).\n-- Parameters: $1 the user.\nSELECT\n    p.email, p.verify_challenge_id, p.approve_challenge_id,\n    p.session_id, u.email AS old_email\nFROM pqauth_pending_email_changes AS p\nJOIN pqauth_users AS u ON u.id = p.user_id\nJOIN pqauth_principals AS pr ON pr.id = p.user_id\nWHERE p.user_id = $1 AND pr.deleted_at IS NULL\nFOR UPDATE OF p\n",
   "describe": {
     "columns": [
       {
-        "name": "email",
         "ordinal": 0,
+        "name": "email",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -15,20 +15,9 @@
         }
       },
       {
-        "name": "email_normalized",
         "ordinal": 1,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "pqauth_pending_email_changes",
-            "name": "email_normalized"
-          }
-        }
-      },
-      {
         "name": "verify_challenge_id",
-        "ordinal": 2,
-        "type_info": "Text",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "pqauth_pending_email_changes",
@@ -37,9 +26,9 @@
         }
       },
       {
+        "ordinal": 2,
         "name": "approve_challenge_id",
-        "ordinal": 3,
-        "type_info": "Text",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "pqauth_pending_email_changes",
@@ -48,9 +37,9 @@
         }
       },
       {
+        "ordinal": 3,
         "name": "session_id",
-        "ordinal": 4,
-        "type_info": "Text",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "pqauth_pending_email_changes",
@@ -59,8 +48,8 @@
         }
       },
       {
+        "ordinal": 4,
         "name": "old_email",
-        "ordinal": 5,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,10 +60,11 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Left": [
+        "Uuid"
+      ]
     },
     "nullable": [
-      false,
       false,
       false,
       true,
@@ -82,5 +72,5 @@
       true
     ]
   },
-  "hash": "e92d578c520a90305948113ddd2ac2d9b29d7c7071a5ac07f0d46c20bb5929b5"
+  "hash": "f042487b4cc65a1ad4894a087f60da654380639ebd55b8c53e4f66bd8a1cd233"
 }
