@@ -15,7 +15,7 @@ use pqauth_types::Secret;
 use support::{MailFeature, NoDescriptionFeature};
 
 /// A builder with all the necessary items except the root key.
-fn without_key(ports: &TestPorts) -> AuthBuilder<BaseUrl, WithStore> {
+fn without_key(ports: &TestPorts) -> AuthBuilder<BaseUrl, WithStore<MemoryStore>> {
     Auth::builder()
         .base_url(fixtures::BASE_URL)
         .unwrap()
@@ -30,7 +30,7 @@ fn counters(ports: &TestPorts) -> MemoryKeyValue {
     MemoryKeyValue::new(std::sync::Arc::new(ports.clock.clone()))
 }
 
-fn problems(builder: AuthBuilder<BaseUrl, WithStore>) -> Vec<ConfigProblem> {
+fn problems(builder: AuthBuilder<BaseUrl, WithStore<MemoryStore>>) -> Vec<ConfigProblem> {
     match builder.build() {
         Ok(_) => panic!("the builder accepted an incorrect configuration"),
         Err(error) => error.problems().to_vec(),
@@ -282,7 +282,7 @@ impl pqauth_core::SqlCounters for RecordingCounters {
     }
 }
 
-fn without_counters(ports: &TestPorts) -> AuthBuilder<BaseUrl, WithStore> {
+fn without_counters(ports: &TestPorts) -> AuthBuilder<BaseUrl, WithStore<MemoryStore>> {
     Auth::builder()
         .base_url(fixtures::BASE_URL)
         .unwrap()

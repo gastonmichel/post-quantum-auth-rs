@@ -143,7 +143,9 @@ impl Default for TestPorts {
 /// # Errors
 ///
 /// Returns the error of [`AuthBuilder::base_url`]. The fixture base URL is valid.
-pub fn builder(ports: &TestPorts) -> Result<AuthBuilder<BaseUrl, WithStore>, ConfigError> {
+pub fn builder(
+    ports: &TestPorts,
+) -> Result<AuthBuilder<BaseUrl, WithStore<MemoryStore>>, ConfigError> {
     Ok(Auth::builder()
         .base_url(fixtures::BASE_URL)?
         .store(ports.store.clone())

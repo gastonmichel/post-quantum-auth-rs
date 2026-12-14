@@ -329,8 +329,11 @@ pub struct BaseUrl(Origin);
 #[derive(Debug)]
 pub struct NoStore;
 
-/// The typestate of a builder with a store.
-pub struct WithStore(Arc<dyn Store>);
+/// The typestate of a builder with a store of the type `T`.
+///
+/// The builder keeps the type of the store. Thus the facade method of a feature can
+/// require that the store implements the repository trait of that feature (STO-2).
+pub struct WithStore<T>(T);
 
 /// The builder of [`Auth`] (ARC-10).
 pub struct AuthBuilder<U, S> {
@@ -569,12 +572,21 @@ impl<S> AuthBuilder<NoBaseUrl, S> {
 impl<U> AuthBuilder<U, NoStore> {
     /// Sets the store: the implementation of the kernel repository traits.
     #[must_use]
-    pub fn store(self, store: impl Store) -> AuthBuilder<U, WithStore> {
-        self.with(|base_url, NoStore| (base_url, WithStore(Arc::new(store))))
+    pub fn store<T: Store>(self, store: T) -> AuthBuilder<U, WithStore<T>> {
+        self.with(|base_url, NoStore| (base_url, WithStore(store)))
     }
 }
 
-impl AuthBuilder<BaseUrl, WithStore> {
+impl<U, T> AuthBuilder<U, WithStore<T>> {
+    /// Gives the store. The facade method of a feature gives this store to the feature (STO-2).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn store_value(&self) -> &T {
+        &self.store.0
+    }
+}
+
+impl<T: Store> AuthBuilder<BaseUrl, WithStore<T>> {
     /// Validates the configuration and makes the [`Auth`] handle.
     ///
     /// # Errors
@@ -654,7 +666,7 @@ impl AuthBuilder<BaseUrl, WithStore> {
         Ok(Auth(Arc::new(Inner {
             base_url: self.base_url.0,
             keyring,
-            store: self.store.0,
+            store: Arc::new(self.store.0),
             runtime,
             entropy,
             mailer: self.mailer,
