@@ -102,7 +102,8 @@ pub struct Request<'a> {
     pub path: &'a str,
     /// The query as it goes on the wire, with no `?`. Give an empty string for no query.
     pub query: &'a str,
-    /// The headers to sign. Each item is a name and a value. Include `host`.
+    /// The headers to sign. Each item is a name and a value. Include exactly
+    /// one `host` header.
     pub headers: &'a [(&'a str, &'a str)],
     /// The body, or its digest.
     pub payload: Payload<'a>,
@@ -179,6 +180,9 @@ pub enum SigningError {
     ReservedHeader,
     /// The query has a `%` that two hexadecimal digits do not follow.
     MalformedQuery,
+    /// The request does not have exactly one `host` header with a value that
+    /// is not empty. The name of the header can have any case.
+    HostHeader,
 }
 
 /// Calculates the headers that sign `request` with Signature Version 4.
@@ -199,12 +203,23 @@ pub fn sign(
     });
 
     let mut headers: Vec<(String, String)> = Vec::new();
+    let mut hosts = 0_usize;
     for (name, value) in request.headers {
         let name = name.to_ascii_lowercase();
         if RESERVED.contains(&name.as_str()) {
             return Err(SigningError::ReservedHeader);
         }
-        push_header(&mut headers, name, &trim_value(value));
+        let value = trim_value(value);
+        if name == "host" {
+            if value.is_empty() {
+                return Err(SigningError::HostHeader);
+            }
+            hosts += 1;
+        }
+        push_header(&mut headers, name, &value);
+    }
+    if hosts != 1 {
+        return Err(SigningError::HostHeader);
     }
     headers.push(("x-amz-date".to_owned(), amz_date.clone()));
     if params.content_sha256_header {
@@ -517,6 +532,42 @@ mod tests {
         let text = format!("{signed:?}");
         assert!(!text.contains(TOKEN), "{text}");
         assert!(text.contains("authorization"), "{text}");
+    }
+
+    #[test]
+    fn adp_18_sigv4_a_request_without_exactly_one_host_header_is_refused() {
+        let cases: [&[(&str, &str)]; 5] = [
+            &[],
+            &[("X-Test", "a")],
+            &[("Host", "a.example"), ("host", "b.example")],
+            &[("Host", "")],
+            &[("HOST", "   ")],
+        ];
+        for headers in cases {
+            assert_eq!(
+                sign(
+                    &request(headers, Payload::Bytes(b"")),
+                    &params(),
+                    &credentials()
+                )
+                .map(|_| ()),
+                Err(SigningError::HostHeader),
+                "{headers:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn adp_18_sigv4_one_host_header_with_any_case_is_accepted() {
+        let headers = [("hOsT", "example.amazonaws.com")];
+        assert!(
+            sign(
+                &request(&headers, Payload::Bytes(b"")),
+                &params(),
+                &credentials()
+            )
+            .is_ok()
+        );
     }
 
     #[test]
