@@ -26,6 +26,7 @@ postgres = ["dep:pqauth-store-postgres"]
 sqlite = ["dep:pqauth-store-sqlite"]
 
 [dev-dependencies]
+pqauth-http = { path = "../kernel/http", version = "0.0.0" }
 pqauth-testkit.workspace = true
 
 [lints]

@@ -132,13 +132,25 @@ struct Inner {
 pub struct Auth(Arc<Inner>);
 
 impl Auth {
-    /// Starts a builder. This builder does not require a sign-in method.
+    /// Starts a builder.
     ///
-    /// The supported builder is `pqauth::Auth::builder` in the facade (WS-3, ARC-4).
-    /// The kernel tests and the feature crates use this internal builder.
-    #[doc(hidden)]
+    /// If no feature gives a sign-in method, `build` gives
+    /// [`ConfigProblem::NoSignInMethod`] with the names of [`SIGN_IN_FEATURES`] (WS-3).
     #[must_use]
     pub fn builder() -> AuthBuilder<NoBaseUrl, NoStore> {
+        AuthBuilder {
+            sign_in_features: Some(SIGN_IN_FEATURES),
+            ..Self::builder_unchecked()
+        }
+    }
+
+    /// Starts a builder that does not do the sign-in method check (WS-3).
+    ///
+    /// A test that makes an `Auth` value with no feature uses this constructor. It is
+    /// not part of the supported API.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn builder_unchecked() -> AuthBuilder<NoBaseUrl, NoStore> {
         AuthBuilder {
             base_url: NoBaseUrl,
             store: NoStore,
@@ -324,6 +336,9 @@ pub struct NoBaseUrl;
 /// The typestate of a builder with a base URL.
 #[derive(Debug)]
 pub struct BaseUrl(Origin);
+
+/// The names of the facade features that give a sign-in method (WS-3).
+pub const SIGN_IN_FEATURES: &[&str] = &["credentials"];
 
 /// The typestate of a builder with no store.
 #[derive(Debug)]
@@ -531,18 +546,6 @@ impl<U, S> AuthBuilder<U, S> {
     #[must_use]
     pub fn retention_time(mut self, time: Duration) -> Self {
         self.retention_time = Some(time);
-        self
-    }
-
-    /// Makes a sign-in method necessary (WS-3). The facade calls this method.
-    ///
-    /// Then `build` gives [`ConfigProblem::NoSignInMethod`] with `features` if no
-    /// feature holds a first factor. `features` are the names of the facade
-    /// features that give a sign-in method.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn require_sign_in_method(mut self, features: &'static [&'static str]) -> Self {
-        self.sign_in_features = Some(features);
         self
     }
 

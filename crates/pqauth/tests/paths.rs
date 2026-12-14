@@ -56,6 +56,11 @@ type Configuration = (
     TokenDigest,
 );
 
+/// Names the trait of the method `credentials`, in the crate root and in the prelude (ARC-4).
+#[cfg(feature = "credentials")]
+#[allow(dead_code, reason = "the function only names the trait")]
+fn credentials_method<B: pqauth::CredentialsExt + pqauth::prelude::CredentialsExt>() {}
+
 #[test]
 fn ws_3_the_facade_gives_the_kernel_store_items_in_pqauth_store() {
     let error: AuthError = StoreError::Unavailable.into();
