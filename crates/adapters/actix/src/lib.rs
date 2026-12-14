@@ -1,18 +1,43 @@
 //! The actix-web adapter of pqauth (ADP-4).
 //!
 //! The crate contains the helper that mounts the service of `pqauth-http` in
-//! an actix-web `App`.
+//! an actix-web `App`, the session middleware, the extractors of the session
+//! and of the client address, and their rejection type. A rejection is the
+//! same problem document that the auth routes return.
 //!
 //! ```text
 //! HttpServer::new(move || {
 //!     App::new()
+//!         .wrap(pqauth_actix::middleware(auth.clone()))
+//!         .app_data(web::Data::new(auth.clone()))
 //!         .service(pqauth_actix::scope("/auth", auth.clone()))
+//!         .route("/api/me", web::get().to(me))
 //! })
+//!
+//! async fn me(session: pqauth_actix::Session) -> impl Responder { … }
 //! ```
 //!
 //! actix-web does not use tower, and it has its own HTTP types. Thus the
 //! adapter converts the request to the `http` types, calls the same
 //! [`AuthService`], and converts the response back.
+//!
+//! The extractors have the same names and the same semantics as the
+//! extractors of the axum adapter. They get the [`AuthService`] from the app
+//! data `web::Data<AuthService>`.
+//!
+//! The scope and the extractors get the socket peer address of the request
+//! (ADP-4, ADP-8). If the request has no peer address, they read a
+//! [`PeerAddress`] that the application put in the request extensions. If the
+//! request has neither, the client address is unknown.
+//!
+//! The session extractors read the [`ResolvedSession`] that the session
+//! middleware of [`middleware`] puts in the request extensions (ADP-1). If the
+//! extensions contain no session, the request has no session. If the request
+//! failed the cross-site check of the middleware, `Session` and `Fresh` give
+//! the problem `origin_not_allowed`.
+//!
+//! The adapter writes and parses no cookie itself. `pqauth-http` writes the
+//! `Set-Cookie` headers, and the adapter copies them (DEP-2).
 #![cfg_attr(
     test,
     allow(
@@ -23,19 +48,23 @@
     )
 )]
 
-use actix_web::http::StatusCode;
-use actix_web::http::header::{HeaderName, HeaderValue};
-use actix_web::web::{self, Bytes};
 use core::convert::Infallible;
-use core::future::{Ready, ready};
+use core::future::{Future, Ready, ready};
 use core::net::IpAddr;
+use core::pin::Pin;
+use core::task::{Context, Poll};
+use std::rc::Rc;
 
-use actix_web::dev::Payload;
+use actix_web::body::{EitherBody, MessageBody};
+use actix_web::dev::{Payload, Service, ServiceRequest, ServiceResponse, Transform};
+use actix_web::http::StatusCode;
+use actix_web::http::header::{HeaderMap, HeaderName, HeaderValue, SET_COOKIE};
+use actix_web::web::{self, Bytes};
 use actix_web::{FromRequest, HttpMessage as _, HttpRequest, HttpResponse, ResponseError, Scope};
 use pqauth_core::route::Requirement;
 use pqauth_core::session::ResolvedSession;
 use pqauth_core::{AuthError, ErrorCode};
-use pqauth_http::{AuthBody, AuthService, Buffered, OriginRefused, PeerAddress};
+use pqauth_http::{AuthBody, AuthLayer, AuthService, Buffered, OriginRefused, PeerAddress};
 
 /// Gives the scope that mounts the auth routes under `path` (ADP-4).
 ///
@@ -298,5 +327,159 @@ impl FromRequest for ClientAddress {
             Self(parts(request, request.path()).and_then(|parts| service.client_address(&parts)))
         });
         ready(address.ok_or_else(|| Rejection::new(request, &AuthError::new(ErrorCode::Internal))))
+    }
+}
+
+/// Gives the session middleware to put on the `App` with `App::wrap` (ADP-1, ADP-4).
+///
+/// The middleware resolves the session one time for each request. The
+/// session extractors then read the session that it stores in the request
+/// extensions. The middleware uses the [`AuthLayer`] of `pqauth-http`. Thus
+/// it has the same behavior as the layer of the axum adapter:
+///
+/// - It applies the cross-site check of the auth routes to an unsafe method
+///   with a cookie credential. If the check fails, it stores no session.
+/// - If a failure stops the resolve of the session, it gives the problem
+///   document of a route, and it does not call the route.
+/// - It sets the session cookie of an extended session again, or it clears a
+///   stale session cookie. A session cookie that the route sets stays.
+#[must_use]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the same argument as `scope`, as ADP-4 shows it"
+)]
+pub fn middleware(service: AuthService) -> Middleware {
+    Middleware {
+        layer: AuthLayer::new(&service),
+    }
+}
+
+/// The session middleware that [`middleware`] gives (ADP-1, ADP-4).
+#[derive(Debug, Clone)]
+pub struct Middleware {
+    layer: AuthLayer,
+}
+
+impl<S, B> Transform<S, ServiceRequest> for Middleware
+where
+    S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = actix_web::Error> + 'static,
+    B: MessageBody + 'static,
+{
+    type Response = ServiceResponse<EitherBody<B>>;
+    type Error = actix_web::Error;
+    type Transform = MiddlewareService<S>;
+    type InitError = ();
+    type Future = Ready<Result<MiddlewareService<S>, ()>>;
+
+    fn new_transform(&self, service: S) -> Self::Future {
+        ready(Ok(MiddlewareService {
+            layer: self.layer.clone(),
+            inner: Rc::new(service),
+        }))
+    }
+}
+
+/// The service of the [`Middleware`] (ADP-1, ADP-4).
+#[derive(Debug)]
+pub struct MiddlewareService<S> {
+    layer: AuthLayer,
+    inner: Rc<S>,
+}
+
+impl<S, B> Service<ServiceRequest> for MiddlewareService<S>
+where
+    S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = actix_web::Error> + 'static,
+    B: MessageBody + 'static,
+{
+    type Response = ServiceResponse<EitherBody<B>>;
+    type Error = actix_web::Error;
+    type Future = Pin<Box<dyn Future<Output = Result<Self::Response, actix_web::Error>>>>;
+
+    fn poll_ready(&self, cx: &mut Context<'_>) -> Poll<Result<(), actix_web::Error>> {
+        self.inner.poll_ready(cx)
+    }
+
+    fn call(&self, request: ServiceRequest) -> Self::Future {
+        let mut probe = tower_layer::Layer::layer(&self.layer, Probe);
+        let inner = Rc::clone(&self.inner);
+        Box::pin(async move {
+            let Some(parts) = parts(request.request(), request.path()) else {
+                let response = inner.call(request).await?;
+                return Ok(response.map_into_left_body());
+            };
+            let probed =
+                tower_service::Service::call(&mut probe, http::Request::from_parts(parts, ()));
+            let reply = match probed.await {
+                Ok(reply) => reply,
+                Err(never) => match never {},
+            };
+            // A probe response that is not marked is the problem of the layer (ADP-1).
+            if reply.extensions().get::<Passed>().is_none() {
+                let response = request.into_response(respond(reply));
+                return Ok(response.map_into_right_body());
+            }
+            let (head, _) = reply.into_parts();
+            if let Some(session) = head.extensions.get::<ResolvedSession>() {
+                request.extensions_mut().insert(session.clone());
+            }
+            if let Some(refused) = head.extensions.get::<OriginRefused>() {
+                request.extensions_mut().insert(*refused);
+            }
+            let mut response = inner.call(request).await?;
+            add_cookies(response.headers_mut(), &head.headers);
+            Ok(response.map_into_left_body())
+        })
+    }
+}
+
+/// Adds each `Set-Cookie` of the layer to the headers of the route (ADP-1).
+///
+/// The layer sets only the session cookie. If the route sets a cookie with
+/// the same name, the cookie of the route stays the last one, and the
+/// adapter does not add the cookie of the layer.
+fn add_cookies(route: &mut HeaderMap, layer: &http::HeaderMap) {
+    for cookie in layer.get_all(http::header::SET_COOKIE) {
+        let bytes = cookie.as_bytes();
+        let name = bytes
+            .iter()
+            .position(|byte| *byte == b'=')
+            .and_then(|end| bytes.get(..=end))
+            .unwrap_or(bytes);
+        let route_sets_it = route
+            .get_all(SET_COOKIE)
+            .any(|header| header.as_bytes().starts_with(name));
+        if !route_sets_it && let Ok(value) = HeaderValue::from_bytes(bytes) {
+            route.append(SET_COOKIE, value);
+        }
+    }
+}
+
+/// The inner service of the [`AuthLayer`] in the [`Middleware`] (ADP-1, ADP-4).
+///
+/// The layer calls the probe in place of the route. The probe gives back the
+/// request extensions that the layer set, in a response marked with
+/// [`Passed`]. The middleware then calls the route of actix-web.
+#[derive(Debug, Clone, Copy)]
+struct Probe;
+
+/// The mark of a response of the [`Probe`].
+#[derive(Debug, Clone, Copy)]
+struct Passed;
+
+impl tower_service::Service<http::Request<()>> for Probe {
+    type Response = http::Response<AuthBody>;
+    type Error = Infallible;
+    type Future = Ready<Result<http::Response<AuthBody>, Infallible>>;
+
+    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, request: http::Request<()>) -> Self::Future {
+        let (parts, ()) = request.into_parts();
+        let mut response = http::Response::new(AuthBody::empty());
+        *response.extensions_mut() = parts.extensions;
+        response.extensions_mut().insert(Passed);
+        ready(Ok(response))
     }
 }

@@ -190,7 +190,7 @@ fn adp_4_the_scope_helper_mounts_the_routes_under_the_scope_path() {
 /// Gives the routes of an application with the extractors, as ADP-4 shows them.
 ///
 /// The extractors get the [`AuthService`] from the app data `web::Data<AuthService>`.
-fn app(world: &World) -> impl FnOnce(&mut web::ServiceConfig) {
+fn app(world: &World) -> impl FnOnce(&mut web::ServiceConfig) + use<> {
     async fn session(session: pqauth_actix::Session) -> String {
         session.0.user.id.to_string()
     }
@@ -328,4 +328,198 @@ fn adp_8_the_socket_peer_address_wins_over_a_peer_address_that_the_application_s
     let request = request("/address").peer_addr(peer("198.51.100.7"));
     let (_, _, body) = send!(storing!(set).configure(app(&world)), request);
     assert_eq!(String::from_utf8(body).unwrap(), "198.51.100.7");
+}
+
+/// Gives a request for `path` with the session cookie of [`TOKEN`].
+fn with_cookie(path: &str) -> TestRequest {
+    request(path).insert_header(("cookie", format!("__Host-pqauth.session={TOKEN}")))
+}
+
+/// Gives an `App` with the session middleware of `world`, as ADP-4 shows it.
+fn with_middleware(
+    world: &World,
+) -> App<
+    impl actix_web::dev::ServiceFactory<
+        actix_web::dev::ServiceRequest,
+        Config = (),
+        Response = actix_web::dev::ServiceResponse<impl actix_web::body::MessageBody + use<>>,
+        Error = actix_web::Error,
+        InitError = (),
+    > + use<>,
+> {
+    App::new()
+        .wrap(pqauth_actix::middleware(world.service.clone()))
+        .configure(app(world))
+}
+
+#[test]
+fn adp_4_the_middleware_gives_the_session_of_the_cookie_to_the_session_extractor() {
+    let world = World::new(ClientAddressSource::Socket);
+    world.session();
+    let (status, _, body) = send!(with_middleware(&world), with_cookie("/session"));
+    let user = fixtures::user_id(1).to_string();
+    assert_eq!((status, body), (200, user.into_bytes()));
+}
+
+#[test]
+fn adp_4_with_the_middleware_and_no_cookie_the_session_extractor_gives_the_401_problem() {
+    let world = World::new(ClientAddressSource::Socket);
+    world.session();
+    let expected = route(&world, "/v1/devices");
+    assert_eq!(code(&expected.2), "unauthenticated");
+    assert_eq!(
+        send!(with_middleware(&world), request("/session")),
+        expected
+    );
+}
+
+#[test]
+fn adp_4_with_the_middleware_fresh_rejects_an_old_session_with_the_403_problem() {
+    let world = World::new(ClientAddressSource::Socket);
+    world.session();
+    let (status, _, _) = send!(with_middleware(&world), with_cookie("/fresh"));
+    assert_eq!(status, 200);
+    world.advance(Duration::from_mins(16));
+    let (status, _, body) = send!(with_middleware(&world), with_cookie("/fresh"));
+    assert_eq!(status, 403);
+    assert_eq!(code(&body), "reauthentication_required");
+}
+
+/// Gives a cross-site `POST` request for `path` with the session cookie of [`TOKEN`] (API-5).
+fn cross_site_post(path: &str) -> TestRequest {
+    with_cookie(path)
+        .method(actix_web::http::Method::POST)
+        .insert_header(("origin", "https://evil.example"))
+        .insert_header(("sec-fetch-site", "cross-site"))
+}
+
+#[test]
+fn adp_1_after_a_failed_cross_site_check_the_session_extractors_give_origin_not_allowed() {
+    async fn session(session: pqauth_actix::Session) -> String {
+        session.0.user.id.to_string()
+    }
+    async fn optional(session: pqauth_actix::OptionalSession) -> String {
+        session
+            .0
+            .map_or_else(String::new, |s| s.user.id.to_string())
+    }
+    async fn fresh(_: pqauth_actix::Fresh) -> &'static str {
+        "fresh"
+    }
+    let world = World::new(ClientAddressSource::Socket);
+    world.session();
+    let app = || {
+        App::new()
+            .wrap(pqauth_actix::middleware(world.service.clone()))
+            .app_data(web::Data::new(world.service.clone()))
+            .route("/session", web::post().to(session))
+            .route("/optional", web::post().to(optional))
+            .route("/fresh", web::post().to(fresh))
+    };
+    let mut sign_out = http::Request::builder()
+        .method("DELETE")
+        .uri("/v1/session")
+        .header("x-request-id", "req_actix")
+        .header("cookie", format!("__Host-pqauth.session={TOKEN}"))
+        .header("origin", "https://evil.example")
+        .header("sec-fetch-site", "cross-site")
+        .body(pqauth_http::Buffered::empty())
+        .unwrap();
+    sign_out
+        .extensions_mut()
+        .insert(PeerAddress(CLIENT.parse().unwrap()));
+    let response = now_or_never(world.service.handle(sign_out)).unwrap();
+    assert_eq!(response.status().as_u16(), 403);
+    let expected = response.into_body().bytes().to_vec();
+    assert_eq!(code(&expected), "origin_not_allowed");
+    let (status, _, body) = send!(app(), cross_site_post("/session"));
+    assert_eq!((status, body), (403, expected.clone()));
+    let (status, _, body) = send!(app(), cross_site_post("/fresh"));
+    assert_eq!((status, body), (403, expected));
+    let (status, _, body) = send!(app(), cross_site_post("/optional"));
+    assert_eq!((status, body), (200, Vec::new()));
+}
+
+/// Gives the `Set-Cookie` headers of `reply`.
+fn set_cookies(reply: &Reply) -> Vec<&str> {
+    reply
+        .1
+        .iter()
+        .filter(|(name, _)| name == "set-cookie")
+        .map(|(_, value)| value.as_str())
+        .collect()
+}
+
+#[test]
+fn ses_1_the_middleware_clears_a_session_cookie_that_gives_no_session() {
+    let world = World::new(ClientAddressSource::Socket);
+    let reply = send!(with_middleware(&world), with_cookie("/optional"));
+    assert_eq!((reply.0, reply.2.clone()), (200, Vec::new()));
+    let cookies = set_cookies(&reply);
+    assert_eq!(cookies.len(), 1);
+    assert!(cookies[0].starts_with("__Host-pqauth.session=;"));
+    assert!(cookies[0].contains("Max-Age=0"));
+}
+
+#[test]
+fn ses_2_the_middleware_does_not_change_the_session_cookie_that_a_route_sets() {
+    async fn sets_cookie() -> actix_web::HttpResponse {
+        actix_web::HttpResponse::Ok()
+            .append_header(("set-cookie", "other=1; Path=/"))
+            .append_header(("set-cookie", "__Host-pqauth.session=pqs_new; Path=/"))
+            .finish()
+    }
+    let world = World::new(ClientAddressSource::Socket);
+    let app = App::new()
+        .wrap(pqauth_actix::middleware(world.service.clone()))
+        .route("/sign-in", web::get().to(sets_cookie));
+    let reply = send!(app, with_cookie("/sign-in"));
+    assert_eq!(reply.0, 200);
+    assert_eq!(
+        set_cookies(&reply),
+        vec!["__Host-pqauth.session=pqs_new; Path=/", "other=1; Path=/"]
+    );
+}
+
+#[test]
+fn adp_1_a_failure_of_the_resolve_gives_the_problem_of_a_route_and_does_not_call_the_route() {
+    async fn not_called() -> actix_web::HttpResponse {
+        panic!("the middleware called the route")
+    }
+    let world = World::new(ClientAddressSource::Socket);
+    world.session();
+    // A clock after the last valid timestamp: the kernel cannot resolve the session.
+    world.advance(Duration::from_hours(400 * 365 * 24 * 1000));
+    let app = App::new()
+        .wrap(pqauth_actix::middleware(world.service.clone()))
+        .route("/api/me", web::get().to(not_called));
+    let (status, headers, body) = send!(app, with_cookie("/api/me"));
+    assert_eq!(status, 500);
+    assert_eq!(code(&body), "internal");
+    assert!(headers.contains(&(
+        "content-type".to_owned(),
+        "application/problem+json".to_owned()
+    )));
+}
+
+#[test]
+fn adp_4_the_scope_stops_at_a_payload_that_is_larger_than_the_body_limit_of_the_service() {
+    let world = World::new(ClientAddressSource::Socket);
+    let limit = world.service.body_limit();
+    let post = |size: usize| {
+        request("/auth/v1/devices")
+            .method(actix_web::http::Method::POST)
+            .insert_header(("content-type", "application/json"))
+            .set_payload(vec![b' '; size])
+    };
+    let scope = || App::new().service(pqauth_actix::scope("/auth", world.service.clone()));
+    let (status, headers, body) = send!(scope(), post(limit + 1));
+    assert_eq!(status, 413);
+    assert_eq!(code(&body), "malformed_request");
+    assert!(headers.contains(&(
+        "content-type".to_owned(),
+        "application/problem+json".to_owned()
+    )));
+    let (status, _, _) = send!(scope(), post(limit));
+    assert_ne!(status, 413);
 }
