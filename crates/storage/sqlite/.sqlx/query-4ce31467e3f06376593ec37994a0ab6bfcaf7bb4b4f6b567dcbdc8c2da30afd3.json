@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the password rows with one pepper version, for auth keys status (CRY-3, CRY-9).\n-- A row with no pepper version is not counted.\n-- Parameters: ? the root key version of the pepper.\nSELECT count(*) AS \"passwords!: i64\" FROM pqauth_passwords WHERE pepper_version = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "passwords!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4ce31467e3f06376593ec37994a0ab6bfcaf7bb4b4f6b567dcbdc8c2da30afd3"
+}

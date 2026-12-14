@@ -25,6 +25,7 @@ pub mod feature;
 pub mod hooks;
 mod kernel;
 pub mod kernel_routes;
+pub mod keys;
 pub mod limits;
 pub mod mail;
 pub mod maintenance;

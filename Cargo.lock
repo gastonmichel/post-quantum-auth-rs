@@ -1322,6 +1322,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqauth-cli"
+version = "0.0.0"
+dependencies = [
+ "pqauth-core",
+ "pqauth-crypto",
+ "pqauth-store-sql",
+ "pqauth-store-sqlite",
+ "pqauth-testkit",
+ "pqauth-types",
+ "sqlx",
+ "tokio",
+]
+
+[[package]]
 name = "pqauth-codec"
 version = "0.0.0"
 dependencies = [
@@ -2452,8 +2466,11 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 name = "xtask"
 version = "0.0.0"
 dependencies = [
+ "pqauth-credentials",
+ "pqauth-http",
  "pqauth-store-postgres",
  "pqauth-store-sqlite",
+ "pqauth-testkit",
  "serde_json",
 ]
 
