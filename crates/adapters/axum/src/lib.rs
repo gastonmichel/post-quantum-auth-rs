@@ -30,6 +30,26 @@
 //! contain no session, the request has no session. If the request failed the
 //! cross-site check of the layer, `Session` and `Fresh` give the problem
 //! `origin_not_allowed`.
+//!
+//! # The `tower-http` feature
+//!
+//! The optional `tower-http` feature gives preconfigured layers of
+//! tower-http (ADP-2). Add the CORS layer of the auth routes with one call:
+//!
+//! ```text
+//! let app = Router::new()
+//!     .nest_service("/auth", pqauth_axum::service(auth.clone()))
+//!     .route("/api/me", get(me))
+//!     .layer(pqauth_axum::layer(auth.clone()))
+//!     .layer(pqauth_axum::cors(&auth));
+//! ```
+//!
+//! - `cors(&auth)` permits only the trusted origins, with credentials.
+//! - `body_limit(&auth)` is an outer body limit with the limit of the service.
+//! - `sensitive_headers()` marks `Authorization`, `Cookie` and `Set-Cookie`.
+//!
+//! The application adds the request id and tracing layers of tower-http
+//! itself. The service does its security checks also without these layers.
 #![cfg_attr(
     test,
     allow(
@@ -244,7 +264,6 @@ fn copy_peer(extensions: &mut Extensions) {
 /// (API-4). It permits the methods of the auth routes and the request
 /// headers that the service reads.
 #[cfg(feature = "tower-http")]
-#[must_use]
 pub fn cors(service: &AuthService) -> tower_http::cors::CorsLayer {
     use axum::http::Method;
     use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
