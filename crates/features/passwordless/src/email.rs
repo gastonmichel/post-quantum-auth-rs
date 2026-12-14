@@ -108,7 +108,7 @@ impl Describe for RequestStatus {
 /// and each path gives the same reply (QA-7). The server sends a `SignInLink` message
 /// only to a known address, or to an unknown address when the application lets
 /// passwordless sign-in create accounts (PWL-3, ARC-13). Over the limit of the recipient,
-/// the server writes no challenge and sends no message (ARC-7).
+/// the server writes no challenge, sends no message and sets no cookie (ARC-7, PWL-1).
 ///
 /// # Errors
 ///
@@ -209,7 +209,9 @@ pub async fn request_email_sign_in(
     });
     reply.effects.accepted = true;
     // PWL-2: the cookie binds the link and the code to the browser that asked for them.
-    if browser {
+    // PWL-1: a request with no written challenge does not change the cookie of the open
+    // challenge. A bearer client still gets a binding, thus the body keeps its shape.
+    if browser && written {
         reply.effects.client_state.push(ClientState {
             name: CHALLENGE_COOKIE,
             value: Some(secret),

@@ -264,3 +264,24 @@ fn pwl_1_the_debug_form_of_the_raw_reply_shows_no_binding() {
     let bytes = format!("{:?}", binding.as_bytes());
     assert!(!text.contains(bytes.trim_matches(['[', ']'])), "{text}");
 }
+
+#[test]
+fn pwl_1_a_request_that_the_limits_refuse_does_not_change_the_cookie() {
+    let world = World::new();
+    world.user(1);
+    let mut browser = Browser::default();
+    for _ in 0..3 {
+        assert_eq!(browser.ask(&world, "user1@example.com").status(), 202);
+        // The limit by client address of the send class is 3 in one minute.
+        world.ports.clock.advance(Duration::from_secs(61));
+    }
+    let cookie = browser.cookie(CHALLENGE_COOKIE).unwrap().to_owned();
+    let token = world.link_token();
+    // ARC-7: the fourth message to one recipient in one hour is over the limit.
+    let response = browser.ask(&world, "user1@example.com");
+    assert_eq!(response.status(), 202);
+    assert!(response.headers().get(http::header::SET_COOKIE).is_none());
+    assert_eq!(browser.cookie(CHALLENGE_COOKIE), Some(cookie.as_str()));
+    // The open link of the third request still operates in this browser.
+    assert_eq!(browser.open_link(&world, &token).status(), 200);
+}
