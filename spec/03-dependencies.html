@@ -45,6 +45,13 @@
   <p><strong>Two zones.</strong> Decided on 2026-12-07. The bans on this page apply to the full tree of the core zone. The core zone is the foundation crates, the kernel crates, the feature crates, the store crates, the runtime crates and the signer crates. The mail crates are also in the core zone (<a href="08-adapters.html#ADP-18">ADP-18</a>).</p>
   <p>The second zone is the adapter crates, the integration crates and the SDK credential adapters. For such a crate, the tree of its framework or of its SDK is exempt from the bans. The application already selected that framework or SDK.</p>
   <p><strong>A third zone for test tools.</strong> Decided on 2026-12-08. The allowlist does not apply to a crate or a tool that only the tests use. Such a crate never comes into the build of an application (<a href="09-assurance.html#QA-13">QA-13</a>).</p>
+  <p>Decided on 2026-12-14, for the adapters of slice 1.2:</p>
+  <ul>
+    <li>The limit on features in the table applies to the features that a pqauth crate names in its own manifest. A framework can enable more features of a shared crate, for example of <code>tokio</code>. The row of the adapter then records these features.</li>
+    <li>Two major versions of one crate in the lockfile are an error of <code>cargo deny</code>. The permitted duplicates have <code>skip</code> entries: <code>http</code> 0.2 (from <code>actix-web</code>) and <code>matchit</code> 0.7 (from <code>worker</code>). A different duplicate stops CI until we make a decision.</li>
+    <li><code>encoding_rs</code> gets a license exception for its BSD-3-Clause part, in the same form as <code>matchit</code>. BSD-3-Clause is not on the general list.</li>
+    <li>The tree of <code>actix-web</code> is approved (32 new crates in the research of 2026-12-14). Each crate of the tree has a version that is 14 days old or more. The adapter work starts only after <code>cargo deny</code> and <code>cargo vet</code> pass on a lockfile with this tree.</li>
+  </ul>
   <p class="alt"><b>Rejected</b> The owner rule for each crate in the lockfile, with named exceptions for transitive crates (the decision of 2026-12-07). The owner rule only for the crates that a supported target compiles. An allowlist that names each transitive crate.</p>
 </article>
 
@@ -75,6 +82,7 @@
     <li><code>url</code> has a mandatory dependency on <code>idna</code>. Thus the core links Unicode data tables.</li>
     <li>The tree of <code>url</code> has more than 20 crates for Unicode data.</li>
   </ul>
+  <p><strong>One exception for <code>chrono</code>.</strong> Decided on 2026-12-14. The <code>worker</code> crate 0.9 depends on <code>chrono</code>, and no feature removes it. Thus <code>chrono</code> can be in the tree only as a dependency of <code>worker</code>, and only the Cloudflare crates get it. A <code>cargo deny</code> rule with <code>wrappers</code> enforces this, and no pqauth code calls <code>chrono</code>. The work on the Cloudflare adapter starts on or after 2026-12-24, when the version of <code>chrono</code> is 14 days old.</p>
   <p class="alt"><b>Rejected</b> First-party code for all these formats in <code>pqauth-codec</code> (the earlier draft, and the recommendation). First-party code for all formats but not for URLs. The <code>time</code> crate and the <code>cookie</code> crate as named exceptions to <a href="#DEP-1">DEP-1</a> (this was the recommendation for that rule). The <code>cookie</code> crate 0.18.3 now, because it brings <code>time</code>. The <code>cookie</code> crate 0.19 after its stable release.</p>
 </article>
 
