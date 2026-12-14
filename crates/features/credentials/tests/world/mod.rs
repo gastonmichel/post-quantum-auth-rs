@@ -412,6 +412,13 @@ impl CredentialStore for Hooked {
         self.inner.find_user_by_email(email)
     }
 
+    fn find_deleted_user_by_email<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<UserId>, StoreError>> {
+        self.inner.find_deleted_user_by_email(email)
+    }
+
     fn create_pending_sign_up<'a>(
         &'a self,
         challenge: &'a Challenge,

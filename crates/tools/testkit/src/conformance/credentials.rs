@@ -1033,3 +1033,36 @@ pub async fn crd_5_complete_password_reset_ends_each_other_reset_link_of_the_use
         .unwrap();
     assert_eq!(expiry_of(&case, 9, reset_purpose).await, 10);
 }
+
+/// CRD-1, STO-19: the statement finds a deleted user by the lowercase form of the address,
+/// and gives `None` for a user that is not deleted and for an unknown address.
+pub async fn crd_1_find_deleted_user_by_email_gives_only_a_deleted_user<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("Ada@Example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let bob = user(2, Some("bob@example.com"));
+    store.create_user(&bob, at(0)).await.unwrap();
+    case.mark_user_deleted(ada.id, at(1)).await;
+    assert_eq!(
+        store
+            .find_deleted_user_by_email(&Email::new("ada@EXAMPLE.com"))
+            .await,
+        Ok(Some(ada.id))
+    );
+    assert_eq!(
+        store
+            .find_deleted_user_by_email(&Email::new("bob@example.com"))
+            .await,
+        Ok(None)
+    );
+    assert_eq!(
+        store
+            .find_deleted_user_by_email(&Email::new("eve@example.com"))
+            .await,
+        Ok(None)
+    );
+}

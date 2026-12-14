@@ -170,6 +170,7 @@ pub const CASES: &[&str] = &[
     "crd_5_replace_user_challenge_leaves_one_open_challenge_of_the_user_and_purpose",
     "crd_5_end_reset_links_ends_the_reset_links_of_the_user_only",
     "crd_5_complete_password_reset_ends_each_other_reset_link_of_the_user",
+    "crd_1_find_deleted_user_by_email_gives_only_a_deleted_user",
     "sto_19_delete_user_marks_the_user_deleted_and_deletes_its_sessions_and_devices",
     "sto_19_restore_user_brings_back_a_deleted_user_and_its_owned_rows",
     "sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user_only",

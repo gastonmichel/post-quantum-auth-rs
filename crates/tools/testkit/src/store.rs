@@ -459,6 +459,21 @@ impl CredentialStore for MemoryStore {
         ready(Ok(found))
     }
 
+    fn find_deleted_user_by_email<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<UserId>, StoreError>> {
+        let state = self.lock();
+        let wanted = Some(email.as_str().to_lowercase());
+        let found = state
+            .users
+            .values()
+            .find(|row| normalized(row.user.email.as_ref()) == wanted)
+            .map(|row| row.user.id)
+            .filter(|id| state.user_is_deleted(*id));
+        ready(Ok(found))
+    }
+
     fn create_pending_sign_up<'a>(
         &'a self,
         challenge: &'a Challenge,

@@ -167,6 +167,13 @@ impl CredentialStore for LosesTheRace {
         self.0.find_user_by_email(email)
     }
 
+    fn find_deleted_user_by_email<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<UserId>, StoreError>> {
+        self.0.find_deleted_user_by_email(email)
+    }
+
     fn create_pending_sign_up<'a>(
         &'a self,
         challenge: &'a Challenge,
@@ -455,4 +462,35 @@ fn arc_7_sign_up_uses_the_configured_recipient_limit() {
     later_sign_up(&world, "ada@example.com");
     later_sign_up(&world, "ada@example.com");
     assert_eq!(world.messages().len(), 1);
+}
+
+#[test]
+fn crd_1_a_sign_up_for_the_address_of_a_deleted_account_sends_no_message_and_emits_an_event() {
+    use pqauth_core::events::{EventKind, Outcome};
+    let sink = pqauth_testkit::MemoryEventSink::new();
+    let world = World::with(|config| config, {
+        let sink = sink.clone();
+        move |builder| builder.event_sink(sink)
+    });
+    let user = world.user(1);
+    world.ports.store.soft_delete_user(user);
+    let fresh = World::new();
+    let body = r#"{"email":"User1@example.com"}"#;
+    let response = Browser::default().post(&world, SIGN_UP, body);
+    let other = Browser::default().post(&fresh, SIGN_UP, body);
+    assert_eq!(response.status(), 202);
+    assert_eq!(world::text(&response), world::text(&other));
+    assert_eq!(world.messages(), []);
+    let events: Vec<_> = sink
+        .events()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::SignUpForDeletedAccount)
+        .collect();
+    let [event] = events.as_slice() else {
+        panic!("the sink does not have one sign_up_for_deleted_account event: {events:?}");
+    };
+    assert_eq!(
+        (event.subject, event.outcome),
+        (Some(user), Outcome::Failure)
+    );
 }
