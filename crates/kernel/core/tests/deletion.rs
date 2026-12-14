@@ -512,3 +512,29 @@ fn plt_2_the_events_of_delete_restore_and_purge_have_the_actor_system() {
     );
     assert!(events.iter().all(|event| event.actor == Actor::System));
 }
+
+#[test]
+fn plt_2_the_events_of_set_email_have_the_actor_system() {
+    let sink = MemoryEventSink::new();
+    let world = World::with(|builder| builder.event_sink(sink.clone()));
+    let user = world.user(1);
+    world.sign_in(user);
+    let before = sink.events().len();
+
+    now_or_never(
+        world
+            .auth
+            .users()
+            .set_email(user, Email::new("new@example.com")),
+    )
+    .unwrap()
+    .unwrap();
+
+    let events = sink.events().split_off(before);
+    let kinds: Vec<EventKind> = events.iter().map(|event| event.kind.clone()).collect();
+    assert!(kinds.contains(&EventKind::EmailChanged), "{kinds:?}");
+    assert!(
+        events.iter().all(|event| event.actor == Actor::System),
+        "{events:?}"
+    );
+}

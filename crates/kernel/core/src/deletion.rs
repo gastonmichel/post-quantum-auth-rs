@@ -10,7 +10,7 @@ use core::time::Duration;
 use pqauth_types::{Email, MessageId, Timestamp, UserId};
 
 use crate::auth::Auth;
-use crate::context::{Caller, Cx};
+use crate::context::Cx;
 use crate::contracts::KernelEvent;
 use crate::error::{AuthError, ErrorCode};
 use crate::events::{Event, EventKind, Outcome, record};
@@ -205,7 +205,7 @@ impl Users<'_> {
     /// Returns `not_found` for an unknown or a deleted user, `already_exists` when a
     /// different user has the address, `unavailable` with no mailer, or an internal error.
     pub async fn set_email(&self, user: UserId, email: Email) -> Result<(), AuthError> {
-        let cx = Cx::new(self.auth, Caller::default());
+        let cx = Cx::system(self.auth);
         let store = self.auth.store();
         let Some(found) = store.find_user(user).await? else {
             return Err(AuthError::new(ErrorCode::NotFound));
