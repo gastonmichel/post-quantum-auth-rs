@@ -94,9 +94,26 @@ impl Command {
         I: IntoIterator<Item = S>,
         S: Into<OsString>,
     {
+        Self::parse_with_prefix(PREFIX, args)
+    }
+
+    /// Parses the arguments of the application with the prefix `prefix` in place of
+    /// `auth`. The application selects the prefix (PLT-3).
+    ///
+    /// Gives `None` if the first argument is not `prefix`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ParseError`] if the arguments start with `prefix` but are not a valid
+    /// auth command.
+    pub fn parse_with_prefix<I, S>(prefix: &str, args: I) -> Result<Option<Self>, ParseError>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<OsString>,
+    {
         let mut args = args.into_iter().map(Into::into);
         match args.next() {
-            Some(first) if first == PREFIX => {}
+            Some(first) if first == prefix => {}
             _ => return Ok(None),
         }
         let words = args
@@ -154,6 +171,17 @@ mod tests {
         assert_eq!(parse(&[]), Ok(None));
         assert_eq!(parse(&["serve"]), Ok(None));
         assert_eq!(parse(&["serve", "auth"]), Ok(None));
+    }
+
+    #[test]
+    fn plt_3_parse_with_prefix_uses_the_prefix_of_the_application() {
+        let parse = |args: &[&str]| Command::parse_with_prefix("identity", args.iter().copied());
+        assert_eq!(
+            parse(&["identity", "migrate"]),
+            Ok(Some(Command::Migrate { plan: false }))
+        );
+        assert_eq!(parse(&["auth", "migrate"]), Ok(None));
+        assert_eq!(parse(&["identity"]), Err(ParseError::MissingCommand));
     }
 
     #[test]
