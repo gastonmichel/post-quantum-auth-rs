@@ -21,6 +21,7 @@ members = [
     "crates/pqauth",
     "crates/tools/testkit",
     "crates/tools/xtask",
+    "crates/features/two-factor",
 ]
 
 [workspace.package]
@@ -67,6 +68,7 @@ pqauth-credentials = { path = "crates/features/credentials", version = "0.0.0" }
 pqauth-store-sql = { path = "crates/kernel/store-sql", version = "0.0.0" }
 pqauth-mail = { path = "crates/mail/core", version = "0.0.0" }
 pqauth-testkit = { path = "crates/tools/testkit", version = "0.0.0" }
+pqauth-two-factor = { path = "crates/features/two-factor", version = "0.0.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -27,6 +27,7 @@ mod join;
 mod maintenance;
 mod principals;
 mod sessions;
+mod two_factor;
 mod users;
 
 pub use challenges::*;
@@ -37,6 +38,7 @@ pub use devices::*;
 pub use maintenance::*;
 pub use principals::*;
 pub use sessions::*;
+pub use two_factor::*;
 pub use users::*;
 
 use pqauth_core::Store;
@@ -205,4 +207,23 @@ pub const CREDENTIAL_CASES: &[&str] = &[
     "crd_6_answer_email_change_ends_each_open_verification_link_of_the_user",
     // The plan counts the password rows (STO-19).
     "sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user_only",
+];
+
+/// The name of each case of `TwoFactorStore` (TFA-3, TFA-4, TFA-8). A store crate with the
+/// two-factor feature must run each one.
+pub const TWO_FACTOR_CASES: &[&str] = &[
+    "tfa_3_write_pending_totp_then_find_gives_the_same_row",
+    "tfa_3_write_pending_totp_replaces_only_a_pending_factor",
+    "tfa_3_activate_totp_needs_a_pending_factor_that_did_not_expire",
+    "tfa_3_accept_totp_step_refuses_a_used_or_earlier_step",
+    "tfa_3_concurrent_accepts_of_one_step_give_one_success",
+    "tfa_4_use_recovery_code_uses_a_code_one_time",
+    "tfa_4_concurrent_uses_of_one_code_give_one_success",
+    "tfa_4_replace_recovery_codes_replaces_the_set_of_an_active_factor",
+    "sto_3_a_set_with_a_duplicate_code_writes_nothing",
+    "tfa_4_concurrent_replacements_leave_one_set",
+    "tfa_8_delete_totp_deletes_the_factor_and_the_codes_of_the_user",
+    "sto_19_the_two_factor_rows_of_a_deleted_user_do_not_operate",
+    "sto_14_deleting_the_principal_deletes_the_two_factor_rows",
+    "sto_19_count_purge_counts_the_two_factor_rows",
 ];

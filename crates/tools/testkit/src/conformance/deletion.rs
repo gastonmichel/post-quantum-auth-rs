@@ -133,7 +133,9 @@ pub async fn sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user
     ]
     .map(|(table, rows)| TableRows { table, rows })
     .to_vec();
-    assert_eq!(store.count_purge(ada.id).await, Ok(Some(expected)));
+    // The entries of a different feature, for example two-factor, follow these entries (STO-2).
+    let plan = store.count_purge(ada.id).await.unwrap().unwrap();
+    assert_eq!(plan.get(..expected.len()), Some(expected.as_slice()));
     assert_eq!(store.count_purge(bob.id).await, Ok(None));
     assert_eq!(store.count_purge(user_id(9)).await, Ok(None));
 }

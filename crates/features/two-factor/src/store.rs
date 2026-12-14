@@ -1,0 +1,188 @@
+//! The repository trait of the two-factor feature (STO-2, STO-12).
+//!
+//! The feature holds no SQL. Each store crate implements this trait with its own SQL
+//! files. Each method is one statement or one batch (STO-3).
+
+use core::fmt;
+
+use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
+use pqauth_core::store::StoreError;
+use pqauth_crypto::mac::Tag;
+use pqauth_crypto::seal::Sealed;
+use pqauth_types::{RecoveryCodeId, Timestamp, UserId};
+
+/// The state of a TOTP factor (TFA-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TotpStatus {
+    /// The user started the enrollment. The server never uses this factor at sign-in.
+    Pending,
+    /// The user confirmed the factor with a valid code.
+    Active,
+}
+
+impl TotpStatus {
+    /// Gives the value of the `status` column.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Active => "active",
+        }
+    }
+
+    /// Gives the status of the value `text` of the `status` column.
+    #[must_use]
+    pub fn from_column(text: &str) -> Option<Self> {
+        match text {
+            "pending" => Some(Self::Pending),
+            "active" => Some(Self::Active),
+            _ => None,
+        }
+    }
+}
+
+/// The hash of a TOTP secret (TFA-2). pqauth has only HMAC-SHA-256.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TotpAlgorithm {
+    /// HMAC-SHA-256.
+    Sha256,
+}
+
+impl TotpAlgorithm {
+    /// Gives the value of the `algorithm` column.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Sha256 => "sha256",
+        }
+    }
+
+    /// Gives the algorithm of the value `text` of the `algorithm` column.
+    #[must_use]
+    pub fn from_column(text: &str) -> Option<Self> {
+        (text == "sha256").then_some(Self::Sha256)
+    }
+}
+
+/// The TOTP factor of a user (the table `pqauth_totp`).
+#[derive(Clone, PartialEq, Eq)]
+pub struct StoredTotp {
+    /// The user.
+    pub user_id: UserId,
+    /// The secret, sealed under `seal/totp-seed` with the user as the row (CRY-6). The
+    /// column `sealed_key_version` holds the key version of the envelope.
+    pub secret: Sealed,
+    /// The hash of the secret (TFA-2).
+    pub algorithm: TotpAlgorithm,
+    /// The state of the factor.
+    pub status: TotpStatus,
+    /// The last time step that the server accepted, if one (TFA-3).
+    pub last_step: Option<u64>,
+    /// The time of the enrollment.
+    pub created_at: Timestamp,
+    /// The time of the confirmation, for an active factor.
+    pub confirmed_at: Option<Timestamp>,
+}
+
+impl fmt::Debug for StoredTotp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StoredTotp")
+            .field("user_id", &self.user_id)
+            .field("secret", &"[REDACTED]")
+            .field("algorithm", &self.algorithm)
+            .field("status", &self.status)
+            .field("last_step", &self.last_step)
+            .field("created_at", &self.created_at)
+            .field("confirmed_at", &self.confirmed_at)
+            .finish()
+    }
+}
+
+/// A new recovery code row (the table `pqauth_recovery_codes`). The row holds the keyed MAC
+/// of the code, never the code (TFA-4, CRY-3).
+#[derive(Debug, Clone, Copy)]
+pub struct NewRecoveryCode {
+    /// The identifier of the row.
+    pub id: RecoveryCodeId,
+    /// The MAC of the code under `mac/recovery-code`, and its key version.
+    pub mac: Tag,
+    /// The time of creation.
+    pub created_at: Timestamp,
+}
+
+/// The repository trait of the two-factor feature (STO-2).
+pub trait TwoFactorStore: MaybeSend + MaybeSync {
+    /// Finds the TOTP factor of the user `user`. One statement. Gives `None` for a user with
+    /// no factor and for a deleted user (STO-19).
+    fn find_totp(&self, user: UserId) -> BoxFuture<'_, Result<Option<StoredTotp>, StoreError>>;
+
+    /// Writes the pending factor `totp` (TFA-3). One statement.
+    ///
+    /// The statement replaces a pending factor of the user. It writes nothing when the user
+    /// has an active factor, and then gives `false`. Gives [`StoreError::Constraint`] when
+    /// the user does not exist.
+    fn write_pending_totp<'a>(
+        &'a self,
+        totp: &'a StoredTotp,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
+    /// Makes the pending factor of the user `user` active, and replaces the recovery codes of
+    /// the user with `codes` (TFA-3, TFA-4). One batch (STO-3).
+    ///
+    /// The batch changes the factor only if it is pending and its `created_at` is after
+    /// `created_after`. It writes `now` as `confirmed_at` and `step` as `last_step`. Then it
+    /// deletes the recovery codes of the user and writes `codes`. Gives `false`, and writes
+    /// nothing, when the factor is not pending or expired. Gives
+    /// [`StoreError::Constraint`], and writes nothing, for a duplicate code.
+    fn activate_totp<'a>(
+        &'a self,
+        user: UserId,
+        step: u64,
+        now: Timestamp,
+        created_after: Timestamp,
+        codes: &'a [NewRecoveryCode],
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
+    /// Records `step` as the last accepted step of the active factor of the user `user`
+    /// (TFA-3). One conditional update.
+    ///
+    /// The update changes the row only if the factor is active, the user is not deleted, and
+    /// the stored step is lower than `step`. Thus the server never accepts a step two times.
+    /// Gives `true` for exactly one caller.
+    fn accept_totp_step(&self, user: UserId, step: u64) -> BoxFuture<'_, Result<bool, StoreError>>;
+
+    /// Deletes the TOTP factor of the user `user` and each recovery code of the user (TFA-8).
+    /// One batch (STO-3). Gives `true` if the batch deleted an active factor.
+    fn delete_totp(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>>;
+
+    /// Replaces the recovery codes of the user `user` with `codes` (TFA-4). One batch (STO-3).
+    ///
+    /// The batch locks the active factor of the user first. Thus two batches of one user run
+    /// one after the other, and one set stays. Gives `false`, and writes nothing, when the user
+    /// has no active factor. Gives [`StoreError::Constraint`], and writes nothing, for a
+    /// duplicate code.
+    fn replace_recovery_codes<'a>(
+        &'a self,
+        user: UserId,
+        codes: &'a [NewRecoveryCode],
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
+    /// Uses the recovery code of the user `user` with the MAC `mac` at `now` (TFA-4). One
+    /// batch (STO-3).
+    ///
+    /// The batch sets `used_at` only if the code is not used and the user is not deleted.
+    /// Thus two requests at the same time cannot both use one code. Gives the count of the
+    /// codes that remain unused, or `None` when the batch used no code.
+    fn use_recovery_code<'a>(
+        &'a self,
+        user: UserId,
+        mac: &'a Tag,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<u32>, StoreError>>;
+
+    /// Gives the count of the unused recovery codes of the user `user`. One statement.
+    /// Gives 0 for a deleted user (STO-19).
+    fn count_recovery_codes(&self, user: UserId) -> BoxFuture<'_, Result<u32, StoreError>>;
+}

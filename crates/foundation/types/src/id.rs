@@ -104,6 +104,8 @@ identifiers! {
     MessageId;
     /// The identifier of a principal: an owner of data (STO-20).
     PrincipalId;
+    /// The identifier of a recovery code row (TFA-4).
+    RecoveryCodeId;
 }
 
 /// The identifier of a user is the identifier of its principal (STO-20).
