@@ -1,5 +1,5 @@
-//! The flows of the credentials feature: sign-up, sign-in, deny, verification (CRD-1,
-//! CRD-4, SES-10, SES-11).
+//! The flows of the credentials feature: sign-up, sign-in, deny, verification, reset,
+//! password change and email change (CRD-1, CRD-4, CRD-5, CRD-6, SES-10, SES-11).
 
 use core::future::Future;
 use core::net::{IpAddr, Ipv4Addr};
@@ -19,6 +19,7 @@ use pqauth_core::sign_in::{CHALLENGE_COOKIE, VerifyChallengeInput, verify_challe
 use pqauth_core::user::User;
 use pqauth_core::{Auth, Caller, Cx, ErrorCode, Store};
 use pqauth_credentials::change::{ChangePassword, SetPassword};
+use pqauth_credentials::email_change::{ConfirmEmailChange, RequestEmailChange};
 use pqauth_credentials::reset::{CheckReset, RequestReset, ResetPassword};
 use pqauth_credentials::sign_in::SignIn;
 use pqauth_credentials::sign_up::SignUp;
@@ -503,4 +504,132 @@ pub async fn crd_6_scenario_a_change_revokes_the_other_sessions<
     let mut known = other;
     let reply = world.sign_in(&mut known, 1, new).await.unwrap();
     assert!(reply.contains(r#""status":"complete""#), "{reply}");
+}
+
+/// Gives the link of the last message of the type `kind` in `messages`.
+fn link_of(messages: &[OutboundEmail], kind: &str) -> String {
+    let index = messages
+        .iter()
+        .rposition(|message| message.type_name() == kind)
+        .unwrap();
+    last_link(&messages[..=index], kind)
+}
+
+/// CRD-6, API-6, SES-6: an email change sends a link to the new address and a link to the
+/// old address. The address changes only after the two links, from any browser. Then the
+/// other sessions are revoked, and each address gets a notice.
+pub async fn crd_6_scenario_an_email_change_needs_both_links<
+    S: Store + CredentialStore + Clone,
+>(
+    store: S,
+) {
+    let world = World::new(store);
+    let user = world.password_user(1, true).await;
+    let mut browser = Browser::default();
+    confirmed_sign_in(&world, &mut browser, 1).await;
+    let mut other = Browser::default();
+    confirmed_sign_in(&world, &mut other, 1).await;
+    let body = r#"{"email":"ada.new@example.com"}"#;
+    let reply = world
+        .call(&mut browser, RequestEmailChange::ID, body)
+        .await
+        .unwrap();
+    assert_eq!(reply, "{}");
+    let messages = world.messages().await;
+    let verify = link_of(&messages, "EmailChangeVerify");
+    let approve = link_of(&messages, "EmailChangeApprove");
+    let mut anywhere = Browser::default();
+    let answer = |link: &str| format!(r#"{{"token":"{}"}}"#, query(link, "token"));
+    let reply = world
+        .call(&mut anywhere, ConfirmEmailChange::ID, &answer(&verify))
+        .await
+        .unwrap();
+    assert_eq!(reply, r#"{"status":"pending"}"#);
+    let found = world.store.find_user(user.id).await.unwrap().unwrap();
+    assert_eq!(found.email, user.email);
+    let reply = world
+        .call(&mut anywhere, ConfirmEmailChange::ID, &answer(&approve))
+        .await
+        .unwrap();
+    assert_eq!(reply, r#"{"status":"changed"}"#);
+    let found = world.store.find_user(user.id).await.unwrap().unwrap();
+    assert_eq!(found.email, Some(Email::new("ada.new@example.com")));
+    let now = world.now();
+    assert_eq!(
+        world.store.list_sessions(user.id, now).await.unwrap().len(),
+        1
+    );
+    assert_eq!(
+        world.store.list_devices(user.id, now).await.unwrap().len(),
+        2
+    );
+    let notices = world
+        .messages()
+        .await
+        .iter()
+        .filter(|message| message.type_name() == "EmailChanged")
+        .count();
+    assert_eq!(notices, 2);
+    assert_eq!(
+        world
+            .call(&mut anywhere, ConfirmEmailChange::ID, &answer(&verify))
+            .await,
+        Err(ErrorCode::InvalidToken)
+    );
+    let body = format!(r#"{{"email":"ada.new@example.com","password":"{GOOD}"}}"#);
+    let reply = world.call(&mut other, SignIn::ID, &body).await.unwrap();
+    assert!(reply.contains(r#""status":"complete""#), "{reply}");
+}
+
+/// CRD-6, CRD-10: the application sets a new address. The call ends the open email change,
+/// revokes each session and each known device, and sends a notice to each address.
+pub async fn crd_6_scenario_set_email_revokes_the_sessions_and_the_devices<
+    S: Store + CredentialStore + Clone,
+>(
+    store: S,
+) {
+    let world = World::new(store);
+    let user = world.password_user(1, true).await;
+    let mut browser = Browser::default();
+    confirmed_sign_in(&world, &mut browser, 1).await;
+    let body = r#"{"email":"ada.new@example.com"}"#;
+    world
+        .call(&mut browser, RequestEmailChange::ID, body)
+        .await
+        .unwrap();
+    let verify = link_of(&world.messages().await, "EmailChangeVerify");
+    world
+        .auth
+        .users()
+        .set_email(user.id, Email::new("ada.lost@example.com"))
+        .await
+        .unwrap();
+    let found = world.store.find_user(user.id).await.unwrap().unwrap();
+    assert_eq!(found.email, Some(Email::new("ada.lost@example.com")));
+    let now = world.now();
+    assert!(world.store.list_sessions(user.id, now).await.unwrap().is_empty());
+    assert!(world.store.list_devices(user.id, now).await.unwrap().is_empty());
+    let notices = world
+        .messages()
+        .await
+        .iter()
+        .filter(|message| message.type_name() == "EmailChanged")
+        .count();
+    assert_eq!(notices, 2);
+    let answer = format!(r#"{{"token":"{}"}}"#, query(&verify, "token"));
+    assert_eq!(
+        world
+            .call(&mut Browser::default(), ConfirmEmailChange::ID, &answer)
+            .await,
+        Err(ErrorCode::ChallengeExpired)
+    );
+    let body = format!(r#"{{"email":"ada.lost@example.com","password":"{GOOD}"}}"#);
+    let reply = world
+        .call(&mut Browser::default(), SignIn::ID, &body)
+        .await
+        .unwrap();
+    assert!(
+        reply.contains(r#""status":"challenge_required""#),
+        "{reply}"
+    );
 }
