@@ -13,7 +13,9 @@ use core::time::Duration;
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
 use pqauth_core::user::UserStore as _;
-use pqauth_credentials::store::{CredentialStore as _, StoredPassword};
+use pqauth_credentials::store::{
+    CredentialStore as _, EmailChangeStep, PendingEmailChange, StoredPassword,
+};
 use pqauth_crypto::password::PasswordHash;
 use pqauth_crypto::token::{self, TokenKind};
 use pqauth_passwordless::store::{PasswordlessStore as _, PendingEmailSignIn};
@@ -254,5 +256,124 @@ fn ses_11_a_deletion_ends_an_open_email_link_also_after_a_restore() {
     assert_eq!(now_or_never(store.restore_user(user)).unwrap(), Ok(true));
     let response = browser.open_link(&world, &world.link_token());
     assert_eq!(problem(&response).0, 410, "{}", json(&response));
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+/// Changes the address of `user` with `Users::set_email` of the kernel (CRD-6).
+fn set_email(auth: &pqauth_core::Auth, user: UserId, email: &str) {
+    now_or_never(auth.users().set_email(user, Email::new(email)))
+        .unwrap()
+        .unwrap();
+}
+
+/// Applies a change of the address of `user` to `email` with the store batch of the
+/// credentials feature (CRD-6). The old address has no link to approve.
+fn apply_email_change(store: &MemoryStore, user: UserId, email: &str, now: Timestamp) {
+    let verify = Challenge {
+        id: ChallengeId::new(now, [7; 10]).unwrap(),
+        purpose: ChallengePurpose::EmailChangeVerify,
+        user_id: Some(user),
+        secret_digest: None,
+        attempts: 0,
+        max_attempts: 5,
+        created_at: now,
+        expires_at: at(now.unix_micros() + 600_000_000),
+        consumed_at: None,
+        denied_after_sign_in: None,
+    };
+    let pending = PendingEmailChange {
+        user_id: user,
+        email: Email::new(email),
+        verify: verify.id,
+        approve: None,
+        session: None,
+    };
+    now_or_never(store.create_email_change(&pending, &verify, None))
+        .unwrap()
+        .unwrap();
+    let step = now_or_never(store.answer_email_change(user, verify.id, now))
+        .unwrap()
+        .unwrap();
+    assert!(matches!(step, EmailChangeStep::Applied { .. }), "{step:?}");
+}
+
+#[test]
+fn pwl_1_set_email_ends_an_open_email_link_also_after_a_change_back() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    browser.ask(&world, "user1@example.com");
+    let token = world.link_token();
+    set_email(&world.auth, user, "other@example.com");
+    // The address of the challenge is the address of the user again.
+    set_email(&world.auth, user, "user1@example.com");
+    let response = browser.open_link(&world, &token);
+    assert_eq!(problem(&response).0, 410, "{}", json(&response));
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+#[test]
+fn pwl_1_ses_11_set_email_after_the_claim_removes_the_session_of_the_link() {
+    let steps = Steps::default();
+    let world = hooked(true, &steps);
+    let user = world.unverified_user(1);
+    let mut browser = Browser::default();
+    browser.ask(&world, "user1@example.com");
+    let auth = world.auth.clone();
+    *steps.after_verify.lock().unwrap() = Some(Box::new(move || {
+        set_email(&auth, user, "other@example.com");
+    }));
+    let response = browser.open_link(&world, &world.link_token());
+    assert_eq!(
+        problem(&response),
+        (410, String::from("challenge_consumed")),
+        "{}",
+        json(&response)
+    );
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+#[test]
+fn pwl_1_an_applied_email_change_ends_an_open_email_code() {
+    let world = World::with(
+        |mut config| {
+            config.same_device = false;
+            config
+        },
+        |builder| builder,
+    );
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    let response = browser.ask(&world, "user1@example.com");
+    let challenge = json(&response)["challenge_id"].as_str().unwrap().to_owned();
+    let code = world.last_link().code;
+    let store = &world.ports.store;
+    apply_email_change(store, user, "other@example.com", world.now());
+    // The test writes the first address again, with no other change. Thus the address of
+    // the challenge is the address of the user again.
+    world.user(1);
+    let response = browser.type_code(&world, &challenge, &code);
+    assert_eq!(problem(&response).0, 410, "{}", json(&response));
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+#[test]
+fn pwl_1_ses_11_an_applied_email_change_after_the_claim_removes_the_session_of_the_link() {
+    let steps = Steps::default();
+    let world = hooked(true, &steps);
+    let user = world.unverified_user(1);
+    let mut browser = Browser::default();
+    browser.ask(&world, "user1@example.com");
+    let (store, now) = (world.ports.store.clone(), world.now());
+    *steps.after_verify.lock().unwrap() = Some(Box::new(move || {
+        apply_email_change(&store, user, "other@example.com", now);
+    }));
+    let response = browser.open_link(&world, &world.link_token());
+    assert_eq!(
+        problem(&response),
+        (410, String::from("challenge_consumed")),
+        "{}",
+        json(&response)
+    );
     assert_eq!(world.ports.store.session_count(user), 0);
 }

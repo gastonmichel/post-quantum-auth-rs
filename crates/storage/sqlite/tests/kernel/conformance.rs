@@ -158,6 +158,7 @@ pqauth_testkit::store_conformance! { harness;
     #[test] fn crd_6_set_user_email_ends_each_open_reset_link_of_the_user;
     #[test] fn crd_6_set_user_email_marks_each_sign_in_challenge_of_the_user;
     #[test] fn crd_6_set_user_email_ends_each_open_verification_link_of_the_user;
+    #[test] fn pwl_1_set_user_email_ends_each_email_sign_in_of_the_user;
     #[test] fn crd_6_set_user_email_gives_the_address_that_it_replaced;
     #[test] fn sto_15_find_session_gives_the_session_and_its_user;
     #[test] fn sto_18_a_session_with_null_columns_reads_back_with_none;
@@ -261,6 +262,7 @@ pqauth_testkit::credential_conformance! { harness;
     #[test] fn crd_6_answer_email_change_ends_each_open_reset_link_of_the_user;
     #[test] fn crd_6_answer_email_change_marks_each_sign_in_challenge_of_the_user;
     #[test] fn crd_6_answer_email_change_ends_each_open_verification_link_of_the_user;
+    #[test] fn pwl_1_answer_email_change_ends_each_email_sign_in_of_the_user;
     #[test] fn sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user_only;
 }
 

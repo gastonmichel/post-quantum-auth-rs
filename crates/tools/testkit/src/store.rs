@@ -1089,14 +1089,17 @@ impl CredentialStore for MemoryStore {
 }
 
 /// Writes the deny mark on each sign-in challenge of `user` at `now`, as the statement
-/// `challenges_deny_user.sql` does (SES-11).
+/// `challenges_deny_user.sql` does (SES-11). An email sign-in is a sign-in challenge too
+/// (PWL-1).
 fn deny_user_sign_ins(state: &mut State, user: UserId, now: Timestamp) {
     for challenge in state.challenges.values_mut().filter(|c| {
         c.user_id == Some(user)
             && c.expires_at > now
             && matches!(
                 c.purpose,
-                ChallengePurpose::SignInPending | ChallengePurpose::DeviceConfirmation
+                ChallengePurpose::SignInPending
+                    | ChallengePurpose::DeviceConfirmation
+                    | ChallengePurpose::EmailSignIn
             )
     }) {
         deny(challenge, now);
