@@ -30,7 +30,7 @@
     { "crate": "time", "version": "0.3.55", "table": "Runtime, storage and adapters", "note": "Only pqauth-store-postgres (DEP-2, STO-4)." },
     { "crate": "worker", "version": "0.9", "table": "Runtime, storage and adapters" },
     { "crate": "axum", "version": "0.8.9", "table": "Runtime, storage and adapters" },
-    { "crate": "actix-web", "version": "4.21", "table": "Runtime, storage and adapters" },
+    { "crate": "actix-web", "version": "4.20", "table": "Runtime, storage and adapters" },
     { "crate": "tower-http", "version": "0.7", "table": "Runtime, storage and adapters" },
     { "crate": "hyper", "version": "not selected", "table": "Runtime, storage and adapters" },
     { "crate": "hyper-util", "version": "not selected", "table": "Runtime, storage and adapters" },
