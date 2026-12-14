@@ -160,12 +160,12 @@ impl SessionStore for PgStore {
     fn set&lt;'a&gt;(&amp;'a self, key: &amp;'a str, value: &amp;'a [u8], ttl: Duration) -&gt; BoxFuture&lt;'a, Result&lt;(), KvError&gt;&gt;;
     fn delete&lt;'a&gt;(&amp;'a self, key: &amp;'a str) -&gt; BoxFuture&lt;'a, Result&lt;(), KvError&gt;&gt;;
     /// Atomic add within a window that starts at the first increment.
-    fn increment&lt;'a&gt;(&amp;'a self, key: &amp;'a str, window: Duration) -&gt; BoxFuture&lt;'a, Result&lt;u64, KvError&gt;&gt;;
+    fn increment&lt;'a&gt;(&amp;'a self, key: &amp;'a str, window: Duration) -&gt; BoxFuture&lt;'a, Result&lt;Counted, KvError&gt;&gt;;
 }</code></pre>
   <div class="scroll"><table>
   <thead><tr><th>Implementation</th><th>Use</th><th>Milestone</th></tr></thead>
   <tbody>
-  <tr><td>In-memory (kernel, bounded size)</td><td>Single-instance deployments and tests</td><td><span class="chip ms">M1</span></td></tr>
+  <tr><td>In-memory (a store that the application selects)</td><td>Single-instance deployments</td><td><span class="chip later">Later</span></td></tr>
   <tr><td>SQL-backed (upsert on a counters table)</td><td>Multi-instance deployments without Redis, and D1</td><td><span class="chip ms">M1</span></td></tr>
   <tr><td>Workers (a Durable Object for all counters and locks). KV only for cache entries, because Workers KV has no atomic increment.</td><td>Cloudflare</td><td><span class="chip ms">M1</span></td></tr>
   <tr><td>Redis</td><td>High-volume rate limiting, session cache</td><td><span class="chip later">M2</span></td></tr>
@@ -185,7 +185,16 @@ impl SessionStore for PgStore {
     <li><strong>No other backends from us.</strong> We leave DynamoDB, MongoDB and similar stores to the applications. The port has only four methods.</li>
   </ul>
   <p><strong>The local counters</strong> (confirmed on 2026-12-11). The local counters of one instance hold a maximum of 10,000 keys. When the map is full, the instance removes the expired keys first. If the map is still full, it removes the key that expires first. The kernel emits one alert event each time the key-value store stops. It does not emit one event for each request.</p>
-</article>
+<p><strong>The application selects the counter store</strong> (decided on 2026-12-12). The builder has no default store for the counters. The application calls one of two functions. <code>counters_sql(pool)</code> uses the table <code>pqauth_counters</code> of a SQL store crate. <code>key_value(store)</code> uses an implementation of the port from the application.</p>
+  <p>With no call, the builder gives a configuration error and the server does not start. Upstream uses the memory of each instance when nothing is configured, and it gives no message. Then the limits are weak on more than one instance. The two stores are in milestone 1, and Redis stays in milestone 2.</p>
+  <p><strong>No memory store for now</strong> (decided on 2026-12-12). pqauth has no counter store in memory that the application can select. Thus the project gets no new dependency for it. A deployment with one instance uses <code>counters_sql(pool)</code>, and SQLite is sufficient for it. We removed the earlier decision of the same day to use <code>moka</code> in <code>pqauth-runtime-tokio</code>.</p>
+  <p>The kernel keeps its own small map for the local counters of an outage. That map is not a store that the application selects. The tests use the key-value store of <code>pqauth-testkit</code>.</p>
+  <p><strong>The result of <code>increment</code></strong> (decided on 2026-12-12). <code>increment</code> returns <code>Counted { count, remaining }</code>. <code>remaining</code> is the time until the window of the key ends. The kernel uses it for the <code>Retry-After</code> header (<a href="05-architecture.html#ARC-7">ARC-7</a>). Each store reads the two values in the same atomic operation.</p>
+  <p><strong>The rows of the SQL counter store</strong> (decided on 2026-12-12). One atomic upsert counts a request, and it uses the row of a key again when the window of the key ended. Two mechanisms remove the rows of keys that do not come back. The maintenance call deletes each row after its <code>window_end</code> (<a href="#STO-9">STO-9</a>). About 1 of 100 counter writes also deletes a maximum of 100 expired rows. The entropy port makes that selection, thus a test controls it.</p>
+  <p>Thus the table stays small when the application does not run the maintenance call, and no request does a large delete. Upstream has no such rule, and its table grows with each new client address.</p>
+  <p><strong>The counter table is <code>UNLOGGED</code> on Postgres</strong> (decided on 2026-12-12). Postgres writes no write-ahead log for an <code>UNLOGGED</code> table. Thus a counter write costs less and does not slow the other writes. The table is not on a standby, and Postgres empties it after a crash. For a counter this is correct, because a lost counter only starts its window again.</p>
+  <p>SQLite and D1 have no such table that all connections share. They use a usual table. For SQLite, the documentation shows a separate database file for the counters.</p>
+  </article>
 
 <article class="decision" id="STO-9">
   <header><span class="id">STO-9</span><span class="chip agreed">Agreed</span><h3>An explicit maintenance call removes expired rows</h3></header>

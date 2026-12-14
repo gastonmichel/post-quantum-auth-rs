@@ -22,7 +22,7 @@ use pqauth_core::limits::{
 };
 use pqauth_core::mail::{OutboundEmail, SignInLocked};
 use pqauth_core::maintenance::MaintenanceStore;
-use pqauth_core::ports::{BoxFuture, KeyValue, KvError};
+use pqauth_core::ports::{BoxFuture, Counted, KeyValue, KvError};
 use pqauth_core::route::RateClass;
 use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, SessionStore};
 use pqauth_core::store::{StoreError, TokenDigest};
@@ -142,21 +142,6 @@ fn arc_7_a_refused_request_gives_the_time_for_retry_after() {
     assert_eq!(error.retry_after(), Some(MINUTE));
 }
 
-#[test]
-fn arc_7_a_request_with_no_client_address_gives_validation_failed_and_counts_nothing() {
-    let (world, sink) = with_sink(|sink| World::with(|builder| builder.event_sink(sink.clone())));
-    for _ in 0..6 {
-        let error = address(&world, Caller::default(), RateClass::Credential).unwrap_err();
-        assert_eq!(error.code(), ErrorCode::ValidationFailed);
-    }
-    assert!(
-        !sink
-            .events()
-            .iter()
-            .any(|event| matches!(event.kind, EventKind::RateLimited(_)))
-    );
-}
-
 /// A key-value port that many `Auth` values share, as many instances share one store.
 #[derive(Clone)]
 struct Shared(Arc<MemoryKeyValue>);
@@ -183,7 +168,7 @@ impl KeyValue for Shared {
         &'a self,
         key: &'a str,
         window: Duration,
-    ) -> BoxFuture<'a, Result<u64, KvError>> {
+    ) -> BoxFuture<'a, Result<Counted, KvError>> {
         self.0.increment(key, window)
     }
 }
@@ -213,7 +198,7 @@ impl KeyValue for Down {
         &'a self,
         _key: &'a str,
         _window: Duration,
-    ) -> BoxFuture<'a, Result<u64, KvError>> {
+    ) -> BoxFuture<'a, Result<Counted, KvError>> {
         Box::pin(async { Err(KvError::Unavailable) })
     }
 }
@@ -241,6 +226,81 @@ fn sto_8_when_the_store_is_not_available_the_instance_uses_its_own_counters() {
     let results = burst(&world, "192.0.2.7", RateClass::Credential, 6);
     assert_eq!(results[..5], [Ok(()); 5]);
     assert_eq!(results[5], Err(ErrorCode::RateLimited));
+}
+
+#[test]
+fn arc_7_retry_after_is_the_time_that_remains_in_the_window() {
+    let store = |world: &World| MemoryKeyValue::new(Arc::new(world.ports.clock.clone()));
+    let first = World::new();
+    let shared = World::with_ports(first.ports.clone(), |builder| {
+        builder.key_value(store(&first))
+    });
+    for world in [&shared, &World::with(|builder| builder.key_value(Down))] {
+        burst(world, "192.0.2.7", RateClass::Credential, 5);
+        world.advance(Duration::from_millis(20_500));
+        let error = address(world, from("192.0.2.7"), RateClass::Credential).unwrap_err();
+        assert_eq!(error.retry_after(), Some(Duration::from_millis(39_500)));
+        let error = identifier_error(world, "ada@example.com", 11);
+        assert_eq!(error.retry_after(), Some(MINUTE));
+    }
+}
+
+/// A key-value port that gives a count over each limit and no time that remains.
+struct Ended;
+
+impl KeyValue for Ended {
+    fn get<'a>(&'a self, _key: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, KvError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn set<'a>(
+        &'a self,
+        _key: &'a str,
+        _value: &'a [u8],
+        _ttl: Duration,
+    ) -> BoxFuture<'a, Result<(), KvError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn delete<'a>(&'a self, _key: &'a str) -> BoxFuture<'a, Result<(), KvError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn increment<'a>(
+        &'a self,
+        _key: &'a str,
+        _window: Duration,
+    ) -> BoxFuture<'a, Result<Counted, KvError>> {
+        Box::pin(async {
+            Ok(Counted {
+                count: u64::MAX,
+                remaining: Duration::ZERO,
+            })
+        })
+    }
+}
+
+#[test]
+fn arc_7_retry_after_is_a_minimum_of_one_second() {
+    let world = World::with(|builder| builder.key_value(Ended));
+    let error = address(&world, from("192.0.2.7"), RateClass::Credential).unwrap_err();
+    assert_eq!(error.retry_after(), Some(Duration::from_secs(1)));
+}
+
+/// Sends `count` requests for `name` from different addresses, and gives the last error.
+fn identifier_error(world: &World, name: &str, count: u8) -> AuthError {
+    (0..count)
+        .filter_map(|n| {
+            now_or_never(limit_identifier(
+                &world.cx(from(&format!("192.0.2.{n}"))),
+                name,
+            ))
+            .unwrap()
+            .err()
+        })
+        .collect::<Vec<_>>()
+        .pop()
+        .unwrap()
 }
 
 fn recipient(world: &World, address: &str) -> bool {
@@ -573,6 +633,7 @@ fn adp_20_with_no_mailer_a_new_lock_sends_nothing_and_does_not_fail() {
         .keyring(fixtures::keyring())
         .runtime(ports.runtime())
         .entropy(ports.entropy())
+        .key_value(MemoryKeyValue::new(Arc::new(ports.clock.clone())))
         .build()
         .unwrap();
     let world = World { ports, auth };
@@ -794,6 +855,7 @@ fn arc_7_a_failed_user_lookup_does_not_stop_the_sign_in_locked_event_of_a_new_lo
         .entropy(ports.entropy())
         .mailer(ports.outbox.clone())
         .event_sink(sink.clone())
+        .key_value(MemoryKeyValue::new(Arc::new(ports.clock.clone())))
         .build()
         .unwrap();
     let world = World { ports, auth };
@@ -853,7 +915,7 @@ impl KeyValue for Gated {
         &'a self,
         key: &'a str,
         window: Duration,
-    ) -> BoxFuture<'a, Result<u64, KvError>> {
+    ) -> BoxFuture<'a, Result<Counted, KvError>> {
         self.0.store.increment(key, window)
     }
 }
@@ -916,4 +978,47 @@ impl MaintenanceStore for NoUserLookup {
     ) -> BoxFuture<'_, Result<u64, StoreError>> {
         self.0.delete_expired_counters(now, limit)
     }
+}
+
+#[test]
+fn arc_7_an_in_process_call_with_no_client_address_has_no_address_limit() {
+    let (world, sink) = with_sink(|sink| World::with(|builder| builder.event_sink(sink.clone())));
+    for _ in 0..6 {
+        assert!(address(&world, Caller::default(), RateClass::Credential).is_ok());
+    }
+    assert!(
+        !sink
+            .events()
+            .iter()
+            .any(|event| matches!(event.kind, EventKind::RateLimited(_)))
+    );
+    let results = burst(&world, "192.0.2.7", RateClass::Credential, 6);
+    assert_eq!(results[5], Err(ErrorCode::RateLimited));
+}
+
+#[test]
+fn arc_7_an_in_process_call_with_no_client_address_keeps_the_other_limits() {
+    let world = World::new();
+    let in_process = || world.cx(Caller::default());
+    let identifier: Vec<_> = (0..11)
+        .map(|_| now_or_never(limit_identifier(&in_process(), "ada@example.com")).unwrap())
+        .map(|result| result.map_err(|error| error.code()))
+        .collect();
+    assert_eq!(identifier[9], Ok(()));
+    assert_eq!(identifier[10], Err(ErrorCode::RateLimited));
+    let recipient: Vec<bool> = (0..4)
+        .map(|_| now_or_never(limit_recipient(&in_process(), "bob@example.com")).unwrap())
+        .collect();
+    assert_eq!(recipient, [true, true, true, false]);
+    for _ in 0..10 {
+        now_or_never(count_password_failure(
+            &in_process(),
+            "eve@example.com",
+            None,
+        ))
+        .unwrap()
+        .unwrap();
+    }
+    let error = lock(&world, Caller::default(), "eve@example.com", None).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::RateLimited);
 }

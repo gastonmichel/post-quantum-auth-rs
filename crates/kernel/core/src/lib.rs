@@ -40,7 +40,7 @@ pub mod users;
 
 pub use auth::{
     Auth, AuthBuilder, BaseUrl, ConfigError, ConfigProblem, ConfigWarning, NoBaseUrl, NoStore,
-    Runtime, Store, WithStore,
+    Runtime, SqlCounters, Store, WithStore,
 };
 pub use context::{Caller, Cx, Transport};
 pub use error::{AuthError, BoxError, ErrorCategory, ErrorCode, FieldError};

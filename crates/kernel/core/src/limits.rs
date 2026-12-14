@@ -123,19 +123,22 @@ impl RateLimits {
 
 /// Counts one request of the class `class` from the client address of the caller (ARC-7).
 ///
-/// The binding calls this function before it parses the body. When the
-/// kernel does not know the client address, the kernel refuses the request
-/// and counts nothing. Thus one person cannot stop a class for all users.
+/// The binding calls this function before it parses the body. The binding
+/// refuses an HTTP request with no client address before this call.
+///
+/// A call from the code of the application has no client address. Thus it
+/// has no limit by address, and the kernel counts nothing. The other limits
+/// still apply. If the application gives a client address, this limit also
+/// applies (ARC-7).
 ///
 /// # Errors
 ///
-/// Returns `validation_failed` when the caller has no client address.
 /// Returns `rate_limited` with the time for `Retry-After` when the count is
 /// over the limit of the class.
 pub async fn limit_address(cx: &Cx<'_>, class: RateClass) -> Result<(), AuthError> {
     let (limit, name, scope) = cx.auth().rate_limits().of(class);
     let Some(address) = cx.caller().client_address else {
-        return Err(AuthError::new(ErrorCode::ValidationFailed));
+        return Ok(());
     };
     let address = group(address);
     count(cx, &format!("pqauth:rate:{name}:{address}"), limit, scope).await
@@ -158,8 +161,10 @@ fn group(address: IpAddr) -> String {
 async fn count(cx: &Cx<'_>, key: &str, limit: Limit, scope: LimitScope) -> Result<(), AuthError> {
     let counted = cx.auth().counters().increment(key, limit.window).await;
     let counted = alert(cx, counted).await;
-    if counted > limit.max {
-        return Err(refuse(cx, scope, limit.window).await);
+    if counted.count > limit.max {
+        // ARC-7: Retry-After is the time that remains in the window, with a minimum of 1 second.
+        let retry_after = counted.remaining.max(Duration::from_secs(1));
+        return Err(refuse(cx, scope, retry_after).await);
     }
     Ok(())
 }
@@ -217,7 +222,7 @@ pub async fn limit_recipient(cx: &Cx<'_>, address: &str) -> bool {
     let limit = cx.auth().rate_limits().recipient;
     let key = format!("pqauth:rate:recipient:{}", normalized(address));
     let counted = cx.auth().counters().increment(&key, limit.window).await;
-    alert(cx, counted).await <= limit.max
+    alert(cx, counted).await.count <= limit.max
 }
 
 /// Counts one wrong password for `identifier` (ARC-7).
@@ -249,7 +254,7 @@ pub async fn count_password_failure(
         .counters()
         .increment(&format!("pqauth:failures:{identifier}"), policy.window)
         .await;
-    if alert(cx, failures).await >= policy.failures {
+    if alert(cx, failures).await.count >= policy.failures {
         let now = now(cx.auth())?;
         let key = format!("pqauth:lock:{identifier}");
         if lock_end(cx, &key, now).await.is_some() {
@@ -263,7 +268,7 @@ pub async fn count_password_failure(
             .counters()
             .increment(&format!("pqauth:lock-claim:{identifier}"), policy.duration)
             .await;
-        if alert(cx, claim).await != 1 {
+        if alert(cx, claim).await.count != 1 {
             return Ok(());
         }
         let end = after(now, policy.duration)?;

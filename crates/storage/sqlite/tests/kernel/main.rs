@@ -9,6 +9,7 @@
 )]
 
 mod conformance;
+mod counter_conformance;
 mod migrations;
 mod purge;
 mod support;

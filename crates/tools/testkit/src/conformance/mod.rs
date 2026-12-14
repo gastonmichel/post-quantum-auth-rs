@@ -16,6 +16,7 @@
 )]
 
 mod challenges;
+mod counters;
 mod credentials;
 mod deletion;
 mod devices;
@@ -27,6 +28,7 @@ mod sessions;
 mod users;
 
 pub use challenges::*;
+pub use counters::*;
 pub use credentials::*;
 pub use deletion::*;
 pub use devices::*;

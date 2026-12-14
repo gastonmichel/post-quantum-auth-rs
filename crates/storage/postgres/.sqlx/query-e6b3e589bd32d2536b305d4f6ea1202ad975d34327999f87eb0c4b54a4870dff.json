@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Sets the value of a key until a time (STO-8).\n-- Parameters: $1 the key, $2 the end of the life of the value, $3 the value.\nINSERT INTO pqauth_counters (key, count, window_end, value)\nVALUES ($1, 0, $2, $3)\nON CONFLICT (key) DO UPDATE SET\n    count = 0,\n    window_end = excluded.window_end,\n    value = excluded.value\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e6b3e589bd32d2536b305d4f6ea1202ad975d34327999f87eb0c4b54a4870dff"
+}

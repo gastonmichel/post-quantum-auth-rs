@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Adds one to a counter, in a window that starts at the first increment (STO-8).\n-- When the window of the row ended, the count starts again at one in a new window.\n-- Parameters: $1 the key, $2 the time now, $3 the end of a new window.\n-- Returns the count after the increment and the end of the window of the row.\nINSERT INTO pqauth_counters (key, count, window_end)\nVALUES ($1, 1, $3)\nON CONFLICT (key) DO UPDATE SET\n    count = CASE\n        WHEN pqauth_counters.window_end <= $2 THEN 1\n        ELSE pqauth_counters.count + 1\n    END,\n    window_end = CASE\n        WHEN pqauth_counters.window_end <= $2 THEN $3\n        ELSE pqauth_counters.window_end\n    END\nRETURNING count, window_end\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "pqauth_counters",
+            "name": "count"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "window_end",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_counters",
+            "name": "window_end"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "3454111729ac5d8ba88cf4b045da76d7a5588a8d7f782bce3c621b071a09828f"
+}
