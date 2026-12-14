@@ -124,6 +124,7 @@ struct Inner {
     hooks: Option<Arc<dyn Hooks>>,
     hook_time_limit: Duration,
     breach_checker: Option<Arc<dyn BreachChecker>>,
+    retention_time: Option<Duration>,
 }
 
 /// The handle of pqauth. It has no type parameters, and a clone of it costs little (ARC-3).
@@ -153,6 +154,7 @@ impl Auth {
             hook_time_limit: DEFAULT_TIME_LIMIT,
             breach_checker: None,
             no_breach_check: false,
+            retention_time: None,
         }
     }
 
@@ -298,6 +300,12 @@ impl Auth {
         self.0.breach_checker.as_deref()
     }
 
+    /// Gives the retention time of a deleted user, if the application set one (STO-9, STO-19).
+    #[must_use]
+    pub fn retention_time(&self) -> Option<Duration> {
+        self.0.retention_time
+    }
+
     /// Gives the counters over the key-value port (STO-8).
     pub(crate) fn counters(&self) -> &Counters {
         &self.0.counters
@@ -339,6 +347,7 @@ pub struct AuthBuilder<U, S> {
     hook_time_limit: Duration,
     breach_checker: Option<Arc<dyn BreachChecker>>,
     no_breach_check: bool,
+    retention_time: Option<Duration>,
 }
 
 impl<U, S> AuthBuilder<U, S> {
@@ -363,6 +372,7 @@ impl<U, S> AuthBuilder<U, S> {
             hook_time_limit: self.hook_time_limit,
             breach_checker: self.breach_checker,
             no_breach_check: self.no_breach_check,
+            retention_time: self.retention_time,
         }
     }
 
@@ -502,6 +512,18 @@ impl<U, S> AuthBuilder<U, S> {
         self
     }
 
+    /// Sets the retention time of a deleted user (STO-9, STO-19).
+    ///
+    /// [`Auth::maintenance`] then purges each user that was deleted before the time now
+    /// minus `time`. Without a retention time, the maintenance call purges no user. A
+    /// soft delete is not erasure under data-protection law. Only a purge removes the
+    /// personal data.
+    #[must_use]
+    pub fn retention_time(mut self, time: Duration) -> Self {
+        self.retention_time = Some(time);
+        self
+    }
+
     /// Adds a first-party feature. The facade calls this method from its specific method for each feature (ARC-4).
     #[doc(hidden)]
     #[must_use]
@@ -626,6 +648,7 @@ impl AuthBuilder<BaseUrl, WithStore> {
             hooks: self.hooks,
             hook_time_limit: self.hook_time_limit,
             breach_checker: self.breach_checker,
+            retention_time: self.retention_time,
         })))
     }
 }
