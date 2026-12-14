@@ -1218,6 +1218,7 @@ name = "pqauth-two-factor"
 version = "0.0.0"
 dependencies = [
  "http",
+ "pqauth-codec",
  "pqauth-core",
  "pqauth-crypto",
  "pqauth-http",
@@ -1225,6 +1226,7 @@ dependencies = [
  "pqauth-types",
  "serde",
  "serde_json",
+ "zeroize",
 ]
 
 [[package]]

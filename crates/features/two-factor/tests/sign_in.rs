@@ -1,0 +1,287 @@
+//! The second factor at sign-in and at step-up (TFA-1, TFA-3, TFA-4, TFA-7, TFA-8).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+mod world;
+
+use core::time::Duration;
+
+use pqauth_core::contracts::{FactorKind, has_second_factor};
+use pqauth_core::mail::OutboundEmail;
+use pqauth_core::sign_in::SignInOutcome;
+use pqauth_core::{Caller, Cx};
+use pqauth_testkit::now_or_never;
+use pqauth_two_factor::totp;
+use world::{World, json, problem, text};
+
+fn totp_answer(code: &str) -> serde_json::Value {
+    serde_json::json!({"method": "totp", "code": code})
+}
+
+fn recovery_answer(code: &str) -> serde_json::Value {
+    serde_json::json!({"method": "recovery_code", "code": code})
+}
+
+/// Gives a six-digit code that is not `good`.
+fn wrong(good: &str) -> &'static str {
+    if good == "000000" { "000001" } else { "000000" }
+}
+
+#[test]
+fn tfa_1_a_user_with_an_active_factor_must_answer_totp_or_a_recovery_code() {
+    let world = World::new();
+    let user = world.user(1);
+    world.enrolled(user);
+    let SignInOutcome::ChallengeRequired { methods, .. } = world.first_factor(user) else {
+        panic!("the sign-in did not ask for a challenge");
+    };
+    assert_eq!(methods, [FactorKind::Totp, FactorKind::RecoveryCode]);
+    assert_eq!(world.ports.store.session_count(user), 1);
+}
+
+#[test]
+fn tfa_1_a_user_with_no_factor_or_a_pending_factor_gets_a_session() {
+    let world = World::new();
+    let user = world.user(1);
+    assert!(matches!(
+        world.first_factor(user),
+        SignInOutcome::Complete(_)
+    ));
+    let mut browser = world.session_browser(user, 1);
+    browser.post(&world, "/v1/two-factor/totp/enroll", "{}");
+    assert!(matches!(
+        world.first_factor(user),
+        SignInOutcome::Complete(_)
+    ));
+}
+
+#[test]
+fn tfa_3_a_valid_totp_code_gives_a_session_with_assurance_2() {
+    let world = World::new();
+    let user = world.user(1);
+    let (secret, _) = world.enrolled(user);
+    let (id, mut browser) = world.pending(user);
+    let response = world.verify(&mut browser, id, &totp_answer(&world.code(&secret)));
+    assert_eq!(response.status(), 200, "{}", text(&response));
+    let body = json(&response);
+    assert_eq!(body["status"], "complete");
+    assert_eq!(body["session"]["assurance"], 2);
+}
+
+#[test]
+fn tfa_3_a_code_is_accepted_one_time_only() {
+    let world = World::new();
+    let user = world.user(1);
+    let (secret, _) = world.enrolled(user);
+    let code = world.code(&secret);
+    let (id, mut browser) = world.pending(user);
+    assert_eq!(
+        world.verify(&mut browser, id, &totp_answer(&code)).status(),
+        200
+    );
+    let (id, mut browser) = world.pending(user);
+    let response = world.verify(&mut browser, id, &totp_answer(&code));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    // A code of an earlier step than the last accepted step is also refused.
+    let earlier = world.code_at(&secret, -1);
+    let response = world.verify(&mut browser, id, &totp_answer(&earlier));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    world.advance(Duration::from_secs(totp::STEP_SECONDS));
+    let response = world.verify(&mut browser, id, &totp_answer(&world.code(&secret)));
+    assert_eq!(response.status(), 200, "{}", text(&response));
+}
+
+#[test]
+fn tfa_3_the_confirmation_code_cannot_answer_a_challenge() {
+    let world = World::new();
+    let user = world.user(1);
+    let (secret, _) = world.enrolled(user);
+    // `enrolled` moved the clock one step: the confirmation code is the code of step -1.
+    let (id, mut browser) = world.pending(user);
+    let response = world.verify(&mut browser, id, &totp_answer(&world.code_at(&secret, -1)));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+}
+
+#[test]
+fn tfa_3_the_server_accepts_a_drift_of_one_step_and_not_two() {
+    let world = World::new();
+    let user = world.user(1);
+    let (secret, _) = world.enrolled(user);
+    world.advance(Duration::from_secs(10 * totp::STEP_SECONDS));
+    let (id, mut browser) = world.pending(user);
+    let response = world.verify(&mut browser, id, &totp_answer(&world.code_at(&secret, 2)));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    let response = world.verify(&mut browser, id, &totp_answer(&world.code_at(&secret, -2)));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    let response = world.verify(&mut browser, id, &totp_answer(&world.code_at(&secret, -1)));
+    assert_eq!(response.status(), 200, "{}", text(&response));
+    let (id, mut browser) = world.pending(user);
+    let response = world.verify(&mut browser, id, &totp_answer(&world.code_at(&secret, 1)));
+    assert_eq!(response.status(), 200, "{}", text(&response));
+}
+
+#[test]
+fn tfa_7_five_wrong_answers_cancel_the_challenge() {
+    let world = World::without_limits();
+    let user = world.user(1);
+    let (secret, _) = world.enrolled(user);
+    let (id, mut browser) = world.pending(user);
+    let good = world.code(&secret);
+    for _ in 0..5 {
+        let response = world.verify(&mut browser, id, &totp_answer(wrong(&good)));
+        assert_eq!(
+            problem(&response),
+            (401, String::from("invalid_credentials"))
+        );
+    }
+    let response = world.verify(&mut browser, id, &totp_answer(&good));
+    assert_eq!(problem(&response).1, "challenge_consumed");
+}
+
+#[test]
+fn tfa_4_a_recovery_code_gives_a_session_with_assurance_2_and_a_notice_with_the_count() {
+    let world = World::new();
+    let user = world.user(1);
+    let (_, codes) = world.enrolled(user);
+    let (id, mut browser) = world.pending(user);
+    let response = world.verify(&mut browser, id, &recovery_answer(&codes[3]));
+    assert_eq!(response.status(), 200, "{}", text(&response));
+    assert_eq!(json(&response)["session"]["assurance"], 2);
+    let remaining: Vec<u32> = world
+        .messages()
+        .into_iter()
+        .filter_map(|message| match message {
+            OutboundEmail::RecoveryCodeUsed(message) => Some(message.remaining),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(remaining, [9]);
+}
+
+#[test]
+fn tfa_4_a_recovery_code_works_one_time() {
+    let world = World::new();
+    let user = world.user(1);
+    let (_, codes) = world.enrolled(user);
+    let (id, mut browser) = world.pending(user);
+    assert_eq!(
+        world
+            .verify(&mut browser, id, &recovery_answer(&codes[0]))
+            .status(),
+        200
+    );
+    let (id, mut browser) = world.pending(user);
+    let response = world.verify(&mut browser, id, &recovery_answer(&codes[0]));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+}
+
+#[test]
+fn tfa_4_a_recovery_code_in_uppercase_with_no_hyphens_is_accepted() {
+    let world = World::new();
+    let user = world.user(1);
+    let (_, codes) = world.enrolled(user);
+    let typed = codes[0].replace('-', "").to_uppercase();
+    let (id, mut browser) = world.pending(user);
+    let response = world.verify(&mut browser, id, &recovery_answer(&typed));
+    assert_eq!(response.status(), 200, "{}", text(&response));
+}
+
+#[test]
+fn tfa_4_the_recovery_code_of_a_different_user_is_refused() {
+    let world = World::new();
+    let first = world.user(1);
+    let second = world.user(2);
+    let (_, codes) = world.enrolled(first);
+    world.enrolled(second);
+    let (id, mut browser) = world.pending(second);
+    let response = world.verify(&mut browser, id, &recovery_answer(&codes[0]));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+}
+
+#[test]
+fn tfa_3_a_wrong_form_of_answer_is_a_wrong_answer() {
+    let world = World::new();
+    let user = world.user(1);
+    world.enrolled(user);
+    let (id, mut browser) = world.pending(user);
+    for body in [
+        serde_json::json!({"method": "totp"}),
+        serde_json::json!({"method": "totp", "code": 123_456}),
+        totp_answer("12345a"),
+        recovery_answer("not-a-code"),
+    ] {
+        let response = world.verify(&mut browser, id, &body);
+        assert_eq!(
+            problem(&response),
+            (401, String::from("invalid_credentials")),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn tfa_8_the_kernel_gets_the_value_the_user_has_a_second_factor() {
+    let world = World::new();
+    let user = world.user(1);
+    let cx = Cx::new(&world.auth, Caller::default());
+    assert!(!now_or_never(has_second_factor(&cx, user)).unwrap().unwrap());
+    let mut browser = world.session_browser(user, 1);
+    browser.post(&world, "/v1/two-factor/totp/enroll", "{}");
+    assert!(!now_or_never(has_second_factor(&cx, user)).unwrap().unwrap());
+    let other = world.user(2);
+    world.enrolled(other);
+    assert!(
+        now_or_never(has_second_factor(&cx, other))
+            .unwrap()
+            .unwrap()
+    );
+}
+
+#[test]
+fn ses_5_a_totp_step_up_gives_a_fresh_assurance_of_2() {
+    let world = World::new();
+    let user = world.user(1);
+    let (secret, _) = world.enrolled(user);
+    let mut browser = world.session_browser(user, 1);
+    let response = browser.post(
+        &world,
+        "/v1/reauthenticate",
+        &totp_answer(&world.code(&secret)).to_string(),
+    );
+    assert_eq!(response.status(), 200, "{}", text(&response));
+    // The same code does not give a second step-up (TFA-3).
+    let response = browser.post(
+        &world,
+        "/v1/reauthenticate",
+        &totp_answer(&world.code(&secret)).to_string(),
+    );
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+}
