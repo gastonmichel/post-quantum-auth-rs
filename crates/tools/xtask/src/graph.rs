@@ -1152,12 +1152,14 @@ mod tests {
     #[test]
     fn ws_3_a_facade_feature_with_a_strong_entry_for_a_store_fails() {
         // A strong entry also enables the store crate. Then the store is not the
-        // selection of the application.
+        // selection of the application. The weak entry is also present. Thus only the
+        // condition for a strong entry refuses the manifest.
         let mut features = facade_features_of_ws_3();
         features.as_object_mut().unwrap().insert(
             "credentials".into(),
             json!([
                 "dep:pqauth-credentials",
+                "pqauth-store-postgres?/credentials",
                 "pqauth-store-postgres/credentials",
                 "pqauth-store-sqlite?/credentials",
             ]),
