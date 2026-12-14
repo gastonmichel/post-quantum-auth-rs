@@ -472,3 +472,28 @@ fn tfa_3_tfa_4_the_debug_form_of_each_secret_value_does_not_show_it() {
     );
     assert!(forms[6].contains("REDACTED"), "{}", forms[6]);
 }
+
+#[test]
+fn tfa_3_an_expired_pending_factor_does_not_show_in_the_status_and_cannot_be_confirmed() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut browser = world.session_browser(user, 1);
+    let enrollment = json(&browser.post(&world, "/v1/two-factor/totp/enroll", "{}"));
+    world.advance(Duration::from_secs(10 * 60 - 1));
+    assert_eq!(
+        json(&browser.get(&world, "/v1/two-factor"))["totp"],
+        "pending"
+    );
+    world.advance(Duration::from_secs(1));
+    let status = json(&browser.get(&world, "/v1/two-factor"));
+    assert_eq!(status["totp"], serde_json::Value::Null);
+    // The session must stay fresh: a new browser has a new session.
+    let mut browser = world.session_browser(user, 2);
+    let body = serde_json::json!({"code": world.code(enrollment["secret"].as_str().unwrap())});
+    let response = browser.post(&world, "/v1/two-factor/totp/confirm", &body.to_string());
+    assert_eq!(problem(&response), (410, String::from("challenge_expired")));
+    assert_eq!(
+        json(&browser.get(&world, "/v1/two-factor"))["totp"],
+        serde_json::Value::Null
+    );
+}

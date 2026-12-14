@@ -79,7 +79,8 @@ pqauth_core::described! {
     /// The factors of the user (TFA-8).
     #[derive(Debug, Serialize)]
     pub struct TwoFactorStatus {
-        /// The state of the TOTP factor: `active`, `pending`, or `null` with no factor.
+        /// The state of the TOTP factor: `active`, `pending`, or `null` with no factor or
+        /// with a pending factor older than 10 minutes.
         pub totp: Option<String>,
         /// The count of the recovery codes that remain.
         pub recovery_codes: u64,
@@ -133,6 +134,9 @@ pub async fn get_status(
     let user = session_user(cx)?;
     let totp = store.find_totp(user.id).await?;
     let recovery_codes = store.count_recovery_codes(user.id).await?;
+    // TFA-3: a pending factor older than 10 minutes does not show.
+    let expired = before(now(cx.auth())?, PENDING_FOR)?;
+    let totp = totp.filter(|row| row.status == TotpStatus::Active || row.created_at > expired);
     Ok(Reply::new(TwoFactorStatus {
         totp: totp.map(|row| row.status.as_str().to_owned()),
         recovery_codes: u64::from(recovery_codes),
