@@ -5,6 +5,7 @@ use core::future::Future;
 use core::net::{IpAddr, Ipv4Addr};
 use core::pin::Pin;
 use core::task::{Context, Poll};
+use std::sync::Arc;
 
 use pqauth_core::contracts::FactorKind;
 use pqauth_core::device::DEVICE_COOKIE;
@@ -27,6 +28,7 @@ use pqauth_credentials::{Credentials, CredentialsConfig};
 use pqauth_crypto::password::{self, Argon2Params};
 use pqauth_types::{ChallengeId, Email, Secret, Timestamp};
 
+use crate::MemoryKeyValue;
 use crate::builder::{TestPorts, fixtures};
 
 /// The Argon2id parameters of the scenarios: the smallest that Argon2 accepts.
@@ -97,6 +99,7 @@ impl<S: Store + CredentialStore + Clone> World<S> {
             .entropy(ports.entropy())
             .mailer(ports.outbox.clone())
             .no_breach_check()
+            .key_value(MemoryKeyValue::new(Arc::new(ports.clock.clone())))
             .feature(Credentials::new(config, store.clone()))
             .build()
             .unwrap();
