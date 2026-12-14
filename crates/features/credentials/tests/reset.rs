@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use http::Response;
 use pqauth_core::mail::{OutboundEmail, PasswordChangeCause};
 use pqauth_http::Buffered;
-use world::{Browser, Hooked, World, json, problem};
+use world::{Browser, Hooked, World, breach_check_down, declared, json, problem};
 
 const REQUEST: &str = "/v1/password/reset-request";
 const CHECK: &str = "/v1/password/reset-check";
@@ -281,4 +281,14 @@ fn crd_5_a_reset_that_fails_keeps_the_link_valid() {
     let response = Browser::default().post(&world, RESET, &reset_body(&token, NEW));
     assert_eq!(response.status(), 204, "{}", world::text(&response));
     assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+#[test]
+fn crd_7_a_reset_gives_the_declared_503_when_the_breach_check_fails() {
+    let world = breach_check_down();
+    world.password_user(1, GOOD);
+    let token = reset_token(&world);
+    let response = Browser::default().post(&world, RESET, &reset_body(&token, NEW));
+    assert_eq!(problem(&response), (503, String::from("unavailable")));
+    assert!(declared(&world, RESET).contains(&"unavailable"));
 }

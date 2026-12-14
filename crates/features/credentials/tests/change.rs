@@ -18,7 +18,7 @@ use pqauth_credentials::store::{CredentialStore as _, StoredPassword};
 use pqauth_crypto::password::PasswordHash;
 use pqauth_http::Buffered;
 use pqauth_testkit::now_or_never;
-use world::{Browser, Hooked, World, json, problem};
+use world::{Browser, Hooked, World, breach_check_down, declared, json, problem};
 
 const CHANGE: &str = "/v1/password/change";
 const SET: &str = "/v1/password/set";
@@ -262,4 +262,25 @@ fn crd_6_a_password_change_ends_each_pending_sign_in() {
     let mut known = world.known_browser(user, 3);
     let response = known.post(&world, SIGN_IN, &sign_in_body(NEW));
     assert_eq!(json(&response)["status"], "complete");
+}
+
+#[test]
+fn crd_7_a_password_change_gives_the_declared_503_when_the_breach_check_fails() {
+    let world = breach_check_down();
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.session_browser(user, 1);
+    let response = browser.post(&world, CHANGE, &change_body(GOOD, NEW));
+    assert_eq!(problem(&response), (503, String::from("unavailable")));
+    assert!(declared(&world, CHANGE).contains(&"unavailable"));
+}
+
+#[test]
+fn crd_7_set_password_gives_the_declared_503_when_the_breach_check_fails() {
+    let world = breach_check_down();
+    let user = world.user(1);
+    let mut browser = world.session_browser(user, 1);
+    let body = serde_json::json!({"password": NEW}).to_string();
+    let response = browser.post(&world, SET, &body);
+    assert_eq!(problem(&response), (503, String::from("unavailable")));
+    assert!(declared(&world, SET).contains(&"unavailable"));
 }

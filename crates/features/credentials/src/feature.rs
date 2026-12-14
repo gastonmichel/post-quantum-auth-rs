@@ -73,6 +73,7 @@ static ROUTES: [Route; 8] = [
                     ErrorCode::ValidationFailed,
                     ErrorCode::AlreadyExists,
                     ErrorCode::SignUpNotPermitted,
+                    ErrorCode::Unavailable,
                 ],
             )
         },
@@ -152,6 +153,7 @@ static ROUTES: [Route; 8] = [
                     ErrorCode::ChallengeExpired,
                     ErrorCode::ValidationFailed,
                     ErrorCode::RateLimited,
+                    ErrorCode::Unavailable,
                 ],
             )
         },
@@ -173,6 +175,7 @@ static ROUTES: [Route; 8] = [
                     ErrorCode::InvalidCredentials,
                     ErrorCode::ValidationFailed,
                     ErrorCode::RateLimited,
+                    ErrorCode::Unavailable,
                 ],
             )
             .issues_session()
@@ -195,6 +198,7 @@ static ROUTES: [Route; 8] = [
                     ErrorCode::AlreadyExists,
                     ErrorCode::ValidationFailed,
                     ErrorCode::RateLimited,
+                    ErrorCode::Unavailable,
                 ],
             )
         },
