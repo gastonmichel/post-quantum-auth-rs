@@ -59,6 +59,7 @@
   <p>The import API accepts only secrets that the other system used with HMAC-SHA-256, six digits and a time step of 30 seconds (decided on 2026-12-09). Most other systems enroll with HMAC-SHA-1, and upstream does this by default. The authenticator app of such a user continues to make SHA-1 codes, and the server refuses them (<a href="#TFA-2">TFA-2</a>).</p>
   <p>Thus a user with a SHA-1 enrollment must enroll again. The application imports no factor for this user and makes enrollment mandatory. The user then gets the <code>totp_enrollment</code> challenge at the next sign-in (<a href="#TFA-8">TFA-8</a>).</p>
   <p class="alt"><b>Rejected</b> (2026-12-09) No drift. A user with a slow clock fails frequently. A drift setting from zero to two steps.</p>
+  <p>Decided on 2026-12-14: each enrollment has its own identifier. The confirmation and the acceptance of a time step change the row only if it is still the enrollment that the server examined. When the server opens a secret that an older key version sealed, it seals the secret again with the write (<a href="../04-cryptography.html#CRY-3">CRY-3</a>). A pending enrollment that is older than 10 minutes does not show in the status. A failure of a notice does not fail a change that the store already made.</p>
   <p class="alt"><b>Rejected</b> (2026-12-09) No import API. A system that already uses SHA-256 then loses its enrollments. SHA-1 for imported secrets only. This breaks the rule of no legacy algorithms.</p>
 </article>
 
@@ -107,6 +108,14 @@
   </ul>
   <p><strong>Cost that you accepted</strong> (decided on 2026-12-07). The limit for each user applies to each browser, also to a known device. Thus a person who knows the password can stop the sign-in of the real user. This condition stays until that person stops or the user changes the password. The notification tells the user to change the password.</p>
   <p><strong>Email.</strong> This record sends the message type <code>SecondFactorAttempts</code> (<a href="../08-adapters.html#ADP-20">ADP-20</a>).</p>
+  <p>Decided on 2026-12-14, with the first version of the feature:</p>
+  <ul>
+    <li>The values of this record are fixed. The configuration of the password lock (<a href="../05-architecture.html#ARC-7">ARC-7</a>) does not change them.</li>
+    <li>The server reserves one attempt before it examines an answer. Thus requests at the same time cannot examine more answers than the two limits permit.</li>
+    <li>Only a wrong answer counts. An error of the server, of the store or of a notice does not count.</li>
+    <li>The confirmation of an enrollment does not use the counter for each user, because a pending factor cannot complete a sign-in. It has the rate limit of its route.</li>
+    <li>A deny of a pending device confirmation (<a href="sessions.html#SES-11">SES-11</a>) does not end a pending challenge of a different sign-in of the user. The browser binding and a valid second factor are still necessary for that challenge.</li>
+  </ul>
   <p class="alt"><b>Rejected</b> An exemption for a browser with a valid known-device token, as in <a href="../05-architecture.html#ARC-7">ARC-7</a> (this was the recommendation). A delay that increases after each wrong answer, with no fixed stop.</p>
 </article>
 
