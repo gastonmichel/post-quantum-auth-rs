@@ -75,8 +75,9 @@ impl FactorVerifier for TotpVerifier {
             let step = totp::step_at(unix_seconds(now(auth)?)?);
             let step = totp::matching_step(key.expose_secret(), step, code.0.expose_secret())
                 .ok_or_else(wrong)?;
-            // TFA-3: the conditional update accepts each step one time only.
-            if self.store.accept_totp_step(user, step).await? {
+            // TFA-3: the conditional update accepts each step one time only, and only for the
+            // enrollment that the server examined.
+            if self.store.accept_totp_step(&stored, step).await? {
                 Ok(())
             } else {
                 Err(wrong())

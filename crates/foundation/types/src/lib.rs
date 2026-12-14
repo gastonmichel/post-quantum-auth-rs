@@ -12,7 +12,8 @@ mod timestamp;
 pub use email::Email;
 pub use error_code::{ErrorCategory, ErrorCode};
 pub use id::{
-    ChallengeId, DeviceId, IdError, MessageId, PrincipalId, RecoveryCodeId, SessionId, UserId,
+    ChallengeId, DeviceId, EnrollmentId, IdError, MessageId, PrincipalId, RecoveryCodeId,
+    SessionId, UserId,
 };
 pub use principal::{PrincipalKind, PrincipalKindError};
 pub use secret::Secret;

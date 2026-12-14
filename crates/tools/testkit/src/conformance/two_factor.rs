@@ -7,18 +7,20 @@ use pqauth_crypto::seal::Sealed;
 use pqauth_two_factor::store::{
     NewRecoveryCode, StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore,
 };
-use pqauth_types::{PrincipalId, RecoveryCodeId, UserId};
+use pqauth_types::{EnrollmentId, PrincipalId, RecoveryCodeId, UserId};
 
 use super::ConformanceStore;
 use super::fixtures::{at, given_user, user_id};
 use super::join::join_all;
 
 /// A pending factor of `user`, created at `at(seconds)`, with a sealed blob of the bytes `n`.
+/// The enrollment identifier comes from `n` and the time.
 fn pending(user: UserId, n: u8, seconds: i64) -> StoredTotp {
     let mut blob = vec![1, 1, 0, 0, 0, 7];
     blob.extend_from_slice(&[n; 56]);
     StoredTotp {
         user_id: user,
+        enrollment: EnrollmentId::new(at(seconds), [n; 10]).unwrap(),
         secret: Sealed::from_bytes(&blob),
         algorithm: TotpAlgorithm::Sha256,
         status: TotpStatus::Pending,
@@ -51,7 +53,9 @@ async fn given_active<S: TwoFactorStore>(store: &S, user: UserId, first: u8) {
         Ok(true)
     );
     let set = codes(first, 3);
-    let activated = store.activate_totp(user, 100, at(10), at(-600), &set).await;
+    let activated = store
+        .activate_totp(&pending(user, 1, 0), 100, at(10), at(-600), &set)
+        .await;
     assert_eq!(activated, Ok(true));
 }
 
@@ -86,10 +90,10 @@ where
         .unwrap();
     let newer = pending(ada.id, 2, 5);
     assert_eq!(store.write_pending_totp(&newer).await, Ok(true));
-    assert_eq!(store.find_totp(ada.id).await, Ok(Some(newer)));
+    assert_eq!(store.find_totp(ada.id).await, Ok(Some(newer.clone())));
     assert_eq!(
         store
-            .activate_totp(ada.id, 100, at(10), at(-600), &[])
+            .activate_totp(&newer, 100, at(10), at(-600), &[])
             .await,
         Ok(true)
     );
@@ -114,7 +118,7 @@ pub async fn tfa_3_activate_totp_needs_a_pending_factor_that_did_not_expire<S: C
     let set = codes(1, 10);
     assert_eq!(
         store
-            .activate_totp(ada.id, 100, at(10), at(-600), &set)
+            .activate_totp(&pending(ada.id, 1, 0), 100, at(10), at(-600), &set)
             .await,
         Ok(false)
     );
@@ -124,13 +128,15 @@ pub async fn tfa_3_activate_totp_needs_a_pending_factor_that_did_not_expire<S: C
         .unwrap();
     // The factor of at(0) expired for a limit of at(0).
     assert_eq!(
-        store.activate_totp(ada.id, 100, at(600), at(0), &set).await,
+        store
+            .activate_totp(&pending(ada.id, 1, 0), 100, at(600), at(0), &set)
+            .await,
         Ok(false)
     );
     assert_eq!(store.count_recovery_codes(ada.id).await, Ok(0));
     assert_eq!(
         store
-            .activate_totp(ada.id, 100, at(599), at(-1), &set)
+            .activate_totp(&pending(ada.id, 1, 0), 100, at(599), at(-1), &set)
             .await,
         Ok(true)
     );
@@ -142,7 +148,7 @@ pub async fn tfa_3_activate_totp_needs_a_pending_factor_that_did_not_expire<S: C
     // An active factor cannot become active a second time.
     assert_eq!(
         store
-            .activate_totp(ada.id, 200, at(600), at(-1), &codes(20, 2))
+            .activate_totp(&pending(ada.id, 1, 0), 200, at(600), at(-1), &codes(20, 2))
             .await,
         Ok(false)
     );
@@ -161,18 +167,71 @@ where
         .await
         .unwrap();
     // A pending factor accepts no step.
-    assert_eq!(store.accept_totp_step(ada.id, 50).await, Ok(false));
+    assert_eq!(
+        store.accept_totp_step(&pending(ada.id, 1, 0), 50).await,
+        Ok(false)
+    );
     store
-        .activate_totp(ada.id, 100, at(10), at(-600), &[])
+        .activate_totp(&pending(ada.id, 1, 0), 100, at(10), at(-600), &[])
         .await
         .unwrap();
-    assert_eq!(store.accept_totp_step(ada.id, 100).await, Ok(false));
-    assert_eq!(store.accept_totp_step(ada.id, 99).await, Ok(false));
-    assert_eq!(store.accept_totp_step(ada.id, 101).await, Ok(true));
-    assert_eq!(store.accept_totp_step(ada.id, 101).await, Ok(false));
+    assert_eq!(
+        store.accept_totp_step(&pending(ada.id, 1, 0), 100).await,
+        Ok(false)
+    );
+    assert_eq!(
+        store.accept_totp_step(&pending(ada.id, 1, 0), 99).await,
+        Ok(false)
+    );
+    assert_eq!(
+        store.accept_totp_step(&pending(ada.id, 1, 0), 101).await,
+        Ok(true)
+    );
+    assert_eq!(
+        store.accept_totp_step(&pending(ada.id, 1, 0), 101).await,
+        Ok(false)
+    );
     let found = store.find_totp(ada.id).await.unwrap().unwrap();
     assert_eq!(found.last_step, Some(101));
-    assert_eq!(store.accept_totp_step(user_id(9), 500).await, Ok(false));
+    assert_eq!(
+        store
+            .accept_totp_step(&pending(user_id(9), 1, 0), 500)
+            .await,
+        Ok(false)
+    );
+}
+
+/// TFA-3: the activation and the acceptance of a step change the row only for the
+/// enrollment that the server examined. A newer enrollment stays pending.
+pub async fn tfa_3_activate_and_accept_need_the_examined_enrollment<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let examined = pending(ada.id, 1, 0);
+    store.write_pending_totp(&examined).await.unwrap();
+    let newer = pending(ada.id, 2, 5);
+    store.write_pending_totp(&newer).await.unwrap();
+    assert_eq!(
+        store
+            .activate_totp(&examined, 100, at(10), at(-600), &codes(1, 3))
+            .await,
+        Ok(false)
+    );
+    assert_eq!(store.find_totp(ada.id).await, Ok(Some(newer.clone())));
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(0));
+    assert_eq!(
+        store
+            .activate_totp(&newer, 100, at(10), at(-600), &codes(1, 3))
+            .await,
+        Ok(true)
+    );
+    // The acceptance of a step needs the active enrollment.
+    assert_eq!(store.accept_totp_step(&examined, 101).await, Ok(false));
+    assert_eq!(store.accept_totp_step(&newer, 101).await, Ok(true));
+    let found = store.find_totp(ada.id).await.unwrap().unwrap();
+    assert_eq!(found.last_step, Some(101));
 }
 
 /// TFA-3, ARC-6: of n requests with the same step at the same time, exactly one wins.
@@ -183,9 +242,8 @@ where
     let store = case.store();
     let ada = given_user(store, 1).await;
     given_active(store, ada.id, 1).await;
-    let accepts = (0..8)
-        .map(|_| store.accept_totp_step(ada.id, 101))
-        .collect();
+    let row = pending(ada.id, 1, 0);
+    let accepts = (0..8).map(|_| store.accept_totp_step(&row, 101)).collect();
     let results = join_all(accepts).await;
     let wins = results.iter().filter(|r| **r == Ok(true)).count();
     assert_eq!(wins, 1, "{results:?}");
@@ -276,7 +334,7 @@ pub async fn tfa_4_replace_recovery_codes_replaces_the_set_of_an_active_factor<
     );
     assert_eq!(store.count_recovery_codes(ada.id).await, Ok(0));
     store
-        .activate_totp(ada.id, 100, at(10), at(-600), &codes(1, 3))
+        .activate_totp(&pending(ada.id, 1, 0), 100, at(10), at(-600), &codes(1, 3))
         .await
         .unwrap();
     store
@@ -374,7 +432,10 @@ pub async fn sto_19_the_two_factor_rows_of_a_deleted_user_do_not_operate<S: Conf
     given_active(store, ada.id, 1).await;
     case.mark_user_deleted(ada.id, at(15)).await;
     assert_eq!(store.find_totp(ada.id).await, Ok(None));
-    assert_eq!(store.accept_totp_step(ada.id, 101).await, Ok(false));
+    assert_eq!(
+        store.accept_totp_step(&pending(ada.id, 1, 0), 101).await,
+        Ok(false)
+    );
     assert_eq!(
         store.use_recovery_code(ada.id, &tag(1), at(20)).await,
         Ok(None)

@@ -1,0 +1,162 @@
+//! A store double: the memory store with hooks. A test uses it to change the rows between
+//! two calls of the feature, or to make a call fail.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use pqauth_core::ports::BoxFuture;
+use pqauth_core::store::StoreError;
+use pqauth_crypto::mac::Tag;
+use pqauth_testkit::MemoryStore;
+use pqauth_two_factor::store::{NewRecoveryCode, StoredTotp, TwoFactorStore};
+use pqauth_types::{Timestamp, UserId};
+
+/// A hook that runs one time after a call of `find_totp`.
+pub type AfterFind = Box<dyn FnOnce(&MemoryStore) + Send>;
+
+/// The memory store with hooks.
+#[derive(Clone, Default)]
+pub struct Hooked {
+    pub inner: MemoryStore,
+    after_find: Arc<Mutex<Option<AfterFind>>>,
+    failing: Arc<Mutex<Vec<&'static str>>>,
+}
+
+impl Hooked {
+    /// A double over `inner`.
+    pub fn new(inner: MemoryStore) -> Self {
+        Self {
+            inner,
+            after_find: Arc::default(),
+            failing: Arc::default(),
+        }
+    }
+
+    /// Runs `hook` one time after the next call of `find_totp`.
+    pub fn after_find(&self, hook: impl FnOnce(&MemoryStore) + Send + 'static) {
+        *self
+            .after_find
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
+    }
+
+    /// Makes each call of the method `name` fail with `StoreError::Unavailable`.
+    pub fn fail(&self, name: &'static str) {
+        self.failing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(name);
+    }
+
+    fn fails(&self, name: &str) -> bool {
+        self.failing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&name)
+    }
+}
+
+/// Gives the future of `call`, or a failure if the method `name` must fail.
+macro_rules! call {
+    ($self:ident, $name:literal, $call:expr) => {
+        if $self.fails($name) {
+            Box::pin(async { Err(StoreError::Unavailable) })
+        } else {
+            $call
+        }
+    };
+}
+
+impl TwoFactorStore for Hooked {
+    fn find_totp(&self, user: UserId) -> BoxFuture<'_, Result<Option<StoredTotp>, StoreError>> {
+        if self.fails("find_totp") {
+            return Box::pin(async { Err(StoreError::Unavailable) });
+        }
+        let found = pqauth_testkit::now_or_never(self.inner.find_totp(user));
+        let hook = self
+            .after_find
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(hook) = hook {
+            hook(&self.inner);
+        }
+        let found = found.unwrap_or(Err(StoreError::Unavailable));
+        Box::pin(async move { found })
+    }
+
+    fn write_pending_totp<'a>(
+        &'a self,
+        totp: &'a StoredTotp,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        call!(
+            self,
+            "write_pending_totp",
+            self.inner.write_pending_totp(totp)
+        )
+    }
+
+    fn activate_totp<'a>(
+        &'a self,
+        totp: &'a StoredTotp,
+        step: u64,
+        now: Timestamp,
+        created_after: Timestamp,
+        codes: &'a [NewRecoveryCode],
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        call!(
+            self,
+            "activate_totp",
+            self.inner
+                .activate_totp(totp, step, now, created_after, codes)
+        )
+    }
+
+    fn accept_totp_step<'a>(
+        &'a self,
+        totp: &'a StoredTotp,
+        step: u64,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        call!(
+            self,
+            "accept_totp_step",
+            self.inner.accept_totp_step(totp, step)
+        )
+    }
+
+    fn delete_totp(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        call!(self, "delete_totp", self.inner.delete_totp(user))
+    }
+
+    fn replace_recovery_codes<'a>(
+        &'a self,
+        user: UserId,
+        codes: &'a [NewRecoveryCode],
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        call!(
+            self,
+            "replace_recovery_codes",
+            self.inner.replace_recovery_codes(user, codes)
+        )
+    }
+
+    fn use_recovery_code<'a>(
+        &'a self,
+        user: UserId,
+        mac: &'a Tag,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<u32>, StoreError>> {
+        call!(
+            self,
+            "use_recovery_code",
+            self.inner.use_recovery_code(user, mac, now)
+        )
+    }
+
+    fn count_recovery_codes(&self, user: UserId) -> BoxFuture<'_, Result<u32, StoreError>> {
+        call!(
+            self,
+            "count_recovery_codes",
+            self.inner.count_recovery_codes(user)
+        )
+    }
+}

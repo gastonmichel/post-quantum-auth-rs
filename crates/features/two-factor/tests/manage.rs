@@ -280,3 +280,57 @@ fn tfa_3_the_debug_form_of_an_enrollment_does_not_show_the_secret() {
     };
     assert!(!format!("{enrollment:?}").contains("ABCDEFGH"));
 }
+
+#[test]
+fn tfa_3_a_new_enrollment_between_the_read_and_the_confirmation_stays_pending() {
+    use pqauth_testkit::now_or_never;
+    use pqauth_two_factor::store::{TotpStatus, TwoFactorStore as _};
+    use world::double::Hooked;
+
+    let double = std::sync::OnceLock::new();
+    let world = World::with_store(
+        |ports| {
+            double
+                .get_or_init(|| Hooked::new(ports.store.clone()))
+                .clone()
+        },
+        |builder| builder,
+    );
+    let double = double.get().unwrap();
+    let user = world.user(1);
+    let mut browser = world.session_browser(user, 1);
+    let first = json(&browser.post(&world, "/v1/two-factor/totp/enroll", "{}"));
+    let first_row = now_or_never(double.inner.find_totp(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    browser.post(&world, "/v1/two-factor/totp/enroll", "{}");
+    let second_row = now_or_never(double.inner.find_totp(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    // The confirmation reads the first enrollment. Then a new enrollment starts.
+    assert!(
+        now_or_never(double.inner.write_pending_totp(&first_row))
+            .unwrap()
+            .unwrap()
+    );
+    let replacement = second_row.clone();
+    double.after_find(move |inner| {
+        assert!(
+            now_or_never(inner.write_pending_totp(&replacement))
+                .unwrap()
+                .unwrap()
+        );
+    });
+    let code = world.code(first["secret"].as_str().unwrap());
+    let body = serde_json::json!({"code": code}).to_string();
+    let response = browser.post(&world, "/v1/two-factor/totp/confirm", &body);
+    assert_ne!(response.status(), 200, "{}", text(&response));
+    let stored = now_or_never(double.inner.find_totp(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.status, TotpStatus::Pending);
+    assert_eq!(stored, second_row);
+}

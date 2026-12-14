@@ -84,6 +84,7 @@ column pqauth_sessions.user_id uuid not null default none
 column pqauth_totp.algorithm text not null default none
 column pqauth_totp.confirmed_at timestamp with time zone null default none
 column pqauth_totp.created_at timestamp with time zone not null default none
+column pqauth_totp.enrollment_id uuid not null default none
 column pqauth_totp.last_step bigint null default none
 column pqauth_totp.sealed_key_version bigint not null default none
 column pqauth_totp.secret bytea not null default none

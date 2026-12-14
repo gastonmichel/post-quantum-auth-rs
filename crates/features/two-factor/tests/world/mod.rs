@@ -2,6 +2,8 @@
 //! feature, the HTTP service, and a browser.
 #![allow(dead_code, unreachable_pub)]
 
+pub mod double;
+
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -53,8 +55,19 @@ impl World {
         )
             -> pqauth_core::AuthBuilder<pqauth_core::BaseUrl, pqauth_core::WithStore>,
     ) -> Self {
+        Self::with_store(|ports| ports.store.clone(), auth)
+    }
+
+    /// A world with the feature store that `store` gives, for example a double.
+    pub fn with_store<S: pqauth_two_factor::store::TwoFactorStore + 'static>(
+        store: impl FnOnce(&TestPorts) -> S,
+        auth: impl FnOnce(
+            pqauth_core::AuthBuilder<pqauth_core::BaseUrl, pqauth_core::WithStore>,
+        )
+            -> pqauth_core::AuthBuilder<pqauth_core::BaseUrl, pqauth_core::WithStore>,
+    ) -> Self {
         let ports = TestPorts::new();
-        let feature = TwoFactor::new(TwoFactorConfig::default(), ports.store.clone());
+        let feature = TwoFactor::new(TwoFactorConfig::default(), store(&ports));
         let auth = auth(pqauth_testkit::builder(&ports).unwrap().feature(feature))
             .build()
             .unwrap();

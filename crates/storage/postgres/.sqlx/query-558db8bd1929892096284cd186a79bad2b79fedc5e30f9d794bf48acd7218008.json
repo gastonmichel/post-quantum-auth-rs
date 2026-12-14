@@ -1,12 +1,23 @@
 {
-  "db_name": "SQLite",
-  "query": "-- Finds the TOTP factor of a user whose principal is not deleted (TFA-3, STO-19, STO-20).\n-- Parameters: ? the identifier of the user.\nSELECT t.secret, t.algorithm, t.status, t.last_step, t.created_at, t.confirmed_at\nFROM pqauth_totp AS t\nJOIN pqauth_principals AS pr ON pr.id = t.user_id\nWHERE t.user_id = ? AND pr.deleted_at IS NULL\n",
+  "db_name": "PostgreSQL",
+  "query": "-- Finds the TOTP factor of a user whose principal is not deleted (TFA-3, STO-19, STO-20).\n-- Parameters: $1 the identifier of the user.\nSELECT t.enrollment_id, t.secret, t.algorithm, t.status, t.last_step, t.created_at, t.confirmed_at\nFROM pqauth_totp AS t\nJOIN pqauth_principals AS pr ON pr.id = t.user_id\nWHERE t.user_id = $1 AND pr.deleted_at IS NULL\n",
   "describe": {
     "columns": [
       {
-        "name": "secret",
         "ordinal": 0,
-        "type_info": "Blob",
+        "name": "enrollment_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_totp",
+            "name": "enrollment_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "secret",
+        "type_info": "Bytea",
         "origin": {
           "Table": {
             "table": "pqauth_totp",
@@ -15,8 +26,8 @@
         }
       },
       {
+        "ordinal": 2,
         "name": "algorithm",
-        "ordinal": 1,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -26,8 +37,8 @@
         }
       },
       {
+        "ordinal": 3,
         "name": "status",
-        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -37,9 +48,9 @@
         }
       },
       {
+        "ordinal": 4,
         "name": "last_step",
-        "ordinal": 3,
-        "type_info": "Integer",
+        "type_info": "Int8",
         "origin": {
           "Table": {
             "table": "pqauth_totp",
@@ -48,9 +59,9 @@
         }
       },
       {
+        "ordinal": 5,
         "name": "created_at",
-        "ordinal": 4,
-        "type_info": "Integer",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "pqauth_totp",
@@ -59,9 +70,9 @@
         }
       },
       {
+        "ordinal": 6,
         "name": "confirmed_at",
-        "ordinal": 5,
-        "type_info": "Integer",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "pqauth_totp",
@@ -71,9 +82,12 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Left": [
+        "Uuid"
+      ]
     },
     "nullable": [
+      false,
       false,
       false,
       false,
@@ -82,5 +96,5 @@
       true
     ]
   },
-  "hash": "6bf7e2e35111a0c386e2969f33c722b615a9f7b09aa194243597a7cd3d292a9a"
+  "hash": "558db8bd1929892096284cd186a79bad2b79fedc5e30f9d794bf48acd7218008"
 }

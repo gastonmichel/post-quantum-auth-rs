@@ -4,12 +4,16 @@
 -- (STO-14).
 
 -- The TOTP factor of a user. A user has one factor, thus the user is the primary key.
+-- enrollment_id identifies one enrollment. A new enrollment gets a new identifier. The
+-- confirmation and the acceptance of a step change the row only for the examined
+-- enrollment (TFA-3).
 -- secret is the seed, sealed under seal/totp-seed with the user as the row. Its key
 -- version is also in sealed_key_version, with an index (CRY-3). algorithm records the hash
 -- of the secret (TFA-2). last_step is the last time step that the server accepted. The
 -- server accepts only a later step (TFA-3).
 CREATE TABLE pqauth_totp (
     user_id uuid PRIMARY KEY REFERENCES pqauth_users (id) ON DELETE CASCADE,
+    enrollment_id uuid NOT NULL,
     secret bytea NOT NULL,
     sealed_key_version bigint NOT NULL CHECK (sealed_key_version >= 0),
     algorithm text NOT NULL CHECK (algorithm IN ('sha256')),

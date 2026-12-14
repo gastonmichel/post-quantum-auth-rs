@@ -161,6 +161,7 @@ table pqauth_sessions CREATE TABLE pqauth_sessions (
 ) STRICT
 table pqauth_totp CREATE TABLE pqauth_totp (
     user_id TEXT PRIMARY KEY REFERENCES pqauth_users (id) ON DELETE CASCADE,
+    enrollment_id TEXT NOT NULL CHECK (length(enrollment_id) = 36),
     secret BLOB NOT NULL,
     sealed_key_version INTEGER NOT NULL CHECK (sealed_key_version >= 0),
     algorithm TEXT NOT NULL CHECK (algorithm IN ('sha256')),

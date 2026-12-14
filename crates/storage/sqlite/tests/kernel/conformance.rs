@@ -272,6 +272,7 @@ pqauth_testkit::two_factor_conformance! { harness;
     #[test] fn tfa_3_write_pending_totp_replaces_only_a_pending_factor;
     #[test] fn tfa_3_activate_totp_needs_a_pending_factor_that_did_not_expire;
     #[test] fn tfa_3_accept_totp_step_refuses_a_used_or_earlier_step;
+    #[test] fn tfa_3_activate_and_accept_need_the_examined_enrollment;
     #[test] fn tfa_3_concurrent_accepts_of_one_step_give_one_success;
     #[test] fn tfa_4_use_recovery_code_uses_a_code_one_time;
     #[test] fn tfa_4_concurrent_uses_of_one_code_give_one_success;

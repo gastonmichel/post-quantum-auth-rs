@@ -9,7 +9,7 @@ use pqauth_two_factor::store::{
 };
 use pqauth_types::{Timestamp, UserId};
 
-use crate::convert::{count, optional_timestamp, text, timestamp};
+use crate::convert::{count, id, optional_timestamp, text, timestamp};
 use crate::error::store_error;
 use crate::store::SqliteStore;
 
@@ -23,6 +23,7 @@ impl TwoFactorStore for SqliteStore {
             row.map(|row| {
                 Ok(StoredTotp {
                     user_id: user,
+                    enrollment: id(&row.enrollment_id)?,
                     secret: Sealed::from_bytes(&row.secret),
                     algorithm: TotpAlgorithm::from_column(&row.algorithm)
                         .ok_or(StoreError::InvalidRow)?,
@@ -45,6 +46,7 @@ impl TwoFactorStore for SqliteStore {
             let result = sqlx::query_file!(
                 "sql/two_factor/totp_write_pending.sql",
                 text(totp.user_id),
+                text(totp.enrollment),
                 totp.secret.as_bytes(),
                 i64::from(version),
                 totp.algorithm.as_str(),
@@ -59,12 +61,13 @@ impl TwoFactorStore for SqliteStore {
 
     fn activate_totp<'a>(
         &'a self,
-        user: UserId,
+        totp: &'a StoredTotp,
         step: u64,
         now: Timestamp,
         created_after: Timestamp,
         codes: &'a [NewRecoveryCode],
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let user = totp.user_id;
         Box::pin(async move {
             // One batch (TFA-3, TFA-4, STO-3): make the factor active, then replace the
             // recovery codes. A factor that is not pending or that expired, and an error,
@@ -76,6 +79,7 @@ impl TwoFactorStore for SqliteStore {
                 now.unix_micros(),
                 text(user),
                 created_after.unix_micros(),
+                text(totp.enrollment),
             )
             .execute(&mut *transaction)
             .await
@@ -89,13 +93,18 @@ impl TwoFactorStore for SqliteStore {
         })
     }
 
-    fn accept_totp_step(&self, user: UserId, step: u64) -> BoxFuture<'_, Result<bool, StoreError>> {
+    fn accept_totp_step<'a>(
+        &'a self,
+        totp: &'a StoredTotp,
+        step: u64,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
         Box::pin(async move {
             let step = column_step(step)?;
             let result = sqlx::query_file!(
                 "sql/two_factor/totp_accept_step.sql",
                 step,
-                text(user),
+                text(totp.user_id),
+                text(totp.enrollment),
                 step
             )
             .execute(&self.pool)

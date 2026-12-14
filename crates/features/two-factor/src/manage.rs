@@ -10,14 +10,14 @@ use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::user::User;
 use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_crypto::seal::{self, SealPurpose};
-use pqauth_types::Secret;
+use pqauth_types::{EnrollmentId, Secret};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::config::TwoFactorConfig;
 use crate::factors::{new_recovery_codes, open_secret, unix_seconds};
 use crate::store::{StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore};
-use crate::support::{SecretText, before, internal, notify_change, now};
+use crate::support::{SecretText, before, internal, new_id, notify_change, now};
 use crate::{base32, totp};
 
 /// A pending factor expires after this period (TFA-3).
@@ -164,13 +164,15 @@ pub async fn enroll_totp(
         auth.entropy(),
     )
     .map_err(|_| internal())?;
+    let created_at = now(auth)?;
     let stored = StoredTotp {
         user_id: user.id,
+        enrollment: new_id(auth, created_at, EnrollmentId::new)?,
         secret: sealed,
         algorithm: TotpAlgorithm::Sha256,
         status: TotpStatus::Pending,
         last_step: None,
-        created_at: now(auth)?,
+        created_at,
         confirmed_at: None,
     };
     if !store.write_pending_totp(&stored).await? {
@@ -229,10 +231,11 @@ pub async fn confirm_totp(
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     };
     let (codes, rows) = new_recovery_codes(auth, user.id)?;
-    // The store checks the state and the expiry again, with a new read of the clock.
+    // The store checks the state, the enrollment and the expiry again, with a new read of
+    // the clock (TFA-3).
     let at = now(auth)?;
     if !store
-        .activate_totp(user.id, step, at, before(at, PENDING_FOR)?, &rows)
+        .activate_totp(&stored, step, at, before(at, PENDING_FOR)?, &rows)
         .await?
     {
         return Err(AuthError::new(ErrorCode::ChallengeExpired));

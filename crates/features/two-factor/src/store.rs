@@ -9,7 +9,7 @@ use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
 use pqauth_core::store::StoreError;
 use pqauth_crypto::mac::Tag;
 use pqauth_crypto::seal::Sealed;
-use pqauth_types::{RecoveryCodeId, Timestamp, UserId};
+use pqauth_types::{EnrollmentId, RecoveryCodeId, Timestamp, UserId};
 
 /// The state of a TOTP factor (TFA-3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,6 +71,8 @@ impl TotpAlgorithm {
 pub struct StoredTotp {
     /// The user.
     pub user_id: UserId,
+    /// The identifier of the enrollment. Each enrollment has a new identifier (TFA-3).
+    pub enrollment: EnrollmentId,
     /// The secret, sealed under `seal/totp-seed` with the user as the row (CRY-6). The
     /// column `sealed_key_version` holds the key version of the envelope.
     pub secret: Sealed,
@@ -90,6 +92,7 @@ impl fmt::Debug for StoredTotp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("StoredTotp")
             .field("user_id", &self.user_id)
+            .field("enrollment", &self.enrollment)
             .field("secret", &"[REDACTED]")
             .field("algorithm", &self.algorithm)
             .field("status", &self.status)
@@ -128,30 +131,34 @@ pub trait TwoFactorStore: MaybeSend + MaybeSync {
         totp: &'a StoredTotp,
     ) -> BoxFuture<'a, Result<bool, StoreError>>;
 
-    /// Makes the pending factor of the user `user` active, and replaces the recovery codes of
-    /// the user with `codes` (TFA-3, TFA-4). One batch (STO-3).
+    /// Makes the pending factor `totp` active, and replaces the recovery codes of its user
+    /// with `codes` (TFA-3, TFA-4). One batch (STO-3).
     ///
-    /// The batch changes the factor only if it is pending and its `created_at` is after
-    /// `created_after`. It writes `now` as `confirmed_at` and `step` as `last_step`. Then it
+    /// The batch changes the factor only if it is pending, it is still the enrollment
+    /// `totp.enrollment`, and its `created_at` is after `created_after`. It writes `now` as `confirmed_at` and `step` as `last_step`. Then it
     /// deletes the recovery codes of the user and writes `codes`. Gives `false`, and writes
-    /// nothing, when the factor is not pending or expired. Gives
+    /// nothing, when the factor is not pending, is a different enrollment or expired. Gives
     /// [`StoreError::Constraint`], and writes nothing, for a duplicate code.
     fn activate_totp<'a>(
         &'a self,
-        user: UserId,
+        totp: &'a StoredTotp,
         step: u64,
         now: Timestamp,
         created_after: Timestamp,
         codes: &'a [NewRecoveryCode],
     ) -> BoxFuture<'a, Result<bool, StoreError>>;
 
-    /// Records `step` as the last accepted step of the active factor of the user `user`
-    /// (TFA-3). One conditional update.
+    /// Records `step` as the last accepted step of the active factor `totp` (TFA-3). One
+    /// conditional update.
     ///
-    /// The update changes the row only if the factor is active, the user is not deleted, and
-    /// the stored step is lower than `step`. Thus the server never accepts a step two times.
-    /// Gives `true` for exactly one caller.
-    fn accept_totp_step(&self, user: UserId, step: u64) -> BoxFuture<'_, Result<bool, StoreError>>;
+    /// The update changes the row only if the factor is active, it is still the enrollment
+    /// `totp.enrollment`, the user is not deleted, and the stored step is lower than `step`.
+    /// Thus the server never accepts a step two times. Gives `true` for exactly one caller.
+    fn accept_totp_step<'a>(
+        &'a self,
+        totp: &'a StoredTotp,
+        step: u64,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
 
     /// Deletes the TOTP factor of the user `user` and each recovery code of the user (TFA-8).
     /// One batch (STO-3). Gives `true` if the batch deleted an active factor.

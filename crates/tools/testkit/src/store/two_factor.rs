@@ -94,15 +94,18 @@ impl TwoFactorStore for MemoryStore {
 
     fn activate_totp<'a>(
         &'a self,
-        user: UserId,
+        examined: &'a StoredTotp,
         step: u64,
         now: Timestamp,
         created_after: Timestamp,
         codes: &'a [NewRecoveryCode],
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let user = examined.user_id;
         let mut state = self.lock();
         let pending = state.totp.get(&user).is_some_and(|totp| {
-            totp.status == TotpStatus::Pending && totp.created_at > created_after
+            totp.status == TotpStatus::Pending
+                && totp.enrollment == examined.enrollment
+                && totp.created_at > created_after
         });
         if !pending {
             return ready(Ok(false));
@@ -118,7 +121,12 @@ impl TwoFactorStore for MemoryStore {
         ready(Ok(true))
     }
 
-    fn accept_totp_step(&self, user: UserId, step: u64) -> BoxFuture<'_, Result<bool, StoreError>> {
+    fn accept_totp_step<'a>(
+        &'a self,
+        examined: &'a StoredTotp,
+        step: u64,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let user = examined.user_id;
         let mut state = self.lock();
         if state.live_user(user).is_none() {
             return ready(Ok(false));
@@ -126,8 +134,9 @@ impl TwoFactorStore for MemoryStore {
         let Some(totp) = state.totp.get_mut(&user) else {
             return ready(Ok(false));
         };
-        let accepted =
-            totp.status == TotpStatus::Active && totp.last_step.is_none_or(|last| last < step);
+        let accepted = totp.status == TotpStatus::Active
+            && totp.enrollment == examined.enrollment
+            && totp.last_step.is_none_or(|last| last < step);
         if accepted {
             totp.last_step = Some(step);
         }
