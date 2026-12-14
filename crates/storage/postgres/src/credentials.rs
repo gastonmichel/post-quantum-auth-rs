@@ -396,6 +396,23 @@ impl CredentialStore for PgStore {
             Ok(Some(revoked))
         })
     }
+
+    fn complete_first_password<'a>(
+        &'a self,
+        user: UserId,
+        password: &'a StoredPassword,
+        keep: Option<SessionId>,
+    ) -> BoxFuture<'a, Result<Vec<SessionId>, StoreError>> {
+        Box::pin(async move {
+            // One batch (CRD-6, SES-6, STO-3): write the first password, then delete the other
+            // sessions. A constraint violation drops the transaction, and no row changes.
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            add_password(&mut *transaction, user, password).await?;
+            let revoked = delete_user_sessions(&mut *transaction, user, keep).await?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(revoked)
+        })
+    }
 }
 
 /// Replaces the password hash `old` of `user` with `new`, in the executor of the caller

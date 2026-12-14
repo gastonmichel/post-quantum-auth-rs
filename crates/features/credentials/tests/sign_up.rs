@@ -292,6 +292,15 @@ impl CredentialStore for LosesTheRace {
     ) -> BoxFuture<'a, Result<Option<Vec<pqauth_types::SessionId>>, StoreError>> {
         self.0.complete_password_change(user, old, new, keep)
     }
+
+    fn complete_first_password<'a>(
+        &'a self,
+        user: UserId,
+        password: &'a StoredPassword,
+        keep: Option<pqauth_types::SessionId>,
+    ) -> BoxFuture<'a, Result<Vec<pqauth_types::SessionId>, StoreError>> {
+        self.0.complete_first_password(user, password, keep)
+    }
 }
 
 #[test]

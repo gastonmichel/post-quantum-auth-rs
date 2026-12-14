@@ -217,4 +217,17 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         new: &'a StoredPassword,
         keep: Option<SessionId>,
     ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>>;
+
+    /// Writes the first password of the user `user`, who has no password, and deletes each
+    /// session of the user but `keep` (CRD-6, SES-6). One batch (STO-3). The known devices
+    /// stay.
+    ///
+    /// Gives the identifiers of the deleted sessions. Gives [`StoreError::Constraint`] when
+    /// the user has a password or does not exist. Then the batch writes no row.
+    fn complete_first_password<'a>(
+        &'a self,
+        user: UserId,
+        password: &'a StoredPassword,
+        keep: Option<SessionId>,
+    ) -> BoxFuture<'a, Result<Vec<SessionId>, StoreError>>;
 }

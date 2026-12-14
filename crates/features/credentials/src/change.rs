@@ -127,7 +127,10 @@ pub async fn change_password(
     Ok(reply)
 }
 
-/// Sets the first password of the user of the session (CRD-6).
+/// Sets the first password of the user of the session (CRD-6, SES-6).
+///
+/// The server revokes each other session of the user and sends the `PasswordChanged`
+/// notice, as a password change does. The known devices stay.
 ///
 /// # Errors
 ///
@@ -144,12 +147,26 @@ pub async fn set_password(
         return Err(AuthError::new(ErrorCode::AlreadyExists));
     }
     let row = new_password(cx, config, &user, &input.password).await?;
-    match store.create_password(user.id, &row).await {
-        Ok(()) => Ok(Reply::new(())),
+    let current_session = cx.session().map(|resolved| resolved.session.id);
+    // CRD-6, STO-3: a first password is a new sign-in method. Thus one batch writes it and
+    // deletes the other sessions.
+    let revoked = match store
+        .complete_first_password(user.id, &row, current_session)
+        .await
+    {
+        Ok(revoked) => revoked,
         // CRD-6: a concurrent request wrote a password first.
-        Err(StoreError::Constraint) => Err(AuthError::new(ErrorCode::AlreadyExists)),
-        Err(error) => Err(error.into()),
+        Err(StoreError::Constraint) => return Err(AuthError::new(ErrorCode::AlreadyExists)),
+        Err(error) => return Err(error.into()),
+    };
+    // ARC-8: a listener runs after the write, and its failure does not fail the request.
+    for session in revoked {
+        emit(cx, &KernelEvent::SessionRevoked(session)).await;
     }
+    emit(cx, &KernelEvent::PasswordChanged(user.id)).await;
+    // CRD-6: the owner gets a notice, also when a different person has the session.
+    notify_change(cx, &user, PasswordChangeCause::Change, row.updated_at)?;
+    Ok(Reply::new(()))
 }
 
 /// Gives the user of the session of the request.

@@ -772,6 +772,31 @@ impl CredentialStore for MemoryStore {
         }
         ready(Ok(Some(revoked)))
     }
+
+    fn complete_first_password<'a>(
+        &'a self,
+        user: UserId,
+        password: &'a StoredPassword,
+        keep: Option<SessionId>,
+    ) -> BoxFuture<'a, Result<Vec<SessionId>, StoreError>> {
+        let mut state = self.lock();
+        // CRD-6, STO-3: the check comes before the first write. Thus a batch that fails
+        // writes no row.
+        if !state.users.contains_key(&user) || state.passwords.contains_key(&user) {
+            return ready(Err(StoreError::Constraint));
+        }
+        state.passwords.insert(user, password.clone());
+        let revoked: Vec<SessionId> = state
+            .sessions
+            .values()
+            .filter(|row| row.session.user_id == user && Some(row.session.id) != keep)
+            .map(|row| row.session.id)
+            .collect();
+        for id in &revoked {
+            state.sessions.remove(id);
+        }
+        ready(Ok(revoked))
+    }
 }
 
 impl SessionStore for MemoryStore {

@@ -870,3 +870,41 @@ pub async fn crd_6_complete_password_change_writes_the_password_and_revokes_the_
     assert_eq!(sessions_and_devices(&case, bob.id).await, (1, 1));
     assert_eq!(store.find_password(bob.id).await, Ok(Some(unmarked)));
 }
+
+/// CRD-6, SES-6, STO-3: one batch writes a first password and deletes each session of the
+/// user but the kept one. The known devices stay. A user with a password gets
+/// `Constraint`, and then the batch writes no row.
+pub async fn crd_6_complete_first_password_writes_the_password_and_revokes_the_other_sessions<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    given_reset(&case, 1, ada.id).await;
+    let kept = fixtures::given_session(store, 5, ada.id).await;
+    let bob = user(2, Some("bob@example.com"));
+    store
+        .create_user_with_password(&bob, &password(5), at(5))
+        .await
+        .unwrap();
+    given_reset(&case, 3, bob.id).await;
+    let first = reset_password();
+    assert_eq!(
+        store
+            .complete_first_password(ada.id, &first, Some(kept.id))
+            .await,
+        Ok(vec![session_id(1)])
+    );
+    assert_eq!(store.find_password(ada.id).await, Ok(Some(first.clone())));
+    assert_eq!(sessions_and_devices(&case, ada.id).await, (1, 1));
+    assert_eq!(
+        store.complete_first_password(bob.id, &first, None).await,
+        Err(StoreError::Constraint)
+    );
+    assert_eq!(store.find_password(bob.id).await, Ok(Some(password(5))));
+    assert_eq!(sessions_and_devices(&case, bob.id).await, (1, 1));
+}

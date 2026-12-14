@@ -391,3 +391,24 @@ fn crd_6_a_wrong_current_password_counts_for_the_lock() {
     let response = known.post(&world, SIGN_IN, &sign_in_body(GOOD));
     assert_eq!(json(&response)["status"], "complete");
 }
+
+#[test]
+fn crd_6_set_password_sends_the_notice_and_revokes_the_other_sessions() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut browser = world.session_browser(user, 1);
+    let other = world.session_browser(user, 2);
+    world.known_browser(user, 3);
+    let body = serde_json::json!({"password": NEW}).to_string();
+    let response = browser.post(&world, SET, &body);
+    assert_eq!(response.status(), 204, "{}", world::text(&response));
+    assert!(current_session(&world, &browser)["session"].is_object());
+    assert!(current_session(&world, &other)["session"].is_null());
+    assert_eq!(world.ports.store.session_count(user), 1);
+    assert_eq!(world.ports.store.devices(user).len(), 1);
+    let messages = world.messages();
+    let Some(OutboundEmail::PasswordChanged(message)) = messages.last() else {
+        panic!("the outbox has no PasswordChanged message: {messages:?}");
+    };
+    assert_eq!(message.cause, PasswordChangeCause::Change);
+}
