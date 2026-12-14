@@ -84,6 +84,7 @@ impl SessionStore for PgStore {
   </ul>
   <p class="why"><b>Why</b> The compiler checks each statement and each row type against the schema. No code decodes a row by hand, and no <code>Value</code> type is necessary. The traits also keep sqlx types out of the feature crates. Thus the feature crates compile for wasm32.</p>
   <p class="alt"><b>Trade-off</b> Each repository function has one implementation for Postgres and one for the SQLite files. A new database costs a new store crate with a file for each statement. The conformance suite runs each function against each database, and it makes sure that they give the same results (<a href="09-assurance.html#QA-3">QA-3</a>).</p>
+  <p><strong>The cargo feature of a feature crate in a store crate</strong> (confirmed on 2026-12-14). A store crate has one optional cargo feature for each feature crate, for example <code>credentials</code>. That cargo feature gates the dependency on the feature crate, its SQL files, its trait implementation and its migration namespace. CI builds and tests each store crate with the cargo feature on and off. We build this in its own change, before more feature crates add tables.</p>
   <p class="alt"><b>Rejected</b> A small executor port with a <code>Value</code> type, and rows that the code decodes by hand (the earlier draft). A batch as a list of bound statements that the kernel puts together (rejected on 2026-12-08). Such a list must hide the statement type of each driver from the kernel.</p>
 </article>
 
