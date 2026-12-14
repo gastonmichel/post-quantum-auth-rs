@@ -259,7 +259,8 @@ pqauth_core::described! {
 ///
 /// Returns `invalid_token`, `wrong_browser`, `not_found`, `challenge_consumed`,
 /// `challenge_expired`, `invalid_credentials` for a wrong code, `validation_failed`,
-/// `rate_limited`, `sign_up_not_permitted`, the error of a hook or a gate,
+/// `rate_limited`, `sign_up_not_permitted`, `already_exists` when a different user took
+/// the address after the request, the error of a hook or a gate,
 /// or an internal error.
 pub async fn complete_email_sign_in(
     cx: &Cx<'_>,

@@ -230,3 +230,28 @@ pub fn problem(response: &Response<Buffered>) -> (u16, String) {
         .to_owned();
     (response.status().as_u16(), code)
 }
+
+/// Gives the error codes that the description of the route `path` declares (API-10).
+pub fn declared(world: &World, path: &str) -> Vec<&'static str> {
+    let route = world
+        .auth
+        .routes()
+        .find(|route| route.path == path)
+        .unwrap();
+    (route.describe)()
+        .errors
+        .iter()
+        .map(|code| code.as_str())
+        .collect()
+}
+
+/// Makes sure that the route `path` declares each problem of `problems` (API-10).
+pub fn assert_declared(world: &World, path: &str, problems: &[(u16, String)]) {
+    let declared = declared(world, path);
+    for (status, code) in problems {
+        assert!(
+            declared.contains(&code.as_str()),
+            "{path} gives {status} {code}, but its description does not declare it"
+        );
+    }
+}

@@ -69,9 +69,11 @@ static ROUTES: [Route; 2] = [
                     ErrorCode::InvalidCredentials,
                     ErrorCode::ValidationFailed,
                     ErrorCode::SignUpNotPermitted,
+                    ErrorCode::AlreadyExists,
                     ErrorCode::RateLimited,
                 ],
             )
+            .issues_session()
         },
     },
 ];

@@ -285,3 +285,27 @@ fn pwl_1_a_request_that_the_limits_refuse_does_not_change_the_cookie() {
     // The open link of the third request still operates in this browser.
     assert_eq!(browser.open_link(&world, &token).status(), 200);
 }
+
+#[test]
+fn api_10_pwl_1_the_email_sign_in_request_declares_each_error_that_it_gives() {
+    let world = World::new();
+    world.user(1);
+    let mut problems = vec![problem(&Browser::default().ask(&world, "not an address"))];
+    // ARC-7: the requests for one identifier from different client addresses, until the
+    // limit of the identifier applies.
+    let limited = (0..20)
+        .map(|n| {
+            let body = serde_json::json!({ "email": "user1@example.com" }).to_string();
+            let mut request = Browser::default().request(REQUEST, &body);
+            request.extensions_mut().insert(pqauth_http::PeerAddress(
+                format!("192.0.2.{}", 100 + n).parse().unwrap(),
+            ));
+            problem(&pqauth_testkit::now_or_never(world.service.handle(request)).unwrap())
+        })
+        .find(|(status, _)| *status == 429)
+        .unwrap();
+    problems.push(limited);
+    let codes: Vec<&str> = problems.iter().map(|(_, code)| code.as_str()).collect();
+    assert_eq!(codes, ["validation_failed", "rate_limited"]);
+    world::assert_declared(&world, REQUEST, &problems);
+}

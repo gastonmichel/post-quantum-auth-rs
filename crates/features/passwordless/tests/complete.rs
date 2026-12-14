@@ -493,3 +493,82 @@ fn arc_8_pwl_3_a_failed_listener_does_not_stop_the_sign_up_with_an_email_link() 
     assert!(events.contains(&pqauth_core::contracts::KernelEvent::EmailVerified(user)));
     assert!(alerts(&sink) >= 2);
 }
+
+#[test]
+fn api_10_pwl_1_the_email_sign_in_completion_declares_each_error_that_it_gives() {
+    let world = World::with(
+        |mut config| {
+            config.same_device = false;
+            config.allow_sign_up = true;
+            config
+        },
+        |builder| builder,
+    );
+    world.user(1);
+    let mut problems = Vec::new();
+    let mut browser = Browser::default();
+    let challenge = ask(&world, &mut browser, "user1@example.com");
+    let (token, code) = (world.link_token(), world.last_link().code);
+    problems.push(problem(
+        &browser.open_link(&world, "pqc_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB"),
+    ));
+    problems.push(problem(&Browser::default().open_link(&world, &token)));
+    problems.push(problem(
+        &Browser::default().type_code(&world, &challenge, &code),
+    ));
+    let wrong = if code == "000000" { "111111" } else { "000000" };
+    problems.push(problem(&browser.type_code(&world, &challenge, wrong)));
+    let both = serde_json::json!({"token": token, "challenge_id": challenge, "code": code});
+    problems.push(problem(&browser.post(
+        &world,
+        world::COMPLETE,
+        &both.to_string(),
+    )));
+    assert_eq!(browser.open_link(&world, &token).status(), 200);
+    problems.push(problem(&browser.open_link(&world, &token)));
+    let mut late = Browser::default();
+    ask(&world, &mut late, "user1@example.com");
+    let late_token = world.link_token();
+    world.ports.clock.advance(Duration::from_mins(60));
+    problems.push(problem(&late.open_link(&world, &late_token)));
+    // PWL-3: the application closes the sign-up after the request.
+    let mut new = Browser::default();
+    ask(&world, &mut new, "new@example.com");
+    let new_token = world.link_token();
+    let closed = World::on_ports(
+        world.ports.clone(),
+        |config| config,
+        |builder| builder,
+        |ports| ports.store.clone(),
+    );
+    problems.push(problem(&new.open_link(&closed, &new_token)));
+    // A different account takes the address after the request.
+    let mut taken = Browser::default();
+    ask(&world, &mut taken, "user2@example.com");
+    let taken_token = world.link_token();
+    world.user(2);
+    problems.push(problem(&taken.open_link(&world, &taken_token)));
+    // ARC-7: the requests of the token class in one minute, until the limit applies.
+    let limited = (0..40)
+        .map(|_| problem(&browser.open_link(&world, &token)))
+        .find(|(status, _)| *status == 429)
+        .unwrap();
+    problems.push(limited);
+    let codes: Vec<&str> = problems.iter().map(|(_, code)| code.as_str()).collect();
+    assert_eq!(
+        codes,
+        [
+            "invalid_token",
+            "wrong_browser",
+            "not_found",
+            "invalid_credentials",
+            "validation_failed",
+            "challenge_consumed",
+            "challenge_expired",
+            "sign_up_not_permitted",
+            "already_exists",
+            "rate_limited",
+        ]
+    );
+    world::assert_declared(&world, world::COMPLETE, &problems);
+}
