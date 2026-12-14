@@ -19,18 +19,27 @@ pub enum OpenApiError {
     Routes(Vec<RouteProblem>),
     /// Two different types have the same name. The document refers to each type by its name.
     SchemaName(&'static str),
+    /// Two routes have the same operation identifier. The document must give each `operationId` one time.
+    OperationId(&'static str),
 }
 
 /// Makes the `OpenAPI` 3.1 document of `routes`, as JSON text with a final newline (API-10).
 ///
 /// # Errors
 ///
-/// Returns [`OpenApiError::Routes`] when the route table has a problem.
+/// Returns [`OpenApiError::Routes`] when the route table has a problem, and
+/// [`OpenApiError::OperationId`] when two routes have the same operation identifier.
 pub fn document<'a>(routes: impl IntoIterator<Item = &'a Route>) -> Result<String, OpenApiError> {
     let routes: Vec<&Route> = routes.into_iter().collect();
     let problems = check_routes(routes.iter().copied());
     if !problems.is_empty() {
         return Err(OpenApiError::Routes(problems));
+    }
+    let mut operations = std::collections::BTreeSet::new();
+    for route in &routes {
+        if !operations.insert(route.operation.as_str()) {
+            return Err(OpenApiError::OperationId(route.operation.as_str()));
+        }
     }
     let mut schemas = Map::new();
     schemas.insert("Problem".into(), problem());
@@ -566,11 +575,13 @@ mod tests {
         };
         let second = Route {
             method: Method::Get,
+            operation: OperationId::new("test.second"),
             requires: Requirement::FreshSecondFactor,
             ..SIGN_OUT
         };
         let admin = Route {
             method: Method::Put,
+            operation: OperationId::new("test.admin"),
             requires: Requirement::Permission("user:delete"),
             ..SIGN_OUT
         };
@@ -618,10 +629,31 @@ mod tests {
         assert!(document(&[SIGN_IN, SIGN_IN_AGAIN]).is_ok());
     }
 
+    struct SignInAgain;
+
+    impl Operation for SignInAgain {
+        const ID: OperationId = OperationId::new("test.sign_in_again");
+        type Input = SignInInput;
+        type Output = SignInOutput;
+    }
+
     const SIGN_IN_AGAIN: Route = Route {
         path: "/v1/sign-in/again",
+        operation: SignInAgain::ID,
         ..SIGN_IN
     };
+
+    #[test]
+    fn api_10_two_routes_with_one_operation_id_give_no_document() {
+        let again = Route {
+            path: "/v1/sign-in/again",
+            ..SIGN_IN
+        };
+        assert_eq!(
+            document(&[SIGN_IN, again]),
+            Err(OpenApiError::OperationId("test.sign_in"))
+        );
+    }
 
     #[test]
     fn api_10_the_same_route_table_gives_the_same_bytes_in_a_sorted_key_sequence() {

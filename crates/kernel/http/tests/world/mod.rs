@@ -274,6 +274,10 @@ macro_rules! test_operations {
 test_operations! {
     TestSignIn = "test.sign_in";
     Echo = "test.echo";
+    QueryEcho = "test.query_echo";
+    FormEcho = "test.form_echo";
+    NoInputGet = "test.no_input_get";
+    NoInputPost = "test.no_input_post";
     Redirect = "test.redirect";
 }
 
@@ -308,25 +312,25 @@ static ROUTES: [Route; 7] = [
         InputSource::Path,
         Requirement::Session,
     ),
-    route::<Echo>(
+    route::<QueryEcho>(
         RouteMethod::Get,
         "/v1/test/query",
         InputSource::Query,
         Requirement::Anonymous,
     ),
-    route::<Echo>(
+    route::<FormEcho>(
         RouteMethod::Post,
         "/v1/test/form",
         InputSource::Form,
         Requirement::Anonymous,
     ),
-    route::<Echo>(
+    route::<NoInputGet>(
         RouteMethod::Get,
         "/v1/test/none",
         InputSource::None,
         Requirement::Anonymous,
     ),
-    route::<Echo>(
+    route::<NoInputPost>(
         RouteMethod::Post,
         "/v1/test/none",
         InputSource::None,
