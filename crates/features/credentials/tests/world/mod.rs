@@ -437,6 +437,13 @@ impl CredentialStore for Hooked {
         self.inner.find_user_by_email(email)
     }
 
+    fn find_deleted_user_by_email<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<UserId>, StoreError>> {
+        self.inner.find_deleted_user_by_email(email)
+    }
+
     fn create_pending_sign_up<'a>(
         &'a self,
         challenge: &'a Challenge,
@@ -527,7 +534,7 @@ impl CredentialStore for Hooked {
         &self,
         user: UserId,
         at: Timestamp,
-    ) -> BoxFuture<'_, Result<(), StoreError>> {
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
         self.inner.mark_email_verified(user, at)
     }
 
@@ -563,6 +570,74 @@ impl CredentialStore for Hooked {
         }
         self.inner
             .complete_password_reset(challenge, user, password, now)
+    }
+
+    fn complete_password_change<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a PasswordHash,
+        new: &'a StoredPassword,
+        keep: Option<SessionId>,
+    ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>> {
+        if self.fails() {
+            return Box::pin(async { Err(StoreError::Unavailable) });
+        }
+        self.inner.complete_password_change(user, old, new, keep)
+    }
+
+    fn complete_first_password<'a>(
+        &'a self,
+        user: UserId,
+        password: &'a StoredPassword,
+        keep: Option<SessionId>,
+    ) -> BoxFuture<'a, Result<Vec<SessionId>, StoreError>> {
+        if self.fails() {
+            return Box::pin(async { Err(StoreError::Unavailable) });
+        }
+        self.inner.complete_first_password(user, password, keep)
+    }
+
+    fn replace_user_challenge<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.inner.replace_user_challenge(challenge)
+    }
+
+    fn end_reset_links(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.inner.end_reset_links(user, now)
+    }
+
+    fn create_email_change<'a>(
+        &'a self,
+        pending: &'a pqauth_credentials::store::PendingEmailChange,
+        verify: &'a Challenge,
+        approve: Option<&'a Challenge>,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.inner.create_email_change(pending, verify, approve)
+    }
+
+    fn find_email_change<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<
+        'a,
+        Result<Option<(Challenge, pqauth_credentials::store::PendingEmailChange)>, StoreError>,
+    > {
+        self.inner.find_email_change(digest)
+    }
+
+    fn answer_email_change(
+        &self,
+        user: UserId,
+        challenge: pqauth_types::ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<pqauth_credentials::store::EmailChangeStep, StoreError>> {
+        self.inner.answer_email_change(user, challenge, now)
     }
 }
 

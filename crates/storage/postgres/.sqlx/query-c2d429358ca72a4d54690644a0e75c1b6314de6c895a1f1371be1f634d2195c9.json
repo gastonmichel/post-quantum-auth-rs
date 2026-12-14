@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Takes the transaction lock of a user and a challenge purpose. The batch of\n-- replace_user_challenge runs it first. Thus the batches of one user and purpose run one\n-- after the other, and each batch ends the challenge of the batch before it (CRD-4, CRD-5,\n-- SES-11, STO-3). The lock ends with the transaction.\n-- Parameters: $1 the user, $2 the purpose.\nSELECT 1 AS locked\nFROM (\n    SELECT pg_advisory_xact_lock(\n        hashtextextended('user_challenge:' || $1::uuid::text || ':' || $2::text, 0)\n    )\n) AS user_lock\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "locked",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c2d429358ca72a4d54690644a0e75c1b6314de6c895a1f1371be1f634d2195c9"
+}

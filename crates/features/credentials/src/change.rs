@@ -2,9 +2,10 @@
 //! `POST /v1/password/set` (CRD-6, SES-3, SES-6).
 
 use pqauth_core::contracts::KernelEvent;
+use pqauth_core::limits;
 use pqauth_core::mail::PasswordChangeCause;
 use pqauth_core::operation::{Operation, OperationId, Reply, SessionEffect};
-use pqauth_core::sessions::rotate_token;
+use pqauth_core::sessions::{emit, rotate_token};
 use pqauth_core::user::User;
 use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_crypto::password::Verdict;
@@ -66,8 +67,8 @@ pqauth_core::described! {
 /// # Errors
 ///
 /// Returns `unauthenticated` with no session, `invalid_credentials` for a wrong current
-/// password, `validation_failed`, `unavailable`, the error of a listener, or an internal
-/// error.
+/// password and while the lock of the user applies (ARC-7), `validation_failed`,
+/// `unavailable`, or an internal error.
 pub async fn change_password(
     cx: &Cx<'_>,
     config: &CredentialsConfig,
@@ -76,39 +77,50 @@ pub async fn change_password(
 ) -> Result<Reply<()>, AuthError> {
     let auth = cx.auth();
     let user = session_user(cx)?;
+    // CRD-6, ARC-7: the change counts the wrong passwords of the user, as sign-in does.
+    // A known device gives no exemption from the lock here. Only the sign-in has it.
+    let identifier = user
+        .email
+        .as_ref()
+        .map_or_else(|| user.id.to_string(), |email| email.as_str().to_owned());
+    if limits::check_password_lock(cx, &identifier, None)
+        .await
+        .is_err()
+    {
+        return Err(AuthError::new(ErrorCode::InvalidCredentials));
+    }
     let Some(stored) = store.find_password(user.id).await? else {
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     };
     let current = normalize(&input.current_password.0);
     let verdict = verify_password(auth, config.argon2, &stored.hash, &current).await;
+    if !matches!(verdict, Verdict::Match { .. }) {
+        limits::count_password_failure(cx, &identifier, Some(user.id)).await?;
+        return Err(AuthError::new(ErrorCode::InvalidCredentials));
+    }
     // ARC-5, SES-11: a password that a deny locked gives the same error as a wrong one.
-    if !matches!(verdict, Verdict::Match { .. }) || stored.reset_required_at.is_some() {
+    if stored.reset_required_at.is_some() {
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     }
     let row = new_password(cx, config, &user, &input.new_password).await?;
-    // CRD-6, SES-11: a reset or a deny that completed after the read wins.
-    if !store
-        .replace_unchanged_password(user.id, &stored.hash, &row)
-        .await?
-    {
-        return Err(AuthError::new(ErrorCode::InvalidCredentials));
-    }
-    // CRD-6, SES-11: a sign-in that waits for a step and proved the old password ends.
-    auth.store().deny_sign_ins(user.id, row.updated_at).await?;
     let current_session = cx.session().map(|resolved| resolved.session.id);
-    let revoked = auth
-        .store()
-        .delete_sessions(user.id, current_session)
-        .await?;
+    // CRD-6, STO-3: one batch writes the password, ends each pending sign-in and each open
+    // reset link, and deletes the other sessions. A reset or a deny that completed after the
+    // read wins (SES-11).
+    let Some(revoked) = store
+        .complete_password_change(user.id, &stored.hash, &row, current_session)
+        .await?
+    else {
+        return Err(AuthError::new(ErrorCode::InvalidCredentials));
+    };
     let mut events: Vec<KernelEvent> = revoked
         .into_iter()
         .map(KernelEvent::SessionRevoked)
         .collect();
     events.push(KernelEvent::PasswordChanged(user.id));
+    // ARC-8: a listener runs after the write, and its failure does not fail the request.
     for event in &events {
-        for listener in auth.contracts().listeners() {
-            listener.on(cx, event).await?;
-        }
+        emit(cx, event).await;
     }
     let mut reply = Reply::new(());
     reply.effects.session = SessionEffect::Issue(rotate_token(cx).await?);
@@ -116,7 +128,10 @@ pub async fn change_password(
     Ok(reply)
 }
 
-/// Sets the first password of the user of the session (CRD-6).
+/// Sets the first password of the user of the session (CRD-6, SES-6).
+///
+/// The server revokes each other session of the user and sends the `PasswordChanged`
+/// notice, as a password change does. The known devices stay.
 ///
 /// # Errors
 ///
@@ -133,12 +148,26 @@ pub async fn set_password(
         return Err(AuthError::new(ErrorCode::AlreadyExists));
     }
     let row = new_password(cx, config, &user, &input.password).await?;
-    match store.create_password(user.id, &row).await {
-        Ok(()) => Ok(Reply::new(())),
+    let current_session = cx.session().map(|resolved| resolved.session.id);
+    // CRD-6, STO-3: a first password is a new sign-in method. Thus one batch writes it and
+    // deletes the other sessions.
+    let revoked = match store
+        .complete_first_password(user.id, &row, current_session)
+        .await
+    {
+        Ok(revoked) => revoked,
         // CRD-6: a concurrent request wrote a password first.
-        Err(StoreError::Constraint) => Err(AuthError::new(ErrorCode::AlreadyExists)),
-        Err(error) => Err(error.into()),
+        Err(StoreError::Constraint) => return Err(AuthError::new(ErrorCode::AlreadyExists)),
+        Err(error) => return Err(error.into()),
+    };
+    // ARC-8: a listener runs after the write, and its failure does not fail the request.
+    for session in revoked {
+        emit(cx, &KernelEvent::SessionRevoked(session)).await;
     }
+    emit(cx, &KernelEvent::PasswordChanged(user.id)).await;
+    // CRD-6: the owner gets a notice, also when a different person has the session.
+    notify_change(cx, &user, PasswordChangeCause::Change, row.updated_at)?;
+    Ok(Reply::new(()))
 }
 
 /// Gives the user of the session of the request.

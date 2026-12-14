@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes the pending email change of a user (CRD-6, STO-12). A new request replaces the\n-- row, and the applied change removes it. The challenges of the row stay. Their links then\n-- find no row.\n-- Parameters: ? the user.\nDELETE FROM pqauth_pending_email_changes\nWHERE user_id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "11a9cf5e48510731e10200d904bea460b29dca8550f3e8efb685ec11da9af510"
+}

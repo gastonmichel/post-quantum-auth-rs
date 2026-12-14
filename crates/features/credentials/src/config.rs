@@ -1,4 +1,4 @@
-//! The configuration of the credentials feature (CRD-1, CRD-2, CRD-4, CRD-7).
+//! The configuration of the credentials feature (CRD-1, CRD-2, CRD-4, CRD-6, CRD-7).
 
 use pqauth_crypto::password::Argon2Params;
 
@@ -18,6 +18,9 @@ pub struct CredentialsConfig {
     /// The path of the sign-in page of the application. The message `AccountExists`
     /// links to it (CRD-1).
     pub sign_in_page: String,
+    /// The path of the application page that opens a link of an email change (CRD-6,
+    /// API-6). The link adds the query `?token=`.
+    pub email_change_page: String,
     /// `true` to sign the user in after the verification, in the browser that signed
     /// up (CRD-4). The default is `true`.
     pub auto_sign_in: bool,
@@ -33,6 +36,7 @@ impl Default for CredentialsConfig {
             argon2: Argon2Params::default(),
             verify_page: String::from("/verify-email"),
             sign_in_page: String::from("/sign-in"),
+            email_change_page: String::from("/email-change"),
             auto_sign_in: true,
             reject_on_breach_check_failure: false,
         }
