@@ -12,7 +12,13 @@ use pqauth_types::Timestamp;
 use sqlx::Row as _;
 
 use crate::error::store_error;
-use crate::store::SqliteStore;
+use crate::store::{SqliteStore, TRANSACTION_BEGIN};
+
+/// The statement that creates `pqauth_migrations`. The runner and the plan use it (STO-7).
+const MIGRATIONS_PREPARE: &str = include_str!("../sql/runner/migrations_prepare.sql");
+
+/// The statement that records one migration. The runner and the plan use it (STO-7).
+const MIGRATION_RECORD: &str = include_str!("../sql/runner/migration_record.sql");
 
 /// The migration files of this crate, in the sequence of application (STO-7, STO-17).
 pub const MIGRATIONS: &[Migration] = &[
@@ -103,7 +109,7 @@ impl SqliteStore {
 
     async fn prepare_table(&self) -> Result<(), sqlx::Error> {
         let mut transaction = self.begin().await?;
-        sqlx::query(include_str!("../sql/runner/migrations_prepare.sql"))
+        sqlx::query(MIGRATIONS_PREPARE)
             .execute(&mut *transaction)
             .await?;
         transaction.commit().await
@@ -155,7 +161,7 @@ impl SqliteStore {
         sqlx::raw_sql(migration.sql)
             .execute(&mut *transaction)
             .await?;
-        sqlx::query(include_str!("../sql/runner/migration_record.sql"))
+        sqlx::query(MIGRATION_RECORD)
             .bind(migration.namespace)
             .bind(version)
             .bind(migration.checksum().as_slice())
@@ -164,6 +170,41 @@ impl SqliteStore {
             .await?;
         transaction.commit().await
     }
+}
+
+/// Adds the statement `file` to `script`, with each `?` replaced by the next value of
+/// `literals` (PLT-3). The comment lines of the file stay out.
+fn push_statement(script: &mut String, file: &str, literals: &[String]) {
+    let code: Vec<&str> = file
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("--"))
+        .collect();
+    let code = code.join("\n");
+    let mut parts = code.trim().trim_end_matches(';').split('?');
+    if let Some(first) = parts.next() {
+        script.push_str(first);
+    }
+    for (part, literal) in parts.zip(literals) {
+        script.push_str(literal);
+        script.push_str(part);
+    }
+    script.push_str(";\n");
+}
+
+/// Gives the SQLite literal of a text value.
+fn text_literal(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+/// Gives the SQLite literal of a BLOB value.
+fn blob_literal(value: &[u8]) -> String {
+    use core::fmt::Write as _;
+    let mut literal = String::from("X'");
+    for byte in value {
+        let _ = write!(literal, "{byte:02x}");
+    }
+    literal.push('\'');
+    literal
 }
 
 impl MigrationDriver for SqliteStore {
@@ -185,6 +226,42 @@ impl MigrationDriver for SqliteStore {
                 .await
                 .map_err(|e| store_error(&e))
         })
+    }
+
+    /// The same statements as [`MigrationDriver::prepare`] and [`MigrationDriver::apply`].
+    /// The plan does not read the row of a migration that a different run applied.
+    fn plan_script(&self, pending: &[&Migration], applied_at: Timestamp) -> String {
+        let commit = include_str!("../sql/runner/plan_commit.sql");
+        let mut script = String::from("-- pqauth migrations table\n");
+        push_statement(&mut script, TRANSACTION_BEGIN, &[]);
+        push_statement(&mut script, MIGRATIONS_PREPARE, &[]);
+        push_statement(&mut script, commit, &[]);
+        for migration in pending {
+            let namespace = migration.namespace;
+            let version = migration.version;
+            let header = [
+                "-- pqauth migration ",
+                namespace,
+                " ",
+                &version.to_string(),
+                "\n",
+            ];
+            script.push_str(&header.concat());
+            push_statement(&mut script, TRANSACTION_BEGIN, &[]);
+            script.push_str(migration.sql);
+            if !migration.sql.ends_with('\n') {
+                script.push('\n');
+            }
+            let literals = [
+                text_literal(namespace),
+                version.to_string(),
+                blob_literal(&migration.checksum()),
+                applied_at.unix_micros().to_string(),
+            ];
+            push_statement(&mut script, MIGRATION_RECORD, &literals);
+            push_statement(&mut script, commit, &[]);
+        }
+        script
     }
 }
 

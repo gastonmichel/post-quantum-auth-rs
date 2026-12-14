@@ -246,6 +246,14 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         now: Timestamp,
     ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>>;
 
+    /// Counts the password rows with the pepper version `version` (CRY-3, CRY-9). One
+    /// statement. A row with no pepper version is not counted. The row of a deleted user
+    /// is counted, because it uses the version until the purge (STO-19).
+    fn count_passwords_with_pepper_version(
+        &self,
+        version: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>>;
+
     /// Completes the password change of the user `user` (CRD-6, CRD-5, SES-6, SES-11). One
     /// batch (STO-3).
     ///

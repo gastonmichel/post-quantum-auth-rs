@@ -1,0 +1,66 @@
+//! The commands of pqauth that the application adds to its own binary (PLT-3).
+//!
+//! pqauth publishes no binary. The application parses its arguments with
+//! [`Command::parse`] and runs the command with the same [`Auth`](pqauth_core::Auth) value that
+//! its server uses. Thus a command sees the same features, tables and settings
+//! as the server. [`Command::parse`] uses the prefix `auth`.
+//! [`Command::parse_with_prefix`] uses the prefix that the application selects.
+//!
+//! The crate parses the arguments with first-party code. It reads no
+//! environment variable and no configuration file (ARC-10). A [`ParseError`] does
+//! not contain the text of an argument, because an argument can be a secret. It
+//! gives the position of the argument.
+//!
+//! The command `migrate` gets the migrations of the store from the application in a
+//! [`Migrations`] value, because the kernel does not depend on a store crate (WS-2).
+//! Thus the application runs this command with [`run_with`]. `auth migrate --plan`
+//! prints all the statements that `auth migrate` runs: the transactions, the schema
+//! statements of Postgres (STO-16), each migration and its row in `pqauth_migrations`.
+//! Thus a database that an external tool migrates with the plan passes the check at
+//! startup.
+//!
+//! `auth keys status` adds the counts of each feature that stores a root key version
+//! (CRY-3). For example, the credentials feature counts the password rows of each
+//! pepper version (CRY-9).
+//!
+//! This is a sketch of the main function of an application on Postgres:
+//!
+//! ```ignore
+//! let args = std::env::args_os().skip(1);                  // myapp auth migrate --plan
+//! let command = pqauth_cli::Command::parse(args)?;         // None: not an auth command
+//! // Or: pqauth_cli::Command::parse_with_prefix("identity", args)?
+//! if let Some(pqauth_cli::Command::GenerateRootKey) = command {
+//!     return Ok(pqauth_cli::generate_root_key()?);         // runs before a root key exists
+//! }
+//! let store = PgStore::new(pool);
+//! let auth = build_auth(store.clone())?;                   // the same value that the server uses
+//! if let Some(command) = command {
+//!     let migrations = pqauth_cli::Migrations::new(&store, pqauth_store_postgres::MIGRATIONS);
+//!     let mut out = std::io::stdout();
+//!     return Ok(pqauth_cli::run_with(command, &auth, Some(migrations), &mut out).await?);
+//! }
+//! ```
+//!
+//! The commands of this release are `auth migrate [--plan]`, `auth keys generate-root`,
+//! `auth keys list` and `auth keys status`. The parser gives
+//! [`ParseError::NotAvailable`] for the other commands of PLT-3. `auth keys rotate` is
+//! not available until a feature has signing keys (TOK-2).
+//!
+//! Only `auth keys generate-root` prints a secret: the new root key.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )
+)]
+
+mod command;
+mod run;
+
+pub use command::{Command, ParseError};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub use run::generate_root_key;
+pub use run::{CliError, Migrations, generate_root_key_to, run, run_with};
