@@ -18,5 +18,9 @@
 )]
 
 mod command;
+mod run;
 
 pub use command::{Command, ParseError};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub use run::generate_root_key;
+pub use run::{CliError, Migrations, generate_root_key_to, run, run_with};
