@@ -384,30 +384,27 @@ async fn finish(
     now: Timestamp,
 ) -> Result<Reply<SignInOutput>, AuthError> {
     let auth = cx.auth();
-    let user = match challenge.user_id {
-        Some(id) => {
-            let Some(user) = auth.store().find_user(id).await? else {
-                return Err(AuthError::new(ErrorCode::InvalidCredentials));
-            };
-            if user.email_verified_at.is_none() {
-                store.mark_email_verified(id, now).await?;
-                emit_verified(cx, id).await?;
-            }
-            user.id
+    let user = if let Some(id) = challenge.user_id {
+        let Some(user) = auth.store().find_user(id).await? else {
+            return Err(AuthError::new(ErrorCode::InvalidCredentials));
+        };
+        if user.email_verified_at.is_none() {
+            store.mark_email_verified(id, now).await?;
+            emit_verified(cx, id).await?;
         }
-        None => {
-            if !config.allow_sign_up {
-                return Err(AuthError::new(ErrorCode::SignUpNotPermitted));
-            }
-            let new = NewUser {
-                email: Some(pending.email.clone()),
-                email_verified: true,
-                name: pending.name.clone(),
-            };
-            let user = create_user(cx, new, SignUpSource::SignUp).await?;
-            emit_verified(cx, user.id).await?;
-            user.id
+        user.id
+    } else {
+        if !config.allow_sign_up {
+            return Err(AuthError::new(ErrorCode::SignUpNotPermitted));
         }
+        let new = NewUser {
+            email: Some(pending.email.clone()),
+            email_verified: true,
+            name: pending.name.clone(),
+        };
+        let user = create_user(cx, new, SignUpSource::SignUp).await?;
+        emit_verified(cx, user.id).await?;
+        user.id
     };
     let attempt = Authenticated::new(user)
         .method(method, Strength::Symmetric)

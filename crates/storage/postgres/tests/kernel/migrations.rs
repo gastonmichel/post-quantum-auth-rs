@@ -80,8 +80,8 @@ fn sto_7_a_new_database_and_a_database_that_got_each_migration_in_sequence_have_
         }
         let schema = describe(&at_once.pool().await, "public").await;
         assert_eq!(schema, describe(&in_sequence.pool().await, "public").await);
-        // The committed file is the schema with the credentials feature on (STO-2).
-        if cfg!(feature = "credentials") {
+        // The committed file is the schema with each cargo feature on (STO-2).
+        if cfg!(all(feature = "credentials", feature = "passwordless")) {
             if std::env::var_os("PQAUTH_WRITE_SCHEMA").is_some() {
                 std::fs::write(SCHEMA_FILE, &schema).unwrap();
             }

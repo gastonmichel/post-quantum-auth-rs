@@ -16,7 +16,7 @@ fn sign_in_link(code: &str) -> SignInLink {
     let Some(mut message) = found else {
         panic!("the fixture has a SignInLink message");
     };
-    message.code = code.to_owned();
+    code.clone_into(&mut message.code);
     message
 }
 

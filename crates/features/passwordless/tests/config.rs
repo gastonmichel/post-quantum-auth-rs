@@ -1,4 +1,10 @@
 //! The checks of the builder for the configuration of the feature (PWL-1, PWL-2, SES-10).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
 
 use core::time::Duration;
 

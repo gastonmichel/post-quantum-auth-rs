@@ -105,7 +105,7 @@ fn pwl_3_an_unknown_address_gets_no_message_and_the_same_response() {
     // QA-7: the two responses are the same byte for byte: status, headers and body.
     assert_eq!(wire(&first), wire(&second));
     assert_eq!(known.messages().len(), 1);
-    assert!(unknown.messages().is_empty());
+    assert_eq!(unknown.messages(), []);
 }
 
 #[test]
@@ -132,7 +132,7 @@ fn arc_13_a_closed_sign_up_mode_sends_no_message_to_an_unknown_address() {
     );
     let response = Browser::default().ask(&world, "new@example.com");
     assert_eq!(response.status(), 202);
-    assert!(world.messages().is_empty());
+    assert_eq!(world.messages(), []);
 }
 
 #[test]
@@ -140,7 +140,7 @@ fn pwl_1_a_request_with_an_address_that_is_not_valid_gives_422() {
     let world = World::new();
     let response = Browser::default().ask(&world, "not an address");
     assert_eq!(problem(&response), (422, String::from("validation_failed")));
-    assert!(world.messages().is_empty());
+    assert_eq!(world.messages(), []);
 }
 
 #[test]

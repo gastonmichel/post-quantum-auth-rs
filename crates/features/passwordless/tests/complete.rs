@@ -1,5 +1,11 @@
 //! `POST /v1/sign-in/email/complete`: the link and the code complete the sign-in in the
 //! browser that asked for them (PWL-1, PWL-2, PWL-3).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
 
 mod world;
 
