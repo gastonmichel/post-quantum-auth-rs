@@ -2,7 +2,7 @@
 //!
 //! Commands:
 //!
-//! - `check-graph`: examines the dependency graph of the workspace (WS-2).
+//! - `check-graph`: examines the dependency graph of the workspace (WS-2, STO-2).
 //! - `check-allowlist`: each dependency that a workspace crate names is on the allowlist (DEP-1).
 //! - `check-records`: each Agreed decision record has a test with its name (QA-15).
 //! - `test` and `db prepare`: start the Postgres server of the tests (QA-16, STO-18).
@@ -125,9 +125,10 @@ fn check_graph() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let violations = xtask::graph::check(&metadata);
+    let mut violations = xtask::graph::check(&metadata);
+    violations.extend(xtask::graph::store_features(&metadata));
     if violations.is_empty() {
-        eprintln!("check-graph: the dependency graph obeys WS-1 and WS-2");
+        eprintln!("check-graph: the dependency graph obeys WS-1, WS-2 and STO-2");
         return ExitCode::SUCCESS;
     }
     for violation in &violations {
