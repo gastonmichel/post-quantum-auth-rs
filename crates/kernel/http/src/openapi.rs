@@ -99,7 +99,7 @@ fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Result<Value, O
             parameters.push(json!({
                 "name": field.name,
                 "in": "query",
-                "required": !matches!(field.schema, Schema::Optional(_)),
+                "required": is_required(&field.schema),
                 "schema": schema(&field.schema, schemas)?,
             }));
         }
@@ -176,12 +176,14 @@ fn schema(schema: &Schema, schemas: &mut Map<String, Value>) -> Result<Value, Op
             json!({ "anyOf": [self::schema(inner, schemas)?, { "type": "null" }] })
         }
         Schema::Array(items) => json!({ "type": "array", "items": self::schema(items, schemas)? }),
+        // API-10: the default is a fact of presence. The `required` list gives it.
+        Schema::Defaulted(inner) => self::schema(inner, schemas)?,
         Schema::Object { name, fields } => {
             let mut properties = Map::new();
             let mut required = Vec::new();
             for field in fields {
                 properties.insert(field.name.into(), self::schema(&field.schema, schemas)?);
-                if !matches!(field.schema, Schema::Optional(_)) {
+                if is_required(&field.schema) {
                     required.push(Value::from(field.name));
                 }
             }
@@ -204,6 +206,14 @@ fn schema(schema: &Schema, schemas: &mut Map<String, Value>) -> Result<Value, Op
         // An empty input or a kind of value that this version does not know: each value.
         _ => json!({}),
     })
+}
+
+/// Returns `true` if the input must have the field of `schema` (API-10).
+///
+/// An optional field and a field with a default value can be absent. The
+/// nullability of the value is a different fact: the schema of the value gives it.
+fn is_required(schema: &Schema) -> bool {
+    !matches!(schema, Schema::Optional(_) | Schema::Defaulted(_))
 }
 
 /// Makes the `OpenAPI` 3.1 document of `auth`: the kernel routes and the routes of each feature (API-10).
@@ -412,6 +422,57 @@ mod tests {
         assert_eq!(
             doc["components"]["schemas"]["SignInOutput"]["properties"]["methods"],
             json!({ "type": "array", "items": { "type": "string" } })
+        );
+    }
+
+    pqauth_core::described! {
+        #[derive(serde::Deserialize)]
+        struct RevokeInput {
+            email: String,
+            #[serde(default)]
+            keep: bool,
+            #[serde(default)]
+            name: Option<String>,
+        }
+    }
+
+    struct Revoke;
+
+    impl Operation for Revoke {
+        const ID: OperationId = OperationId::new("test.revoke");
+        type Input = RevokeInput;
+        type Output = ();
+    }
+
+    #[test]
+    fn api_10_a_field_with_a_default_is_not_required() {
+        let revoke = Route {
+            operation: Revoke::ID,
+            describe: || OperationDoc::of::<Revoke>("Revokes.", &[]),
+            ..SIGN_IN
+        };
+        let search = Route {
+            method: Method::Get,
+            operation: OperationId::new("test.search"),
+            input: InputSource::Query,
+            ..revoke
+        };
+        let doc = parse(&document(&[revoke, search]).unwrap());
+        assert_eq!(
+            doc["components"]["schemas"]["RevokeInput"],
+            json!({
+                "type": "object",
+                "properties": {
+                    "email": { "type": "string" },
+                    "keep": { "type": "boolean" },
+                    "name": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+                },
+                "required": ["email"],
+            })
+        );
+        assert_eq!(
+            doc["paths"]["/v1/sign-in"]["get"]["parameters"][1],
+            json!({ "name": "keep", "in": "query", "required": false, "schema": { "type": "boolean" } })
         );
     }
 
