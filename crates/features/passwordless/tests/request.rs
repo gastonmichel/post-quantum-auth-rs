@@ -231,3 +231,36 @@ fn crd_1_the_address_of_a_deleted_account_gets_no_message_and_the_same_response(
     assert_eq!(events[0].subject, Some(user));
     assert_eq!(events[0].outcome, Outcome::Failure);
 }
+
+#[test]
+fn pwl_1_the_debug_form_of_the_raw_reply_shows_no_binding() {
+    use pqauth_core::feature::{Feature as _, RawInput};
+    use pqauth_core::operation::Operation as _;
+
+    let world = World::new();
+    world.user(1);
+    let feature = pqauth_passwordless::Passwordless::new(
+        pqauth_passwordless::PasswordlessConfig::default(),
+        world.ports.store.clone(),
+    );
+    let caller = pqauth_core::Caller {
+        transport: pqauth_core::Transport::Body,
+        ..pqauth_core::Caller::default()
+    };
+    let cx = pqauth_core::Cx::new(&world.auth, caller);
+    let body = br#"{"email":"user1@example.com"}"#;
+    let reply = pqauth_testkit::now_or_never(feature.call(
+        &cx,
+        pqauth_passwordless::email::RequestEmailSignIn::ID,
+        RawInput { body },
+    ))
+    .unwrap()
+    .unwrap();
+    let output: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    let binding = output["binding"].as_str().unwrap();
+    let text = format!("{reply:?}");
+    assert!(!text.contains(binding), "{text}");
+    // The body in the form of a list of numbers.
+    let bytes = format!("{:?}", binding.as_bytes());
+    assert!(!text.contains(bytes.trim_matches(['[', ']'])), "{text}");
+}

@@ -4,6 +4,8 @@
 //! do not include it. The facade builder has one specific method for each
 //! feature. It has no method that registers a feature of a third party.
 
+use core::fmt;
+
 use crate::auth::{ConfigProblem, ConfigWarning};
 use crate::context::Cx;
 use crate::contracts::Contracts;
@@ -71,19 +73,48 @@ pub enum RequiredPort {
 }
 
 /// The raw input of an operation, before the feature decodes it.
-#[derive(Debug, Clone, Copy)]
+///
+/// The body can contain a secret. Thus the `Debug` form shows only its length (PWL-1).
+#[derive(Clone, Copy)]
 pub struct RawInput<'a> {
     /// The body of the input.
     pub body: &'a [u8],
 }
 
+impl fmt::Debug for RawInput<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RawInput")
+            .field("body", &Redacted(self.body.len()))
+            .finish()
+    }
+}
+
 /// The raw reply of an operation, before the binding encodes it.
-#[derive(Debug)]
+///
+/// The body can contain a secret. Thus the `Debug` form shows only its length (PWL-1).
 pub struct RawReply {
     /// The encoded output.
     pub body: Vec<u8>,
     /// The effects that the binding applies.
     pub effects: Effects,
+}
+
+impl fmt::Debug for RawReply {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RawReply")
+            .field("body", &Redacted(self.body.len()))
+            .field("effects", &self.effects)
+            .finish()
+    }
+}
+
+/// The `Debug` form of a body that can contain a secret: its length only.
+struct Redacted(usize);
+
+impl fmt::Debug for Redacted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "[REDACTED] ({} bytes)", self.0)
+    }
 }
 
 macro_rules! features {
