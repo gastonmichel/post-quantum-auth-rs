@@ -328,7 +328,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
   <tr><td><code>pqauth-mail-cloudflare</code></td><td>Cloudflare Email Sending (<a href="#ADP-19">ADP-19</a>)</td><td>The product was in beta on 2026-12-09, and its API can change. The documentation of the crate says this.</td></tr>
   </tbody></table></div>
   <ul>
-    <li><strong>Shared SigV4.</strong> The KMS signer already has our SigV4 code (<a href="04-cryptography.html#CRY-13">CRY-13</a>). This code moves to a small crate, <code>pqauth-aws-sigv4</code>, that the signer and the SES connector use.</li>
+    <li><strong>Shared SigV4.</strong> The KMS signer (<a href="04-cryptography.html#CRY-13">CRY-13</a>) and the SES connector use the same SigV4 code. This code is in a small crate, <code>pqauth-aws-sigv4</code>, which signs the header form only. It refuses a request that does not have exactly one <code>host</code> header. It also refuses a header name or value that is not valid, and a path that is not absolute or not normalized. The session token is always in the signed headers, and the crate gets HMAC-SHA-256 from <code>pqauth-crypto</code> (decided on 2026-12-14).</li>
     <li><strong>Errors.</strong> A connector returns a <code>DeliveryError</code>. The error says if a retry can help (a rate limit, a server error) or cannot help (a rejected address, a domain that is not verified).</li>
     <li><strong>Keys.</strong> The application gives the API key to the connector, as it gives the root key to the builder. pqauth reads no environment variable.</li>
     <li><strong>Logs.</strong> A connector never writes a message body to a log, because the body contains a sign-in link or a code.</li>
