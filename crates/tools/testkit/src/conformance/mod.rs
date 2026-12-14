@@ -210,4 +210,5 @@ pub const PASSWORDLESS_CASES: &[&str] = &[
     "pwl_3_mark_email_verified_keeps_an_earlier_time",
     "pwl_1_mark_email_verified_needs_the_address_of_the_challenge",
     "crd_1_find_deleted_user_by_email_gives_only_a_deleted_user",
+    "sto_19_count_purge_counts_the_email_sign_ins_of_a_deleted_user",
 ];

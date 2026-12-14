@@ -456,6 +456,16 @@ impl UserStore for MemoryStore {
                 "pqauth_passwords",
                 count(usize::from(state.passwords.contains_key(&id))),
             ),
+            (
+                "pqauth_pending_email_sign_ins",
+                count(
+                    state
+                        .email_sign_ins
+                        .keys()
+                        .filter(|c| challenges(c))
+                        .count(),
+                ),
+            ),
         ];
         ready(Ok(Some(
             rows.map(|(table, rows)| TableRows { table, rows }).to_vec(),

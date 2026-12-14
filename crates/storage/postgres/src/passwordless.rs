@@ -211,3 +211,17 @@ impl PasswordlessStore for PgStore {
         })
     }
 }
+
+/// Counts the email sign-in rows of `user` for the plan of a purge (STO-2, STO-19).
+pub(crate) async fn count_purge_email_sign_ins(
+    store: &PgStore,
+    user: UserId,
+) -> Result<i64, StoreError> {
+    sqlx::query_file_scalar!(
+        "sql/passwordless/email_sign_in_count_purge.sql",
+        uuid(user)?
+    )
+    .fetch_one(&store.pool)
+    .await
+    .map_err(|e| store_error(&e))
+}

@@ -481,6 +481,40 @@ pub async fn crd_1_find_deleted_user_by_email_gives_only_a_deleted_user<S: Confo
     assert_eq!(find("bob@example.com").await, Ok(None));
 }
 
+/// STO-2, STO-19: the plan of a purge counts the email sign-in rows of the deleted user.
+/// A row of a different user and a row with no user do not count.
+pub async fn sto_19_count_purge_counts_the_email_sign_ins_of_a_deleted_user<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let bob = user(2, Some("bob@example.com"));
+    store.create_user(&bob, at(0)).await.unwrap();
+    let rows = [
+        (sign_in_challenge(1, Some(ada.id)), "ada@example.com"),
+        (sign_in_challenge(2, Some(bob.id)), "bob@example.com"),
+        (sign_in_challenge(3, None), "new@example.com"),
+    ];
+    for (n, (row, email)) in (7..).zip(&rows) {
+        store
+            .replace_email_sign_in(row, &sign_in(email, n))
+            .await
+            .unwrap();
+    }
+    case.mark_user_deleted(ada.id, at(1)).await;
+    let plan = store.count_purge(ada.id).await.unwrap().unwrap();
+    let counted = |table: &str| plan.iter().find(|rows| rows.table == table).map(|r| r.rows);
+    assert_eq!(counted("pqauth_challenges"), Some(1));
+    assert_eq!(
+        counted("pqauth_pending_email_sign_ins"),
+        Some(1),
+        "{plan:?}"
+    );
+}
+
 /// PWL-3: the store marks the address as verified one time, and it keeps an earlier time.
 pub async fn pwl_3_mark_email_verified_keeps_an_earlier_time<S: ConformanceStore>(case: S)
 where
