@@ -127,6 +127,55 @@ fn sto_7_a_migration_that_fails_has_no_effect() {
 }
 
 #[test]
+fn plt_3_sto_16_the_plan_on_a_plain_connection_puts_the_tables_into_the_schema_of_the_setting() {
+    let database = TestDatabase::empty("plt_3_plan_schema");
+    let reference = TestDatabase::empty("plt_3_plan_reference");
+    run(async {
+        // The operator sets the search path of the role of pqauth (STO-16).
+        let store = PgStore::new(database.pool_with_search_path("auth").await)
+            .schema("auth")
+            .unwrap();
+        let pending: Vec<&Migration> = MIGRATIONS.iter().collect();
+        let script = store.plan_script(&pending, now());
+        // The plan writes nothing. An external tool runs it on a plain connection,
+        // with the default search path.
+        let plain = database.pool().await;
+        assert_eq!(describe(&plain, "auth").await, "");
+        sqlx::raw_sql(sqlx::AssertSqlSafe(script))
+            .execute(&plain)
+            .await
+            .unwrap();
+        assert_eq!(store.check().await, Ok(()));
+        assert_eq!(store.migrate(now()).await, Ok(0));
+        PgStore::new(reference.pool().await)
+            .migrate(now())
+            .await
+            .unwrap();
+        assert_eq!(
+            describe(&plain, "auth").await,
+            describe(&reference.pool().await, "public").await
+        );
+        assert_eq!(describe(&plain, "public").await, "");
+    });
+}
+
+#[test]
+fn plt_3_sto_7_the_plan_on_a_plain_connection_gives_the_database_that_migrate_gives() {
+    let database = TestDatabase::empty("plt_3_plan");
+    run(async {
+        let pool = database.pool().await;
+        let store = PgStore::new(pool.clone());
+        let pending: Vec<&Migration> = MIGRATIONS.iter().collect();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(store.plan_script(&pending, now())))
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(store.check().await, Ok(()));
+        assert_eq!(store.migrate(now()).await, Ok(0));
+    });
+}
+
+#[test]
 fn sto_16_with_a_schema_setting_the_tables_go_into_the_schema() {
     let database = TestDatabase::empty("sto_16_schema");
     let reference = TestDatabase::empty("sto_16_reference");

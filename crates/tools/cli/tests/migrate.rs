@@ -69,14 +69,20 @@ fn block_on<F: Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
-/// The text that migrate --plan prints for `migrations`.
-fn plan_text(migrations: &[Migration]) -> String {
-    let mut text = String::new();
-    for m in migrations {
-        writeln!(text, "-- pqauth migration {} {}", m.namespace, m.version).unwrap();
-        text.push_str(m.sql);
+/// Makes sure that `text` has the header and the SQL text of each migration of
+/// `pending`, and the header of no migration of `applied` (PLT-3, STO-7).
+fn assert_plan_has(text: &str, pending: &[Migration], applied: &[Migration]) {
+    for m in pending {
+        let mut header = String::new();
+        writeln!(header, "-- pqauth migration {} {}", m.namespace, m.version).unwrap();
+        assert!(text.contains(&header), "{header}");
+        assert!(text.contains(m.sql), "{} {}", m.namespace, m.version);
     }
-    text
+    for m in applied {
+        let mut header = String::new();
+        writeln!(header, "-- pqauth migration {} {}", m.namespace, m.version).unwrap();
+        assert!(!text.contains(&header), "{header}");
+    }
 }
 
 #[test]
@@ -88,7 +94,7 @@ fn plt_3_sto_7_migrate_plan_prints_the_sql_of_each_pending_migration_and_applies
         let plan = Command::Migrate { plan: true };
         let text = run(&auth, &store, MIGRATIONS, plan).await.unwrap();
         assert!(MIGRATIONS.iter().all(|m| m.sql.ends_with('\n')));
-        assert_eq!(text, plan_text(MIGRATIONS));
+        assert_plan_has(&text, MIGRATIONS, &[]);
         assert_eq!(
             pqauth_store_sql::check(&store, MIGRATIONS).await,
             Err(MigrationError::Pending {
@@ -134,7 +140,7 @@ fn plt_3_sto_7_migrate_plan_prints_only_the_migrations_that_the_database_did_not
         .unwrap();
         let plan = Command::Migrate { plan: true };
         let text = run(&auth, &store, MIGRATIONS, plan).await.unwrap();
-        assert_eq!(text, plan_text(&MIGRATIONS[1..]));
+        assert_plan_has(&text, &MIGRATIONS[1..], &MIGRATIONS[..1]);
         run(&auth, &store, MIGRATIONS, Command::Migrate { plan: false })
             .await
             .unwrap();
@@ -166,5 +172,73 @@ fn plt_3_sto_7_migrate_refuses_a_migration_that_changed_after_the_database_got_i
                 "{error:?}"
             );
         }
+    });
+}
+
+/// A pool on a new database in memory, with one connection that never closes.
+async fn pool() -> sqlx::SqlitePool {
+    let options = SqliteConnectOptions::from_str("sqlite::memory:")
+        .unwrap()
+        .foreign_keys(true);
+    SqlitePoolOptions::new()
+        .max_connections(1)
+        .min_connections(1)
+        .idle_timeout(None)
+        .max_lifetime(None)
+        .connect_with(options)
+        .await
+        .unwrap()
+}
+
+#[test]
+fn plt_3_sto_7_the_plan_on_a_plain_connection_gives_the_database_that_migrate_gives() {
+    block_on(async {
+        let ports = TestPorts::new();
+        let pool = pool().await;
+        let store = SqliteStore::new(pool.clone());
+        let auth = auth(&ports, &store);
+        let plan = Command::Migrate { plan: true };
+        let text = run(&auth, &store, MIGRATIONS, plan).await.unwrap();
+        // An external tool runs the plan on its own connection.
+        sqlx::raw_sql(sqlx::AssertSqlSafe(text))
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(store.check().await, Ok(()));
+        let migrate = Command::Migrate { plan: false };
+        let text = run(&auth, &store, MIGRATIONS, migrate).await.unwrap();
+        assert_eq!(text, "applied 0 migrations\n");
+    });
+}
+
+#[test]
+fn plt_3_sto_7_the_plan_records_each_migration_with_the_time_of_the_clock_port() {
+    block_on(async {
+        let ports = TestPorts::new();
+        let pool = pool().await;
+        let store = SqliteStore::new(pool.clone());
+        let auth = auth(&ports, &store);
+        let plan = Command::Migrate { plan: true };
+        let text = run(&auth, &store, MIGRATIONS, plan).await.unwrap();
+        let micros = i64::try_from(fixtures::START.as_micros()).unwrap();
+        assert!(text.contains(&micros.to_string()), "{text}");
+    });
+}
+
+#[test]
+fn plt_3_sto_7_migrate_plan_writes_nothing_and_creates_no_migrations_table() {
+    block_on(async {
+        let ports = TestPorts::new();
+        let pool = pool().await;
+        let store = SqliteStore::new(pool.clone());
+        let auth = auth(&ports, &store);
+        let plan = Command::Migrate { plan: true };
+        run(&auth, &store, MIGRATIONS, plan).await.unwrap();
+        let tables: i64 = sqlx::query_scalar(include_str!("sql/table_count.sql"))
+            .bind("pqauth_migrations")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(tables, 0);
     });
 }

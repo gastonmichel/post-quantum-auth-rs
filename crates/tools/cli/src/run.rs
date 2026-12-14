@@ -142,10 +142,10 @@ pub async fn run_with(
     match command {
         Command::Migrate { plan } => {
             let migrations = migrations.ok_or(CliError::NoMigrations)?;
+            let now = now(auth)?;
             if plan {
-                print_plan(migrations, out).await
+                print_plan(migrations, now, out).await
             } else {
-                let now = now(auth)?;
                 let count = pqauth_store_sql::migrate(migrations.driver, migrations.list, now)
                     .await
                     .map_err(CliError::Migration)?;
@@ -178,9 +178,14 @@ pub async fn run_with(
     }
 }
 
-/// Prints the SQL of each migration that the database did not get. Writes nothing to
-/// the database (STO-7).
-async fn print_plan(migrations: Migrations<'_>, out: &mut dyn Write) -> Result<(), CliError> {
+/// Prints all the statements that `migrate` runs for the migrations that the database did
+/// not get, with the time `now` of the clock port. Writes nothing to the database (PLT-3,
+/// STO-7).
+async fn print_plan(
+    migrations: Migrations<'_>,
+    now: Timestamp,
+    out: &mut dyn Write,
+) -> Result<(), CliError> {
     let applied = migrations
         .driver
         .applied()
@@ -189,18 +194,10 @@ async fn print_plan(migrations: Migrations<'_>, out: &mut dyn Write) -> Result<(
     let pending = pqauth_store_sql::plan(migrations.list, &applied).map_err(CliError::Migration)?;
     if pending.is_empty() {
         writeln!(out, "-- the database has all the pqauth migrations")?;
+        return Ok(());
     }
-    for migration in pending {
-        writeln!(
-            out,
-            "-- pqauth migration {} {}",
-            migration.namespace, migration.version
-        )?;
-        out.write_all(migration.sql.as_bytes())?;
-        if !migration.sql.ends_with('\n') {
-            writeln!(out)?;
-        }
-    }
+    let script = migrations.driver.plan_script(&pending, now);
+    out.write_all(script.as_bytes())?;
     Ok(())
 }
 

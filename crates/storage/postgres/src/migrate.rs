@@ -43,6 +43,20 @@ fn disabled(namespace: &str) -> bool {
     FEATURE_NAMESPACES.contains(&namespace) && MIGRATIONS.iter().all(|m| m.namespace != namespace)
 }
 
+/// The statement that sets the search path of a transaction. The runner and the plan use
+/// it (STO-16).
+const SEARCH_PATH_SET_LOCAL: &str = include_str!("../sql/runner/search_path_set_local.sql");
+
+/// The statement that waits for the lock of the runner. The runner and the plan use it
+/// (STO-7).
+const MIGRATIONS_LOCK: &str = include_str!("../sql/runner/migrations_lock.sql");
+
+/// The statement that creates `pqauth_migrations`. The runner and the plan use it (STO-7).
+const MIGRATIONS_PREPARE: &str = include_str!("../sql/runner/migrations_prepare.sql");
+
+/// The statement that records one migration. The runner and the plan use it (STO-7).
+const MIGRATION_RECORD: &str = include_str!("../sql/runner/migration_record.sql");
+
 /// The SQLSTATE of an unknown table.
 const UNDEFINED_TABLE: &str = "42P01";
 
@@ -123,7 +137,7 @@ impl PgStore {
     async fn runner_transaction(&self) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
         let mut transaction = self.pool.begin().await?;
         if let Some(schema) = &self.schema {
-            sqlx::query(include_str!("../sql/runner/search_path_set_local.sql"))
+            sqlx::query(SEARCH_PATH_SET_LOCAL)
                 .bind(format!("\"{schema}\""))
                 .execute(&mut *transaction)
                 .await?;
@@ -134,7 +148,7 @@ impl PgStore {
     /// Waits for the lock of the runner. The transaction keeps the lock until it ends.
     /// Thus two runs on one database do one step at a time (STO-7).
     async fn lock(transaction: &mut Transaction<'static, Postgres>) -> Result<(), sqlx::Error> {
-        sqlx::query(include_str!("../sql/runner/migrations_lock.sql"))
+        sqlx::query(MIGRATIONS_LOCK)
             .execute(&mut **transaction)
             .await
             .map(|_| ())
@@ -143,7 +157,7 @@ impl PgStore {
     async fn prepare_table(&self) -> Result<(), sqlx::Error> {
         let mut transaction = self.runner_transaction().await?;
         Self::lock(&mut transaction).await?;
-        sqlx::query(include_str!("../sql/runner/migrations_prepare.sql"))
+        sqlx::query(MIGRATIONS_PREPARE)
             .execute(&mut *transaction)
             .await?;
         transaction.commit().await
@@ -199,7 +213,7 @@ impl PgStore {
         sqlx::raw_sql(migration.sql)
             .execute(&mut *transaction)
             .await?;
-        sqlx::query(include_str!("../sql/runner/migration_record.sql"))
+        sqlx::query(MIGRATION_RECORD)
             .bind(migration.namespace)
             .bind(version)
             .bind(migration.checksum().as_slice())
@@ -207,6 +221,54 @@ impl PgStore {
             .execute(&mut *transaction)
             .await?;
         transaction.commit().await
+    }
+}
+
+/// Adds the statement `file` to `script`, with each `$n` replaced by the value `n` of
+/// `literals` (PLT-3). The comment lines of the file stay out.
+fn push_statement(script: &mut String, file: &str, literals: &[String]) {
+    let code: Vec<&str> = file
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("--"))
+        .collect();
+    let mut code = code.join("\n");
+    // The highest number first. Thus $1 does not replace the start of $10.
+    for (index, literal) in literals.iter().enumerate().rev() {
+        code = code.replace(&format!("${}", index + 1), literal);
+    }
+    script.push_str(code.trim().trim_end_matches(';'));
+    script.push_str(";\n");
+}
+
+/// Gives the Postgres literal of a text value.
+fn text_literal(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+/// Gives the Postgres literal of a bytea value.
+fn bytea_literal(value: &[u8]) -> String {
+    use core::fmt::Write as _;
+    let mut literal = String::from("'\\x");
+    for byte in value {
+        let _ = write!(literal, "{byte:02x}");
+    }
+    literal.push('\'');
+    literal
+}
+
+impl PgStore {
+    /// Adds the start of one transaction of the runner to `script` (PLT-3, STO-16).
+    fn push_plan_begin(&self, script: &mut String, create_schema: bool) {
+        push_statement(script, include_str!("../sql/runner/plan_begin.sql"), &[]);
+        if let Some(schema) = &self.schema {
+            if create_schema {
+                let create = include_str!("../sql/runner/plan_schema_create.sql");
+                push_statement(script, create, &[format!("\"{schema}\"")]);
+            }
+            let search_path = text_literal(&format!("\"{schema}\""));
+            push_statement(script, SEARCH_PATH_SET_LOCAL, &[search_path]);
+        }
+        push_statement(script, MIGRATIONS_LOCK, &[]);
     }
 }
 
@@ -229,6 +291,37 @@ impl MigrationDriver for PgStore {
                 .await
                 .map_err(|e| store_error(&e))
         })
+    }
+
+    /// The same statements as [`MigrationDriver::prepare`] and [`MigrationDriver::apply`].
+    /// With a schema setting, the first transaction also creates the schema if it does not
+    /// exist (STO-16). The plan does not read the row of a migration that a different run
+    /// applied.
+    fn plan_script(&self, pending: &[&Migration], applied_at: Timestamp) -> String {
+        let commit = include_str!("../sql/runner/plan_commit.sql");
+        let mut script = String::from("-- pqauth migrations table\n");
+        self.push_plan_begin(&mut script, true);
+        push_statement(&mut script, MIGRATIONS_PREPARE, &[]);
+        push_statement(&mut script, commit, &[]);
+        for migration in pending {
+            let namespace = migration.namespace;
+            let version = migration.version;
+            script.push_str(&format!("-- pqauth migration {namespace} {version}\n"));
+            self.push_plan_begin(&mut script, false);
+            script.push_str(migration.sql);
+            if !migration.sql.ends_with('\n') {
+                script.push('\n');
+            }
+            let literals = [
+                text_literal(namespace),
+                version.to_string(),
+                bytea_literal(&migration.checksum()),
+                text_literal(&applied_at.to_string()),
+            ];
+            push_statement(&mut script, MIGRATION_RECORD, &literals);
+            push_statement(&mut script, commit, &[]);
+        }
+        script
     }
 }
 
