@@ -606,10 +606,10 @@ impl AuthBuilder<BaseUrl, WithStore> {
                 });
             }
         }
-        if let Some(features) = self.sign_in_features {
-            if !self.features.iter().any(|f| f.holds_first_factor()) {
-                problems.push(ConfigProblem::NoSignInMethod { features });
-            }
+        if let Some(features) = self.sign_in_features
+            && !self.features.iter().any(|f| f.holds_first_factor())
+        {
+            problems.push(ConfigProblem::NoSignInMethod { features });
         }
         let routes = self.features.iter().flat_map(|feature| feature.routes());
         problems.extend(check_routes(routes).into_iter().map(ConfigProblem::Route));

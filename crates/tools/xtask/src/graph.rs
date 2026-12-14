@@ -335,11 +335,11 @@ pub fn facade_features(metadata: &Value) -> Vec<Violation> {
     let Some(table) = features.as_object() else {
         return violations;
     };
-    for (feature, items) in table {
-        let items: Vec<&str> = items
-            .as_array()
-            .map(|items| items.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default();
+    for feature in table.keys() {
+        let items: Vec<&str> = list(features, feature)
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
         let enables_feature_crate = items.iter().any(|item| {
             item.strip_prefix("dep:")
                 .and_then(place_of)
@@ -1038,7 +1038,10 @@ mod tests {
     #[test]
     fn ws_3_a_facade_with_a_default_feature_fails() {
         let mut features = facade_features_of_ws_3();
-        features["default"] = json!(["credentials"]);
+        features
+            .as_object_mut()
+            .unwrap()
+            .insert("default".into(), json!(["credentials"]));
         let metadata = facade_metadata(&features);
         assert_eq!(facade_features(&metadata), vec![Violation::FacadeDefault]);
     }
@@ -1046,10 +1049,13 @@ mod tests {
     #[test]
     fn ws_3_a_facade_feature_with_no_weak_entry_for_a_store_fails() {
         let mut features = facade_features_of_ws_3();
-        features["credentials"] = json!([
-            "dep:pqauth-credentials",
-            "pqauth-store-postgres?/credentials",
-        ]);
+        features.as_object_mut().unwrap().insert(
+            "credentials".into(),
+            json!([
+                "dep:pqauth-credentials",
+                "pqauth-store-postgres?/credentials",
+            ]),
+        );
         let metadata = facade_metadata(&features);
         assert_eq!(
             facade_features(&metadata),
@@ -1065,11 +1071,14 @@ mod tests {
         // A strong entry also enables the store crate. Then the store is not the
         // selection of the application.
         let mut features = facade_features_of_ws_3();
-        features["credentials"] = json!([
-            "dep:pqauth-credentials",
-            "pqauth-store-postgres/credentials",
-            "pqauth-store-sqlite?/credentials",
-        ]);
+        features.as_object_mut().unwrap().insert(
+            "credentials".into(),
+            json!([
+                "dep:pqauth-credentials",
+                "pqauth-store-postgres/credentials",
+                "pqauth-store-sqlite?/credentials",
+            ]),
+        );
         let metadata = facade_metadata(&features);
         assert_eq!(
             facade_features(&metadata),
