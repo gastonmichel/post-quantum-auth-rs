@@ -151,6 +151,30 @@ macro_rules! credential_scenarios {
     };
 }
 
+/// Runs each case of [`scenarios::TWO_FACTOR_SCENARIOS`] with `$harness`, and checks
+/// that the list names each case (QA-4). The store must have the credentials feature and
+/// the two-factor feature.
+#[macro_export]
+macro_rules! two_factor_scenarios {
+    ($harness:path; $(#[test] fn $name:ident;)+) => {
+        $(
+            #[test]
+            fn $name() {
+                $harness(|store| $crate::scenarios::$name(store));
+            }
+        )+
+
+        #[test]
+        fn qa_4_the_store_runs_each_scenario_of_the_two_factor_feature() {
+            let mut listed = vec![$(stringify!($name)),+];
+            listed.sort_unstable();
+            let mut cases = $crate::scenarios::TWO_FACTOR_SCENARIOS.to_vec();
+            cases.sort_unstable();
+            assert_eq!(listed, cases);
+        }
+    };
+}
+
 /// Runs each case of the counter suite of a SQL store (STO-8).
 ///
 /// The first item is a harness: a function that takes a closure from a

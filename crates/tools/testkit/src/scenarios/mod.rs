@@ -1,4 +1,5 @@
-//! The scenarios of the credentials feature on a real store (QA-4, QA-11 layer 5).
+//! The scenarios of the credentials feature and the two-factor feature on a real store
+//! (QA-4, QA-11 layer 5).
 //!
 //! The scenario tests of the feature crate use the store in memory. The cases of this
 //! module run the same flows on the store of a database. Each store crate runs all the
@@ -16,8 +17,10 @@
 )]
 
 mod credentials;
+mod two_factor;
 
 pub use credentials::*;
+pub use two_factor::*;
 
 /// The name of each case. A store crate must run each one.
 pub const SCENARIOS: &[&str] = &[
@@ -28,4 +31,15 @@ pub const SCENARIOS: &[&str] = &[
     "crd_6_scenario_a_change_revokes_the_other_sessions",
     "crd_6_scenario_an_email_change_needs_both_links",
     "crd_6_scenario_set_email_revokes_the_sessions_and_the_devices",
+];
+
+/// The name of each case of the two-factor feature. A store crate with the two-factor
+/// feature must run each one.
+pub const TWO_FACTOR_SCENARIOS: &[&str] = &[
+    "tfa_3_scenario_sign_in_with_a_password_and_a_totp_code",
+    "tfa_4_scenario_sign_in_with_a_password_and_a_recovery_code",
+    "tfa_1_scenario_a_password_reset_ends_the_pending_challenge",
+    "tfa_1_scenario_a_deny_ends_the_pending_challenge",
+    "tfa_1_scenario_a_deletion_ends_the_pending_challenge",
+    "tfa_1_scenario_an_email_change_ends_the_pending_challenge",
 ];

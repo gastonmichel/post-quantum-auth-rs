@@ -14,6 +14,7 @@ pqauth-crypto.workspace = true
 pqauth-mail.workspace = true
 pqauth-types.workspace = true
 pqauth-two-factor.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

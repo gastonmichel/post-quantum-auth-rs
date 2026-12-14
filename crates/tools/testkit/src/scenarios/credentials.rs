@@ -58,7 +58,7 @@ pub(crate) struct Browser {
 }
 
 impl Browser {
-    fn caller(&self) -> Caller {
+    pub(crate) fn caller(&self) -> Caller {
         Caller {
             credential: self.session.clone().map(Secret::new),
             challenge_binding: self.challenge.clone().map(Secret::new),
@@ -68,7 +68,7 @@ impl Browser {
         }
     }
 
-    fn apply(&mut self, effects: Effects) {
+    pub(crate) fn apply(&mut self, effects: Effects) {
         match effects.session {
             SessionEffect::Issue(issued) => {
                 self.session = Some(issued.token.expose_secret().to_owned());
@@ -203,7 +203,7 @@ impl<S: Store + CredentialStore + Clone> World<S> {
 
 /// A future that is pending one time. Thus the runtime of the test can drive the I/O of
 /// the database.
-struct YieldNow(bool);
+pub(crate) struct YieldNow(pub(crate) bool);
 
 impl Future for YieldNow {
     type Output = ();
