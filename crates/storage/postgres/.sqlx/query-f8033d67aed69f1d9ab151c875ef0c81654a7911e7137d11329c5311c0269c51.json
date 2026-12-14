@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Records the last accepted time step of an active TOTP factor (TFA-3). The statement\n-- changes the row only if the step is later than the stored step and the principal is not\n-- deleted. Thus the server accepts each step one time only (STO-19).\n-- Parameters: $1 the step, $2 the user.\nUPDATE pqauth_totp\nSET last_step = $1\nWHERE user_id = $2\n    AND status = 'active'\n    AND (last_step IS NULL OR last_step < $1)\n    AND user_id IN (SELECT id FROM pqauth_principals WHERE deleted_at IS NULL)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f8033d67aed69f1d9ab151c875ef0c81654a7911e7137d11329c5311c0269c51"
+}

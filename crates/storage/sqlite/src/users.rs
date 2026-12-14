@@ -102,6 +102,14 @@ impl UserStore for SqliteStore {
                 Some(_) => crate::credentials::count_purge_email_changes(self, user).await?,
                 None => 0,
             };
+            #[cfg(feature = "two-factor")]
+            let (totp, recovery_codes) = match row {
+                Some(_) => (
+                    crate::two_factor::count_purge_totp(self, user).await?,
+                    crate::two_factor::count_purge_recovery_codes(self, user).await?,
+                ),
+                None => (0, 0),
+            };
             row.map(|row| {
                 let rows = [
                     ("pqauth_principals", 1),
@@ -115,6 +123,10 @@ impl UserStore for SqliteStore {
                     ("pqauth_passwords", passwords),
                     #[cfg(feature = "credentials")]
                     ("pqauth_pending_email_changes", email_changes),
+                    #[cfg(feature = "two-factor")]
+                    ("pqauth_totp", totp),
+                    #[cfg(feature = "two-factor")]
+                    ("pqauth_recovery_codes", recovery_codes),
                 ];
                 rows.into_iter()
                     .map(|(table, rows)| {

@@ -57,6 +57,12 @@ column pqauth_principals.created_at timestamp with time zone not null default no
 column pqauth_principals.deleted_at timestamp with time zone null default none
 column pqauth_principals.id uuid not null default none
 column pqauth_principals.kind text not null default none
+column pqauth_recovery_codes.created_at timestamp with time zone not null default none
+column pqauth_recovery_codes.id uuid not null default none
+column pqauth_recovery_codes.mac bytea not null default none
+column pqauth_recovery_codes.mac_key_version bigint not null default none
+column pqauth_recovery_codes.used_at timestamp with time zone null default none
+column pqauth_recovery_codes.user_id uuid not null default none
 column pqauth_session_methods.at timestamp with time zone not null default none
 column pqauth_session_methods.method text not null default none
 column pqauth_session_methods.session_id uuid not null default none
@@ -75,6 +81,14 @@ column pqauth_sessions.persistent boolean not null default none
 column pqauth_sessions.token_digest bytea not null default none
 column pqauth_sessions.user_agent text null default none
 column pqauth_sessions.user_id uuid not null default none
+column pqauth_totp.algorithm text not null default none
+column pqauth_totp.confirmed_at timestamp with time zone null default none
+column pqauth_totp.created_at timestamp with time zone not null default none
+column pqauth_totp.last_step bigint null default none
+column pqauth_totp.sealed_key_version bigint not null default none
+column pqauth_totp.secret bytea not null default none
+column pqauth_totp.status text not null default none
+column pqauth_totp.user_id uuid not null default none
 column pqauth_users.created_at timestamp with time zone not null default none
 column pqauth_users.email text null default none
 column pqauth_users.email_normalized text null default none
@@ -122,6 +136,11 @@ constraint pqauth_pending_sign_ups.pqauth_pending_sign_ups_newest_for_key UNIQUE
 constraint pqauth_pending_sign_ups.pqauth_pending_sign_ups_pkey PRIMARY KEY (challenge_id)
 constraint pqauth_principals.pqauth_principals_id_kind_key UNIQUE (id, kind)
 constraint pqauth_principals.pqauth_principals_pkey PRIMARY KEY (id)
+constraint pqauth_recovery_codes.pqauth_recovery_codes_mac_check CHECK ((octet_length(mac) = 32))
+constraint pqauth_recovery_codes.pqauth_recovery_codes_mac_key_version_check CHECK ((mac_key_version >= 0))
+constraint pqauth_recovery_codes.pqauth_recovery_codes_mac_key_version_mac_key UNIQUE (mac_key_version, mac)
+constraint pqauth_recovery_codes.pqauth_recovery_codes_pkey PRIMARY KEY (id)
+constraint pqauth_recovery_codes.pqauth_recovery_codes_user_id_fkey FOREIGN KEY (user_id) REFERENCES pqauth_users(id) ON DELETE CASCADE
 constraint pqauth_session_methods.pqauth_session_methods_method_check CHECK ((method = ANY (ARRAY['password'::text, 'totp'::text, 'recovery_code'::text, 'email_code'::text, 'email_link'::text, 'provider'::text])))
 constraint pqauth_session_methods.pqauth_session_methods_pkey PRIMARY KEY (session_id, method)
 constraint pqauth_session_methods.pqauth_session_methods_session_id_fkey FOREIGN KEY (session_id) REFERENCES pqauth_sessions(id) ON DELETE CASCADE
@@ -132,6 +151,12 @@ constraint pqauth_sessions.pqauth_sessions_pkey PRIMARY KEY (id)
 constraint pqauth_sessions.pqauth_sessions_token_digest_check CHECK ((octet_length(token_digest) = 32))
 constraint pqauth_sessions.pqauth_sessions_token_digest_key UNIQUE (token_digest)
 constraint pqauth_sessions.pqauth_sessions_user_id_fkey FOREIGN KEY (user_id) REFERENCES pqauth_users(id) ON DELETE CASCADE
+constraint pqauth_totp.pqauth_totp_algorithm_check CHECK ((algorithm = 'sha256'::text))
+constraint pqauth_totp.pqauth_totp_last_step_check CHECK ((last_step >= 0))
+constraint pqauth_totp.pqauth_totp_pkey PRIMARY KEY (user_id)
+constraint pqauth_totp.pqauth_totp_sealed_key_version_check CHECK ((sealed_key_version >= 0))
+constraint pqauth_totp.pqauth_totp_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'active'::text])))
+constraint pqauth_totp.pqauth_totp_user_id_fkey FOREIGN KEY (user_id) REFERENCES pqauth_users(id) ON DELETE CASCADE
 constraint pqauth_users.pqauth_users_email_normalized_key UNIQUE (email_normalized)
 constraint pqauth_users.pqauth_users_id_kind_fkey FOREIGN KEY (id, kind) REFERENCES pqauth_principals(id, kind) ON DELETE CASCADE
 constraint pqauth_users.pqauth_users_kind_check CHECK ((kind = 'user'::text))
@@ -144,7 +169,9 @@ index CREATE INDEX pqauth_pending_email_changes_session_id ON pqauth_pending_ema
 index CREATE INDEX pqauth_pending_sign_ins_known_device_id ON pqauth_pending_sign_ins USING btree (known_device_id)
 index CREATE INDEX pqauth_pending_sign_ups_email_normalized ON pqauth_pending_sign_ups USING btree (email_normalized)
 index CREATE INDEX pqauth_principals_deleted ON pqauth_principals USING btree (id) WHERE (deleted_at IS NOT NULL)
+index CREATE INDEX pqauth_recovery_codes_user_id ON pqauth_recovery_codes USING btree (user_id)
 index CREATE INDEX pqauth_sessions_user_id ON pqauth_sessions USING btree (user_id)
+index CREATE INDEX pqauth_totp_sealed_key_version ON pqauth_totp USING btree (sealed_key_version)
 index CREATE INDEX pqauth_users_id_kind ON pqauth_users USING btree (id, kind)
 index CREATE UNIQUE INDEX pqauth_challenges_pkey ON pqauth_challenges USING btree (id)
 index CREATE UNIQUE INDEX pqauth_challenges_secret_digest_key ON pqauth_challenges USING btree (secret_digest)
@@ -161,8 +188,11 @@ index CREATE UNIQUE INDEX pqauth_pending_sign_ups_newest_for_key ON pqauth_pendi
 index CREATE UNIQUE INDEX pqauth_pending_sign_ups_pkey ON pqauth_pending_sign_ups USING btree (challenge_id)
 index CREATE UNIQUE INDEX pqauth_principals_id_kind_key ON pqauth_principals USING btree (id, kind)
 index CREATE UNIQUE INDEX pqauth_principals_pkey ON pqauth_principals USING btree (id)
+index CREATE UNIQUE INDEX pqauth_recovery_codes_mac_key_version_mac_key ON pqauth_recovery_codes USING btree (mac_key_version, mac)
+index CREATE UNIQUE INDEX pqauth_recovery_codes_pkey ON pqauth_recovery_codes USING btree (id)
 index CREATE UNIQUE INDEX pqauth_session_methods_pkey ON pqauth_session_methods USING btree (session_id, method)
 index CREATE UNIQUE INDEX pqauth_sessions_pkey ON pqauth_sessions USING btree (id)
 index CREATE UNIQUE INDEX pqauth_sessions_token_digest_key ON pqauth_sessions USING btree (token_digest)
+index CREATE UNIQUE INDEX pqauth_totp_pkey ON pqauth_totp USING btree (user_id)
 index CREATE UNIQUE INDEX pqauth_users_email_normalized_key ON pqauth_users USING btree (email_normalized)
 index CREATE UNIQUE INDEX pqauth_users_pkey ON pqauth_users USING btree (id)

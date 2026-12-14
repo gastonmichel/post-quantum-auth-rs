@@ -22,6 +22,9 @@
 //! dependency on `pqauth-credentials`, the `CredentialStore` implementation and the
 //! migration namespace `credentials` (STO-2). It is off by default. The facade of pqauth
 //! enables it when the application enables its feature `credentials` (WS-3).
+//!
+//! The cargo feature `two-factor` adds the SQL of the two-factor feature in the same way:
+//! the `TwoFactorStore` implementation and the migration namespace `two_factor`.
 #![cfg_attr(
     test,
     allow(
@@ -43,6 +46,8 @@ mod maintenance;
 mod migrate;
 mod sessions;
 mod store;
+#[cfg(feature = "two-factor")]
+mod two_factor;
 mod users;
 
 pub use migrate::{CheckError, MIGRATIONS};

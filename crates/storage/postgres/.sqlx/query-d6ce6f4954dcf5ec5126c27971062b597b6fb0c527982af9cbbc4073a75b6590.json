@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Makes a pending TOTP factor active (TFA-3). The statement changes the row only if the\n-- factor is pending and was created after the limit. Thus an expired factor stays pending.\n-- Parameters: $1 the step of the confirmation code, $2 confirmed_at, $3 the user,\n-- $4 the limit.\nUPDATE pqauth_totp\nSET status = 'active', last_step = $1, confirmed_at = $2\nWHERE user_id = $3 AND status = 'pending' AND created_at > $4\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Timestamptz",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d6ce6f4954dcf5ec5126c27971062b597b6fb0c527982af9cbbc4073a75b6590"
+}

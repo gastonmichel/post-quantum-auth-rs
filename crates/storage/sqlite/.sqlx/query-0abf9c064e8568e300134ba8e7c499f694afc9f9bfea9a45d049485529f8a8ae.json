@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the unused recovery codes of a user whose principal is not deleted (TFA-4,\n-- STO-19).\n-- Parameters: ? the user.\nSELECT count(*) AS \"codes!: i64\"\nFROM pqauth_recovery_codes AS c\nJOIN pqauth_principals AS pr ON pr.id = c.user_id\nWHERE c.user_id = ? AND c.used_at IS NULL AND pr.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "codes!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "0abf9c064e8568e300134ba8e7c499f694afc9f9bfea9a45d049485529f8a8ae"
+}

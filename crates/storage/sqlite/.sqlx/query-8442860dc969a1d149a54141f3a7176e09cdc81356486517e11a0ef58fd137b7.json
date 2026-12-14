@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Makes a pending TOTP factor active (TFA-3). The statement changes the row only if the\n-- factor is pending and was created after the limit. Thus an expired factor stays pending.\n-- Parameters: ? the step of the confirmation code, ? confirmed_at, ? the user, ? the limit.\nUPDATE pqauth_totp\nSET status = 'active', last_step = ?, confirmed_at = ?\nWHERE user_id = ? AND status = 'pending' AND created_at > ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "8442860dc969a1d149a54141f3a7176e09cdc81356486517e11a0ef58fd137b7"
+}

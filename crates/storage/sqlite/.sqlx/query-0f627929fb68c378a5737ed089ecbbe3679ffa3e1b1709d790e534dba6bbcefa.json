@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes each recovery code of a user (TFA-4, TFA-8).\n-- Parameters: ? the user.\nDELETE FROM pqauth_recovery_codes WHERE user_id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "0f627929fb68c378a5737ed089ecbbe3679ffa3e1b1709d790e534dba6bbcefa"
+}

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the recovery code rows that a purge of a user removes (STO-2, STO-19).\n-- The kernel statement user_count_purge.sql first finds the deleted user.\n-- Parameters: ? the identifier of the user.\nSELECT count(*) AS \"codes!: i64\" FROM pqauth_recovery_codes WHERE user_id = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "codes!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "cebb04274dad570f2b39ffd829080d5719c0e9e17f46c657e841d86fa7bd9cd2"
+}

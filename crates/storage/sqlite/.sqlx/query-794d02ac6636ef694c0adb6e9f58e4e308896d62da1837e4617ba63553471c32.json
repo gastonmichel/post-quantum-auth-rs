@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes the TOTP factor of a user, and gives its status (TFA-8).\n-- Parameters: ? the user.\nDELETE FROM pqauth_totp WHERE user_id = ? RETURNING status\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "status",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_totp",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "794d02ac6636ef694c0adb6e9f58e4e308896d62da1837e4617ba63553471c32"
+}

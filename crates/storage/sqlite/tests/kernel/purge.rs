@@ -154,3 +154,25 @@ fn sto_19_count_purge_counts_only_the_tables_of_the_enabled_features() {
         );
     });
 }
+
+#[test]
+fn sto_19_count_purge_counts_the_two_factor_tables_only_with_the_feature() {
+    run(async {
+        let pool = memory_pool().await;
+        let store = SqliteStore::new(pool.clone());
+        store.migrate(at(0)).await.unwrap();
+        let ada = user(1);
+        store.create_user(&ada, at(0)).await.unwrap();
+        store.delete_user(ada.id, at(1)).await.unwrap();
+
+        let plan = store.count_purge(ada.id).await.unwrap().unwrap();
+        let tables: Vec<&str> = plan.iter().map(|rows| rows.table).collect();
+        for table in ["pqauth_totp", "pqauth_recovery_codes"] {
+            assert_eq!(
+                tables.contains(&table),
+                cfg!(feature = "two-factor"),
+                "{table}"
+            );
+        }
+    });
+}

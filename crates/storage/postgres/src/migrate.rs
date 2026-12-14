@@ -32,10 +32,16 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 1,
         sql: include_str!("../migrations/credentials/0001_init.sql"),
     },
+    #[cfg(feature = "two-factor")]
+    Migration {
+        namespace: "two_factor",
+        version: 1,
+        sql: include_str!("../migrations/two_factor/0001_init.sql"),
+    },
 ];
 
 /// The namespace of each feature of this crate, also when its cargo feature is off (STO-2, STO-7).
-const FEATURE_NAMESPACES: &[&str] = &["credentials"];
+const FEATURE_NAMESPACES: &[&str] = &["credentials", "two_factor"];
 
 /// Gives `true` if this crate knows `namespace` but its cargo feature is off. The runner
 /// ignores the recorded migrations of such a namespace (STO-2, STO-7).
@@ -250,6 +256,8 @@ mod tests {
         "kernel",
         #[cfg(feature = "credentials")]
         "credentials",
+        #[cfg(feature = "two-factor")]
+        "two_factor",
     ];
 
     #[test]
@@ -288,6 +296,7 @@ mod tests {
         assert!(!disabled("kernel"));
         assert!(!disabled("pqauth_unknown"));
         assert_eq!(disabled("credentials"), !cfg!(feature = "credentials"));
+        assert_eq!(disabled("two_factor"), !cfg!(feature = "two-factor"));
     }
 
     #[test]
