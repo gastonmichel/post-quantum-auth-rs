@@ -577,6 +577,13 @@ impl CredentialStore for Hooked {
             .complete_password_reset(challenge, user, password, now)
     }
 
+    fn count_passwords_with_pepper_version(
+        &self,
+        version: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        self.inner.count_passwords_with_pepper_version(version)
+    }
+
     fn complete_password_change<'a>(
         &'a self,
         user: UserId,
