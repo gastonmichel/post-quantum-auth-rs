@@ -268,6 +268,8 @@ pub fn sign(
         let _ = writeln!(canonical_headers, "{name}:{value}");
         value.zeroize();
     }
+    // If the length is not the capacity, the calculation is incorrect.
+    debug_assert_eq!(canonical_headers.len(), capacity);
 
     let parts = [
         request.method,
@@ -285,6 +287,9 @@ pub fn sign(
         }
         canonical_request.push_str(part);
     }
+    // The capacity has one byte more than the length, because the first part
+    // has no line break before it.
+    debug_assert_eq!(canonical_request.len() + 1, capacity);
     let scope = format!("{date}/{}/{}/aws4_request", params.region, params.service);
     let string_to_sign = format!(
         "{ALGORITHM}\n{amz_date}\n{scope}\n{}",
