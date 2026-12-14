@@ -37,6 +37,12 @@ pub enum Violation {
         /// The feature crate.
         to: String,
     },
+    /// The normal dependency tree of a crate alone contains the password hash crate, but
+    /// it does not contain `pqauth-credentials` (WS-3).
+    PasswordCode {
+        /// The workspace crate.
+        from: String,
+    },
     /// A workspace crate is not in a folder of a tier (WS-1).
     NoTier {
         /// The name of the crate.
@@ -287,6 +293,172 @@ fn default_enables(features: &Value, feature: &str, dependency: &str) -> bool {
         }
     }
     false
+}
+
+/// The crate of the password hash (CRY-9).
+const PASSWORD_HASH: &str = "argon2";
+
+/// The feature crate that compiles the password code (WS-3).
+const PASSWORD_FEATURE_CRATE: &str = "pqauth-credentials";
+
+/// Finds each workspace crate whose normal dependency tree contains the password hash
+/// crate, but not `pqauth-credentials` (WS-3).
+///
+/// The resolve graph of `cargo metadata` unifies the features of all workspace crates.
+/// Thus this check does not use it to find the features. It resolves the features of
+/// each crate alone, with its default features, from the declared dependencies.
+#[must_use]
+pub fn password_code(metadata: &Value) -> Vec<Violation> {
+    members(metadata)
+        .iter()
+        .filter(|member| {
+            let tree = normal_tree(metadata, text(member.package, "id"));
+            tree.contains(PASSWORD_HASH) && !tree.contains(PASSWORD_FEATURE_CRATE)
+        })
+        .map(|member| Violation::PasswordCode {
+            from: member.name.to_owned(),
+        })
+        .collect()
+}
+
+/// Gives the name of each crate in the normal dependency tree of the crate `root`, with
+/// `root`, when a build selects `root` alone with its default features (WS-3).
+///
+/// The walk enables the features that each crate requests, and repeats until no
+/// feature is added. A dev dependency and a build dependency are not in the tree.
+fn normal_tree<'a>(metadata: &'a Value, root: &'a str) -> BTreeSet<&'a str> {
+    let packages: BTreeMap<&str, &Value> = list(metadata, "packages")
+        .iter()
+        .map(|package| (text(package, "id"), package))
+        .collect();
+    let resolve = metadata.get("resolve").unwrap_or(&Value::Null);
+    let nodes: BTreeMap<&str, &Value> = list(resolve, "nodes")
+        .iter()
+        .map(|node| (text(node, "id"), node))
+        .collect();
+    let mut requested: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    requested.insert(root, BTreeSet::from(["default".to_owned()]));
+    loop {
+        let mut added: Vec<(&str, String)> = Vec::new();
+        for (id, features) in &requested {
+            let Some(package) = packages.get(id) else {
+                continue;
+            };
+            let (active, enabled) = enabled_dependencies(package, features);
+            for dependency in list(package, "dependencies") {
+                let key = dependency_key(dependency);
+                let normal = dependency.get("kind").is_none_or(Value::is_null);
+                let optional = dependency.get("optional").and_then(Value::as_bool) == Some(true);
+                if !normal || (optional && !active.contains(key)) {
+                    continue;
+                }
+                let Some(target) = resolved(&packages, nodes.get(id), text(dependency, "name"))
+                else {
+                    continue;
+                };
+                let mut wanted: Vec<String> = list(dependency, "features")
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect();
+                if dependency
+                    .get("uses_default_features")
+                    .and_then(Value::as_bool)
+                    != Some(false)
+                {
+                    wanted.push("default".to_owned());
+                }
+                wanted.extend(
+                    enabled
+                        .iter()
+                        .filter(|(name, _)| *name == key)
+                        .map(|(_, feature)| (*feature).to_owned()),
+                );
+                added.extend(wanted.into_iter().map(|feature| (target, feature)));
+            }
+        }
+        let mut changed = false;
+        for (target, feature) in added {
+            changed |= requested.entry(target).or_default().insert(feature);
+        }
+        if !changed {
+            break;
+        }
+    }
+    requested
+        .keys()
+        .filter_map(|id| packages.get(id).map(|package| text(package, "name")))
+        .collect()
+}
+
+/// Gives the name by which the features of a crate refer to one of its dependencies.
+fn dependency_key(dependency: &Value) -> &str {
+    dependency
+        .get("rename")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| text(dependency, "name"))
+}
+
+/// Finds the package of a dependency with the name `name` in the resolve node of a crate.
+fn resolved<'a>(
+    packages: &BTreeMap<&'a str, &'a Value>,
+    node: Option<&&'a Value>,
+    name: &str,
+) -> Option<&'a str> {
+    let node = node?;
+    list(node, "deps")
+        .iter()
+        .map(|dep| text(dep, "pkg"))
+        .find(|pkg| packages.get(pkg).map(|package| text(package, "name")) == Some(name))
+}
+
+/// Gives the optional dependencies that the features `features` of a crate enable, and
+/// each feature that they enable on a dependency, as (dependency, feature) (WS-3).
+///
+/// A `dep:` entry enables the dependency. A `crate/feature` entry enables the dependency
+/// and its feature. A weak `crate?/feature` entry enables the feature only when a
+/// different entry enables the dependency.
+fn enabled_dependencies<'a>(
+    package: &'a Value,
+    features: &BTreeSet<String>,
+) -> (BTreeSet<&'a str>, Vec<(&'a str, &'a str)>) {
+    let table = package.get("features").unwrap_or(&Value::Null);
+    let mut active = BTreeSet::new();
+    let mut enabled = Vec::new();
+    let mut weak = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut stack: Vec<&str> = features.iter().map(String::as_str).collect();
+    while let Some(next) = stack.pop() {
+        if !seen.insert(next.to_owned()) {
+            continue;
+        }
+        if table.get(next).is_none() {
+            // An optional dependency that no `dep:` entry names has a feature of its own name.
+            active.extend(
+                list(package, "dependencies")
+                    .iter()
+                    .map(dependency_key)
+                    .filter(|key| *key == next),
+            );
+        }
+        for item in list(table, next).iter().filter_map(Value::as_str) {
+            if let Some(name) = item.strip_prefix("dep:") {
+                active.insert(name);
+            } else if let Some((name, feature)) = item.split_once('/') {
+                if let Some(name) = name.strip_suffix('?') {
+                    weak.push((name, feature));
+                } else {
+                    active.insert(name);
+                    enabled.push((name, feature));
+                    stack.push(name);
+                }
+            } else {
+                stack.push(item);
+            }
+        }
+    }
+    enabled.extend(weak.into_iter().filter(|(name, _)| active.contains(name)));
+    (active, enabled)
 }
 
 /// The crates of classical primitives that only an interop crate can link (DEP-3).
@@ -900,5 +1072,197 @@ mod tests {
             "b": ["a"],
         }));
         assert_eq!(store_features(&metadata), vec![]);
+    }
+
+    /// Makes one package of a fixture of `cargo metadata`. A registry crate has a folder
+    /// that starts with `/registry/`.
+    fn package(name: &str, folder: &str, dependencies: &Value, features: &Value) -> Value {
+        json!({
+            "name": name,
+            "id": format!("{name} 0.0.0"),
+            "manifest_path": format!("{folder}/Cargo.toml"),
+            "dependencies": dependencies,
+            "features": features,
+        })
+    }
+
+    /// Makes one declared dependency: the name, the kind, `optional`, and the features
+    /// that the dependency enables. The default features are on.
+    fn declared(name: &str, kind: Option<&str>, optional: bool, features: &[&str]) -> Value {
+        json!({
+            "name": name,
+            "kind": kind,
+            "optional": optional,
+            "uses_default_features": true,
+            "features": features,
+        })
+    }
+
+    /// Makes a fixture of `cargo metadata --all-features` from workspace packages and
+    /// registry packages. The resolve graph has each declared dependency, as with all
+    /// features on: thus it is the unified graph of a workspace build.
+    fn tree_metadata(workspace: &[Value], registry: &[Value]) -> Value {
+        let packages: Vec<Value> = workspace.iter().chain(registry).cloned().collect();
+        let nodes: Vec<Value> = packages
+            .iter()
+            .map(|package| {
+                let deps: Vec<Value> = list(package, "dependencies")
+                    .iter()
+                    .map(|dependency| {
+                        let name = text(dependency, "name");
+                        json!({
+                            "name": name.replace('-', "_"),
+                            "pkg": format!("{name} 0.0.0"),
+                            "dep_kinds": [{ "kind": dependency["kind"], "target": null }],
+                        })
+                    })
+                    .collect();
+                json!({ "id": text(package, "id"), "deps": deps })
+            })
+            .collect();
+        let members: Vec<&str> = workspace
+            .iter()
+            .map(|package| text(package, "id"))
+            .collect();
+        json!({
+            "packages": packages,
+            "workspace_members": members,
+            "workspace_root": "/w",
+            "resolve": { "nodes": nodes },
+        })
+    }
+
+    /// Makes a fixture of the password crates (WS-3): `pqauth-crypto` with the features
+    /// `crypto_features` and `argon2` as an optional dependency if `optional`,
+    /// `pqauth-core` with the dependencies `core`, `pqauth-credentials` that enables
+    /// the feature `password`, and `pqauth-testkit` that depends on `pqauth-credentials`.
+    fn password_metadata(optional: bool, crypto_features: &Value, core: &Value) -> Value {
+        tree_metadata(
+            &[
+                package(
+                    "pqauth-crypto",
+                    "/w/crates/foundation/crypto",
+                    &json!([declared("argon2", None, optional, &[])]),
+                    crypto_features,
+                ),
+                package("pqauth-core", "/w/crates/kernel/core", core, &json!({})),
+                package(
+                    "pqauth-credentials",
+                    "/w/crates/features/credentials",
+                    &json!([
+                        declared("pqauth-core", None, false, &[]),
+                        declared("pqauth-crypto", None, false, &["password"]),
+                    ]),
+                    &json!({}),
+                ),
+                package(
+                    "pqauth-testkit",
+                    "/w/crates/tools/testkit",
+                    &json!([declared("pqauth-credentials", None, false, &[])]),
+                    &json!({}),
+                ),
+            ],
+            &[package(
+                "argon2",
+                "/registry/argon2",
+                &json!([]),
+                &json!({}),
+            )],
+        )
+    }
+
+    /// The features of `pqauth-crypto` when `argon2` is optional.
+    fn password_feature() -> Value {
+        json!({ "password": ["dep:argon2"] })
+    }
+
+    /// The dependencies of a `pqauth-core` that does not enable the feature `password`.
+    fn core_without_password() -> Value {
+        json!([declared("pqauth-crypto", None, false, &[])])
+    }
+
+    fn password_code_violations(names: &[&str]) -> Vec<Violation> {
+        names
+            .iter()
+            .map(|name| Violation::PasswordCode {
+                from: (*name).into(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn ws_3_the_kernel_tree_has_no_argon2_when_only_pqauth_credentials_enables_the_password_feature()
+     {
+        // The unified graph of the workspace has the edge pqauth-crypto -> argon2. The
+        // tree of pqauth-core alone does not have it.
+        let metadata = password_metadata(true, &password_feature(), &core_without_password());
+        assert_eq!(password_code(&metadata), vec![]);
+    }
+
+    #[test]
+    fn ws_3_a_crate_with_argon2_in_its_tree_and_no_pqauth_credentials_fails() {
+        let metadata = password_metadata(false, &json!({}), &core_without_password());
+        assert_eq!(
+            password_code(&metadata),
+            password_code_violations(&["pqauth-crypto", "pqauth-core"])
+        );
+    }
+
+    #[test]
+    fn ws_3_a_default_feature_that_enables_the_password_feature_fails() {
+        let metadata = password_metadata(
+            true,
+            &json!({ "default": ["password"], "password": ["dep:argon2"] }),
+            &core_without_password(),
+        );
+        assert_eq!(
+            password_code(&metadata),
+            password_code_violations(&["pqauth-crypto", "pqauth-core"])
+        );
+    }
+
+    #[test]
+    fn ws_3_a_kernel_crate_that_enables_the_password_feature_fails() {
+        let metadata = password_metadata(
+            true,
+            &password_feature(),
+            &json!([declared("pqauth-crypto", None, false, &["password"])]),
+        );
+        assert_eq!(
+            password_code(&metadata),
+            password_code_violations(&["pqauth-core"])
+        );
+    }
+
+    #[test]
+    fn ws_3_a_cargo_feature_that_forwards_to_the_password_feature_fails_only_when_it_is_on() {
+        let core = json!([declared("pqauth-crypto", None, false, &[])]);
+        let mut metadata = password_metadata(true, &password_feature(), &core);
+        let features = metadata
+            .pointer_mut("/packages/1/features")
+            .expect("the fixture has pqauth-core");
+        *features = json!({ "password": ["pqauth-crypto/password"] });
+        assert_eq!(password_code(&metadata), vec![]);
+        *metadata.pointer_mut("/packages/1/features").unwrap() = json!({
+            "default": ["password"],
+            "password": ["pqauth-crypto/password"],
+        });
+        assert_eq!(
+            password_code(&metadata),
+            password_code_violations(&["pqauth-core"])
+        );
+    }
+
+    #[test]
+    fn ws_3_a_dev_dependency_that_enables_the_password_feature_passes() {
+        let metadata = password_metadata(
+            true,
+            &password_feature(),
+            &json!([
+                declared("pqauth-crypto", None, false, &[]),
+                declared("pqauth-crypto", Some("dev"), false, &["password"]),
+            ]),
+        );
+        assert_eq!(password_code(&metadata), vec![]);
     }
 }
