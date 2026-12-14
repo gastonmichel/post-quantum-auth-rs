@@ -78,11 +78,12 @@ pub async fn change_password(
     let auth = cx.auth();
     let user = session_user(cx)?;
     // CRD-6, ARC-7: the change counts the wrong passwords of the user, as sign-in does.
+    // A known device gives no exemption from the lock here. Only the sign-in has it.
     let identifier = user
         .email
         .as_ref()
         .map_or_else(|| user.id.to_string(), |email| email.as_str().to_owned());
-    if limits::check_password_lock(cx, &identifier, Some(user.id))
+    if limits::check_password_lock(cx, &identifier, None)
         .await
         .is_err()
     {

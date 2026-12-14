@@ -412,3 +412,50 @@ fn crd_6_set_password_sends_the_notice_and_revokes_the_other_sessions() {
     };
     assert_eq!(message.cause, PasswordChangeCause::Change);
 }
+
+#[test]
+fn arc_7_a_known_browser_gets_no_exemption_from_the_lock_at_a_password_change() {
+    let world = World::with(
+        |config| config,
+        |builder| {
+            let mut limits = pqauth_core::limits::RateLimits::default();
+            limits.lock.failures = 2;
+            builder.rate_limits(limits)
+        },
+    );
+    let user = world.password_user(1, GOOD);
+    for n in 1..=2 {
+        let response = Browser::default().post(
+            &world,
+            SIGN_IN,
+            &sign_in_body(&format!("a wrong password, number {n}")),
+        );
+        assert_eq!(
+            problem(&response),
+            (401, String::from("invalid_credentials"))
+        );
+    }
+    // The browser has a session and a valid known device cookie of the user.
+    let known = world.known_browser(user, 3);
+    let mut browser = world.session_browser(user, 1);
+    for (name, value) in &known.cookies {
+        browser.cookies.insert(name.clone(), value.clone());
+    }
+    for current in ["a wrong password, but long", GOOD] {
+        let response = browser.post(&world, CHANGE, &change_body(current, NEW));
+        assert_eq!(
+            response.status(),
+            401,
+            "{current}: {}",
+            world::text(&response)
+        );
+        assert_eq!(
+            problem(&response),
+            (401, String::from("invalid_credentials"))
+        );
+    }
+    // The password did not change, and the sign-in keeps its exemption.
+    let mut sign_in = world.known_browser(user, 4);
+    let response = sign_in.post(&world, SIGN_IN, &sign_in_body(GOOD));
+    assert_eq!(json(&response)["status"], "complete");
+}
