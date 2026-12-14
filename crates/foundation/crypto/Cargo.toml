@@ -19,7 +19,8 @@ chacha20poly1305 = { workspace = true, features = ["alloc", "zeroize"] }
 ctutils.workspace = true
 # The password hash (CRY-9). Only the feature `password` enables it (WS-3).
 argon2 = { workspace = true, optional = true, features = ["alloc", "password-hash", "zeroize"] }
-base64ct.workspace = true
+# The text of a new root key (CRY-3) needs `alloc`. Before WS-3, argon2 enabled it.
+base64ct = { workspace = true, features = ["alloc"] }
 # The source of the operating system (ARC-10). Only a native runtime crate enables it.
 getrandom = { workspace = true, optional = true }
 
