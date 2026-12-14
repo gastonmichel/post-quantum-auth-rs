@@ -85,6 +85,8 @@ const VERIFY_ERRORS: &[ErrorCode] = &[
     ErrorCode::HandoffRequired,
     ErrorCode::InvalidCredentials,
     ErrorCode::RateLimited,
+    // ARC-8: a hook of the new session can fail.
+    ErrorCode::HookUnavailable,
 ];
 
 /// The kernel routes (the HTTP API page). The verify route checks the binding secret itself (API-7).

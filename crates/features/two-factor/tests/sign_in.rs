@@ -462,3 +462,40 @@ fn cry_3_tfa_3_a_confirmation_seals_an_old_secret_again_with_the_current_key() {
     assert_eq!(response.status(), 200, "{}", text(&response));
     assert_eq!(stored_version(&double, user), Some(2));
 }
+
+/// Hooks whose `session_creating` hook fails (ARC-8).
+struct FailingHook;
+
+impl pqauth_core::hooks::Hooks for FailingHook {
+    fn session_creating<'a>(
+        &'a self,
+        _session: &'a pqauth_core::hooks::SessionCreating,
+    ) -> pqauth_core::ports::BoxFuture<
+        'a,
+        Result<pqauth_core::hooks::HookDecision, pqauth_core::hooks::HookError>,
+    > {
+        Box::pin(async { Err(pqauth_core::hooks::HookError) })
+    }
+}
+
+#[test]
+fn api_10_arc_8_the_verify_route_declares_the_hook_error_that_it_gives() {
+    use pqauth_core::ErrorCode;
+    use pqauth_core::kernel_routes::KERNEL_ROUTES;
+
+    let world = World::with(|builder| builder.hooks(FailingHook));
+    let user = world.user(1);
+    let (secret, _) = world.enrolled(user);
+    let (id, mut browser) = world.pending(user);
+    let response = world.verify(&mut browser, id, &totp_answer(&world.code(&secret)));
+    assert_eq!(problem(&response), (503, String::from("hook_unavailable")));
+    let verify = KERNEL_ROUTES
+        .iter()
+        .find(|route| route.path == "/v1/challenges/{id}/verify")
+        .unwrap();
+    assert!(
+        (verify.describe)()
+            .errors
+            .contains(&ErrorCode::HookUnavailable)
+    );
+}
