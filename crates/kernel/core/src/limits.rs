@@ -111,7 +111,8 @@ pub enum LimitScope {
 }
 
 impl RateLimits {
-    /// Gives the name of each limit with a maximum of 0 or a window of 0 (ARC-7).
+    /// Gives the name of each limit with a maximum of 0 or a window of 0 (ARC-7). A lock with
+    /// a duration of 0 also has no effect. Thus it is the same problem of the lock.
     pub(crate) fn zero_limits(&self) -> impl Iterator<Item = &'static str> {
         let limits = [
             ("credential", self.credential),
@@ -120,7 +121,11 @@ impl RateLimits {
             ("default", self.default),
             ("identifier", self.identifier),
             ("recipient", self.recipient),
-            ("lock", Limit::new(self.lock.failures, self.lock.window)),
+            // The shorter of the window and the duration is 0 if one of them is 0.
+            (
+                "lock",
+                Limit::new(self.lock.failures, self.lock.window.min(self.lock.duration)),
+            ),
         ];
         limits
             .into_iter()

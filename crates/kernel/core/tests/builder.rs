@@ -356,3 +356,28 @@ fn arc_7_a_limit_with_a_maximum_of_0_or_a_window_of_0_is_a_configuration_error()
         .rate_limits(RateLimits::default());
     assert!(builder.build().is_ok());
 }
+
+#[test]
+fn arc_7_a_lock_duration_of_0_is_a_configuration_error() {
+    use core::time::Duration;
+    use pqauth_core::limits::RateLimits;
+    let ports = TestPorts::new();
+    let mut limits = RateLimits::default();
+    limits.lock.duration = Duration::ZERO;
+    let builder = pqauth_testkit::builder(&ports).unwrap().rate_limits(limits);
+    assert_eq!(
+        problems(builder),
+        [ConfigProblem::ZeroLimit { limit: "lock" }]
+    );
+    // A lock with each value at 0 gives one problem.
+    let ports = TestPorts::new();
+    let mut limits = RateLimits::default();
+    limits.lock.failures = 0;
+    limits.lock.window = Duration::ZERO;
+    limits.lock.duration = Duration::ZERO;
+    let builder = pqauth_testkit::builder(&ports).unwrap().rate_limits(limits);
+    assert_eq!(
+        problems(builder),
+        [ConfigProblem::ZeroLimit { limit: "lock" }]
+    );
+}

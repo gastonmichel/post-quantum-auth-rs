@@ -687,7 +687,7 @@ pub enum ConfigProblem {
     Route(RouteProblem),
     /// A feature holds a first factor, but no feature registers a `CredentialLock` (ARC-5, SES-11).
     NoCredentialLock,
-    /// A limit has a maximum of 0 or a window of 0 (ARC-7).
+    /// A limit has a maximum of 0 or a window of 0, or the lock has a duration of 0 (ARC-7).
     ZeroLimit {
         /// The name of the limit.
         limit: &'static str,
@@ -713,7 +713,10 @@ impl fmt::Display for ConfigProblem {
                 feature.as_str()
             ),
             Self::ZeroLimit { limit } => {
-                write!(f, "the limit {limit} has a maximum of 0 or a window of 0")
+                write!(
+                    f,
+                    "the limit {limit} has a maximum of 0, a window of 0 or a lock duration of 0"
+                )
             }
             Self::NoCredentialLock => f.write_str(
                 "a feature holds a first factor, but no feature registers a credential lock",
