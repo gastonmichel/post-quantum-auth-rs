@@ -208,4 +208,5 @@ pub const PASSWORDLESS_CASES: &[&str] = &[
     "cry_7_the_kernel_claims_and_counts_an_email_sign_in_challenge",
     "pwl_1_find_user_by_email_compares_the_lowercase_form",
     "pwl_3_mark_email_verified_keeps_an_earlier_time",
+    "pwl_1_mark_email_verified_needs_the_address_of_the_challenge",
 ];

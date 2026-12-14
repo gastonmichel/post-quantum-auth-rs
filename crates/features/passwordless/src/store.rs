@@ -73,11 +73,17 @@ pub trait PasswordlessStore: MaybeSend + MaybeSync {
         id: ChallengeId,
     ) -> BoxFuture<'_, Result<Option<(Challenge, PendingEmailSignIn)>, StoreError>>;
 
-    /// Marks the address of the user `user` as verified at `at` (PWL-3). One statement.
-    /// The statement keeps an earlier time, and it changes no deleted user (STO-19).
-    fn mark_email_verified(
-        &self,
+    /// Marks the address of the user `user` as verified at `at`, when the address of the
+    /// user is still `email` (PWL-1, PWL-3). One conditional statement. The store compares
+    /// the lowercase form.
+    ///
+    /// The statement keeps an earlier time, and it changes no deleted user (STO-19). Gives
+    /// `true` when the address of the user is `email`, also if it is already verified.
+    /// Gives `false` for a different address, and then the statement changes nothing.
+    fn mark_email_verified<'a>(
+        &'a self,
         user: UserId,
+        email: &'a Email,
         at: Timestamp,
-    ) -> BoxFuture<'_, Result<(), StoreError>>;
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
 }

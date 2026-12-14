@@ -88,17 +88,20 @@ impl PasswordlessStore for MemoryStore {
         ready(Ok(self.lock().email_sign_in(id)))
     }
 
-    fn mark_email_verified(
-        &self,
+    fn mark_email_verified<'a>(
+        &'a self,
         user: UserId,
+        email: &'a Email,
         at: Timestamp,
-    ) -> BoxFuture<'_, Result<(), StoreError>> {
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
         let mut state = self.lock();
-        if state.live_user(user).is_some()
-            && let Some(row) = state.users.get_mut(&user)
-        {
+        // PWL-1: the store verifies only the address of the challenge.
+        let same = state
+            .live_user(user)
+            .is_some_and(|row| normalized(row.email.as_ref()) == normalized(Some(email)));
+        if same && let Some(row) = state.users.get_mut(&user) {
             row.user.email_verified_at.get_or_insert(at);
         }
-        ready(Ok(()))
+        ready(Ok(same))
     }
 }

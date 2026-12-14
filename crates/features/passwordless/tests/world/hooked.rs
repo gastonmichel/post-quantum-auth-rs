@@ -74,13 +74,14 @@ impl PasswordlessStore for Hooked {
         })
     }
 
-    fn mark_email_verified(
-        &self,
+    fn mark_email_verified<'a>(
+        &'a self,
         user: UserId,
+        email: &'a Email,
         at: Timestamp,
-    ) -> BoxFuture<'_, Result<(), StoreError>> {
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
         Box::pin(async move {
-            let verified = self.inner.mark_email_verified(user, at).await;
+            let verified = self.inner.mark_email_verified(user, email, at).await;
             run(&self.steps.after_verify);
             verified
         })

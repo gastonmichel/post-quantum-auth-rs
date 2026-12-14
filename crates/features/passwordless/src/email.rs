@@ -409,8 +409,12 @@ async fn finish(
         let Some(user) = auth.store().find_user(id).await? else {
             return Err(AuthError::new(ErrorCode::InvalidCredentials));
         };
+        // PWL-1: the challenge completes only for the address of the challenge. A link for
+        // an earlier address is not valid, and it verifies nothing.
+        if !store.mark_email_verified(id, &pending.email, now).await? {
+            return Err(AuthError::new(ErrorCode::ChallengeExpired));
+        }
         if user.email_verified_at.is_none() {
-            store.mark_email_verified(id, now).await?;
             emit_verified(cx, id).await?;
         }
         user.id

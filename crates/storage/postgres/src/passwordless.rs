@@ -174,21 +174,23 @@ impl PasswordlessStore for PgStore {
         })
     }
 
-    fn mark_email_verified(
-        &self,
+    fn mark_email_verified<'a>(
+        &'a self,
         user: UserId,
+        email: &'a Email,
         at: Timestamp,
-    ) -> BoxFuture<'_, Result<(), StoreError>> {
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
         Box::pin(async move {
-            sqlx::query_file!(
+            let result = sqlx::query_file!(
                 "sql/passwordless/user_email_verify.sql",
                 time(at)?,
-                uuid(user)?
+                uuid(user)?,
+                normalized_email(email)
             )
             .execute(&self.pool)
             .await
             .map_err(|e| store_error(&e))?;
-            Ok(())
+            Ok(result.rows_affected() == 1)
         })
     }
 }

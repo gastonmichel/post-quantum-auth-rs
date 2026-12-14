@@ -473,12 +473,36 @@ where
         ..user(1, Some("ada@example.com"))
     };
     store.create_user(&ada, at(0)).await.unwrap();
-    PasswordlessStore::mark_email_verified(store, ada.id, at(5))
-        .await
-        .unwrap();
-    PasswordlessStore::mark_email_verified(store, ada.id, at(9))
-        .await
-        .unwrap();
+    let email = Email::new("ada@example.com");
+    let verify = |at| PasswordlessStore::mark_email_verified(store, ada.id, &email, at);
+    assert_eq!(verify(at(5)).await, Ok(true));
+    assert_eq!(verify(at(9)).await, Ok(true));
     let found = store.find_user(ada.id).await.unwrap().unwrap();
     assert_eq!(found.email_verified_at, Some(at(5)));
+}
+
+/// PWL-1, PWL-3: the store verifies the address only when the address of the user is still
+/// the address of the challenge. It compares the lowercase form. It changes no deleted user.
+pub async fn pwl_1_mark_email_verified_needs_the_address_of_the_challenge<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = User {
+        email_verified_at: None,
+        ..user(1, Some("Ada@Example.com"))
+    };
+    store.create_user(&ada, at(0)).await.unwrap();
+    let verify = |email: &'static str, at| async move {
+        PasswordlessStore::mark_email_verified(store, ada.id, &Email::new(email), at).await
+    };
+    assert_eq!(verify("ada.old@example.com", at(5)).await, Ok(false));
+    let found = store.find_user(ada.id).await.unwrap().unwrap();
+    assert_eq!(found.email_verified_at, None);
+    assert_eq!(verify("ADA@example.com", at(6)).await, Ok(true));
+    let found = store.find_user(ada.id).await.unwrap().unwrap();
+    assert_eq!(found.email_verified_at, Some(at(6)));
+    case.mark_user_deleted(ada.id, at(7)).await;
+    assert_eq!(verify("ada@example.com", at(8)).await, Ok(false));
 }

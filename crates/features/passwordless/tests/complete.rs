@@ -310,3 +310,27 @@ fn ses_2_remember_me_false_gives_a_session_cookie_with_no_max_age() {
         .unwrap();
     assert!(!session.contains("Max-Age"), "{session}");
 }
+
+#[test]
+fn pwl_1_a_link_for_an_earlier_address_gives_no_session_and_verifies_nothing() {
+    let world = World::new();
+    let user = world.unverified_user(1);
+    let mut browser = Browser::default();
+    ask(&world, &mut browser, "user1@example.com");
+    // The address of the user changes after the request. The kernel function of an email
+    // change is not on this branch. Thus the test writes the user row again.
+    world.ports.store.insert_user(pqauth_core::user::User {
+        id: user,
+        email: Some(Email::new("other@example.com")),
+        email_verified_at: None,
+        name: Some(String::from("User 1")),
+    });
+    let response = browser.open_link(&world, &world.link_token());
+    assert_eq!(problem(&response), (410, String::from("challenge_expired")));
+    assert_eq!(world.ports.store.session_count(user), 0);
+    let stored = now_or_never(world.ports.store.find_user(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.email_verified_at, None);
+}
