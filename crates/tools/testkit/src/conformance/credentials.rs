@@ -787,3 +787,86 @@ where
         Ok(Some(vec![session_id(1)]))
     );
 }
+
+/// Gives the challenge `reset` of the password reset again, also if it expired.
+async fn read_reset<S: ConformanceStore>(case: &S, reset: &Challenge) -> Challenge
+where
+    S::Store: CredentialStore,
+{
+    let digest = reset.secret_digest.unwrap();
+    case.store()
+        .find_user_challenge(&digest, ChallengePurpose::PasswordReset)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+/// CRD-6, CRD-5, SES-6, SES-11, STO-3: one batch writes the new password, marks each
+/// sign-in challenge of the user, ends each open reset link of the user, and deletes each
+/// session of the user but the kept one. The known devices and the rows of a different user
+/// stay. A batch with a stale hash writes no row.
+pub async fn crd_6_complete_password_change_writes_the_password_and_revokes_the_other_sessions<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let unmarked = StoredPassword {
+        reset_required_at: None,
+        ..password(5)
+    };
+    let ada = user(1, Some("ada@example.com"));
+    store
+        .create_user_with_password(&ada, &unmarked, at(5))
+        .await
+        .unwrap();
+    let bob = user(2, Some("bob@example.com"));
+    store
+        .create_user_with_password(&bob, &unmarked, at(5))
+        .await
+        .unwrap();
+    let (reset, sign_in) = given_reset(&case, 1, ada.id).await;
+    let (other_reset, other_sign_in) = given_reset(&case, 3, bob.id).await;
+    let kept = fixtures::given_session(store, 5, ada.id).await;
+    let stale =
+        PasswordHash::from_phc("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$c3RhbGVzdGFsZXN0YWxl");
+    let new = StoredPassword {
+        updated_at: at(10),
+        ..reset_password()
+    };
+    assert_eq!(
+        store
+            .complete_password_change(ada.id, &stale, &new, Some(kept.id))
+            .await,
+        Ok(None)
+    );
+    assert_eq!(
+        store.find_password(ada.id).await,
+        Ok(Some(unmarked.clone()))
+    );
+    assert_eq!(read_challenge(store, sign_in.id).await.consumed_at, None);
+    assert_eq!(sessions_and_devices(&case, ada.id).await, (2, 1));
+    assert_eq!(
+        store
+            .complete_password_change(ada.id, &unmarked.hash, &new, Some(kept.id))
+            .await,
+        Ok(Some(vec![session_id(1)]))
+    );
+    assert_eq!(store.find_password(ada.id).await, Ok(Some(new)));
+    let stored = read_challenge(store, sign_in.id).await;
+    assert_eq!(
+        (stored.denied_after_sign_in, stored.consumed_at),
+        (Some(false), Some(at(10)))
+    );
+    assert_eq!(read_reset(&case, &reset).await.expires_at, at(10));
+    assert_eq!(sessions_and_devices(&case, ada.id).await, (1, 1));
+    assert_eq!(
+        read_challenge(store, other_sign_in.id).await.consumed_at,
+        None
+    );
+    assert_eq!(read_reset(&case, &other_reset).await.expires_at, at(600));
+    assert_eq!(sessions_and_devices(&case, bob.id).await, (1, 1));
+    assert_eq!(store.find_password(bob.id).await, Ok(Some(unmarked)));
+}

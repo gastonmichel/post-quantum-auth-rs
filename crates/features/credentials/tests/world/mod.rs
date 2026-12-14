@@ -539,6 +539,19 @@ impl CredentialStore for Hooked {
         self.inner
             .complete_password_reset(challenge, user, password, now)
     }
+
+    fn complete_password_change<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a PasswordHash,
+        new: &'a StoredPassword,
+        keep: Option<SessionId>,
+    ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>> {
+        if self.fails() {
+            return Box::pin(async { Err(StoreError::Unavailable) });
+        }
+        self.inner.complete_password_change(user, old, new, keep)
+    }
 }
 
 /// Gives the challenge identifier and the token of the last `DeviceConfirmation` link.

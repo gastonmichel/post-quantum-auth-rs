@@ -327,3 +327,32 @@ fn arc_8_a_failed_listener_does_not_fail_a_password_change() {
             .any(|message| matches!(message, OutboundEmail::PasswordChanged(_)))
     );
 }
+
+#[test]
+fn crd_6_a_password_change_that_fails_changes_no_row() {
+    let switch = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let failing = switch.clone();
+    let world = World::with_store(move |memory| Hooked::failing(memory, failing));
+    let user = world.password_user(1, GOOD);
+    let mut pending = Browser::default();
+    let response = pending.post(&world, SIGN_IN, &sign_in_body(GOOD));
+    assert_eq!(json(&response)["status"], "challenge_required");
+    let (challenge, link_token) = world::confirmation_link(&world);
+    let mut browser = world.session_browser(user, 1);
+    let other = world.session_browser(user, 2);
+    let sent = world.messages().len();
+    let response = browser.post(&world, CHANGE, &change_body(GOOD, NEW));
+    // The database stops during the batch.
+    assert_eq!(problem(&response), (500, String::from("internal")));
+    assert_eq!(world.messages().len(), sent);
+    assert!(current_session(&world, &other)["session"].is_object());
+    let mut known = world.known_browser(user, 3);
+    let response = known.post(&world, SIGN_IN, &sign_in_body(GOOD));
+    assert_eq!(json(&response)["status"], "complete");
+    // The pending sign-in did not get the deny mark.
+    let response = world::confirm_device(&world, &mut pending, &challenge, &link_token);
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    switch.store(false, std::sync::atomic::Ordering::SeqCst);
+    let response = browser.post(&world, CHANGE, &change_body(GOOD, NEW));
+    assert_eq!(response.status(), 204, "{}", world::text(&response));
+}

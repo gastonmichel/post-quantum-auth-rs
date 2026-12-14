@@ -337,21 +337,7 @@ impl CredentialStore for PgStore {
         old: &'a PasswordHash,
         new: &'a StoredPassword,
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
-        Box::pin(async move {
-            let result = sqlx::query_file!(
-                "sql/credentials/password_replace_unchanged.sql",
-                new.hash.as_str(),
-                new.pepper_version.map(i64::from),
-                optional_time(new.reset_required_at)?,
-                time(new.updated_at)?,
-                uuid(user)?,
-                old.as_str(),
-            )
-            .execute(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(result.rows_affected() == 1)
-        })
+        Box::pin(write_unchanged_password(&self.pool, user, old, new))
     }
 
     fn complete_password_reset<'a>(
@@ -379,6 +365,80 @@ impl CredentialStore for PgStore {
             Ok(Some(revoked))
         })
     }
+
+    fn complete_password_change<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a PasswordHash,
+        new: &'a StoredPassword,
+        keep: Option<SessionId>,
+    ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>> {
+        Box::pin(async move {
+            // One batch (CRD-6, CRD-5, SES-6, SES-11, STO-3): write the password if the row did
+            // not change, mark the sign-ins, end the reset links, then delete the other
+            // sessions. An error or a write that does not apply drops the transaction. Then
+            // no row changes.
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            if !write_unchanged_password(&mut *transaction, user, old, new).await? {
+                return Ok(None);
+            }
+            let now = new.updated_at;
+            deny_user_sign_ins(&mut *transaction, user, now).await?;
+            expire_user_challenges(
+                &mut *transaction,
+                user,
+                ChallengePurpose::PasswordReset,
+                now,
+            )
+            .await?;
+            let revoked = delete_user_sessions(&mut *transaction, user, keep).await?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(Some(revoked))
+        })
+    }
+}
+
+/// Replaces the password hash `old` of `user` with `new`, in the executor of the caller
+/// (CRD-6, SES-11). Gives `true` if the statement wrote the row.
+async fn write_unchanged_password<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    user: UserId,
+    old: &PasswordHash,
+    new: &StoredPassword,
+) -> Result<bool, StoreError> {
+    let result = sqlx::query_file!(
+        "sql/credentials/password_replace_unchanged.sql",
+        new.hash.as_str(),
+        new.pepper_version.map(i64::from),
+        optional_time(new.reset_required_at)?,
+        time(new.updated_at)?,
+        uuid(user)?,
+        old.as_str(),
+    )
+    .execute(executor)
+    .await
+    .map_err(|e| store_error(&e))?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Ends at `now` each challenge of `user` with the purpose `purpose`, in the executor of the
+/// caller (CRD-4, CRD-5).
+async fn expire_user_challenges<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    user: UserId,
+    purpose: ChallengePurpose,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    sqlx::query_file!(
+        "sql/credentials/user_challenges_expire.sql",
+        time(now)?,
+        uuid(user)?,
+        purpose.as_str(),
+    )
+    .execute(executor)
+    .await
+    .map_err(|e| store_error(&e))?;
+    Ok(())
 }
 
 /// Ends at `now` each challenge of a pending sign-up for the lowercase address

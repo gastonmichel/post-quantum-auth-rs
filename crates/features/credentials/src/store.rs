@@ -198,4 +198,23 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         password: &'a StoredPassword,
         now: Timestamp,
     ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>>;
+
+    /// Completes the password change of the user `user` (CRD-6, CRD-5, SES-6, SES-11). One
+    /// batch (STO-3).
+    ///
+    /// The batch replaces the password hash `old` with `new`, as `replace_unchanged_password`
+    /// does. Then, at `new.updated_at`, it writes the deny mark on each sign-in challenge of
+    /// the user, as `deny_sign_ins` does, and it ends each open reset link of the user. Last,
+    /// it deletes each session of the user but `keep`. The known devices stay.
+    ///
+    /// Gives the identifiers of the deleted sessions. Gives `None` when the stored row is not
+    /// the row that the flow read, and then the batch writes no row. If a step fails, the
+    /// batch writes no row.
+    fn complete_password_change<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a PasswordHash,
+        new: &'a StoredPassword,
+        keep: Option<SessionId>,
+    ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>>;
 }

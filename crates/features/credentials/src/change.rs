@@ -85,20 +85,16 @@ pub async fn change_password(
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     }
     let row = new_password(cx, config, &user, &input.new_password).await?;
-    // CRD-6, SES-11: a reset or a deny that completed after the read wins.
-    if !store
-        .replace_unchanged_password(user.id, &stored.hash, &row)
-        .await?
-    {
-        return Err(AuthError::new(ErrorCode::InvalidCredentials));
-    }
-    // CRD-6, SES-11: a sign-in that waits for a step and proved the old password ends.
-    auth.store().deny_sign_ins(user.id, row.updated_at).await?;
     let current_session = cx.session().map(|resolved| resolved.session.id);
-    let revoked = auth
-        .store()
-        .delete_sessions(user.id, current_session)
-        .await?;
+    // CRD-6, STO-3: one batch writes the password, ends each pending sign-in and each open
+    // reset link, and deletes the other sessions. A reset or a deny that completed after the
+    // read wins (SES-11).
+    let Some(revoked) = store
+        .complete_password_change(user.id, &stored.hash, &row, current_session)
+        .await?
+    else {
+        return Err(AuthError::new(ErrorCode::InvalidCredentials));
+    };
     let mut events: Vec<KernelEvent> = revoked
         .into_iter()
         .map(KernelEvent::SessionRevoked)

@@ -282,6 +282,16 @@ impl CredentialStore for LosesTheRace {
         self.0
             .complete_password_reset(challenge, user, password, now)
     }
+
+    fn complete_password_change<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a pqauth_crypto::password::PasswordHash,
+        new: &'a StoredPassword,
+        keep: Option<pqauth_types::SessionId>,
+    ) -> BoxFuture<'a, Result<Option<Vec<pqauth_types::SessionId>>, StoreError>> {
+        self.0.complete_password_change(user, old, new, keep)
+    }
 }
 
 #[test]

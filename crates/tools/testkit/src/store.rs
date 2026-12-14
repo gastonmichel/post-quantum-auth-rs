@@ -728,6 +728,50 @@ impl CredentialStore for MemoryStore {
         pending.retain(|_, row| row.known_device.is_none_or(|id| devices.contains_key(&id)));
         ready(Ok(Some(revoked)))
     }
+
+    fn complete_password_change<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a PasswordHash,
+        new: &'a StoredPassword,
+        keep: Option<SessionId>,
+    ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>> {
+        let mut state = self.lock();
+        // CRD-6, STO-3: the memory store runs the batch under one lock. The conditional write
+        // comes first. Thus a write that does not apply changes no row.
+        let Some(password) = state
+            .passwords
+            .get_mut(&user)
+            .filter(|p| p.hash == *old && p.reset_required_at.is_none())
+        else {
+            return ready(Ok(None));
+        };
+        *password = new.clone();
+        let now = new.updated_at;
+        for challenge in state
+            .challenges
+            .values_mut()
+            .filter(|c| c.user_id == Some(user) && c.expires_at > now)
+        {
+            match challenge.purpose {
+                ChallengePurpose::SignInPending | ChallengePurpose::DeviceConfirmation => {
+                    deny(challenge, now);
+                }
+                ChallengePurpose::PasswordReset => challenge.expires_at = now,
+                _ => {}
+            }
+        }
+        let revoked: Vec<SessionId> = state
+            .sessions
+            .values()
+            .filter(|row| row.session.user_id == user && Some(row.session.id) != keep)
+            .map(|row| row.session.id)
+            .collect();
+        for id in &revoked {
+            state.sessions.remove(id);
+        }
+        ready(Ok(Some(revoked)))
+    }
 }
 
 impl SessionStore for MemoryStore {
