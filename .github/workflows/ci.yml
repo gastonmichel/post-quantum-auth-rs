@@ -54,12 +54,12 @@ jobs:
       # The workspace commands above do not enable the tower-http feature of pqauth-axum (ADP-2).
       - run: nix develop path:. -c cargo xtask test -p pqauth-axum --features tower-http --locked
       - run: nix develop path:. -c cargo clippy -p pqauth-axum --features tower-http --all-targets --locked -- -D warnings
-      # The workspace commands test the facade with no feature. These commands test each
-      # single feature and all features (WS-3). The facade tests need no database.
-      - run: nix develop path:. -c cargo test -p pqauth --features credentials --locked
-      - run: nix develop path:. -c cargo test -p pqauth --features postgres --locked
-      - run: nix develop path:. -c cargo test -p pqauth --features sqlite --locked
-      - run: nix develop path:. -c cargo test -p pqauth --all-features --locked
+      # The workspace commands test the facade with no feature. This loop tests each
+      # single feature, each pair and all features (WS-3). The facade tests need no database.
+      - run: |
+          for features in credentials postgres sqlite credentials,postgres credentials,sqlite postgres,sqlite credentials,postgres,sqlite; do
+            nix develop path:. -c cargo test -p pqauth --features "$features" --locked || exit 1
+          done
       - run: nix develop path:. -c cargo clippy -p pqauth --all-features --all-targets --locked -- -D warnings
       - run: nix develop path:. -c cargo xtask check-graph
       - run: nix develop path:. -c cargo xtask check-store-package
