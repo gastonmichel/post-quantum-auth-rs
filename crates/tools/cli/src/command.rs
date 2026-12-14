@@ -10,8 +10,9 @@ const PREFIX: &str = "auth";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Command {
-    /// `auth migrate`: apply the migrations. `auth migrate --plan`: print the SQL of the
-    /// migrations that the database did not get, and apply nothing (STO-7).
+    /// `auth migrate`: apply the migrations. `auth migrate --plan`: print all the
+    /// statements that `auth migrate` runs for the migrations that the database did not
+    /// get, and apply nothing (PLT-3, STO-7).
     Migrate {
         /// `true` for `--plan`.
         plan: bool,
