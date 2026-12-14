@@ -357,3 +357,34 @@ fn crd_6_set_email_ends_each_open_reset_link() {
     .unwrap();
     assert_eq!(reset_check(&world, &reset), 410);
 }
+
+#[test]
+fn crd_6_a_user_with_no_old_address_gets_the_notice_at_the_new_address() {
+    let world = World::new();
+    let user = pqauth_testkit::fixtures::user_id(1);
+    world.ports.store.insert_user(pqauth_core::user::User {
+        id: user,
+        email: None,
+        email_verified_at: None,
+        name: None,
+    });
+    let mut browser = world.session_browser(user, 1);
+    let response = browser.post(&world, CHANGE, &email_body(NEW));
+    assert_eq!(response.status(), 202, "{}", world::text(&response));
+    let (verify, approve) = links(&world);
+    assert_eq!(approve, None);
+    let response = answer(&world, &verify);
+    assert_eq!(json(&response), serde_json::json!({"status": "changed"}));
+    let notices: Vec<_> = world
+        .messages()
+        .into_iter()
+        .filter_map(|message| match message {
+            OutboundEmail::EmailChanged(notice) => Some(notice),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].to.as_str(), NEW);
+    assert_eq!(notices[0].new_address.as_str(), NEW);
+    assert_eq!(notices[0].cause, EmailChangeCause::User);
+}

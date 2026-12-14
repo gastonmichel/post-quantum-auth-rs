@@ -300,7 +300,7 @@ pub async fn confirm_email_change(
 }
 
 /// Sends the `EmailChanged` notice to the old address and to the new address (CRD-6,
-/// ADP-20). A user with no old address gets no notice.
+/// ADP-20). A user with no old address gets the notice only at the new address.
 async fn notify_email_changed(
     cx: &Cx<'_>,
     user: UserId,
@@ -309,18 +309,16 @@ async fn notify_email_changed(
     cause: EmailChangeCause,
     at: Timestamp,
 ) -> Result<(), AuthError> {
-    let Some(old) = old else {
-        return Ok(());
-    };
     let auth = cx.auth();
     let display_name = auth.store().find_user(user).await?.and_then(|u| u.name);
-    for to in [old.clone(), new.clone()] {
+    let recipients = old.clone().into_iter().chain([new.clone()]);
+    for to in recipients {
         let message = EmailChanged {
             to,
             locale: cx.caller().locale.clone(),
             message_id: new_id(auth, at, MessageId::new)?,
             display_name: display_name.clone(),
-            old_address: old.clone(),
+            old_address: old.clone().unwrap_or_else(|| new.clone()),
             new_address: new.clone(),
             cause,
             occurred_at: at,
