@@ -18,7 +18,7 @@ use crate::error::{AuthError, ErrorCode};
 use crate::events::{Event, EventKind, Outcome, record};
 use crate::feature::RawInput;
 use crate::kernel::{after, new_id, new_token, now, until};
-use crate::limits::limit_identifier;
+use crate::limits::{check_second_factor_lock, count_second_factor_failure, limit_identifier};
 use crate::mail::{DeviceConfirmation, OutboundEmail, RequestData};
 use crate::operation::{ClientState, IssuedSession, Reply, SessionEffect};
 use crate::session::{AuthMethod, MethodRecord, Strength};
@@ -596,8 +596,11 @@ pub async fn verify_challenge(
     else {
         return Err(AuthError::new(ErrorCode::ValidationFailed));
     };
+    // TFA-7: the lock of the user stops the verification. It counts no attempt.
+    check_second_factor_lock(cx, user_id).await?;
     if let Err(error) = verifier.verify(cx, user_id, Some(id), answer).await {
         auth.store().count_failure(id, now).await?;
+        count_second_factor_failure(cx, user_id).await?;
         let failed = Event::new(EventKind::ChallengeFailed(id), Outcome::Failure)
             .subject(user_id)
             .method(second);

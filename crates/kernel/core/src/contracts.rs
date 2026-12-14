@@ -85,6 +85,19 @@ pub trait CredentialLock: MaybeSend + MaybeSync {
     fn lock<'a>(&'a self, cx: &'a Cx<'a>, user: UserId) -> BoxFuture<'a, Result<(), AuthError>>;
 }
 
+/// The value "the user has a second factor" that a feature gives to the kernel (TFA-8).
+///
+/// The organizations feature and the admin feature use this value through
+/// [`has_second_factor`] to enforce a rule.
+pub trait SecondFactorStatus: MaybeSend + MaybeSync {
+    /// Gives `true` if `user` has an active second factor of this feature.
+    fn has_second_factor<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>>;
+}
+
 /// A listener for kernel events (ARC-5).
 pub trait Listener: MaybeSend + MaybeSync {
     /// Receives one kernel event.
@@ -208,6 +221,7 @@ pub struct Contracts {
     session_enrichers: Vec<Arc<dyn SessionEnricher>>,
     credential_locks: Vec<Arc<dyn CredentialLock>>,
     listeners: Vec<Arc<dyn Listener>>,
+    second_factor_statuses: Vec<Arc<dyn SecondFactorStatus>>,
 }
 
 impl Contracts {
@@ -276,4 +290,25 @@ impl Contracts {
     pub fn listeners(&self) -> &[Arc<dyn Listener>] {
         &self.listeners
     }
+
+    /// Registers the value "the user has a second factor" of a feature (TFA-8).
+    pub fn second_factor_status(&mut self, status: Arc<dyn SecondFactorStatus>) {
+        self.second_factor_statuses.push(status);
+    }
+}
+
+/// Gives `true` if a feature says that `user` has an active second factor (TFA-8).
+///
+/// With no feature that gives the value, no user has a second factor.
+///
+/// # Errors
+///
+/// Returns the error of a feature, for example an internal error of its store.
+pub async fn has_second_factor(cx: &Cx<'_>, user: UserId) -> Result<bool, AuthError> {
+    for status in &cx.auth().contracts().second_factor_statuses {
+        if status.has_second_factor(cx, user).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
