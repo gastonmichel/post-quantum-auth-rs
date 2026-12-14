@@ -6,8 +6,12 @@ use pqauth_core::{
     session::SessionStore as _, user::UserStore as _,
 };
 
+use pqauth_types::PrincipalId;
+
 use super::ConformanceStore;
-use super::fixtures::{at, challenge, digest, given_user, password, rows, session, user_id};
+use super::fixtures::{
+    at, challenge, digest, given_session, given_user, password, rows, session, user_id,
+};
 
 /// STO-9: a session is expired at its idle limit or at its absolute limit. One call
 /// deletes at most `limit` expired sessions, and never a live session.
@@ -120,4 +124,35 @@ pub async fn sto_9_list_deleted_users_gives_at_most_the_limit_after_the_cursor<
     assert_eq!(list(None, 2).await, Ok(vec![user_id(1), user_id(2)]));
     assert_eq!(list(Some(user_id(2)), 2).await, Ok(vec![user_id(5)]));
     assert_eq!(list(Some(user_id(5)), 2).await, Ok(vec![]));
+}
+
+/// STO-9, STO-19: the purge of the maintenance call deletes the principal only if the
+/// user was deleted before the time. An active user, a user that was deleted at that time
+/// or later, and an unknown user stay, and the store writes nothing. The foreign keys
+/// delete each row that the purged user owns (STO-14).
+pub async fn sto_9_purge_deleted_user_deletes_only_a_user_deleted_before_the_time<
+    S: ConformanceStore,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    given_session(store, 1, ada.id).await;
+
+    assert_eq!(store.purge_deleted_user(ada.id, at(600)).await, Ok(false));
+    case.mark_user_deleted(ada.id, at(599)).await;
+    case.mark_user_deleted(bob.id, at(600)).await;
+
+    assert_eq!(store.purge_deleted_user(bob.id, at(600)).await, Ok(false));
+    assert!(store.count_purge(bob.id).await.unwrap().is_some());
+    assert_eq!(
+        store.purge_deleted_user(user_id(9), at(600)).await,
+        Ok(false)
+    );
+    assert_eq!(store.purge_deleted_user(ada.id, at(599)).await, Ok(false));
+    assert_eq!(store.purge_deleted_user(ada.id, at(600)).await, Ok(true));
+    assert_eq!(case.principal_kind(PrincipalId::from(ada.id)).await, None);
+    assert_eq!(store.count_purge(ada.id).await, Ok(None));
+    assert_eq!(store.purge_deleted_user(ada.id, at(600)).await, Ok(false));
 }

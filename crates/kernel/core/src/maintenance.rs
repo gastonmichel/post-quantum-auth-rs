@@ -9,7 +9,8 @@ use pqauth_types::{Timestamp, UserId};
 
 use crate::auth::Auth;
 use crate::context::Cx;
-use crate::error::{AuthError, ErrorCode};
+use crate::deletion::PurgeStop;
+use crate::error::AuthError;
 use crate::events::{Event, EventKind, Outcome, record};
 use crate::kernel::{before, now};
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
@@ -32,7 +33,10 @@ impl Auth {
     /// each user that was deleted before the time now minus the retention time. It reads
     /// the users in batches of at most [`MAINTENANCE_BATCH`]. For each user, it makes a
     /// plan and does the purge of [`Users::purge`](crate::deletion::Users::purge). Thus
-    /// the `user_purging` hook runs, and the kernel emits `UserPurged`.
+    /// the `user_purging` hook runs, and the kernel emits `UserPurged`. The delete of the
+    /// principal applies only if the user was still deleted before that time. Thus a user
+    /// that the application restored, or restored and deleted again, after the list stays
+    /// with no event.
     ///
     /// A row of the application can reference the user with `ON DELETE RESTRICT`. Then the
     /// user stays, and the kernel emits one alert event [`EventKind::PurgeBlocked`] for
@@ -128,14 +132,16 @@ impl Auth {
                 .await?;
             for user in &batch {
                 let plan = self.users().plan_purge(*user).await?;
-                match self.users().purge(plan).await {
+                match self.users().purge_with(&plan, Some(deleted_before)).await {
+                    // The user is no longer deleted before the time. It stays, with no event.
+                    Ok(()) | Err(PurgeStop::Gone) => {}
                     // A row of the application holds the user. The user stays (STO-19).
-                    Err(error) if error.code() == ErrorCode::Conflict => {
+                    Err(PurgeStop::Held) => {
                         let alert =
                             Event::new(EventKind::PurgeBlocked, Outcome::Failure).subject(*user);
                         record(&Cx::system(self), alert).await;
                     }
-                    result => result?,
+                    Err(PurgeStop::Failed(error)) => return Err(error),
                 }
             }
             if batch.len() < usize::try_from(MAINTENANCE_BATCH).unwrap_or(usize::MAX) {
@@ -181,4 +187,19 @@ pub trait MaintenanceStore: MaybeSend + MaybeSync {
         after: Option<UserId>,
         limit: u32,
     ) -> BoxFuture<'_, Result<Vec<UserId>, StoreError>>;
+
+    /// Deletes the principal of the user `id` if the user was deleted before `before`.
+    /// One statement (STO-9, STO-19, STO-20).
+    ///
+    /// This is the purge of the maintenance call. Thus a user that the application
+    /// restored and deleted again after the list stays until its own retention time ends.
+    /// The foreign keys delete each row that the user owns, and they set each actor
+    /// column to null (STO-14). Gives `false`, and writes nothing, if no user `id` that
+    /// was deleted before `before` exists. Gives [`StoreError::Constraint`], and writes
+    /// nothing, if a foreign key with `ON DELETE RESTRICT` refuses the delete.
+    fn purge_deleted_user(
+        &self,
+        id: UserId,
+        before: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
 }

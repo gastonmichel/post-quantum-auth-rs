@@ -987,6 +987,14 @@ impl MaintenanceStore for NoUserLookup {
     ) -> BoxFuture<'_, Result<Vec<UserId>, StoreError>> {
         self.0.list_deleted_users(before, after, limit)
     }
+
+    fn purge_deleted_user(
+        &self,
+        id: UserId,
+        before: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.0.purge_deleted_user(id, before)
+    }
 }
 
 #[test]

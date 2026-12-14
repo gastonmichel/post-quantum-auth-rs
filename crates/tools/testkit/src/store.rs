@@ -1227,6 +1227,26 @@ impl MaintenanceStore for MemoryStore {
         });
         ready(Ok(first(deleted, limit)))
     }
+
+    fn purge_deleted_user(
+        &self,
+        id: UserId,
+        before: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let deleted = state.users.contains_key(&id)
+            && state
+                .principals
+                .get(&PrincipalId::from(id))
+                .is_some_and(|row| row.deleted && row.deleted_at.is_some_and(|at| at < before));
+        if deleted && state.restricting.contains(&PrincipalId::from(id)) {
+            return ready(Err(StoreError::Constraint));
+        }
+        if deleted {
+            state.delete_principal(PrincipalId::from(id));
+        }
+        ready(Ok(deleted))
+    }
 }
 
 #[cfg(test)]

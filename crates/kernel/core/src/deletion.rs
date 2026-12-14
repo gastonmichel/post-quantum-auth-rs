@@ -148,18 +148,67 @@ impl Users<'_> {
     /// of the application references the user with `ON DELETE RESTRICT`, the error of
     /// a listener, or an internal error.
     pub async fn purge(&self, plan: PurgePlan) -> Result<(), AuthError> {
+        self.purge_with(&plan, None).await.map_err(AuthError::from)
+    }
+
+    /// Purges the user of `plan`, as [`Users::purge`] does, and gives the cause when the
+    /// user stays (STO-9, STO-19).
+    ///
+    /// With `deleted_before`, the store deletes the principal only if the user was
+    /// deleted before that time. The maintenance call uses this. The `user_purging` hook
+    /// runs before the delete. The kernel emits `UserPurged` only after the delete.
+    pub(crate) async fn purge_with(
+        &self,
+        plan: &PurgePlan,
+        deleted_before: Option<Timestamp>,
+    ) -> Result<(), PurgeStop> {
         let cx = Cx::system(self.auth);
         if now(self.auth)? > after(plan.made_at, PLAN_LIFETIME)? {
-            return Err(AuthError::new(ErrorCode::Conflict));
+            return Err(AuthError::new(ErrorCode::Conflict).into());
         }
         user_purging(&cx, plan.user).await?;
-        match self.auth.store().purge_user(plan.user).await {
+        let store = self.auth.store();
+        let purged = match deleted_before {
+            None => store.purge_user(plan.user).await,
+            Some(before) => store.purge_deleted_user(plan.user, before).await,
+        };
+        match purged {
             Ok(true) => {}
-            Ok(false) => return Err(AuthError::new(ErrorCode::NotFound)),
+            Ok(false) => return Err(PurgeStop::Gone),
             // A row of the application references the principal with ON DELETE RESTRICT.
-            Err(StoreError::Constraint) => return Err(AuthError::new(ErrorCode::Conflict)),
-            Err(error) => return Err(error.into()),
+            Err(StoreError::Constraint) => return Err(PurgeStop::Held),
+            Err(error) => return Err(AuthError::from(error).into()),
         }
-        emit(&cx, &KernelEvent::UserPurged(plan.user)).await
+        Ok(emit(&cx, &KernelEvent::UserPurged(plan.user)).await?)
+    }
+}
+
+/// The cause when a purge does not remove the user (STO-9, STO-19).
+///
+/// [`Users::purge`] gives each cause to the application as its [`AuthError`]. The
+/// maintenance call uses the cause to select what it does with the user.
+pub(crate) enum PurgeStop {
+    /// No user exists that the purge can remove: `not_found`. With a time, this is also
+    /// a user that was not deleted before that time.
+    Gone,
+    /// A row of the application references the user with `ON DELETE RESTRICT`: `conflict`.
+    Held,
+    /// A different error, with no change.
+    Failed(AuthError),
+}
+
+impl From<AuthError> for PurgeStop {
+    fn from(error: AuthError) -> Self {
+        Self::Failed(error)
+    }
+}
+
+impl From<PurgeStop> for AuthError {
+    fn from(stop: PurgeStop) -> Self {
+        match stop {
+            PurgeStop::Gone => Self::new(ErrorCode::NotFound),
+            PurgeStop::Held => Self::new(ErrorCode::Conflict),
+            PurgeStop::Failed(error) => error,
+        }
     }
 }

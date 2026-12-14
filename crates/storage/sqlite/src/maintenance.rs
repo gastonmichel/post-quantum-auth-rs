@@ -83,4 +83,22 @@ impl MaintenanceStore for SqliteStore {
             rows.into_iter().map(|row| id(&row.id)).collect()
         })
     }
+
+    fn purge_deleted_user(
+        &self,
+        user: UserId,
+        before: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            let result = sqlx::query_file!(
+                "sql/kernel/user_purge_deleted_before.sql",
+                text(user),
+                before.unix_micros(),
+            )
+            .execute(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            Ok(result.rows_affected() == 1)
+        })
+    }
 }

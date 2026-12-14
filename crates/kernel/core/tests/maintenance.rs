@@ -10,12 +10,14 @@ mod world;
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::events::{Actor, AuditEvent, EventKind, Outcome};
+use pqauth_core::hooks::{HookDecision, HookError, Hooks};
 use pqauth_core::maintenance::MAINTENANCE_BATCH;
+use pqauth_core::ports::{BoxFuture, Clock as _};
 use pqauth_core::session::{Session, SessionRows};
 use pqauth_core::store::TokenDigest;
-use pqauth_core::user::User;
+use pqauth_core::user::{User, UserStore as _};
 use pqauth_testkit::conformance::ConformanceStore as _;
-use pqauth_testkit::{MemoryEventSink, now_or_never};
+use pqauth_testkit::{FakeClock, MemoryEventSink, MemoryStore, TestPorts, now_or_never};
 use pqauth_types::{ChallengeId, PrincipalId, SessionId, Timestamp, UserId};
 use world::World;
 
@@ -235,4 +237,52 @@ fn plt_2_the_events_of_the_maintenance_call_have_the_actor_system() {
     let kinds: Vec<EventKind> = events.iter().map(|event| event.kind.clone()).collect();
     assert_eq!(kinds, [EventKind::PurgeBlocked, EventKind::UserPurged]);
     assert!(events.iter().all(|event| event.actor == Actor::System));
+}
+
+/// A `user_purging` hook that restores the user and deletes it again at the time now.
+/// Thus the user has a new deletion between the list and the purge.
+struct DeleteAgain {
+    store: MemoryStore,
+    clock: FakeClock,
+}
+
+impl Hooks for DeleteAgain {
+    fn user_purging(&self, user: UserId) -> BoxFuture<'_, Result<HookDecision, HookError>> {
+        let micros = i64::try_from(self.clock.now().as_micros()).unwrap();
+        let now = Timestamp::from_unix_micros(micros).unwrap();
+        assert!(
+            now_or_never(self.store.restore_user(user))
+                .unwrap()
+                .unwrap()
+        );
+        assert!(
+            now_or_never(self.store.delete_user(user, now))
+                .unwrap()
+                .unwrap()
+        );
+        Box::pin(async { Ok(HookDecision::Continue(())) })
+    }
+}
+
+#[test]
+fn sto_9_maintenance_does_not_purge_a_user_that_was_deleted_again_after_the_list() {
+    let sink = MemoryEventSink::new();
+    let ports = TestPorts::new();
+    let hooks = DeleteAgain {
+        store: ports.store.clone(),
+        clock: ports.clock.clone(),
+    };
+    let world = World::with_ports(ports, |builder| {
+        builder
+            .retention_time(RETENTION)
+            .event_sink(sink.clone())
+            .hooks(hooks)
+    });
+    let users = deleted_users_past_retention(&world, &[1]);
+    let earlier = sink.events().len();
+
+    now_or_never(world.auth.maintenance()).unwrap().unwrap();
+
+    assert!(!is_purged(&world, users[0]));
+    assert_eq!(sink.events().split_off(earlier), []);
 }
