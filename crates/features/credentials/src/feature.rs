@@ -97,6 +97,7 @@ static ROUTES: [Route; 8] = [
                     ErrorCode::Unavailable,
                 ],
             )
+            .issues_session()
         },
     },
     Route {
@@ -174,6 +175,7 @@ static ROUTES: [Route; 8] = [
                     ErrorCode::RateLimited,
                 ],
             )
+            .issues_session()
         },
     },
     Route {

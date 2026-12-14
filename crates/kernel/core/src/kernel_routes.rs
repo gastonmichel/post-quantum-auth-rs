@@ -159,6 +159,7 @@ pub static KERNEL_ROUTES: [Route; 10] = [
                 "Proves presence again to make the session fresh.",
                 &[ErrorCode::Unauthenticated, ErrorCode::ValidationFailed],
             )
+            .issues_session()
         },
     ),
     route::<VerifyChallenge>(
@@ -172,6 +173,7 @@ pub static KERNEL_ROUTES: [Route; 10] = [
                 "Answers a pending challenge with a factor.",
                 VERIFY_ERRORS,
             )
+            .issues_session()
         },
     ),
     route::<DenySignIn>(

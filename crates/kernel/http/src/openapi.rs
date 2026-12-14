@@ -10,6 +10,7 @@ use pqauth_core::session::SESSION_COOKIE;
 use serde_json::{Map, Value, json};
 
 use crate::problem::{PROBLEM_JSON, status, title};
+use crate::reply::SESSION_TOKEN_FIELD;
 
 /// A problem that stops the generation of the document (API-10).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,7 +120,13 @@ fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Result<Value, O
         _ if route.method == Method::Post => Some(("application/json", object())),
         _ => None,
     };
-    if let Some((media_type, schema)) = body {
+    if let Some((media_type, mut schema)) = body {
+        // API-4: the binding reads the transport of the session token from a JSON body.
+        if doc.issues_session && route.input == InputSource::Json {
+            let transport =
+                json!({ "type": "string", "enum": ["cookie", "body"], "default": "cookie" });
+            schema = with_property(schema, "token_transport", transport);
+        }
         let body = json!({ "required": true, "content": { media_type: { "schema": schema } } });
         operation.insert("requestBody".into(), body);
     }
@@ -128,9 +135,14 @@ fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Result<Value, O
         responses.insert("204".into(), json!({ "description": "No content." }));
     } else {
         // A sign-up answers 202 and other operations answer 200 (CRD-1). The route table does not tell which.
+        let mut output = schema(&doc.output, schemas)?;
+        // API-4: a client with the body transport gets the token of a new session in the body.
+        if doc.issues_session {
+            output = with_property(output, SESSION_TOKEN_FIELD, json!({ "type": "string" }));
+        }
         let success = json!({
             "description": "The operation succeeded.",
-            "content": { "application/json": { "schema": schema(&doc.output, schemas)? } },
+            "content": { "application/json": { "schema": output } },
         });
         responses.insert("2XX".into(), success);
     }
@@ -206,6 +218,11 @@ fn schema(schema: &Schema, schemas: &mut Map<String, Value>) -> Result<Value, Op
         // An empty input or a kind of value that this version does not know: each value.
         _ => json!({}),
     })
+}
+
+/// Adds the optional property `name` to the object of `schema`.
+fn with_property(schema: Value, name: &str, property: Value) -> Value {
+    json!({ "allOf": [schema, { "properties": { name: property } }] })
 }
 
 /// Returns `true` if the input must have the field of `schema` (API-10).
@@ -473,6 +490,38 @@ mod tests {
         assert_eq!(
             doc["paths"]["/v1/sign-in"]["get"]["parameters"][1],
             json!({ "name": "keep", "in": "query", "required": false, "schema": { "type": "boolean" } })
+        );
+    }
+
+    #[test]
+    fn api_4_an_operation_that_issues_a_session_shows_the_token_transport_and_the_session_token() {
+        let issuing = Route {
+            describe: || sign_in_doc().issues_session(),
+            ..SIGN_IN
+        };
+        let doc = parse(&document(&[issuing]).unwrap());
+        let post = &doc["paths"]["/v1/sign-in"]["post"];
+        assert_eq!(
+            post["requestBody"]["content"]["application/json"]["schema"],
+            json!({ "allOf": [
+                { "$ref": "#/components/schemas/SignInInput" },
+                { "properties": { "token_transport": {
+                    "type": "string", "enum": ["cookie", "body"], "default": "cookie",
+                } } },
+            ] })
+        );
+        assert_eq!(
+            post["responses"]["2XX"]["content"]["application/json"]["schema"],
+            json!({ "allOf": [
+                { "$ref": "#/components/schemas/SignInOutput" },
+                { "properties": { "session_token": { "type": "string" } } },
+            ] })
+        );
+        let plain = parse(&document(&[SIGN_IN]).unwrap());
+        let post = &plain["paths"]["/v1/sign-in"]["post"];
+        assert_eq!(
+            post["requestBody"]["content"]["application/json"]["schema"],
+            json!({ "$ref": "#/components/schemas/SignInInput" })
         );
     }
 

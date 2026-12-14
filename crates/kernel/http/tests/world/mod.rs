@@ -273,6 +273,7 @@ macro_rules! test_operations {
 
 test_operations! {
     TestSignIn = "test.sign_in";
+    UndeclaredSignIn = "test.undeclared_sign_in";
     Echo = "test.echo";
     QueryEcho = "test.query_echo";
     FormEcho = "test.form_echo";
@@ -299,10 +300,20 @@ const fn route<O: Operation>(
     }
 }
 
-static ROUTES: [Route; 7] = [
-    route::<TestSignIn>(
+static ROUTES: [Route; 8] = [
+    Route {
+        describe: || OperationDoc::of::<Echo>("A test route.", &[]).issues_session(),
+        ..route::<TestSignIn>(
+            RouteMethod::Post,
+            "/v1/sign-in/test",
+            InputSource::Json,
+            Requirement::Anonymous,
+        )
+    },
+    // API-4: this route issues a session, but its description does not declare it.
+    route::<UndeclaredSignIn>(
         RouteMethod::Post,
-        "/v1/sign-in/test",
+        "/v1/sign-in/undeclared",
         InputSource::Json,
         Requirement::Anonymous,
     ),
@@ -431,7 +442,7 @@ impl Feature for TestFeature {
     ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
         Box::pin(async move {
             match op {
-                TestSignIn::ID => {
+                TestSignIn::ID | UndeclaredSignIn::ID => {
                     let body: SignInBody = serde_json::from_slice(input.body)
                         .map_err(|_| AuthError::new(ErrorCode::ValidationFailed))?;
                     let method = if body.password {

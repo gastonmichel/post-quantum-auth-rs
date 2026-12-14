@@ -250,6 +250,16 @@ fn api_4_a_bearer_client_gets_the_token_in_the_body_and_sends_it_in_the_header()
 }
 
 #[test]
+fn api_10_the_binding_puts_no_session_token_in_the_body_of_an_operation_that_does_not_declare_it() {
+    let world = World::new();
+    let user = world.user(1);
+    let body = format!(r#"{{"user":"{user}","token_transport":"body"}}"#);
+    let response = world.send(plain(Method::POST, "/v1/sign-in/undeclared", &body));
+    expect_problem(&response, 500, "internal");
+    assert!(!text(&response).contains("pqs_"));
+}
+
+#[test]
 fn api_4_a_browser_never_gets_the_token_in_the_body() {
     let world = World::new();
     let user = world.user(1);
