@@ -1272,3 +1272,41 @@ pub async fn crd_6_answer_email_change_with_a_taken_address_writes_no_row<S: Con
         Ok(EmailChangeStep::NotClaimed)
     );
 }
+
+/// CRD-5, CRD-6, STO-3: the batch that applies an email change also ends each open
+/// password reset link of the user. A reset link of a different user stays open. A step
+/// that only waits for the other link ends no reset link.
+pub async fn crd_6_answer_email_change_ends_each_open_reset_link_of_the_user<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let bob = fixtures::given_user(store, 2).await;
+    fixtures::given_session(store, 1, ada.id).await;
+    let reset = ChallengePurpose::PasswordReset;
+    for (n, owner) in [(1, ada.id), (2, bob.id)] {
+        store
+            .create_challenge(&user_challenge(n, owner, reset, 0))
+            .await
+            .unwrap();
+    }
+    let (pending, links) = email_change(ada.id, "ada.new@example.com", true);
+    store
+        .create_email_change(&pending, &links[0], links.get(1))
+        .await
+        .unwrap();
+    assert_eq!(
+        store.answer_email_change(ada.id, links[1].id, at(10)).await,
+        Ok(EmailChangeStep::Waiting)
+    );
+    assert_eq!(expiry_of(&case, 1, reset).await, 600);
+    assert!(matches!(
+        store.answer_email_change(ada.id, links[0].id, at(12)).await,
+        Ok(EmailChangeStep::Applied { .. })
+    ));
+    assert_eq!(expiry_of(&case, 1, reset).await, 12);
+    assert_eq!(expiry_of(&case, 2, reset).await, 600);
+}

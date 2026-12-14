@@ -131,8 +131,8 @@ impl UserStore for PgStore {
         at: Timestamp,
     ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>> {
         Box::pin(async move {
-            // One batch (CRD-6, STO-3): write the address, end the links of an email change,
-            // then delete the sessions and the devices. An error or a write that does not
+            // One batch (CRD-5, CRD-6, STO-3): write the address, end the links of an email
+            // change and the reset links, then delete the sessions and the devices. An error or a write that does not
             // apply drops the transaction. Then no row changes.
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
             if !write_user_email(&mut *transaction, user, email, at).await? {

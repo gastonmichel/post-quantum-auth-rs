@@ -304,3 +304,56 @@ fn crd_6_an_email_change_refuses_a_text_that_is_not_an_address() {
     assert_eq!(problem(&response), (422, String::from("validation_failed")));
     assert_eq!(world.messages(), []);
 }
+
+/// Asks for a password reset of the user 1, and gives the token of the link (CRD-5).
+fn reset_token(world: &World) -> String {
+    let body = serde_json::json!({"email": "user1@example.com"}).to_string();
+    let response = Browser::default().post(world, "/v1/password/reset-request", &body);
+    assert_eq!(response.status(), 202);
+    let messages = world.messages();
+    let Some(OutboundEmail::PasswordReset(message)) = messages.last() else {
+        panic!("the outbox has no PasswordReset message: {messages:?}");
+    };
+    message.link.split_once("token=").unwrap().1.to_owned()
+}
+
+/// Asks the check route of the password reset about `token`, and gives the status.
+fn reset_check(world: &World, token: &str) -> u16 {
+    Browser::default()
+        .post(world, "/v1/password/reset-check", &token_body(token))
+        .status()
+        .as_u16()
+}
+
+#[test]
+fn crd_6_an_applied_email_change_ends_each_open_reset_link() {
+    let world = World::new();
+    let user = world.password_user(1, GOOD);
+    let reset = reset_token(&world);
+    let mut browser = world.session_browser(user, 1);
+    browser.post(&world, CHANGE, &email_body(NEW));
+    let (verify, approve) = links(&world);
+    answer(&world, &approve.unwrap());
+    // The reset link stays open until the change applies.
+    assert_eq!(reset_check(&world, &reset), 200);
+    let response = answer(&world, &verify);
+    assert_eq!(json(&response), serde_json::json!({"status": "changed"}));
+    assert_eq!(reset_check(&world, &reset), 410);
+}
+
+#[test]
+fn crd_6_set_email_ends_each_open_reset_link() {
+    let world = World::new();
+    let user = world.password_user(1, GOOD);
+    let reset = reset_token(&world);
+    assert_eq!(reset_check(&world, &reset), 200);
+    now_or_never(
+        world
+            .auth
+            .users()
+            .set_email(user, pqauth_types::Email::new(NEW)),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(reset_check(&world, &reset), 410);
+}

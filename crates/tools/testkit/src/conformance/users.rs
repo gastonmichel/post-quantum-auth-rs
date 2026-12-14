@@ -170,3 +170,40 @@ pub async fn crd_6_set_user_email_writes_the_address_and_revokes_the_user<S: Con
         Ok(None)
     );
 }
+
+/// CRD-5, CRD-6, STO-3: the batch of `set_user_email` also ends each open password reset
+/// link of the user. A reset link of a different user stays open.
+pub async fn crd_6_set_user_email_ends_each_open_reset_link_of_the_user<S: ConformanceStore>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let bob = user(2, Some("bob@example.com"));
+    store.create_user(&bob, at(0)).await.unwrap();
+    for (n, owner) in [(1, ada.id), (2, bob.id)] {
+        let link = Challenge {
+            purpose: ChallengePurpose::PasswordReset,
+            ..challenge(n, Some(owner))
+        };
+        store.create_challenge(&link).await.unwrap();
+    }
+    assert_eq!(
+        store
+            .set_user_email(ada.id, &Email::new("ada.new@example.com"), at(10))
+            .await,
+        Ok(Some(vec![]))
+    );
+    assert!(
+        !store
+            .claim_challenge(challenge_id(1), at(10))
+            .await
+            .unwrap()
+    );
+    assert!(
+        store
+            .claim_challenge(challenge_id(2), at(10))
+            .await
+            .unwrap()
+    );
+}

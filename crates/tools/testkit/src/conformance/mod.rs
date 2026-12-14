@@ -95,6 +95,7 @@ pub const CASES: &[&str] = &[
     "sto_19_find_user_gives_none_for_a_deleted_user",
     "sto_2_find_user_gives_none_for_an_unknown_user",
     "crd_6_set_user_email_writes_the_address_and_revokes_the_user",
+    "crd_6_set_user_email_ends_each_open_reset_link_of_the_user",
     "sto_15_find_session_gives_the_session_and_its_user",
     "sto_18_a_session_with_null_columns_reads_back_with_none",
     "ses_2_find_session_gives_none_at_the_idle_limit",
@@ -194,6 +195,7 @@ pub const CREDENTIAL_CASES: &[&str] = &[
     "crd_6_create_email_change_then_find_gives_the_change_from_each_link",
     "crd_6_answer_email_change_applies_the_change_after_both_links",
     "crd_6_answer_email_change_with_a_taken_address_writes_no_row",
+    "crd_6_answer_email_change_ends_each_open_reset_link_of_the_user",
     // The plan counts the password rows (STO-19).
     "sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user_only",
 ];

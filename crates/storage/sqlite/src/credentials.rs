@@ -559,6 +559,14 @@ impl CredentialStore for SqliteStore {
             delete_email_change(&mut *transaction, user).await?;
             let keep = row.session_id.as_deref().map(id).transpose()?;
             let revoked = delete_user_sessions(&mut *transaction, user, keep).await?;
+            // CRD-5: a reset link from the old mailbox stops in the same batch.
+            expire_user_challenges(
+                &mut *transaction,
+                user,
+                ChallengePurpose::PasswordReset,
+                now,
+            )
+            .await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(EmailChangeStep::Applied {
                 old: row.old_email.map(Email::new),

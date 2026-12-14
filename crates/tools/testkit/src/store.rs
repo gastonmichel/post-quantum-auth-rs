@@ -489,9 +489,11 @@ impl UserStore for MemoryStore {
             row.user.email = Some(email.clone());
             row.user.email_verified_at = Some(at);
         }
+        // CRD-5: the batch also ends each open reset link of the user.
         for link in [
             ChallengePurpose::EmailChangeVerify,
             ChallengePurpose::EmailChangeApprove,
+            ChallengePurpose::PasswordReset,
         ] {
             expire_user_challenges(state, id, link, at);
         }
@@ -1030,6 +1032,8 @@ impl CredentialStore for MemoryStore {
         for id in &revoked {
             state.sessions.remove(id);
         }
+        // CRD-5: the batch also ends each open reset link of the user.
+        expire_user_challenges(&mut state, user, ChallengePurpose::PasswordReset, now);
         ready(Ok(EmailChangeStep::Applied {
             old,
             new: row.email,
