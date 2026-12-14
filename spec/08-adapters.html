@@ -51,14 +51,16 @@ where
   <div class="scroll"><table>
   <thead><tr><th>Task</th><th>tower-http layer</th><th>Configuration source</th></tr></thead>
   <tbody>
-  <tr><td>CORS</td><td><code>CorsLayer</code></td><td>Trusted origins, credentials permitted, exact origins only</td></tr>
-  <tr><td>Hide secrets in logs</td><td><code>SetSensitiveHeadersLayer</code></td><td><code>Authorization</code>, <code>Cookie</code>, <code>Set-Cookie</code></td></tr>
-  <tr><td>Outer body limit</td><td><code>RequestBodyLimitLayer</code></td><td>The limit of the service</td></tr>
+  <tr><td>CORS</td><td><code>CorsLayer</code></td><td>Trusted origins, credentials permitted, exact origins only (the response contains the origin of the request, not <code>*</code>)</td></tr>
+  <tr><td>Hide secrets in logs</td><td><code>SetSensitiveHeadersLayer</code></td><td><code>Authorization</code>, <code>Cookie</code>, <code>Set-Cookie</code>, <code>X-Pqauth-Challenge</code></td></tr>
+  <tr><td>Outer body limit</td><td><code>RequestBodyLimitLayer</code></td><td>The limit of the service. A layer of the adapter contains this layer and gives the problem document of the service.</td></tr>
   <tr><td>Request ids, tracing</td><td><code>SetRequestIdLayer</code>, <code>TraceLayer</code></td><td>The application adds these two layers and enables their features of <code>tower-http</code>. The adapter does not supply them. If a request comes with a request id, the service uses that id again.</td></tr>
   </tbody></table></div>
   <p>Some security checks must always run (origin validation, rate limits, size limits). These checks stay in the service. They also work when these layers are not installed.</p>
   <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
-</article>
+<p>Decided on 2026-12-14: the CORS layer uses the trust rule of the service (<a href="06-http-api.html#API-5">API-5</a>). Thus, if the application trusts the subdomains of a domain, the CORS layer also permits these subdomains. The layer always sends the origin of the request, and it does not send <code>*</code>.</p>
+  <p>Decided on 2026-12-14: the outer body limit gives the same response as the service. A request body that is larger than the limit gets status <code>413</code> with the problem document of the service. This rule also applies to a body that has no <code>Content-Length</code> header. The sensitive headers layer also marks the <code>X-Pqauth-Challenge</code> header.</p>
+  </article>
 
 <h2>Framework adapters</h2>
 

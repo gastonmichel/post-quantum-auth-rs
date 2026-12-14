@@ -85,6 +85,25 @@ impl AuthService {
         reply.problem(error)
     }
 
+    /// Makes the `413` problem response of a request body that is larger than the limit (ADP-2, API-3).
+    ///
+    /// The document is the same as the document of a route that refuses the
+    /// body. An adapter uses it for its outer body limit layer.
+    pub fn body_too_large(&self, parts: &Parts) -> Response<AuthBody> {
+        let request_id = request_id(&self.settings, parts);
+        let reply = ReplyContext {
+            settings: &self.settings,
+            request_id: &request_id,
+            transport: Transport::Cookie,
+            cookie_credential: None,
+            refresh_until: None,
+            clear_stale: false,
+        };
+        let error = AuthError::new(ErrorCode::MalformedRequest)
+            .with_detail("The body is larger than the limit.");
+        reply.problem_with_status(&error, http::StatusCode::PAYLOAD_TOO_LARGE)
+    }
+
     /// Gives the client address of the request `parts`, with the source of the configuration (ADP-8).
     ///
     /// The adapter puts the socket peer address in a [`PeerAddress`](crate::PeerAddress)
@@ -92,6 +111,24 @@ impl AuthService {
     #[must_use]
     pub fn client_address(&self, parts: &Parts) -> Option<IpAddr> {
         crate::address::client_address(&self.settings.client_address, parts)
+    }
+
+    /// Returns `true` if the service trusts the `Origin` header value `origin` (API-5, ADP-2).
+    ///
+    /// The service always trusts its base URL. An adapter uses this function
+    /// for its CORS layer. A value that is not a valid origin is not trusted.
+    #[must_use]
+    pub fn trusts_origin(&self, origin: &str) -> bool {
+        pqauth_codec::origin::Origin::parse(origin)
+            .is_ok_and(|origin| self.settings.trusts(&origin))
+    }
+
+    /// Gives the hard limit of a request body, in bytes (ADP-1, ADP-2).
+    ///
+    /// An adapter uses this value for its outer body limit layer.
+    #[must_use]
+    pub fn body_limit(&self) -> usize {
+        self.settings.body_limit
     }
 
     /// Examines `requirement` for a session that the binding resolved before (SES-5, ADP-3).
