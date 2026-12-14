@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use pqauth_core::contracts::{Contracts, CredentialLock};
+use pqauth_core::contracts::{Contracts, CredentialLock, KeyUse};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
@@ -263,6 +263,10 @@ impl Feature for Credentials {
         reg.credential_lock(Arc::new(PasswordLock {
             store: Arc::clone(&self.store),
         }));
+        // CRY-3, CRY-9: a password row uses the root key version of its pepper.
+        reg.key_use(Arc::new(PepperUse {
+            store: Arc::clone(&self.store),
+        }));
     }
 
     fn call<'a>(
@@ -338,6 +342,22 @@ impl CredentialLock for PasswordLock {
             self.store.require_password_reset(user, at).await?;
             // CRD-5: the kernel sends a new reset link after the lock. The earlier links end.
             Ok(self.store.end_reset_links(user, at).await?)
+        })
+    }
+}
+
+/// The count of password rows for each pepper version, for `auth keys status` (CRY-3, CRY-9).
+struct PepperUse {
+    store: Arc<dyn CredentialStore>,
+}
+
+impl KeyUse for PepperUse {
+    fn count<'a>(&'a self, _cx: &'a Cx<'a>, version: u32) -> BoxFuture<'a, Result<u64, AuthError>> {
+        Box::pin(async move {
+            Ok(self
+                .store
+                .count_passwords_with_pepper_version(version)
+                .await?)
         })
     }
 }

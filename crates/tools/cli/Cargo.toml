@@ -1,0 +1,29 @@
+[package]
+name = "pqauth-cli"
+description = "The commands of pqauth that the application adds to its own binary."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+pqauth-core.workspace = true
+pqauth-crypto.workspace = true
+pqauth-store-sql.workspace = true
+pqauth-types.workspace = true
+
+# The entropy source of the operating system for keys generate-root (PLT-3). The target
+# wasm32-unknown-unknown has no such source.
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+pqauth-crypto = { workspace = true, features = ["os-entropy"] }
+
+[dev-dependencies]
+pqauth-testkit.workspace = true
+pqauth-store-sqlite = { path = "../../storage/sqlite" }
+# The workspace has no shared entry for sqlx. The store crates also give its version locally.
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite-bundled"] }
+tokio = { workspace = true, features = ["rt"] }
+
+[lints]
+workspace = true

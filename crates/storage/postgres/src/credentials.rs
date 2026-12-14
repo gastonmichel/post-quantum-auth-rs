@@ -392,6 +392,22 @@ impl CredentialStore for PgStore {
         })
     }
 
+    fn count_passwords_with_pepper_version(
+        &self,
+        version: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        Box::pin(async move {
+            let rows = sqlx::query_file_scalar!(
+                "sql/credentials/password_count_pepper_version.sql",
+                i64::from(version)
+            )
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            u64::try_from(rows).map_err(|_| StoreError::InvalidRow)
+        })
+    }
+
     fn complete_password_change<'a>(
         &'a self,
         user: UserId,

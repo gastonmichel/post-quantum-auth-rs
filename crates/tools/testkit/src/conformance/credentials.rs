@@ -393,6 +393,46 @@ where
     assert_eq!(store.find_password(ada.id).await, Ok(None));
 }
 
+/// CRY-3, CRY-9: the count of password rows for a pepper version. A row with no version
+/// is not counted. The row of a deleted user still uses its version until the purge.
+pub async fn cry_3_count_passwords_with_pepper_version_counts_the_rows_of_the_version<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    assert_eq!(store.count_passwords_with_pepper_version(3).await, Ok(0));
+    let ada = user(1, Some("ada@example.com"));
+    let bob = user(2, Some("bob@example.com"));
+    let eve = user(3, Some("eve@example.com"));
+    let no_pepper = StoredPassword {
+        pepper_version: None,
+        ..password(5)
+    };
+    let version_4 = StoredPassword {
+        pepper_version: Some(4),
+        ..password(5)
+    };
+    store
+        .create_user_with_password(&ada, &password(5), at(5))
+        .await
+        .unwrap();
+    store
+        .create_user_with_password(&bob, &no_pepper, at(5))
+        .await
+        .unwrap();
+    store
+        .create_user_with_password(&eve, &version_4, at(5))
+        .await
+        .unwrap();
+    case.mark_user_deleted(eve.id, at(6)).await;
+    assert_eq!(store.count_passwords_with_pepper_version(3).await, Ok(1));
+    assert_eq!(store.count_passwords_with_pepper_version(4).await, Ok(1));
+    assert_eq!(store.count_passwords_with_pepper_version(5).await, Ok(0));
+}
+
 /// STO-14: a purge deletes the principal, and the cascade deletes the password.
 pub async fn sto_14_deleting_the_principal_deletes_the_password<S: ConformanceStore>(case: S)
 where
