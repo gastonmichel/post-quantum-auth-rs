@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Ends now each challenge of a user that has one purpose (CRD-4, CRD-5). The statement\n-- changes only a challenge that does not expire before now.\n-- Parameters: $1 the time now, $2 the user, $3 the purpose.\nUPDATE pqauth_challenges\nSET expires_at = $1\nWHERE user_id = $2 AND purpose = $3 AND expires_at > $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bb81d2bad3e41baf62a8bcd9703db8499eecb508950eca93d950df818088b198"
+}

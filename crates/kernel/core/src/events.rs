@@ -95,6 +95,11 @@ pub enum EventKind {
     UserRestored,
     /// pqauth purged a deleted user (STO-19, CRD-10).
     UserPurged,
+    /// A person signed up with the address of a deleted account (CRD-1). The server sent
+    /// no message. The application decides what to do.
+    SignUpForDeletedAccount,
+    /// The email address of a user changed (CRD-6).
+    EmailChanged,
     /// An alert: the maintenance call did not purge a deleted user, because a row of the
     /// application references it with `ON DELETE RESTRICT` (STO-9, STO-19). The user stays.
     PurgeBlocked,
@@ -106,6 +111,8 @@ pub enum EventKind {
     SignInDenied,
     /// A hook failed or did not answer in its time limit (ARC-8).
     HookFailed(HookName),
+    /// A listener of a kernel event failed after the write (ARC-8). The request did not fail.
+    ListenerFailed,
     /// A rate limit or the lock stopped a request (ARC-7).
     RateLimited(LimitScope),
     /// Wrong passwords locked password sign-in for an identifier (ARC-7).

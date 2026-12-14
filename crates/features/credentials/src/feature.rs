@@ -14,6 +14,9 @@ use serde::de::DeserializeOwned;
 
 use crate::change::{ChangePassword, SetPassword, change_password, set_password};
 use crate::config::CredentialsConfig;
+use crate::email_change::{
+    ConfirmEmailChange, RequestEmailChange, confirm_email_change, request_email_change,
+};
 use crate::reset::{
     CheckReset, RequestReset, ResetPassword, check_reset, request_reset, reset_password,
 };
@@ -39,7 +42,7 @@ impl Credentials {
     }
 }
 
-static ROUTES: [Route; 8] = [
+static ROUTES: [Route; 10] = [
     Route {
         method: Method::Post,
         path: "/v1/sign-up/password",
@@ -197,6 +200,47 @@ static ROUTES: [Route; 8] = [
             )
         },
     },
+    Route {
+        method: Method::Post,
+        path: "/v1/email/change",
+        operation: RequestEmailChange::ID,
+        input: InputSource::Json,
+        requires: Requirement::FreshSession,
+        rate_class: RateClass::Send,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<RequestEmailChange>(
+                "Starts an email change. The response does not show if the new address has an account.",
+                &[
+                    ErrorCode::Unauthenticated,
+                    ErrorCode::ReauthenticationRequired,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::RateLimited,
+                ],
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/email/change/confirm",
+        operation: ConfirmEmailChange::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Token,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<ConfirmEmailChange>(
+                "Answers one link of an email change. The change applies after the last link.",
+                &[
+                    ErrorCode::InvalidToken,
+                    ErrorCode::ChallengeConsumed,
+                    ErrorCode::ChallengeExpired,
+                    ErrorCode::AlreadyExists,
+                    ErrorCode::RateLimited,
+                ],
+            )
+        },
+    },
 ];
 
 impl Feature for Credentials {
@@ -254,6 +298,14 @@ impl Feature for Credentials {
                     let reply = set_password(cx, &self.config, store, decode(input)?).await?;
                     encode(reply)
                 }
+                RequestEmailChange::ID => {
+                    let reply =
+                        request_email_change(cx, &self.config, store, &decode(input)?).await?;
+                    encode(reply)
+                }
+                ConfirmEmailChange::ID => {
+                    encode(confirm_email_change(cx, store, &decode(input)?).await?)
+                }
                 _ => Err(AuthError::new(ErrorCode::NotFound)),
             }
         })
@@ -281,7 +333,9 @@ impl CredentialLock for PasswordLock {
     fn lock<'a>(&'a self, cx: &'a Cx<'a>, user: UserId) -> BoxFuture<'a, Result<(), AuthError>> {
         Box::pin(async move {
             let at = now(cx.auth())?;
-            Ok(self.store.require_password_reset(user, at).await?)
+            self.store.require_password_reset(user, at).await?;
+            // CRD-5: the kernel sends a new reset link after the lock. The earlier links end.
+            Ok(self.store.end_reset_links(user, at).await?)
         })
     }
 }

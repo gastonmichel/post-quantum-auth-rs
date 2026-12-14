@@ -26,4 +26,6 @@ pub const SCENARIOS: &[&str] = &[
     "ses_11_scenario_an_unverified_address_gets_a_new_link",
     "crd_5_scenario_a_reset_revokes_the_sessions_and_the_devices",
     "crd_6_scenario_a_change_revokes_the_other_sessions",
+    "crd_6_scenario_an_email_change_needs_both_links",
+    "crd_6_scenario_set_email_revokes_the_sessions_and_the_devices",
 ];

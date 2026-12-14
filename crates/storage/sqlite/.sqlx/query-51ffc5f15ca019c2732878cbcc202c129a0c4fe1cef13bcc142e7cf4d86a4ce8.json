@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Ends now each challenge of a user that has one purpose (CRD-4, CRD-5). The statement\n-- changes only a challenge that does not expire before now.\n-- Parameters: ? the time now, ? the user, ? the purpose, ? the time now.\nUPDATE pqauth_challenges\nSET expires_at = ?\nWHERE user_id = ? AND purpose = ? AND expires_at > ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "51ffc5f15ca019c2732878cbcc202c129a0c4fe1cef13bcc142e7cf4d86a4ce8"
+}

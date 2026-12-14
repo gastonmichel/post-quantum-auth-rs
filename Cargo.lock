@@ -1022,6 +1022,15 @@ name = "pqauth"
 version = "0.0.0"
 
 [[package]]
+name = "pqauth-aws-sigv4"
+version = "0.0.0"
+dependencies = [
+ "pqauth-crypto",
+ "pqauth-types",
+ "zeroize",
+]
+
+[[package]]
 name = "pqauth-axum"
 version = "0.0.0"
 dependencies = [

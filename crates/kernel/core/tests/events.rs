@@ -289,11 +289,47 @@ fn plt_2_a_failed_listener_does_not_remove_the_event_of_a_completed_action() {
     let user = world.user(1);
     let issued = world.sign_in(user);
     let cx = world.cx_with_token(issued.token.expose_secret());
-    let error = now_or_never(pqauth_core::sessions::sign_out(&cx))
+    now_or_never(pqauth_core::sessions::sign_out(&cx))
         .unwrap()
-        .unwrap_err();
-    assert_eq!(error.code(), pqauth_core::ErrorCode::Internal);
+        .unwrap();
     assert_eq!(world.ports.store.session_count(user), 0);
-    let last = sink.events().pop().unwrap();
-    assert_eq!(last.kind, EventKind::SessionRevoked(issued.id));
+    let kinds: Vec<EventKind> = sink.events().into_iter().map(|event| event.kind).collect();
+    assert!(kinds.contains(&EventKind::SessionRevoked(issued.id)));
+}
+
+#[test]
+fn arc_8_a_failed_listener_does_not_fail_the_request_and_the_other_listeners_run() {
+    let log = std::sync::Arc::new(world::EventLog::default());
+    let listening = world::Listening(log.clone());
+    let (world, sink) = recorded(|sink| {
+        World::with(|builder| {
+            builder
+                .feature(FailingFeature)
+                .feature(listening)
+                .event_sink(sink.clone())
+        })
+    });
+    let user = world.user(1);
+    let issued = world.sign_in(user);
+    let cx = world.cx_with_token(issued.token.expose_secret());
+    let reply = now_or_never(pqauth_core::sessions::sign_out(&cx))
+        .unwrap()
+        .unwrap();
+    assert!(matches!(reply.effects.session, SessionEffect::Clear));
+    assert_eq!(world.ports.store.session_count(user), 0);
+    assert!(
+        log.events()
+            .contains(&pqauth_core::contracts::KernelEvent::SessionRevoked(
+                issued.id
+            ))
+    );
+    let events = sink.events();
+    let [.., revoked, alert] = events.as_slice() else {
+        panic!("the sink has less than two events: {events:?}");
+    };
+    assert_eq!(revoked.kind, EventKind::SessionRevoked(issued.id));
+    assert_eq!(
+        (alert.kind.clone(), alert.outcome),
+        (EventKind::ListenerFailed, Outcome::Failure)
+    );
 }

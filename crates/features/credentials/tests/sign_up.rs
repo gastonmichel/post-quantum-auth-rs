@@ -167,6 +167,13 @@ impl CredentialStore for LosesTheRace {
         self.0.find_user_by_email(email)
     }
 
+    fn find_deleted_user_by_email<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<UserId>, StoreError>> {
+        self.0.find_deleted_user_by_email(email)
+    }
+
     fn create_pending_sign_up<'a>(
         &'a self,
         challenge: &'a Challenge,
@@ -251,7 +258,7 @@ impl CredentialStore for LosesTheRace {
         &self,
         user: UserId,
         at: Timestamp,
-    ) -> BoxFuture<'_, Result<(), StoreError>> {
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
         self.0.mark_email_verified(user, at)
     }
 
@@ -288,6 +295,68 @@ impl CredentialStore for LosesTheRace {
         version: u32,
     ) -> BoxFuture<'_, Result<u64, StoreError>> {
         self.0.count_passwords_with_pepper_version(version)
+    }
+
+    fn complete_password_change<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a pqauth_crypto::password::PasswordHash,
+        new: &'a StoredPassword,
+        keep: Option<pqauth_types::SessionId>,
+    ) -> BoxFuture<'a, Result<Option<Vec<pqauth_types::SessionId>>, StoreError>> {
+        self.0.complete_password_change(user, old, new, keep)
+    }
+
+    fn complete_first_password<'a>(
+        &'a self,
+        user: UserId,
+        password: &'a StoredPassword,
+        keep: Option<pqauth_types::SessionId>,
+    ) -> BoxFuture<'a, Result<Vec<pqauth_types::SessionId>, StoreError>> {
+        self.0.complete_first_password(user, password, keep)
+    }
+
+    fn replace_user_challenge<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.0.replace_user_challenge(challenge)
+    }
+
+    fn end_reset_links(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.0.end_reset_links(user, now)
+    }
+
+    fn create_email_change<'a>(
+        &'a self,
+        pending: &'a pqauth_credentials::store::PendingEmailChange,
+        verify: &'a Challenge,
+        approve: Option<&'a Challenge>,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.0.create_email_change(pending, verify, approve)
+    }
+
+    fn find_email_change<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<
+        'a,
+        Result<Option<(Challenge, pqauth_credentials::store::PendingEmailChange)>, StoreError>,
+    > {
+        self.0.find_email_change(digest)
+    }
+
+    fn answer_email_change(
+        &self,
+        user: UserId,
+        challenge: pqauth_types::ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<pqauth_credentials::store::EmailChangeStep, StoreError>> {
+        self.0.answer_email_change(user, challenge, now)
     }
 }
 
@@ -428,4 +497,35 @@ fn arc_7_sign_up_uses_the_configured_recipient_limit() {
     later_sign_up(&world, "ada@example.com");
     later_sign_up(&world, "ada@example.com");
     assert_eq!(world.messages().len(), 1);
+}
+
+#[test]
+fn crd_1_a_sign_up_for_the_address_of_a_deleted_account_sends_no_message_and_emits_an_event() {
+    use pqauth_core::events::{EventKind, Outcome};
+    let sink = pqauth_testkit::MemoryEventSink::new();
+    let world = World::with(|config| config, {
+        let sink = sink.clone();
+        move |builder| builder.event_sink(sink)
+    });
+    let user = world.user(1);
+    world.ports.store.soft_delete_user(user);
+    let fresh = World::new();
+    let body = r#"{"email":"User1@example.com"}"#;
+    let response = Browser::default().post(&world, SIGN_UP, body);
+    let other = Browser::default().post(&fresh, SIGN_UP, body);
+    assert_eq!(response.status(), 202);
+    assert_eq!(world::text(&response), world::text(&other));
+    assert_eq!(world.messages(), []);
+    let events: Vec<_> = sink
+        .events()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::SignUpForDeletedAccount)
+        .collect();
+    let [event] = events.as_slice() else {
+        panic!("the sink does not have one sign_up_for_deleted_account event: {events:?}");
+    };
+    assert_eq!(
+        (event.subject, event.outcome),
+        (Some(user), Outcome::Failure)
+    );
 }

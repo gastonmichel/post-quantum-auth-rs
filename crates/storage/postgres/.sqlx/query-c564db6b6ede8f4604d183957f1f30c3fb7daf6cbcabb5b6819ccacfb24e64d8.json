@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes the pending email change of a user (CRD-6, STO-12). The batch writes the\n-- challenges of the two links first.\n-- Parameters: $1 the user, $2 the new address, $3 its lowercase form, $4 the challenge of\n-- the link to the new address, $5 the challenge of the link to the old address or NULL,\n-- $6 the session of the request or NULL.\nINSERT INTO pqauth_pending_email_changes (\n    user_id, email, email_normalized, verify_challenge_id, approve_challenge_id, session_id\n)\nVALUES ($1, $2, $3, $4, $5, $6)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c564db6b6ede8f4604d183957f1f30c3fb7daf6cbcabb5b6819ccacfb24e64d8"
+}
