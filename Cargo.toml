@@ -6,6 +6,7 @@ members = [
     "crates/foundation/crypto",
     "crates/foundation/codec",
     "crates/foundation/jose",
+    "crates/foundation/aws-sigv4",
     "crates/kernel/core",
     "crates/kernel/store-sql",
     "crates/kernel/http",

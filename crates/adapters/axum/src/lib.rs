@@ -30,6 +30,30 @@
 //! contain no session, the request has no session. If the request failed the
 //! cross-site check of the layer, `Session` and `Fresh` give the problem
 //! `origin_not_allowed`.
+//!
+//! # The `tower-http` feature
+//!
+//! The optional `tower-http` feature gives preconfigured layers of
+//! tower-http (ADP-2). Add the CORS layer of the auth routes with one call:
+//!
+//! ```text
+//! let app = Router::new()
+//!     .nest_service("/auth", pqauth_axum::service(auth.clone()))
+//!     .route("/api/me", get(me))
+//!     .layer(pqauth_axum::layer(auth.clone()))
+//!     .layer(pqauth_axum::cors(&auth));
+//! ```
+//!
+//! - `cors(&auth)` permits only the trusted origins, with credentials.
+//! - `body_limit(&auth)` is an outer body limit with the limit of the service.
+//!   A request body that is larger than the limit gets status `413` with the
+//!   problem document of the service. This rule also applies to a body with
+//!   no `Content-Length`.
+//! - `sensitive_headers()` marks `Authorization`, `Cookie`, `Set-Cookie` and
+//!   `X-Pqauth-Challenge`.
+//!
+//! The application adds the request id and tracing layers of tower-http
+//! itself. The service does its security checks also without these layers.
 #![cfg_attr(
     test,
     allow(
@@ -234,4 +258,201 @@ fn copy_peer(extensions: &mut Extensions) {
         let peer = PeerAddress(peer.ip());
         extensions.insert(peer);
     }
+}
+
+/// Gives the CORS layer of the auth routes, to put on the `Router` with `Router::layer` (ADP-2, ADP-3).
+///
+/// The layer permits only the origins that `service` trusts (API-5), with
+/// the exact origin in `Access-Control-Allow-Origin`. It permits credentials
+/// only for these origins, because the browser sends the session cookie
+/// (API-4). It permits the methods of the auth routes and the request
+/// headers that the service reads.
+#[cfg(feature = "tower-http")]
+pub fn cors(service: &AuthService) -> tower_http::cors::CorsLayer {
+    use axum::http::Method;
+    use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
+    use pqauth_http::{CHALLENGE_BINDING, REQUEST_ID};
+    use tower_http::cors::{AllowCredentials, AllowOrigin, CorsLayer};
+
+    let trusts = |service: AuthService| {
+        move |origin: &axum::http::HeaderValue, _: &Parts| {
+            origin
+                .to_str()
+                .is_ok_and(|origin| service.trusts_origin(origin))
+        }
+    };
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(trusts(service.clone())))
+        .allow_credentials(AllowCredentials::predicate(trusts(service.clone())))
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+        ])
+        .allow_headers([CONTENT_TYPE, AUTHORIZATION, REQUEST_ID, CHALLENGE_BINDING])
+}
+
+/// Gives the outer body limit layer, with the body limit of `service` (ADP-2).
+///
+/// The service reads a body with the same limit also when this layer is not
+/// installed (ADP-1).
+#[cfg(feature = "tower-http")]
+#[must_use]
+pub fn body_limit(service: &AuthService) -> BodyLimitLayer {
+    BodyLimitLayer {
+        service: service.clone(),
+        limit: tower_http::limit::RequestBodyLimitLayer::new(service.body_limit()),
+    }
+}
+
+/// The outer body limit layer that [`body_limit`] gives (ADP-2).
+///
+/// The layer contains the `RequestBodyLimitLayer` of tower-http. A request
+/// body that is larger than the limit gets status `413` with the problem
+/// document of the service, on each route.
+#[cfg(feature = "tower-http")]
+#[derive(Debug, Clone)]
+pub struct BodyLimitLayer {
+    service: AuthService,
+    limit: tower_http::limit::RequestBodyLimitLayer,
+}
+
+#[cfg(feature = "tower-http")]
+impl<S> tower_layer::Layer<S> for BodyLimitLayer {
+    type Service = BodyLimit<S>;
+
+    fn layer(&self, inner: S) -> BodyLimit<S> {
+        BodyLimit {
+            service: self.service.clone(),
+            inner: self.limit.layer(inner),
+        }
+    }
+}
+
+/// The service of the [`BodyLimitLayer`] (ADP-2).
+#[cfg(feature = "tower-http")]
+#[derive(Debug, Clone)]
+pub struct BodyLimit<S> {
+    service: AuthService,
+    inner: tower_http::limit::RequestBodyLimit<S>,
+}
+
+#[cfg(feature = "tower-http")]
+impl<S> tower_service::Service<Request<axum::body::Body>> for BodyLimit<S>
+where
+    tower_http::limit::RequestBodyLimit<S>: tower_service::Service<Request<axum::body::Body>>,
+    <tower_http::limit::RequestBodyLimit<S> as tower_service::Service<
+        Request<axum::body::Body>,
+    >>::Response: IntoResponse,
+    <tower_http::limit::RequestBodyLimit<S> as tower_service::Service<
+        Request<axum::body::Body>,
+    >>::Future: Send + 'static,
+{
+    type Response = Response;
+    type Error = <tower_http::limit::RequestBodyLimit<S> as tower_service::Service<
+        Request<axum::body::Body>,
+    >>::Error;
+    type Future =
+        core::pin::Pin<Box<dyn Future<Output = Result<Response, Self::Error>> + Send + 'static>>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        self.inner.poll_ready(cx)
+    }
+
+    fn call(&mut self, request: Request<axum::body::Body>) -> Self::Future {
+        use axum::http::header::CONTENT_LENGTH;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let (parts, body) = request.into_parts();
+        let limit = self.service.body_limit();
+        // The same rule as `RequestBodyLimit`: a `Content-Length` over the limit.
+        let declared = parts
+            .headers
+            .get(CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok()?.parse::<usize>().ok())
+            .is_some_and(|length| length > limit);
+        let over = Arc::new(AtomicBool::new(declared));
+        let service = self.service.clone();
+        let problem_parts = parts.clone();
+        let body = axum::body::Body::new(Counted {
+            body,
+            read: 0,
+            limit,
+            over: Arc::clone(&over),
+        });
+        let response = self.inner.call(Request::from_parts(parts, body));
+        Box::pin(async move {
+            let response = response.await?;
+            // A body over the limit can come with no `Content-Length` (ADP-2).
+            if over.load(Ordering::Relaxed) {
+                return Ok(service.body_too_large(&problem_parts).into_response());
+            }
+            Ok(response.into_response())
+        })
+    }
+}
+
+/// A request body that records when it gives more bytes than the limit (ADP-2).
+///
+/// The `Limited` body of tower-http stops such a body with a frame error.
+/// [`BodyLimit`] then knows that the error comes from the limit, and not
+/// from a broken body.
+#[cfg(feature = "tower-http")]
+struct Counted {
+    body: axum::body::Body,
+    read: usize,
+    limit: usize,
+    over: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[cfg(feature = "tower-http")]
+impl http_body::Body for Counted {
+    type Data = axum::body::Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: core::pin::Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        let frame = core::pin::Pin::new(&mut self.body).poll_frame(cx);
+        if let Poll::Ready(Some(Ok(data))) = &frame
+            && let Some(data) = data.data_ref()
+        {
+            self.read = self.read.saturating_add(data.len());
+            if self.read > self.limit {
+                self.over.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        frame
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        self.body.size_hint()
+    }
+}
+
+/// Gives the layer that marks the credential headers as sensitive (ADP-2).
+///
+/// The layer marks `Authorization`, `Cookie` and `X-Pqauth-Challenge` in the
+/// request and `Set-Cookie` in the response. A log or trace layer then hides
+/// their values.
+#[cfg(feature = "tower-http")]
+#[must_use]
+pub fn sensitive_headers() -> tower_http::sensitive_headers::SetSensitiveHeadersLayer {
+    use axum::http::header::{AUTHORIZATION, COOKIE, SET_COOKIE};
+    use pqauth_http::CHALLENGE_BINDING;
+
+    tower_http::sensitive_headers::SetSensitiveHeadersLayer::new([
+        AUTHORIZATION,
+        COOKIE,
+        SET_COOKIE,
+        CHALLENGE_BINDING,
+    ])
 }
