@@ -5,7 +5,7 @@ use pqauth_store_sql::{Migration, MigrationDriver as _, MigrationError};
 use pqauth_types::Timestamp;
 use sqlx::{Executor as _, PgPool, Row as _};
 
-use crate::support::{TestDatabase, run};
+use crate::support::{TestDatabase, TestRole, run};
 
 /// The committed description of the schema that the migrations make (QA-12).
 const SCHEMA_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/schema.txt");
@@ -214,6 +214,24 @@ fn sto_16_migrate_creates_the_schema_of_the_setting_if_it_does_not_exist() {
             describe(&reference.pool().await, "public").await
         );
         assert_eq!(describe(&pool, "public").await, "");
+    });
+}
+
+#[test]
+fn sto_16_migrate_succeeds_for_a_role_that_cannot_create_a_schema_when_the_schema_exists() {
+    // The role drops after the database, because its tables are in the database.
+    let role = TestRole::create("sto_16_role");
+    let database = TestDatabase::empty("sto_16_role");
+    run(async {
+        let admin = database.pool().await;
+        let grant = format!("CREATE SCHEMA auth AUTHORIZATION {}", role.name());
+        admin.execute(sqlx::AssertSqlSafe(grant)).await.unwrap();
+        let pool = database.pool_as(&role).await;
+        // The role cannot create a schema in the database.
+        assert!(pool.execute("CREATE SCHEMA other").await.is_err());
+        let store = PgStore::new(pool).schema("auth").unwrap();
+        assert_eq!(store.migrate(now()).await, Ok(MIGRATIONS.len()));
+        assert_ne!(describe(&admin, "auth").await, "");
     });
 }
 

@@ -99,7 +99,9 @@ impl PgStore {
     ///
     /// `now` comes from the clock port. With a schema setting, each transaction of
     /// the runner sets the search path to the schema only for itself (STO-16).
-    /// The first transaction creates the schema if it does not exist.
+    /// The first transaction creates the schema if it does not exist. For this step, the
+    /// role must have the permission to create a schema. When the schema exists, the
+    /// runner does not create it, and the role does not have to have this permission.
     ///
     /// # Errors
     ///
@@ -138,14 +140,24 @@ impl PgStore {
 
     /// Starts a transaction. With a schema setting, the search path of the
     /// transaction is the schema (SET LOCAL, STO-16). If `create_schema` is `true`, the
-    /// transaction first creates the schema if it does not exist, as the plan does.
+    /// transaction first creates the schema if it does not exist, as the plan does. When
+    /// the schema exists, the runner does not send the statement. Thus a role with no
+    /// permission to create a schema can use it.
     async fn runner_transaction(
         &self,
         create_schema: bool,
     ) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
         let mut transaction = self.pool.begin().await?;
         if let Some(schema) = &self.schema {
-            if create_schema {
+            let exists = if create_schema {
+                sqlx::query_scalar(include_str!("../sql/runner/schema_exists.sql"))
+                    .bind(schema)
+                    .fetch_one(&mut *transaction)
+                    .await?
+            } else {
+                true
+            };
+            if !exists {
                 let mut create = String::new();
                 push_statement(&mut create, SCHEMA_CREATE, &[format!("\"{schema}\"")]);
                 // The schema name has only lower-case letters, digits and underscores (STO-16).
