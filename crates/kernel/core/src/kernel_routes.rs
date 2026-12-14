@@ -157,7 +157,11 @@ pub static KERNEL_ROUTES: [Route; 10] = [
         || {
             OperationDoc::of::<Reauthenticate>(
                 "Proves presence again to make the session fresh.",
-                &[ErrorCode::Unauthenticated, ErrorCode::ValidationFailed],
+                &[
+                    ErrorCode::Unauthenticated,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::InvalidCredentials,
+                ],
             )
             .issues_session()
         },
