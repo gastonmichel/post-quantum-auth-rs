@@ -9,12 +9,14 @@
 mod world;
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
+use pqauth_core::events::{Actor, AuditEvent, EventKind, Outcome};
 use pqauth_core::maintenance::MAINTENANCE_BATCH;
 use pqauth_core::session::{Session, SessionRows};
 use pqauth_core::store::TokenDigest;
+use pqauth_core::user::User;
 use pqauth_testkit::conformance::ConformanceStore as _;
-use pqauth_testkit::now_or_never;
-use pqauth_types::{ChallengeId, SessionId, Timestamp, UserId};
+use pqauth_testkit::{MemoryEventSink, now_or_never};
+use pqauth_types::{ChallengeId, PrincipalId, SessionId, Timestamp, UserId};
 use world::World;
 
 /// Gives ten bytes that are different for each `n`.
@@ -99,4 +101,138 @@ fn sto_9_maintenance_deletes_the_expired_rows_in_bounded_batches_and_keeps_the_o
     assert_eq!(ids, [open]);
     assert!(!now_or_never(store.counter_exists("ended")).unwrap());
     assert!(now_or_never(store.counter_exists("open")).unwrap());
+}
+
+/// The retention time of the purge scenarios: 30 days.
+const RETENTION: core::time::Duration = core::time::Duration::from_hours(30 * 24);
+
+/// Gives `true` if the user `user` was purged: no plan of a purge exists for it (STO-19).
+fn is_purged(world: &World, user: UserId) -> bool {
+    now_or_never(world.auth.users().plan_purge(user))
+        .unwrap()
+        .is_err_and(|error| error.code() == pqauth_core::ErrorCode::NotFound)
+}
+
+#[test]
+fn sto_9_maintenance_purges_a_user_deleted_before_the_retention_time_and_keeps_a_later_one() {
+    let world = World::with(|builder| builder.retention_time(RETENTION));
+    let (early, late) = (world.user(1), world.user(2));
+    now_or_never(world.auth.users().delete(early))
+        .unwrap()
+        .unwrap();
+    world.advance(core::time::Duration::from_hours(10 * 24));
+    now_or_never(world.auth.users().delete(late))
+        .unwrap()
+        .unwrap();
+    world.advance(core::time::Duration::from_hours(21 * 24));
+
+    now_or_never(world.auth.maintenance()).unwrap().unwrap();
+
+    assert!(is_purged(&world, early));
+    assert!(!is_purged(&world, late));
+}
+
+/// Writes the users `ns`, deletes them, and moves the clock past the retention time.
+fn deleted_users_past_retention(world: &World, ns: &[u8]) -> Vec<UserId> {
+    let users: Vec<UserId> = ns.iter().map(|n| world.user(*n)).collect();
+    for user in &users {
+        now_or_never(world.auth.users().delete(*user))
+            .unwrap()
+            .unwrap();
+    }
+    world.advance(RETENTION + core::time::Duration::from_secs(1));
+    users
+}
+
+#[test]
+fn sto_9_a_user_that_the_application_holds_stays_with_one_alert_and_the_purge_continues() {
+    let sink = MemoryEventSink::new();
+    let world = World::with(|builder| builder.retention_time(RETENTION).event_sink(sink.clone()));
+    let users = deleted_users_past_retention(&world, &[1, 2]);
+    world
+        .ports
+        .store
+        .add_restricting_row(PrincipalId::from(users[0]));
+
+    now_or_never(world.auth.maintenance()).unwrap().unwrap();
+
+    assert!(!is_purged(&world, users[0]));
+    assert!(is_purged(&world, users[1]));
+    let alerts: Vec<AuditEvent> = sink
+        .events()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::PurgeBlocked)
+        .collect();
+    assert_eq!(alerts.len(), 1);
+    assert_eq!(alerts[0].subject, Some(users[0]));
+    assert_eq!(alerts[0].outcome, Outcome::Failure);
+}
+
+#[test]
+fn sto_9_maintenance_selects_each_held_user_one_time_also_past_one_batch() {
+    let sink = MemoryEventSink::new();
+    let world = World::with(|builder| builder.retention_time(RETENTION).event_sink(sink.clone()));
+    let users: Vec<UserId> = (0..=MAINTENANCE_BATCH + 1)
+        .map(|n| {
+            let id = UserId::new(world.now(), random(n)).unwrap();
+            world.ports.store.insert_user(User {
+                id,
+                email: None,
+                email_verified_at: None,
+                name: None,
+            });
+            now_or_never(world.auth.users().delete(id))
+                .unwrap()
+                .unwrap();
+            id
+        })
+        .collect();
+    let (held, free) = users.split_at(users.len() - 1);
+    for user in held {
+        world
+            .ports
+            .store
+            .add_restricting_row(PrincipalId::from(*user));
+    }
+    world.advance(RETENTION + core::time::Duration::from_secs(1));
+
+    now_or_never(world.auth.maintenance()).unwrap().unwrap();
+
+    let alerts = sink
+        .events()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::PurgeBlocked)
+        .count();
+    assert_eq!(alerts, held.len());
+    assert!(is_purged(&world, free[0]));
+}
+
+#[test]
+fn sto_9_without_a_retention_time_maintenance_purges_no_user() {
+    let world = World::new();
+    let users = deleted_users_past_retention(&world, &[1]);
+    world.advance(core::time::Duration::from_hours(10 * 365 * 24));
+
+    now_or_never(world.auth.maintenance()).unwrap().unwrap();
+
+    assert!(!is_purged(&world, users[0]));
+}
+
+#[test]
+fn plt_2_the_events_of_the_maintenance_call_have_the_actor_system() {
+    let sink = MemoryEventSink::new();
+    let world = World::with(|builder| builder.retention_time(RETENTION).event_sink(sink.clone()));
+    let users = deleted_users_past_retention(&world, &[1, 2]);
+    world
+        .ports
+        .store
+        .add_restricting_row(PrincipalId::from(users[0]));
+    let earlier = sink.events().len();
+
+    now_or_never(world.auth.maintenance()).unwrap().unwrap();
+
+    let events = sink.events().split_off(earlier);
+    let kinds: Vec<EventKind> = events.iter().map(|event| event.kind.clone()).collect();
+    assert_eq!(kinds, [EventKind::PurgeBlocked, EventKind::UserPurged]);
+    assert!(events.iter().all(|event| event.actor == Actor::System));
 }

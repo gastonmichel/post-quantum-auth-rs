@@ -9,7 +9,7 @@ use core::time::Duration;
 use pqauth_types::{Timestamp, UserId};
 
 use crate::auth::Auth;
-use crate::context::{Caller, Cx};
+use crate::context::Cx;
 use crate::contracts::KernelEvent;
 use crate::error::{AuthError, ErrorCode};
 use crate::hooks::{user_deleting, user_purging};
@@ -79,7 +79,7 @@ impl Users<'_> {
     /// Returns `not_found` for an unknown or a deleted user, the error of a hook that
     /// refuses, `hook_unavailable`, the error of a listener, or an internal error.
     pub async fn delete(&self, user: UserId) -> Result<(), AuthError> {
-        let cx = Cx::new(self.auth, Caller::default());
+        let cx = Cx::system(self.auth);
         let store = self.auth.store();
         let Some(found) = store.find_user(user).await? else {
             return Err(AuthError::new(ErrorCode::NotFound));
@@ -101,7 +101,7 @@ impl Users<'_> {
     /// Returns `not_found` if no deleted user `user` exists, the error of a listener,
     /// or an internal error.
     pub async fn restore(&self, user: UserId) -> Result<(), AuthError> {
-        let cx = Cx::new(self.auth, Caller::default());
+        let cx = Cx::system(self.auth);
         if !self.auth.store().restore_user(user).await? {
             return Err(AuthError::new(ErrorCode::NotFound));
         }
@@ -148,7 +148,7 @@ impl Users<'_> {
     /// of the application references the user with `ON DELETE RESTRICT`, the error of
     /// a listener, or an internal error.
     pub async fn purge(&self, plan: PurgePlan) -> Result<(), AuthError> {
-        let cx = Cx::new(self.auth, Caller::default());
+        let cx = Cx::system(self.auth);
         if now(self.auth)? > after(plan.made_at, PLAN_LIFETIME)? {
             return Err(AuthError::new(ErrorCode::Conflict));
         }

@@ -16,6 +16,7 @@ pub struct Cx<'a> {
     auth: &'a Auth,
     caller: Caller,
     session: Option<ResolvedSession>,
+    system: bool,
 }
 
 impl<'a> Cx<'a> {
@@ -28,6 +29,21 @@ impl<'a> Cx<'a> {
             auth,
             caller,
             session: None,
+            system: false,
+        }
+    }
+
+    /// Makes the context of a server-side call: a function that the application calls
+    /// with no caller (PLT-2). An event of this call has the actor [`Actor::System`].
+    ///
+    /// [`Actor::System`]: crate::events::Actor::System
+    #[must_use]
+    pub fn system(auth: &'a Auth) -> Self {
+        Self {
+            auth,
+            caller: Caller::default(),
+            session: None,
+            system: true,
         }
     }
 
@@ -41,6 +57,7 @@ impl<'a> Cx<'a> {
             auth,
             caller,
             session,
+            system: false,
         }
     }
 
@@ -54,6 +71,12 @@ impl<'a> Cx<'a> {
     #[must_use]
     pub fn auth(&self) -> &'a Auth {
         self.auth
+    }
+
+    /// Gives `true` for the context of a server-side call (PLT-2).
+    #[must_use]
+    pub fn is_system(&self) -> bool {
+        self.system
     }
 
     /// Gives the data of the caller.

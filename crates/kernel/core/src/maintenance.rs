@@ -1,15 +1,17 @@
 //! The explicit maintenance call that removes expired rows (STO-9).
 //!
-//! The library starts no background threads. The application calls
-//! [`Auth::maintenance`], or a runtime crate calls it at an interval. The library
-//! always enforces expiry when it reads a row. Thus if maintenance does not run, the
-//! cost is disk space, not security.
+//! The library starts no background threads, and it gives no interval task and no
+//! scheduler. The application calls [`Auth::maintenance`] in the way that fits its
+//! deployment. The library always enforces expiry when it reads a row. Thus if
+//! maintenance does not run, the cost is disk space, not security.
 
 use pqauth_types::{Timestamp, UserId};
 
 use crate::auth::Auth;
-use crate::error::AuthError;
-use crate::kernel::now;
+use crate::context::Cx;
+use crate::error::{AuthError, ErrorCode};
+use crate::events::{Event, EventKind, Outcome, record};
+use crate::kernel::{before, now};
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
 use crate::store::StoreError;
 
@@ -17,14 +19,80 @@ use crate::store::StoreError;
 pub const MAINTENANCE_BATCH: u32 = 1000;
 
 impl Auth {
-    /// Deletes the expired sessions, challenges and counters (STO-9).
+    /// Deletes the expired sessions, challenges and counters, and purges the users that
+    /// were deleted before the retention time (STO-9, STO-19).
     ///
     /// Each delete removes at most [`MAINTENANCE_BATCH`] rows. The call repeats a delete
     /// until it removes fewer rows. Thus no statement holds a lock for a long time.
     ///
+    /// # The purge after the retention time
+    ///
+    /// If the application set a retention time with
+    /// [`AuthBuilder::retention_time`](crate::AuthBuilder::retention_time), the call purges
+    /// each user that was deleted before the time now minus the retention time. It reads
+    /// the users in batches of at most [`MAINTENANCE_BATCH`]. For each user, it makes a
+    /// plan and does the purge of [`Users::purge`](crate::deletion::Users::purge). Thus
+    /// the `user_purging` hook runs, and the kernel emits `UserPurged`.
+    ///
+    /// A row of the application can reference the user with `ON DELETE RESTRICT`. Then the
+    /// user stays, and the kernel emits one alert event [`EventKind::PurgeBlocked`] for
+    /// that user. The call continues with the next user, and it does not select that user
+    /// again. The next maintenance call tries the purge again.
+    ///
+    /// Each event of this call has the actor `system` (PLT-2).
+    ///
+    /// # How to call this function
+    ///
+    /// pqauth gives no interval task and no scheduler. The application calls this function
+    /// in the way that fits its deployment. These are three examples. Each example calls
+    /// the function one time each hour.
+    ///
+    /// A timer task on a server with tokio:
+    ///
+    /// ```ignore
+    /// let maintenance = auth.clone();
+    /// tokio::spawn(async move {
+    ///     let mut timer = tokio::time::interval(std::time::Duration::from_secs(60 * 60));
+    ///     loop {
+    ///         timer.tick().await;
+    ///         if let Err(error) = maintenance.maintenance().await {
+    ///             tracing::warn!(%error, "the pqauth maintenance call failed");
+    ///         }
+    ///     }
+    /// });
+    /// ```
+    ///
+    /// A cron job that starts a small command of the application. The command makes the
+    /// `Auth` value with the same configuration as the server:
+    ///
+    /// ```ignore
+    /// // The crontab line: 0 * * * * /usr/local/bin/app-maintenance
+    /// #[tokio::main]
+    /// async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ///     let auth = app::build_auth().await?;
+    ///     auth.maintenance().await?;
+    ///     Ok(())
+    /// }
+    /// ```
+    ///
+    /// A scheduled handler of a serverless deployment on Cloudflare Workers. A cron
+    /// trigger in the Wrangler configuration starts the handler:
+    ///
+    /// ```ignore
+    /// // wrangler.toml: [triggers] crons = ["0 * * * *"]
+    /// #[worker::event(scheduled)]
+    /// async fn scheduled(_event: worker::ScheduledEvent, env: worker::Env, _cx: worker::ScheduleContext) {
+    ///     if let Ok(auth) = app::build_auth(&env).await {
+    ///         let _ = auth.maintenance().await;
+    ///     }
+    /// }
+    /// ```
+    ///
     /// # Errors
     ///
-    /// Returns an internal error if the store or the clock fails.
+    /// Returns an internal error if the store or the clock fails. Returns the error of a
+    /// plan or of a purge that is not `conflict` of the purge: for example the error of a
+    /// `user_purging` hook that refuses, or `hook_unavailable`.
     pub async fn maintenance(&self) -> Result<(), AuthError> {
         let now = now(self)?;
         let store = self.store();
@@ -43,7 +111,38 @@ impl Auth {
             .await?
             >= u64::from(MAINTENANCE_BATCH)
         {}
+        if let Some(retention) = self.retention_time() {
+            self.purge_deleted_users(before(now, retention)?).await?;
+        }
         Ok(())
+    }
+
+    /// Purges each user that was deleted before `deleted_before`, in batches of at most
+    /// [`MAINTENANCE_BATCH`] users (STO-9, STO-19).
+    async fn purge_deleted_users(&self, deleted_before: Timestamp) -> Result<(), AuthError> {
+        let mut after = None;
+        loop {
+            let batch = self
+                .store()
+                .list_deleted_users(deleted_before, after, MAINTENANCE_BATCH)
+                .await?;
+            for user in &batch {
+                let plan = self.users().plan_purge(*user).await?;
+                match self.users().purge(plan).await {
+                    // A row of the application holds the user. The user stays (STO-19).
+                    Err(error) if error.code() == ErrorCode::Conflict => {
+                        let alert =
+                            Event::new(EventKind::PurgeBlocked, Outcome::Failure).subject(*user);
+                        record(&Cx::system(self), alert).await;
+                    }
+                    result => result?,
+                }
+            }
+            if batch.len() < usize::try_from(MAINTENANCE_BATCH).unwrap_or(usize::MAX) {
+                return Ok(());
+            }
+            after = batch.last().copied();
+        }
     }
 }
 

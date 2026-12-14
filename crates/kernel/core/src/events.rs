@@ -95,6 +95,9 @@ pub enum EventKind {
     UserRestored,
     /// pqauth purged a deleted user (STO-19, CRD-10).
     UserPurged,
+    /// An alert: the maintenance call did not purge a deleted user, because a row of the
+    /// application references it with `ON DELETE RESTRICT` (STO-9, STO-19). The user stays.
+    PurgeBlocked,
     /// The user said "this was not me" for a sign-in on an unknown browser (SES-11).
     SignInDenied,
     /// A hook failed or did not answer in its time limit (ARC-8).
@@ -146,8 +149,8 @@ pub struct Event {
 impl Event {
     /// Makes an event of `kind` with `outcome`.
     ///
-    /// The default actor is the user of the session of the request, or
-    /// [`Actor::Anonymous`] with no session.
+    /// The default actor is [`Actor::System`] for a server-side call (PLT-2). Else it is
+    /// the user of the session of the request, or [`Actor::Anonymous`] with no session.
     #[must_use]
     pub fn new(kind: EventKind, outcome: Outcome) -> Self {
         Self {
@@ -195,6 +198,9 @@ pub async fn record(cx: &Cx<'_>, event: Event) {
     };
     let caller = cx.caller();
     let actor = event.actor.unwrap_or_else(|| {
+        if cx.is_system() {
+            return Actor::System;
+        }
         cx.session()
             .map_or(Actor::Anonymous, |resolved| Actor::User(resolved.user.id))
     });
