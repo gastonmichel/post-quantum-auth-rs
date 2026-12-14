@@ -183,6 +183,9 @@ pub enum SigningError {
     /// The request does not have exactly one `host` header with a value that
     /// is not empty. The name of the header can have any case.
     HostHeader,
+    /// A header name is not an HTTP field name (RFC 9110), or a header value
+    /// has a control character other than the horizontal tab.
+    InvalidHeader,
 }
 
 /// Calculates the headers that sign `request` with Signature Version 4.
@@ -205,6 +208,9 @@ pub fn sign(
     let mut headers: Vec<(String, String)> = Vec::new();
     let mut hosts = 0_usize;
     for (name, value) in request.headers {
+        if !is_field_name(name) || !is_field_value(value) {
+            return Err(SigningError::InvalidHeader);
+        }
         let name = name.to_ascii_lowercase();
         if RESERVED.contains(&name.as_str()) {
             return Err(SigningError::ReservedHeader);
@@ -287,6 +293,22 @@ fn push_header(headers: &mut Vec<(String, String)>, name: String, value: &str) {
     } else {
         headers.push((name, value.to_owned()));
     }
+}
+
+/// Gives `true` if `name` is an HTTP field name: a token of RFC 9110.
+fn is_field_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
+}
+
+/// Gives `true` if `value` has no control character. A horizontal tab is
+/// permitted. A byte of a UTF-8 sequence is permitted.
+fn is_field_value(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|byte| byte == b'\t' || (byte >= 0x20 && byte != 0x7f))
 }
 
 /// Removes the spaces at the start and at the end of a header value, and
@@ -560,6 +582,52 @@ mod tests {
     #[test]
     fn adp_18_sigv4_one_host_header_with_any_case_is_accepted() {
         let headers = [("hOsT", "example.amazonaws.com")];
+        assert!(
+            sign(
+                &request(&headers, Payload::Bytes(b"")),
+                &params(),
+                &credentials()
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn adp_18_sigv4_a_header_name_or_value_that_is_not_valid_is_refused() {
+        for (name, value) in [
+            ("X-Amz-Date ", "v"),
+            ("", "v"),
+            ("X Test", "v"),
+            ("X-Test:", "v"),
+            ("X-T\u{e9}st", "v"),
+            ("X-Test", "a\r\nInjected: b"),
+            ("X-Test", "a\nb"),
+            ("X-Test", "a\rb"),
+            ("X-Test", "a\0b"),
+            ("X-Test", "a\u{1}b"),
+            ("X-Test", "a\u{c}b"),
+            ("X-Test", "a\u{7f}b"),
+        ] {
+            let headers = [("Host", "example.amazonaws.com"), (name, value)];
+            assert_eq!(
+                sign(
+                    &request(&headers, Payload::Bytes(b"")),
+                    &params(),
+                    &credentials()
+                )
+                .map(|_| ()),
+                Err(SigningError::InvalidHeader),
+                "{name:?} {value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn adp_18_sigv4_a_header_with_token_characters_a_tab_and_utf8_is_accepted() {
+        let headers = [
+            ("Host", "example.amazonaws.com"),
+            ("X-!#$%&'*+-.^_`|~09az", "a\tb \u{1234}"),
+        ];
         assert!(
             sign(
                 &request(&headers, Payload::Bytes(b"")),
