@@ -277,4 +277,5 @@ pqauth_testkit::passwordless_conformance! { harness;
     #[test] fn pwl_1_find_user_by_email_compares_the_lowercase_form;
     #[test] fn pwl_3_mark_email_verified_keeps_an_earlier_time;
     #[test] fn pwl_1_mark_email_verified_needs_the_address_of_the_challenge;
+    #[test] fn crd_1_find_deleted_user_by_email_gives_only_a_deleted_user;
 }

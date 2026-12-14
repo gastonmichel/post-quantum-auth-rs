@@ -37,6 +37,13 @@ pub trait PasswordlessStore: MaybeSend + MaybeSync {
         email: &'a Email,
     ) -> BoxFuture<'a, Result<Option<User>, StoreError>>;
 
+    /// Finds the deleted user with the address `email` (CRD-1, STO-19). One statement. The
+    /// store compares the lowercase form. Gives `None` when no deleted user has the address.
+    fn find_deleted_user_by_email<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<UserId>, StoreError>>;
+
     /// Makes the challenge and its flow row the only active email sign-in of the address
     /// (PWL-1). One batch (STO-2, STO-3).
     ///

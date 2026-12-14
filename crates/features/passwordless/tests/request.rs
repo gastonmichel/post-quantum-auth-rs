@@ -10,6 +10,7 @@ mod world;
 
 use core::time::Duration;
 
+use pqauth_core::events::{EventKind, Outcome};
 use pqauth_core::mail::OutboundEmail;
 use pqauth_core::sign_in::CHALLENGE_COOKIE;
 use pqauth_types::Email;
@@ -197,4 +198,36 @@ fn pwl_2_a_bearer_client_gets_the_binding_in_the_body() {
     let binding = json(&response)["binding"].as_str().unwrap().to_owned();
     assert!(binding.starts_with("pqc_"), "{binding}");
     assert!(response.headers().get(http::header::SET_COOKIE).is_none());
+}
+
+#[test]
+fn crd_1_the_address_of_a_deleted_account_gets_no_message_and_the_same_response() {
+    let sign_up = |config: pqauth_passwordless::PasswordlessConfig| {
+        let mut config = config;
+        config.allow_sign_up = true;
+        config
+    };
+    let sink = pqauth_testkit::MemoryEventSink::new();
+    let deleted = World::with(sign_up, |builder| builder.event_sink(sink.clone()));
+    let user = deleted.user(1);
+    deleted.ports.store.soft_delete_user(user);
+    let unknown = World::with(sign_up, |builder| builder);
+    let first = Browser::default().ask(&deleted, "user1@example.com");
+    let second = Browser::default().ask(&unknown, "user1@example.com");
+    assert_eq!(first.status(), 202);
+    // QA-7: the response is the same as for an address with no account.
+    assert_eq!(wire(&first), wire(&second));
+    // CRD-1: the address stays reserved, and a link cannot complete. Thus no message.
+    assert_eq!(deleted.messages(), []);
+    // PWL-3: the server still writes the challenge.
+    assert_eq!(deleted.ports.store.challenges().len(), 1);
+    // CRD-1: one event tells the application, with the deleted user as the subject.
+    let events: Vec<_> = sink
+        .events()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::SignUpForDeletedAccount)
+        .collect();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0].subject, Some(user));
+    assert_eq!(events[0].outcome, Outcome::Failure);
 }

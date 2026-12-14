@@ -78,6 +78,23 @@ impl PasswordlessStore for SqliteStore {
         })
     }
 
+    fn find_deleted_user_by_email<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<UserId>, StoreError>> {
+        Box::pin(async move {
+            let normalized = normalized_email(email);
+            let row = sqlx::query_file!(
+                "sql/passwordless/user_find_deleted_by_email.sql",
+                normalized
+            )
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            row.map(|row| id(&row.id)).transpose()
+        })
+    }
+
     fn replace_email_sign_in<'a>(
         &'a self,
         challenge: &'a Challenge,

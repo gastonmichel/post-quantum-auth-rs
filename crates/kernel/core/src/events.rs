@@ -95,6 +95,9 @@ pub enum EventKind {
     UserRestored,
     /// pqauth purged a deleted user (STO-19, CRD-10).
     UserPurged,
+    /// A person signed up with the address of a deleted account (CRD-1). The server sent
+    /// no message. The application decides what to do.
+    SignUpForDeletedAccount,
     /// An alert: the maintenance call did not purge a deleted user, because a row of the
     /// application references it with `ON DELETE RESTRICT` (STO-9, STO-19). The user stays.
     PurgeBlocked,

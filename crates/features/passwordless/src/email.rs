@@ -4,6 +4,7 @@
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::contracts::{Authenticated, KernelEvent};
 use pqauth_core::describe::{Describe, Schema};
+use pqauth_core::events::{Event, EventKind, Outcome, record};
 use pqauth_core::limits;
 use pqauth_core::mail::{OutboundEmail, RequestData, SignInLink};
 use pqauth_core::operation::{ClientState, Operation, OperationId, Reply};
@@ -127,6 +128,8 @@ pub async fn request_email_sign_in(
     let auth = cx.auth();
     let now = now(auth)?;
     let existing = store.find_user_by_email(&email).await?;
+    // CRD-1: a deleted account keeps its address until the purge. Each path reads it (QA-7).
+    let deleted = store.find_deleted_user_by_email(&email).await?;
     let link_token = new_token(auth)?;
     let binding = new_token(auth)?;
     // QA-7: each path makes a code, also when the message does not show it.
@@ -166,7 +169,12 @@ pub async fn request_email_sign_in(
         };
     // PWL-3, ARC-13: an unknown address gets a message only when sign-up is possible.
     let sign_up = config.allow_sign_up && auth.sign_up_mode() == SignUpMode::Open;
-    if written && (existing.is_some() || sign_up) {
+    // CRD-1, PWL-3: the link for the address of a deleted account cannot complete. Thus
+    // the server sends no message, and one event tells the application.
+    if let Some(user) = deleted.filter(|_| sign_up) {
+        let event = Event::new(EventKind::SignUpForDeletedAccount, Outcome::Failure).subject(user);
+        record(cx, event).await;
+    } else if written && (existing.is_some() || sign_up) {
         let caller = cx.caller();
         let message = OutboundEmail::SignInLink(SignInLink {
             to: email,

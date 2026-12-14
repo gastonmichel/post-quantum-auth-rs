@@ -462,6 +462,25 @@ where
     );
 }
 
+/// CRD-1, STO-19: the store finds the deleted user that keeps an address until the purge.
+/// It compares the lowercase form, and it never gives a user that is not deleted.
+pub async fn crd_1_find_deleted_user_by_email_gives_only_a_deleted_user<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("Ada@Example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let find = |email: &'static str| async move {
+        PasswordlessStore::find_deleted_user_by_email(store, &Email::new(email)).await
+    };
+    assert_eq!(find("ada@example.com").await, Ok(None));
+    case.mark_user_deleted(ada.id, at(1)).await;
+    assert_eq!(find("ADA@example.com").await, Ok(Some(ada.id)));
+    assert_eq!(find("bob@example.com").await, Ok(None));
+}
+
 /// PWL-3: the store marks the address as verified one time, and it keeps an earlier time.
 pub async fn pwl_3_mark_email_verified_keeps_an_earlier_time<S: ConformanceStore>(case: S)
 where

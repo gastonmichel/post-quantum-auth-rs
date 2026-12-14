@@ -44,6 +44,13 @@ impl PasswordlessStore for Hooked {
         self.inner.find_user_by_email(email)
     }
 
+    fn find_deleted_user_by_email<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<UserId>, StoreError>> {
+        self.inner.find_deleted_user_by_email(email)
+    }
+
     fn replace_email_sign_in<'a>(
         &'a self,
         challenge: &'a Challenge,
