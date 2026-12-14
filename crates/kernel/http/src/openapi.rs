@@ -1,0 +1,635 @@
+//! The `OpenAPI` 3.1 document that comes from the route table (API-10).
+
+use std::collections::BTreeMap;
+
+use pqauth_core::Auth;
+use pqauth_core::describe::Schema;
+use pqauth_core::kernel_routes::KERNEL_ROUTES;
+use pqauth_core::route::{InputSource, Method, Requirement, Route, RouteProblem, check_routes};
+use pqauth_core::session::SESSION_COOKIE;
+use serde_json::{Map, Value, json};
+
+use crate::problem::{PROBLEM_JSON, status, title};
+
+/// A problem that stops the generation of the document (API-10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OpenApiError {
+    /// The route table has problems, for example a route with no description.
+    Routes(Vec<RouteProblem>),
+    /// Two different types have the same name. The document refers to each type by its name.
+    SchemaName(&'static str),
+}
+
+/// Makes the `OpenAPI` 3.1 document of `routes`, as JSON text with a final newline (API-10).
+///
+/// # Errors
+///
+/// Returns [`OpenApiError::Routes`] when the route table has a problem.
+pub fn document<'a>(routes: impl IntoIterator<Item = &'a Route>) -> Result<String, OpenApiError> {
+    let routes: Vec<&Route> = routes.into_iter().collect();
+    let problems = check_routes(routes.iter().copied());
+    if !problems.is_empty() {
+        return Err(OpenApiError::Routes(problems));
+    }
+    let mut schemas = Map::new();
+    schemas.insert("Problem".into(), problem());
+    let mut paths = Map::new();
+    for route in routes {
+        let operation = operation(route, &mut schemas)?;
+        let item = paths
+            .entry(route.path)
+            .or_insert_with(|| Value::Object(Map::new()));
+        if let Value::Object(item) = item {
+            item.insert(method(route.method).to_owned(), operation);
+        }
+    }
+    let doc = json!({
+        "openapi": "3.1.0",
+        "info": { "title": "pqauth", "version": "v1" },
+        "paths": paths,
+        "components": {
+            "schemas": schemas,
+            "securitySchemes": {
+                "session_cookie": { "type": "apiKey", "in": "cookie", "name": SESSION_COOKIE },
+                "bearer": { "type": "http", "scheme": "bearer" },
+            },
+        },
+    });
+    Ok(text(&doc))
+}
+
+/// Makes the operation object of `route`. It adds each named object to `schemas`.
+fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Result<Value, OpenApiError> {
+    let doc = (route.describe)();
+    let mut operation = Map::new();
+    operation.insert("operationId".into(), route.operation.as_str().into());
+    operation.insert("summary".into(), doc.summary.into());
+    // API-4: a route that needs a session accepts the session cookie or the bearer token.
+    let (requires, security) = match route.requires {
+        Requirement::Anonymous => ("anonymous", json!([])),
+        Requirement::Session => ("session", session()),
+        Requirement::FreshSession => ("fresh_session", session()),
+        Requirement::FreshSecondFactor => ("fresh_second_factor", session()),
+        Requirement::Permission(permission) => {
+            operation.insert("x-pqauth-permission".into(), permission.into());
+            ("permission", session())
+        }
+        _ => ("unknown", session()),
+    };
+    operation.insert("security".into(), security);
+    operation.insert("x-pqauth-requires".into(), requires.into());
+    let mut parameters: Vec<Value> = route
+        .path
+        .split('/')
+        .filter_map(|part| part.strip_prefix('{')?.strip_suffix('}'))
+        .map(|name| json!({ "name": name, "in": "path", "required": true, "schema": { "type": "string" } }))
+        .collect();
+    if let (InputSource::Query, Schema::Object { fields, .. }) = (route.input, &doc.input) {
+        for field in fields {
+            parameters.push(json!({
+                "name": field.name,
+                "in": "query",
+                "required": !matches!(field.schema, Schema::Optional(_)),
+                "schema": schema(&field.schema, schemas)?,
+            }));
+        }
+    }
+    if !parameters.is_empty() {
+        operation.insert("parameters".into(), Value::Array(parameters));
+    }
+    let object = || json!({ "type": "object" });
+    // ARC-7: a POST with no input still has a JSON object as its body.
+    let body = match route.input {
+        InputSource::Json if doc.input == Schema::Empty => Some(("application/json", object())),
+        InputSource::Json => Some(("application/json", schema(&doc.input, schemas)?)),
+        InputSource::Form => Some((
+            "application/x-www-form-urlencoded",
+            schema(&doc.input, schemas)?,
+        )),
+        _ if route.method == Method::Post => Some(("application/json", object())),
+        _ => None,
+    };
+    if let Some((media_type, schema)) = body {
+        let body = json!({ "required": true, "content": { media_type: { "schema": schema } } });
+        operation.insert("requestBody".into(), body);
+    }
+    let mut responses = Map::new();
+    if doc.output == Schema::Empty {
+        responses.insert("204".into(), json!({ "description": "No content." }));
+    } else {
+        // A sign-up answers 202 and other operations answer 200 (CRD-1). The route table does not tell which.
+        let success = json!({
+            "description": "The operation succeeded.",
+            "content": { "application/json": { "schema": schema(&doc.output, schemas)? } },
+        });
+        responses.insert("2XX".into(), success);
+    }
+    let mut errors: BTreeMap<u16, Vec<&'static str>> = BTreeMap::new();
+    for code in doc.errors {
+        errors
+            .entry(status(*code).as_u16())
+            .or_default()
+            .push(code.as_str());
+    }
+    for (status, codes) in errors {
+        let description: Vec<&str> = doc
+            .errors
+            .iter()
+            .filter(|code| codes.contains(&code.as_str()))
+            .map(|code| title(*code))
+            .collect();
+        let schema = json!({ "allOf": [
+            { "$ref": "#/components/schemas/Problem" },
+            { "properties": { "code": { "enum": codes } } },
+        ] });
+        let response = json!({
+            "description": description.join(" "),
+            "content": { PROBLEM_JSON: { "schema": schema } },
+        });
+        responses.insert(status.to_string(), response);
+    }
+    operation.insert("responses".into(), Value::Object(responses));
+    Ok(Value::Object(operation))
+}
+
+/// Gives the JSON Schema of `schema`. A named object goes to `schemas`, and the result refers to it.
+///
+/// # Errors
+///
+/// Returns [`OpenApiError::SchemaName`] when `schemas` has a different schema with the same name.
+fn schema(schema: &Schema, schemas: &mut Map<String, Value>) -> Result<Value, OpenApiError> {
+    Ok(match schema {
+        Schema::Boolean => json!({ "type": "boolean" }),
+        Schema::Integer => json!({ "type": "integer" }),
+        Schema::String => json!({ "type": "string" }),
+        Schema::Optional(inner) => {
+            json!({ "anyOf": [self::schema(inner, schemas)?, { "type": "null" }] })
+        }
+        Schema::Array(items) => json!({ "type": "array", "items": self::schema(items, schemas)? }),
+        Schema::Object { name, fields } => {
+            let mut properties = Map::new();
+            let mut required = Vec::new();
+            for field in fields {
+                properties.insert(field.name.into(), self::schema(&field.schema, schemas)?);
+                if !matches!(field.schema, Schema::Optional(_)) {
+                    required.push(Value::from(field.name));
+                }
+            }
+            let mut object = Map::new();
+            object.insert("type".into(), "object".into());
+            object.insert("properties".into(), Value::Object(properties));
+            if !required.is_empty() {
+                object.insert("required".into(), Value::Array(required));
+            }
+            let object = Value::Object(object);
+            match schemas.get(*name) {
+                Some(known) if *known != object => return Err(OpenApiError::SchemaName(name)),
+                Some(_) => {}
+                None => {
+                    schemas.insert((*name).into(), object);
+                }
+            }
+            json!({ "$ref": format!("#/components/schemas/{name}") })
+        }
+        // An empty input or a kind of value that this version does not know: each value.
+        _ => json!({}),
+    })
+}
+
+/// Makes the `OpenAPI` 3.1 document of `auth`: the kernel routes and the routes of each feature (API-10).
+///
+/// # Errors
+///
+/// Returns an [`OpenApiError`] when the route table has a problem.
+pub fn for_auth(auth: &Auth) -> Result<String, OpenApiError> {
+    document(KERNEL_ROUTES.iter().chain(auth.routes()))
+}
+
+/// Gives the security requirement of a route that needs a session (API-4).
+fn session() -> Value {
+    json!([{ "session_cookie": [] }, { "bearer": [] }])
+}
+
+/// Gives the JSON Schema of a problem document (API-3).
+fn problem() -> Value {
+    let string = || json!({ "type": "string" });
+    json!({
+        "type": "object",
+        "properties": {
+            "type": string(),
+            "title": string(),
+            "status": { "type": "integer" },
+            "code": string(),
+            "detail": string(),
+            "errors": { "type": "array", "items": {
+                "type": "object",
+                "properties": { "field": string(), "code": string() },
+                "required": ["field", "code"],
+            } },
+            "request_id": string(),
+        },
+        "required": ["type", "title", "status", "code", "request_id"],
+    })
+}
+
+/// Gives the key of `method` in a path item.
+fn method(method: Method) -> &'static str {
+    match method {
+        Method::Get => "get",
+        Method::Post => "post",
+        Method::Put => "put",
+        Method::Patch => "patch",
+        _ => "delete",
+    }
+}
+
+/// Gives the JSON text of `doc` with a final newline. The keys of a
+/// `serde_json` map are in sorted sequence. Thus the same document gives the same bytes.
+fn text(doc: &Value) -> String {
+    // A `Value` always serializes. Thus the empty text cannot occur.
+    let mut text = serde_json::to_string_pretty(doc).unwrap_or_default();
+    text.push('\n');
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use pqauth_core::ErrorCode;
+    use pqauth_core::operation::{Operation, OperationId};
+    use pqauth_core::route::{InputSource, Method, OperationDoc, RateClass, Requirement};
+
+    pqauth_core::described! {
+        #[derive(serde::Deserialize)]
+        struct SignInInput {
+            email: String,
+            remember: Option<bool>,
+        }
+    }
+
+    pqauth_core::described! {
+        #[derive(serde::Serialize)]
+        struct SignInOutput {
+            status: String,
+            methods: Vec<String>,
+        }
+    }
+
+    struct SignIn;
+
+    impl Operation for SignIn {
+        const ID: OperationId = OperationId::new("test.sign_in");
+        type Input = SignInInput;
+        type Output = SignInOutput;
+    }
+
+    struct SignOut;
+
+    impl Operation for SignOut {
+        const ID: OperationId = OperationId::new("test.sign_out");
+        type Input = ();
+        type Output = ();
+    }
+
+    fn sign_in_doc() -> OperationDoc {
+        OperationDoc::of::<SignIn>(
+            "Signs in.",
+            &[ErrorCode::ValidationFailed, ErrorCode::InvalidCredentials],
+        )
+    }
+
+    fn sign_out_doc() -> OperationDoc {
+        OperationDoc::of::<SignOut>("Signs out.", &[ErrorCode::Unauthenticated])
+    }
+
+    const SIGN_IN: Route = Route {
+        method: Method::Post,
+        path: "/v1/sign-in",
+        operation: SignIn::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Credential,
+        browser_only: false,
+        describe: sign_in_doc,
+    };
+
+    const SIGN_OUT: Route = Route {
+        method: Method::Delete,
+        path: "/v1/session",
+        operation: SignOut::ID,
+        input: InputSource::None,
+        requires: Requirement::Session,
+        rate_class: RateClass::Default,
+        browser_only: false,
+        describe: sign_out_doc,
+    };
+
+    fn parse(text: &str) -> Value {
+        serde_json::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn api_10_the_document_is_openapi_3_1_json_with_a_final_newline() {
+        let text = document(&[]).unwrap();
+        assert!(text.ends_with("}\n"), "{text}");
+        let doc = parse(&text);
+        assert_eq!(doc["openapi"], "3.1.0");
+        assert_eq!(doc["info"]["title"], "pqauth");
+        assert_eq!(doc["paths"], json!({}));
+    }
+
+    #[test]
+    fn api_10_a_route_gives_its_path_its_method_its_operation_identifier_and_its_summary() {
+        let doc = parse(&document(&[SIGN_IN, SIGN_OUT]).unwrap());
+        assert_eq!(
+            doc["paths"]["/v1/sign-in"]["post"]["operationId"],
+            "test.sign_in"
+        );
+        assert_eq!(doc["paths"]["/v1/sign-in"]["post"]["summary"], "Signs in.");
+        assert_eq!(
+            doc["paths"]["/v1/session"]["delete"]["operationId"],
+            "test.sign_out"
+        );
+        assert_eq!(
+            doc["paths"]["/v1/session"]["delete"]["summary"],
+            "Signs out."
+        );
+    }
+
+    #[test]
+    fn api_10_a_route_with_no_description_gives_no_document() {
+        let undescribed = Route {
+            describe: || OperationDoc::of::<SignOut>(" ", &[]),
+            ..SIGN_OUT
+        };
+        assert_eq!(
+            document(&[SIGN_IN, undescribed]),
+            Err(OpenApiError::Routes(vec![RouteProblem::NoDescription {
+                method: Method::Delete,
+                path: "/v1/session",
+            }]))
+        );
+    }
+
+    #[test]
+    fn api_10_a_json_input_and_an_output_refer_to_the_schemas_of_their_types() {
+        let doc = parse(&document(&[SIGN_IN]).unwrap());
+        let post = &doc["paths"]["/v1/sign-in"]["post"];
+        assert_eq!(
+            post["requestBody"],
+            json!({
+                "required": true,
+                "content": { "application/json": {
+                    "schema": { "$ref": "#/components/schemas/SignInInput" } } },
+            })
+        );
+        assert_eq!(
+            post["responses"]["2XX"]["content"]["application/json"]["schema"],
+            json!({ "$ref": "#/components/schemas/SignInOutput" })
+        );
+        assert_eq!(
+            doc["components"]["schemas"]["SignInInput"],
+            json!({
+                "type": "object",
+                "properties": {
+                    "email": { "type": "string" },
+                    "remember": { "anyOf": [{ "type": "boolean" }, { "type": "null" }] },
+                },
+                "required": ["email"],
+            })
+        );
+        assert_eq!(
+            doc["components"]["schemas"]["SignInOutput"]["properties"]["methods"],
+            json!({ "type": "array", "items": { "type": "string" } })
+        );
+    }
+
+    #[test]
+    fn api_10_an_operation_with_no_output_answers_204_with_no_body() {
+        let doc = parse(&document(&[SIGN_OUT]).unwrap());
+        let delete = &doc["paths"]["/v1/session"]["delete"];
+        assert_eq!(
+            delete["responses"]["204"],
+            json!({ "description": "No content." })
+        );
+        assert_eq!(delete["responses"]["2XX"], Value::Null);
+        assert_eq!(delete["requestBody"], Value::Null);
+    }
+
+    #[test]
+    fn api_10_each_parameter_of_the_path_pattern_is_a_mandatory_path_parameter() {
+        let revoke = Route {
+            path: "/v1/sessions/{id}",
+            input: InputSource::Path,
+            ..SIGN_OUT
+        };
+        let doc = parse(&document(&[revoke]).unwrap());
+        assert_eq!(
+            doc["paths"]["/v1/sessions/{id}"]["delete"]["parameters"],
+            json!([{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }])
+        );
+    }
+
+    #[test]
+    fn api_10_each_field_of_a_query_input_is_a_query_parameter() {
+        let search = Route {
+            method: Method::Get,
+            input: InputSource::Query,
+            ..SIGN_IN
+        };
+        let doc = parse(&document(&[search]).unwrap());
+        let get = &doc["paths"]["/v1/sign-in"]["get"];
+        assert_eq!(
+            get["parameters"],
+            json!([
+                { "name": "email", "in": "query", "required": true, "schema": { "type": "string" } },
+                { "name": "remember", "in": "query", "required": false,
+                  "schema": { "anyOf": [{ "type": "boolean" }, { "type": "null" }] } },
+            ])
+        );
+        assert_eq!(get["requestBody"], Value::Null);
+    }
+
+    #[test]
+    fn api_10_a_form_input_is_a_form_body() {
+        let form = Route {
+            input: InputSource::Form,
+            ..SIGN_IN
+        };
+        let doc = parse(&document(&[form]).unwrap());
+        assert_eq!(
+            doc["paths"]["/v1/sign-in"]["post"]["requestBody"]["content"]["application/x-www-form-urlencoded"]
+                ["schema"],
+            json!({ "$ref": "#/components/schemas/SignInInput" })
+        );
+    }
+
+    #[test]
+    fn arc_7_a_post_with_no_input_has_a_json_object_body() {
+        let post = Route {
+            method: Method::Post,
+            path: "/v1/sessions/{id}/end",
+            input: InputSource::Path,
+            ..SIGN_OUT
+        };
+        let doc = parse(&document(&[post]).unwrap());
+        assert_eq!(
+            doc["paths"]["/v1/sessions/{id}/end"]["post"]["requestBody"],
+            json!({
+                "required": true,
+                "content": { "application/json": { "schema": { "type": "object" } } },
+            })
+        );
+    }
+
+    #[test]
+    fn api_3_each_error_code_is_a_problem_response_with_the_status_of_the_code() {
+        let route = Route {
+            describe: || {
+                OperationDoc::of::<SignIn>(
+                    "Signs in.",
+                    &[
+                        ErrorCode::ValidationFailed,
+                        ErrorCode::InvalidCredentials,
+                        ErrorCode::Unauthenticated,
+                    ],
+                )
+            },
+            ..SIGN_IN
+        };
+        let doc = parse(&document(&[route]).unwrap());
+        let responses = &doc["paths"]["/v1/sign-in"]["post"]["responses"];
+        let problem = |codes: Value| {
+            json!({ "application/problem+json": { "schema": { "allOf": [
+                { "$ref": "#/components/schemas/Problem" },
+                { "properties": { "code": { "enum": codes } } },
+            ] } } })
+        };
+        assert_eq!(
+            responses["422"]["content"],
+            problem(json!(["validation_failed"]))
+        );
+        assert_eq!(
+            responses["401"]["content"],
+            problem(json!(["invalid_credentials", "unauthenticated"]))
+        );
+        assert_eq!(responses["422"]["description"], "The request is not valid.");
+        let schema = &doc["components"]["schemas"]["Problem"];
+        assert_eq!(
+            schema["required"],
+            json!(["type", "title", "status", "code", "request_id"])
+        );
+        assert_eq!(
+            schema["properties"]["errors"]["items"]["required"],
+            json!(["field", "code"])
+        );
+    }
+
+    #[test]
+    fn api_4_the_security_schemes_are_the_session_cookie_and_the_bearer_token() {
+        let doc = parse(&document(&[]).unwrap());
+        assert_eq!(
+            doc["components"]["securitySchemes"],
+            json!({
+                "session_cookie": { "type": "apiKey", "in": "cookie", "name": "__Host-pqauth.session" },
+                "bearer": { "type": "http", "scheme": "bearer" },
+            })
+        );
+    }
+
+    #[test]
+    fn api_4_a_route_with_a_session_requirement_accepts_the_cookie_or_the_bearer_token() {
+        let doc = parse(&document(&[SIGN_OUT]).unwrap());
+        let delete = &doc["paths"]["/v1/session"]["delete"];
+        assert_eq!(
+            delete["security"],
+            json!([{ "session_cookie": [] }, { "bearer": [] }])
+        );
+        assert_eq!(delete["x-pqauth-requires"], "session");
+    }
+
+    #[test]
+    fn api_10_an_anonymous_route_has_no_security_requirement() {
+        let doc = parse(&document(&[SIGN_IN]).unwrap());
+        let post = &doc["paths"]["/v1/sign-in"]["post"];
+        assert_eq!(post["security"], json!([]));
+        assert_eq!(post["x-pqauth-requires"], "anonymous");
+    }
+
+    #[test]
+    fn ses_5_the_document_names_a_fresh_session_requirement() {
+        let fresh = Route {
+            requires: Requirement::FreshSession,
+            ..SIGN_OUT
+        };
+        let second = Route {
+            method: Method::Get,
+            requires: Requirement::FreshSecondFactor,
+            ..SIGN_OUT
+        };
+        let admin = Route {
+            method: Method::Put,
+            requires: Requirement::Permission("user:delete"),
+            ..SIGN_OUT
+        };
+        let doc = parse(&document(&[fresh, second, admin]).unwrap());
+        let item = &doc["paths"]["/v1/session"];
+        assert_eq!(item["delete"]["x-pqauth-requires"], "fresh_session");
+        assert_eq!(item["get"]["x-pqauth-requires"], "fresh_second_factor");
+        assert_eq!(item["put"]["x-pqauth-requires"], "permission");
+        assert_eq!(item["put"]["x-pqauth-permission"], "user:delete");
+        assert_eq!(
+            item["get"]["security"],
+            json!([{ "session_cookie": [] }, { "bearer": [] }])
+        );
+    }
+
+    mod other {
+        pqauth_core::described! {
+            #[derive(serde::Deserialize)]
+            pub(super) struct SignInInput {
+                pub(super) username: String,
+            }
+        }
+    }
+
+    struct OtherSignIn;
+
+    impl Operation for OtherSignIn {
+        const ID: OperationId = OperationId::new("test.other_sign_in");
+        type Input = other::SignInInput;
+        type Output = ();
+    }
+
+    #[test]
+    fn api_10_two_different_schemas_with_one_name_give_no_document() {
+        let other = Route {
+            path: "/v1/other/sign-in",
+            operation: OtherSignIn::ID,
+            describe: || OperationDoc::of::<OtherSignIn>("Signs in again.", &[]),
+            ..SIGN_IN
+        };
+        assert_eq!(
+            document(&[SIGN_IN, other]),
+            Err(OpenApiError::SchemaName("SignInInput"))
+        );
+        assert!(document(&[SIGN_IN, SIGN_IN_AGAIN]).is_ok());
+    }
+
+    const SIGN_IN_AGAIN: Route = Route {
+        path: "/v1/sign-in/again",
+        ..SIGN_IN
+    };
+
+    #[test]
+    fn api_10_the_same_route_table_gives_the_same_bytes_in_a_sorted_key_sequence() {
+        let first = document(&[SIGN_IN, SIGN_OUT]).unwrap();
+        assert_eq!(first, document(&[SIGN_OUT, SIGN_IN]).unwrap());
+        let session = first.find("\"/v1/session\"").unwrap();
+        let sign_in = first.find("\"/v1/sign-in\"").unwrap();
+        assert!(session < sign_in);
+        assert!(first.find("\"components\"").unwrap() < first.find("\"paths\"").unwrap());
+    }
+}
