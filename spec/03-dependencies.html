@@ -107,7 +107,7 @@
 <tbody>
 <tr><td><code>serde</code></td><td class="num">1.0</td><td>types, core, http</td><td>Shapes of data on the wire and in storage. Only the <code>derive</code> and <code>alloc</code> features. Without <code>alloc</code>, a <code>String</code> field cannot be read. The <code>alloc</code> feature adds no crate (added on 2026-12-10).</td></tr>
 <tr><td><code>serde_json</code></td><td class="num">1.0</td><td>http, jose, features</td><td>JSON. All default features are off, except <code>std</code>.</td></tr>
-<tr><td><code>zeroize</code></td><td class="num">1.9</td><td>types, crypto</td><td>Erases secrets on drop.</td></tr>
+<tr><td><code>zeroize</code></td><td class="num">1.9</td><td>types, crypto, aws-sigv4</td><td>Erases secrets on drop.</td></tr>
 <tr><td><code>getrandom</code></td><td class="num">0.4</td><td>crypto</td><td>Randomness from the operating system. On Workers, it uses the <code>wasm_js</code> backend. We do not use <code>rand</code> in first-party code.</td></tr>
 <tr><td><code>ml-dsa</code></td><td class="num">0.1.2</td><td>crypto</td><td>FIPS 204 signatures. We pin the exact version. The crate has no audit. Refer to <a href="04-cryptography.html#CRY-1">CRY-1</a>.</td></tr>
 <tr><td><code>sha2</code>, <code>hmac</code>, <code>hkdf</code></td><td class="num">0.11, 0.13, 0.13</td><td>crypto</td><td>Digest, MAC and KDF.</td></tr>
@@ -118,8 +118,8 @@
 <tr><td><code>uuid</code></td><td class="num">1.29.3</td><td>types, core</td><td>UUIDv7 values. You confirmed this crate on 2026-12-09. Only the <code>std</code> feature. We do not enable <code>v7</code> or <code>rng</code>. Its minimum Rust version is 1.89.</td></tr>
 <tr><td><code>url</code></td><td class="num">2.5.9</td><td>codec</td><td>Origins and redirect targets. It adds <code>idna</code>, <code>form_urlencoded</code> and <code>percent-encoding</code>.</td></tr>
 <tr><td><code>form_urlencoded</code>, <code>percent-encoding</code></td><td class="num">1.2.3, 2.3.2</td><td>codec, http</td><td>Form bodies and percent-decoding. The <code>url</code> crate already links them.</td></tr>
-<tr><td><code>http</code>, <code>bytes</code>, <code>http-body</code></td><td class="num">1.6, 1.12, 1.1</td><td>http</td><td>The shared HTTP vocabulary of the Rust ecosystem.</td></tr>
-<tr><td><code>tower-service</code>, <code>tower-layer</code></td><td class="num">0.3</td><td>http</td><td>Only the <code>Service</code> and <code>Layer</code> traits. No change since 2024.</td></tr>
+<tr><td><code>http</code>, <code>bytes</code>, <code>http-body</code></td><td class="num">1.6, 1.12, 1.1</td><td>http, axum</td><td>The shared HTTP vocabulary of the Rust ecosystem. The axum adapter uses <code>http-body</code> only for its outer body limit layer (<a href="08-adapters.html#ADP-2">ADP-2</a>).</td></tr>
+<tr><td><code>tower-service</code>, <code>tower-layer</code></td><td class="num">0.3</td><td>http, axum</td><td>Only the <code>Service</code> and <code>Layer</code> traits. No change since 2024.</td></tr>
 </tbody></table></div>
 
 <h3>Optional, enabled by a cargo feature</h3>
@@ -145,7 +145,7 @@
 <tr><td><code>axum</code></td><td class="num">0.8.9</td><td>axum</td><td>All default features are off. Only extractors and routing, and the <code>tokio</code> feature for <code>ConnectInfo</code> (<a href="08-adapters.html#ADP-3">ADP-3</a>, decided on 2026-12-11).</td></tr>
 <tr><td>The tree of <code>axum</code></td><td class="num">as locked</td><td>axum</td><td>These crates come with <code>axum</code> 0.8.9 (approved on 2026-12-11): <code>axum-core</code> 0.5.6, <code>http-body-util</code> 0.1.5, <code>matchit</code> 0.8.4, <code>mime</code> 0.3.18, <code>sync_wrapper</code> 1.0.3 and <code>tower</code> 0.5.3. The <code>tokio</code> feature adds <code>hyper</code> 1.13.1, <code>hyper-util</code> 0.1.22, <code>httpdate</code> 1.0.3 and <code>tokio-macros</code> 2.7.2. Only <code>pqauth-axum</code> gets them.</td></tr>
 <tr><td><code>actix-web</code></td><td class="num">4.21</td><td>actix</td><td>All default features are off.</td></tr>
-<tr><td><code>tower-http</code></td><td class="num">0.7</td><td>axum (optional)</td><td>The <code>cors</code>, <code>limit</code> and <code>sensitive-headers</code> helpers, with a ready configuration for the auth routes.</td></tr>
+<tr><td><code>tower-http</code></td><td class="num">0.7.1</td><td>axum (optional)</td><td>The <code>cors</code>, <code>limit</code> and <code>sensitive-headers</code> helpers, with a ready configuration for the auth routes. All default features are off, and only these three features are on. Approved on 2026-12-14: the lockfile gets only <code>tower-http</code>, because each other crate of its tree is already there.</td></tr>
 <tr><td><code>hyper</code>, <code>hyper-util</code>, <code>hyper-rustls</code></td><td class="num">not selected</td><td>http-hyper</td><td>The HTTP client and TLS for outbound calls. The hyperium organization and the rustls organization maintain these crates. We will select the versions when we make the lockfile. The application gives the TLS configuration to the client (<a href="08-adapters.html#ADP-7">ADP-7</a>). We do not use <code>reqwest</code>. It is a larger client than these calls make necessary.</td></tr>
 <tr><td><code>redis</code></td><td class="num">not selected</td><td>kv-redis</td><td>Milestone 2. We will examine client crates at that time.</td></tr>
 </tbody></table></div>
