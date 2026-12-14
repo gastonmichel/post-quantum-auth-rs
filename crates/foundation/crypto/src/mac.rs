@@ -134,11 +134,25 @@ pub fn verify(ring: &Keyring, purpose: MacPurpose, msg: &[u8], tag: &Tag) -> Res
     }
 }
 
+/// Calculates HMAC-SHA-256 of `msg` under `key`.
+///
+/// Use this function only for a protocol of a third party that names
+/// HMAC-SHA-256, for example AWS Signature Version 4 (ADP-18, CRY-13). For a
+/// low-entropy secret of pqauth, use [`tag`] (CRY-7).
+///
+/// # Errors
+///
+/// Returns `Invalid` if the backend refuses the key. HMAC accepts a key of
+/// each length, thus this error does not occur with the RustCrypto backend.
+pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> Result<[u8; 32], Invalid> {
+    Active::hmac_sha256(key, msg)
+}
+
 #[cfg(test)]
 mod tests {
     use pqauth_types::Secret;
 
-    use super::{MacPurpose, Tag, tag, tag_at, verify};
+    use super::{MacPurpose, Tag, hmac_sha256, tag, tag_at, verify};
     use crate::test_vectors::hex;
     use crate::{Invalid, Keyring, KeyringError};
 
@@ -281,6 +295,18 @@ mod tests {
         assert_eq!(
             tag_at(&ring, MacPurpose::PairwiseSubject, 5, b"subject").unwrap_err(),
             KeyringError::MissingVersion { version: 5 }
+        );
+    }
+
+    /// RFC 4231, test case 2. SigV4 uses this primitive with keys and messages
+    /// that AWS gives (ADP-18, CRY-13).
+    #[test]
+    fn adp_18_hmac_sha_256_of_a_third_party_protocol_is_rfc_4231() {
+        assert_eq!(
+            hmac_sha256(b"Jefe", b"what do ya want for nothing?")
+                .unwrap()
+                .to_vec(),
+            hex("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
         );
     }
 }
