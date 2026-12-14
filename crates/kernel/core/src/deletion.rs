@@ -166,7 +166,9 @@ impl Users<'_> {
         if now(self.auth)? > after(plan.made_at, PLAN_LIFETIME)? {
             return Err(AuthError::new(ErrorCode::Conflict).into());
         }
-        user_purging(&cx, plan.user).await?;
+        user_purging(&cx, plan.user)
+            .await
+            .map_err(PurgeStop::Refused)?;
         let store = self.auth.store();
         let purged = match deleted_before {
             None => store.purge_user(plan.user).await,
@@ -193,6 +195,9 @@ pub(crate) enum PurgeStop {
     Gone,
     /// A row of the application references the user with `ON DELETE RESTRICT`: `conflict`.
     Held,
+    /// The `user_purging` hook refused, failed or did not answer in its time limit. The
+    /// error is the error of the hook, or `hook_unavailable`.
+    Refused(AuthError),
     /// A different error, with no change.
     Failed(AuthError),
 }
@@ -208,7 +213,7 @@ impl From<PurgeStop> for AuthError {
         match stop {
             PurgeStop::Gone => Self::new(ErrorCode::NotFound),
             PurgeStop::Held => Self::new(ErrorCode::Conflict),
-            PurgeStop::Failed(error) => error,
+            PurgeStop::Refused(error) | PurgeStop::Failed(error) => error,
         }
     }
 }

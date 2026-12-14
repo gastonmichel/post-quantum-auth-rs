@@ -10,12 +10,13 @@ mod world;
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::events::{Actor, AuditEvent, EventKind, Outcome};
-use pqauth_core::hooks::{HookDecision, HookError, Hooks};
+use pqauth_core::hooks::{HookDecision, HookError, HookName, Hooks};
 use pqauth_core::maintenance::MAINTENANCE_BATCH;
 use pqauth_core::ports::{BoxFuture, Clock as _};
 use pqauth_core::session::{Session, SessionRows};
 use pqauth_core::store::TokenDigest;
 use pqauth_core::user::{User, UserStore as _};
+use pqauth_core::{AuthError, ErrorCode};
 use pqauth_testkit::conformance::ConformanceStore as _;
 use pqauth_testkit::{FakeClock, MemoryEventSink, MemoryStore, TestPorts, now_or_never};
 use pqauth_types::{ChallengeId, PrincipalId, SessionId, Timestamp, UserId};
@@ -285,4 +286,212 @@ fn sto_9_maintenance_does_not_purge_a_user_that_was_deleted_again_after_the_list
 
     assert!(!is_purged(&world, users[0]));
     assert_eq!(sink.events().split_off(earlier), []);
+}
+
+/// How the `user_purging` hook stops the purge of one user.
+#[derive(Clone, Copy)]
+enum Stop {
+    /// The hook refuses with `conflict`, the code of a held user.
+    Refuse,
+    /// The hook fails.
+    Fail,
+    /// The hook does not answer.
+    Silent,
+}
+
+/// A `user_purging` hook that stops the purge of `user` and lets the purge of each other
+/// user continue.
+struct StopOne {
+    user: UserId,
+    stop: Stop,
+}
+
+impl Hooks for StopOne {
+    fn user_purging(&self, user: UserId) -> BoxFuture<'_, Result<HookDecision, HookError>> {
+        if user != self.user {
+            return Box::pin(async { Ok(HookDecision::Continue(())) });
+        }
+        match self.stop {
+            Stop::Refuse => {
+                Box::pin(async { Ok(HookDecision::Refuse(AuthError::new(ErrorCode::Conflict))) })
+            }
+            Stop::Fail => Box::pin(async { Err(HookError) }),
+            Stop::Silent => Box::pin(core::future::pending()),
+        }
+    }
+}
+
+/// Gives the kind and the subject of each event after the first `earlier` events.
+fn events_after(sink: &MemoryEventSink, earlier: usize) -> Vec<(EventKind, Option<UserId>)> {
+    sink.events()
+        .split_off(earlier)
+        .into_iter()
+        .map(|event| (event.kind, event.subject))
+        .collect()
+}
+
+/// Makes a world with a retention time, the hook that stops the purge of the first user
+/// with `stop`, and two deleted users past the retention time.
+fn world_with_a_stopped_purge(stop: Stop) -> (World, MemoryEventSink, Vec<UserId>, usize) {
+    let sink = MemoryEventSink::new();
+    let world = World::with(|builder| {
+        builder
+            .retention_time(RETENTION)
+            .event_sink(sink.clone())
+            .hooks(StopOne {
+                user: pqauth_testkit::fixtures::user_id(1),
+                stop,
+            })
+    });
+    let users = deleted_users_past_retention(&world, &[1, 2]);
+    let earlier = sink.events().len();
+    (world, sink, users, earlier)
+}
+
+#[test]
+fn sto_9_a_user_purging_hook_that_refuses_keeps_the_user_with_one_alert_and_the_purge_continues() {
+    let (world, sink, users, earlier) = world_with_a_stopped_purge(Stop::Refuse);
+
+    now_or_never(world.auth.maintenance()).unwrap().unwrap();
+
+    assert!(!is_purged(&world, users[0]));
+    assert!(is_purged(&world, users[1]));
+    assert_eq!(
+        events_after(&sink, earlier),
+        [
+            (EventKind::PurgeRefused, Some(users[0])),
+            (EventKind::UserPurged, Some(users[1]))
+        ]
+    );
+}
+
+#[test]
+fn sto_9_a_user_purging_hook_that_fails_keeps_the_user_with_one_alert_and_the_purge_continues() {
+    let (world, sink, users, earlier) = world_with_a_stopped_purge(Stop::Fail);
+
+    now_or_never(world.auth.maintenance()).unwrap().unwrap();
+
+    assert!(!is_purged(&world, users[0]));
+    assert!(is_purged(&world, users[1]));
+    assert_eq!(
+        events_after(&sink, earlier),
+        [
+            (EventKind::HookFailed(HookName::UserPurging), None),
+            (EventKind::PurgeRefused, Some(users[0])),
+            (EventKind::UserPurged, Some(users[1]))
+        ]
+    );
+}
+
+/// Polls `future` one time.
+fn poll_once<F: Future>(future: core::pin::Pin<&mut F>) -> core::task::Poll<F::Output> {
+    future.poll(&mut core::task::Context::from_waker(
+        core::task::Waker::noop(),
+    ))
+}
+
+#[test]
+fn sto_9_a_user_purging_hook_past_its_time_limit_keeps_the_user_and_the_purge_continues() {
+    let (world, sink, users, earlier) = world_with_a_stopped_purge(Stop::Silent);
+    let auth = world.auth.clone();
+    let mut call = core::pin::pin!(auth.maintenance());
+
+    assert!(poll_once(call.as_mut()).is_pending());
+    world.advance(core::time::Duration::from_secs(2));
+    let core::task::Poll::Ready(result) = poll_once(call.as_mut()) else {
+        panic!("the maintenance call did not complete");
+    };
+
+    result.unwrap();
+    assert!(!is_purged(&world, users[0]));
+    assert!(is_purged(&world, users[1]));
+    assert_eq!(
+        events_after(&sink, earlier),
+        [
+            (EventKind::HookFailed(HookName::UserPurging), None),
+            (EventKind::PurgeRefused, Some(users[0])),
+            (EventKind::UserPurged, Some(users[1]))
+        ]
+    );
+}
+
+/// A `user_purging` hook that, at the purge of the first user, restores the second user
+/// and purges the third user, as a different instance does.
+struct ChangeTheOthers {
+    store: MemoryStore,
+    users: Vec<UserId>,
+}
+
+impl Hooks for ChangeTheOthers {
+    fn user_purging(&self, user: UserId) -> BoxFuture<'_, Result<HookDecision, HookError>> {
+        if user == self.users[0] {
+            assert!(
+                now_or_never(self.store.restore_user(self.users[1]))
+                    .unwrap()
+                    .unwrap()
+            );
+            assert!(
+                now_or_never(self.store.purge_user(self.users[2]))
+                    .unwrap()
+                    .unwrap()
+            );
+        }
+        Box::pin(async { Ok(HookDecision::Continue(())) })
+    }
+}
+
+#[test]
+fn sto_19_maintenance_ignores_a_user_that_was_restored_or_purged_after_the_list() {
+    let sink = MemoryEventSink::new();
+    let ports = TestPorts::new();
+    let users: Vec<UserId> = (1..=3).map(pqauth_testkit::fixtures::user_id).collect();
+    let hooks = ChangeTheOthers {
+        store: ports.store.clone(),
+        users: users.clone(),
+    };
+    let world = World::with_ports(ports, |builder| {
+        builder
+            .retention_time(RETENTION)
+            .event_sink(sink.clone())
+            .hooks(hooks)
+    });
+    assert_eq!(deleted_users_past_retention(&world, &[1, 2, 3]), users);
+    let earlier = sink.events().len();
+
+    now_or_never(world.auth.maintenance()).unwrap().unwrap();
+
+    assert!(is_purged(&world, users[0]));
+    assert!(
+        now_or_never(world.auth.store().find_user(users[1]))
+            .unwrap()
+            .unwrap()
+            .is_some()
+    );
+    assert!(is_purged(&world, users[2]));
+    assert_eq!(
+        events_after(&sink, earlier),
+        [(EventKind::UserPurged, Some(users[0]))]
+    );
+}
+
+#[test]
+fn sto_9_a_store_error_in_the_purge_stops_the_maintenance_call() {
+    let sink = MemoryEventSink::new();
+    let world = World::with(|builder| builder.retention_time(RETENTION).event_sink(sink.clone()));
+    let users = deleted_users_past_retention(&world, &[1, 2]);
+    world
+        .ports
+        .store
+        .add_unavailable_purge(PrincipalId::from(users[0]));
+    let earlier = sink.events().len();
+
+    let error = now_or_never(world.auth.maintenance()).unwrap().unwrap_err();
+
+    assert_eq!(
+        error.code(),
+        AuthError::from(pqauth_core::store::StoreError::Unavailable).code()
+    );
+    assert!(!is_purged(&world, users[0]));
+    assert!(!is_purged(&world, users[1]));
+    assert_eq!(events_after(&sink, earlier), []);
 }

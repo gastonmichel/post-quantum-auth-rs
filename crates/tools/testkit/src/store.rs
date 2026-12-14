@@ -54,6 +54,9 @@ struct State {
     passwords: BTreeMap<UserId, StoredPassword>,
     /// The owners of the rows of an application table with `ON DELETE RESTRICT` (STO-19).
     restricting: Vec<PrincipalId>,
+    /// The principals whose purge in the maintenance call fails as a database that is
+    /// not available fails (STO-9).
+    unavailable_purges: Vec<PrincipalId>,
     /// The end of the window of each counter of the table `pqauth_counters` (STO-8).
     counters: BTreeMap<String, Timestamp>,
 }
@@ -199,6 +202,12 @@ impl MemoryStore {
     /// [`StoreError::Constraint`] and changes nothing.
     pub fn add_restricting_row(&self, owner: PrincipalId) {
         self.lock().restricting.push(owner);
+    }
+
+    /// Makes the purge of the maintenance call fail for `owner` with
+    /// [`StoreError::Unavailable`], as a database that is not available fails (STO-9).
+    pub fn add_unavailable_purge(&self, owner: PrincipalId) {
+        self.lock().unavailable_purges.push(owner);
     }
 
     /// Gives a copy of the challenge `id`, if it exists.
@@ -1234,6 +1243,9 @@ impl MaintenanceStore for MemoryStore {
         before: Timestamp,
     ) -> BoxFuture<'_, Result<bool, StoreError>> {
         let mut state = self.lock();
+        if state.unavailable_purges.contains(&PrincipalId::from(id)) {
+            return ready(Err(StoreError::Unavailable));
+        }
         let deleted = state.users.contains_key(&id)
             && state
                 .principals

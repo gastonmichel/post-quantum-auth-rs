@@ -98,6 +98,10 @@ pub enum EventKind {
     /// An alert: the maintenance call did not purge a deleted user, because a row of the
     /// application references it with `ON DELETE RESTRICT` (STO-9, STO-19). The user stays.
     PurgeBlocked,
+    /// An alert: the maintenance call did not purge a deleted user, because the
+    /// `user_purging` hook refused or failed for that user (STO-9, STO-19, ARC-8). The user
+    /// stays.
+    PurgeRefused,
     /// The user said "this was not me" for a sign-in on an unknown browser (SES-11).
     SignInDenied,
     /// A hook failed or did not answer in its time limit (ARC-8).

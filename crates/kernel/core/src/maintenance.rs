@@ -10,7 +10,7 @@ use pqauth_types::{Timestamp, UserId};
 use crate::auth::Auth;
 use crate::context::Cx;
 use crate::deletion::PurgeStop;
-use crate::error::AuthError;
+use crate::error::{AuthError, ErrorCode};
 use crate::events::{Event, EventKind, Outcome, record};
 use crate::kernel::{before, now};
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
@@ -34,14 +34,21 @@ impl Auth {
     /// the users in batches of at most [`MAINTENANCE_BATCH`]. For each user, it makes a
     /// plan and does the purge of [`Users::purge`](crate::deletion::Users::purge). Thus
     /// the `user_purging` hook runs, and the kernel emits `UserPurged`. The delete of the
-    /// principal applies only if the user was still deleted before that time. Thus a user
-    /// that the application restored, or restored and deleted again, after the list stays
-    /// with no event.
+    /// principal applies only if the user was still deleted before that time.
     ///
-    /// A row of the application can reference the user with `ON DELETE RESTRICT`. Then the
-    /// user stays, and the kernel emits one alert event [`EventKind::PurgeBlocked`] for
-    /// that user. The call continues with the next user, and it does not select that user
-    /// again. The next maintenance call tries the purge again.
+    /// The call selects what it does with a user that stays by the cause:
+    ///
+    /// - A row of the application references the user with `ON DELETE RESTRICT`. The kernel
+    ///   emits one alert event [`EventKind::PurgeBlocked`] for that user.
+    /// - The `user_purging` hook refuses, fails or does not answer in its time limit. The
+    ///   kernel emits one alert event [`EventKind::PurgeRefused`] for that user. A hook that
+    ///   fails or does not answer also gives the event `HookFailed` first (ARC-8).
+    /// - The application restored the user, or restored and deleted it again, after the
+    ///   list. Or a different instance purged the user. The kernel emits no event.
+    ///
+    /// In these three cases, the call continues with the next user. Thus one user does
+    /// not stop the purge of the users after it. The call does not select that user again.
+    /// The next maintenance call tries the purge again. Each other error stops the call.
     ///
     /// Each event of this call has the actor `system` (PLT-2).
     ///
@@ -95,8 +102,8 @@ impl Auth {
     /// # Errors
     ///
     /// Returns an internal error if the store or the clock fails. Returns the error of a
-    /// plan or of a purge that is not `conflict` of the purge: for example the error of a
-    /// `user_purging` hook that refuses, or `hook_unavailable`.
+    /// listener of `UserPurged`. A user that stays for one of the causes above gives no
+    /// error.
     pub async fn maintenance(&self) -> Result<(), AuthError> {
         let now = now(self)?;
         let store = self.store();
@@ -131,7 +138,16 @@ impl Auth {
                 .list_deleted_users(deleted_before, after, MAINTENANCE_BATCH)
                 .await?;
             for user in &batch {
-                let plan = self.users().plan_purge(*user).await?;
+                let plan = match self.users().plan_purge(*user).await {
+                    Ok(plan) => plan,
+                    // The user was restored or purged after the list. It stays, with no event.
+                    Err(error)
+                        if matches!(error.code(), ErrorCode::NotFound | ErrorCode::Conflict) =>
+                    {
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
                 match self.users().purge_with(&plan, Some(deleted_before)).await {
                     // The user is no longer deleted before the time. It stays, with no event.
                     Ok(()) | Err(PurgeStop::Gone) => {}
@@ -139,6 +155,12 @@ impl Auth {
                     Err(PurgeStop::Held) => {
                         let alert =
                             Event::new(EventKind::PurgeBlocked, Outcome::Failure).subject(*user);
+                        record(&Cx::system(self), alert).await;
+                    }
+                    // The user_purging hook refused or failed. The user stays (ARC-8).
+                    Err(PurgeStop::Refused(_)) => {
+                        let alert =
+                            Event::new(EventKind::PurgeRefused, Outcome::Failure).subject(*user);
                         record(&Cx::system(self), alert).await;
                     }
                     Err(PurgeStop::Failed(error)) => return Err(error),
