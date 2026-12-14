@@ -188,6 +188,14 @@ pub(crate) async fn call(
     if json_body && body.is_empty() {
         return Err(AuthError::new(ErrorCode::MalformedRequest));
     }
+    // ARC-7: the body of a `POST` with no input must be a JSON object (confirmed on 2026-12-14).
+    let no_input = !matches!(matched.route.input, InputSource::Json | InputSource::Form);
+    if matched.route.method == Method::Post
+        && no_input
+        && serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(body).is_err()
+    {
+        return Err(AuthError::new(ErrorCode::MalformedRequest));
+    }
     if let Some(feature) = matched.feature {
         let input = raw_input(matched, body, query);
         let reply = feature

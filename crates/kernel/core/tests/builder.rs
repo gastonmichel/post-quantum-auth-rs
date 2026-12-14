@@ -322,3 +322,31 @@ fn sto_8_the_last_selection_of_a_counter_store_applies() {
         .unwrap();
     assert!(given.lock().unwrap().is_some());
 }
+
+#[test]
+fn arc_7_a_limit_with_a_maximum_of_0_or_a_window_of_0_is_a_configuration_error() {
+    use core::time::Duration;
+    use pqauth_core::limits::{Limit, RateLimits};
+    let zero_max = |limits: &mut RateLimits| limits.send = Limit::new(0, Duration::from_mins(1));
+    let zero_window = |limits: &mut RateLimits| limits.recipient = Limit::new(3, Duration::ZERO);
+    let zero_failures = |limits: &mut RateLimits| limits.lock.failures = 0;
+    let zero_lock_window = |limits: &mut RateLimits| limits.lock.window = Duration::ZERO;
+    let cases: [(fn(&mut RateLimits), &str); 4] = [
+        (zero_max, "send"),
+        (zero_window, "recipient"),
+        (zero_failures, "lock"),
+        (zero_lock_window, "lock"),
+    ];
+    for (change, name) in cases {
+        let ports = TestPorts::new();
+        let mut limits = RateLimits::default();
+        change(&mut limits);
+        let builder = pqauth_testkit::builder(&ports).unwrap().rate_limits(limits);
+        assert_eq!(problems(builder), [ConfigProblem::ZeroLimit { limit: name }]);
+    }
+    let ports = TestPorts::new();
+    let builder = pqauth_testkit::builder(&ports)
+        .unwrap()
+        .rate_limits(RateLimits::default());
+    assert!(builder.build().is_ok());
+}

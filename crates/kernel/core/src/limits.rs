@@ -111,6 +111,23 @@ pub enum LimitScope {
 }
 
 impl RateLimits {
+    /// Gives the name of each limit with a maximum of 0 or a window of 0 (ARC-7).
+    pub(crate) fn zero_limits(&self) -> impl Iterator<Item = &'static str> {
+        let limits = [
+            ("credential", self.credential),
+            ("send", self.send),
+            ("token", self.token),
+            ("default", self.default),
+            ("identifier", self.identifier),
+            ("recipient", self.recipient),
+            ("lock", Limit::new(self.lock.failures, self.lock.window)),
+        ];
+        limits
+            .into_iter()
+            .filter(|(_, limit)| limit.max == 0 || limit.window.is_zero())
+            .map(|(name, _)| name)
+    }
+
     fn of(&self, class: RateClass) -> (Limit, &'static str, LimitScope) {
         match class {
             RateClass::Credential => (self.credential, "credential", LimitScope::Credential),
