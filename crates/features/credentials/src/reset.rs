@@ -186,7 +186,8 @@ async fn send_reset(
         consumed_at: None,
         denied_after_sign_in: None,
     };
-    auth.store().create_challenge(&challenge).await?;
+    // CRD-5: the new link ends the earlier reset links of the user.
+    store.replace_user_challenge(&challenge).await?;
     let message = PasswordReset {
         to,
         locale: cx.caller().locale.clone(),

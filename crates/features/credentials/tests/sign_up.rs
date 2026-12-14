@@ -301,6 +301,21 @@ impl CredentialStore for LosesTheRace {
     ) -> BoxFuture<'a, Result<Vec<pqauth_types::SessionId>, StoreError>> {
         self.0.complete_first_password(user, password, keep)
     }
+
+    fn replace_user_challenge<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.0.replace_user_challenge(challenge)
+    }
+
+    fn end_reset_links(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.0.end_reset_links(user, now)
+    }
 }
 
 #[test]

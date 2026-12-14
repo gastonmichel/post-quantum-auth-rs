@@ -564,6 +564,21 @@ impl CredentialStore for Hooked {
         }
         self.inner.complete_first_password(user, password, keep)
     }
+
+    fn replace_user_challenge<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.inner.replace_user_challenge(challenge)
+    }
+
+    fn end_reset_links(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.inner.end_reset_links(user, now)
+    }
 }
 
 /// Gives the challenge identifier and the token of the last `DeviceConfirmation` link.

@@ -711,6 +711,8 @@ impl CredentialStore for MemoryStore {
         }) {
             deny(sign_in, now);
         }
+        // CRD-5: the reset ends each other open reset link of the user.
+        expire_user_challenges(&mut state, user, ChallengePurpose::PasswordReset, now);
         let revoked: Vec<SessionId> = state
             .sessions
             .values()
@@ -796,6 +798,49 @@ impl CredentialStore for MemoryStore {
             state.sessions.remove(id);
         }
         ready(Ok(revoked))
+    }
+
+    fn replace_user_challenge<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        let mut state = self.lock();
+        let Some(user) = challenge.user_id else {
+            return ready(Err(StoreError::Constraint));
+        };
+        if !state.challenge_is_valid(challenge) {
+            return ready(Err(StoreError::Constraint));
+        }
+        expire_user_challenges(&mut state, user, challenge.purpose, challenge.created_at);
+        state.challenges.insert(challenge.id, challenge.clone());
+        ready(Ok(()))
+    }
+
+    fn end_reset_links(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        let mut state = self.lock();
+        expire_user_challenges(&mut state, user, ChallengePurpose::PasswordReset, now);
+        ready(Ok(()))
+    }
+}
+
+/// Ends at `now` each challenge of `user` with the purpose `purpose`, as the statement
+/// `user_challenges_expire.sql` does (CRD-4, CRD-5).
+fn expire_user_challenges(
+    state: &mut State,
+    user: UserId,
+    purpose: ChallengePurpose,
+    now: Timestamp,
+) {
+    for challenge in state
+        .challenges
+        .values_mut()
+        .filter(|c| c.user_id == Some(user) && c.purpose == purpose && c.expires_at > now)
+    {
+        challenge.expires_at = now;
     }
 }
 

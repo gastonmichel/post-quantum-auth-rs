@@ -277,7 +277,9 @@ impl CredentialLock for PasswordLock {
     fn lock<'a>(&'a self, cx: &'a Cx<'a>, user: UserId) -> BoxFuture<'a, Result<(), AuthError>> {
         Box::pin(async move {
             let at = now(cx.auth())?;
-            Ok(self.store.require_password_reset(user, at).await?)
+            self.store.require_password_reset(user, at).await?;
+            // CRD-5: the kernel sends a new reset link after the lock. The earlier links end.
+            Ok(self.store.end_reset_links(user, at).await?)
         })
     }
 }

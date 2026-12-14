@@ -908,3 +908,128 @@ pub async fn crd_6_complete_first_password_writes_the_password_and_revokes_the_o
     assert_eq!(store.find_password(bob.id).await, Ok(Some(password(5))));
     assert_eq!(sessions_and_devices(&case, bob.id).await, (1, 1));
 }
+
+/// A challenge of `user` with the purpose `purpose`, the identifier and the digest `n`, and
+/// the time of creation `created`.
+fn user_challenge(n: u8, user: UserId, purpose: ChallengePurpose, created: i64) -> Challenge {
+    Challenge {
+        purpose,
+        created_at: at(created),
+        ..challenge(n, Some(user))
+    }
+}
+
+/// Gives the expiry of the challenge `n` with the purpose `purpose`, also if it expired.
+async fn expiry_of<S: ConformanceStore>(case: &S, n: u8, purpose: ChallengePurpose) -> i64
+where
+    S::Store: CredentialStore,
+{
+    let found = case
+        .store()
+        .find_user_challenge(&digest(n), purpose)
+        .await
+        .unwrap()
+        .unwrap();
+    (found.expires_at.unix_micros() - at(0).unix_micros()) / 1_000_000
+}
+
+/// CRD-4, CRD-5, STO-3: one batch ends the earlier challenges of the user with the same
+/// purpose and writes the new challenge. The challenges of a different purpose or of a
+/// different user stay. A batch that fails writes no row.
+pub async fn crd_5_replace_user_challenge_leaves_one_open_challenge_of_the_user_and_purpose<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = fixtures::given_user(store, 1).await;
+    let bob = fixtures::given_user(store, 2).await;
+    let reset = ChallengePurpose::PasswordReset;
+    let verify = ChallengePurpose::EmailVerification;
+    store
+        .create_challenge(&user_challenge(1, ada.id, reset, 0))
+        .await
+        .unwrap();
+    store
+        .create_challenge(&user_challenge(2, ada.id, verify, 0))
+        .await
+        .unwrap();
+    store
+        .create_challenge(&user_challenge(3, bob.id, reset, 0))
+        .await
+        .unwrap();
+    let newest = user_challenge(4, ada.id, reset, 10);
+    store.replace_user_challenge(&newest).await.unwrap();
+    assert_eq!(expiry_of(&case, 1, reset).await, 10);
+    assert_eq!(expiry_of(&case, 2, verify).await, 600);
+    assert_eq!(expiry_of(&case, 3, reset).await, 600);
+    assert_eq!(expiry_of(&case, 4, reset).await, 600);
+    // The secret digest 4 exists. Thus the batch fails, and the newest challenge stays open.
+    let duplicate = Challenge {
+        id: fixtures::challenge_id(5),
+        ..user_challenge(4, ada.id, reset, 20)
+    };
+    assert_eq!(
+        store.replace_user_challenge(&duplicate).await,
+        Err(StoreError::Constraint)
+    );
+    assert_eq!(expiry_of(&case, 4, reset).await, 600);
+    let unknown = user_challenge(6, fixtures::user_id(9), reset, 20);
+    assert_eq!(
+        store.replace_user_challenge(&unknown).await,
+        Err(StoreError::Constraint)
+    );
+}
+
+/// CRD-5, SES-11: the statement ends each open reset link of the user, and no other
+/// challenge.
+pub async fn crd_5_end_reset_links_ends_the_reset_links_of_the_user_only<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = fixtures::given_user(store, 1).await;
+    let bob = fixtures::given_user(store, 2).await;
+    let reset = ChallengePurpose::PasswordReset;
+    let verify = ChallengePurpose::EmailVerification;
+    for (n, user, purpose) in [(1, ada.id, reset), (2, ada.id, verify), (3, bob.id, reset)] {
+        store
+            .create_challenge(&user_challenge(n, user, purpose, 0))
+            .await
+            .unwrap();
+    }
+    store.end_reset_links(ada.id, at(10)).await.unwrap();
+    assert_eq!(expiry_of(&case, 1, reset).await, 10);
+    assert_eq!(expiry_of(&case, 2, verify).await, 600);
+    assert_eq!(expiry_of(&case, 3, reset).await, 600);
+}
+
+/// CRD-5: a completed reset ends each other open reset link of the user.
+pub async fn crd_5_complete_password_reset_ends_each_other_reset_link_of_the_user<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store
+        .create_user_with_password(&ada, &password(5), at(5))
+        .await
+        .unwrap();
+    let (reset, _) = given_reset(&case, 1, ada.id).await;
+    let reset_purpose = ChallengePurpose::PasswordReset;
+    store
+        .create_challenge(&user_challenge(9, ada.id, reset_purpose, 0))
+        .await
+        .unwrap();
+    store
+        .complete_password_reset(reset.id, ada.id, &reset_password(), at(10))
+        .await
+        .unwrap();
+    assert_eq!(expiry_of(&case, 9, reset_purpose).await, 10);
+}

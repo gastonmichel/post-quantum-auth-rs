@@ -185,8 +185,9 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
     ///
     /// The batch claims the challenge at `now`, as `claim_challenge` does. Then it replaces
     /// the password of the user with `password`, or it writes a first password. Then it
-    /// writes the deny mark on each sign-in challenge of the user, as `deny_sign_ins` does.
-    /// Last, it deletes each session and each known device of the user.
+    /// writes the deny mark on each sign-in challenge of the user, as `deny_sign_ins` does,
+    /// and it ends each other open reset link of the user. Last, it deletes each session and
+    /// each known device of the user.
     ///
     /// Gives the identifiers of the deleted sessions. Gives `None` when the claim fails, and
     /// then the batch writes no row. If a step fails, the batch writes no row, and the
@@ -230,4 +231,23 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         password: &'a StoredPassword,
         keep: Option<SessionId>,
     ) -> BoxFuture<'a, Result<Vec<SessionId>, StoreError>>;
+
+    /// Makes the challenge `challenge` the only open challenge of its user with its purpose
+    /// (CRD-4, CRD-5). One batch (STO-3).
+    ///
+    /// The batch ends at `challenge.created_at` each earlier challenge of the user with the
+    /// same purpose. Then it writes the challenge. The challenge must have a user. Gives
+    /// [`StoreError::Constraint`] when the identifier or the secret digest exists or the user
+    /// does not exist. Then the batch writes no row.
+    fn replace_user_challenge<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
+
+    /// Ends at `now` each open reset link of the user `user` (CRD-5, SES-11). One statement.
+    fn end_reset_links(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>>;
 }

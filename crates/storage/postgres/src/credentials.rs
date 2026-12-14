@@ -9,7 +9,7 @@ use pqauth_crypto::password::PasswordHash;
 use pqauth_store_sql::rules::{normalized_email, purpose_from_text};
 use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
 
-use crate::challenges::{claim, deny_user_sign_ins};
+use crate::challenges::{claim, deny_user_sign_ins, insert_challenge};
 use crate::convert::{count, digest, id, optional_time, optional_timestamp, time, timestamp, uuid};
 use crate::devices::delete_user_devices;
 use crate::error::store_error;
@@ -359,6 +359,13 @@ impl CredentialStore for PgStore {
                 add_password(&mut *transaction, user, password).await?;
             }
             deny_user_sign_ins(&mut *transaction, user, now).await?;
+            expire_user_challenges(
+                &mut *transaction,
+                user,
+                ChallengePurpose::PasswordReset,
+                now,
+            )
+            .await?;
             let revoked = delete_user_sessions(&mut *transaction, user, None).await?;
             delete_user_devices(&mut *transaction, user).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
@@ -412,6 +419,43 @@ impl CredentialStore for PgStore {
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(revoked)
         })
+    }
+
+    fn replace_user_challenge<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            // One batch (CRD-4, CRD-5, STO-3): end the earlier challenges of the user with the
+            // same purpose, then write the challenge. A constraint violation drops the
+            // transaction, and no row changes.
+            let Some(user) = challenge.user_id else {
+                return Err(StoreError::Constraint);
+            };
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            expire_user_challenges(
+                &mut *transaction,
+                user,
+                challenge.purpose,
+                challenge.created_at,
+            )
+            .await?;
+            insert_challenge(&mut *transaction, challenge).await?;
+            transaction.commit().await.map_err(|e| store_error(&e))
+        })
+    }
+
+    fn end_reset_links(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        Box::pin(expire_user_challenges(
+            &self.pool,
+            user,
+            ChallengePurpose::PasswordReset,
+            now,
+        ))
     }
 }
 

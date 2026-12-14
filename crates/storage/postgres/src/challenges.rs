@@ -60,27 +60,7 @@ impl ChallengeStore for PgStore {
         &'a self,
         challenge: &'a Challenge,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
-        Box::pin(async move {
-            sqlx::query_file!(
-                "sql/kernel/challenge_create.sql",
-                uuid(challenge.id)?,
-                challenge.purpose.as_str(),
-                challenge.user_id.map(uuid).transpose()?,
-                challenge
-                    .secret_digest
-                    .as_ref()
-                    .map(|d| d.as_bytes().as_slice()),
-                i64::from(challenge.attempts),
-                i64::from(challenge.max_attempts),
-                time(challenge.created_at)?,
-                time(challenge.expires_at)?,
-                optional_time(challenge.consumed_at)?,
-            )
-            .execute(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(())
-        })
+        Box::pin(insert_challenge(&self.pool, challenge))
     }
 
     fn create_pending_sign_in<'a>(
@@ -195,6 +175,32 @@ impl ChallengeStore for PgStore {
 /// of the caller (ARC-6, STO-3). Gives `true` if this call won the claim.
 ///
 /// A batch of a feature that also claims a challenge calls it in its transaction (STO-2).
+/// Writes a challenge with no flow row, in the executor of the caller (ARC-6).
+pub(crate) async fn insert_challenge<'e>(
+    executor: impl PgExecutor<'e>,
+    challenge: &Challenge,
+) -> Result<(), StoreError> {
+    sqlx::query_file!(
+        "sql/kernel/challenge_create.sql",
+        uuid(challenge.id)?,
+        challenge.purpose.as_str(),
+        challenge.user_id.map(uuid).transpose()?,
+        challenge
+            .secret_digest
+            .as_ref()
+            .map(|d| d.as_bytes().as_slice()),
+        i64::from(challenge.attempts),
+        i64::from(challenge.max_attempts),
+        time(challenge.created_at)?,
+        time(challenge.expires_at)?,
+        optional_time(challenge.consumed_at)?,
+    )
+    .execute(executor)
+    .await
+    .map_err(|e| store_error(&e))?;
+    Ok(())
+}
+
 pub(crate) async fn claim<'e>(
     executor: impl PgExecutor<'e>,
     challenge: ChallengeId,
