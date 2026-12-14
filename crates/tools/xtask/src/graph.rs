@@ -352,13 +352,13 @@ const TESTKIT: &str = "pqauth-testkit";
 /// Finds each workspace crate with `pqauth-testkit` as a normal or a build dependency
 /// (WS-3).
 ///
-/// The testkit enables the password code. Thus only a test can use it. `xtask` and the
-/// testkit itself are the exceptions.
+/// The testkit enables the password code. Thus only a test can use it. `xtask` is the
+/// exception.
 #[must_use]
 pub fn testkit_dependencies(metadata: &Value) -> Vec<Violation> {
     members(metadata)
         .iter()
-        .filter(|member| member.name != TESTKIT && member.place != Place::Tool)
+        .filter(|member| member.place != Place::Tool)
         .filter(|member| {
             list(member.package, "dependencies")
                 .iter()
