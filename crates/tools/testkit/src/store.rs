@@ -501,6 +501,8 @@ impl UserStore for MemoryStore {
         ] {
             expire_user_challenges(state, id, link, at);
         }
+        // SES-11: the batch also marks each pending sign-in of the user.
+        deny_user_sign_ins(state, id, at);
         let revoked: Vec<SessionId> = state
             .sessions
             .values()
@@ -1038,11 +1040,28 @@ impl CredentialStore for MemoryStore {
         }
         // CRD-5: the batch also ends each open reset link of the user.
         expire_user_challenges(&mut state, user, ChallengePurpose::PasswordReset, now);
+        // SES-11: the batch also marks each pending sign-in of the user.
+        deny_user_sign_ins(&mut state, user, now);
         ready(Ok(EmailChangeStep::Applied {
             old,
             new: row.email,
             revoked,
         }))
+    }
+}
+
+/// Writes the deny mark on each sign-in challenge of `user` at `now`, as the statement
+/// `challenges_deny_user.sql` does (SES-11).
+fn deny_user_sign_ins(state: &mut State, user: UserId, now: Timestamp) {
+    for challenge in state.challenges.values_mut().filter(|c| {
+        c.user_id == Some(user)
+            && c.expires_at > now
+            && matches!(
+                c.purpose,
+                ChallengePurpose::SignInPending | ChallengePurpose::DeviceConfirmation
+            )
+    }) {
+        deny(challenge, now);
     }
 }
 

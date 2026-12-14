@@ -388,3 +388,63 @@ fn crd_6_a_user_with_no_old_address_gets_the_notice_at_the_new_address() {
     assert_eq!(notices[0].new_address.as_str(), NEW);
     assert_eq!(notices[0].cause, EmailChangeCause::User);
 }
+
+/// Starts a sign-in of the user 1 from a browser that is not a known device, and gives the
+/// browser, the challenge and the token of its confirmation link (SES-10).
+fn pending_confirmation(world: &World) -> (world::Browser, String, String) {
+    let mut attacker = world::Browser::default();
+    let body = serde_json::json!({"email": "user1@example.com", "password": GOOD}).to_string();
+    let response = attacker.post(world, SIGN_IN, &body);
+    assert_eq!(json(&response)["status"], "challenge_required");
+    let (challenge, token) = world::confirmation_link(world);
+    (attacker, challenge, token)
+}
+
+#[test]
+fn crd_6_set_email_ends_each_pending_device_confirmation() {
+    let world = World::new();
+    let user = world.password_user(1, GOOD);
+    let (mut attacker, challenge, token) = pending_confirmation(&world);
+    now_or_never(
+        world
+            .auth
+            .users()
+            .set_email(user, pqauth_types::Email::new(NEW)),
+    )
+    .unwrap()
+    .unwrap();
+    let response = world::confirm_device(&world, &mut attacker, &challenge, &token);
+    assert_eq!(
+        problem(&response),
+        (410, String::from("challenge_consumed")),
+        "{}",
+        world::text(&response)
+    );
+    assert!(attacker.cookie("__Host-pqauth.session").is_none());
+    assert_eq!(world.ports.store.session_count(user), 0);
+    assert_eq!(world.ports.store.devices(user).len(), 0);
+}
+
+#[test]
+fn crd_6_an_applied_email_change_ends_each_pending_device_confirmation() {
+    let world = World::new();
+    let user = world.password_user(1, GOOD);
+    let (mut attacker, challenge, token) = pending_confirmation(&world);
+    let mut browser = world.session_browser(user, 1);
+    browser.post(&world, CHANGE, &email_body(NEW));
+    let (verify, approve) = links(&world);
+    answer(&world, &approve.unwrap());
+    let response = answer(&world, &verify);
+    assert_eq!(json(&response), serde_json::json!({"status": "changed"}));
+    let response = world::confirm_device(&world, &mut attacker, &challenge, &token);
+    assert_eq!(
+        problem(&response),
+        (410, String::from("challenge_consumed")),
+        "{}",
+        world::text(&response)
+    );
+    assert!(attacker.cookie("__Host-pqauth.session").is_none());
+    // SES-6: only the session of the request stays.
+    assert_eq!(world.ports.store.session_count(user), 1);
+    assert_eq!(world.ports.store.devices(user).len(), 0);
+}

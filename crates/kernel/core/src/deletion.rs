@@ -195,10 +195,10 @@ impl Users<'_> {
     ///
     /// Call this function when the user lost the old mailbox and the application verified
     /// the user by its own means. One batch writes the address, ends each open link of an
-    /// email change, and deletes the sessions and the known devices of the user. Then the
-    /// kernel records the audit event `email_changed` and sends the `EmailChanged` notice to
-    /// the old address and to the new address. This function does not validate the text
-    /// of the address.
+    /// email change, ends each pending sign-in of the user, and deletes the sessions and the
+    /// known devices of the user. Then the kernel records the audit event `email_changed`
+    /// and sends the `EmailChanged` notice to the old address and to the new address. This
+    /// function does not validate the text of the address.
     ///
     /// # Errors
     ///

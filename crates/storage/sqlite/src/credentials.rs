@@ -567,6 +567,8 @@ impl CredentialStore for SqliteStore {
                 now,
             )
             .await?;
+            // SES-11: a pending sign-in or device confirmation stops in the same batch.
+            deny_user_sign_ins(&mut *transaction, user, now).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(EmailChangeStep::Applied {
                 old: row.old_email.map(Email::new),

@@ -321,7 +321,9 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
     /// `claim_challenge` does. When the other challenge of the change is also consumed, or
     /// the change has no other challenge, the batch applies the change. It writes the new
     /// address as verified at `now`, deletes the pending change, and deletes each session of
-    /// the user but the session of the change. The known devices stay.
+    /// the user but the session of the change. It also ends each open reset link of the
+    /// user, and it writes the deny mark of `deny_sign_ins` on each sign-in challenge of the
+    /// user (SES-11). The known devices stay.
     ///
     /// Gives [`StoreError::Constraint`] when a different user has the new address. Then the
     /// batch writes no row, and the link stays open.

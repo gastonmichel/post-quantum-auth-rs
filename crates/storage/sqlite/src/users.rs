@@ -7,6 +7,7 @@ use pqauth_store_sql::rules::normalized_email;
 use pqauth_types::{Email, SessionId, Timestamp, UserId};
 use sqlx::SqliteConnection;
 
+use crate::challenges::deny_user_sign_ins;
 use crate::convert::{id, optional_micros, optional_timestamp, text};
 use crate::devices::delete_user_devices;
 use crate::error::store_error;
@@ -155,6 +156,8 @@ impl UserStore for SqliteStore {
                 .execute(&mut *transaction)
                 .await
                 .map_err(|e| store_error(&e))?;
+            // SES-11: a pending sign-in or device confirmation stops in the same batch.
+            deny_user_sign_ins(&mut *transaction, user, at).await?;
             let revoked = delete_user_sessions(&mut *transaction, user, None).await?;
             delete_user_devices(&mut *transaction, user).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;

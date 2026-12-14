@@ -207,3 +207,52 @@ pub async fn crd_6_set_user_email_ends_each_open_reset_link_of_the_user<S: Confo
             .unwrap()
     );
 }
+
+/// SES-11, CRD-6, STO-3: the batch of `set_user_email` also writes the deny mark on each
+/// pending sign-in and each device confirmation of the user. Thus no claim wins after
+/// the batch. A sign-in challenge of a different user stays open.
+pub async fn crd_6_set_user_email_marks_each_sign_in_challenge_of_the_user<S: ConformanceStore>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let bob = user(2, Some("bob@example.com"));
+    store.create_user(&bob, at(0)).await.unwrap();
+    for (n, owner, purpose) in [
+        (1, ada.id, ChallengePurpose::SignInPending),
+        (2, ada.id, ChallengePurpose::DeviceConfirmation),
+        (3, bob.id, ChallengePurpose::DeviceConfirmation),
+    ] {
+        let link = Challenge {
+            purpose,
+            ..challenge(n, Some(owner))
+        };
+        store.create_challenge(&link).await.unwrap();
+    }
+    assert_eq!(
+        store
+            .set_user_email(ada.id, &Email::new("ada.new@example.com"), at(10))
+            .await,
+        Ok(Some(vec![]))
+    );
+    for n in [1, 2] {
+        assert!(
+            !store
+                .claim_challenge(challenge_id(n), at(11))
+                .await
+                .unwrap()
+        );
+        // The mark is the mark of a sign-in that did not complete.
+        assert_eq!(
+            store.deny_challenge(challenge_id(n), at(11)).await,
+            Ok(Some(false))
+        );
+    }
+    assert!(
+        store
+            .claim_challenge(challenge_id(3), at(11))
+            .await
+            .unwrap()
+    );
+}
