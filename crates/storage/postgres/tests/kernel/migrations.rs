@@ -7,8 +7,17 @@ use sqlx::{Executor as _, PgPool, Row as _};
 
 use crate::support::{TestDatabase, run};
 
-/// The committed description of the schema that the migrations make (QA-12).
-const SCHEMA_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/schema.txt");
+/// The committed description of the schema that the migrations make (QA-12). Each set of
+/// cargo features has its own file (STO-2). `schema.txt` is the set with each feature on.
+const SCHEMA_FILE: &str = if cfg!(all(feature = "credentials", feature = "passwordless")) {
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/schema.txt")
+} else if cfg!(feature = "credentials") {
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/schema-credentials.txt")
+} else if cfg!(feature = "passwordless") {
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/schema-passwordless.txt")
+} else {
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/schema-kernel.txt")
+};
 
 fn now() -> Timestamp {
     Timestamp::from_unix_micros(1_796_460_191_000_000).unwrap()
@@ -80,17 +89,15 @@ fn sto_7_a_new_database_and_a_database_that_got_each_migration_in_sequence_have_
         }
         let schema = describe(&at_once.pool().await, "public").await;
         assert_eq!(schema, describe(&in_sequence.pool().await, "public").await);
-        // The committed file is the schema with each cargo feature on (STO-2).
-        if cfg!(all(feature = "credentials", feature = "passwordless")) {
-            if std::env::var_os("PQAUTH_WRITE_SCHEMA").is_some() {
-                std::fs::write(SCHEMA_FILE, &schema).unwrap();
-            }
-            let committed = std::fs::read_to_string(SCHEMA_FILE).unwrap();
-            assert_eq!(
-                schema, committed,
-                "the schema is not the committed file. Set PQAUTH_WRITE_SCHEMA to write it again"
-            );
+        // Each set of cargo features compares its own committed file (STO-2).
+        if std::env::var_os("PQAUTH_WRITE_SCHEMA").is_some() {
+            std::fs::write(SCHEMA_FILE, &schema).unwrap();
         }
+        let committed = std::fs::read_to_string(SCHEMA_FILE).unwrap_or_default();
+        assert_eq!(
+            schema, committed,
+            "the schema is not the committed file. Set PQAUTH_WRITE_SCHEMA to write it again"
+        );
     });
 }
 
