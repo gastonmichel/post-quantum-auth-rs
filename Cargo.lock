@@ -1215,6 +1215,7 @@ dependencies = [
  "pqauth-mail",
  "pqauth-passwordless",
  "pqauth-types",
+ "serde_json",
 ]
 
 [[package]]
