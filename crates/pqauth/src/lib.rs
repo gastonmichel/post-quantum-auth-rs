@@ -1,6 +1,46 @@
 //! The facade of pqauth: the builder, the cargo features and the re-exports.
 //!
-//! This crate gives the kernel API that an application uses (WS-3).
+//! An application depends on `pqauth` and on one adapter (WS-3). This crate gives the
+//! kernel API that the application uses. Each facade feature enables one crate, and no
+//! feature is on by default. Thus `Cargo.toml` shows the full surface of pqauth:
+//!
+//! ```toml
+//! [dependencies]
+//! pqauth = { version = "0.1", features = ["credentials", "two-factor", "tokens", "postgres"] }
+//! pqauth-axum = "0.1"
+//! pqauth-runtime-tokio = "0.1"
+//! ```
+//!
+//! The features `two-factor` and `tokens` come in a later change. At this time, the
+//! facade has these features:
+//!
+//! | Feature | Adds | Path |
+//! |---|---|---|
+//! | `credentials` | `pqauth-credentials` | `pqauth::credentials` |
+//! | `postgres` | `pqauth-store-postgres`, with the SQL of each enabled feature | `pqauth::store::postgres` |
+//! | `sqlite` | `pqauth-store-sqlite`, with the SQL of each enabled feature | `pqauth::store::sqlite` |
+//!
+//! The facade enables each feature in the selected store crate (STO-2). Thus the
+//! application lists each feature one time. pqauth has no TLS feature (STO-1). The
+//! application makes the pool, and it selects the TLS feature of sqlx in its own manifest.
+//!
+//! Start the builder with [`builder`]. If no feature gives a sign-in method, `build`
+//! gives an error that names the features:
+//!
+//! ```ignore
+//! use pqauth::credentials::{Credentials, CredentialsConfig};
+//! use pqauth::store::postgres::PgStore;
+//!
+//! let auth = pqauth::builder()
+//!     .base_url("https://app.example.com")?
+//!     .keyring(keyring)
+//!     .store(PgStore::new(pool.clone()))
+//!     .runtime(TokioRuntime::new())
+//!     .mailer(mailer)
+//!     .counters_sql(PgStore::new(pool.clone()))
+//!     .feature(Credentials::new(CredentialsConfig::default(), PgStore::new(pool)))
+//!     .build()?;
+//! ```
 
 pub use pqauth_core::*;
 
