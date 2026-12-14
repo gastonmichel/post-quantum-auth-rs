@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Replaces the password of a user only if the row did not change after the read of the\n-- caller (CRD-6, SES-11). The stored hash must be the old hash, and the row must have no\n-- reset mark. Thus a concurrent reset or deny wins.\n-- Parameters: ? the PHC string, ? the pepper version, ? reset_required_at,\n-- ? updated_at, ? the user, ? the old PHC string.\nUPDATE pqauth_passwords\nSET hash = ?, pepper_version = ?, reset_required_at = ?, updated_at = ?\nWHERE user_id = ? AND hash = ? AND reset_required_at IS NULL\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "97ab7ed5ee950ad025b55f7fc1e911226d8f3a29f59c113488a8ff527d1e198e"
+}

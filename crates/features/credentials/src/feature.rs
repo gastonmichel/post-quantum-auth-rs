@@ -2,18 +2,25 @@
 
 use std::sync::Arc;
 
-use pqauth_core::contracts::Contracts;
+use pqauth_core::contracts::{Contracts, CredentialLock};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
 use pqauth_core::{AuthError, Cx, ErrorCode};
+use pqauth_types::UserId;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::change::{ChangePassword, SetPassword, change_password, set_password};
 use crate::config::CredentialsConfig;
+use crate::reset::{
+    CheckReset, RequestReset, ResetPassword, check_reset, request_reset, reset_password,
+};
+use crate::sign_in::{SignIn, sign_in};
 use crate::sign_up::{SignUp, sign_up};
 use crate::store::CredentialStore;
+use crate::support::now;
 use crate::verify::{VerifyEmailAddress, verify_email};
 
 /// The credentials feature: password sign-up and email verification (CRD-1, CRD-4).
@@ -32,7 +39,7 @@ impl Credentials {
     }
 }
 
-static ROUTES: [Route; 2] = [
+static ROUTES: [Route; 8] = [
     Route {
         method: Method::Post,
         path: "/v1/sign-up/password",
@@ -70,6 +77,126 @@ static ROUTES: [Route; 2] = [
             )
         },
     },
+    Route {
+        method: Method::Post,
+        path: "/v1/sign-in/password",
+        operation: SignIn::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Credential,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<SignIn>(
+                "Signs in with an email address and a password.",
+                &[
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::InvalidCredentials,
+                    ErrorCode::EmailNotVerified,
+                    ErrorCode::HandoffRequired,
+                    ErrorCode::RateLimited,
+                    ErrorCode::Unavailable,
+                ],
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/password/reset-request",
+        operation: RequestReset::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Send,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<RequestReset>(
+                "Asks for a password reset link. The response does not show if the address has an account.",
+                &[ErrorCode::ValidationFailed, ErrorCode::RateLimited],
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/password/reset-check",
+        operation: CheckReset::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Token,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<CheckReset>(
+                "Checks a password reset token and does not close it.",
+                &[
+                    ErrorCode::InvalidToken,
+                    ErrorCode::ChallengeConsumed,
+                    ErrorCode::ChallengeExpired,
+                    ErrorCode::RateLimited,
+                ],
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/password/reset",
+        operation: ResetPassword::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Token,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<ResetPassword>(
+                "Sets a new password with a reset token, and revokes each session.",
+                &[
+                    ErrorCode::InvalidToken,
+                    ErrorCode::ChallengeConsumed,
+                    ErrorCode::ChallengeExpired,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::RateLimited,
+                ],
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/password/change",
+        operation: ChangePassword::ID,
+        input: InputSource::Json,
+        requires: Requirement::FreshSession,
+        rate_class: RateClass::Credential,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<ChangePassword>(
+                "Changes the password, revokes the other sessions and rotates the session token.",
+                &[
+                    ErrorCode::Unauthenticated,
+                    ErrorCode::ReauthenticationRequired,
+                    ErrorCode::InvalidCredentials,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::RateLimited,
+                ],
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/password/set",
+        operation: SetPassword::ID,
+        input: InputSource::Json,
+        requires: Requirement::FreshSession,
+        rate_class: RateClass::Credential,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<SetPassword>(
+                "Sets a first password for an account that has no password.",
+                &[
+                    ErrorCode::Unauthenticated,
+                    ErrorCode::ReauthenticationRequired,
+                    ErrorCode::AlreadyExists,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::RateLimited,
+                ],
+            )
+        },
+    },
 ];
 
 impl Feature for Credentials {
@@ -81,7 +208,12 @@ impl Feature for Credentials {
         &ROUTES
     }
 
-    fn contracts(&self, _reg: &mut Contracts) {}
+    fn contracts(&self, reg: &mut Contracts) {
+        // ARC-5, SES-11: a deny makes the password unusable until a reset.
+        reg.credential_lock(Arc::new(PasswordLock {
+            store: Arc::clone(&self.store),
+        }));
+    }
 
     fn call<'a>(
         &'a self,
@@ -100,6 +232,24 @@ impl Feature for Credentials {
                     let reply = verify_email(cx, &self.config, store, decode(input)?).await?;
                     encode(reply)
                 }
+                SignIn::ID => {
+                    let reply = sign_in(cx, &self.config, store, decode(input)?).await?;
+                    encode(reply)
+                }
+                RequestReset::ID => encode(request_reset(cx, &self.store, &decode(input)?)?),
+                CheckReset::ID => encode(check_reset(cx, store, &decode(input)?).await?),
+                ResetPassword::ID => {
+                    let reply = reset_password(cx, &self.config, store, decode(input)?).await?;
+                    encode(reply)
+                }
+                ChangePassword::ID => {
+                    let reply = change_password(cx, &self.config, store, decode(input)?).await?;
+                    encode(reply)
+                }
+                SetPassword::ID => {
+                    let reply = set_password(cx, &self.config, store, decode(input)?).await?;
+                    encode(reply)
+                }
                 _ => Err(AuthError::new(ErrorCode::NotFound)),
             }
         })
@@ -111,6 +261,24 @@ impl Feature for Credentials {
 
     fn sets_passwords(&self) -> bool {
         true
+    }
+
+    fn holds_first_factor(&self) -> bool {
+        true
+    }
+}
+
+/// The `CredentialLock` contract of the password (ARC-5, SES-11).
+struct PasswordLock {
+    store: Arc<dyn CredentialStore>,
+}
+
+impl CredentialLock for PasswordLock {
+    fn lock<'a>(&'a self, cx: &'a Cx<'a>, user: UserId) -> BoxFuture<'a, Result<(), AuthError>> {
+        Box::pin(async move {
+            let at = now(cx.auth())?;
+            Ok(self.store.require_password_reset(user, at).await?)
+        })
     }
 }
 

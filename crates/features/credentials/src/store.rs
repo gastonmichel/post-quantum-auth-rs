@@ -3,12 +3,12 @@
 //! The feature holds no SQL. Each store crate implements this trait with its
 //! own SQL files. Each method is one statement or one batch (STO-3).
 
-use pqauth_core::challenge::Challenge;
+use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
 use pqauth_crypto::password::PasswordHash;
-use pqauth_types::{Email, Timestamp, UserId};
+use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
 
 /// The flow row of a sign-up that waits for the verification of its address
 /// (STO-12, the table `pqauth_pending_sign_ups`).
@@ -104,4 +104,98 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         &self,
         user: UserId,
     ) -> BoxFuture<'_, Result<Option<StoredPassword>, StoreError>>;
+
+    /// Writes the password of the user `user`, who has no password. One statement (CRD-6).
+    ///
+    /// Gives [`StoreError::Constraint`] when the user has a password or does not exist.
+    /// Then the statement writes no row.
+    fn create_password<'a>(
+        &'a self,
+        user: UserId,
+        password: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
+
+    /// Marks the password of the user `user` as not usable until a reset (SES-11, ARC-5).
+    /// One statement.
+    ///
+    /// The statement keeps an earlier mark. Thus a second call changes nothing. A user
+    /// with no password gets no row.
+    fn require_password_reset(
+        &self,
+        user: UserId,
+        at: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>>;
+
+    /// Replaces the password hash `old` of the user `user` with the hash of `new` (CRY-9).
+    /// One conditional statement.
+    ///
+    /// The statement writes the hash, the pepper version and the time of `new`. It keeps
+    /// `reset_required_at`. It changes the row only if the stored hash is `old`. Thus a
+    /// concurrent change of the password wins. Gives `true` if the statement wrote the row.
+    fn rehash_password<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a PasswordHash,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
+    /// Finds the challenge with the secret digest `digest` and the purpose `purpose`, for a
+    /// user that is not deleted (STO-19). One statement.
+    ///
+    /// A challenge with no user is not found. Gives the row also if it expired or a caller
+    /// consumed it. The flows of this method have no flow row (STO-12).
+    fn find_user_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        purpose: ChallengePurpose,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>>;
+
+    /// Marks the address of the user `user` as verified at `at` (CRD-4, SES-11). One
+    /// statement. The statement keeps an earlier time, and it changes no deleted user
+    /// (STO-19).
+    fn mark_email_verified(
+        &self,
+        user: UserId,
+        at: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>>;
+
+    /// Replaces the password of the user `user` with `new`, and writes its reset mark
+    /// (CRD-5, CRD-6). One statement. Gives `false` if the user has no password row.
+    fn replace_password<'a>(
+        &'a self,
+        user: UserId,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
+    /// Replaces the password hash `old` of the user `user` with `new` (CRD-6, SES-11). One
+    /// conditional statement.
+    ///
+    /// The statement changes the row only if the stored hash is `old` and the row has no
+    /// reset mark. Thus a concurrent reset or deny wins. Gives `true` if the statement
+    /// wrote the row.
+    fn replace_unchanged_password<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a PasswordHash,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
+    /// Completes the password reset of the challenge `challenge` for the user `user` (CRD-5,
+    /// SES-6, SES-11). One batch (STO-3).
+    ///
+    /// The batch claims the challenge at `now`, as `claim_challenge` does. Then it replaces
+    /// the password of the user with `password`, or it writes a first password. Then it
+    /// writes the deny mark on each sign-in challenge of the user, as `deny_sign_ins` does.
+    /// Last, it deletes each session and each known device of the user.
+    ///
+    /// Gives the identifiers of the deleted sessions. Gives `None` when the claim fails, and
+    /// then the batch writes no row. If a step fails, the batch writes no row, and the
+    /// challenge stays open.
+    fn complete_password_reset<'a>(
+        &'a self,
+        challenge: ChallengeId,
+        user: UserId,
+        password: &'a StoredPassword,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>>;
 }

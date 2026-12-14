@@ -15,4 +15,5 @@ mod deletion;
 mod maintenance;
 mod migrations;
 mod purge;
+mod scenarios;
 mod support;

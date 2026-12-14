@@ -12,4 +12,5 @@ mod conformance;
 mod counter_conformance;
 mod migrations;
 mod purge;
+mod scenarios;
 mod support;

@@ -3,19 +3,31 @@
 #![allow(dead_code, unreachable_pub)]
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use http::header::{CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE};
 use http::{Method, Request, Response};
 use pqauth_codec::cookie::SetCookie;
 use pqauth_codec::origin::TrustedOrigins;
 use pqauth_core::Auth;
+use pqauth_core::challenge::{Challenge, ChallengePurpose};
+use pqauth_core::device::{DEVICE_COOKIE, DeviceStore as _, KnownDevice};
 use pqauth_core::mail::OutboundEmail;
+use pqauth_core::ports::BoxFuture;
+use pqauth_core::ports::Clock as _;
+use pqauth_core::session::{
+    AuthMethod, MethodRecord, Session, SessionRows, SessionStore as _, Strength,
+};
+use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
+use pqauth_credentials::store::{CredentialStore, PendingSignUp, StoredPassword};
 use pqauth_credentials::{Credentials, CredentialsConfig};
-use pqauth_crypto::password::Argon2Params;
+use pqauth_crypto::password::{Argon2Params, PasswordHash};
+use pqauth_crypto::token::{self, TokenKind};
 use pqauth_http::{AuthService, Buffered, ClientAddressSource, PeerAddress};
-use pqauth_testkit::{TestPorts, fixtures, now_or_never};
-use pqauth_types::{Email, Timestamp, UserId};
+use pqauth_testkit::{FakeEntropy, TestPorts, fixtures, now_or_never};
+use pqauth_types::{DeviceId, Email, Secret, SessionId, Timestamp, UserId};
 
 /// The address of the test client.
 pub const CLIENT: &str = "192.0.2.10";
@@ -58,6 +70,34 @@ impl World {
         )
         .build()
         .unwrap();
+        let service = AuthService::builder(auth.clone())
+            .client_address(ClientAddressSource::Socket)
+            .bearer_transport(TrustedOrigins::default())
+            .build()
+            .unwrap();
+        Self {
+            ports,
+            auth,
+            service,
+        }
+    }
+
+    /// A world with the default configuration, in which `runtime` makes the runtime from
+    /// the fake ports.
+    pub fn with_runtime<R: pqauth_core::Runtime + 'static>(
+        runtime: impl FnOnce(&TestPorts) -> R,
+    ) -> Self {
+        let ports = TestPorts::new();
+        let mut config = CredentialsConfig::default();
+        config.argon2 = SMALL;
+        let feature = Credentials::new(config, ports.store.clone());
+        let auth = pqauth_testkit::builder(&ports)
+            .unwrap()
+            .runtime(runtime(&ports))
+            .no_breach_check()
+            .feature(feature)
+            .build()
+            .unwrap();
         let service = AuthService::builder(auth.clone())
             .client_address(ClientAddressSource::Socket)
             .bearer_transport(TrustedOrigins::default())
@@ -119,9 +159,123 @@ impl World {
         id
     }
 
+    /// Writes the user `n` as [`World::user`] does, with the password `password`.
+    pub fn password_user(&self, n: u8, password: &str) -> UserId {
+        let id = self.user(n);
+        let hash = pqauth_crypto::password::hash(
+            &SMALL,
+            &Secret::new(password.to_owned()),
+            None,
+            &self.ports.entropy(),
+        )
+        .unwrap();
+        let row = StoredPassword {
+            hash,
+            pepper_version: None,
+            reset_required_at: None,
+            updated_at: self.now(),
+        };
+        now_or_never(self.ports.store.create_password(id, &row))
+            .unwrap()
+            .unwrap();
+        id
+    }
+
+    /// Writes the user `n` with the password `password` and an address that is not verified.
+    pub fn unverified_password_user(&self, n: u8, password: &str) -> UserId {
+        let id = self.password_user(n, password);
+        self.ports.store.insert_user(User {
+            id,
+            email: Some(Email::new(format!("user{n}@example.com"))),
+            email_verified_at: None,
+            name: Some(format!("User {n}")),
+        });
+        id
+    }
+
+    /// Gives the time of the fake clock.
+    pub fn now(&self) -> Timestamp {
+        let micros = i64::try_from(self.ports.clock.now().as_micros()).unwrap();
+        Timestamp::from_unix_micros(micros).unwrap()
+    }
+
+    /// Gives a browser with a known-device token for `user` (SES-10).
+    pub fn known_browser(&self, user: UserId, n: u8) -> Browser {
+        let parsed = token::generate(
+            TokenKind::KnownDevice,
+            &FakeEntropy::with_seed(u64::from(n)),
+        )
+        .unwrap();
+        let token = parsed.expose_secret().to_owned();
+        let now = self.now();
+        let device = KnownDevice {
+            id: DeviceId::new(now, [n; 10]).unwrap(),
+            user_id: user,
+            token_digest: token::digest(&parsed),
+            label: None,
+            ip: None,
+            created_at: now,
+            last_used_at: now,
+            expires_at: Timestamp::from_unix_micros(now.unix_micros() + 86_400_000_000).unwrap(),
+            skip_second_factor_until: None,
+        };
+        now_or_never(self.ports.store.create_device(&device))
+            .unwrap()
+            .unwrap();
+        let mut browser = Browser::default();
+        browser.cookies.insert(String::from(DEVICE_COOKIE), token);
+        browser
+    }
+
+    /// Gives a browser with a fresh session of `user`, with the method `password` (SES-5).
+    /// The session row comes directly from the store.
+    pub fn session_browser(&self, user: UserId, n: u8) -> Browser {
+        let parsed = token::generate(
+            TokenKind::Session,
+            &FakeEntropy::with_seed(1_000 + u64::from(n)),
+        )
+        .unwrap();
+        let now = self.now();
+        let later = Timestamp::from_unix_micros(now.unix_micros() + 86_400_000_000).unwrap();
+        let session = Session {
+            id: SessionId::new(now, [n; 10]).unwrap(),
+            user_id: user,
+            created_at: now,
+            last_seen_at: now,
+            idle_expires_at: later,
+            absolute_expires_at: later,
+            authenticated_at: now,
+            assurance: 1,
+            fresh_assurance: 1,
+            classical: false,
+            persistent: true,
+            ip: None,
+            user_agent: None,
+        };
+        let rows = SessionRows {
+            session,
+            token_digest: token::digest(&parsed),
+            methods: vec![MethodRecord {
+                method: AuthMethod::Password,
+                strength: Strength::Symmetric,
+                at: now,
+            }],
+        };
+        now_or_never(self.ports.store.create_session(&rows))
+            .unwrap()
+            .unwrap();
+        let mut browser = Browser::default();
+        browser.cookies.insert(
+            String::from("__Host-pqauth.session"),
+            parsed.expose_secret().to_owned(),
+        );
+        browser
+    }
+
     /// Runs the spawned tasks, and gives the messages of the outbox.
     pub fn messages(&self) -> Vec<OutboundEmail> {
-        self.ports.spawner.run_until_idle();
+        // A task can spawn a task, for example the mail of a reset request (CRD-5).
+        while self.ports.spawner.run_until_idle() > 0 {}
         self.ports.outbox.messages()
     }
 
@@ -207,4 +361,211 @@ pub fn problem(response: &Response<Buffered>) -> (u16, String) {
         .unwrap_or_default()
         .to_owned();
     (response.status().as_u16(), code)
+}
+
+/// The hook of [`Hooked`]: it gets the memory store and the user.
+pub type PasswordHook = Box<dyn Fn(&pqauth_testkit::MemoryStore, UserId) + Send + Sync + 'static>;
+
+/// A store that runs a hook after each read of a password. The hook gets the memory
+/// store and the user. Thus a test can change the row between the read and the write of
+/// a flow, as a concurrent request does.
+///
+/// While `fail_password_writes` is `true`, each write of a password gives
+/// `StoreError::Unavailable` and writes no row, as a database that stops does.
+pub struct Hooked {
+    pub inner: pqauth_testkit::MemoryStore,
+    pub after_find_password: PasswordHook,
+    pub fail_password_writes: Arc<AtomicBool>,
+}
+
+impl Hooked {
+    pub fn new(
+        inner: pqauth_testkit::MemoryStore,
+        hook: impl Fn(&pqauth_testkit::MemoryStore, UserId) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            inner,
+            after_find_password: Box::new(hook),
+            fail_password_writes: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// A store with no hook, in which the password writes fail while `switch` is `true`.
+    pub fn failing(inner: pqauth_testkit::MemoryStore, switch: Arc<AtomicBool>) -> Self {
+        Self {
+            inner,
+            after_find_password: Box::new(|_, _| {}),
+            fail_password_writes: switch,
+        }
+    }
+
+    fn fails(&self) -> bool {
+        self.fail_password_writes.load(Ordering::SeqCst)
+    }
+}
+
+impl CredentialStore for Hooked {
+    fn find_user_by_email<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<User>, StoreError>> {
+        self.inner.find_user_by_email(email)
+    }
+
+    fn create_pending_sign_up<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        pending: &'a PendingSignUp,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.inner.create_pending_sign_up(challenge, pending)
+    }
+
+    fn replace_pending_sign_up<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        pending: &'a PendingSignUp,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.inner.replace_pending_sign_up(challenge, pending)
+    }
+
+    fn find_pending_sign_up<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, PendingSignUp)>, StoreError>> {
+        self.inner.find_pending_sign_up(digest)
+    }
+
+    fn expire_pending_sign_ups<'a>(
+        &'a self,
+        email: &'a Email,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.inner.expire_pending_sign_ups(email, now)
+    }
+
+    fn create_user_with_password<'a>(
+        &'a self,
+        user: &'a User,
+        password: &'a StoredPassword,
+        created_at: Timestamp,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.inner
+            .create_user_with_password(user, password, created_at)
+    }
+
+    fn find_password(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<Option<StoredPassword>, StoreError>> {
+        let found = now_or_never(self.inner.find_password(user)).unwrap();
+        (self.after_find_password)(&self.inner, user);
+        Box::pin(async move { found })
+    }
+
+    fn create_password<'a>(
+        &'a self,
+        user: UserId,
+        password: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        if self.fails() {
+            return Box::pin(async { Err(StoreError::Unavailable) });
+        }
+        self.inner.create_password(user, password)
+    }
+
+    fn require_password_reset(
+        &self,
+        user: UserId,
+        at: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.inner.require_password_reset(user, at)
+    }
+
+    fn rehash_password<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a PasswordHash,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        self.inner.rehash_password(user, old, new)
+    }
+
+    fn find_user_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        purpose: ChallengePurpose,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+        self.inner.find_user_challenge(digest, purpose)
+    }
+
+    fn mark_email_verified(
+        &self,
+        user: UserId,
+        at: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.inner.mark_email_verified(user, at)
+    }
+
+    fn replace_password<'a>(
+        &'a self,
+        user: UserId,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        if self.fails() {
+            return Box::pin(async { Err(StoreError::Unavailable) });
+        }
+        self.inner.replace_password(user, new)
+    }
+
+    fn replace_unchanged_password<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a pqauth_crypto::password::PasswordHash,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        self.inner.replace_unchanged_password(user, old, new)
+    }
+
+    fn complete_password_reset<'a>(
+        &'a self,
+        challenge: pqauth_types::ChallengeId,
+        user: UserId,
+        password: &'a StoredPassword,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<Vec<pqauth_types::SessionId>>, StoreError>> {
+        if self.fails() {
+            return Box::pin(async { Err(StoreError::Unavailable) });
+        }
+        self.inner
+            .complete_password_reset(challenge, user, password, now)
+    }
+}
+
+/// Gives the challenge identifier and the token of the last `DeviceConfirmation` link.
+pub fn confirmation_link(world: &World) -> (String, String) {
+    let messages = world.messages();
+    let Some(OutboundEmail::DeviceConfirmation(message)) = messages.last() else {
+        panic!("the outbox has no DeviceConfirmation message: {messages:?}");
+    };
+    let query = message.link.split_once('?').unwrap().1;
+    let value = |name: &str| {
+        query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(&format!("{name}=")))
+            .unwrap()
+            .to_owned()
+    };
+    (value("challenge"), value("token"))
+}
+
+/// Answers the device confirmation `challenge` with the link token `token` from `browser`
+/// (SES-10).
+pub fn confirm_device(
+    world: &World,
+    browser: &mut Browser,
+    challenge: &str,
+    token: &str,
+) -> Response<Buffered> {
+    let body = serde_json::json!({"method": "device_confirmation", "token": token}).to_string();
+    browser.post(world, &format!("/v1/challenges/{challenge}/verify"), &body)
 }

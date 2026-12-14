@@ -8,12 +8,16 @@ use pqauth_core::{
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::store::StoreError;
+use pqauth_core::user::User;
 use pqauth_credentials::store::{CredentialStore, PendingSignUp, StoredPassword};
 use pqauth_crypto::password::PasswordHash;
-use pqauth_types::{Email, PrincipalId};
+use pqauth_types::{Email, PrincipalId, UserId};
 
 use super::ConformanceStore;
-use super::fixtures::{assert_same_challenge, at, before_1970, challenge, digest, user};
+use super::fixtures::{
+    self, assert_same_challenge, at, before_1970, challenge, device, digest, given_pending,
+    read_challenge, rows, session, session_id, user,
+};
 use super::join::join_all;
 
 /// A challenge of a sign-up: it has no user, and its purpose is `email_verification`.
@@ -402,4 +406,384 @@ where
     // A new user with the same identifier has no password.
     store.create_user(&ada, at(7)).await.unwrap();
     assert_eq!(store.find_password(ada.id).await, Ok(None));
+}
+
+/// CRD-6: a user with no password gets a first password. A second password and an
+/// unknown user are refused, and the first password stays.
+pub async fn crd_6_create_password_writes_only_a_first_password<S: ConformanceStore>(case: S)
+where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    assert_eq!(store.find_password(ada.id).await, Ok(None));
+    store.create_password(ada.id, &password(5)).await.unwrap();
+    assert_eq!(store.find_password(ada.id).await, Ok(Some(password(5))));
+    assert_eq!(
+        store.create_password(ada.id, &password(9)).await,
+        Err(StoreError::Constraint)
+    );
+    assert_eq!(store.find_password(ada.id).await, Ok(Some(password(5))));
+    let unknown = user(2, None);
+    assert_eq!(
+        store.create_password(unknown.id, &password(5)).await,
+        Err(StoreError::Constraint)
+    );
+}
+
+/// SES-11, ARC-5: the mark of a forced reset keeps its first time, and a user with no
+/// password gets no row.
+pub async fn ses_11_require_password_reset_keeps_the_first_mark<S: ConformanceStore>(case: S)
+where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    let row = StoredPassword {
+        reset_required_at: None,
+        ..password(5)
+    };
+    store
+        .create_user_with_password(&ada, &row, at(5))
+        .await
+        .unwrap();
+    store.require_password_reset(ada.id, at(7)).await.unwrap();
+    store.require_password_reset(ada.id, at(9)).await.unwrap();
+    let found = store.find_password(ada.id).await.unwrap().unwrap();
+    assert_eq!(found.reset_required_at, Some(at(7)));
+    assert_eq!(found.hash, row.hash);
+    let bob = user(2, None);
+    store.create_user(&bob, at(0)).await.unwrap();
+    store.require_password_reset(bob.id, at(7)).await.unwrap();
+    assert_eq!(store.find_password(bob.id).await, Ok(None));
+}
+
+/// CRY-9: a new hash replaces the old hash and keeps the reset mark. A stale old hash
+/// writes nothing.
+pub async fn cry_9_rehash_password_replaces_only_the_expected_hash<S: ConformanceStore>(case: S)
+where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store
+        .create_user_with_password(&ada, &password(5), at(5))
+        .await
+        .unwrap();
+    let new = StoredPassword {
+        hash: PasswordHash::from_phc("$argon2id$v=19$m=16,t=1,p=1$c2FsdHNhbHQ$bmV3aGFzaG5ld2hhc2g"),
+        pepper_version: None,
+        reset_required_at: None,
+        updated_at: at(9),
+    };
+    let stale =
+        PasswordHash::from_phc("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$c3RhbGVzdGFsZXN0YWxl");
+    assert_eq!(store.rehash_password(ada.id, &stale, &new).await, Ok(false));
+    assert_eq!(store.find_password(ada.id).await, Ok(Some(password(5))));
+    assert_eq!(
+        store.rehash_password(ada.id, &password(5).hash, &new).await,
+        Ok(true)
+    );
+    let expected = StoredPassword {
+        reset_required_at: password(5).reset_required_at,
+        ..new
+    };
+    assert_eq!(store.find_password(ada.id).await, Ok(Some(expected)));
+}
+
+/// STO-12, STO-19: a challenge of a user is found by its digest and its purpose. A
+/// different purpose, a challenge with no user and a deleted user give `None`.
+pub async fn crd_5_find_user_challenge_gives_the_challenge_of_a_live_user<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let reset = Challenge {
+        purpose: ChallengePurpose::PasswordReset,
+        consumed_at: Some(at(3)),
+        ..challenge(1, Some(ada.id))
+    };
+    store.create_challenge(&reset).await.unwrap();
+    store.create_challenge(&sign_up_challenge(2)).await.unwrap();
+    let found = store
+        .find_user_challenge(&digest(1), ChallengePurpose::PasswordReset)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_same_challenge(&found, &reset);
+    assert!(
+        store
+            .find_user_challenge(&digest(1), ChallengePurpose::EmailVerification)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .find_user_challenge(&digest(2), ChallengePurpose::EmailVerification)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    case.mark_user_deleted(ada.id, at(4)).await;
+    assert!(
+        store
+            .find_user_challenge(&digest(1), ChallengePurpose::PasswordReset)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+/// CRD-4: the mark keeps an earlier time.
+pub async fn crd_4_mark_email_verified_keeps_an_earlier_time<S: ConformanceStore>(case: S)
+where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = User {
+        email_verified_at: None,
+        ..user(1, Some("ada@example.com"))
+    };
+    store.create_user(&ada, at(0)).await.unwrap();
+    store.mark_email_verified(ada.id, at(5)).await.unwrap();
+    store.mark_email_verified(ada.id, at(9)).await.unwrap();
+    let found = store.find_user(ada.id).await.unwrap().unwrap();
+    assert_eq!(found.email_verified_at, Some(at(5)));
+}
+
+/// CRD-5, CRD-6: a new password replaces each column of the row, also the reset mark. A
+/// user with no password row gets `false` and no row.
+pub async fn crd_5_replace_password_replaces_the_row_of_the_user<S: ConformanceStore>(case: S)
+where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store
+        .create_user_with_password(&ada, &password(5), at(5))
+        .await
+        .unwrap();
+    let new = StoredPassword {
+        hash: PasswordHash::from_phc("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$bmV3aGFzaG5ld2hhc2g"),
+        pepper_version: None,
+        reset_required_at: None,
+        updated_at: at(9),
+    };
+    assert_eq!(store.replace_password(ada.id, &new).await, Ok(true));
+    assert_eq!(store.find_password(ada.id).await, Ok(Some(new.clone())));
+    let bob = user(2, None);
+    store.create_user(&bob, at(0)).await.unwrap();
+    assert_eq!(store.replace_password(bob.id, &new).await, Ok(false));
+    assert_eq!(store.find_password(bob.id).await, Ok(None));
+}
+
+/// CRD-6, SES-11: a new password replaces the row only if the stored hash is the old hash
+/// and the row has no reset mark. A stale hash and a reset mark write nothing.
+pub async fn crd_6_replace_unchanged_password_needs_the_hash_that_the_flow_read<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    let unmarked = StoredPassword {
+        reset_required_at: None,
+        ..password(5)
+    };
+    store
+        .create_user_with_password(&ada, &unmarked, at(5))
+        .await
+        .unwrap();
+    let new = StoredPassword {
+        hash: PasswordHash::from_phc("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$bmV3aGFzaG5ld2hhc2g"),
+        pepper_version: None,
+        reset_required_at: None,
+        updated_at: at(9),
+    };
+    let stale =
+        PasswordHash::from_phc("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$c3RhbGVzdGFsZXN0YWxl");
+    assert_eq!(
+        store.replace_unchanged_password(ada.id, &stale, &new).await,
+        Ok(false)
+    );
+    assert_eq!(
+        store.find_password(ada.id).await,
+        Ok(Some(unmarked.clone()))
+    );
+    store.require_password_reset(ada.id, at(7)).await.unwrap();
+    assert_eq!(
+        store
+            .replace_unchanged_password(ada.id, &unmarked.hash, &new)
+            .await,
+        Ok(false)
+    );
+    let marked = StoredPassword {
+        reset_required_at: Some(at(7)),
+        ..unmarked.clone()
+    };
+    assert_eq!(store.find_password(ada.id).await, Ok(Some(marked)));
+    let bob = user(2, Some("bob@example.com"));
+    store
+        .create_user_with_password(&bob, &unmarked, at(5))
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .replace_unchanged_password(bob.id, &unmarked.hash, &new)
+            .await,
+        Ok(true)
+    );
+    assert_eq!(store.find_password(bob.id).await, Ok(Some(new)));
+}
+
+/// The new password of the reset cases.
+fn reset_password() -> StoredPassword {
+    StoredPassword {
+        hash: PasswordHash::from_phc("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$bmV3aGFzaG5ld2hhc2g"),
+        pepper_version: None,
+        reset_required_at: None,
+        updated_at: at(9),
+    }
+}
+
+/// Writes for `user` the reset challenge `n`, the pending sign-in `n + 1`, the session `n`
+/// and the device `n`. Gives the two challenges.
+async fn given_reset<S: ConformanceStore>(case: &S, n: u8, user: UserId) -> (Challenge, Challenge)
+where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let reset = Challenge {
+        purpose: ChallengePurpose::PasswordReset,
+        ..challenge(n, Some(user))
+    };
+    store.create_challenge(&reset).await.unwrap();
+    let sign_in = given_pending(store, n + 1, user).await;
+    let methods = vec![fixtures::password(0)];
+    store
+        .create_session(&rows(session(n, user), n, methods))
+        .await
+        .unwrap();
+    store.create_device(&device(n, user)).await.unwrap();
+    (reset, sign_in)
+}
+
+/// Gives the count of live sessions and of known devices of `user` at `at(10)`.
+async fn sessions_and_devices<S: ConformanceStore>(case: &S, user: UserId) -> (usize, usize) {
+    let store = case.store();
+    let sessions = store.list_sessions(user, at(10)).await.unwrap().len();
+    let devices = store.list_devices(user, at(10)).await.unwrap().len();
+    (sessions, devices)
+}
+
+/// CRD-5, SES-6, SES-11, STO-3: one batch claims the link, replaces the password, marks
+/// each sign-in challenge of the user, and deletes each session and device of the user.
+/// The rows of a different user stay. A second batch with the same link writes nothing.
+pub async fn crd_5_complete_password_reset_claims_the_link_and_revokes_the_user<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store
+        .create_user_with_password(&ada, &password(5), at(5))
+        .await
+        .unwrap();
+    let bob = user(2, Some("bob@example.com"));
+    store.create_user(&bob, at(0)).await.unwrap();
+    let (reset, sign_in) = given_reset(&case, 1, ada.id).await;
+    let (_, other_sign_in) = given_reset(&case, 3, bob.id).await;
+    let new = reset_password();
+    assert_eq!(
+        store
+            .complete_password_reset(reset.id, ada.id, &new, at(10))
+            .await,
+        Ok(Some(vec![session_id(1)]))
+    );
+    assert_eq!(store.find_password(ada.id).await, Ok(Some(new.clone())));
+    let stored = read_challenge(store, sign_in.id).await;
+    assert_eq!(
+        (stored.denied_after_sign_in, stored.consumed_at),
+        (Some(false), Some(at(10)))
+    );
+    let stored = read_challenge(store, other_sign_in.id).await;
+    assert_eq!(
+        (stored.denied_after_sign_in, stored.consumed_at),
+        (None, None)
+    );
+    assert_eq!(sessions_and_devices(&case, ada.id).await, (0, 0));
+    assert_eq!(sessions_and_devices(&case, bob.id).await, (1, 1));
+    assert_eq!(
+        store
+            .complete_password_reset(reset.id, ada.id, &password(11), at(11))
+            .await,
+        Ok(None)
+    );
+    assert_eq!(store.find_password(ada.id).await, Ok(Some(new)));
+}
+
+/// CRD-5: a reset for a user with no password writes a first password.
+pub async fn crd_5_complete_password_reset_writes_a_first_password<S: ConformanceStore>(case: S)
+where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let (reset, _) = given_reset(&case, 1, ada.id).await;
+    let new = reset_password();
+    assert_eq!(
+        store
+            .complete_password_reset(reset.id, ada.id, &new, at(10))
+            .await,
+        Ok(Some(vec![session_id(1)]))
+    );
+    assert_eq!(store.find_password(ada.id).await, Ok(Some(new)));
+}
+
+/// CRD-5, STO-3: a batch in which a step fails writes no row. The link stays valid, and a
+/// later batch with the same link completes the reset.
+pub async fn crd_5_a_complete_password_reset_that_fails_writes_no_row<S: ConformanceStore>(case: S)
+where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store
+        .create_user_with_password(&ada, &password(5), at(5))
+        .await
+        .unwrap();
+    let (reset, sign_in) = given_reset(&case, 1, ada.id).await;
+    let new = reset_password();
+    // The password row of an unknown user fails the foreign key after the claim.
+    let unknown = fixtures::user_id(9);
+    assert_eq!(
+        store
+            .complete_password_reset(reset.id, unknown, &new, at(10))
+            .await,
+        Err(StoreError::Constraint)
+    );
+    assert_eq!(store.find_password(ada.id).await, Ok(Some(password(5))));
+    let stored = read_challenge(store, sign_in.id).await;
+    assert_eq!(
+        (stored.denied_after_sign_in, stored.consumed_at),
+        (None, None)
+    );
+    assert_eq!(sessions_and_devices(&case, ada.id).await, (1, 1));
+    assert_eq!(
+        store
+            .complete_password_reset(reset.id, ada.id, &new, at(10))
+            .await,
+        Ok(Some(vec![session_id(1)]))
+    );
 }

@@ -16,6 +16,7 @@ use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, Session
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::{TableRows, User, UserStore};
 use pqauth_credentials::store::{CredentialStore, PendingSignUp, StoredPassword};
+use pqauth_crypto::password::PasswordHash;
 use pqauth_types::{
     ChallengeId, DeviceId, Email, PrincipalId, PrincipalKind, SessionId, Timestamp, UserId,
 };
@@ -566,6 +567,166 @@ impl CredentialStore for MemoryStore {
             .and_then(|_| state.passwords.get(&user))
             .cloned();
         ready(Ok(found))
+    }
+
+    fn create_password<'a>(
+        &'a self,
+        user: UserId,
+        password: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        let mut state = self.lock();
+        if !state.users.contains_key(&user) || state.passwords.contains_key(&user) {
+            return ready(Err(StoreError::Constraint));
+        }
+        state.passwords.insert(user, password.clone());
+        ready(Ok(()))
+    }
+
+    fn require_password_reset(
+        &self,
+        user: UserId,
+        at: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        let mut state = self.lock();
+        if let Some(password) = state.passwords.get_mut(&user) {
+            password.reset_required_at.get_or_insert(at);
+        }
+        ready(Ok(()))
+    }
+
+    fn rehash_password<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a PasswordHash,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let Some(password) = state.passwords.get_mut(&user).filter(|p| p.hash == *old) else {
+            return ready(Ok(false));
+        };
+        password.hash = new.hash.clone();
+        password.pepper_version = new.pepper_version;
+        password.updated_at = new.updated_at;
+        ready(Ok(true))
+    }
+
+    fn find_user_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        purpose: ChallengePurpose,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+        let state = self.lock();
+        let found = state
+            .challenges
+            .values()
+            .find(|c| {
+                c.purpose == purpose
+                    && c.secret_digest.map(|d| *d.as_bytes()) == Some(*digest.as_bytes())
+            })
+            .filter(|c| {
+                c.user_id
+                    .is_some_and(|user| state.live_user(user).is_some())
+            })
+            .cloned();
+        ready(Ok(found))
+    }
+
+    fn mark_email_verified(
+        &self,
+        user: UserId,
+        at: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        let mut state = self.lock();
+        if state.live_user(user).is_some()
+            && let Some(row) = state.users.get_mut(&user)
+        {
+            row.user.email_verified_at.get_or_insert(at);
+        }
+        ready(Ok(()))
+    }
+
+    fn replace_password<'a>(
+        &'a self,
+        user: UserId,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let Some(password) = state.passwords.get_mut(&user) else {
+            return ready(Ok(false));
+        };
+        *password = new.clone();
+        ready(Ok(true))
+    }
+
+    fn replace_unchanged_password<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a PasswordHash,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let Some(password) = state
+            .passwords
+            .get_mut(&user)
+            .filter(|p| p.hash == *old && p.reset_required_at.is_none())
+        else {
+            return ready(Ok(false));
+        };
+        *password = new.clone();
+        ready(Ok(true))
+    }
+
+    fn complete_password_reset<'a>(
+        &'a self,
+        challenge: ChallengeId,
+        user: UserId,
+        password: &'a StoredPassword,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>> {
+        let mut state = self.lock();
+        // CRD-5, STO-3: the memory store runs the batch under one lock. Each check comes
+        // before the first write. Thus a step that fails writes no row.
+        let claimable = state
+            .challenges
+            .get(&challenge)
+            .is_some_and(|c| state.challenge_user_is_live(c) && open(c, now));
+        if !claimable {
+            return ready(Ok(None));
+        }
+        // STO-14: a password row needs its user.
+        if !state.users.contains_key(&user) {
+            return ready(Err(StoreError::Constraint));
+        }
+        if let Some(claimed) = state.challenges.get_mut(&challenge) {
+            claimed.consumed_at = Some(now);
+        }
+        state.passwords.insert(user, password.clone());
+        for sign_in in state.challenges.values_mut().filter(|c| {
+            c.user_id == Some(user)
+                && c.expires_at > now
+                && matches!(
+                    c.purpose,
+                    ChallengePurpose::SignInPending | ChallengePurpose::DeviceConfirmation
+                )
+        }) {
+            deny(sign_in, now);
+        }
+        let revoked: Vec<SessionId> = state
+            .sessions
+            .values()
+            .filter(|row| row.session.user_id == user)
+            .map(|row| row.session.id)
+            .collect();
+        for id in &revoked {
+            state.sessions.remove(id);
+        }
+        state.devices.retain(|_, device| device.user_id != user);
+        // SES-10: the pending sign-ins of the deleted devices go with them, as `ON DELETE CASCADE` does.
+        let State {
+            devices, pending, ..
+        } = &mut *state;
+        pending.retain(|_, row| row.known_device.is_none_or(|id| devices.contains_key(&id)));
+        ready(Ok(Some(revoked)))
     }
 }
 
