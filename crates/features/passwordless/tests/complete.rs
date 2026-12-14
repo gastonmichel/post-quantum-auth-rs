@@ -353,3 +353,143 @@ fn pwl_2_a_code_from_an_earlier_configuration_gives_422() {
     assert_eq!(problem(&response), (422, String::from("validation_failed")));
     assert_eq!(strict.ports.store.session_count(user), 0);
 }
+
+/// A listener that fails for each kernel event.
+struct FailingListener;
+
+impl pqauth_core::contracts::Listener for FailingListener {
+    fn on<'a>(
+        &'a self,
+        _cx: &'a pqauth_core::Cx<'a>,
+        _event: &'a pqauth_core::contracts::KernelEvent,
+    ) -> pqauth_core::ports::BoxFuture<'a, Result<(), pqauth_core::AuthError>> {
+        Box::pin(async {
+            Err(pqauth_core::AuthError::new(
+                pqauth_core::ErrorCode::Unavailable,
+            ))
+        })
+    }
+}
+
+/// A listener that keeps each kernel event.
+#[derive(Default)]
+struct EventLog(std::sync::Mutex<Vec<pqauth_core::contracts::KernelEvent>>);
+
+impl pqauth_core::contracts::Listener for EventLog {
+    fn on<'a>(
+        &'a self,
+        _cx: &'a pqauth_core::Cx<'a>,
+        event: &'a pqauth_core::contracts::KernelEvent,
+    ) -> pqauth_core::ports::BoxFuture<'a, Result<(), pqauth_core::AuthError>> {
+        self.0.lock().unwrap().push(event.clone());
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// A feature that registers a [`FailingListener`] and then an [`EventLog`].
+struct Listening(std::sync::Arc<EventLog>);
+
+impl pqauth_core::feature::Feature for Listening {
+    fn id(&self) -> pqauth_core::feature::FeatureId {
+        pqauth_core::feature::FeatureId::Admin
+    }
+
+    fn routes(&self) -> &'static [pqauth_core::route::Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut pqauth_core::contracts::Contracts) {
+        reg.listener(std::sync::Arc::new(FailingListener));
+        reg.listener(self.0.clone());
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a pqauth_core::Cx<'a>,
+        _op: pqauth_core::operation::OperationId,
+        _input: pqauth_core::feature::RawInput<'a>,
+    ) -> pqauth_core::ports::BoxFuture<
+        'a,
+        Result<pqauth_core::feature::RawReply, pqauth_core::AuthError>,
+    > {
+        Box::pin(async {
+            Err(pqauth_core::AuthError::new(
+                pqauth_core::ErrorCode::NotFound,
+            ))
+        })
+    }
+}
+
+/// A world with a failed listener before a listener that keeps the events, and an event
+/// sink.
+fn listening(
+    allow_sign_up: bool,
+) -> (
+    World,
+    std::sync::Arc<EventLog>,
+    pqauth_testkit::MemoryEventSink,
+) {
+    let log = std::sync::Arc::new(EventLog::default());
+    let sink = pqauth_testkit::MemoryEventSink::new();
+    let (feature, events) = (Listening(log.clone()), sink.clone());
+    let world = World::with(
+        |mut config| {
+            config.allow_sign_up = allow_sign_up;
+            config
+        },
+        |builder| builder.feature(feature).event_sink(events),
+    );
+    (world, log, sink)
+}
+
+/// Gives the count of `listener_failed` alerts in `sink`.
+fn alerts(sink: &pqauth_testkit::MemoryEventSink) -> usize {
+    sink.events()
+        .iter()
+        .filter(|event| {
+            (event.kind.clone(), event.outcome)
+                == (
+                    pqauth_core::events::EventKind::ListenerFailed,
+                    pqauth_core::events::Outcome::Failure,
+                )
+        })
+        .count()
+}
+
+#[test]
+fn arc_8_pwl_3_a_failed_listener_does_not_stop_the_sign_in_of_a_user_with_an_unverified_address() {
+    let (world, log, sink) = listening(false);
+    let user = world.unverified_user(1);
+    let mut browser = Browser::default();
+    ask(&world, &mut browser, "user1@example.com");
+    let response = browser.open_link(&world, &world.link_token());
+    assert_eq!(response.status(), 200, "{}", json(&response));
+    assert_eq!(json(&response)["status"], "complete");
+    assert_eq!(world.ports.store.session_count(user), 1);
+    assert!(
+        log.0
+            .lock()
+            .unwrap()
+            .contains(&pqauth_core::contracts::KernelEvent::EmailVerified(user))
+    );
+    assert!(alerts(&sink) >= 1);
+}
+
+#[test]
+fn arc_8_pwl_3_a_failed_listener_does_not_stop_the_sign_up_with_an_email_link() {
+    let (world, log, sink) = listening(true);
+    let mut browser = Browser::default();
+    ask(&world, &mut browser, "new@example.com");
+    let response = browser.open_link(&world, &world.link_token());
+    assert_eq!(response.status(), 200, "{}", json(&response));
+    let user: pqauth_types::UserId = json(&response)["user"]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(world.ports.store.session_count(user), 1);
+    let events = log.0.lock().unwrap().clone();
+    assert!(events.contains(&pqauth_core::contracts::KernelEvent::UserCreated(user)));
+    assert!(events.contains(&pqauth_core::contracts::KernelEvent::EmailVerified(user)));
+    assert!(alerts(&sink) >= 2);
+}

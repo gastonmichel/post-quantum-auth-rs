@@ -9,6 +9,7 @@ use pqauth_core::limits;
 use pqauth_core::mail::{OutboundEmail, RequestData, SignInLink};
 use pqauth_core::operation::{ClientState, Operation, OperationId, Reply};
 use pqauth_core::session::{AuthMethod, Strength};
+use pqauth_core::sessions::emit;
 use pqauth_core::sign_in::{
     CHALLENGE_COOKIE, SignInOutput, complete_sign_in, sign_in_reply, undo_sign_in,
 };
@@ -17,7 +18,7 @@ use pqauth_core::users::{NewUser, SignUpMode, SignUpSource, create_user};
 use pqauth_core::{AuthError, Cx, ErrorCode, Transport};
 use pqauth_crypto::mac::{self, MacPurpose};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
-use pqauth_types::{ChallengeId, MessageId, Timestamp, UserId};
+use pqauth_types::{ChallengeId, MessageId, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::config::PasswordlessConfig;
@@ -258,7 +259,7 @@ pqauth_core::described! {
 ///
 /// Returns `invalid_token`, `wrong_browser`, `not_found`, `challenge_consumed`,
 /// `challenge_expired`, `invalid_credentials` for a wrong code, `validation_failed`,
-/// `rate_limited`, `sign_up_not_permitted`, the error of a hook, a listener or a gate,
+/// `rate_limited`, `sign_up_not_permitted`, the error of a hook or a gate,
 /// or an internal error.
 pub async fn complete_email_sign_in(
     cx: &Cx<'_>,
@@ -426,7 +427,7 @@ async fn finish(
             return Err(AuthError::new(ErrorCode::ChallengeExpired));
         }
         if user.email_verified_at.is_none() {
-            emit_verified(cx, id).await?;
+            emit(cx, &KernelEvent::EmailVerified(id)).await;
         }
         user.id
     } else {
@@ -439,7 +440,7 @@ async fn finish(
             name: pending.name.clone(),
         };
         let user = create_user(cx, new, SignUpSource::SignUp).await?;
-        emit_verified(cx, user.id).await?;
+        emit(cx, &KernelEvent::EmailVerified(user.id)).await;
         user.id
     };
     let attempt = Authenticated::new(user)
@@ -454,12 +455,4 @@ async fn finish(
         undo_sign_in(cx, user, &outcome, now).await?;
     }
     sign_in_reply(cx, outcome)
-}
-
-async fn emit_verified(cx: &Cx<'_>, user: UserId) -> Result<(), AuthError> {
-    let event = KernelEvent::EmailVerified(user);
-    for listener in cx.auth().contracts().listeners() {
-        listener.on(cx, &event).await?;
-    }
-    Ok(())
 }
