@@ -1,0 +1,15 @@
+[package]
+name = "pqauth-actix"
+description = "The actix-web adapter of pqauth: the scope helper, the extractors and their rejections."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# All default features are off (ADP-4, spec/03-dependencies.html).
+actix-web = { version = "4.20", default-features = false }
+
+[lints]
+workspace = true

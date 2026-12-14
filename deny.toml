@@ -21,6 +21,8 @@ confidence-threshold = 0.93
 # matchit, in the tree of axum, has the license "MIT AND BSD-3-Clause". BSD-3-Clause is permissive (DEP-3).
 exceptions = [
     { allow = ["BSD-3-Clause"], crate = "matchit" },
+    # encoding_rs, in the tree of actix-web, has the license "(Apache-2.0 OR MIT) AND BSD-3-Clause" (DEP-1).
+    { allow = ["BSD-3-Clause"], crate = "encoding_rs" },
 ]
 
 [sources]
@@ -31,10 +33,15 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 allow-git = []
 
 [bans]
-# Two major versions of one crate give a warning, because a transitive tree can cause them (DEP-3).
-multiple-versions = "warn"
+# Two major versions of one crate are an error. Each permitted duplicate has a skip entry (DEP-1).
+multiple-versions = "deny"
 allow-workspace = true
 wildcards = "deny"
+# The permitted duplicates of DEP-1. A different duplicate stops CI until we make a decision.
+skip = [
+    # actix-web 4 uses http 0.2. The other pqauth crates use http 1.
+    { crate = "http@0.2.12", reason = "The HTTP types of actix-web 4 (DEP-1)" },
+]
 allow-wildcard-paths = true
 # A deny entry with wrappers permits the crate only when each parent is a wrapper.
 deny = [
