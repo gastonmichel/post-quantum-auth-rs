@@ -46,14 +46,13 @@ fn tfa_3_two_enrollments_give_two_different_secrets_and_the_second_replaces_the_
     assert_ne!(first["secret"], second["secret"]);
     let old = world.code(first["secret"].as_str().unwrap());
     let new = world.code(second["secret"].as_str().unwrap());
-    if old != new {
-        let body = serde_json::json!({"code": old}).to_string();
-        let response = browser.post(&world, "/v1/two-factor/totp/confirm", &body);
-        assert_eq!(
-            problem(&response),
-            (401, String::from("invalid_credentials"))
-        );
-    }
+    assert_ne!(old, new);
+    let body = serde_json::json!({"code": old}).to_string();
+    let response = browser.post(&world, "/v1/two-factor/totp/confirm", &body);
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
     let body = serde_json::json!({"code": new}).to_string();
     let response = browser.post(&world, "/v1/two-factor/totp/confirm", &body);
     assert_eq!(response.status(), 200, "{}", text(&response));

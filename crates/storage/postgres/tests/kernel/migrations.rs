@@ -80,17 +80,25 @@ fn sto_7_a_new_database_and_a_database_that_got_each_migration_in_sequence_have_
         }
         let schema = describe(&at_once.pool().await, "public").await;
         assert_eq!(schema, describe(&in_sequence.pool().await, "public").await);
-        // The committed file is the schema with each feature on (STO-2).
-        if cfg!(all(feature = "credentials", feature = "two-factor")) {
-            if std::env::var_os("PQAUTH_WRITE_SCHEMA").is_some() {
-                std::fs::write(SCHEMA_FILE, &schema).unwrap();
-            }
-            let committed = std::fs::read_to_string(SCHEMA_FILE).unwrap();
-            assert_eq!(
-                schema, committed,
-                "the schema is not the committed file. Set PQAUTH_WRITE_SCHEMA to write it again"
-            );
+        // The committed file is the schema with each feature on (STO-2). A build with a
+        // feature off has the same schema with no table of that feature.
+        let each_feature = cfg!(all(feature = "credentials", feature = "two-factor"));
+        if each_feature && std::env::var_os("PQAUTH_WRITE_SCHEMA").is_some() {
+            std::fs::write(SCHEMA_FILE, &schema).unwrap();
         }
+        let mut committed = std::fs::read_to_string(SCHEMA_FILE).unwrap();
+        for (namespace, on) in [
+            ("credentials", cfg!(feature = "credentials")),
+            ("two_factor", cfg!(feature = "two-factor")),
+        ] {
+            if !on {
+                committed = without_tables(&committed, &tables_of(namespace));
+            }
+        }
+        assert_eq!(
+            schema, committed,
+            "the schema is not the committed file. Set PQAUTH_WRITE_SCHEMA to write it again"
+        );
     });
 }
 
@@ -437,7 +445,12 @@ fn sto_7_a_database_with_a_namespace_that_the_crate_does_not_know_is_refused() {
 /// Gives the names of the tables that the files of `migrations/two_factor/` create.
 #[cfg(not(feature = "two-factor"))]
 fn two_factor_tables() -> Vec<String> {
-    let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations/two_factor");
+    tables_of("two_factor")
+}
+
+/// Gives the names of the tables that the files of `migrations/{namespace}/` create.
+fn tables_of(namespace: &str) -> Vec<String> {
+    let directory = format!("{}/migrations/{namespace}", env!("CARGO_MANIFEST_DIR"));
     let mut tables = Vec::new();
     for file in std::fs::read_dir(directory).unwrap() {
         let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
@@ -486,4 +499,24 @@ fn sto_2_a_database_with_the_disabled_two_factor_namespace_passes_the_migration_
         assert_eq!(store.migrate(now()).await, Ok(0));
         assert_eq!(store.check().await, Ok(()));
     });
+}
+
+/// Removes from the schema text `schema` each line of a column, a constraint or an index
+/// of one of the tables `tables`.
+fn without_tables(schema: &str, tables: &[String]) -> String {
+    let of_table = |line: &str| {
+        tables.iter().any(|table| {
+            line.starts_with(&format!("column {table}."))
+                || line.starts_with(&format!("constraint {table}."))
+                || line.contains(&format!(" ON {table} "))
+        })
+    };
+    schema
+        .lines()
+        .filter(|line| !of_table(line))
+        .fold(String::new(), |mut text, line| {
+            text.push_str(line);
+            text.push('\n');
+            text
+        })
 }

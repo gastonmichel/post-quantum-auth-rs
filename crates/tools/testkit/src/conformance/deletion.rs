@@ -133,9 +133,18 @@ pub async fn sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user
     ]
     .map(|(table, rows)| TableRows { table, rows })
     .to_vec();
-    // The entries of a different feature, for example two-factor, follow these entries (STO-2).
+    // A store with the two-factor feature also counts its tables, after these entries (STO-2).
+    // The user has no second factor. Thus each table of that feature has no row.
+    let with_two_factor: Vec<TableRows> = expected
+        .iter()
+        .copied()
+        .chain(
+            [("pqauth_totp", 0), ("pqauth_recovery_codes", 0)]
+                .map(|(table, rows)| TableRows { table, rows }),
+        )
+        .collect();
     let plan = store.count_purge(ada.id).await.unwrap().unwrap();
-    assert_eq!(plan.get(..expected.len()), Some(expected.as_slice()));
+    assert!(plan == expected || plan == with_two_factor, "{plan:?}");
     assert_eq!(store.count_purge(bob.id).await, Ok(None));
     assert_eq!(store.count_purge(user_id(9)).await, Ok(None));
 }

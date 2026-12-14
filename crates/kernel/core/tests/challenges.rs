@@ -612,7 +612,8 @@ fn tfa_7_the_lock_sends_one_second_factor_attempts_notice_and_one_event() {
     five_wrong_answers(&world, user);
     five_wrong_answers(&world, user);
     let (id, binding, _) = pending_challenge(&world, user);
-    let _ = verify(&world, caller_with_binding(&binding), id, b"000000");
+    let result = verify(&world, caller_with_binding(&binding), id, b"000000");
+    assert_eq!(code_of(result), ErrorCode::RateLimited);
     world.ports.spawner.run_until_idle();
     let notices: Vec<_> = world
         .ports
