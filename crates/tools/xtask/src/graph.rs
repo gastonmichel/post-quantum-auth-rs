@@ -312,8 +312,10 @@ pub fn password_code(metadata: &Value) -> Vec<Violation> {
     members(metadata)
         .iter()
         .filter(|member| {
-            let tree = normal_tree(metadata, text(member.package, "id"));
-            tree.contains(PASSWORD_HASH) && !tree.contains(PASSWORD_FEATURE_CRATE)
+            // A dependency for one platform can bring argon2, but it cannot permit it.
+            let id = text(member.package, "id");
+            normal_tree(metadata, id, true).contains(PASSWORD_HASH)
+                && !normal_tree(metadata, id, false).contains(PASSWORD_FEATURE_CRATE)
         })
         .map(|member| Violation::PasswordCode {
             from: member.name.to_owned(),
@@ -325,8 +327,9 @@ pub fn password_code(metadata: &Value) -> Vec<Violation> {
 /// `root`, when a build selects `root` alone with its default features (WS-3).
 ///
 /// The walk enables the features that each crate requests, and repeats until no
-/// feature is added. A dev dependency and a build dependency are not in the tree.
-fn normal_tree<'a>(metadata: &'a Value, root: &'a str) -> BTreeSet<&'a str> {
+/// feature is added. A dev dependency and a build dependency are not in the tree. If
+/// `all_targets` is `false`, a dependency for one platform only is not in the tree.
+fn normal_tree<'a>(metadata: &'a Value, root: &'a str, all_targets: bool) -> BTreeSet<&'a str> {
     let packages: BTreeMap<&str, &Value> = list(metadata, "packages")
         .iter()
         .map(|package| (text(package, "id"), package))
@@ -348,7 +351,8 @@ fn normal_tree<'a>(metadata: &'a Value, root: &'a str) -> BTreeSet<&'a str> {
             let (active, enabled) = enabled_dependencies(package, features);
             for dependency in list(package, "dependencies") {
                 let key = dependency_key(dependency);
-                let normal = dependency.get("kind").is_none_or(Value::is_null);
+                let normal = dependency.get("kind").is_none_or(Value::is_null)
+                    && (all_targets || dependency.get("target").is_none_or(Value::is_null));
                 let optional = dependency.get("optional").and_then(Value::as_bool) == Some(true);
                 if !normal || (optional && !active.contains(key)) {
                     continue;
@@ -1284,6 +1288,35 @@ mod tests {
             &password_feature(),
             &json!([declared("pqauth-crypto", None, false, &[]), argon2]),
         );
+        assert_eq!(
+            password_code(&metadata),
+            password_code_violations(&["pqauth-core"])
+        );
+    }
+
+    #[test]
+    fn ws_3_a_dependency_on_pqauth_credentials_for_one_platform_does_not_permit_argon2() {
+        let mut credentials = declared("pqauth-credentials", None, false, &[]);
+        credentials["target"] = json!("cfg(windows)");
+        let metadata = password_metadata(
+            true,
+            &password_feature(),
+            &json!([
+                declared("pqauth-crypto", None, false, &["password"]),
+                credentials
+            ]),
+        );
+        assert_eq!(
+            password_code(&metadata),
+            password_code_violations(&["pqauth-core"])
+        );
+    }
+
+    #[test]
+    fn ws_3_a_path_to_argon2_for_one_platform_counts() {
+        let mut crypto = declared("pqauth-crypto", None, false, &["password"]);
+        crypto["target"] = json!("cfg(windows)");
+        let metadata = password_metadata(true, &password_feature(), &json!([crypto]));
         assert_eq!(
             password_code(&metadata),
             password_code_violations(&["pqauth-core"])
