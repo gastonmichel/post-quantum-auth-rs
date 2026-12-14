@@ -7,8 +7,16 @@
     clippy::indexing_slicing
 )]
 
+use std::io;
+use std::sync::Arc;
+
 use pqauth_cli::{CliError, Command};
-use pqauth_core::{Auth, Keyring, RootKey};
+use pqauth_core::contracts::{Contracts, KeyUse};
+use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
+use pqauth_core::operation::OperationId;
+use pqauth_core::ports::{BoxFuture, Entropy, EntropyError};
+use pqauth_core::route::Route;
+use pqauth_core::{Auth, AuthError, Cx, ErrorCode, Keyring, RootKey};
 use pqauth_testkit::{FakeEntropy, TestPorts, builder, fixtures, now_or_never};
 
 /// The text of the root key that the fake entropy source with `seed` makes.
@@ -88,4 +96,120 @@ fn plt_3_sto_7_migrate_without_the_migrations_of_a_store_is_an_error() {
         let error = run(&auth(&ports), Command::Migrate { plan }).unwrap_err();
         assert!(matches!(error, CliError::NoMigrations), "{error:?}");
     }
+}
+
+/// An entropy source that always fails.
+struct FailingEntropy;
+
+impl Entropy for FailingEntropy {
+    fn fill(&self, _dest: &mut [u8]) -> Result<(), EntropyError> {
+        Err(EntropyError)
+    }
+}
+
+/// A writer that accepts no byte.
+struct FailingWriter;
+
+impl io::Write for FailingWriter {
+    fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+        Err(io::Error::other("the output is closed"))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Err(io::Error::other("the output is closed"))
+    }
+}
+
+#[test]
+fn plt_3_cry_3_keys_generate_root_fails_and_prints_nothing_when_the_entropy_source_fails() {
+    let mut out = Vec::new();
+    let error = pqauth_cli::generate_root_key_to(&FailingEntropy, &mut out).unwrap_err();
+    assert!(matches!(error, CliError::Entropy), "{error:?}");
+    assert!(out.is_empty(), "{out:?}");
+}
+
+#[test]
+fn plt_3_cry_3_keys_generate_root_fails_without_the_key_when_the_output_fails() {
+    let key = expected_key(fixtures::SEED);
+    let entropy = FakeEntropy::with_seed(fixtures::SEED);
+    let error = pqauth_cli::generate_root_key_to(&entropy, &mut FailingWriter).unwrap_err();
+    assert!(matches!(error, CliError::Output(_)), "{error:?}");
+    assert!(!error.to_string().contains(&key), "{error}");
+    assert!(!format!("{error:?}").contains(&key), "{error:?}");
+}
+
+#[test]
+fn plt_3_cry_3_the_keys_commands_fail_when_the_output_fails() {
+    let ports = TestPorts::new();
+    let auth = auth(&ports);
+    for command in [Command::ListKeys, Command::KeyStatus] {
+        let result = now_or_never(pqauth_cli::run_with(
+            command,
+            &auth,
+            None,
+            &mut FailingWriter,
+        ));
+        let error = result.unwrap().unwrap_err();
+        assert!(matches!(error, CliError::Output(_)), "{error:?}");
+    }
+}
+
+/// A key use that always fails.
+struct FailingKeyUse;
+
+impl KeyUse for FailingKeyUse {
+    fn count<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _version: u32,
+    ) -> BoxFuture<'a, Result<u64, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::Internal)) })
+    }
+}
+
+/// A feature that registers a key use that always fails.
+struct FailingFeature;
+
+impl Feature for FailingFeature {
+    fn id(&self) -> FeatureId {
+        FeatureId::Credentials
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.key_use(Arc::new(FailingKeyUse));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+#[test]
+fn plt_3_cry_3_keys_status_fails_and_prints_no_row_when_a_key_use_fails() {
+    let ports = TestPorts::new();
+    let auth = builder(&ports)
+        .unwrap()
+        .keyring(fixtures::keyring())
+        .feature(FailingFeature)
+        .build()
+        .unwrap();
+    let mut out = Vec::new();
+    let result = now_or_never(pqauth_cli::run_with(
+        Command::KeyStatus,
+        &auth,
+        None,
+        &mut out,
+    ));
+    let error = result.unwrap().unwrap_err();
+    assert!(matches!(error, CliError::Auth(_)), "{error:?}");
+    assert!(out.is_empty(), "{out:?}");
 }

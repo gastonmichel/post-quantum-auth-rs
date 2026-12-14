@@ -97,3 +97,55 @@ fn cry_3_key_status_adds_the_rows_of_each_feature_that_uses_a_version() {
         [status(1, false, 7), status(2, false, 0), status(3, true, 1)]
     );
 }
+
+/// A key use that always fails.
+struct Failing;
+
+impl KeyUse for Failing {
+    fn count<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _version: u32,
+    ) -> BoxFuture<'a, Result<u64, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::Internal)) })
+    }
+}
+
+/// A feature that registers the key use `Failing`.
+struct FailingFeature;
+
+impl Feature for FailingFeature {
+    fn id(&self) -> FeatureId {
+        FeatureId::Credentials
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.key_use(Arc::new(Failing));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+#[test]
+fn cry_3_key_status_gives_the_error_of_a_key_use() {
+    let ports = TestPorts::new();
+    let auth = builder(&ports)
+        .unwrap()
+        .keyring(keyring())
+        .feature(FailingFeature)
+        .build()
+        .unwrap();
+    let error = now_or_never(auth.key_status()).unwrap().unwrap_err();
+    assert_eq!(error.code(), ErrorCode::Internal);
+}
