@@ -1,0 +1,200 @@
+//! The request logic, over any resolver and any transport.
+
+use core::future::{Future, poll_fn};
+use core::pin::pin;
+use core::task::Poll;
+use std::net::{IpAddr, SocketAddr};
+use std::time::Duration;
+
+use http::header::HOST;
+use http::uri::{PathAndQuery, Scheme};
+use http::{Method, Uri};
+use pqauth_rt::{HttpClientError, OutboundMethod, OutboundRequest, OutboundResponse};
+
+use crate::address;
+use crate::body::{self, Full};
+
+use crate::resolve::Resolve;
+use crate::transport::Transport;
+
+/// The default total timeout of one request.
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The default cap on the size of the response body: 1 MiB.
+const DEFAULT_MAX_RESPONSE_SIZE: usize = 1024 * 1024;
+
+/// The client logic. `HyperClient` uses the system resolver and TLS.
+pub(crate) struct Engine<R, T> {
+    resolver: R,
+    transport: T,
+    pub(crate) timeout: Duration,
+    pub(crate) max_response_size: usize,
+}
+
+impl<R: Resolve, T: Transport> Engine<R, T> {
+    pub(crate) fn new(resolver: R, transport: T) -> Self {
+        Self {
+            resolver,
+            transport,
+            timeout: DEFAULT_TIMEOUT,
+            max_response_size: DEFAULT_MAX_RESPONSE_SIZE,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn resolver(&self) -> &R {
+        &self.resolver
+    }
+
+    /// Sends one request.
+    pub(crate) async fn send(
+        &self,
+        req: OutboundRequest,
+    ) -> Result<OutboundResponse, HttpClientError> {
+        let uri = https_uri(&req.url)?;
+        self.exchange(uri, req).await
+    }
+
+    /// Looks up the host, connects and does one HTTP exchange.
+    async fn exchange(
+        &self,
+        uri: Uri,
+        req: OutboundRequest,
+    ) -> Result<OutboundResponse, HttpClientError> {
+        let host = uri.host().ok_or(HttpClientError::Transport)?;
+        let port = uri.port_u16().unwrap_or(443);
+        let addresses = self.addresses(host, port).await?;
+        // Each address must be public. One address that is not public refuses the host.
+        if !addresses.iter().all(|address| address::is_public(*address)) {
+            return Err(HttpClientError::ForbiddenAddress);
+        }
+        let io = self.connect(&addresses, port, &uri).await?;
+        let request = request(&uri, req)?;
+        let (mut sender, connection) = hyper::client::conn::http1::handshake(io)
+            .await
+            .map_err(|_| HttpClientError::Transport)?;
+        drive(connection, async move {
+            let response = sender
+                .send_request(request)
+                .await
+                .map_err(|_| HttpClientError::Transport)?;
+            let status = response.status().as_u16();
+            let headers = response
+                .headers()
+                .iter()
+                .map(|(name, value)| {
+                    (
+                        name.as_str().to_owned(),
+                        String::from_utf8_lossy(value.as_bytes()).into_owned(),
+                    )
+                })
+                .collect();
+            let body = body::read(response.into_body()).await?;
+            Ok(OutboundResponse {
+                status,
+                headers,
+                body,
+            })
+        })
+        .await
+    }
+
+    /// Returns the addresses of `host`. An IP literal needs no lookup.
+    async fn addresses(&self, host: &str, port: u16) -> Result<Vec<IpAddr>, HttpClientError> {
+        let literal = host
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'));
+        if let Ok(address) = literal.unwrap_or(host).parse::<IpAddr>() {
+            return Ok(vec![address]);
+        }
+        let addresses = self
+            .resolver
+            .resolve(host, port)
+            .await
+            .map_err(|_| HttpClientError::Transport)?;
+        if addresses.is_empty() {
+            return Err(HttpClientError::Transport);
+        }
+        Ok(addresses)
+    }
+
+    /// Connects to the first address that accepts the connection.
+    async fn connect(
+        &self,
+        addresses: &[IpAddr],
+        port: u16,
+        uri: &Uri,
+    ) -> Result<T::Io, HttpClientError> {
+        for address in addresses {
+            if let Ok(io) = self
+                .transport
+                .connect(SocketAddr::new(*address, port), uri)
+                .await
+            {
+                return Ok(io);
+            }
+        }
+        Err(HttpClientError::Transport)
+    }
+}
+
+/// Builds the HTTP/1.1 request in origin form, with the `host` header.
+fn request(uri: &Uri, req: OutboundRequest) -> Result<http::Request<Full>, HttpClientError> {
+    let method = match req.method {
+        OutboundMethod::Get => Method::GET,
+        OutboundMethod::Post => Method::POST,
+        _ => return Err(HttpClientError::Transport),
+    };
+    let host = uri.host().ok_or(HttpClientError::Transport)?;
+    let host = match uri.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_owned(),
+    };
+    let target = uri.path_and_query().map_or("/", PathAndQuery::as_str);
+    let mut builder = http::Request::builder()
+        .method(method)
+        .uri(target)
+        .header(HOST, host);
+    for (name, value) in &req.headers {
+        builder = builder.header(name.as_str(), value.as_str());
+    }
+    builder
+        .body(Full::new(req.body))
+        .map_err(|_| HttpClientError::Transport)
+}
+
+/// Polls the connection and `work` together, until `work` completes.
+async fn drive<C, W, O>(connection: C, work: W) -> Result<O, HttpClientError>
+where
+    C: Future<Output = Result<(), hyper::Error>>,
+    W: Future<Output = Result<O, HttpClientError>>,
+{
+    let mut connection = pin!(connection);
+    let mut work = pin!(work);
+    let mut connection_done = false;
+    poll_fn(|cx| {
+        loop {
+            if let Poll::Ready(result) = work.as_mut().poll(cx) {
+                return Poll::Ready(result);
+            }
+            if connection_done {
+                return Poll::Ready(Err(HttpClientError::Transport));
+            }
+            match connection.as_mut().poll(cx) {
+                // The work can complete now. Poll it one more time.
+                Poll::Ready(_) => connection_done = true,
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+    })
+    .await
+}
+
+/// Parses `url`, and refuses each scheme other than `https` (ADP-7).
+fn https_uri(url: &str) -> Result<Uri, HttpClientError> {
+    let uri: Uri = url.parse().map_err(|_| HttpClientError::Transport)?;
+    if uri.scheme() != Some(&Scheme::HTTPS) {
+        return Err(HttpClientError::NotHttps);
+    }
+    Ok(uri)
+}

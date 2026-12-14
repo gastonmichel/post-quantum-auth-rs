@@ -1,1 +1,99 @@
 //! The outbound HTTPS client of pqauth (ADP-7).
+//!
+//! [`HyperClient`] implements the [`HttpClient`] port with hyper, hyper-util and
+//! hyper-rustls. The application gives the TLS configuration. This crate selects
+//! no TLS provider and no root certificates.
+//!
+//! The client obeys the contract of the port:
+//!
+//! - HTTPS only.
+//! - The client does not follow redirects. A `3xx` response comes back as it is.
+//! - A cap on the response size. The default is 1 MiB.
+//! - A total timeout over the lookup, the connection, TLS, the request and the
+//!   body. The default is 10 seconds.
+//! - No requests to an address that is not public. The client examines each
+//!   address of the DNS lookup, and it connects only to an address that it
+//!   examined.
+//!
+//! The client speaks HTTP/1.1 and HTTP/2. It sets the ALPN list of the TLS
+//! configuration to `h2` and `http/1.1`, and it speaks the protocol that the
+//! server selects. It has no cookies, no proxies and no automatic decompression.
+//!
+//! The client uses tokio for the connection and the timer. Call it only inside a
+//! tokio runtime.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )
+)]
+
+mod address;
+mod body;
+mod engine;
+mod resolve;
+mod transport;
+
+#[cfg(test)]
+mod tests;
+
+use std::time::Duration;
+
+use pqauth_rt::{BoxFuture, HttpClient, HttpClientError, OutboundRequest, OutboundResponse};
+
+use crate::engine::Engine;
+use crate::resolve::SystemResolver;
+use crate::transport::TlsTransport;
+
+/// The outbound HTTPS client with hyper and rustls (ADP-7).
+pub struct HyperClient {
+    engine: Engine<SystemResolver, TlsTransport>,
+}
+
+impl HyperClient {
+    /// Makes a client with the TLS configuration of the application.
+    ///
+    /// The configuration contains the TLS provider and the root certificates.
+    /// The client replaces its ALPN list with `h2` and `http/1.1`.
+    #[must_use]
+    pub fn new(tls_config: rustls::ClientConfig) -> Self {
+        Self {
+            engine: Engine::new(SystemResolver, TlsTransport::new(tls_config)),
+        }
+    }
+
+    /// Sets the total timeout of one request.
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.engine.timeout = timeout;
+        self
+    }
+
+    /// Sets the cap on the size of the response body, in bytes.
+    #[must_use]
+    pub fn with_max_response_size(mut self, bytes: usize) -> Self {
+        self.engine.max_response_size = bytes;
+        self
+    }
+}
+
+impl core::fmt::Debug for HyperClient {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("HyperClient")
+            .field("timeout", &self.engine.timeout)
+            .field("max_response_size", &self.engine.max_response_size)
+            .finish_non_exhaustive()
+    }
+}
+
+impl HttpClient for HyperClient {
+    fn send(
+        &self,
+        req: OutboundRequest,
+    ) -> BoxFuture<'_, Result<OutboundResponse, HttpClientError>> {
+        Box::pin(self.engine.send(req))
+    }
+}
