@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Takes the transaction lock of the email change requests of a user. The batch of\n-- create_email_change runs it first. Thus the requests of one user run one after the\n-- other, and each request replaces the row of the request before it (CRD-6, STO-3). The\n-- lock ends with the transaction.\n-- Parameters: $1 the user.\nSELECT 1 AS locked\nFROM (\n    SELECT pg_advisory_xact_lock(hashtextextended('email_change:' || $1::uuid::text, 0))\n) AS user_lock\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "locked",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "896e104c970ec5a1593914952d888b8403107400bd481a8134f558dc896c3d3e"
+}

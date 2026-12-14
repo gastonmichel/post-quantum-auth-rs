@@ -76,8 +76,7 @@ pub struct NewUser {
 ///
 /// Returns `sign_up_not_permitted` when the mode does not let `source`
 /// create an account, the error of a hook that refuses, `hook_unavailable`,
-/// `already_exists` when a user has the same address, the error of a
-/// listener, or an internal error.
+/// `already_exists` when a user has the same address, or an internal error.
 pub async fn create_user(
     cx: &Cx<'_>,
     new: NewUser,
@@ -134,6 +133,6 @@ where
         Err(StoreError::Constraint) => return Err(AuthError::new(ErrorCode::AlreadyExists)),
         Err(error) => return Err(error.into()),
     }
-    emit(cx, &KernelEvent::UserCreated(user.id)).await?;
+    emit(cx, &KernelEvent::UserCreated(user.id)).await;
     Ok(user)
 }

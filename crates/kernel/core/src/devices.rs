@@ -55,7 +55,7 @@ impl fmt::Debug for DenySignInInput {
 ///
 /// Returns `not_found` for an unknown challenge or a wrong link token,
 /// `challenge_expired` for an expired link or a link that a deny already
-/// used, the error of a credential lock or of a listener, `unavailable` with
+/// used, the error of a credential lock, `unavailable` with
 /// no mailer, or an internal error. If a step fails, the link does not
 /// expire, and the client can send the deny again. The retry does each step
 /// again.
@@ -93,11 +93,11 @@ pub async fn deny_sign_in(
         // person has the password and can read the mailbox.
         auth.store().deny_sign_ins(user_id, now).await?;
         for session in auth.store().delete_sessions(user_id, None).await? {
-            emit(cx, &KernelEvent::SessionRevoked(session)).await?;
+            emit(cx, &KernelEvent::SessionRevoked(session)).await;
         }
         auth.store().delete_devices(user_id).await?;
     }
-    emit(cx, &KernelEvent::SignInDenied(user_id)).await?;
+    emit(cx, &KernelEvent::SignInDenied(user_id)).await;
     if let Some(user) = auth.store().find_user(user_id).await? {
         send_forced_reset(cx, &user, now).await?;
     }
@@ -112,7 +112,8 @@ pub async fn deny_sign_in(
     Ok(reply)
 }
 
-/// Writes a `password_reset` challenge and sends its link (SES-11, ADP-20).
+/// Writes a `password_reset` challenge in place of the earlier reset links of the user, and
+/// sends its link (SES-11, CRD-5, ADP-20).
 async fn send_forced_reset(cx: &Cx<'_>, user: &User, now: Timestamp) -> Result<(), AuthError> {
     let Some(email) = &user.email else {
         return Ok(());
@@ -133,7 +134,9 @@ async fn send_forced_reset(cx: &Cx<'_>, user: &User, now: Timestamp) -> Result<(
         consumed_at: None,
         denied_after_sign_in: None,
     };
-    auth.store().create_challenge(&challenge).await?;
+    // SES-11, CRD-5: the newest link is the only open link. Two denies at the same time
+    // also leave one open link.
+    auth.store().replace_challenge(&challenge).await?;
     let message = ForcedPasswordReset {
         to: email.clone(),
         locale: cx.caller().locale.clone(),

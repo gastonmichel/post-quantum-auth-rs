@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Finds the deleted user with an address, by its lowercase form (CRD-1, STO-19, STO-20).\n-- A deleted account keeps its address until the purge.\n-- Parameters: $1 the lowercase form of the address.\nSELECT u.id\nFROM pqauth_users AS u\nJOIN pqauth_principals AS pr ON pr.id = u.id\nWHERE u.email_normalized = $1 AND pr.deleted_at IS NOT NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c8aedfee4c38903909376136dd3494dead26f547ed85d8e24f64533891a1ff5f"
+}

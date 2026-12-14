@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes the pending email change of a user (CRD-6, STO-12). A new request replaces the\n-- row, and the applied change removes it. The challenges of the row stay. Their links then\n-- find no row.\n-- Parameters: $1 the user.\nDELETE FROM pqauth_pending_email_changes\nWHERE user_id = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "398fe2ce4f14f29805c508a664f5f1561566223811791693ccb2c59aef359f2b"
+}

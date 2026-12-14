@@ -10,16 +10,19 @@ mod world;
 
 use core::time::Duration;
 
+use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::contracts::Authenticated;
 use pqauth_core::deletion::PLAN_LIFETIME;
 use pqauth_core::events::{Actor, AuditEvent, EventKind, EventSink, Outcome, SinkError};
 use pqauth_core::hooks::{HookDecision, HookError, HookName, Hooks, SessionCreating};
+use pqauth_core::mail::{EmailChangeCause, OutboundEmail};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::{AuthMethod, Strength};
+use pqauth_core::store::TokenDigest;
 use pqauth_core::user::{TableRows, User, UserStore as _};
 use pqauth_core::{AuthError, Caller, ErrorCode};
 use pqauth_testkit::{MemoryEventSink, MemoryStore, TestPorts, fixtures, now_or_never};
-use pqauth_types::{PrincipalId, UserId};
+use pqauth_types::{ChallengeId, Email, PrincipalId, UserId};
 use world::{World, caller_with_token};
 
 /// Gives the kind and the subject of each event of `sink` with the outcome success.
@@ -344,6 +347,140 @@ fn sto_19_a_sign_in_that_the_delete_passes_after_the_session_write_gets_no_known
     assert!(world.ports.store.devices(user).is_empty());
 }
 
+/// Gives the recipient and the cause of each `EmailChanged` message of the outbox.
+fn email_notices(world: &World) -> Vec<(String, EmailChangeCause)> {
+    world.ports.spawner.run_until_idle();
+    world
+        .ports
+        .outbox
+        .messages()
+        .into_iter()
+        .filter_map(|message| match message {
+            OutboundEmail::EmailChanged(notice) => Some((notice.to.to_string(), notice.cause)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn crd_6_set_email_writes_the_address_and_revokes_the_sessions_and_known_devices() {
+    let sink = MemoryEventSink::new();
+    let world = World::with(|builder| builder.event_sink(sink.clone()));
+    let user = world.user(1);
+    world.sign_in(user);
+    assert_eq!(world.ports.store.devices(user).len(), 1);
+
+    now_or_never(
+        world
+            .auth
+            .users()
+            .set_email(user, Email::new("New@example.com")),
+    )
+    .unwrap()
+    .unwrap();
+
+    let found = now_or_never(world.auth.store().find_user(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.email, Some(Email::new("New@example.com")));
+    assert_eq!(found.email_verified_at, Some(world.now()));
+    assert_eq!(world.ports.store.session_count(user), 0);
+    assert!(world.ports.store.devices(user).is_empty());
+    assert!(successes(&sink).contains(&(EventKind::EmailChanged, Some(user))));
+    assert_eq!(
+        email_notices(&world),
+        [
+            (
+                String::from("user1@example.com"),
+                EmailChangeCause::Administrator
+            ),
+            (
+                String::from("New@example.com"),
+                EmailChangeCause::Administrator
+            ),
+        ]
+    );
+}
+
+#[test]
+fn crd_6_set_email_refuses_the_address_of_a_different_user() {
+    let world = World::new();
+    let user = world.user(1);
+    world.user(2);
+    world.sign_in(user);
+
+    let result = now_or_never(
+        world
+            .auth
+            .users()
+            .set_email(user, Email::new("USER2@example.com")),
+    )
+    .unwrap();
+
+    assert_eq!(result.unwrap_err().code(), ErrorCode::AlreadyExists);
+    let found = now_or_never(world.auth.store().find_user(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.email, Some(Email::new("user1@example.com")));
+    assert_eq!(world.ports.store.session_count(user), 1);
+    assert_eq!(email_notices(&world), []);
+}
+
+#[test]
+fn crd_6_set_email_of_an_unknown_or_a_deleted_user_is_not_found() {
+    let world = World::new();
+    let user = world.user(1);
+    now_or_never(world.auth.users().delete(user))
+        .unwrap()
+        .unwrap();
+    for id in [user, fixtures::user_id(9)] {
+        let result = now_or_never(
+            world
+                .auth
+                .users()
+                .set_email(id, Email::new("new@example.com")),
+        )
+        .unwrap();
+        assert_eq!(result.unwrap_err().code(), ErrorCode::NotFound);
+    }
+    assert_eq!(email_notices(&world), []);
+}
+
+#[test]
+fn crd_6_set_email_ends_each_open_link_of_an_email_change() {
+    let world = World::new();
+    let user = world.user(1);
+    let link = Challenge {
+        id: ChallengeId::new(world.now(), [5; 10]).unwrap(),
+        purpose: ChallengePurpose::EmailChangeVerify,
+        user_id: Some(user),
+        secret_digest: Some(TokenDigest::from_bytes([5; 32])),
+        attempts: 0,
+        max_attempts: 5,
+        created_at: world.now(),
+        expires_at: world.now_plus(Duration::from_hours(1)),
+        consumed_at: None,
+        denied_after_sign_in: None,
+    };
+    now_or_never(world.auth.store().create_challenge(&link))
+        .unwrap()
+        .unwrap();
+
+    now_or_never(
+        world
+            .auth
+            .users()
+            .set_email(user, Email::new("new@example.com")),
+    )
+    .unwrap()
+    .unwrap();
+
+    let ended = world.ports.store.challenge(link.id).unwrap();
+    assert_eq!(ended.expires_at, world.now());
+}
+
 #[test]
 fn plt_2_the_events_of_delete_restore_and_purge_have_the_actor_system() {
     let sink = MemoryEventSink::new();
@@ -374,4 +511,384 @@ fn plt_2_the_events_of_delete_restore_and_purge_have_the_actor_system() {
         ]
     );
     assert!(events.iter().all(|event| event.actor == Actor::System));
+}
+
+#[test]
+fn plt_2_the_events_of_set_email_have_the_actor_system() {
+    let sink = MemoryEventSink::new();
+    let world = World::with(|builder| builder.event_sink(sink.clone()));
+    let user = world.user(1);
+    world.sign_in(user);
+    let before = sink.events().len();
+
+    now_or_never(
+        world
+            .auth
+            .users()
+            .set_email(user, Email::new("new@example.com")),
+    )
+    .unwrap()
+    .unwrap();
+
+    let events = sink.events().split_off(before);
+    let kinds: Vec<EventKind> = events.iter().map(|event| event.kind.clone()).collect();
+    assert!(kinds.contains(&EventKind::EmailChanged), "{kinds:?}");
+    assert!(
+        events.iter().all(|event| event.actor == Actor::System),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn crd_6_set_email_sends_the_notices_to_the_address_that_its_write_replaced() {
+    use std::sync::Arc;
+    let ports = TestPorts::new();
+    let auth = pqauth_core::Auth::builder()
+        .base_url(fixtures::BASE_URL)
+        .unwrap()
+        .store(middle_write::MiddleWrite(ports.store.clone()))
+        .keyring(fixtures::keyring())
+        .runtime(ports.runtime())
+        .entropy(ports.entropy())
+        .mailer(ports.outbox.clone())
+        .key_value(pqauth_testkit::MemoryKeyValue::new(Arc::new(
+            ports.clock.clone(),
+        )))
+        .build()
+        .unwrap();
+    let world = World { ports, auth };
+    let user = world.user(1);
+
+    now_or_never(
+        world
+            .auth
+            .users()
+            .set_email(user, Email::new("new@example.com")),
+    )
+    .unwrap()
+    .unwrap();
+
+    world.ports.spawner.run_until_idle();
+    let notices: Vec<_> = world
+        .ports
+        .outbox
+        .messages()
+        .into_iter()
+        .filter_map(|message| match message {
+            OutboundEmail::EmailChanged(notice) => Some((
+                notice.to.to_string(),
+                notice.old_address.to_string(),
+                notice.new_address.to_string(),
+            )),
+            _ => None,
+        })
+        .collect();
+    let notice = |to: &str| {
+        (
+            String::from(to),
+            String::from("middle@example.com"),
+            String::from("new@example.com"),
+        )
+    };
+    // The first address got the notice of the write that replaced it. It does not learn
+    // the last address.
+    assert_eq!(
+        notices,
+        [notice("middle@example.com"), notice("new@example.com")]
+    );
+}
+
+/// The store of `crd_6_set_email_sends_the_notices_to_the_address_that_its_write_replaced`.
+mod middle_write {
+    use core::net::IpAddr;
+
+    use pqauth_core::challenge::{Challenge, ChallengeStore, PendingSignIn};
+    use pqauth_core::device::{DeviceStore, KnownDevice};
+    use pqauth_core::maintenance::MaintenanceStore;
+    use pqauth_core::ports::BoxFuture;
+    use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, SessionStore};
+    use pqauth_core::store::{StoreError, TokenDigest};
+    use pqauth_core::user::{TableRows, User, UserStore};
+    use pqauth_testkit::MemoryStore;
+    use pqauth_types::{ChallengeId, DeviceId, Email, SessionId, Timestamp, UserId};
+
+    /// A kernel store in memory. After its user lookup, a second `set_email` writes the address
+    /// `middle@example.com`. Thus the read of the caller is old when its own write runs (CRD-6).
+    #[derive(Clone)]
+    pub(super) struct MiddleWrite(pub(super) MemoryStore);
+
+    impl UserStore for MiddleWrite {
+        fn find_user(&self, id: UserId) -> BoxFuture<'_, Result<Option<User>, StoreError>> {
+            Box::pin(async move {
+                let found = self.0.find_user(id).await;
+                let middle = Email::new("middle@example.com");
+                let at = Timestamp::from_unix_micros(0).unwrap();
+                self.0.set_user_email(id, &middle, at).await?;
+                found
+            })
+        }
+
+        fn create_user<'a>(
+            &'a self,
+            user: &'a User,
+            created_at: Timestamp,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.0.create_user(user, created_at)
+        }
+
+        fn delete_user(
+            &self,
+            id: UserId,
+            at: Timestamp,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.delete_user(id, at)
+        }
+
+        fn restore_user(&self, id: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.restore_user(id)
+        }
+
+        fn count_purge(
+            &self,
+            id: UserId,
+        ) -> BoxFuture<'_, Result<Option<Vec<TableRows>>, StoreError>> {
+            self.0.count_purge(id)
+        }
+
+        fn purge_user(&self, id: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.purge_user(id)
+        }
+
+        fn set_user_email<'a>(
+            &'a self,
+            id: UserId,
+            email: &'a Email,
+            at: Timestamp,
+        ) -> BoxFuture<'a, Result<Option<pqauth_core::user::EmailReplaced>, StoreError>> {
+            self.0.set_user_email(id, email, at)
+        }
+    }
+
+    impl SessionStore for MiddleWrite {
+        fn find_session<'a>(
+            &'a self,
+            digest: &'a TokenDigest,
+            now: Timestamp,
+        ) -> BoxFuture<'a, Result<Option<(Session, User)>, StoreError>> {
+            self.0.find_session(digest, now)
+        }
+
+        fn create_session<'a>(
+            &'a self,
+            rows: &'a SessionRows,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.0.create_session(rows)
+        }
+
+        fn touch_session(
+            &self,
+            id: SessionId,
+            seen_at: Timestamp,
+            idle_expires_at: Timestamp,
+            older_than: Timestamp,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0
+                .touch_session(id, seen_at, idle_expires_at, older_than)
+        }
+
+        fn rotate_session<'a>(
+            &'a self,
+            id: SessionId,
+            old: &'a TokenDigest,
+            rotation: &'a Rotation,
+        ) -> BoxFuture<'a, Result<bool, StoreError>> {
+            self.0.rotate_session(id, old, rotation)
+        }
+
+        fn list_sessions(
+            &self,
+            user: UserId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<Vec<(Session, Vec<MethodRecord>)>, StoreError>> {
+            self.0.list_sessions(user, now)
+        }
+
+        fn delete_session(
+            &self,
+            user: UserId,
+            id: SessionId,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.delete_session(user, id)
+        }
+
+        fn delete_sessions(
+            &self,
+            user: UserId,
+            except: Option<SessionId>,
+        ) -> BoxFuture<'_, Result<Vec<SessionId>, StoreError>> {
+            self.0.delete_sessions(user, except)
+        }
+    }
+
+    impl ChallengeStore for MiddleWrite {
+        fn replace_challenge<'a>(
+            &'a self,
+            challenge: &'a Challenge,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.0.replace_challenge(challenge)
+        }
+
+        fn create_challenge<'a>(
+            &'a self,
+            challenge: &'a Challenge,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.0.create_challenge(challenge)
+        }
+
+        fn create_pending_sign_in<'a>(
+            &'a self,
+            challenge: &'a Challenge,
+            pending: &'a PendingSignIn,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.0.create_pending_sign_in(challenge, pending)
+        }
+
+        fn find_pending_sign_in(
+            &self,
+            id: ChallengeId,
+        ) -> BoxFuture<'_, Result<Option<(Challenge, PendingSignIn)>, StoreError>> {
+            self.0.find_pending_sign_in(id)
+        }
+
+        fn claim_challenge(
+            &self,
+            id: ChallengeId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.claim_challenge(id, now)
+        }
+
+        fn count_failure(
+            &self,
+            id: ChallengeId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.count_failure(id, now)
+        }
+
+        fn expire_challenge(
+            &self,
+            id: ChallengeId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.expire_challenge(id, now)
+        }
+
+        fn deny_challenge(
+            &self,
+            id: ChallengeId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<Option<bool>, StoreError>> {
+            self.0.deny_challenge(id, now)
+        }
+
+        fn deny_sign_ins(
+            &self,
+            user: UserId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<(), StoreError>> {
+            self.0.deny_sign_ins(user, now)
+        }
+    }
+
+    impl DeviceStore for MiddleWrite {
+        fn find_device<'a>(
+            &'a self,
+            user: UserId,
+            digest: &'a TokenDigest,
+            now: Timestamp,
+        ) -> BoxFuture<'a, Result<Option<KnownDevice>, StoreError>> {
+            self.0.find_device(user, digest, now)
+        }
+
+        fn create_device<'a>(
+            &'a self,
+            device: &'a KnownDevice,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.0.create_device(device)
+        }
+
+        fn touch_device(
+            &self,
+            id: DeviceId,
+            used_at: Timestamp,
+            expires_at: Timestamp,
+            ip: Option<IpAddr>,
+        ) -> BoxFuture<'_, Result<(), StoreError>> {
+            self.0.touch_device(id, used_at, expires_at, ip)
+        }
+
+        fn delete_devices(&self, user: UserId) -> BoxFuture<'_, Result<(), StoreError>> {
+            self.0.delete_devices(user)
+        }
+
+        fn list_devices(
+            &self,
+            user: UserId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<Vec<KnownDevice>, StoreError>> {
+            self.0.list_devices(user, now)
+        }
+
+        fn delete_device(
+            &self,
+            user: UserId,
+            id: DeviceId,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.delete_device(user, id)
+        }
+    }
+
+    impl MaintenanceStore for MiddleWrite {
+        fn delete_expired_sessions(
+            &self,
+            now: Timestamp,
+            limit: u32,
+        ) -> BoxFuture<'_, Result<u64, StoreError>> {
+            self.0.delete_expired_sessions(now, limit)
+        }
+
+        fn delete_expired_challenges(
+            &self,
+            now: Timestamp,
+            limit: u32,
+        ) -> BoxFuture<'_, Result<u64, StoreError>> {
+            self.0.delete_expired_challenges(now, limit)
+        }
+
+        fn delete_expired_counters(
+            &self,
+            now: Timestamp,
+            limit: u32,
+        ) -> BoxFuture<'_, Result<u64, StoreError>> {
+            self.0.delete_expired_counters(now, limit)
+        }
+
+        fn list_deleted_users(
+            &self,
+            before: Timestamp,
+            after: Option<UserId>,
+            limit: u32,
+        ) -> BoxFuture<'_, Result<Vec<UserId>, StoreError>> {
+            self.0.list_deleted_users(before, after, limit)
+        }
+
+        fn purge_deleted_user(
+            &self,
+            id: UserId,
+            before: Timestamp,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.purge_deleted_user(id, before)
+        }
+    }
 }

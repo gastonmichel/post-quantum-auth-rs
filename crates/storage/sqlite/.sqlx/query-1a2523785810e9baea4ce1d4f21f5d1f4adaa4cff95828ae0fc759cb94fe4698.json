@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the pending email change of a user (CRD-6, STO-12). The batch writes the\n-- challenges of the two links first.\n-- Parameters: ? the user, ? the new address, ? its lowercase form, ? the challenge of\n-- the link to the new address, ? the challenge of the link to the old address or NULL,\n-- ? the session of the request or NULL.\nINSERT INTO pqauth_pending_email_changes (\n    user_id, email, email_normalized, verify_challenge_id, approve_challenge_id, session_id\n)\nVALUES (?, ?, ?, ?, ?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "1a2523785810e9baea4ce1d4f21f5d1f4adaa4cff95828ae0fc759cb94fe4698"
+}

@@ -14,6 +14,7 @@
 
 pub mod change;
 mod config;
+pub mod email_change;
 mod feature;
 pub mod policy;
 pub mod reset;

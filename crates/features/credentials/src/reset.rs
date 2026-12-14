@@ -11,7 +11,7 @@ use pqauth_core::mail::{
     OutboundEmail, PasswordChangeCause, PasswordChanged, PasswordReset, RequestData,
 };
 use pqauth_core::operation::{Operation, OperationId, Reply};
-use pqauth_core::sessions::remember_browser;
+use pqauth_core::sessions::{emit, remember_browser};
 use pqauth_core::user::User;
 use pqauth_core::{Auth, AuthError, Caller, Cx, ErrorCode};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
@@ -186,7 +186,8 @@ async fn send_reset(
         consumed_at: None,
         denied_after_sign_in: None,
     };
-    auth.store().create_challenge(&challenge).await?;
+    // CRD-5: the new link ends the earlier reset links of the user.
+    store.replace_user_challenge(&challenge).await?;
     let message = PasswordReset {
         to,
         locale: cx.caller().locale.clone(),
@@ -229,7 +230,7 @@ pub async fn check_reset(
 /// # Errors
 ///
 /// Returns `invalid_token`, `challenge_consumed`, `challenge_expired`,
-/// `validation_failed`, the error of a listener, `unavailable`, or an internal error.
+/// `validation_failed`, `unavailable`, or an internal error.
 pub async fn reset_password(
     cx: &Cx<'_>,
     config: &CredentialsConfig,
@@ -278,10 +279,9 @@ pub async fn reset_password(
         .map(KernelEvent::SessionRevoked)
         .collect();
     events.push(KernelEvent::PasswordChanged(user.id));
+    // ARC-8: a listener runs after the write, and its failure does not fail the request.
     for event in &events {
-        for listener in auth.contracts().listeners() {
-            listener.on(cx, event).await?;
-        }
+        emit(cx, event).await;
     }
     let mut reply = Reply::new(());
     // CRD-5: the browser of the reset becomes the only known device.

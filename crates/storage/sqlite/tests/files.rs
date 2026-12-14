@@ -156,6 +156,10 @@ const SQLITE_ONLY: [&str; 4] = [
     "kernel/transaction_begin.sql",
 ];
 
+/// The Postgres files that are not a SQLite file. SQLite has one writer, and a batch takes
+/// the write lock at its start. Thus SQLite needs no statement for these locks.
+const POSTGRES_ONLY: [&str; 1] = ["kernel/user_challenge_lock.sql"];
+
 #[test]
 fn sto_10_each_repository_function_has_a_postgres_file_and_a_sqlite_file() {
     let postgres = root().join("../postgres/sql/kernel");
@@ -164,6 +168,7 @@ fn sto_10_each_repository_function_has_a_postgres_file_and_a_sqlite_file() {
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "sql"))
         .map(|path| format!("kernel/{}", path.file_name().unwrap().to_str().unwrap()))
+        .filter(|file| !POSTGRES_ONLY.contains(&file.as_str()))
         .chain(SQLITE_ONLY.iter().map(|file| (*file).to_owned()))
         .collect();
     expected.sort();
