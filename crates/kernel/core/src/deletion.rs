@@ -1,0 +1,165 @@
+//! The soft delete, the restore and the purge of a user (STO-19, CRD-10).
+//!
+//! These are server-side functions. pqauth has no route that a user can call to
+//! delete the account. The application calls a function when all of its own
+//! conditions are true (CRD-10).
+
+use core::time::Duration;
+
+use pqauth_types::{Timestamp, UserId};
+
+use crate::auth::Auth;
+use crate::context::{Caller, Cx};
+use crate::contracts::KernelEvent;
+use crate::error::{AuthError, ErrorCode};
+use crate::hooks::{user_deleting, user_purging};
+use crate::kernel::{after, now};
+use crate::sessions::emit;
+use crate::store::StoreError;
+use crate::user::TableRows;
+
+/// The time in which a purge accepts a plan (STO-19).
+pub const PLAN_LIFETIME: Duration = Duration::from_mins(5);
+
+/// The plan of a purge (STO-19). Only [`Users::plan_purge`] makes a plan.
+///
+/// The plan lists the count of rows in each table that the purge removes. Show it to
+/// the operator before the purge. [`Users::purge`] accepts the plan for
+/// [`PLAN_LIFETIME`] after its creation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PurgePlan {
+    user: UserId,
+    made_at: Timestamp,
+    rows: Vec<TableRows>,
+}
+
+impl PurgePlan {
+    /// Gives the user that the purge removes.
+    #[must_use]
+    pub fn user(&self) -> UserId {
+        self.user
+    }
+
+    /// Gives the time of the plan.
+    #[must_use]
+    pub fn made_at(&self) -> Timestamp {
+        self.made_at
+    }
+
+    /// Gives the count of rows in each table that the purge removes.
+    #[must_use]
+    pub fn rows(&self) -> &[TableRows] {
+        &self.rows
+    }
+}
+
+/// The server-side functions for the users (CRD-10). [`Auth::users`] gives this value.
+pub struct Users<'a> {
+    auth: &'a Auth,
+}
+
+impl Auth {
+    /// Gives the server-side functions for the users (CRD-10).
+    #[must_use]
+    pub fn users(&self) -> Users<'_> {
+        Users { auth: self }
+    }
+}
+
+impl Users<'_> {
+    /// Deletes the user `user`: a soft delete (STO-19, CRD-10).
+    ///
+    /// The kernel runs the `user_deleting` hook first. Then one batch sets
+    /// `deleted_at` and removes the sessions and the known devices of the user.
+    /// The other owned data stays, but it does not operate. Then the kernel emits
+    /// `UserDeleted`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `not_found` for an unknown or a deleted user, the error of a hook that
+    /// refuses, `hook_unavailable`, the error of a listener, or an internal error.
+    pub async fn delete(&self, user: UserId) -> Result<(), AuthError> {
+        let cx = Cx::new(self.auth, Caller::default());
+        let store = self.auth.store();
+        let Some(found) = store.find_user(user).await? else {
+            return Err(AuthError::new(ErrorCode::NotFound));
+        };
+        user_deleting(&cx, &found).await?;
+        if !store.delete_user(user, now(self.auth)?).await? {
+            return Err(AuthError::new(ErrorCode::NotFound));
+        }
+        emit(&cx, &KernelEvent::UserDeleted(user)).await
+    }
+
+    /// Restores the deleted user `user` (STO-19, CRD-10).
+    ///
+    /// The kernel clears `deleted_at` and emits `UserRestored`. A restore does not sign
+    /// the user in. The user signs in again with the credentials that stayed.
+    ///
+    /// # Errors
+    ///
+    /// Returns `not_found` if no deleted user `user` exists, the error of a listener,
+    /// or an internal error.
+    pub async fn restore(&self, user: UserId) -> Result<(), AuthError> {
+        let cx = Cx::new(self.auth, Caller::default());
+        if !self.auth.store().restore_user(user).await? {
+            return Err(AuthError::new(ErrorCode::NotFound));
+        }
+        emit(&cx, &KernelEvent::UserRestored(user)).await
+    }
+
+    /// Makes the plan of a purge of the deleted user `user` (STO-19).
+    ///
+    /// Only a deleted user can be purged. Thus an active user cannot be purged in one step.
+    ///
+    /// # Errors
+    ///
+    /// Returns `conflict` for a user that is not deleted, `not_found` for an unknown
+    /// user, or an internal error.
+    pub async fn plan_purge(&self, user: UserId) -> Result<PurgePlan, AuthError> {
+        let made_at = now(self.auth)?;
+        let store = self.auth.store();
+        let Some(rows) = store.count_purge(user).await? else {
+            let code = if store.find_user(user).await?.is_some() {
+                ErrorCode::Conflict
+            } else {
+                ErrorCode::NotFound
+            };
+            return Err(AuthError::new(code));
+        };
+        Ok(PurgePlan {
+            user,
+            made_at,
+            rows,
+        })
+    }
+
+    /// Purges the user of `plan`: the user row and all that it owns are gone (STO-19).
+    ///
+    /// The plan must not be older than [`PLAN_LIFETIME`]. The kernel runs the
+    /// `user_purging` hook first. Then it deletes the
+    /// principal, and the foreign keys delete the owned data (STO-14). Then the kernel
+    /// emits `UserPurged`. No restore is possible.
+    ///
+    /// # Errors
+    ///
+    /// Returns `conflict` for a plan that is too old, the error of a hook that refuses,
+    /// `hook_unavailable`, `not_found` if no deleted user exists, `conflict` while a row
+    /// of the application references the user with `ON DELETE RESTRICT`, the error of
+    /// a listener, or an internal error.
+    pub async fn purge(&self, plan: PurgePlan) -> Result<(), AuthError> {
+        let cx = Cx::new(self.auth, Caller::default());
+        if now(self.auth)? > after(plan.made_at, PLAN_LIFETIME)? {
+            return Err(AuthError::new(ErrorCode::Conflict));
+        }
+        user_purging(&cx, plan.user).await?;
+        match self.auth.store().purge_user(plan.user).await {
+            Ok(true) => {}
+            Ok(false) => return Err(AuthError::new(ErrorCode::NotFound)),
+            // A row of the application references the principal with ON DELETE RESTRICT.
+            Err(StoreError::Constraint) => return Err(AuthError::new(ErrorCode::Conflict)),
+            Err(error) => return Err(error.into()),
+        }
+        emit(&cx, &KernelEvent::UserPurged(plan.user)).await
+    }
+}

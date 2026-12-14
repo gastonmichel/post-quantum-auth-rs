@@ -89,6 +89,12 @@ pub enum EventKind {
     SessionRevoked(SessionId),
     /// pqauth created a user (ARC-12, ARC-13).
     UserCreated,
+    /// pqauth deleted a user: a soft delete (STO-19, CRD-10).
+    UserDeleted,
+    /// pqauth restored a deleted user (STO-19, CRD-10).
+    UserRestored,
+    /// pqauth purged a deleted user (STO-19, CRD-10).
+    UserPurged,
     /// The user said "this was not me" for a sign-in on an unknown browser (SES-11).
     SignInDenied,
     /// A hook failed or did not answer in its time limit (ARC-8).

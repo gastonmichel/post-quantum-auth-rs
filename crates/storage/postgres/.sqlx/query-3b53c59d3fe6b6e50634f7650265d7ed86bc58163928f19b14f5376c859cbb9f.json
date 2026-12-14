@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Clears the soft delete of a user (STO-19, CRD-10). The mark is on the principal (STO-20).\n-- This statement reads a deleted user. Thus it is in the list of exceptions.\n-- Parameters: $1 the identifier of the user.\nUPDATE pqauth_principals SET deleted_at = NULL\nWHERE id = $1 AND kind = 'user' AND deleted_at IS NOT NULL\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3b53c59d3fe6b6e50634f7650265d7ed86bc58163928f19b14f5376c859cbb9f"
+}

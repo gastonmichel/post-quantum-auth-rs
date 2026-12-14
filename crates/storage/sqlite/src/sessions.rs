@@ -92,7 +92,7 @@ impl SqliteStore {
         // One batch: the session row, then one row for each method (STO-2, STO-11). A
         // constraint violation drops the transaction, and no row stays (STO-3).
         let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-        sqlx::query_file!(
+        let written = sqlx::query_file!(
             "sql/kernel/session_create.sql",
             session_id,
             text(session.user_id),
@@ -108,10 +108,14 @@ impl SqliteStore {
             session.persistent,
             ip_text(session.ip),
             session.user_agent.as_deref(),
+            text(session.user_id),
         )
         .execute(&mut *transaction)
         .await
         .map_err(|e| store_error(&e))?;
+        if written.rows_affected() == 0 {
+            return Err(StoreError::Deleted);
+        }
         for record in &rows.methods {
             sqlx::query_file!(
                 "sql/kernel/session_method_create.sql",

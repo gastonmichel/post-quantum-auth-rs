@@ -1,0 +1,24 @@
+-- Counts the rows that a purge of a deleted user removes, in each table that the
+-- foreign keys reach from the user (STO-14, STO-19). The purge deletes the principal
+-- (STO-20). This statement reads a deleted user. Thus it is in the list of exceptions.
+-- Parameters: $1 the identifier of the user.
+-- Returns one row, or no row if no deleted user exists.
+SELECT
+    (SELECT count(*) FROM pqauth_users AS u WHERE u.id = pr.id) AS "users!",
+    (SELECT count(*) FROM pqauth_sessions AS s WHERE s.user_id = pr.id) AS "sessions!",
+    (
+        SELECT count(*) FROM pqauth_session_methods AS m
+        JOIN pqauth_sessions AS s ON s.id = m.session_id
+        WHERE s.user_id = pr.id
+    ) AS "session_methods!",
+    (SELECT count(*) FROM pqauth_challenges AS c WHERE c.user_id = pr.id) AS "challenges!",
+    (
+        SELECT count(*) FROM pqauth_pending_sign_ins AS p
+        LEFT JOIN pqauth_challenges AS c ON c.id = p.challenge_id
+        LEFT JOIN pqauth_devices AS d ON d.id = p.known_device_id
+        WHERE c.user_id = pr.id OR d.user_id = pr.id
+    ) AS "pending_sign_ins!",
+    (SELECT count(*) FROM pqauth_devices AS d WHERE d.user_id = pr.id) AS "devices!",
+    (SELECT count(*) FROM pqauth_passwords AS pw WHERE pw.user_id = pr.id) AS "passwords!"
+FROM pqauth_principals AS pr
+WHERE pr.id = $1 AND pr.kind = 'user' AND pr.deleted_at IS NOT NULL

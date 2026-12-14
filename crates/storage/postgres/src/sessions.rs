@@ -104,7 +104,7 @@ impl PgStore {
             strengths.push(strength_text(record.strength)?.to_owned());
             times.push(time(record.at)?);
         }
-        sqlx::query_file!(
+        let row = sqlx::query_file!(
             "sql/kernel/session_create.sql",
             uuid(session.id)?,
             uuid(session.user_id)?,
@@ -124,9 +124,12 @@ impl PgStore {
             &strengths,
             &times,
         )
-        .execute(&self.pool)
+        .fetch_one(&self.pool)
         .await
         .map_err(|e| store_error(&e))?;
+        if row.written == 0 {
+            return Err(StoreError::Deleted);
+        }
         Ok(())
     }
 

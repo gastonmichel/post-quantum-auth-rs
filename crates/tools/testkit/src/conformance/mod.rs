@@ -18,9 +18,11 @@
 mod challenges;
 mod counters;
 mod credentials;
+mod deletion;
 mod devices;
 mod fixtures;
 mod join;
+mod maintenance;
 mod principals;
 mod sessions;
 mod users;
@@ -28,7 +30,9 @@ mod users;
 pub use challenges::*;
 pub use counters::*;
 pub use credentials::*;
+pub use deletion::*;
 pub use devices::*;
+pub use maintenance::*;
 pub use principals::*;
 pub use sessions::*;
 pub use users::*;
@@ -70,6 +74,13 @@ pub trait ConformanceStore {
     /// Reads the attempt count of the challenge `id`, also for a deleted user (STO-19).
     /// Gives `None` if the challenge does not exist.
     fn challenge_attempts(&self, id: ChallengeId) -> BoxFuture<'_, Option<u32>>;
+
+    /// Writes the counter `key` with the count 1 and the end of window `window_end`,
+    /// with no repository function (STO-8, STO-9).
+    fn insert_counter<'a>(&'a self, key: &'a str, window_end: Timestamp) -> BoxFuture<'a, ()>;
+
+    /// Gives `true` if the counter `key` exists (STO-9).
+    fn counter_exists<'a>(&'a self, key: &'a str) -> BoxFuture<'a, bool>;
 }
 
 /// The name of each case of the suite. A store crate must run each one.
@@ -144,4 +155,13 @@ pub const CASES: &[&str] = &[
     "sto_3_a_user_with_password_and_a_duplicate_address_writes_nothing",
     "sto_19_find_password_gives_none_for_a_deleted_user",
     "sto_14_deleting_the_principal_deletes_the_password",
+    "sto_19_delete_user_marks_the_user_deleted_and_deletes_its_sessions_and_devices",
+    "sto_19_restore_user_brings_back_a_deleted_user_and_its_owned_rows",
+    "sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user_only",
+    "sto_19_purge_user_deletes_only_a_deleted_user_and_each_row_that_it_owns",
+    "sto_19_a_session_for_a_deleted_user_is_not_written",
+    "sto_19_a_known_device_for_a_deleted_user_is_not_written",
+    "sto_9_delete_expired_sessions_deletes_at_most_the_limit_and_no_live_session",
+    "sto_9_delete_expired_challenges_deletes_at_most_the_limit_and_no_open_challenge",
+    "sto_9_delete_expired_counters_deletes_at_most_the_limit_and_no_counter_in_its_window",
 ];

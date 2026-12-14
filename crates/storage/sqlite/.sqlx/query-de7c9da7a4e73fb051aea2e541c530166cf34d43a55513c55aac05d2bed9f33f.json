@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes a session row. The batch of create_session writes it first, and then one row\n-- for each method with session_method_create.sql, in one transaction (STO-2, STO-11).\n-- The insert writes no row if the principal of the user has the mark of a soft delete\n-- (STO-19). The write transaction of the batch also holds the lock that the delete batch\n-- must get. Thus the two batches cannot pass each other. An unknown user goes to the\n-- insert, and the foreign key refuses it (STO-14).\n-- Parameters: ? the identifier, ? the user, ? the token digest, ? the time of\n-- creation, ? last_seen_at, ? idle_expires_at, ? absolute_expires_at,\n-- ? authenticated_at, ? assurance, ? fresh_assurance, ? classical,\n-- ? persistent, ? the client address as text, ? the user agent, ? the user again.\nINSERT INTO pqauth_sessions (\n    id, user_id, token_digest, created_at, last_seen_at, idle_expires_at,\n    absolute_expires_at, authenticated_at, assurance, fresh_assurance,\n    classical, persistent, ip, user_agent\n)\nSELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?\nWHERE (SELECT deleted_at IS NULL FROM pqauth_principals WHERE id = ?) IS NOT FALSE\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 15
+    },
+    "nullable": []
+  },
+  "hash": "de7c9da7a4e73fb051aea2e541c530166cf34d43a55513c55aac05d2bed9f33f"
+}

@@ -3,9 +3,12 @@
 use pqauth_core::store::StoreError;
 use sqlx::error::ErrorKind;
 
+/// The SQLSTATE of a foreign key with `ON DELETE RESTRICT` that refuses a delete.
+const RESTRICT_VIOLATION: &str = "23001";
+
 /// Gives the [`StoreError`] of a sqlx error.
 ///
-/// A violated constraint is [`StoreError::Constraint`] (STO-3). A value that does not
+/// A violated constraint is [`StoreError::Constraint`] (STO-3, STO-19). A value that does not
 /// decode is [`StoreError::InvalidRow`]. Each other error is [`StoreError::Unavailable`].
 pub(crate) fn store_error(error: &sqlx::Error) -> StoreError {
     match error {
@@ -14,6 +17,8 @@ pub(crate) fn store_error(error: &sqlx::Error) -> StoreError {
             | ErrorKind::ForeignKeyViolation
             | ErrorKind::NotNullViolation
             | ErrorKind::CheckViolation => StoreError::Constraint,
+            // A foreign key with ON DELETE RESTRICT refuses a purge (STO-19).
+            _ if database.code().as_deref() == Some(RESTRICT_VIOLATION) => StoreError::Constraint,
             _ => StoreError::Unavailable,
         },
         sqlx::Error::Decode(_)
