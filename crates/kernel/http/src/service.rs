@@ -104,6 +104,14 @@ impl AuthService {
             .is_ok_and(|origin| self.settings.trusts(&origin))
     }
 
+    /// Gives the hard limit of a request body, in bytes (ADP-1, ADP-2).
+    ///
+    /// An adapter uses this value for its outer body limit layer.
+    #[must_use]
+    pub fn body_limit(&self) -> usize {
+        self.settings.body_limit
+    }
+
     /// Examines `requirement` for a session that the binding resolved before (SES-5, ADP-3).
     ///
     /// # Errors

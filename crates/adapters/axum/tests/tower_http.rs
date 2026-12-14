@@ -154,3 +154,34 @@ fn adp_3_an_application_adds_the_cors_layer_with_one_call() {
         Some(TRUSTED)
     );
 }
+
+fn upload(bytes: usize) -> Request<Body> {
+    Request::builder()
+        .method(Method::POST)
+        .uri("/upload")
+        .header("content-length", bytes)
+        .body(Body::from(vec![b'a'; bytes]))
+        .unwrap()
+}
+
+#[test]
+fn adp_2_the_body_limit_layer_uses_the_limit_of_the_service() {
+    let ports = TestPorts::new();
+    let auth = pqauth_testkit::builder(&ports).unwrap().build().unwrap();
+    let service = AuthService::builder(auth)
+        .client_address(ClientAddressSource::Socket)
+        .body_limit(16)
+        .build()
+        .unwrap();
+    let app = Router::new()
+        .route(
+            "/upload",
+            post(|body: axum::body::Bytes| async move { body.len().to_string() }),
+        )
+        .layer(pqauth_axum::body_limit(&service));
+    assert_eq!(send(&app, upload(16)).status(), StatusCode::OK);
+    assert_eq!(
+        send(&app, upload(17)).status(),
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+}

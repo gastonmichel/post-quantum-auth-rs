@@ -270,3 +270,13 @@ pub fn cors(service: &AuthService) -> tower_http::cors::CorsLayer {
         ])
         .allow_headers([CONTENT_TYPE, AUTHORIZATION, REQUEST_ID, CHALLENGE_BINDING])
 }
+
+/// Gives the outer body limit layer, with the body limit of `service` (ADP-2).
+///
+/// The service reads a body with the same limit also when this layer is not
+/// installed (ADP-1).
+#[cfg(feature = "tower-http")]
+#[must_use]
+pub fn body_limit(service: &AuthService) -> tower_http::limit::RequestBodyLimitLayer {
+    tower_http::limit::RequestBodyLimitLayer::new(service.body_limit())
+}
