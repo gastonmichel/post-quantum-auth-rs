@@ -37,3 +37,18 @@ fn ws_3_build_without_a_sign_in_method_names_the_sign_in_features() {
         }]
     );
 }
+
+#[cfg(feature = "credentials")]
+#[test]
+fn ws_3_the_credentials_feature_gives_a_sign_in_method() {
+    use pqauth::credentials::{Credentials, CredentialsConfig};
+    let ports = TestPorts::new();
+    let result = builder(&ports)
+        .no_breach_check()
+        .feature(Credentials::new(
+            CredentialsConfig::default(),
+            ports.store.clone(),
+        ))
+        .build();
+    assert!(result.is_ok(), "{:?}", result.err());
+}

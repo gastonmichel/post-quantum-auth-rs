@@ -4,6 +4,10 @@
 
 pub use pqauth_core::*;
 
+/// The credentials feature (cargo feature `credentials`).
+#[cfg(feature = "credentials")]
+pub use pqauth_credentials as credentials;
+
 /// The facade features that give a sign-in method (WS-3).
 pub const SIGN_IN_FEATURES: &[&str] = &["credentials"];
 

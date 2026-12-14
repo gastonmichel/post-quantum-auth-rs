@@ -9,6 +9,11 @@ repository.workspace = true
 
 [dependencies]
 pqauth-core.workspace = true
+pqauth-credentials = { workspace = true, optional = true }
+
+# Each facade feature enables one feature crate (WS-3). No feature is on by default.
+[features]
+credentials = ["dep:pqauth-credentials"]
 
 [dev-dependencies]
 pqauth-testkit.workspace = true
