@@ -199,10 +199,12 @@ impl SessionStore for PgStore {
 
 <article class="decision" id="STO-9">
   <header><span class="id">STO-9</span><span class="chip agreed">Agreed</span><h3>An explicit maintenance call removes expired rows</h3></header>
-  <p>The library starts no background threads. <code>auth.maintenance().await</code> deletes expired sessions, challenges and counters in bounded batches. The tokio runtime crate gives an optional interval task. On Workers, a scheduled handler calls the maintenance function. The library always enforces expiry when it reads a row. Thus if maintenance does not run, the cost is disk space, not security.</p>
+  <p>The library starts no background threads. <code>auth.maintenance().await</code> deletes expired sessions, challenges and counters in bounded batches. The application decides how and when it calls this function. The library always enforces expiry when it reads a row. Thus if maintenance does not run, the cost is disk space, not security.</p>
   <p>If the application set a retention time, the same call purges the users and the organizations that were deleted before that time (<a href="#STO-19">STO-19</a>).</p>
   <p>The same call does the scheduled work of the features. It starts a signing-key rotation that is due (<a href="features/tokens.html#TOK-2">TOK-2</a>), and it sends the expiry notices for API keys (<a href="features/tokens.html#AKY-1">AKY-1</a>). If maintenance does not run, the keys do not rotate and the notices do not go out.</p>
-</article>
+<p><strong>One call, and the application calls it</strong> (decided on 2026-12-14). <code>auth.maintenance()</code> is the one function for all the maintenance work of pqauth. It removes the expired rows, does the purge after the retention time, and does the scheduled work of the features. pqauth gives no interval task and no scheduler. The application calls the function in the way that fits its deployment. Examples: a timer task on a server, a cron job, or a scheduled handler on Workers.</p>
+  <p>Thus the same function works for a server deployment and for a serverless deployment. We removed the optional interval task of the tokio runtime crate from this record. The documentation shows one example for each type of deployment.</p>
+  </article>
 
 <article class="decision" id="STO-10">
   <header><span class="id">STO-10</span><span class="chip agreed">Agreed</span><h3>Postgres, SQLite and D1 in milestone 1, and MySQL in milestone 2</h3></header>
