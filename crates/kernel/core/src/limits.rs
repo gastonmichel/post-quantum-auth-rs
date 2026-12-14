@@ -7,12 +7,12 @@
 use core::net::{IpAddr, Ipv6Addr};
 use core::time::Duration;
 
-use pqauth_types::{MessageId, Timestamp, UserId};
+use pqauth_types::{ChallengeId, MessageId, Timestamp, UserId};
 use serde::Serialize;
 
 use crate::context::Cx;
 use crate::counters::Counted;
-use crate::error::{AuthError, ErrorCode};
+use crate::error::{AuthError, ErrorCategory, ErrorCode};
 use crate::events::{Actor, Event, EventKind, Outcome, record};
 use crate::kernel::{after, new_id, now, until};
 use crate::mail::{OutboundEmail, RequestData, SecondFactorAttempts, SignInLocked};
@@ -110,6 +110,8 @@ pub enum LimitScope {
     PasswordLock,
     /// The lock of second-factor verification for a user (TFA-7).
     SecondFactorLock,
+    /// The limit of answers to one challenge (TFA-7).
+    ChallengeAnswers,
 }
 
 impl RateLimits {
@@ -405,29 +407,197 @@ pub async fn check_second_factor_lock(cx: &Cx<'_>, user: UserId) -> Result<(), A
     }
 }
 
-/// Counts one wrong answer of `user` to a second factor (TFA-7).
+/// The time before the end of a window at which the kernel stops giving attempts back.
 ///
-/// One counter of the user counts the answers to all challenges and to each step-up.
-/// When the count gets to the limit in the window, the kernel stops second-factor
-/// verification for the user. The values are the values of the password lock (ARC-7):
-/// 10 failures in 15 minutes give a lock of 15 minutes. For each new lock, the kernel
-/// emits one `second_factor_locked` event and sends one `SecondFactorAttempts` message to
-/// a verified address (ADP-20). If it cannot send the message, it continues (ARC-11).
+/// The count of the given-back attempts must end before the count of the reserved
+/// attempts. Thus a count of an old window never gives more attempts in a new window.
+const GIVE_BACK_MARGIN: Duration = Duration::from_secs(1);
+
+/// One attempt in one counter, reserved before a verifier examines an answer (TFA-7).
+struct Slot {
+    /// The key of the counter of the reserved attempts.
+    key: String,
+    /// The count of the reserved attempts after this reservation.
+    count: u64,
+    /// The end of the window of the counter.
+    end: Timestamp,
+}
+
+/// The attempts that the kernel reserved for one answer: one attempt of the challenge, if
+/// one, and one attempt of the user (TFA-7).
+///
+/// A wrong answer keeps the attempts: call [`Reservation::wrong_answer`]. A correct
+/// answer and an error of the server give them back: call [`Reservation::give_back`].
+pub(crate) struct Reservation {
+    user: UserId,
+    challenge: Option<Slot>,
+    for_user: Slot,
+}
+
+/// Reserves one attempt in the counter `key`, if the attempts that are not given back stay
+/// at `limit` or lower. Gives the slot, or `None` and the time that remains in the window.
+async fn reserve(
+    cx: &Cx<'_>,
+    key: String,
+    limit: u64,
+    window: Duration,
+) -> Result<Result<Slot, Duration>, AuthError> {
+    let now = now(cx.auth())?;
+    let counted = alert(cx, cx.auth().counters().increment(&key, window).await).await;
+    let slot = Slot {
+        end: after(now, counted.remaining)?,
+        count: counted.count,
+        key,
+    };
+    if counted
+        .count
+        .saturating_sub(given_back(cx, &slot.key).await)
+        > limit
+    {
+        give_back(cx, &slot).await;
+        return Ok(Err(counted.remaining));
+    }
+    Ok(Ok(slot))
+}
+
+/// Gives the count of the attempts of the counter `key` that the kernel gave back.
+///
+/// A counter of the `KeyValue` port has no value that the kernel can read. Thus each give-back
+/// also writes the count to a second key. A write that comes late can write a lower count.
+/// A lower count gives fewer attempts, never more.
+async fn given_back(cx: &Cx<'_>, key: &str) -> u64 {
+    let value = alert(
+        cx,
+        cx.auth().counters().get(&format!("{key}:given-back")).await,
+    )
+    .await;
+    value
+        .and_then(|bytes| <[u8; 8]>::try_from(bytes.as_slice()).ok())
+        .map_or(0, u64::from_be_bytes)
+}
+
+/// Gives the attempt of `slot` back. The kernel does nothing in the last second of the
+/// window, because the window of the reserved attempts ends soon after.
+async fn give_back(cx: &Cx<'_>, slot: &Slot) {
+    let Ok(now) = now(cx.auth()) else {
+        return;
+    };
+    let ttl = until(now, slot.end).saturating_sub(GIVE_BACK_MARGIN);
+    if ttl.is_zero() {
+        return;
+    }
+    let counters = cx.auth().counters();
+    let returned = counters
+        .increment(&format!("{}:returned", slot.key), ttl)
+        .await;
+    let returned = alert(cx, returned).await.count;
+    let value = returned.to_be_bytes();
+    let written = counters
+        .set(&format!("{}:given-back", slot.key), &value, ttl)
+        .await;
+    alert(cx, written).await;
+}
+
+/// Reserves one attempt of `user`, and one attempt of the challenge `challenge` if one,
+/// before a verifier examines an answer (TFA-7).
+///
+/// The challenge has `max_attempts` attempts until `expires_at`. Thus answers at the same
+/// time cannot examine more answers than the two limits permit.
 ///
 /// # Errors
 ///
-/// Returns an internal error if the clock fails.
-pub async fn count_second_factor_failure(cx: &Cx<'_>, user: UserId) -> Result<(), AuthError> {
+/// Returns `rate_limited` when no attempt of the challenge or of the user remains, or an
+/// internal error if the clock fails.
+pub(crate) async fn reserve_second_factor_attempt(
+    cx: &Cx<'_>,
+    user: UserId,
+    challenge: Option<(ChallengeId, u32, Timestamp)>,
+) -> Result<Reservation, AuthError> {
     let policy = cx.auth().rate_limits().lock;
-    let failures = cx
-        .auth()
-        .counters()
-        .increment(
-            &format!("pqauth:second-factor-failures:{user}"),
-            policy.window,
-        )
-        .await;
-    if alert(cx, failures).await.count < policy.failures {
+    let mut challenge_slot = None;
+    if let Some((id, max_attempts, expires_at)) = challenge {
+        let window = until(now(cx.auth())?, expires_at);
+        let key = format!("pqauth:challenge-answers:{id}");
+        match reserve(cx, key, u64::from(max_attempts), window).await? {
+            Ok(slot) => challenge_slot = Some(slot),
+            Err(remaining) => {
+                return Err(refuse(cx, LimitScope::ChallengeAnswers, remaining).await);
+            }
+        }
+    }
+    let key = format!("pqauth:second-factor-failures:{user}");
+    match reserve(cx, key, policy.failures, policy.window).await? {
+        Ok(for_user) => Ok(Reservation {
+            user,
+            challenge: challenge_slot,
+            for_user,
+        }),
+        Err(remaining) => {
+            if let Some(slot) = &challenge_slot {
+                give_back(cx, slot).await;
+            }
+            Err(refuse(cx, LimitScope::SecondFactorLock, remaining).await)
+        }
+    }
+}
+
+impl Reservation {
+    /// Gives the attempts back, after a correct answer or an error of the server (TFA-7).
+    pub(crate) async fn give_back(self, cx: &Cx<'_>) {
+        if let Some(slot) = &self.challenge {
+            give_back(cx, slot).await;
+        }
+        give_back(cx, &self.for_user).await;
+    }
+
+    /// Keeps the attempts if `error` is a wrong answer, and gives `true`. Gives the attempts
+    /// back for an error of the server, and gives `false` (TFA-7): only a wrong answer counts.
+    ///
+    /// # Errors
+    ///
+    /// Returns an internal error if the clock fails.
+    pub(crate) async fn after_error(
+        self,
+        cx: &Cx<'_>,
+        error: &AuthError,
+    ) -> Result<bool, AuthError> {
+        if error.code().category() == ErrorCategory::Internal {
+            self.give_back(cx).await;
+            return Ok(false);
+        }
+        self.wrong_answer(cx).await?;
+        Ok(true)
+    }
+
+    /// Keeps the attempts of a wrong answer (TFA-7).
+    ///
+    /// When the wrong answers of the user get to the limit in the window, the kernel stops
+    /// second-factor verification for the user. The values are the values of the password
+    /// lock (ARC-7): 10 failures in 15 minutes give a lock of 15 minutes. For each new lock,
+    /// the kernel emits one `second_factor_locked` event and sends one `SecondFactorAttempts`
+    /// message to a verified address (ADP-20). If it cannot send the message, it continues
+    /// (ARC-11).
+    ///
+    /// # Errors
+    ///
+    /// Returns an internal error if the clock fails.
+    async fn wrong_answer(self, cx: &Cx<'_>) -> Result<(), AuthError> {
+        let failures = self
+            .for_user
+            .count
+            .saturating_sub(given_back(cx, &self.for_user.key).await);
+        count_second_factor_failure(cx, self.user, failures).await
+    }
+}
+
+/// Starts the lock of TFA-7 for `user` when `failures` wrong answers get to the limit.
+async fn count_second_factor_failure(
+    cx: &Cx<'_>,
+    user: UserId,
+    failures: u64,
+) -> Result<(), AuthError> {
+    let policy = cx.auth().rate_limits().lock;
+    if failures < policy.failures {
         return Ok(());
     }
     let now = now(cx.auth())?;

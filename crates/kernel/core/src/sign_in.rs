@@ -18,7 +18,7 @@ use crate::error::{AuthError, ErrorCode};
 use crate::events::{Event, EventKind, Outcome, record};
 use crate::feature::RawInput;
 use crate::kernel::{after, new_id, new_token, now, until};
-use crate::limits::{check_second_factor_lock, count_second_factor_failure, limit_identifier};
+use crate::limits::{check_second_factor_lock, limit_identifier, reserve_second_factor_attempt};
 use crate::mail::{DeviceConfirmation, OutboundEmail, RequestData};
 use crate::operation::{ClientState, IssuedSession, Reply, SessionEffect};
 use crate::session::{AuthMethod, MethodRecord, Strength};
@@ -598,15 +598,23 @@ pub async fn verify_challenge(
     };
     // TFA-7: the lock of the user stops the verification. It counts no attempt.
     check_second_factor_lock(cx, user_id).await?;
+    // TFA-7: one attempt of the challenge and of the user before the verifier examines the
+    // answer. Thus answers at the same time cannot pass the two limits.
+    let limit = Some((id, challenge.max_attempts, challenge.expires_at));
+    let reservation = reserve_second_factor_attempt(cx, user_id, limit).await?;
     if let Err(error) = verifier.verify(cx, user_id, Some(id), answer).await {
+        // TFA-7: only a wrong answer counts. An error of the server does not count.
+        if !reservation.after_error(cx, &error).await? {
+            return Err(error);
+        }
         auth.store().count_failure(id, now).await?;
-        count_second_factor_failure(cx, user_id).await?;
         let failed = Event::new(EventKind::ChallengeFailed(id), Outcome::Failure)
             .subject(user_id)
             .method(second);
         record(cx, failed).await;
         return Err(error);
     }
+    reservation.give_back(cx).await;
     if !auth.store().claim_challenge(id, now).await? {
         return Err(AuthError::new(ErrorCode::ChallengeConsumed));
     }
