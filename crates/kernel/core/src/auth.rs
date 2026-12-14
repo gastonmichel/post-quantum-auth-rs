@@ -155,6 +155,7 @@ impl Auth {
             breach_checker: None,
             no_breach_check: false,
             retention_time: None,
+            sign_in_features: None,
         }
     }
 
@@ -348,6 +349,7 @@ pub struct AuthBuilder<U, S> {
     breach_checker: Option<Arc<dyn BreachChecker>>,
     no_breach_check: bool,
     retention_time: Option<Duration>,
+    sign_in_features: Option<&'static [&'static str]>,
 }
 
 impl<U, S> AuthBuilder<U, S> {
@@ -373,6 +375,7 @@ impl<U, S> AuthBuilder<U, S> {
             breach_checker: self.breach_checker,
             no_breach_check: self.no_breach_check,
             retention_time: self.retention_time,
+            sign_in_features: self.sign_in_features,
         }
     }
 
@@ -524,6 +527,18 @@ impl<U, S> AuthBuilder<U, S> {
         self
     }
 
+    /// Makes a sign-in method necessary (WS-3). The facade calls this method.
+    ///
+    /// Then `build` gives [`ConfigProblem::NoSignInMethod`] with `features` if no
+    /// feature holds a first factor. `features` are the names of the facade
+    /// features that give a sign-in method.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn require_sign_in_method(mut self, features: &'static [&'static str]) -> Self {
+        self.sign_in_features = Some(features);
+        self
+    }
+
     /// Adds a first-party feature. The facade calls this method from its specific method for each feature (ARC-4).
     #[doc(hidden)]
     #[must_use]
@@ -589,6 +604,11 @@ impl AuthBuilder<BaseUrl, WithStore> {
                 problems.push(ConfigProblem::MissingMailer {
                     feature: feature.id(),
                 });
+            }
+        }
+        if let Some(features) = self.sign_in_features {
+            if !self.features.iter().any(|f| f.holds_first_factor()) {
+                problems.push(ConfigProblem::NoSignInMethod { features });
             }
         }
         let routes = self.features.iter().flat_map(|feature| feature.routes());
@@ -682,6 +702,11 @@ pub enum ConfigProblem {
     Route(RouteProblem),
     /// A feature holds a first factor, but no feature registers a `CredentialLock` (ARC-5, SES-11).
     NoCredentialLock,
+    /// No feature gives a sign-in method (WS-3).
+    NoSignInMethod {
+        /// The names of the facade features that give a sign-in method.
+        features: &'static [&'static str],
+    },
 }
 
 impl fmt::Display for ConfigProblem {
@@ -704,6 +729,11 @@ impl fmt::Display for ConfigProblem {
             ),
             Self::NoCredentialLock => f.write_str(
                 "a feature holds a first factor, but no feature registers a credential lock",
+            ),
+            Self::NoSignInMethod { features } => write!(
+                f,
+                "no sign-in method is enabled: enable one of the features {}",
+                features.join(", ")
             ),
             Self::Route(RouteProblem::NoDescription { method, path }) => {
                 write!(f, "the route {method:?} {path} has no description")
