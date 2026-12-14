@@ -52,3 +52,17 @@ fn ws_3_the_credentials_feature_gives_a_sign_in_method() {
         .build();
     assert!(result.is_ok(), "{:?}", result.err());
 }
+
+#[cfg(all(feature = "postgres", not(feature = "credentials")))]
+#[test]
+fn ws_3_the_postgres_store_has_no_credentials_sql_without_the_credentials_feature() {
+    let migrations = pqauth::store::postgres::MIGRATIONS;
+    assert!(!migrations.iter().any(|m| m.namespace == "credentials"));
+}
+
+#[cfg(all(feature = "postgres", feature = "credentials"))]
+#[test]
+fn ws_3_the_credentials_feature_adds_the_credentials_sql_to_the_postgres_store() {
+    let migrations = pqauth::store::postgres::MIGRATIONS;
+    assert!(migrations.iter().any(|m| m.namespace == "credentials"));
+}

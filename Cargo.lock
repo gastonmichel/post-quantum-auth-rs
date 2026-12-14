@@ -1023,6 +1023,7 @@ version = "0.0.0"
 dependencies = [
  "pqauth-core",
  "pqauth-credentials",
+ "pqauth-store-postgres",
  "pqauth-testkit",
 ]
 

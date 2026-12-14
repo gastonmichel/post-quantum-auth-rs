@@ -8,6 +8,13 @@ pub use pqauth_core::*;
 #[cfg(feature = "credentials")]
 pub use pqauth_credentials as credentials;
 
+/// The store crates. Each store feature adds one store crate (WS-3).
+pub mod store {
+    /// The Postgres store (cargo feature `postgres`).
+    #[cfg(feature = "postgres")]
+    pub use pqauth_store_postgres as postgres;
+}
+
 /// The facade features that give a sign-in method (WS-3).
 pub const SIGN_IN_FEATURES: &[&str] = &["credentials"];
 

@@ -10,10 +10,13 @@ repository.workspace = true
 [dependencies]
 pqauth-core.workspace = true
 pqauth-credentials = { workspace = true, optional = true }
+pqauth-store-postgres = { path = "../storage/postgres", version = "0.0.0", optional = true }
 
 # Each facade feature enables one feature crate (WS-3). No feature is on by default.
 [features]
-credentials = ["dep:pqauth-credentials"]
+credentials = ["dep:pqauth-credentials", "pqauth-store-postgres?/credentials"]
+# Each store feature adds one store crate (WS-3, STO-2).
+postgres = ["dep:pqauth-store-postgres"]
 
 [dev-dependencies]
 pqauth-testkit.workspace = true
