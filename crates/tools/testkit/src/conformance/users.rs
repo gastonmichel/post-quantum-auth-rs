@@ -135,7 +135,10 @@ pub async fn crd_6_set_user_email_writes_the_address_and_revokes_the_user<S: Con
         store
             .set_user_email(ada.id, &Email::new("Ada.New@example.com"), at(10))
             .await,
-        Ok(Some(vec![session_id(1)]))
+        Ok(Some((
+            Some(Email::new("ada@example.com")),
+            vec![session_id(1)]
+        )))
     );
     let changed = store.find_user(ada.id).await.unwrap().unwrap();
     assert_eq!(changed.email, Some(Email::new("Ada.New@example.com")));
@@ -192,7 +195,7 @@ pub async fn crd_6_set_user_email_ends_each_open_reset_link_of_the_user<S: Confo
         store
             .set_user_email(ada.id, &Email::new("ada.new@example.com"), at(10))
             .await,
-        Ok(Some(vec![]))
+        Ok(Some((Some(Email::new("ada@example.com")), vec![])))
     );
     assert!(
         !store
@@ -234,7 +237,7 @@ pub async fn crd_6_set_user_email_marks_each_sign_in_challenge_of_the_user<S: Co
         store
             .set_user_email(ada.id, &Email::new("ada.new@example.com"), at(10))
             .await,
-        Ok(Some(vec![]))
+        Ok(Some((Some(Email::new("ada@example.com")), vec![])))
     );
     for n in [1, 2] {
         assert!(
@@ -280,7 +283,7 @@ pub async fn crd_6_set_user_email_ends_each_open_verification_link_of_the_user<
         store
             .set_user_email(ada.id, &Email::new("ada.new@example.com"), at(10))
             .await,
-        Ok(Some(vec![]))
+        Ok(Some((Some(Email::new("ada@example.com")), vec![])))
     );
     assert!(
         !store
@@ -294,4 +297,32 @@ pub async fn crd_6_set_user_email_ends_each_open_verification_link_of_the_user<
             .await
             .unwrap()
     );
+}
+
+/// CRD-6, STO-3: the batch of `set_user_email` gives the address that its write replaced.
+/// A second call gives the address of the first call. A user with no address gives `None`.
+pub async fn crd_6_set_user_email_gives_the_address_that_it_replaced<S: ConformanceStore>(case: S) {
+    let store = case.store();
+    let ada = user(1, Some("Ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let bob = user(2, None);
+    store.create_user(&bob, at(0)).await.unwrap();
+    let first = store
+        .set_user_email(ada.id, &Email::new("middle@example.com"), at(10))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.0, Some(Email::new("Ada@example.com")));
+    let second = store
+        .set_user_email(ada.id, &Email::new("new@example.com"), at(11))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(second.0, Some(Email::new("middle@example.com")));
+    let none = store
+        .set_user_email(bob.id, &Email::new("bob@example.com"), at(12))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(none.0, None);
 }

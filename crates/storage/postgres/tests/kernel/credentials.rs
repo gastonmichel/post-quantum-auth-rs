@@ -188,3 +188,44 @@ fn crd_6_two_concurrent_email_change_requests_of_one_user_leave_one_pending_row(
         assert_eq!(pending, 1);
     });
 }
+
+/// Two `set_user_email` batches of one user at the same time each give the address that
+/// its own write replaced (CRD-6, STO-3). Thus one batch gives the first address, and the
+/// other batch gives the address of the first batch.
+#[test]
+fn crd_6_two_concurrent_set_email_batches_give_the_address_that_each_write_replaced() {
+    let database = TestDatabase::migrated("crd_6_set_email_race");
+    run(async {
+        let pool = database.pool().await;
+        let store = PgStore::new(pool.clone());
+        let ada = user();
+        store.create_user(&ada, at(0)).await.unwrap();
+        let lock = lock_user_row(&pool, ada.id).await;
+
+        let calls: Vec<_> = [2, 3]
+            .into_iter()
+            .map(|n| {
+                let store = store.clone();
+                tokio::spawn(async move {
+                    let email = Email::new(format!("new{n}@example.com"));
+                    let written = store.set_user_email(ada.id, &email, at(1)).await;
+                    (email, written.unwrap().unwrap().0)
+                })
+            })
+            .collect();
+        commit_when_connections_wait(&pool, lock, 2, &calls).await;
+        let mut results = Vec::new();
+        for call in calls {
+            results.push(call.await.unwrap());
+        }
+
+        let last = store.find_user(ada.id).await.unwrap().unwrap().email;
+        let (first, second) = if Some(&results[0].0) == last.as_ref() {
+            (&results[1], &results[0])
+        } else {
+            (&results[0], &results[1])
+        };
+        assert_eq!(first.1, ada.email);
+        assert_eq!(second.1.as_ref(), Some(&first.0));
+    });
+}

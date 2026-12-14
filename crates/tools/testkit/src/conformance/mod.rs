@@ -98,6 +98,7 @@ pub const CASES: &[&str] = &[
     "crd_6_set_user_email_ends_each_open_reset_link_of_the_user",
     "crd_6_set_user_email_marks_each_sign_in_challenge_of_the_user",
     "crd_6_set_user_email_ends_each_open_verification_link_of_the_user",
+    "crd_6_set_user_email_gives_the_address_that_it_replaced",
     "sto_15_find_session_gives_the_session_and_its_user",
     "sto_18_a_session_with_null_columns_reads_back_with_none",
     "ses_2_find_session_gives_none_at_the_idle_limit",

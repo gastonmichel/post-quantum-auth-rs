@@ -74,7 +74,10 @@ pub trait UserStore: MaybeSend + MaybeSync {
     /// The batch also ends at `at` each open link of an email change, each open reset link
     /// and each open verification link of the user (CRD-4, CRD-5). It deletes the sessions
     /// and the known devices of the user. It writes the deny mark of `deny_sign_ins` on each
-    /// sign-in challenge of the user (SES-11). Gives the identifiers of the deleted sessions.
+    /// sign-in challenge of the user (SES-11). Gives the address that the write replaced,
+    /// and the identifiers of the deleted sessions. The batch reads the replaced address
+    /// under the lock of its write. Thus a second call at the same time gives the address of
+    /// the first call.
     /// Gives `None`, and writes nothing, if no user `id` that is not deleted exists. Gives
     /// [`StoreError::Constraint`], and writes nothing, when a different user has the
     /// address.
@@ -83,5 +86,5 @@ pub trait UserStore: MaybeSend + MaybeSync {
         id: UserId,
         email: &'a Email,
         at: Timestamp,
-    ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>>;
+    ) -> BoxFuture<'a, Result<Option<(Option<Email>, Vec<SessionId>)>, StoreError>>;
 }

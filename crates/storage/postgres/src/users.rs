@@ -137,12 +137,22 @@ impl UserStore for PgStore {
         user: UserId,
         email: &'a Email,
         at: Timestamp,
-    ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>> {
+    ) -> BoxFuture<'a, Result<Option<(Option<Email>, Vec<SessionId>)>, StoreError>> {
         Box::pin(async move {
             // One batch (CRD-5, CRD-6, STO-3): write the address, end the links of an email
             // change and the reset links, then delete the sessions and the devices. An error or a write that does not
             // apply drops the transaction. Then no row changes.
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            // CRD-6: the address that the write replaces. On Postgres the read locks the user
+            // row. Thus a second batch at the same time waits, and then reads this write.
+            let current =
+                sqlx::query_file_scalar!("sql/kernel/user_email_current.sql", uuid(user)?)
+                    .fetch_optional(&mut *transaction)
+                    .await
+                    .map_err(|e| store_error(&e))?;
+            let Some(replaced) = current else {
+                return Ok(None);
+            };
             if !write_user_email(&mut *transaction, user, email, at).await? {
                 return Ok(None);
             }
@@ -159,7 +169,7 @@ impl UserStore for PgStore {
             let revoked = delete_user_sessions(&mut *transaction, user, None).await?;
             delete_user_devices(&mut *transaction, user).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
-            Ok(Some(revoked))
+            Ok(Some((replaced.map(Email::new), revoked)))
         })
     }
 }

@@ -474,7 +474,7 @@ impl UserStore for MemoryStore {
         id: UserId,
         email: &'a Email,
         at: Timestamp,
-    ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>> {
+    ) -> BoxFuture<'a, Result<Option<(Option<Email>, Vec<SessionId>)>, StoreError>> {
         let mut guard = self.lock();
         let state = &mut *guard;
         if state.live_user(id).is_none() {
@@ -489,8 +489,9 @@ impl UserStore for MemoryStore {
         if taken {
             return ready(Err(StoreError::Constraint));
         }
+        let mut replaced = None;
         if let Some(row) = state.users.get_mut(&id) {
-            row.user.email = Some(email.clone());
+            replaced = row.user.email.replace(email.clone());
             row.user.email_verified_at = Some(at);
         }
         // CRD-5: the batch also ends each open reset link of the user.
@@ -520,7 +521,7 @@ impl UserStore for MemoryStore {
                 .known_device
                 .is_none_or(|device| devices.contains_key(&device))
         });
-        ready(Ok(Some(revoked)))
+        ready(Ok(Some((replaced, revoked))))
     }
 }
 

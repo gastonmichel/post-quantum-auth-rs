@@ -538,3 +538,357 @@ fn plt_2_the_events_of_set_email_have_the_actor_system() {
         "{events:?}"
     );
 }
+
+#[test]
+fn crd_6_set_email_sends_the_notices_to_the_address_that_its_write_replaced() {
+    use std::sync::Arc;
+    let ports = TestPorts::new();
+    let auth = pqauth_core::Auth::builder()
+        .base_url(fixtures::BASE_URL)
+        .unwrap()
+        .store(middle_write::MiddleWrite(ports.store.clone()))
+        .keyring(fixtures::keyring())
+        .runtime(ports.runtime())
+        .entropy(ports.entropy())
+        .mailer(ports.outbox.clone())
+        .key_value(pqauth_testkit::MemoryKeyValue::new(Arc::new(
+            ports.clock.clone(),
+        )))
+        .build()
+        .unwrap();
+    let world = World { ports, auth };
+    let user = world.user(1);
+
+    now_or_never(
+        world
+            .auth
+            .users()
+            .set_email(user, Email::new("new@example.com")),
+    )
+    .unwrap()
+    .unwrap();
+
+    world.ports.spawner.run_until_idle();
+    let notices: Vec<_> = world
+        .ports
+        .outbox
+        .messages()
+        .into_iter()
+        .filter_map(|message| match message {
+            OutboundEmail::EmailChanged(notice) => Some((
+                notice.to.to_string(),
+                notice.old_address.to_string(),
+                notice.new_address.to_string(),
+            )),
+            _ => None,
+        })
+        .collect();
+    let notice = |to: &str| {
+        (
+            String::from(to),
+            String::from("middle@example.com"),
+            String::from("new@example.com"),
+        )
+    };
+    // The first address got the notice of the write that replaced it. It does not learn
+    // the last address.
+    assert_eq!(
+        notices,
+        [notice("middle@example.com"), notice("new@example.com")]
+    );
+}
+
+/// The store of `crd_6_set_email_sends_the_notices_to_the_address_that_its_write_replaced`.
+mod middle_write {
+    use core::net::IpAddr;
+
+    use pqauth_core::challenge::{Challenge, ChallengeStore, PendingSignIn};
+    use pqauth_core::device::{DeviceStore, KnownDevice};
+    use pqauth_core::maintenance::MaintenanceStore;
+    use pqauth_core::ports::BoxFuture;
+    use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, SessionStore};
+    use pqauth_core::store::{StoreError, TokenDigest};
+    use pqauth_core::user::{TableRows, User, UserStore};
+    use pqauth_testkit::MemoryStore;
+    use pqauth_types::{ChallengeId, DeviceId, Email, SessionId, Timestamp, UserId};
+
+    /// A kernel store in memory. After its user lookup, a second `set_email` writes the address
+    /// `middle@example.com`. Thus the read of the caller is old when its own write runs (CRD-6).
+    #[derive(Clone)]
+    pub(super) struct MiddleWrite(pub(super) MemoryStore);
+
+    impl UserStore for MiddleWrite {
+        fn find_user(&self, id: UserId) -> BoxFuture<'_, Result<Option<User>, StoreError>> {
+            Box::pin(async move {
+                let found = self.0.find_user(id).await;
+                let middle = Email::new("middle@example.com");
+                let at = Timestamp::from_unix_micros(0).unwrap();
+                self.0.set_user_email(id, &middle, at).await?;
+                found
+            })
+        }
+
+        fn create_user<'a>(
+            &'a self,
+            user: &'a User,
+            created_at: Timestamp,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.0.create_user(user, created_at)
+        }
+
+        fn delete_user(
+            &self,
+            id: UserId,
+            at: Timestamp,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.delete_user(id, at)
+        }
+
+        fn restore_user(&self, id: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.restore_user(id)
+        }
+
+        fn count_purge(
+            &self,
+            id: UserId,
+        ) -> BoxFuture<'_, Result<Option<Vec<TableRows>>, StoreError>> {
+            self.0.count_purge(id)
+        }
+
+        fn purge_user(&self, id: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.purge_user(id)
+        }
+
+        fn set_user_email<'a>(
+            &'a self,
+            id: UserId,
+            email: &'a Email,
+            at: Timestamp,
+        ) -> BoxFuture<'a, Result<Option<(Option<Email>, Vec<SessionId>)>, StoreError>> {
+            self.0.set_user_email(id, email, at)
+        }
+    }
+
+    impl SessionStore for MiddleWrite {
+        fn find_session<'a>(
+            &'a self,
+            digest: &'a TokenDigest,
+            now: Timestamp,
+        ) -> BoxFuture<'a, Result<Option<(Session, User)>, StoreError>> {
+            self.0.find_session(digest, now)
+        }
+
+        fn create_session<'a>(
+            &'a self,
+            rows: &'a SessionRows,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.0.create_session(rows)
+        }
+
+        fn touch_session(
+            &self,
+            id: SessionId,
+            seen_at: Timestamp,
+            idle_expires_at: Timestamp,
+            older_than: Timestamp,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0
+                .touch_session(id, seen_at, idle_expires_at, older_than)
+        }
+
+        fn rotate_session<'a>(
+            &'a self,
+            id: SessionId,
+            old: &'a TokenDigest,
+            rotation: &'a Rotation,
+        ) -> BoxFuture<'a, Result<bool, StoreError>> {
+            self.0.rotate_session(id, old, rotation)
+        }
+
+        fn list_sessions(
+            &self,
+            user: UserId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<Vec<(Session, Vec<MethodRecord>)>, StoreError>> {
+            self.0.list_sessions(user, now)
+        }
+
+        fn delete_session(
+            &self,
+            user: UserId,
+            id: SessionId,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.delete_session(user, id)
+        }
+
+        fn delete_sessions(
+            &self,
+            user: UserId,
+            except: Option<SessionId>,
+        ) -> BoxFuture<'_, Result<Vec<SessionId>, StoreError>> {
+            self.0.delete_sessions(user, except)
+        }
+    }
+
+    impl ChallengeStore for MiddleWrite {
+        fn replace_challenge<'a>(
+            &'a self,
+            challenge: &'a Challenge,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.0.replace_challenge(challenge)
+        }
+
+        fn create_challenge<'a>(
+            &'a self,
+            challenge: &'a Challenge,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.0.create_challenge(challenge)
+        }
+
+        fn create_pending_sign_in<'a>(
+            &'a self,
+            challenge: &'a Challenge,
+            pending: &'a PendingSignIn,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.0.create_pending_sign_in(challenge, pending)
+        }
+
+        fn find_pending_sign_in(
+            &self,
+            id: ChallengeId,
+        ) -> BoxFuture<'_, Result<Option<(Challenge, PendingSignIn)>, StoreError>> {
+            self.0.find_pending_sign_in(id)
+        }
+
+        fn claim_challenge(
+            &self,
+            id: ChallengeId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.claim_challenge(id, now)
+        }
+
+        fn count_failure(
+            &self,
+            id: ChallengeId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.count_failure(id, now)
+        }
+
+        fn expire_challenge(
+            &self,
+            id: ChallengeId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.expire_challenge(id, now)
+        }
+
+        fn deny_challenge(
+            &self,
+            id: ChallengeId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<Option<bool>, StoreError>> {
+            self.0.deny_challenge(id, now)
+        }
+
+        fn deny_sign_ins(
+            &self,
+            user: UserId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<(), StoreError>> {
+            self.0.deny_sign_ins(user, now)
+        }
+    }
+
+    impl DeviceStore for MiddleWrite {
+        fn find_device<'a>(
+            &'a self,
+            user: UserId,
+            digest: &'a TokenDigest,
+            now: Timestamp,
+        ) -> BoxFuture<'a, Result<Option<KnownDevice>, StoreError>> {
+            self.0.find_device(user, digest, now)
+        }
+
+        fn create_device<'a>(
+            &'a self,
+            device: &'a KnownDevice,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.0.create_device(device)
+        }
+
+        fn touch_device(
+            &self,
+            id: DeviceId,
+            used_at: Timestamp,
+            expires_at: Timestamp,
+            ip: Option<IpAddr>,
+        ) -> BoxFuture<'_, Result<(), StoreError>> {
+            self.0.touch_device(id, used_at, expires_at, ip)
+        }
+
+        fn delete_devices(&self, user: UserId) -> BoxFuture<'_, Result<(), StoreError>> {
+            self.0.delete_devices(user)
+        }
+
+        fn list_devices(
+            &self,
+            user: UserId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<Vec<KnownDevice>, StoreError>> {
+            self.0.list_devices(user, now)
+        }
+
+        fn delete_device(
+            &self,
+            user: UserId,
+            id: DeviceId,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.delete_device(user, id)
+        }
+    }
+
+    impl MaintenanceStore for MiddleWrite {
+        fn delete_expired_sessions(
+            &self,
+            now: Timestamp,
+            limit: u32,
+        ) -> BoxFuture<'_, Result<u64, StoreError>> {
+            self.0.delete_expired_sessions(now, limit)
+        }
+
+        fn delete_expired_challenges(
+            &self,
+            now: Timestamp,
+            limit: u32,
+        ) -> BoxFuture<'_, Result<u64, StoreError>> {
+            self.0.delete_expired_challenges(now, limit)
+        }
+
+        fn delete_expired_counters(
+            &self,
+            now: Timestamp,
+            limit: u32,
+        ) -> BoxFuture<'_, Result<u64, StoreError>> {
+            self.0.delete_expired_counters(now, limit)
+        }
+
+        fn list_deleted_users(
+            &self,
+            before: Timestamp,
+            after: Option<UserId>,
+            limit: u32,
+        ) -> BoxFuture<'_, Result<Vec<UserId>, StoreError>> {
+            self.0.list_deleted_users(before, after, limit)
+        }
+
+        fn purge_deleted_user(
+            &self,
+            id: UserId,
+            before: Timestamp,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.purge_deleted_user(id, before)
+        }
+    }
+}

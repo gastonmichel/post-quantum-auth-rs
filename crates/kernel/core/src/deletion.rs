@@ -215,8 +215,10 @@ impl Users<'_> {
             return Err(AuthError::new(ErrorCode::Unavailable));
         }
         let at = now(self.auth)?;
-        let revoked = match store.set_user_email(user, &email, at).await {
-            Ok(Some(revoked)) => revoked,
+        // CRD-6: the notices use the address that the write replaced. A read before the
+        // batch can be old when a second call runs at the same time.
+        let (replaced, revoked) = match store.set_user_email(user, &email, at).await {
+            Ok(Some(written)) => written,
             Ok(None) => return Err(AuthError::new(ErrorCode::NotFound)),
             Err(StoreError::Constraint) => return Err(AuthError::new(ErrorCode::AlreadyExists)),
             Err(error) => return Err(error.into()),
@@ -229,14 +231,14 @@ impl Users<'_> {
             Event::new(EventKind::EmailChanged, Outcome::Success).subject(user),
         )
         .await;
-        let recipients = found.email.clone().into_iter().chain([email.clone()]);
+        let recipients = replaced.clone().into_iter().chain([email.clone()]);
         for to in recipients {
             let message = EmailChanged {
                 to,
                 locale: cx.caller().locale.clone(),
                 message_id: new_id(self.auth, at, MessageId::new)?,
                 display_name: found.name.clone(),
-                old_address: found.email.clone().unwrap_or_else(|| email.clone()),
+                old_address: replaced.clone().unwrap_or_else(|| email.clone()),
                 new_address: email.clone(),
                 cause: EmailChangeCause::Administrator,
                 occurred_at: at,
