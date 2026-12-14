@@ -97,6 +97,7 @@ pub const CASES: &[&str] = &[
     "crd_6_set_user_email_writes_the_address_and_revokes_the_user",
     "crd_6_set_user_email_ends_each_open_reset_link_of_the_user",
     "crd_6_set_user_email_marks_each_sign_in_challenge_of_the_user",
+    "crd_6_set_user_email_ends_each_open_verification_link_of_the_user",
     "sto_15_find_session_gives_the_session_and_its_user",
     "sto_18_a_session_with_null_columns_reads_back_with_none",
     "ses_2_find_session_gives_none_at_the_idle_limit",
@@ -182,6 +183,7 @@ pub const CREDENTIAL_CASES: &[&str] = &[
     "cry_9_rehash_password_replaces_only_the_expected_hash",
     "crd_5_find_user_challenge_gives_the_challenge_of_a_live_user",
     "crd_4_mark_email_verified_keeps_an_earlier_time",
+    "ses_11_mark_email_verified_gives_false_when_it_changes_no_row",
     "crd_5_replace_password_replaces_the_row_of_the_user",
     "crd_6_replace_unchanged_password_needs_the_hash_that_the_flow_read",
     "crd_5_complete_password_reset_claims_the_link_and_revokes_the_user",
@@ -198,6 +200,7 @@ pub const CREDENTIAL_CASES: &[&str] = &[
     "crd_6_answer_email_change_with_a_taken_address_writes_no_row",
     "crd_6_answer_email_change_ends_each_open_reset_link_of_the_user",
     "crd_6_answer_email_change_marks_each_sign_in_challenge_of_the_user",
+    "crd_6_answer_email_change_ends_each_open_verification_link_of_the_user",
     // The plan counts the password rows (STO-19).
     "sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user_only",
 ];

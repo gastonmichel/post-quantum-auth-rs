@@ -227,7 +227,11 @@ async fn verify_existing(
     if !auth.store().claim_challenge(challenge.id, now).await? {
         return Err(AuthError::new(ErrorCode::ChallengeConsumed));
     }
-    store.mark_email_verified(user, now).await?;
+    // SES-11: a write that changes no row gives no known device. For example, a change of
+    // the address verified a different address after the link was sent.
+    if !store.mark_email_verified(user, now).await? {
+        return Err(AuthError::new(ErrorCode::InvalidToken));
+    }
     emit(cx, &KernelEvent::EmailVerified(user)).await;
     let mut reply = Reply::new(VerifyEmailOutput {
         status: VerifyStatus::Verified,

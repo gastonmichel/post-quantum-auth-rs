@@ -258,7 +258,7 @@ impl CredentialStore for LosesTheRace {
         &self,
         user: UserId,
         at: Timestamp,
-    ) -> BoxFuture<'_, Result<(), StoreError>> {
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
         self.0.mark_email_verified(user, at)
     }
 

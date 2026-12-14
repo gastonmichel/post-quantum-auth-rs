@@ -509,7 +509,7 @@ impl CredentialStore for Hooked {
         &self,
         user: UserId,
         at: Timestamp,
-    ) -> BoxFuture<'_, Result<(), StoreError>> {
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
         self.inner.mark_email_verified(user, at)
     }
 

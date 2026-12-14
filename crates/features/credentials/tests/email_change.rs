@@ -448,3 +448,93 @@ fn crd_6_an_applied_email_change_ends_each_pending_device_confirmation() {
     assert_eq!(world.ports.store.session_count(user), 1);
     assert_eq!(world.ports.store.devices(user).len(), 0);
 }
+
+/// Signs in the user 1 with an address that is not verified, and gives the token of the
+/// verification link that sign-in sends again (SES-11, CRD-4).
+fn verification_token(world: &World) -> String {
+    let body = serde_json::json!({"email": "user1@example.com", "password": GOOD}).to_string();
+    let response = world::Browser::default().post(world, SIGN_IN, &body);
+    assert_eq!(
+        problem(&response),
+        (403, String::from("email_not_verified"))
+    );
+    world.verify_token()
+}
+
+/// Answers the verification link `token` from a new browser, and gives the browser and the
+/// response.
+fn verify_link(world: &World, token: &str) -> (world::Browser, Response<Buffered>) {
+    let mut browser = world::Browser::default();
+    let response = browser.post(world, "/v1/email/verify", &token_body(token));
+    (browser, response)
+}
+
+#[test]
+fn crd_6_set_email_ends_each_open_verification_link() {
+    let world = World::new();
+    let user = world.unverified_password_user(1, GOOD);
+    let token = verification_token(&world);
+    now_or_never(
+        world
+            .auth
+            .users()
+            .set_email(user, pqauth_types::Email::new(NEW)),
+    )
+    .unwrap()
+    .unwrap();
+    let (browser, response) = verify_link(&world, &token);
+    assert_eq!(
+        problem(&response),
+        (410, String::from("challenge_expired")),
+        "{}",
+        world::text(&response)
+    );
+    assert!(browser.cookie("__Host-pqauth.device").is_none());
+    assert_eq!(world.ports.store.devices(user).len(), 0);
+}
+
+#[test]
+fn crd_6_an_applied_email_change_ends_each_open_verification_link() {
+    let world = World::new();
+    let user = world.unverified_password_user(1, GOOD);
+    let token = verification_token(&world);
+    let mut browser = world.session_browser(user, 1);
+    browser.post(&world, CHANGE, &email_body(NEW));
+    let (verify, approve) = links(&world);
+    if let Some(approve) = approve {
+        answer(&world, &approve);
+    }
+    let response = answer(&world, &verify);
+    assert_eq!(json(&response), serde_json::json!({"status": "changed"}));
+    let (browser, response) = verify_link(&world, &token);
+    assert_eq!(
+        problem(&response),
+        (410, String::from("challenge_expired")),
+        "{}",
+        world::text(&response)
+    );
+    assert!(browser.cookie("__Host-pqauth.device").is_none());
+    assert_eq!(world.ports.store.devices(user).len(), 0);
+}
+
+#[test]
+fn ses_11_a_verification_link_that_changes_no_row_gives_no_known_device() {
+    use pqauth_credentials::store::CredentialStore as _;
+    let world = World::new();
+    let user = world.unverified_password_user(1, GOOD);
+    let token = verification_token(&world);
+    // A different write verified the address before the link gets its answer.
+    now_or_never(world.ports.store.mark_email_verified(user, world.now()))
+        .unwrap()
+        .unwrap();
+    let (browser, response) = verify_link(&world, &token);
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_token")),
+        "{}",
+        world::text(&response)
+    );
+    assert!(browser.cookie("__Host-pqauth.device").is_none());
+    assert!(browser.cookie("__Host-pqauth.session").is_none());
+    assert_eq!(world.ports.store.devices(user).len(), 0);
+}

@@ -498,6 +498,7 @@ impl UserStore for MemoryStore {
             ChallengePurpose::EmailChangeVerify,
             ChallengePurpose::EmailChangeApprove,
             ChallengePurpose::PasswordReset,
+            ChallengePurpose::EmailVerification,
         ] {
             expire_user_challenges(state, id, link, at);
         }
@@ -730,14 +731,16 @@ impl CredentialStore for MemoryStore {
         &self,
         user: UserId,
         at: Timestamp,
-    ) -> BoxFuture<'_, Result<(), StoreError>> {
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
         let mut state = self.lock();
         if state.live_user(user).is_some()
             && let Some(row) = state.users.get_mut(&user)
+            && row.user.email_verified_at.is_none()
         {
-            row.user.email_verified_at.get_or_insert(at);
+            row.user.email_verified_at = Some(at);
+            return ready(Ok(true));
         }
-        ready(Ok(()))
+        ready(Ok(false))
     }
 
     fn replace_password<'a>(
@@ -1042,6 +1045,8 @@ impl CredentialStore for MemoryStore {
         expire_user_challenges(&mut state, user, ChallengePurpose::PasswordReset, now);
         // SES-11: the batch also marks each pending sign-in of the user.
         deny_user_sign_ins(&mut state, user, now);
+        // CRD-4: the batch also ends each open verification link of the user.
+        expire_user_challenges(&mut state, user, ChallengePurpose::EmailVerification, now);
         ready(Ok(EmailChangeStep::Applied {
             old,
             new: row.email,

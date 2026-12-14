@@ -198,12 +198,12 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
 
     /// Marks the address of the user `user` as verified at `at` (CRD-4, SES-11). One
     /// statement. The statement keeps an earlier time, and it changes no deleted user
-    /// (STO-19).
+    /// (STO-19). Gives `true` only if the statement changed the row.
     fn mark_email_verified(
         &self,
         user: UserId,
         at: Timestamp,
-    ) -> BoxFuture<'_, Result<(), StoreError>>;
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
 
     /// Replaces the password of the user `user` with `new`, and writes its reset mark
     /// (CRD-5, CRD-6). One statement. Gives `false` if the user has no password row.
@@ -322,8 +322,9 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
     /// the change has no other challenge, the batch applies the change. It writes the new
     /// address as verified at `now`, deletes the pending change, and deletes each session of
     /// the user but the session of the change. It also ends each open reset link of the
-    /// user, and it writes the deny mark of `deny_sign_ins` on each sign-in challenge of the
-    /// user (SES-11). The known devices stay.
+    /// user and each open verification link of the user (CRD-4). It writes the deny mark of
+    /// `deny_sign_ins` on each sign-in challenge of the user (SES-11). The known devices
+    /// stay.
     ///
     /// Gives [`StoreError::Constraint`] when a different user has the new address. Then the
     /// batch writes no row, and the link stays open.

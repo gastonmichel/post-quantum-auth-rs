@@ -1368,3 +1368,65 @@ pub async fn crd_6_answer_email_change_marks_each_sign_in_challenge_of_the_user<
             .unwrap()
     );
 }
+
+/// SES-11, CRD-4: `mark_email_verified` gives `true` only when it writes the row. An
+/// address that is already verified, an unknown user and a deleted user give `false`.
+pub async fn ses_11_mark_email_verified_gives_false_when_it_changes_no_row<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = User {
+        email_verified_at: None,
+        ..user(1, Some("ada@example.com"))
+    };
+    store.create_user(&ada, at(0)).await.unwrap();
+    let bob = User {
+        email_verified_at: None,
+        ..user(2, Some("bob@example.com"))
+    };
+    store.create_user(&bob, at(0)).await.unwrap();
+    assert_eq!(store.mark_email_verified(ada.id, at(5)).await, Ok(true));
+    assert_eq!(store.mark_email_verified(ada.id, at(9)).await, Ok(false));
+    assert_eq!(
+        store.mark_email_verified(fixtures::user_id(9), at(9)).await,
+        Ok(false)
+    );
+    case.mark_user_deleted(bob.id, at(9)).await;
+    assert_eq!(store.mark_email_verified(bob.id, at(10)).await, Ok(false));
+}
+
+/// CRD-4, CRD-6, STO-3: the batch that applies an email change also ends each open
+/// verification link of the user. A verification link of a different user stays open.
+pub async fn crd_6_answer_email_change_ends_each_open_verification_link_of_the_user<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let bob = fixtures::given_user(store, 2).await;
+    fixtures::given_session(store, 1, ada.id).await;
+    let verification = ChallengePurpose::EmailVerification;
+    for (n, owner) in [(1, ada.id), (2, bob.id)] {
+        store
+            .create_challenge(&user_challenge(n, owner, verification, 0))
+            .await
+            .unwrap();
+    }
+    let (pending, links) = email_change(ada.id, "ada.new@example.com", false);
+    store
+        .create_email_change(&pending, &links[0], links.get(1))
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.answer_email_change(ada.id, links[0].id, at(12)).await,
+        Ok(EmailChangeStep::Applied { .. })
+    ));
+    assert_eq!(expiry_of(&case, 1, verification).await, 12);
+    assert_eq!(expiry_of(&case, 2, verification).await, 600);
+}

@@ -303,9 +303,9 @@ impl CredentialStore for SqliteStore {
         &self,
         user: UserId,
         at: Timestamp,
-    ) -> BoxFuture<'_, Result<(), StoreError>> {
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
         Box::pin(async move {
-            sqlx::query_file!(
+            let result = sqlx::query_file!(
                 "sql/credentials/user_email_verify.sql",
                 at.unix_micros(),
                 text(user)
@@ -313,7 +313,7 @@ impl CredentialStore for SqliteStore {
             .execute(&self.pool)
             .await
             .map_err(|e| store_error(&e))?;
-            Ok(())
+            Ok(result.rows_affected() == 1)
         })
     }
 
@@ -569,6 +569,14 @@ impl CredentialStore for SqliteStore {
             .await?;
             // SES-11: a pending sign-in or device confirmation stops in the same batch.
             deny_user_sign_ins(&mut *transaction, user, now).await?;
+            // CRD-4: a verification link from the old mailbox stops in the same batch.
+            expire_user_challenges(
+                &mut *transaction,
+                user,
+                ChallengePurpose::EmailVerification,
+                now,
+            )
+            .await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(EmailChangeStep::Applied {
                 old: row.old_email.map(Email::new),

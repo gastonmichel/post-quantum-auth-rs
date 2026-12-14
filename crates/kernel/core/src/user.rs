@@ -71,12 +71,13 @@ pub trait UserStore: MaybeSend + MaybeSync {
     /// Writes `email` as the address of the user `id`, verified at `at` (CRD-6). One batch
     /// (STO-3).
     ///
-    /// The batch also ends at `at` each open link of an email change of the user, and it
-    /// deletes the sessions and the known devices of the user. It writes the deny mark of
-    /// `deny_sign_ins` on each sign-in challenge of the user (SES-11). Gives the identifiers of the
-    /// deleted sessions. Gives `None`, and writes nothing, if no user `id` that is not
-    /// deleted exists. Gives [`StoreError::Constraint`], and writes nothing, when a
-    /// different user has the address.
+    /// The batch also ends at `at` each open link of an email change, each open reset link
+    /// and each open verification link of the user (CRD-4, CRD-5). It deletes the sessions
+    /// and the known devices of the user. It writes the deny mark of `deny_sign_ins` on each
+    /// sign-in challenge of the user (SES-11). Gives the identifiers of the deleted sessions.
+    /// Gives `None`, and writes nothing, if no user `id` that is not deleted exists. Gives
+    /// [`StoreError::Constraint`], and writes nothing, when a different user has the
+    /// address.
     fn set_user_email<'a>(
         &'a self,
         id: UserId,
