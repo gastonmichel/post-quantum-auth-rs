@@ -23,6 +23,8 @@ pub enum ChallengePurpose {
     PasswordReset,
     /// The verification of an address (CRD-4).
     EmailVerification,
+    /// A sign-in with an email link or an email code (PWL-1).
+    EmailSignIn,
 }
 
 impl ChallengePurpose {
@@ -34,6 +36,7 @@ impl ChallengePurpose {
             Self::DeviceConfirmation => "device_confirmation",
             Self::PasswordReset => "password_reset",
             Self::EmailVerification => "email_verification",
+            Self::EmailSignIn => "email_sign_in",
         }
     }
 }

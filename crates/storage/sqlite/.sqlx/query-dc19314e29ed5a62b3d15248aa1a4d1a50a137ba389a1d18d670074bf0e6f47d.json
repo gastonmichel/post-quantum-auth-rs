@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the challenge of an email sign-in with the MAC of its code (PWL-1, CRY-7). The\n-- batch of replace_email_sign_in runs it before email_sign_in_create.sql (STO-12).\n-- Parameters: ? the identifier, ? the purpose, ? the user, ? the secret digest,\n-- ? the code MAC, ? attempts, ? max_attempts, ? the time of creation, ? the expiry,\n-- ? consumed_at.\nINSERT INTO pqauth_challenges (\n    id, purpose, user_id, secret_digest, code_mac, attempts, max_attempts,\n    created_at, expires_at, consumed_at\n)\nVALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "dc19314e29ed5a62b3d15248aa1a4d1a50a137ba389a1d18d670074bf0e6f47d"
+}

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Takes the transaction lock of an address. The batch of replace_email_sign_in runs it\n-- first. Thus the batches of one address run one after the other, and they do not wait\n-- for each other in a cycle (PWL-1, STO-3). The lock ends with the transaction.\n-- Parameters: $1 the lowercase form of the address.\nSELECT 1 AS locked\nFROM (SELECT pg_advisory_xact_lock(hashtextextended('pqauth_pending_email_sign_ins:' || $1, 0))) AS address_lock\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "locked",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "dfb4e00355ec125f464e951de84e9d898f7825d8c6e5ffb8f6cd9c774c492946"
+}

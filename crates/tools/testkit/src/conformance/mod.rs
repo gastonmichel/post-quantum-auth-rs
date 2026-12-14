@@ -25,6 +25,7 @@ mod devices;
 mod fixtures;
 mod join;
 mod maintenance;
+mod passwordless;
 mod principals;
 mod sessions;
 mod users;
@@ -35,6 +36,7 @@ pub use credentials::*;
 pub use deletion::*;
 pub use devices::*;
 pub use maintenance::*;
+pub use passwordless::*;
 pub use principals::*;
 pub use sessions::*;
 pub use users::*;
@@ -186,4 +188,21 @@ pub const CREDENTIAL_CASES: &[&str] = &[
     "crd_5_a_complete_password_reset_that_fails_writes_no_row",
     // The plan counts the password rows (STO-19).
     "sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user_only",
+];
+
+/// The name of each case that uses the passwordless feature (STO-2): the cases of
+/// `PasswordlessStore`. A store crate with the passwordless feature must run each one, with
+/// the macro [`passwordless_conformance!`](crate::passwordless_conformance).
+pub const PASSWORDLESS_CASES: &[&str] = &[
+    "pwl_1_replace_email_sign_in_then_find_gives_both_rows",
+    "sto_18_an_email_sign_in_with_null_columns_reads_back_with_none",
+    "pwl_1_find_email_sign_in_gives_none_for_a_challenge_with_no_flow_row",
+    "sto_3_an_email_sign_in_with_a_duplicate_secret_digest_writes_nothing",
+    "pwl_1_replace_email_sign_in_leaves_only_the_newest_challenge_of_the_address_active",
+    "pwl_1_concurrent_replacements_of_one_address_leave_one_active_challenge",
+    "sto_19_find_email_sign_in_gives_none_for_a_deleted_user",
+    "sto_14_deleting_the_challenge_deletes_the_email_sign_in",
+    "cry_7_the_kernel_claims_and_counts_an_email_sign_in_challenge",
+    "pwl_1_find_user_by_email_compares_the_lowercase_form",
+    "pwl_3_mark_email_verified_keeps_an_earlier_time",
 ];

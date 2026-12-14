@@ -22,6 +22,10 @@
 //! dependency on `pqauth-credentials`, the `CredentialStore` implementation and the
 //! migration namespace `credentials` (STO-2). It is off by default. The facade of pqauth
 //! enables it when the application enables its feature `credentials` (WS-3).
+//!
+//! The cargo feature `passwordless` adds the SQL of the passwordless feature in the same
+//! way: the dependency on `pqauth-passwordless`, the `PasswordlessStore` implementation and
+//! the migration namespace `passwordless` (STO-2). It is off by default.
 #![cfg_attr(
     test,
     allow(
@@ -41,6 +45,8 @@ mod devices;
 mod error;
 mod maintenance;
 mod migrate;
+#[cfg(feature = "passwordless")]
+mod passwordless;
 mod sessions;
 mod store;
 mod users;

@@ -69,7 +69,8 @@ CREATE TABLE pqauth_challenges (
     id uuid PRIMARY KEY,
     purpose text NOT NULL CHECK (
         purpose IN (
-            'sign_in_pending', 'device_confirmation', 'password_reset', 'email_verification'
+            'sign_in_pending', 'device_confirmation', 'password_reset', 'email_verification',
+            'email_sign_in'
         )
     ),
     user_id uuid REFERENCES pqauth_users (id) ON DELETE CASCADE,

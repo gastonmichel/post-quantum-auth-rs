@@ -21,6 +21,8 @@ use pqauth_types::{
     ChallengeId, DeviceId, Email, PrincipalId, PrincipalKind, SessionId, Timestamp, UserId,
 };
 
+mod passwordless;
+
 #[derive(Debug)]
 struct UserRow {
     user: User,
@@ -52,6 +54,9 @@ struct State {
     devices: BTreeMap<DeviceId, KnownDevice>,
     sign_ups: BTreeMap<ChallengeId, PendingSignUp>,
     passwords: BTreeMap<UserId, StoredPassword>,
+    /// The flow rows of the passwordless feature (PWL-1). A row whose challenge is gone is
+    /// not visible, as `ON DELETE CASCADE` gives (STO-12).
+    email_sign_ins: BTreeMap<ChallengeId, pqauth_passwordless::store::PendingEmailSignIn>,
     /// The owners of the rows of an application table with `ON DELETE RESTRICT` (STO-19).
     restricting: Vec<PrincipalId>,
     /// The principals whose purge in the maintenance call fails as a database that is

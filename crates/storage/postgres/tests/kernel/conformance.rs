@@ -258,3 +258,19 @@ pqauth_testkit::credential_conformance! { harness;
     #[test] fn crd_5_a_complete_password_reset_that_fails_writes_no_row;
     #[test] fn sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user_only;
 }
+
+// The cases of `PasswordlessStore` run only with the passwordless feature (STO-2).
+#[cfg(feature = "passwordless")]
+pqauth_testkit::passwordless_conformance! { harness;
+    #[test] fn pwl_1_replace_email_sign_in_then_find_gives_both_rows;
+    #[test] fn sto_18_an_email_sign_in_with_null_columns_reads_back_with_none;
+    #[test] fn pwl_1_find_email_sign_in_gives_none_for_a_challenge_with_no_flow_row;
+    #[test] fn sto_3_an_email_sign_in_with_a_duplicate_secret_digest_writes_nothing;
+    #[test] fn pwl_1_replace_email_sign_in_leaves_only_the_newest_challenge_of_the_address_active;
+    #[test] fn pwl_1_concurrent_replacements_of_one_address_leave_one_active_challenge;
+    #[test] fn sto_19_find_email_sign_in_gives_none_for_a_deleted_user;
+    #[test] fn sto_14_deleting_the_challenge_deletes_the_email_sign_in;
+    #[test] fn cry_7_the_kernel_claims_and_counts_an_email_sign_in_challenge;
+    #[test] fn pwl_1_find_user_by_email_compares_the_lowercase_form;
+    #[test] fn pwl_3_mark_email_verified_keeps_an_earlier_time;
+}
