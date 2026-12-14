@@ -1049,6 +1049,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqauth-cli"
+version = "0.0.0"
+dependencies = [
+ "pqauth-core",
+ "pqauth-crypto",
+ "pqauth-store-sql",
+ "pqauth-store-sqlite",
+ "pqauth-testkit",
+ "pqauth-types",
+ "sqlx",
+ "tokio",
+]
+
+[[package]]
 name = "pqauth-codec"
 version = "0.0.0"
 dependencies = [

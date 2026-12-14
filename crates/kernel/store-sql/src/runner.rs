@@ -22,6 +22,15 @@ pub trait MigrationDriver: MaybeSend + MaybeSync {
         migration: &'a Migration,
         applied_at: Timestamp,
     ) -> BoxFuture<'a, Result<(), StoreError>>;
+
+    /// Gives the text of the statements that [`migrate`] runs to apply `pending` with the
+    /// time `applied_at`, for `auth migrate --plan` (PLT-3, STO-7).
+    ///
+    /// The text has each transaction, the creation of `pqauth_migrations`, each migration
+    /// and its row in `pqauth_migrations`. An external tool can run the text on a plain
+    /// connection. Then the check at startup passes. This function writes nothing and
+    /// reads nothing.
+    fn plan_script(&self, pending: &[&Migration], applied_at: Timestamp) -> String;
 }
 
 /// Applies each migration that the database did not get, in the sequence of the list.
@@ -108,6 +117,10 @@ mod tests {
                 Ok(())
             };
             Box::pin(async move { result })
+        }
+
+        fn plan_script(&self, _pending: &[&Migration], _applied_at: Timestamp) -> String {
+            String::new()
         }
     }
 

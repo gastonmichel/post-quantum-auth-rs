@@ -75,6 +75,53 @@ impl Drop for TestDatabase {
     }
 }
 
+/// A database role with no login that only one test uses (STO-16). The role has no
+/// permission on a database other than the permissions of `PUBLIC`. The value drops the
+/// role. Make the value before the databases of the test, because a role that owns
+/// objects in a database cannot be dropped.
+pub struct TestRole {
+    name: String,
+}
+
+impl TestRole {
+    pub fn create(prefix: &str) -> Self {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let name = format!("{prefix}_{}_{counter}", std::process::id());
+        run(admin(format!("CREATE ROLE {name} NOLOGIN")));
+        Self { name }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+impl Drop for TestRole {
+    fn drop(&mut self) {
+        run(admin(format!("DROP ROLE IF EXISTS {}", self.name)));
+    }
+}
+
+impl TestDatabase {
+    /// A pool whose connections act as the role `role` (SET ROLE).
+    pub async fn pool_as(&self, role: &TestRole) -> PgPool {
+        let statement = format!("SET ROLE {}", role.name());
+        PgPoolOptions::new()
+            .after_connect(move |connection, _| {
+                let statement = statement.clone();
+                Box::pin(async move {
+                    // The text has only a role name that the test made. Thus it is safe.
+                    connection.execute(sqlx::AssertSqlSafe(statement)).await?;
+                    Ok(())
+                })
+            })
+            .connect_with(self.options())
+            .await
+            .unwrap()
+    }
+}
+
 pub fn run<F: std::future::Future>(future: F) -> F::Output {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
