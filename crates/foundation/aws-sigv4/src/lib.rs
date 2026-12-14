@@ -243,7 +243,9 @@ pub fn sign(
         .as_ref()
         .map(|token| Zeroizing::new(token.expose_secret().clone()));
     if let Some(token) = &token {
-        headers.push((SECURITY_TOKEN.to_owned(), token.to_string()));
+        // `String::clone` allocates the exact length. Thus the copy does not
+        // move, and the loop below zeroizes it.
+        headers.push((SECURITY_TOKEN.to_owned(), String::clone(token)));
     }
     headers.sort_by(|a, b| a.0.cmp(&b.0));
     let signed_headers = headers
@@ -252,19 +254,34 @@ pub fn sign(
         .collect::<Vec<_>>()
         .join(";");
     // The values can contain the session token. Thus the function zeroizes them.
-    let mut canonical_headers = Zeroizing::new(String::new());
+    // The function allocates each buffer that can contain the token one time,
+    // with its full capacity. Thus no buffer with the token is freed early.
+    let capacity = headers
+        .iter()
+        .map(|(name, value)| name.len() + value.len() + 2)
+        .sum();
+    let mut canonical_headers = Zeroizing::new(String::with_capacity(capacity));
     for (name, value) in &mut headers {
         let _ = writeln!(canonical_headers, "{name}:{value}");
         value.zeroize();
     }
 
-    let canonical_request = Zeroizing::new(format!(
-        "{}\n{}\n{}\n{}\n{signed_headers}\n{payload_hash}",
+    let parts = [
         request.method,
-        canonical_uri(request.path),
-        canonical_query(request.query)?,
-        canonical_headers.as_str()
-    ));
+        &canonical_uri(request.path),
+        &canonical_query(request.query)?,
+        canonical_headers.as_str(),
+        &signed_headers,
+        &payload_hash,
+    ];
+    let capacity = parts.iter().map(|part| part.len() + 1).sum();
+    let mut canonical_request = Zeroizing::new(String::with_capacity(capacity));
+    for (index, part) in parts.iter().enumerate() {
+        if index > 0 {
+            canonical_request.push('\n');
+        }
+        canonical_request.push_str(part);
+    }
     let scope = format!("{date}/{}/{}/aws4_request", params.region, params.service);
     let string_to_sign = format!(
         "{ALGORITHM}\n{amz_date}\n{scope}\n{}",
@@ -284,8 +301,9 @@ pub fn sign(
     if params.content_sha256_header {
         out.push(("x-amz-content-sha256", payload_hash));
     }
-    if let Some(token) = token {
-        out.push((SECURITY_TOKEN, token.to_string()));
+    if let Some(mut token) = token {
+        // The function moves the buffer of the token. It does not copy it.
+        out.push((SECURITY_TOKEN, core::mem::take(&mut *token)));
     }
     out.push(("authorization", authorization));
     Ok(SignedHeaders { headers: out })
@@ -692,6 +710,33 @@ mod tests {
             };
             assert!(sign(&request, &params(), &credentials()).is_ok(), "{path}");
         }
+    }
+
+    /// The expected value comes from an independent script with the Python
+    /// modules `hashlib` and `hmac`. The long header comes after the session
+    /// token in the canonical headers.
+    #[test]
+    fn adp_18_sigv4_a_session_token_and_a_long_later_header_give_the_expected_signature() {
+        let credentials = credentials().with_session_token(Secret::new(TOKEN.to_owned()));
+        let extra = "0123456789abcdef".repeat(256);
+        let headers = [
+            ("Host", "example.amazonaws.com"),
+            ("Z-Extra", extra.as_str()),
+        ];
+        let signed = sign(
+            &request(&headers, Payload::Bytes(b"")),
+            &params(),
+            &credentials,
+        )
+        .unwrap();
+        assert_eq!(
+            signed.get("authorization"),
+            Some(
+                "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, \
+                 SignedHeaders=host;x-amz-date;x-amz-security-token;z-extra, \
+                 Signature=2704e9e1be03ff02f476d80f2aa2f925b46fa5e20bed758e8afdcd48b77b502a"
+            )
+        );
     }
 
     #[test]
