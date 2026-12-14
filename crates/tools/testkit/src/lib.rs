@@ -76,6 +76,31 @@ macro_rules! store_conformance {
     };
 }
 
+/// Runs each case of [`conformance::CREDENTIAL_CASES`] with `$harness` (QA-3, STO-2).
+///
+/// The harness and the list are as for [`store_conformance!`]. A generated test fails
+/// if the list does not have each case that needs the credentials feature.
+#[macro_export]
+macro_rules! credential_conformance {
+    ($harness:path; $(#[test] fn $name:ident;)+) => {
+        $(
+            #[test]
+            fn $name() {
+                $harness(|store| $crate::conformance::$name(store));
+            }
+        )+
+
+        #[test]
+        fn qa_3_the_store_runs_each_case_of_the_credentials_suite() {
+            let mut listed = vec![$(stringify!($name)),+];
+            listed.sort_unstable();
+            let mut cases = $crate::conformance::CREDENTIAL_CASES.to_vec();
+            cases.sort_unstable();
+            assert_eq!(listed, cases);
+        }
+    };
+}
+
 /// Runs each case of [`scenarios`] with `$harness`, and checks that the list names each
 /// case (QA-4).
 ///
