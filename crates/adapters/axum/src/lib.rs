@@ -46,7 +46,11 @@
 //!
 //! - `cors(&auth)` permits only the trusted origins, with credentials.
 //! - `body_limit(&auth)` is an outer body limit with the limit of the service.
-//! - `sensitive_headers()` marks `Authorization`, `Cookie` and `Set-Cookie`.
+//!   A request body that is larger than the limit gets status `413` with the
+//!   problem document of the service. This rule also applies to a body with
+//!   no `Content-Length`.
+//! - `sensitive_headers()` marks `Authorization`, `Cookie`, `Set-Cookie` and
+//!   `X-Pqauth-Challenge`.
 //!
 //! The application adds the request id and tracing layers of tower-http
 //! itself. The service does its security checks also without these layers.
