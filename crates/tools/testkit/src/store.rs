@@ -905,8 +905,9 @@ impl CredentialStore for MemoryStore {
         // CRD-6, STO-3: each check comes before the first write. Thus a batch that fails
         // writes no row.
         let distinct = approve.is_none_or(|approve| {
-            approve.id != verify.id && approve.secret_digest.map(|d| *d.as_bytes())
-                != verify.secret_digest.map(|d| *d.as_bytes())
+            approve.id != verify.id
+                && approve.secret_digest.map(|d| *d.as_bytes())
+                    != verify.secret_digest.map(|d| *d.as_bytes())
         });
         let valid = state.users.contains_key(&pending.user_id)
             && pending
@@ -923,9 +924,7 @@ impl CredentialStore for MemoryStore {
         if let Some(approve) = approve {
             state.challenges.insert(approve.id, approve.clone());
         }
-        state
-            .email_changes
-            .insert(pending.user_id, pending.clone());
+        state.email_changes.insert(pending.user_id, pending.clone());
         ready(Ok(()))
     }
 

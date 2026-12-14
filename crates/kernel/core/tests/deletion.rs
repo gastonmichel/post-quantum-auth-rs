@@ -10,7 +10,7 @@ mod world;
 
 use core::time::Duration;
 
-use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
+use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::contracts::Authenticated;
 use pqauth_core::deletion::PLAN_LIFETIME;
 use pqauth_core::events::{AuditEvent, EventKind, EventSink, Outcome, SinkError};
@@ -18,10 +18,10 @@ use pqauth_core::hooks::{HookDecision, HookError, HookName, Hooks, SessionCreati
 use pqauth_core::mail::{EmailChangeCause, OutboundEmail};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::{AuthMethod, Strength};
+use pqauth_core::store::TokenDigest;
 use pqauth_core::user::{TableRows, User, UserStore as _};
 use pqauth_core::{AuthError, Caller, ErrorCode};
 use pqauth_testkit::{MemoryEventSink, MemoryStore, TestPorts, fixtures, now_or_never};
-use pqauth_core::store::TokenDigest;
 use pqauth_types::{ChallengeId, Email, PrincipalId, UserId};
 use world::{World, caller_with_token};
 
@@ -391,8 +391,14 @@ fn crd_6_set_email_writes_the_address_and_revokes_the_sessions_and_known_devices
     assert_eq!(
         email_notices(&world),
         [
-            (String::from("user1@example.com"), EmailChangeCause::Administrator),
-            (String::from("New@example.com"), EmailChangeCause::Administrator),
+            (
+                String::from("user1@example.com"),
+                EmailChangeCause::Administrator
+            ),
+            (
+                String::from("New@example.com"),
+                EmailChangeCause::Administrator
+            ),
         ]
     );
 }

@@ -518,9 +518,7 @@ fn link_of(messages: &[OutboundEmail], kind: &str) -> String {
 /// CRD-6, API-6, SES-6: an email change sends a link to the new address and a link to the
 /// old address. The address changes only after the two links, from any browser. Then the
 /// other sessions are revoked, and each address gets a notice.
-pub async fn crd_6_scenario_an_email_change_needs_both_links<
-    S: Store + CredentialStore + Clone,
->(
+pub async fn crd_6_scenario_an_email_change_needs_both_links<S: Store + CredentialStore + Clone>(
     store: S,
 ) {
     let world = World::new(store);
@@ -607,8 +605,14 @@ pub async fn crd_6_scenario_set_email_revokes_the_sessions_and_the_devices<
     let found = world.store.find_user(user.id).await.unwrap().unwrap();
     assert_eq!(found.email, Some(Email::new("ada.lost@example.com")));
     let now = world.now();
-    assert!(world.store.list_sessions(user.id, now).await.unwrap().is_empty());
-    assert!(world.store.list_devices(user.id, now).await.unwrap().is_empty());
+    assert_eq!(
+        world.store.list_sessions(user.id, now).await.unwrap().len(),
+        0
+    );
+    assert_eq!(
+        world.store.list_devices(user.id, now).await.unwrap().len(),
+        0
+    );
     let notices = world
         .messages()
         .await

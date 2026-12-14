@@ -17,8 +17,8 @@ use pqauth_types::{Email, PrincipalId, UserId};
 
 use super::ConformanceStore;
 use super::fixtures::{
-    self, assert_same_challenge, at, before_1970, challenge, challenge_id, device, digest, given_pending,
-    read_challenge, rows, session, session_id, user,
+    self, assert_same_challenge, at, before_1970, challenge, challenge_id, device, digest,
+    given_pending, read_challenge, rows, session, session_id, user,
 };
 use super::join::join_all;
 
@@ -1075,7 +1075,12 @@ fn email_change(user: UserId, new: &str, approve: bool) -> (PendingEmailChange, 
     let verify = user_challenge(11, user, ChallengePurpose::EmailChangeVerify, 0);
     let mut links = vec![verify.clone()];
     if approve {
-        links.push(user_challenge(12, user, ChallengePurpose::EmailChangeApprove, 0));
+        links.push(user_challenge(
+            12,
+            user,
+            ChallengePurpose::EmailChangeApprove,
+            0,
+        ));
     }
     let pending = PendingEmailChange {
         user_id: user,
@@ -1111,7 +1116,13 @@ pub async fn crd_6_create_email_change_then_find_gives_the_change_from_each_link
         assert_same_challenge(&found, link);
         assert_eq!(row, pending);
     }
-    assert!(store.find_email_change(&digest(99)).await.unwrap().is_none());
+    assert!(
+        store
+            .find_email_change(&digest(99))
+            .await
+            .unwrap()
+            .is_none()
+    );
     let verify = user_challenge(13, ada.id, ChallengePurpose::EmailChangeVerify, 5);
     let newer = PendingEmailChange {
         verify: verify.id,
@@ -1123,8 +1134,20 @@ pub async fn crd_6_create_email_change_then_find_gives_the_change_from_each_link
         .create_email_change(&newer, &verify, None)
         .await
         .unwrap();
-    assert!(store.find_email_change(&digest(11)).await.unwrap().is_none());
-    assert!(store.find_email_change(&digest(12)).await.unwrap().is_none());
+    assert!(
+        store
+            .find_email_change(&digest(11))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .find_email_change(&digest(12))
+            .await
+            .unwrap()
+            .is_none()
+    );
     let (_, row) = store.find_email_change(&digest(13)).await.unwrap().unwrap();
     assert_eq!(row, newer);
     let failed = PendingEmailChange {
@@ -1137,7 +1160,13 @@ pub async fn crd_6_create_email_change_then_find_gives_the_change_from_each_link
         store.create_email_change(&failed, &link, None).await,
         Err(StoreError::Constraint)
     );
-    assert!(store.find_email_change(&digest(14)).await.unwrap().is_none());
+    assert!(
+        store
+            .find_email_change(&digest(14))
+            .await
+            .unwrap()
+            .is_none()
+    );
     let (_, row) = store.find_email_change(&digest(13)).await.unwrap().unwrap();
     assert_eq!(row, newer);
 }
@@ -1169,7 +1198,10 @@ pub async fn crd_6_answer_email_change_applies_the_change_after_both_links<S: Co
         store.answer_email_change(ada.id, links[1].id, at(11)).await,
         Ok(EmailChangeStep::NotClaimed)
     );
-    assert_eq!(store.find_user(ada.id).await.unwrap().unwrap().email, ada.email);
+    assert_eq!(
+        store.find_user(ada.id).await.unwrap().unwrap().email,
+        ada.email
+    );
     assert_eq!(
         store.answer_email_change(ada.id, links[0].id, at(12)).await,
         Ok(EmailChangeStep::Applied {
@@ -1189,7 +1221,13 @@ pub async fn crd_6_answer_email_change_applies_the_change_after_both_links<S: Co
             .map(|u| u.id),
         Some(ada.id)
     );
-    assert!(store.find_email_change(&digest(11)).await.unwrap().is_none());
+    assert!(
+        store
+            .find_email_change(&digest(11))
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(sessions_and_devices(&case, ada.id).await, (1, 1));
     assert_eq!(
         store.answer_email_change(ada.id, links[0].id, at(13)).await,
@@ -1223,9 +1261,14 @@ pub async fn crd_6_answer_email_change_with_a_taken_address_writes_no_row<S: Con
     );
     let (link, _) = store.find_email_change(&digest(11)).await.unwrap().unwrap();
     assert_eq!(link.consumed_at, None);
-    assert_eq!(store.find_user(ada.id).await.unwrap().unwrap().email, ada.email);
     assert_eq!(
-        store.answer_email_change(ada.id, links[0].id, at(600)).await,
+        store.find_user(ada.id).await.unwrap().unwrap().email,
+        ada.email
+    );
+    assert_eq!(
+        store
+            .answer_email_change(ada.id, links[0].id, at(600))
+            .await,
         Ok(EmailChangeStep::NotClaimed)
     );
 }

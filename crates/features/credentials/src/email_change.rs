@@ -142,7 +142,12 @@ pub async fn request_email_change(
     let now = now(auth)?;
     let expires_at = after(now, EMAIL_CHANGE_LIFETIME)?;
     let verify_token = new_token(auth)?;
-    let verify = link_challenge(cx, &user, ChallengePurpose::EmailChangeVerify, &verify_token)?;
+    let verify = link_challenge(
+        cx,
+        &user,
+        ChallengePurpose::EmailChangeVerify,
+        &verify_token,
+    )?;
     // CRD-6: an approval from an address that was never verified proves nothing.
     let old = user
         .email
@@ -151,8 +156,12 @@ pub async fn request_email_change(
     let approve = match &old {
         Some(_) => {
             let approve_token = new_token(auth)?;
-            let challenge =
-                link_challenge(cx, &user, ChallengePurpose::EmailChangeApprove, &approve_token)?;
+            let challenge = link_challenge(
+                cx,
+                &user,
+                ChallengePurpose::EmailChangeApprove,
+                &approve_token,
+            )?;
             Some((challenge, approve_token))
         }
         None => None,
@@ -243,8 +252,7 @@ pub async fn confirm_email_change(
     let Ok(link) = SecretToken::parse(TokenKind::OneTime, input.token.0.expose_secret()) else {
         return Err(AuthError::new(ErrorCode::InvalidToken));
     };
-    let Some((challenge, pending)) = store.find_email_change(&token::digest(&link)).await?
-    else {
+    let Some((challenge, pending)) = store.find_email_change(&token::digest(&link)).await? else {
         return Err(AuthError::new(ErrorCode::InvalidToken));
     };
     let now = now(auth)?;

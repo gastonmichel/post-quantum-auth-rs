@@ -140,10 +140,20 @@ pub async fn crd_6_set_user_email_writes_the_address_and_revokes_the_user<S: Con
     let changed = store.find_user(ada.id).await.unwrap().unwrap();
     assert_eq!(changed.email, Some(Email::new("Ada.New@example.com")));
     assert_eq!(changed.email_verified_at, Some(at(10)));
-    assert!(!store.claim_challenge(challenge_id(1), at(10)).await.unwrap());
-    assert!(store.claim_challenge(challenge_id(2), at(10)).await.unwrap());
-    assert!(store.list_sessions(ada.id, at(10)).await.unwrap().is_empty());
-    assert!(store.list_devices(ada.id, at(10)).await.unwrap().is_empty());
+    assert!(
+        !store
+            .claim_challenge(challenge_id(1), at(10))
+            .await
+            .unwrap()
+    );
+    assert!(
+        store
+            .claim_challenge(challenge_id(2), at(10))
+            .await
+            .unwrap()
+    );
+    assert_eq!(store.list_sessions(ada.id, at(10)).await.unwrap().len(), 0);
+    assert_eq!(store.list_devices(ada.id, at(10)).await.unwrap().len(), 0);
     assert_eq!(store.list_sessions(bob.id, at(10)).await.unwrap().len(), 1);
     assert_eq!(store.list_devices(bob.id, at(10)).await.unwrap().len(), 1);
     assert_eq!(

@@ -173,8 +173,18 @@ fn crd_6_the_address_changes_only_after_both_links_get_an_answer() {
         assert_eq!(
             notices,
             [
-                (old.clone(), old.clone(), new.clone(), EmailChangeCause::User),
-                (new.clone(), old.clone(), new.clone(), EmailChangeCause::User),
+                (
+                    old.clone(),
+                    old.clone(),
+                    new.clone(),
+                    EmailChangeCause::User
+                ),
+                (
+                    new.clone(),
+                    old.clone(),
+                    new.clone(),
+                    EmailChangeCause::User
+                ),
             ]
         );
         let body = serde_json::json!({"email": NEW, "password": GOOD}).to_string();
@@ -198,7 +208,10 @@ fn crd_6_a_link_of_an_email_change_works_one_time() {
         (410, String::from("challenge_consumed"))
     );
     assert_eq!(
-        problem(&answer(&world, "pqc_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")),
+        problem(&answer(
+            &world,
+            "pqc_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        )),
         (401, String::from("invalid_token"))
     );
 }
