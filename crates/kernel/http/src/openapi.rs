@@ -2,11 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use pqauth_core::Auth;
 use pqauth_core::describe::Schema;
 use pqauth_core::kernel_routes::KERNEL_ROUTES;
-use pqauth_core::route::{InputSource, Method, Requirement, Route, RouteProblem, check_routes};
+use pqauth_core::route::{
+    InputSource, Method, OperationDoc, Requirement, Route, RouteProblem, check_routes,
+};
 use pqauth_core::session::SESSION_COOKIE;
+use pqauth_core::{Auth, ErrorCode};
 use serde_json::{Map, Value, json};
 
 use crate::problem::{PROBLEM_JSON, status, title};
@@ -60,6 +62,7 @@ pub fn document<'a>(routes: impl IntoIterator<Item = &'a Route>) -> Result<Strin
         "paths": paths,
         "components": {
             "schemas": schemas,
+            "responses": shared_responses(),
             "securitySchemes": {
                 "session_cookie": { "type": "apiKey", "in": "cookie", "name": SESSION_COOKIE },
                 "bearer": { "type": "http", "scheme": "bearer" },
@@ -120,6 +123,7 @@ fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Result<Value, O
         _ if route.method == Method::Post => Some(("application/json", object())),
         _ => None,
     };
+    let has_body = body.is_some();
     if let Some((media_type, mut schema)) = body {
         // API-4: the binding reads the transport of the session token from a JSON body.
         if doc.issues_session && route.input == InputSource::Json {
@@ -159,30 +163,7 @@ fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Result<Value, O
         });
         responses.insert("2XX".into(), success);
     }
-    let mut errors: BTreeMap<u16, Vec<&'static str>> = BTreeMap::new();
-    for code in doc.errors {
-        errors
-            .entry(status(*code).as_u16())
-            .or_default()
-            .push(code.as_str());
-    }
-    for (status, codes) in errors {
-        let description: Vec<&str> = doc
-            .errors
-            .iter()
-            .filter(|code| codes.contains(&code.as_str()))
-            .map(|code| title(*code))
-            .collect();
-        let schema = json!({ "allOf": [
-            { "$ref": "#/components/schemas/Problem" },
-            { "properties": { "code": { "enum": codes } } },
-        ] });
-        let response = json!({
-            "description": description.join(" "),
-            "content": { PROBLEM_JSON: { "schema": schema } },
-        });
-        responses.insert(status.to_string(), response);
-    }
+    errors(route, &doc, has_body, &mut responses);
     operation.insert("responses".into(), Value::Object(responses));
     Ok(Value::Object(operation))
 }
@@ -233,9 +214,152 @@ fn schema(schema: &Schema, schemas: &mut Map<String, Value>) -> Result<Value, Op
     })
 }
 
+/// Adds a problem response to `responses` for each status that the operation of `route` can give (API-3).
+///
+/// The list has the errors that `doc` declares and the errors of the HTTP layer.
+/// Codes with the same status go in one response.
+fn errors(route: &Route, doc: &OperationDoc, has_body: bool, responses: &mut Map<String, Value>) {
+    let mut errors: BTreeMap<u16, Vec<ErrorCode>> = BTreeMap::new();
+    let declared = doc
+        .errors
+        .iter()
+        .map(|code| (status(*code).as_u16(), *code));
+    for (status, code) in declared.chain(layer_errors(route, has_body)) {
+        let codes = errors.entry(status).or_default();
+        if !codes.contains(&code) {
+            codes.push(code);
+        }
+    }
+    for (status, codes) in errors {
+        let shared = SHARED_RESPONSES
+            .iter()
+            .find(|(_, shared, code, _)| *shared == status && codes == [*code]);
+        let response = if let Some((name, ..)) = shared {
+            json!({ "$ref": format!("#/components/responses/{name}") })
+        } else {
+            let titles: Vec<&str> = codes.iter().map(|code| title(*code)).collect();
+            problem_response(status, &titles.join(" "), &codes)
+        };
+        responses.insert(status.to_string(), response);
+    }
+}
+
+/// The problem responses that the document shares: name, status, code and description (API-3).
+const SHARED_RESPONSES: [(&str, u16, ErrorCode, &str); 4] = [
+    (
+        "body_too_large",
+        413,
+        ErrorCode::MalformedRequest,
+        "The body is larger than the limit.",
+    ),
+    (
+        "media_type_not_permitted",
+        415,
+        ErrorCode::MalformedRequest,
+        "The media type of the body is not permitted.",
+    ),
+    (
+        "rate_limited",
+        429,
+        ErrorCode::RateLimited,
+        "Too many requests.",
+    ),
+    (
+        "internal",
+        500,
+        ErrorCode::Internal,
+        "An internal error occurred.",
+    ),
+];
+
+/// Gives the problems that the HTTP layer can give for `route`, each with its status (API-3, ARC-7).
+///
+/// `body` is `true` when the operation has a request body.
+fn layer_errors(route: &Route, body: bool) -> Vec<(u16, ErrorCode)> {
+    let mut errors = Vec::new();
+    // SES-5: the requirement of the route.
+    match route.requires {
+        Requirement::Anonymous => {}
+        Requirement::Session => errors.push((401, ErrorCode::Unauthenticated)),
+        Requirement::FreshSession | Requirement::FreshSecondFactor => {
+            errors.push((401, ErrorCode::Unauthenticated));
+            errors.push((403, ErrorCode::ReauthenticationRequired));
+        }
+        // A permission, or a requirement that this version does not know.
+        _ => {
+            errors.push((401, ErrorCode::Unauthenticated));
+            errors.push((403, ErrorCode::PermissionDenied));
+        }
+    }
+    // A header or a body that is not well formed, or a path identifier that does not parse.
+    errors.push((400, ErrorCode::MalformedRequest));
+    // ARC-7: the server does not know the client address.
+    errors.push((400, ErrorCode::ValidationFailed));
+    // API-5, API-4: the cross-site check, or the body transport from an origin that is not permitted.
+    errors.push((403, ErrorCode::OriginNotAllowed));
+    if body {
+        errors.push((413, ErrorCode::MalformedRequest));
+        errors.push((415, ErrorCode::MalformedRequest));
+    }
+    // API-4: a token transport that is not valid, or a JSON body of a different shape.
+    if route.input == InputSource::Json {
+        errors.push((422, ErrorCode::ValidationFailed));
+    }
+    // ARC-7: the rate limit by client address.
+    errors.push((429, ErrorCode::RateLimited));
+    errors.push((500, ErrorCode::Internal));
+    errors
+}
+
+/// Makes a problem response with the status `status` and the codes `codes` (API-3).
+fn problem_response(status: u16, description: &str, codes: &[ErrorCode]) -> Value {
+    let codes: Vec<&str> = codes.iter().map(|code| code.as_str()).collect();
+    let schema = json!({ "allOf": [
+        { "$ref": "#/components/schemas/Problem" },
+        { "properties": { "code": { "enum": codes } } },
+    ] });
+    let mut response = Map::new();
+    response.insert("description".into(), description.into());
+    response.insert(
+        "content".into(),
+        json!({ PROBLEM_JSON: { "schema": schema } }),
+    );
+    // ARC-7: a refused request gets the seconds to wait.
+    if status == 429 {
+        let retry_after = json!({ "Retry-After": {
+            "description": "The number of seconds to wait before the next request.",
+            "schema": { "type": "integer" },
+        } });
+        response.insert("headers".into(), retry_after);
+    }
+    Value::Object(response)
+}
+
+/// Gives the problem responses that the operations share (API-3).
+fn shared_responses() -> Map<String, Value> {
+    SHARED_RESPONSES
+        .iter()
+        .map(|(name, status, code, description)| {
+            (
+                (*name).to_owned(),
+                problem_response(*status, description, &[*code]),
+            )
+        })
+        .collect()
+}
+
 /// Adds the optional property `name` to the object of `schema`.
 fn with_property(schema: Value, name: &str, property: Value) -> Value {
-    json!({ "allOf": [schema, { "properties": { name: property } }] })
+    let mut properties = Map::new();
+    properties.insert(name.into(), property);
+    let mut extension = Map::new();
+    extension.insert("properties".into(), Value::Object(properties));
+    let mut all = Map::new();
+    all.insert(
+        "allOf".into(),
+        Value::Array(vec![schema, Value::Object(extension)]),
+    );
+    Value::Object(all)
 }
 
 /// Returns `true` if the input must have the field of `schema` (API-10).
@@ -557,6 +681,54 @@ mod tests {
             } } })
         );
         assert_eq!(responses["2XX"], Value::Null);
+    }
+
+    fn codes(response: &Value) -> Value {
+        response["content"]["application/problem+json"]["schema"]["allOf"][1]["properties"]["code"]
+            ["enum"]
+            .clone()
+    }
+
+    #[test]
+    fn api_3_each_operation_lists_the_errors_of_the_http_layer() {
+        let fresh = Route {
+            requires: Requirement::FreshSession,
+            ..SIGN_OUT
+        };
+        let doc = parse(&document(&[SIGN_IN, fresh]).unwrap());
+        let shared = |name: &str| json!({ "$ref": format!("#/components/responses/{name}") });
+        let post = &doc["paths"]["/v1/sign-in"]["post"]["responses"];
+        assert_eq!(
+            codes(&post["400"]),
+            json!(["malformed_request", "validation_failed"])
+        );
+        assert_eq!(codes(&post["401"]), json!(["invalid_credentials"]));
+        assert_eq!(codes(&post["403"]), json!(["origin_not_allowed"]));
+        assert_eq!(codes(&post["422"]), json!(["validation_failed"]));
+        assert_eq!(post["413"], shared("body_too_large"));
+        assert_eq!(post["415"], shared("media_type_not_permitted"));
+        assert_eq!(post["429"], shared("rate_limited"));
+        assert_eq!(post["500"], shared("internal"));
+        let delete = &doc["paths"]["/v1/session"]["delete"]["responses"];
+        assert_eq!(codes(&delete["401"]), json!(["unauthenticated"]));
+        assert_eq!(
+            codes(&delete["403"]),
+            json!(["reauthentication_required", "origin_not_allowed"])
+        );
+        for absent in ["413", "415", "422"] {
+            assert_eq!(delete[absent], Value::Null, "{absent}");
+        }
+        assert_eq!(delete["429"], shared("rate_limited"));
+        let components = &doc["components"]["responses"];
+        assert_eq!(
+            codes(&components["body_too_large"]),
+            json!(["malformed_request"])
+        );
+        assert_eq!(codes(&components["internal"]), json!(["internal"]));
+        assert_eq!(
+            components["rate_limited"]["headers"]["Retry-After"]["schema"],
+            json!({ "type": "integer" })
+        );
     }
 
     #[test]
