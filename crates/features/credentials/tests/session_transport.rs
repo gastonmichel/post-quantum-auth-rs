@@ -211,10 +211,8 @@ fn api_4_api_10_each_route_that_issues_a_session_gives_the_token_to_the_body_tra
         let world = World::with(|config| config, |builder| builder.feature(SecondFactor));
         let response = call(&world);
         assert_eq!(response.status(), 200, "{operation}: {}", text(&response));
-        let token = json(&response)["session_token"]
-            .as_str()
-            .map(str::to_owned)
-            .unwrap_or_default();
+        let body = json(&response);
+        let token = body["session_token"].as_str().unwrap_or_default();
         assert!(
             token.starts_with("pqs_"),
             "{operation}: {}",
