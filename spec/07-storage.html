@@ -204,6 +204,7 @@ impl SessionStore for PgStore {
   <p>The same call does the scheduled work of the features. It starts a signing-key rotation that is due (<a href="features/tokens.html#TOK-2">TOK-2</a>), and it sends the expiry notices for API keys (<a href="features/tokens.html#AKY-1">AKY-1</a>). If maintenance does not run, the keys do not rotate and the notices do not go out.</p>
 <p><strong>One call, and the application calls it</strong> (decided on 2026-12-14). <code>auth.maintenance()</code> is the one function for all the maintenance work of pqauth. It removes the expired rows, does the purge after the retention time, and does the scheduled work of the features. pqauth gives no interval task and no scheduler. The application calls the function in the way that fits its deployment. Examples: a timer task on a server, a cron job, or a scheduled handler on Workers.</p>
   <p>Thus the same function works for a server deployment and for a serverless deployment. We removed the optional interval task of the tokio runtime crate from this record. The documentation shows one example for each type of deployment.</p>
+  <p><strong>The purge after the retention time</strong> (decided on 2026-12-14). We build this step in milestone 1. The step uses the purge of <a href="#STO-19">STO-19</a> in bounded batches. A user that a foreign key of the application holds stays, and the kernel emits one alert event for that user.</p>
   </article>
 
 <article class="decision" id="STO-10">
