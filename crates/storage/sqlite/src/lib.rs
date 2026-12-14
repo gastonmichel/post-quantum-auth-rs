@@ -17,6 +17,11 @@
 //!     .store(SqliteStore::new(main_pool))
 //!     .counters_sql(SqliteStore::new(counter_pool));
 //! ```
+//!
+//! The cargo feature `credentials` adds the SQL of the credentials feature: the
+//! dependency on `pqauth-credentials`, the `CredentialStore` implementation and the
+//! migration namespace `credentials` (STO-2). It is off by default. The facade of pqauth
+//! enables it when the application enables its feature `credentials` (WS-3).
 #![cfg_attr(
     test,
     allow(
@@ -30,6 +35,7 @@
 mod challenges;
 mod convert;
 mod counters;
+#[cfg(feature = "credentials")]
 mod credentials;
 mod devices;
 mod error;

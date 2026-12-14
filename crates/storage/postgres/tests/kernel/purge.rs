@@ -135,3 +135,25 @@ fn sto_9_an_application_row_with_restrict_stops_the_purge_of_maintenance_with_no
         assert_eq!(store.purge_deleted_user(ada.id, at(2)).await, Ok(true));
     });
 }
+
+#[test]
+fn sto_19_count_purge_counts_only_the_tables_of_the_enabled_features() {
+    // The template of `cargo xtask test` has the tables of each feature. Thus this
+    // database gets only the migrations of this build (STO-2).
+    let database = TestDatabase::empty("sto_19_count_purge");
+    run(async {
+        let store = PgStore::new(database.pool().await);
+        store.migrate(at(0)).await.unwrap();
+        let ada = user(1);
+        store.create_user(&ada, at(0)).await.unwrap();
+        store.delete_user(ada.id, at(1)).await.unwrap();
+
+        let plan = store.count_purge(ada.id).await.unwrap().unwrap();
+        let tables: Vec<&str> = plan.iter().map(|rows| rows.table).collect();
+        assert!(tables.contains(&"pqauth_users"));
+        assert_eq!(
+            tables.contains(&"pqauth_passwords"),
+            cfg!(feature = "credentials")
+        );
+    });
+}

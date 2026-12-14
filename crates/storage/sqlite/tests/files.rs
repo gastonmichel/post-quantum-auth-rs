@@ -124,7 +124,13 @@ fn sto_19_each_statement_that_reads_a_user_examines_deleted_at() {
 fn sto_1_the_store_crate_has_no_tls_feature_and_no_runtime_feature_of_its_own() {
     let manifest = std::fs::read_to_string(root().join("Cargo.toml")).unwrap();
     assert!(!manifest.contains("tls"));
-    assert!(!manifest.contains("[features]"));
+    // The only cargo features are the features of the feature crates (STO-2).
+    let features = manifest.split("\n[features]\n").nth(1).unwrap_or_default();
+    for line in features.lines().take_while(|line| !line.starts_with('[')) {
+        if let Some((name, value)) = line.split_once(" = ") {
+            assert_eq!(value, format!("[\"dep:pqauth-{name}\"]"), "{line}");
+        }
+    }
     let sqlx = manifest
         .lines()
         .find(|line| line.starts_with("sqlx ="))

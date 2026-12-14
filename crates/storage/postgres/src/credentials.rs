@@ -441,3 +441,14 @@ async fn write_password<'e>(
     .map_err(|e| store_error(&e))?;
     Ok(result.rows_affected() == 1)
 }
+
+/// Counts the password rows of `user` for the plan of a purge (STO-2, STO-19).
+pub(crate) async fn count_purge_passwords(
+    store: &PgStore,
+    user: UserId,
+) -> Result<i64, StoreError> {
+    sqlx::query_file_scalar!("sql/credentials/password_count_purge.sql", uuid(user)?)
+        .fetch_one(&store.pool)
+        .await
+        .map_err(|e| store_error(&e))
+}

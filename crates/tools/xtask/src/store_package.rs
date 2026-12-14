@@ -195,6 +195,8 @@ pub fn sample_manifest(version: &str) -> String {
 }
 
 /// Gives the manifest of the sample application of the store crate `package`.
+/// The application enables the credentials feature of the store. Thus the build also
+/// examines the `.sqlx` data of the credentials statements (STO-2, STO-18).
 #[must_use]
 pub fn sample_manifest_for(package: &str, version: &str) -> String {
     let patches: Vec<String> = INTERNAL_DEPENDENCIES
@@ -210,6 +212,9 @@ pub fn sample_manifest_for(package: &str, version: &str) -> String {
          publish = false\n\
          \n\
          [workspace]\n\
+         \n\
+         [features]\n\
+         default = [\"{package}/credentials\"]\n\
          \n\
          [dependencies]\n\
          {package} = {{ path = \"../{package}-{version}\" }}\n\
@@ -430,6 +435,19 @@ mod tests {
         assert!(INTERNAL_DEPENDENCIES.contains(&"pqauth-core"));
         // A test crate never comes into the build of an application (QA-13).
         assert!(!manifest.contains("pqauth-testkit"));
+    }
+
+    #[test]
+    fn sto_2_the_sample_application_enables_the_credentials_feature_of_the_store() {
+        for package in [PACKAGE, SQLITE_PACKAGE] {
+            let manifest = sample_manifest_for(package, "0.0.0");
+            assert!(
+                manifest.contains(&format!(
+                    "\n[features]\ndefault = [\"{package}/credentials\"]\n"
+                )),
+                "{package}"
+            );
+        }
     }
 
     #[test]

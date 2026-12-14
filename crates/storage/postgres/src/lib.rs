@@ -7,6 +7,11 @@
 //! `PgStore` is also the SQL counter store (STO-8). Select it with
 //! `builder.counters_sql(PgStore::new(pool))`. The pool can point at a database
 //! that is not the primary database. The table `pqauth_counters` is `UNLOGGED`.
+//!
+//! The cargo feature `credentials` adds the SQL of the credentials feature: the
+//! dependency on `pqauth-credentials`, the `CredentialStore` implementation and the
+//! migration namespace `credentials` (STO-2). It is off by default. The facade of pqauth
+//! enables it when the application enables its feature `credentials` (WS-3).
 #![cfg_attr(
     test,
     allow(
@@ -20,6 +25,7 @@
 mod challenges;
 mod convert;
 mod counters;
+#[cfg(feature = "credentials")]
 mod credentials;
 mod devices;
 mod error;

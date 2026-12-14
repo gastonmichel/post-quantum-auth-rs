@@ -80,14 +80,17 @@ fn sto_7_a_new_database_and_a_database_that_got_each_migration_in_sequence_have_
         }
         let schema = describe(&at_once.pool().await, "public").await;
         assert_eq!(schema, describe(&in_sequence.pool().await, "public").await);
-        if std::env::var_os("PQAUTH_WRITE_SCHEMA").is_some() {
-            std::fs::write(SCHEMA_FILE, &schema).unwrap();
+        // The committed file is the schema with the credentials feature on (STO-2).
+        if cfg!(feature = "credentials") {
+            if std::env::var_os("PQAUTH_WRITE_SCHEMA").is_some() {
+                std::fs::write(SCHEMA_FILE, &schema).unwrap();
+            }
+            let committed = std::fs::read_to_string(SCHEMA_FILE).unwrap();
+            assert_eq!(
+                schema, committed,
+                "the schema is not the committed file. Set PQAUTH_WRITE_SCHEMA to write it again"
+            );
         }
-        let committed = std::fs::read_to_string(SCHEMA_FILE).unwrap();
-        assert_eq!(
-            schema, committed,
-            "the schema is not the committed file. Set PQAUTH_WRITE_SCHEMA to write it again"
-        );
     });
 }
 
@@ -256,4 +259,90 @@ fn sto_7_two_runs_at_the_same_time_on_one_new_database_apply_each_migration_one_
             assert_eq!(first.check().await, Ok(()));
         });
     }
+}
+
+/// Gives the names of the tables that the files of `migrations/credentials/` create.
+#[cfg(not(feature = "credentials"))]
+fn credentials_tables() -> Vec<String> {
+    let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations/credentials");
+    let mut tables = Vec::new();
+    for file in std::fs::read_dir(directory).unwrap() {
+        let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+        for rest in text.split("CREATE TABLE ").skip(1) {
+            let name = rest.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+            tables.push(name.into_iter().next().unwrap().to_owned());
+        }
+    }
+    tables
+}
+
+#[cfg(not(feature = "credentials"))]
+#[test]
+fn sto_2_a_store_without_the_credentials_feature_creates_no_credentials_table() {
+    let database = TestDatabase::empty("sto_2_no_credentials");
+    run(async {
+        let store = PgStore::new(database.pool().await);
+        store.migrate(now()).await.unwrap();
+        let schema = describe(&database.pool().await, "public").await;
+        assert!(schema.contains("column pqauth_users.id "));
+        let tables = credentials_tables();
+        assert!(tables.contains(&"pqauth_passwords".to_owned()));
+        for table in tables {
+            assert!(!schema.contains(&format!("{table}.")), "{table}");
+        }
+        assert!(MIGRATIONS.iter().all(|m| m.namespace != "credentials"));
+    });
+}
+
+/// Records a migration of `namespace` in the database, and does not apply its file.
+async fn record(pool: &PgPool, namespace: &str, checksum: &[u8]) {
+    sqlx::query(include_str!("../sql/migration_insert.sql"))
+        .bind(namespace)
+        .bind(1_i32)
+        .bind(checksum)
+        .bind(time::OffsetDateTime::UNIX_EPOCH)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[cfg(not(feature = "credentials"))]
+#[test]
+fn sto_2_a_database_with_a_disabled_namespace_passes_the_migration_check() {
+    let database = TestDatabase::empty("sto_2_disabled_namespace");
+    run(async {
+        let pool = database.pool().await;
+        let store = PgStore::new(pool.clone());
+        store.migrate(now()).await.unwrap();
+        // A build with the credentials feature on applied this file earlier.
+        let credentials = Migration {
+            namespace: "credentials",
+            version: 1,
+            sql: include_str!("../../migrations/credentials/0001_init.sql"),
+        };
+        record(&pool, "credentials", &credentials.checksum()).await;
+        assert_eq!(store.check().await, Ok(()));
+        assert_eq!(store.migrate(now()).await, Ok(0));
+        assert_eq!(store.check().await, Ok(()));
+    });
+}
+
+#[test]
+fn sto_7_a_database_with_a_namespace_that_the_crate_does_not_know_is_refused() {
+    let database = TestDatabase::empty("sto_7_unknown_namespace");
+    run(async {
+        let pool = database.pool().await;
+        let store = PgStore::new(pool.clone());
+        store.migrate(now()).await.unwrap();
+        record(&pool, "pqauth_unknown", &[0; 32]).await;
+        let unknown = MigrationError::Unknown {
+            namespace: "pqauth_unknown".to_owned(),
+            version: 1,
+        };
+        assert_eq!(
+            store.check().await,
+            Err(CheckError::Migration(unknown.clone()))
+        );
+        assert_eq!(store.migrate(now()).await, Err(unknown));
+    });
 }

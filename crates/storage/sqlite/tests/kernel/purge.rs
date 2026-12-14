@@ -134,3 +134,23 @@ fn sto_9_an_application_row_with_restrict_stops_the_purge_of_maintenance_with_no
         assert_eq!(store.purge_deleted_user(ada.id, at(2)).await, Ok(true));
     });
 }
+
+#[test]
+fn sto_19_count_purge_counts_only_the_tables_of_the_enabled_features() {
+    run(async {
+        let pool = memory_pool().await;
+        let store = SqliteStore::new(pool.clone());
+        store.migrate(at(0)).await.unwrap();
+        let ada = user(1);
+        store.create_user(&ada, at(0)).await.unwrap();
+        store.delete_user(ada.id, at(1)).await.unwrap();
+
+        let plan = store.count_purge(ada.id).await.unwrap().unwrap();
+        let tables: Vec<&str> = plan.iter().map(|rows| rows.table).collect();
+        assert!(tables.contains(&"pqauth_users"));
+        assert_eq!(
+            tables.contains(&"pqauth_passwords"),
+            cfg!(feature = "credentials")
+        );
+    });
+}
