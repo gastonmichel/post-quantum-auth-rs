@@ -110,8 +110,6 @@ pub enum LimitScope {
     PasswordLock,
     /// The lock of second-factor verification for a user (TFA-7).
     SecondFactorLock,
-    /// The limit of answers to one challenge (TFA-7).
-    ChallengeAnswers,
 }
 
 impl RateLimits {
@@ -514,8 +512,8 @@ async fn give_back(cx: &Cx<'_>, slot: &Slot) {
 ///
 /// # Errors
 ///
-/// Returns `rate_limited` when no attempt of the challenge or of the user remains, or an
-/// internal error if the clock fails.
+/// Returns `challenge_consumed` when no attempt of the challenge remains, `rate_limited`
+/// when no attempt of the user remains, or an internal error if the clock fails.
 pub(crate) async fn reserve_second_factor_attempt(
     cx: &Cx<'_>,
     user: UserId,
@@ -526,11 +524,11 @@ pub(crate) async fn reserve_second_factor_attempt(
     if let Some((id, max_attempts, expires_at)) = challenge {
         let window = until(now(cx.auth())?, expires_at);
         let key = format!("pqauth:challenge-answers:{id}");
+        // The answers that the verifiers examine now use each attempt that remains. Thus
+        // the challenge ends after them, as for a winner of the claim (ARC-6).
         match reserve(cx, key, u64::from(max_attempts), window).await? {
             Ok(slot) => challenge_slot = Some(slot),
-            Err(remaining) => {
-                return Err(refuse(cx, LimitScope::ChallengeAnswers, remaining).await);
-            }
+            Err(_) => return Err(AuthError::new(ErrorCode::ChallengeConsumed)),
         }
     }
     let key = format!("pqauth:second-factor-failures:{user}");
