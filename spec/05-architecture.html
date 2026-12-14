@@ -219,6 +219,13 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
   <p><strong>A limit for each recipient of a message</strong> (decided on 2026-12-12). A route that sends a message to an address that the caller gives also counts the messages for each recipient. Sign-up is the first such route (<a href="features/credentials.html#CRD-1">CRD-1</a>). The route never shows that this limit stopped a message.</p>
   <p><strong>The limits of an in-process call</strong> (decided on 2026-12-12). A call from the code of the application has no client address (<a href="#ARC-1">ARC-1</a>). Thus the limit by client address does not apply. Three limits still apply: the limit by target identifier, the limit for each recipient and the lock for unknown browsers. They protect one account or one inbox. If the application gives a client address to the call, the limit by address applies also.</p>
   <p>Upstream applies no limit to a call from the server.</p>
+  <p><strong>Small rules</strong> (confirmed on 2026-12-14).</p>
+  <ul>
+    <li>A <code>POST</code> with no input must have a body that is a JSON object. A body that is not JSON gets <code>400</code>.</li>
+    <li>The rate limit comes before the size check of the body. This replaces the earlier sequence in this record.</li>
+    <li>A limit with a maximum of 0 or a window of 0 is a configuration error at build.</li>
+    <li>The <code>Retry-After</code> header rounds the time up to full seconds.</li>
+  </ul>
   <p class="alt"><b>Rejected</b> Rate limits only, with no lock (this was the recommendation). A temporary lock for all browsers.</p>
   <p><strong>Default values</strong> (confirmed on 2026-12-11).</p>
   <ul>

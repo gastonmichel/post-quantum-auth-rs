@@ -96,7 +96,8 @@ impl SessionStore for PgStore {
     <li><strong>Claim, then act.</strong> One conditional update claims a resource. The count of affected rows tells the caller if it won the claim: <code>UPDATE pqauth_challenges SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND expires_at &gt; ?</code>. If the next batch fails, the claim stays in effect and no other request can use the resource. Then the user tries again. A failure always goes in the safe direction.</li>
   </ul>
   <p>On sqlx, a batch is a database transaction. On D1, a batch is <code>db.batch()</code>. If an adapter has no transactions, the generic adapter of upstream runs the "transactions" one step after the other, without rollback and without a warning.</p>
-</article>
+<p><strong>Advisory locks</strong> (confirmed on 2026-12-14). A batch on Postgres can use an advisory lock of its transaction to put the batches of one key in a sequence. The sign-up batch does this for the address (<a href="features/credentials.html#CRD-4">CRD-4</a>). An advisory lock of a session is not permitted.</p>
+  </article>
 
 <article class="decision" id="STO-4">
   <header><span class="id">STO-4</span><span class="chip agreed">Agreed</span><h3>Each column has the native type of its database</h3></header>
@@ -195,6 +196,13 @@ impl SessionStore for PgStore {
   <p>Thus the table stays small when the application does not run the maintenance call, and no request does a large delete. Upstream has no such rule, and its table grows with each new client address.</p>
   <p><strong>The counter table is <code>UNLOGGED</code> on Postgres</strong> (decided on 2026-12-12). Postgres writes no write-ahead log for an <code>UNLOGGED</code> table. Thus a counter write costs less and does not slow the other writes. The table is not on a standby, and Postgres empties it after a crash. For a counter this is correct, because a lost counter only starts its window again.</p>
   <p>SQLite and D1 have no such table that all connections share. They use a usual table. For SQLite, the documentation shows a separate database file for the counters.</p>
+  <p><strong>Details of the SQL counter store</strong> (confirmed on 2026-12-14).</p>
+  <ul>
+    <li><code>pqauth_counters</code> has the nullable column <code>value</code>. It holds the value of a key that the port sets, for example the lock of <a href="05-architecture.html#ARC-7">ARC-7</a>.</li>
+    <li><code>counters_sql</code> takes a store, not a pool, because the kernel cannot name a store crate. Example: <code>.counters_sql(PgStore::new(pool))</code>.</li>
+    <li>If the application selects two counter stores, the last selection applies.</li>
+    <li>Each database error of the counter store means that the store is not available. The kernel then uses its local counters.</li>
+  </ul>
   </article>
 
 <article class="decision" id="STO-9">
@@ -341,6 +349,13 @@ impl SessionStore for PgStore {
   </ul>
   <p><strong>A table of the application can stop a purge</strong> (decided on 2026-12-12). We recommend <code>ON DELETE RESTRICT</code> for a foreign key from the application to <code>pqauth_principals</code> (<a href="#STO-20">STO-20</a>). The purge then fails with no change while rows of the application reference the principal. The error is <code>conflict</code>, and <code>plan_purge</code> cannot count these rows. Thus the application deletes its rows first, for example when it gets the <code>user_deleted</code> event or before it calls <code>purge</code>.</p>
   <p>The plan lifetime, the name of the permission and the retention setting are proposals that you accepted with the model.</p>
+  <p><strong>Details of the deletion functions</strong> (confirmed on 2026-12-14).</p>
+  <ul>
+    <li>The purge plan is a Rust value with private fields. It is not signed, and the purge does not count the rows again.</li>
+    <li><code>delete</code> and <code>restore</code> give <code>not_found</code> for an unknown user and for a user in the wrong state. <code>plan_purge</code> gives <code>conflict</code> for an active user. <code>purge</code> gives <code>conflict</code> for a plan that is too old.</li>
+    <li>A store refuses the write of a session or a known device for a deleted user with <code>StoreError::Deleted</code>. The sign-in then gets <code>invalid_credentials</code>.</li>
+    <li>A delete can pass a sign-in after its session write. Then the <code>sign_in</code> and <code>session_created</code> events stay recorded, and no session stays.</li>
+  </ul>
   <p class="alt"><b>Rejected</b> A deletion that removes the row at once (the earlier draft). <code>CASCADE</code> for actor columns at a purge. A purge that the server refuses while a row names the user as its actor.</p>
 </article>
 

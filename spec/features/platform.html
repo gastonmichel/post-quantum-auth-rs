@@ -61,6 +61,7 @@
     <li>The documentation contains a full example of a sink that writes to a table of the application.</li>
   </ul>
   <p class="why"><b>Why</b> Event rows contain client addresses and user agents. These are personal data, and the rules for how long to keep them are different for each application. This decision also follows <a href="../05-architecture.html#ARC-12">ARC-12</a>: pqauth tables contain only authentication state.</p>
+  <p><strong>The actor of a server-side call</strong> (confirmed on 2026-12-14). An event from a function that the application calls with no caller has the actor <code>system</code>. Examples: <code>auth.users().delete</code> and <code>auth.maintenance()</code>. The actor <code>anonymous</code> is only for a request with no session.</p>
   <p class="alt"><b>Rejected</b> A <code>pqauth_audit_events</code> table in pqauth. One option was to enable it by default and keep rows for 90 days (the recommendation). The other option was to let operators opt in (the earlier draft).</p>
 </article>
 
