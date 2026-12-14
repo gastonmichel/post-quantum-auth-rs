@@ -7,6 +7,8 @@ use pqauth_core::user::User;
 use pqauth_store_sql::rules::{method_from_text, method_text, strength_from_text, strength_text};
 use pqauth_types::{Email, SessionId, Timestamp, UserId};
 
+use sqlx::SqliteExecutor;
+
 use crate::convert::{flag, id, ip, ip_text, optional_timestamp, small, text, timestamp};
 use crate::error::store_error;
 use crate::store::SqliteStore;
@@ -92,7 +94,7 @@ impl SqliteStore {
         // One batch: the session row, then one row for each method (STO-2, STO-11). A
         // constraint violation drops the transaction, and no row stays (STO-3).
         let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-        sqlx::query_file!(
+        let written = sqlx::query_file!(
             "sql/kernel/session_create.sql",
             session_id,
             text(session.user_id),
@@ -108,10 +110,14 @@ impl SqliteStore {
             session.persistent,
             ip_text(session.ip),
             session.user_agent.as_deref(),
+            text(session.user_id),
         )
         .execute(&mut *transaction)
         .await
         .map_err(|e| store_error(&e))?;
+        if written.rows_affected() == 0 {
+            return Err(StoreError::Deleted);
+        }
         for record in &rows.methods {
             sqlx::query_file!(
                 "sql/kernel/session_method_create.sql",
@@ -293,14 +299,21 @@ impl SessionStore for SqliteStore {
         user: UserId,
         except: Option<SessionId>,
     ) -> BoxFuture<'_, Result<Vec<SessionId>, StoreError>> {
-        Box::pin(async move {
-            let except = except.map(text);
-            let rows =
-                sqlx::query_file!("sql/kernel/sessions_delete.sql", text(user), except, except)
-                    .fetch_all(&self.pool)
-                    .await
-                    .map_err(|e| store_error(&e))?;
-            rows.into_iter().map(|row| id(&row.id)).collect()
-        })
+        Box::pin(delete_user_sessions(&self.pool, user, except))
     }
+}
+
+/// Deletes each session of `user` but `except`, in the executor of the caller (SES-6,
+/// STO-14). Gives the identifier of each deleted session.
+pub(crate) async fn delete_user_sessions<'c>(
+    executor: impl SqliteExecutor<'c>,
+    user: UserId,
+    except: Option<SessionId>,
+) -> Result<Vec<SessionId>, StoreError> {
+    let except = except.map(text);
+    let rows = sqlx::query_file!("sql/kernel/sessions_delete.sql", text(user), except, except)
+        .fetch_all(executor)
+        .await
+        .map_err(|e| store_error(&e))?;
+    rows.into_iter().map(|row| id(&row.id)).collect()
 }

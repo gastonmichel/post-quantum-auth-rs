@@ -6,6 +6,7 @@ use pqauth_core::contracts::{Authenticated, KernelEvent};
 use pqauth_core::describe::{Describe, Schema};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::session::{AuthMethod, Strength};
+use pqauth_core::sessions::remember_browser;
 use pqauth_core::sign_in::{
     ChallengeView, SessionView, SignInStatus, UserView, complete_sign_in, sign_in_reply,
 };
@@ -36,8 +37,10 @@ pqauth_core::described! {
     pub struct VerifyEmailInput {
         /// The `pqc_` token of the link.
         pub token: SecretText,
-        /// The first password of the user (CRD-1).
-        pub password: SecretText,
+        /// The first password of the user (CRD-1). A sign-up must have it. The link of an
+        /// existing user does not use it (SES-11).
+        #[serde(default)]
+        pub password: Option<SecretText>,
     }
 }
 
@@ -108,7 +111,7 @@ pub async fn verify_email(
     let Some((challenge, pending)) =
         found.filter(|(challenge, _)| challenge.purpose == ChallengePurpose::EmailVerification)
     else {
-        return Err(AuthError::new(ErrorCode::InvalidToken));
+        return verify_existing(cx, store, &link_token).await;
     };
     if challenge.consumed_at.is_some() {
         return Err(AuthError::new(ErrorCode::ChallengeConsumed));
@@ -116,7 +119,10 @@ pub async fn verify_email(
     if challenge.expires_at <= now {
         return Err(AuthError::new(ErrorCode::ChallengeExpired));
     }
-    let password = normalize(&input.password.0);
+    let Some(password) = input.password else {
+        return Err(rejected("required"));
+    };
+    let password = normalize(&password.0);
     // CRD-4: a rejected password keeps the token valid.
     if let Err(violation) = config.policy.check_for(&password, &pending.email) {
         return Err(rejected(violation_code(violation)));
@@ -194,8 +200,55 @@ pub async fn verify_email(
     })
 }
 
+/// Verifies the address of an existing user with the link that sign-in sent again
+/// (SES-11, CRD-4).
+///
+/// The challenge has no flow row (STO-12). The link proves control of the mailbox. Thus
+/// the browser becomes a known device, and the server creates no session.
+async fn verify_existing(
+    cx: &Cx<'_>,
+    store: &dyn CredentialStore,
+    link_token: &SecretToken,
+) -> Result<Reply<VerifyEmailOutput>, AuthError> {
+    let auth = cx.auth();
+    let now = now(auth)?;
+    let found = store
+        .find_user_challenge(
+            &token::digest(link_token),
+            ChallengePurpose::EmailVerification,
+        )
+        .await?;
+    let Some((challenge, user)) = found.and_then(|c| c.user_id.map(|user| (c, user))) else {
+        return Err(AuthError::new(ErrorCode::InvalidToken));
+    };
+    if challenge.consumed_at.is_some() {
+        return Err(AuthError::new(ErrorCode::ChallengeConsumed));
+    }
+    if challenge.expires_at <= now {
+        return Err(AuthError::new(ErrorCode::ChallengeExpired));
+    }
+    if !auth.store().claim_challenge(challenge.id, now).await? {
+        return Err(AuthError::new(ErrorCode::ChallengeConsumed));
+    }
+    store.mark_email_verified(user, now).await?;
+    let event = KernelEvent::EmailVerified(user);
+    for listener in auth.contracts().listeners() {
+        listener.on(cx, &event).await?;
+    }
+    let mut reply = Reply::new(VerifyEmailOutput {
+        status: VerifyStatus::Verified,
+        user: None,
+        session: None,
+        challenge: None,
+    });
+    if let Some(device) = remember_browser(cx, user).await? {
+        reply.effects.client_state.push(device);
+    }
+    Ok(reply)
+}
+
 /// Calls the breach checker, if the application configured one (CRD-7).
-async fn check_breach(
+pub(crate) async fn check_breach(
     cx: &Cx<'_>,
     config: &CredentialsConfig,
     password: &Secret<String>,
@@ -213,7 +266,7 @@ async fn check_breach(
     }
 }
 
-fn violation_code(violation: Violation) -> &'static str {
+pub(crate) fn violation_code(violation: Violation) -> &'static str {
     match violation {
         Violation::TooShort => "too_short",
         Violation::TooLong => "too_long",
@@ -221,6 +274,6 @@ fn violation_code(violation: Violation) -> &'static str {
     }
 }
 
-fn rejected(code: &'static str) -> AuthError {
+pub(crate) fn rejected(code: &'static str) -> AuthError {
     AuthError::new(ErrorCode::ValidationFailed).with_field(FieldError::new("password", code))
 }

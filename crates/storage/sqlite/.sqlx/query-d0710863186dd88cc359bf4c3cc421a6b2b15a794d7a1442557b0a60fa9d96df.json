@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the first password of a user who has no password (CRD-6). The primary key\n-- refuses a second password, and the foreign key refuses an unknown user.\n-- Parameters: ? the user, ? the PHC string, ? the pepper version,\n-- ? reset_required_at, ? updated_at.\nINSERT INTO pqauth_passwords (user_id, hash, pepper_version, reset_required_at, updated_at)\nVALUES (?, ?, ?, ?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "d0710863186dd88cc359bf4c3cc421a6b2b15a794d7a1442557b0a60fa9d96df"
+}

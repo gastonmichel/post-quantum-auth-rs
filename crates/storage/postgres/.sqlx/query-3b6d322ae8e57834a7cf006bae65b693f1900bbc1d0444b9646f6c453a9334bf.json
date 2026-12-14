@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes a new known device (SES-10).\n-- The insert writes no row if the principal of the user has the mark of a soft delete\n-- (STO-19). The statement locks the principal row with FOR SHARE. The delete batch\n-- updates the principal row first. Thus one of the two waits for the other. An unknown\n-- user goes to the insert, and the foreign key refuses it (STO-14).\n-- Parameters: $1 the identifier, $2 the user, $3 the token digest, $4 the label,\n-- $5 the client address as text, $6 the time of creation, $7 the time of the last use,\n-- $8 the expiry, $9 the \"skip second factor until\" time.\nWITH principal AS (\n    SELECT deleted_at IS NULL AS active FROM pqauth_principals WHERE id = $2 FOR SHARE\n)\nINSERT INTO pqauth_devices (\n    id, user_id, token_digest, label, ip, created_at, last_used_at, expires_at,\n    skip_second_factor_until\n)\nSELECT $1, $2, $3, $4, $5::text::inet, $6, $7, $8, $9\nWHERE (SELECT active FROM principal) IS NOT FALSE\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bytea",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3b6d322ae8e57834a7cf006bae65b693f1900bbc1d0444b9646f6c453a9334bf"
+}

@@ -11,6 +11,8 @@ use pqauth_store_sql::rules::{
 use pqauth_types::{ChallengeId, Timestamp, UserId};
 
 use crate::convert::{count, digest, id, optional_time, optional_timestamp, time, timestamp, uuid};
+use sqlx::PgExecutor;
+
 use crate::error::store_error;
 use crate::store::PgStore;
 
@@ -128,17 +130,7 @@ impl ChallengeStore for PgStore {
         challenge: ChallengeId,
         now: Timestamp,
     ) -> BoxFuture<'_, Result<bool, StoreError>> {
-        Box::pin(async move {
-            let result = sqlx::query_file!(
-                "sql/kernel/challenge_claim.sql",
-                uuid(challenge)?,
-                time(now)?
-            )
-            .execute(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(result.rows_affected() == 1)
-        })
+        Box::pin(claim(&self.pool, challenge, now))
     }
 
     fn expire_challenge(
@@ -177,17 +169,7 @@ impl ChallengeStore for PgStore {
     }
 
     fn deny_sign_ins(&self, user: UserId, now: Timestamp) -> BoxFuture<'_, Result<(), StoreError>> {
-        Box::pin(async move {
-            sqlx::query_file!(
-                "sql/kernel/challenges_deny_user.sql",
-                uuid(user)?,
-                time(now)?
-            )
-            .execute(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(())
-        })
+        Box::pin(deny_user_sign_ins(&self.pool, user, now))
     }
 
     fn count_failure(
@@ -207,4 +189,42 @@ impl ChallengeStore for PgStore {
             Ok(result.rows_affected() == 1)
         })
     }
+}
+
+/// Claims the challenge `challenge` at `now` with one conditional update, in the executor
+/// of the caller (ARC-6, STO-3). Gives `true` if this call won the claim.
+///
+/// A batch of a feature that also claims a challenge calls it in its transaction (STO-2).
+pub(crate) async fn claim<'e>(
+    executor: impl PgExecutor<'e>,
+    challenge: ChallengeId,
+    now: Timestamp,
+) -> Result<bool, StoreError> {
+    let result = sqlx::query_file!(
+        "sql/kernel/challenge_claim.sql",
+        uuid(challenge)?,
+        time(now)?
+    )
+    .execute(executor)
+    .await
+    .map_err(|e| store_error(&e))?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Writes the deny mark on each sign-in challenge of `user` at `now`, in the executor of
+/// the caller (SES-11).
+pub(crate) async fn deny_user_sign_ins<'e>(
+    executor: impl PgExecutor<'e>,
+    user: UserId,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    sqlx::query_file!(
+        "sql/kernel/challenges_deny_user.sql",
+        uuid(user)?,
+        time(now)?
+    )
+    .execute(executor)
+    .await
+    .map_err(|e| store_error(&e))?;
+    Ok(())
 }

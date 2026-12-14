@@ -1,0 +1,137 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Finds the challenge of a user by its secret digest and its purpose (CRD-4, CRD-5). The\n-- flows of this statement have no flow row (STO-12). A challenge with no user, or of a\n-- deleted user, gives no row (STO-19, STO-20). The row comes back also if it expired or a\n-- caller consumed it.\n-- Parameters: $1 the secret digest, $2 the purpose.\nSELECT\n    c.id, c.purpose, c.user_id, c.secret_digest, c.attempts, c.max_attempts,\n    c.created_at, c.expires_at, c.consumed_at, c.denied_after_sign_in\nFROM pqauth_challenges AS c\nJOIN pqauth_principals AS pr ON pr.id = c.user_id\nWHERE c.secret_digest = $1 AND c.purpose = $2 AND pr.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "purpose",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "purpose"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "secret_digest",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "secret_digest"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "attempts",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "max_attempts",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "max_attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "consumed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "consumed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "denied_after_sign_in",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "denied_after_sign_in"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "4589d52adaaa56e703a32a2748ba38543ec67030eadcc9de15bc0b72d105432c"
+}

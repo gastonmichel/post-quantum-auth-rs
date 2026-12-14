@@ -9,18 +9,20 @@ use serde::{Deserialize, Serialize};
 use crate::auth::Auth;
 use crate::context::{Caller, Cx, Transport};
 use crate::contracts::{FactorKind, KernelEvent};
+use crate::device::DEVICE_COOKIE;
 use crate::device::KnownDevice;
 use crate::error::{AuthError, ErrorCode};
 use crate::events::{Actor, Event, EventKind, Outcome, record};
 use crate::feature::RawInput;
 use crate::hooks::{SessionCreating, SignInCompleting, session_creating, sign_in_completing};
 use crate::kernel::{after, before, new_id, new_token, now};
-use crate::operation::{IssuedSession, Reply, SessionEffect};
+use crate::operation::{ClientState, IssuedSession, Reply, SessionEffect};
 use crate::route::Requirement;
 use crate::session::{
     AuthMethod, MethodRecord, ResolvedSession, Rotation, Session, SessionRows, Strength,
 };
 use crate::sign_in::{SessionView, UserView, second_factor};
+use crate::store::StoreError;
 use crate::user::User;
 
 /// The maximum count of characters of a stored `User-Agent` text.
@@ -150,7 +152,10 @@ pub(crate) async fn issue_session(
         token_digest: token::digest(&token),
         methods,
     };
-    auth.store().create_session(&rows).await?;
+    auth.store()
+        .create_session(&rows)
+        .await
+        .map_err(refused_for_a_deleted_user)?;
     let mut sign_in = Event::new(EventKind::SignIn, Outcome::Success)
         .actor(Actor::User(user.id))
         .subject(user.id);
@@ -174,6 +179,25 @@ pub(crate) async fn issue_session(
         device,
         device_extended: known_device.is_some(),
     })
+}
+
+/// Makes the browser of the request a new known device of `user` (SES-10, SES-11, CRD-5).
+///
+/// A feature calls this function when a link proves control of the mailbox in this
+/// browser and creates no session. Gives the effect that sets the known-device cookie,
+/// or `None` for a client that is not a browser.
+///
+/// # Errors
+///
+/// Returns an internal error if a port fails.
+pub async fn remember_browser(cx: &Cx<'_>, user: UserId) -> Result<Option<ClientState>, AuthError> {
+    let now = now(cx.auth())?;
+    let token = mark_device(cx, user, None, now).await?;
+    Ok(token.map(|token| ClientState {
+        name: DEVICE_COOKIE,
+        value: Some(token.expose_secret().to_owned()),
+        max_age: cx.auth().session_config().known_device_lifetime,
+    }))
 }
 
 /// Writes a use of `known_device`, or a new device for a browser. Gives the token of a new device (SES-10, SES-11).
@@ -205,8 +229,22 @@ async fn mark_device(
         expires_at,
         skip_second_factor_until: None,
     };
-    auth.store().create_device(&device).await?;
+    auth.store()
+        .create_device(&device)
+        .await
+        .map_err(refused_for_a_deleted_user)?;
     Ok(Some(token))
+}
+
+/// Gives `invalid_credentials` when the store refuses a row for a deleted user (STO-19).
+///
+/// A delete batch can run after the sign-in read the user. Then the sign-in gets the
+/// same refusal as a sign-in for a deleted user.
+fn refused_for_a_deleted_user(error: StoreError) -> AuthError {
+    match error {
+        StoreError::Deleted => AuthError::new(ErrorCode::InvalidCredentials),
+        other => other.into(),
+    }
 }
 
 /// The maximum count of characters of the label of a device.
@@ -622,6 +660,15 @@ pub(crate) async fn emit(cx: &Cx<'_>, event: &KernelEvent) -> Result<(), AuthErr
         }
         KernelEvent::UserCreated(user) => {
             Some(Event::new(EventKind::UserCreated, Outcome::Success).subject(*user))
+        }
+        KernelEvent::UserDeleted(user) => {
+            Some(Event::new(EventKind::UserDeleted, Outcome::Success).subject(*user))
+        }
+        KernelEvent::UserRestored(user) => {
+            Some(Event::new(EventKind::UserRestored, Outcome::Success).subject(*user))
+        }
+        KernelEvent::UserPurged(user) => {
+            Some(Event::new(EventKind::UserPurged, Outcome::Success).subject(*user))
         }
         KernelEvent::SignInDenied(user) => {
             Some(Event::new(EventKind::SignInDenied, Outcome::Success).subject(*user))

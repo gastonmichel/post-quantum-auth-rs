@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Replaces the password of a user, and writes its reset mark (CRD-5, CRD-6).\n-- Parameters: $1 the PHC string, $2 the pepper version, $3 reset_required_at,\n-- $4 updated_at, $5 the user.\nUPDATE pqauth_passwords\nSET hash = $1, pepper_version = $2, reset_required_at = $3, updated_at = $4\nWHERE user_id = $5\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Timestamptz",
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "144b6e9858bff49b09c3a5239906e9759a7a7ecac3c65f0357164694d9ee2939"
+}

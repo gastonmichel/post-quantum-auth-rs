@@ -1,0 +1,389 @@
+//! The scenarios of password sign-in (SES-10, SES-11, CRY-9, ARC-7, CRD-2, CRD-4, ARC-5).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+mod world;
+
+use core::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use http::Response;
+use pqauth_core::Runtime;
+use pqauth_core::mail::OutboundEmail;
+use pqauth_core::ports::{Blocking, BlockingJob, BoxFuture, Clock, Entropy, Spawner, Timer};
+use pqauth_credentials::store::CredentialStore as _;
+use pqauth_crypto::password::{self, Argon2Params, Verdict};
+use pqauth_http::{Buffered, PeerAddress};
+use pqauth_testkit::{FakeRuntime, now_or_never};
+use pqauth_types::Secret;
+use world::{Browser, World, json, problem};
+
+const SIGN_IN: &str = "/v1/sign-in/password";
+const SESSION: &str = "__Host-pqauth.session";
+const GOOD: &str = "correct horse battery staple";
+
+fn body(email: &str, password: &str) -> String {
+    serde_json::json!({"email": email, "password": password}).to_string()
+}
+
+#[test]
+fn ses_10_a_correct_password_on_a_known_browser_signs_in() {
+    let world = World::new();
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.known_browser(user, 1);
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    let output = json(&response);
+    assert_eq!(output["status"], "complete");
+    assert_eq!(output["user"]["email"], "user1@example.com");
+    assert_eq!(output["session"]["methods"][0], "password");
+    assert!(browser.cookie(SESSION).is_some());
+}
+
+/// Gives the challenge identifier and the token of the last `DeviceConfirmation` link.
+fn confirmation_link(world: &World) -> (String, String) {
+    let messages = world.messages();
+    let Some(OutboundEmail::DeviceConfirmation(message)) = messages.last() else {
+        panic!("the outbox has no DeviceConfirmation message");
+    };
+    let query = message.link.split_once('?').unwrap().1;
+    let value = |name: &str| {
+        query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(&format!("{name}=")))
+            .unwrap()
+            .to_owned()
+    };
+    (value("challenge"), value("token"))
+}
+
+/// Sends a sign-in request from the client address `192.0.2.{n}`.
+fn sign_in_from(world: &World, n: u8, email: &str, password: &str) -> Response<Buffered> {
+    let mut request = Browser::default().request(SIGN_IN, &body(email, password));
+    request
+        .extensions_mut()
+        .insert(PeerAddress(format!("192.0.2.{n}").parse().unwrap()));
+    now_or_never(world.service.handle(request)).unwrap()
+}
+
+#[test]
+fn ses_11_a_correct_password_on_an_unknown_browser_must_confirm_the_device() {
+    let world = World::new();
+    world.password_user(1, GOOD);
+    let mut browser = Browser::default();
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    let output = json(&response);
+    assert_eq!(output["status"], "challenge_required");
+    assert_eq!(
+        output["challenge"]["methods"],
+        serde_json::json!(["device_confirmation"])
+    );
+    assert!(browser.cookie(SESSION).is_none());
+    let (challenge, _) = confirmation_link(&world);
+    assert_eq!(output["challenge"]["id"], challenge);
+}
+
+#[test]
+fn cry_9_an_unknown_user_gets_the_response_of_a_wrong_password() {
+    let world = World::new();
+    world.password_user(1, GOOD);
+    let wrong = sign_in_from(&world, 1, "user1@example.com", "a wrong password, but long");
+    let unknown = sign_in_from(&world, 2, "nobody@example.com", GOOD);
+    assert_eq!(problem(&wrong), (401, String::from("invalid_credentials")));
+    let strip = |response: &Response<Buffered>| {
+        let mut value = json(response);
+        value.as_object_mut().unwrap().remove("request_id");
+        value
+    };
+    assert_eq!(strip(&wrong), strip(&unknown));
+    let headers = |response: &Response<Buffered>| {
+        let mut headers = response.headers().clone();
+        headers.remove("x-request-id");
+        headers
+    };
+    assert_eq!(headers(&wrong), headers(&unknown));
+}
+
+/// A blocking port that counts its jobs.
+#[derive(Clone, Default)]
+struct CountingBlocking(Arc<AtomicUsize>);
+
+impl Blocking for CountingBlocking {
+    fn run(&self, job: BlockingJob) -> BoxFuture<'_, ()> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        job();
+        Box::pin(async {})
+    }
+}
+
+struct CountingRuntime {
+    inner: FakeRuntime,
+    blocking: CountingBlocking,
+}
+
+impl Runtime for CountingRuntime {
+    fn clock(&self) -> Arc<dyn Clock> {
+        self.inner.clock()
+    }
+    fn timer(&self) -> Arc<dyn Timer> {
+        self.inner.timer()
+    }
+    fn spawner(&self) -> Arc<dyn Spawner> {
+        self.inner.spawner()
+    }
+    fn blocking(&self) -> Arc<dyn Blocking> {
+        Arc::new(self.blocking.clone())
+    }
+    fn entropy(&self) -> Arc<dyn Entropy> {
+        self.inner.entropy()
+    }
+}
+
+#[test]
+fn cry_9_an_unknown_user_costs_one_password_hash_as_a_known_user_does() {
+    let blocking = CountingBlocking::default();
+    let counted = blocking.clone();
+    let world = World::with_runtime(move |ports| CountingRuntime {
+        inner: ports.runtime(),
+        blocking: counted,
+    });
+    world.password_user(1, GOOD);
+    sign_in_from(&world, 1, "user1@example.com", "a wrong password, but long");
+    let known = blocking.0.swap(0, Ordering::SeqCst);
+    sign_in_from(&world, 2, "nobody@example.com", GOOD);
+    let unknown = blocking.0.load(Ordering::SeqCst);
+    assert_eq!(known, 1);
+    assert_eq!(unknown, known);
+}
+
+#[test]
+fn arc_7_sign_in_counts_the_limit_of_the_identifier() {
+    let world = World::new();
+    world.password_user(1, GOOD);
+    for n in 1..=10 {
+        let response = sign_in_from(&world, n, "USER1@example.com", "a wrong password, but long");
+        assert_eq!(
+            problem(&response),
+            (401, String::from("invalid_credentials"))
+        );
+    }
+    let response = sign_in_from(&world, 11, "user1@example.com", GOOD);
+    assert_eq!(problem(&response), (429, String::from("rate_limited")));
+    let response = sign_in_from(&world, 12, "nobody@example.com", GOOD);
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+}
+
+#[test]
+fn arc_7_ten_wrong_passwords_lock_an_unknown_browser_but_not_a_known_browser() {
+    let world = World::new();
+    let user = world.password_user(1, GOOD);
+    for n in 1..=10 {
+        sign_in_from(&world, n, "user1@example.com", "a wrong password, but long");
+    }
+    // ARC-7: the window of the identifier limit ends, and the lock stays.
+    world.ports.clock.advance(Duration::from_mins(2));
+    let response = sign_in_from(&world, 20, "user1@example.com", GOOD);
+    assert_eq!(problem(&response), (429, String::from("rate_limited")));
+    let mut known = world.known_browser(user, 1);
+    let response = known.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    assert_eq!(json(&response)["status"], "complete");
+    let messages = world.messages();
+    assert!(
+        messages
+            .iter()
+            .any(|message| matches!(message, OutboundEmail::SignInLocked(_)))
+    );
+}
+
+#[test]
+fn arc_7_an_identifier_with_no_account_gets_the_same_lock() {
+    let world = World::new();
+    for n in 1..=10 {
+        sign_in_from(&world, n, "nobody@example.com", GOOD);
+    }
+    world.ports.clock.advance(Duration::from_mins(2));
+    let response = sign_in_from(&world, 20, "nobody@example.com", GOOD);
+    assert_eq!(problem(&response), (429, String::from("rate_limited")));
+    assert_eq!(world.messages(), []);
+}
+
+#[test]
+fn arc_5_after_a_deny_the_password_gets_invalid_credentials_until_a_reset() {
+    let world = World::new();
+    let user = world.password_user(1, GOOD);
+    let mut attacker = Browser::default();
+    attacker.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    let (challenge, token) = confirmation_link(&world);
+    let mut other = Browser::default();
+    let path = format!("/v1/challenges/{challenge}/deny");
+    let body_of_deny = serde_json::json!({"token": token}).to_string();
+    let response = other.post(&world, &path, &body_of_deny);
+    assert_eq!(response.status(), 204, "{}", world::text(&response));
+    let stored = now_or_never(world.ports.store.find_password(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(stored.reset_required_at.is_some());
+    let mut known = world.known_browser(user, 1);
+    let response = known.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    let messages = world.messages();
+    assert!(matches!(
+        messages.last(),
+        Some(OutboundEmail::ForcedPasswordReset(_))
+    ));
+}
+
+#[test]
+fn crd_2_sign_in_hashes_the_password_again_when_the_parameters_increase() {
+    let world = World::with(
+        |mut config| {
+            config.argon2 = Argon2Params {
+                memory_kib: 16,
+                iterations: 1,
+                lanes: 1,
+            };
+            config
+        },
+        |builder| builder,
+    );
+    let user = world.password_user(1, GOOD);
+    let before = now_or_never(world.ports.store.find_password(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(before.hash.as_str().contains("m=8,"));
+    let mut browser = world.known_browser(user, 1);
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    let after = now_or_never(world.ports.store.find_password(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(
+        after.hash.as_str().contains("m=16,"),
+        "{}",
+        after.hash.as_str()
+    );
+    let verdict = password::verify(
+        &after.hash,
+        &Secret::new(GOOD.to_owned()),
+        None,
+        &Argon2Params {
+            memory_kib: 16,
+            iterations: 1,
+            lanes: 1,
+        },
+    );
+    assert_eq!(
+        verdict,
+        Verdict::Match {
+            needs_rehash: false
+        }
+    );
+}
+
+/// Gives the `Set-Cookie` text of the session cookie of `response`.
+fn session_cookie(response: &Response<Buffered>) -> String {
+    response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|value| value.to_str().unwrap().to_owned())
+        .find(|value| value.starts_with(SESSION))
+        .unwrap()
+}
+
+#[test]
+fn ses_2_remember_me_false_gives_a_session_cookie_with_no_max_age() {
+    let world = World::new();
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.known_browser(user, 1);
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert!(session_cookie(&response).contains("Max-Age="));
+    let mut browser = world.known_browser(user, 2);
+    let request = serde_json::json!({
+        "email": "user1@example.com",
+        "password": GOOD,
+        "remember_me": false,
+    });
+    let response = browser.post(&world, SIGN_IN, &request.to_string());
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    assert!(!session_cookie(&response).contains("Max-Age="));
+}
+
+#[test]
+fn ses_11_a_correct_password_for_an_unverified_address_sends_the_verification_link_again() {
+    let world = World::new();
+    world.unverified_password_user(1, GOOD);
+    let mut browser = Browser::default();
+    let response = browser.post(
+        &world,
+        SIGN_IN,
+        &body("user1@example.com", "a wrong password, but long"),
+    );
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    assert_eq!(world.messages(), []);
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_eq!(
+        problem(&response),
+        (403, String::from("email_not_verified"))
+    );
+    let messages = world.messages();
+    let [OutboundEmail::VerifyEmail(message)] = messages.as_slice() else {
+        panic!("the outbox does not have one VerifyEmail message: {messages:?}");
+    };
+    assert_eq!(message.to.as_str(), "user1@example.com");
+    assert!(
+        message
+            .link
+            .starts_with("https://app.example/verify-email?token=pqc_")
+    );
+}
+
+#[test]
+fn ses_11_the_verification_link_verifies_the_address_and_the_browser_becomes_known() {
+    let world = World::new();
+    let user = world.unverified_password_user(1, GOOD);
+    let mut browser = Browser::default();
+    browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    let token = world.verify_token();
+    let verify = serde_json::json!({"token": token}).to_string();
+    let response = browser.post(&world, "/v1/email/verify", &verify);
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    assert_eq!(json(&response), serde_json::json!({"status": "verified"}));
+    assert!(browser.cookie(SESSION).is_none());
+    assert!(browser.cookie("__Host-pqauth.device").is_some());
+    let found = now_or_never(
+        world
+            .ports
+            .store
+            .find_user_by_email(&pqauth_types::Email::new("user1@example.com")),
+    )
+    .unwrap()
+    .unwrap()
+    .unwrap();
+    assert_eq!(found.id, user);
+    assert!(found.email_verified_at.is_some());
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    assert_eq!(json(&response)["status"], "complete");
+    let response = Browser::default().post(&world, "/v1/email/verify", &verify);
+    assert_eq!(problem(&response).1, "challenge_consumed");
+}

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Replaces the password hash of a user with a new hash of the same password (CRY-9). The\n-- statement keeps reset_required_at. It changes the row only if the stored hash is the\n-- old hash. Thus a concurrent change of the password wins.\n-- Parameters: $1 the new PHC string, $2 the pepper version, $3 updated_at, $4 the user,\n-- $5 the old PHC string.\nUPDATE pqauth_passwords\nSET hash = $1, pepper_version = $2, updated_at = $3\nWHERE user_id = $4 AND hash = $5\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Timestamptz",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d672a4cef3d228ff560653032908a06eed5217738d948cd0f8e6b36069216a30"
+}

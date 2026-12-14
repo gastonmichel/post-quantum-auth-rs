@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Replaces the password of a user, and writes its reset mark (CRD-5, CRD-6).\n-- Parameters: ? the PHC string, ? the pepper version, ? reset_required_at,\n-- ? updated_at, ? the user.\nUPDATE pqauth_passwords\nSET hash = ?, pepper_version = ?, reset_required_at = ?, updated_at = ?\nWHERE user_id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "8c1e7b18f489df51f11a244c2503070dc95a469ad347e5b4c39770a269d254b8"
+}

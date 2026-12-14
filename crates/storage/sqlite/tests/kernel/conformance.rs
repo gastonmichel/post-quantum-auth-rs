@@ -82,6 +82,28 @@ impl ConformanceStore for Case {
         })
     }
 
+    fn insert_counter<'a>(&'a self, key: &'a str, window_end: Timestamp) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            sqlx::query(include_str!("../sql/counter_insert.sql"))
+                .bind(key)
+                .bind(window_end.unix_micros())
+                .execute(&self.pool)
+                .await
+                .unwrap();
+        })
+    }
+
+    fn counter_exists<'a>(&'a self, key: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            let found: Option<String> = sqlx::query_scalar(include_str!("../sql/counter_find.sql"))
+                .bind(key)
+                .fetch_optional(&self.pool)
+                .await
+                .unwrap();
+            found.is_some()
+        })
+    }
+
     fn delete_principal(&self, id: PrincipalId) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             let result = sqlx::query(include_str!("../sql/principal_delete.sql"))
@@ -195,4 +217,23 @@ pqauth_testkit::store_conformance! { harness;
     #[test] fn sto_3_a_user_with_password_and_a_duplicate_address_writes_nothing;
     #[test] fn sto_19_find_password_gives_none_for_a_deleted_user;
     #[test] fn sto_14_deleting_the_principal_deletes_the_password;
+    #[test] fn crd_6_create_password_writes_only_a_first_password;
+    #[test] fn ses_11_require_password_reset_keeps_the_first_mark;
+    #[test] fn cry_9_rehash_password_replaces_only_the_expected_hash;
+    #[test] fn crd_5_find_user_challenge_gives_the_challenge_of_a_live_user;
+    #[test] fn crd_4_mark_email_verified_keeps_an_earlier_time;
+    #[test] fn crd_5_replace_password_replaces_the_row_of_the_user;
+    #[test] fn crd_6_replace_unchanged_password_needs_the_hash_that_the_flow_read;
+    #[test] fn crd_5_complete_password_reset_claims_the_link_and_revokes_the_user;
+    #[test] fn crd_5_complete_password_reset_writes_a_first_password;
+    #[test] fn crd_5_a_complete_password_reset_that_fails_writes_no_row;
+    #[test] fn sto_19_delete_user_marks_the_user_deleted_and_deletes_its_sessions_and_devices;
+    #[test] fn sto_19_restore_user_brings_back_a_deleted_user_and_its_owned_rows;
+    #[test] fn sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user_only;
+    #[test] fn sto_19_purge_user_deletes_only_a_deleted_user_and_each_row_that_it_owns;
+    #[test] fn sto_19_a_session_for_a_deleted_user_is_not_written;
+    #[test] fn sto_19_a_known_device_for_a_deleted_user_is_not_written;
+    #[test] fn sto_9_delete_expired_sessions_deletes_at_most_the_limit_and_no_live_session;
+    #[test] fn sto_9_delete_expired_challenges_deletes_at_most_the_limit_and_no_open_challenge;
+    #[test] fn sto_9_delete_expired_counters_deletes_at_most_the_limit_and_no_counter_in_its_window;
 }

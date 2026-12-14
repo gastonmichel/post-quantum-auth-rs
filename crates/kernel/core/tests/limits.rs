@@ -21,11 +21,12 @@ use pqauth_core::limits::{
     limit_address, limit_identifier, limit_recipient,
 };
 use pqauth_core::mail::{OutboundEmail, SignInLocked};
+use pqauth_core::maintenance::MaintenanceStore;
 use pqauth_core::ports::{BoxFuture, Counted, KeyValue, KvError};
 use pqauth_core::route::RateClass;
 use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, SessionStore};
 use pqauth_core::store::{StoreError, TokenDigest};
-use pqauth_core::user::{User, UserStore};
+use pqauth_core::user::{TableRows, User, UserStore};
 use pqauth_core::{Auth, AuthError, Caller, ErrorCode};
 use pqauth_testkit::{
     MemoryEventSink, MemoryKeyValue, MemoryStore, TestPorts, fixtures, now_or_never,
@@ -658,6 +659,22 @@ impl UserStore for NoUserLookup {
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         self.0.create_user(user, created_at)
     }
+
+    fn delete_user(&self, id: UserId, at: Timestamp) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.0.delete_user(id, at)
+    }
+
+    fn restore_user(&self, id: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.0.restore_user(id)
+    }
+
+    fn count_purge(&self, id: UserId) -> BoxFuture<'_, Result<Option<Vec<TableRows>>, StoreError>> {
+        self.0.count_purge(id)
+    }
+
+    fn purge_user(&self, id: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.0.purge_user(id)
+    }
 }
 
 impl SessionStore for NoUserLookup {
@@ -935,6 +952,32 @@ fn arc_7_when_n_wrong_passwords_reach_the_limit_at_the_same_time_one_lock_sends_
     assert_eq!(locks, 1);
     assert_eq!(sign_in_locked(&world).len(), 1);
     assert!(lock(&world, from("192.0.2.7"), "user1@example.com", Some(user)).is_err());
+}
+
+impl MaintenanceStore for NoUserLookup {
+    fn delete_expired_sessions(
+        &self,
+        now: Timestamp,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        self.0.delete_expired_sessions(now, limit)
+    }
+
+    fn delete_expired_challenges(
+        &self,
+        now: Timestamp,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        self.0.delete_expired_challenges(now, limit)
+    }
+
+    fn delete_expired_counters(
+        &self,
+        now: Timestamp,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        self.0.delete_expired_counters(now, limit)
+    }
 }
 
 #[test]

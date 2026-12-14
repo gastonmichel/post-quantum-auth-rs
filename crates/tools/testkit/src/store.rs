@@ -10,11 +10,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore, PendingSignIn};
 use pqauth_core::device::{DeviceStore, KnownDevice};
+use pqauth_core::maintenance::MaintenanceStore;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, SessionStore};
 use pqauth_core::store::{StoreError, TokenDigest};
-use pqauth_core::user::{User, UserStore};
+use pqauth_core::user::{TableRows, User, UserStore};
 use pqauth_credentials::store::{CredentialStore, PendingSignUp, StoredPassword};
+use pqauth_crypto::password::PasswordHash;
 use pqauth_types::{
     ChallengeId, DeviceId, Email, PrincipalId, PrincipalKind, SessionId, Timestamp, UserId,
 };
@@ -48,6 +50,10 @@ struct State {
     devices: BTreeMap<DeviceId, KnownDevice>,
     sign_ups: BTreeMap<ChallengeId, PendingSignUp>,
     passwords: BTreeMap<UserId, StoredPassword>,
+    /// The owners of the rows of an application table with `ON DELETE RESTRICT` (STO-19).
+    restricting: Vec<PrincipalId>,
+    /// The end of the window of each counter of the table `pqauth_counters` (STO-8).
+    counters: BTreeMap<String, Timestamp>,
 }
 
 impl State {
@@ -60,6 +66,14 @@ impl State {
                     .is_some_and(|principal| !principal.deleted)
             })
             .map(|row| &row.user)
+    }
+
+    /// Gives `true` if the principal of `id` has the mark of a soft delete (STO-19).
+    /// A store refuses a session or a known device for this user, with no row written.
+    fn user_is_deleted(&self, id: UserId) -> bool {
+        self.principals
+            .get(&PrincipalId::from(id))
+            .is_some_and(|principal| principal.deleted)
     }
 
     /// Gives `false` if the challenge has a user that is deleted (STO-19).
@@ -177,6 +191,13 @@ impl MemoryStore {
         }
     }
 
+    /// Writes a row of an application table that references the principal `owner` with
+    /// `ON DELETE RESTRICT` (STO-19, STO-20). A purge of `owner` then gives
+    /// [`StoreError::Constraint`] and changes nothing.
+    pub fn add_restricting_row(&self, owner: PrincipalId) {
+        self.lock().restricting.push(owner);
+    }
+
     /// Gives a copy of the challenge `id`, if it exists.
     #[must_use]
     pub fn challenge(&self, id: ChallengeId) -> Option<Challenge> {
@@ -276,6 +297,15 @@ impl crate::conformance::ConformanceStore for MemoryStore {
         ready(true)
     }
 
+    fn insert_counter<'a>(&'a self, key: &'a str, window_end: Timestamp) -> BoxFuture<'a, ()> {
+        self.lock().counters.insert(key.to_owned(), window_end);
+        ready(())
+    }
+
+    fn counter_exists<'a>(&'a self, key: &'a str) -> BoxFuture<'a, bool> {
+        ready(self.lock().counters.contains_key(key))
+    }
+
     fn delete_principal(&self, id: PrincipalId) -> BoxFuture<'_, ()> {
         self.lock().delete_principal(id);
         ready(())
@@ -307,6 +337,109 @@ impl UserStore for MemoryStore {
         }
         state.insert_user_rows(user.clone());
         ready(Ok(()))
+    }
+
+    fn delete_user(&self, id: UserId, _at: Timestamp) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut guard = self.lock();
+        let state = &mut *guard;
+        if state.live_user(id).is_none() {
+            return ready(Ok(false));
+        }
+        if let Some(row) = state.principals.get_mut(&PrincipalId::from(id)) {
+            row.deleted = true;
+        }
+        state.sessions.retain(|_, row| row.session.user_id != id);
+        state.devices.retain(|_, device| device.user_id != id);
+        let devices = &state.devices;
+        state.pending.retain(|_, pending| {
+            pending
+                .known_device
+                .is_none_or(|device| devices.contains_key(&device))
+        });
+        ready(Ok(true))
+    }
+
+    fn restore_user(&self, id: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let deleted = state.users.contains_key(&id)
+            && state
+                .principals
+                .get(&PrincipalId::from(id))
+                .is_some_and(|principal| principal.deleted);
+        if deleted && let Some(row) = state.principals.get_mut(&PrincipalId::from(id)) {
+            row.deleted = false;
+        }
+        ready(Ok(deleted))
+    }
+
+    fn count_purge(&self, id: UserId) -> BoxFuture<'_, Result<Option<Vec<TableRows>>, StoreError>> {
+        let state = self.lock();
+        let deleted = state.users.contains_key(&id)
+            && state
+                .principals
+                .get(&PrincipalId::from(id))
+                .is_some_and(|principal| principal.deleted);
+        if !deleted {
+            return ready(Ok(None));
+        }
+        let sessions = state
+            .sessions
+            .values()
+            .filter(|row| row.session.user_id == id);
+        let methods: usize = sessions.clone().map(|row| row.methods.len()).sum();
+        let challenges = |challenge: &ChallengeId| {
+            state
+                .challenges
+                .get(challenge)
+                .is_some_and(|row| row.user_id == Some(id))
+        };
+        let devices = |device: &DeviceId| {
+            state
+                .devices
+                .get(device)
+                .is_some_and(|row| row.user_id == id)
+        };
+        let pending = state.pending.iter().filter(|(challenge, pending)| {
+            challenges(challenge) || pending.known_device.as_ref().is_some_and(devices)
+        });
+        let rows = [
+            ("pqauth_principals", 1),
+            ("pqauth_users", 1),
+            ("pqauth_sessions", count(sessions.count())),
+            ("pqauth_session_methods", count(methods)),
+            (
+                "pqauth_challenges",
+                count(state.challenges.keys().filter(|c| challenges(c)).count()),
+            ),
+            ("pqauth_pending_sign_ins", count(pending.count())),
+            (
+                "pqauth_devices",
+                count(state.devices.keys().filter(|d| devices(d)).count()),
+            ),
+            (
+                "pqauth_passwords",
+                count(usize::from(state.passwords.contains_key(&id))),
+            ),
+        ];
+        ready(Ok(Some(
+            rows.map(|(table, rows)| TableRows { table, rows }).to_vec(),
+        )))
+    }
+
+    fn purge_user(&self, id: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let deleted = state.users.contains_key(&id)
+            && state
+                .principals
+                .get(&PrincipalId::from(id))
+                .is_some_and(|principal| principal.deleted);
+        if deleted && state.restricting.contains(&PrincipalId::from(id)) {
+            return ready(Err(StoreError::Constraint));
+        }
+        if deleted {
+            state.delete_principal(PrincipalId::from(id));
+        }
+        ready(Ok(deleted))
     }
 }
 
@@ -435,6 +568,166 @@ impl CredentialStore for MemoryStore {
             .cloned();
         ready(Ok(found))
     }
+
+    fn create_password<'a>(
+        &'a self,
+        user: UserId,
+        password: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        let mut state = self.lock();
+        if !state.users.contains_key(&user) || state.passwords.contains_key(&user) {
+            return ready(Err(StoreError::Constraint));
+        }
+        state.passwords.insert(user, password.clone());
+        ready(Ok(()))
+    }
+
+    fn require_password_reset(
+        &self,
+        user: UserId,
+        at: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        let mut state = self.lock();
+        if let Some(password) = state.passwords.get_mut(&user) {
+            password.reset_required_at.get_or_insert(at);
+        }
+        ready(Ok(()))
+    }
+
+    fn rehash_password<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a PasswordHash,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let Some(password) = state.passwords.get_mut(&user).filter(|p| p.hash == *old) else {
+            return ready(Ok(false));
+        };
+        password.hash = new.hash.clone();
+        password.pepper_version = new.pepper_version;
+        password.updated_at = new.updated_at;
+        ready(Ok(true))
+    }
+
+    fn find_user_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        purpose: ChallengePurpose,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+        let state = self.lock();
+        let found = state
+            .challenges
+            .values()
+            .find(|c| {
+                c.purpose == purpose
+                    && c.secret_digest.map(|d| *d.as_bytes()) == Some(*digest.as_bytes())
+            })
+            .filter(|c| {
+                c.user_id
+                    .is_some_and(|user| state.live_user(user).is_some())
+            })
+            .cloned();
+        ready(Ok(found))
+    }
+
+    fn mark_email_verified(
+        &self,
+        user: UserId,
+        at: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        let mut state = self.lock();
+        if state.live_user(user).is_some()
+            && let Some(row) = state.users.get_mut(&user)
+        {
+            row.user.email_verified_at.get_or_insert(at);
+        }
+        ready(Ok(()))
+    }
+
+    fn replace_password<'a>(
+        &'a self,
+        user: UserId,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let Some(password) = state.passwords.get_mut(&user) else {
+            return ready(Ok(false));
+        };
+        *password = new.clone();
+        ready(Ok(true))
+    }
+
+    fn replace_unchanged_password<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a PasswordHash,
+        new: &'a StoredPassword,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let Some(password) = state
+            .passwords
+            .get_mut(&user)
+            .filter(|p| p.hash == *old && p.reset_required_at.is_none())
+        else {
+            return ready(Ok(false));
+        };
+        *password = new.clone();
+        ready(Ok(true))
+    }
+
+    fn complete_password_reset<'a>(
+        &'a self,
+        challenge: ChallengeId,
+        user: UserId,
+        password: &'a StoredPassword,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>> {
+        let mut state = self.lock();
+        // CRD-5, STO-3: the memory store runs the batch under one lock. Each check comes
+        // before the first write. Thus a step that fails writes no row.
+        let claimable = state
+            .challenges
+            .get(&challenge)
+            .is_some_and(|c| state.challenge_user_is_live(c) && open(c, now));
+        if !claimable {
+            return ready(Ok(None));
+        }
+        // STO-14: a password row needs its user.
+        if !state.users.contains_key(&user) {
+            return ready(Err(StoreError::Constraint));
+        }
+        if let Some(claimed) = state.challenges.get_mut(&challenge) {
+            claimed.consumed_at = Some(now);
+        }
+        state.passwords.insert(user, password.clone());
+        for sign_in in state.challenges.values_mut().filter(|c| {
+            c.user_id == Some(user)
+                && c.expires_at > now
+                && matches!(
+                    c.purpose,
+                    ChallengePurpose::SignInPending | ChallengePurpose::DeviceConfirmation
+                )
+        }) {
+            deny(sign_in, now);
+        }
+        let revoked: Vec<SessionId> = state
+            .sessions
+            .values()
+            .filter(|row| row.session.user_id == user)
+            .map(|row| row.session.id)
+            .collect();
+        for id in &revoked {
+            state.sessions.remove(id);
+        }
+        state.devices.retain(|_, device| device.user_id != user);
+        // SES-10: the pending sign-ins of the deleted devices go with them, as `ON DELETE CASCADE` does.
+        let State {
+            devices, pending, ..
+        } = &mut *state;
+        pending.retain(|_, row| row.known_device.is_none_or(|id| devices.contains_key(&id)));
+        ready(Ok(Some(revoked)))
+    }
 }
 
 impl SessionStore for MemoryStore {
@@ -460,6 +753,9 @@ impl SessionStore for MemoryStore {
         rows: &'a SessionRows,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         let mut state = self.lock();
+        if state.user_is_deleted(rows.session.user_id) {
+            return ready(Err(StoreError::Deleted));
+        }
         let digest = *rows.token_digest.as_bytes();
         let duplicate = state.sessions.contains_key(&rows.session.id)
             || state.sessions.values().any(|row| row.digest == digest);
@@ -758,6 +1054,9 @@ impl DeviceStore for MemoryStore {
         device: &'a KnownDevice,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         let mut state = self.lock();
+        if state.user_is_deleted(device.user_id) {
+            return ready(Err(StoreError::Deleted));
+        }
         let digest = device.token_digest.as_bytes();
         let duplicate = state.devices.contains_key(&device.id)
             || state
@@ -826,6 +1125,81 @@ impl DeviceStore for MemoryStore {
         } = &mut *state;
         pending.retain(|_, row| row.known_device.is_none_or(|id| devices.contains_key(&id)));
         ready(Ok(()))
+    }
+}
+
+/// Gives the first `limit` keys of `keys`.
+fn first<K>(keys: impl Iterator<Item = K>, limit: u32) -> Vec<K> {
+    keys.take(usize::try_from(limit).unwrap_or(usize::MAX))
+        .collect()
+}
+
+fn count(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
+}
+
+impl MaintenanceStore for MemoryStore {
+    fn delete_expired_sessions(
+        &self,
+        now: Timestamp,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        let mut state = self.lock();
+        let expired = first(
+            state
+                .sessions
+                .iter()
+                .filter(|(_, row)| !live(&row.session, now))
+                .map(|(id, _)| *id),
+            limit,
+        );
+        for id in &expired {
+            state.sessions.remove(id);
+        }
+        ready(Ok(count(expired.len())))
+    }
+
+    fn delete_expired_challenges(
+        &self,
+        now: Timestamp,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        let mut state = self.lock();
+        let expired = first(
+            state
+                .challenges
+                .iter()
+                .filter(|(_, challenge)| challenge.expires_at <= now)
+                .map(|(id, _)| *id),
+            limit,
+        );
+        for id in &expired {
+            // The flow rows go with the challenge, as `ON DELETE CASCADE` does (STO-12).
+            state.challenges.remove(id);
+            state.pending.remove(id);
+            state.sign_ups.remove(id);
+        }
+        ready(Ok(count(expired.len())))
+    }
+
+    fn delete_expired_counters(
+        &self,
+        now: Timestamp,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        let mut state = self.lock();
+        let expired = first(
+            state
+                .counters
+                .iter()
+                .filter(|(_, window_end)| **window_end <= now)
+                .map(|(key, _)| key.clone()),
+            limit,
+        );
+        for key in &expired {
+            state.counters.remove(key);
+        }
+        ready(Ok(count(expired.len())))
     }
 }
 

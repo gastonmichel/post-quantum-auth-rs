@@ -137,15 +137,7 @@ impl ChallengeStore for SqliteStore {
         challenge: ChallengeId,
         now: Timestamp,
     ) -> BoxFuture<'_, Result<bool, StoreError>> {
-        Box::pin(async move {
-            let now = now.unix_micros();
-            let result =
-                sqlx::query_file!("sql/kernel/challenge_claim.sql", now, text(challenge), now)
-                    .execute(&self.pool)
-                    .await
-                    .map_err(|e| store_error(&e))?;
-            Ok(result.rows_affected() == 1)
-        })
+        Box::pin(claim(&self.pool, challenge, now))
     }
 
     fn expire_challenge(
@@ -185,14 +177,7 @@ impl ChallengeStore for SqliteStore {
     }
 
     fn deny_sign_ins(&self, user: UserId, now: Timestamp) -> BoxFuture<'_, Result<(), StoreError>> {
-        Box::pin(async move {
-            let now = now.unix_micros();
-            sqlx::query_file!("sql/kernel/challenges_deny_user.sql", now, text(user), now)
-                .execute(&self.pool)
-                .await
-                .map_err(|e| store_error(&e))?;
-            Ok(())
-        })
+        Box::pin(deny_user_sign_ins(&self.pool, user, now))
     }
 
     fn count_failure(
@@ -214,4 +199,36 @@ impl ChallengeStore for SqliteStore {
             Ok(result.rows_affected() == 1)
         })
     }
+}
+
+/// Claims the challenge `challenge` at `now` with one conditional update, in the executor
+/// of the caller (ARC-6, STO-3). Gives `true` if this call won the claim.
+///
+/// A batch of a feature that also claims a challenge calls it in its transaction (STO-2).
+pub(crate) async fn claim<'c>(
+    executor: impl SqliteExecutor<'c>,
+    challenge: ChallengeId,
+    now: Timestamp,
+) -> Result<bool, StoreError> {
+    let now = now.unix_micros();
+    let result = sqlx::query_file!("sql/kernel/challenge_claim.sql", now, text(challenge), now)
+        .execute(executor)
+        .await
+        .map_err(|e| store_error(&e))?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Writes the deny mark on each sign-in challenge of `user` at `now`, in the executor of
+/// the caller (SES-11).
+pub(crate) async fn deny_user_sign_ins<'c>(
+    executor: impl SqliteExecutor<'c>,
+    user: UserId,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    let now = now.unix_micros();
+    sqlx::query_file!("sql/kernel/challenges_deny_user.sql", now, text(user), now)
+        .execute(executor)
+        .await
+        .map_err(|e| store_error(&e))?;
+    Ok(())
 }

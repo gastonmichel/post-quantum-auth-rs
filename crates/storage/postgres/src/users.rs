@@ -2,7 +2,7 @@
 
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
-use pqauth_core::user::{User, UserStore};
+use pqauth_core::user::{TableRows, User, UserStore};
 use pqauth_store_sql::rules::normalized_email;
 use pqauth_types::{Email, Timestamp, UserId};
 use sqlx::PgExecutor;
@@ -36,6 +36,82 @@ impl UserStore for PgStore {
         created_at: Timestamp,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(insert_user(&self.pool, user, created_at))
+    }
+
+    fn delete_user(&self, user: UserId, at: Timestamp) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            // One batch: the mark on the principal, then the deletes (STO-3, STO-19). Each
+            // delete is a new statement. Thus it sees a session or a device that a write
+            // committed while the update waited for the lock of the principal row.
+            let user = uuid(user)?;
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            let marked = sqlx::query_file!("sql/kernel/user_delete.sql", user, time(at)?)
+                .fetch_optional(&mut *transaction)
+                .await
+                .map_err(|e| store_error(&e))?;
+            if marked.is_none() {
+                return Ok(false);
+            }
+            sqlx::query_file!("sql/kernel/user_delete_sessions.sql", user)
+                .execute(&mut *transaction)
+                .await
+                .map_err(|e| store_error(&e))?;
+            sqlx::query_file!("sql/kernel/user_delete_devices.sql", user)
+                .execute(&mut *transaction)
+                .await
+                .map_err(|e| store_error(&e))?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(true)
+        })
+    }
+
+    fn restore_user(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            let result = sqlx::query_file!("sql/kernel/user_restore.sql", uuid(user)?)
+                .execute(&self.pool)
+                .await
+                .map_err(|e| store_error(&e))?;
+            Ok(result.rows_affected() == 1)
+        })
+    }
+    fn count_purge(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<Option<Vec<TableRows>>, StoreError>> {
+        Box::pin(async move {
+            let row = sqlx::query_file!("sql/kernel/user_count_purge.sql", uuid(user)?)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| store_error(&e))?;
+            row.map(|row| {
+                let rows = [
+                    ("pqauth_principals", 1),
+                    ("pqauth_users", row.users),
+                    ("pqauth_sessions", row.sessions),
+                    ("pqauth_session_methods", row.session_methods),
+                    ("pqauth_challenges", row.challenges),
+                    ("pqauth_pending_sign_ins", row.pending_sign_ins),
+                    ("pqauth_devices", row.devices),
+                    ("pqauth_passwords", row.passwords),
+                ];
+                rows.into_iter()
+                    .map(|(table, rows)| {
+                        let rows = u64::try_from(rows).map_err(|_| StoreError::InvalidRow)?;
+                        Ok(TableRows { table, rows })
+                    })
+                    .collect()
+            })
+            .transpose()
+        })
+    }
+    fn purge_user(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            let result = sqlx::query_file!("sql/kernel/user_purge.sql", uuid(user)?)
+                .execute(&self.pool)
+                .await
+                .map_err(|e| store_error(&e))?;
+            Ok(result.rows_affected() == 1)
+        })
     }
 }
 

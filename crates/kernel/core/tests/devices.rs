@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use pqauth_core::contracts::{
     Authenticated, Contracts, CredentialLock, FactorKind, KernelEvent, Listener,
 };
-use pqauth_core::device::DEVICE_COOKIE;
+use pqauth_core::device::{DEVICE_COOKIE, DeviceStore as _};
 use pqauth_core::devices::{DenySignInInput, deny_sign_in, list_devices, revoke_device};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::hooks::{HookDecision, HookError, Hooks, SignInCompleting};
@@ -934,10 +934,17 @@ fn ses_11_a_sign_in_whose_pending_row_is_gone_at_the_last_check_keeps_no_session
     assert!(browser.device.is_some());
     let body = sign_in(&world, &mut browser, user).unwrap();
     let before = world.ports.store.session_count(user);
-    // The store gives no pending row for a deleted user (STO-19). A cascade from
-    // the known device (SES-10, STO-14) has the same result in a SQL store.
+    // The delete of the known device deletes the pending row with a cascade (SES-10,
+    // STO-14). A soft delete is not a cause here: the store then refuses the session
+    // write before the last check (STO-19).
     let store = world.ports.store.clone();
-    *hook.pending.lock().unwrap() = Some(Box::new(move || store.soft_delete_user(user)));
+    let device = store.devices(user)[0].id;
+    *hook.pending.lock().unwrap() = Some(Box::new(move || {
+        assert_eq!(
+            now_or_never(store.delete_device(user, device)).unwrap(),
+            Ok(true)
+        );
+    }));
     let error = second_factor(&world, &mut browser, &body).unwrap_err();
     assert_eq!(error.code(), ErrorCode::ChallengeConsumed);
     assert_eq!(world.ports.store.session_count(user), before);

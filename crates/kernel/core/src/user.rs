@@ -18,6 +18,15 @@ pub struct User {
     pub name: Option<String>,
 }
 
+/// The count of rows in one table that a purge removes (STO-19).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TableRows {
+    /// The name of the table.
+    pub table: &'static str,
+    /// The count of rows.
+    pub rows: u64,
+}
+
 /// The repository trait of the user row for the kernel (STO-2).
 pub trait UserStore: MaybeSend + MaybeSync {
     /// Finds the user `id`. One statement. Gives `None` for a deleted user (STO-19).
@@ -32,4 +41,30 @@ pub trait UserStore: MaybeSend + MaybeSync {
         user: &'a User,
         created_at: Timestamp,
     ) -> BoxFuture<'a, Result<(), StoreError>>;
+
+    /// Marks the user `id` as deleted at `at`, and deletes the sessions and the known
+    /// devices of the user. One batch (STO-19, CRD-10).
+    ///
+    /// The batch sets `deleted_at` of the principal. Gives `false`, and writes nothing,
+    /// if no user `id` that is not deleted exists.
+    fn delete_user(&self, id: UserId, at: Timestamp) -> BoxFuture<'_, Result<bool, StoreError>>;
+
+    /// Clears `deleted_at` of the user `id`. One statement (STO-19, CRD-10).
+    ///
+    /// Gives `false`, and writes nothing, if no deleted user `id` exists.
+    fn restore_user(&self, id: UserId) -> BoxFuture<'_, Result<bool, StoreError>>;
+
+    /// Counts the rows that a purge of the deleted user `id` removes, for each table that
+    /// the store knows. One statement (STO-19).
+    ///
+    /// Gives `None` if no deleted user `id` exists.
+    fn count_purge(&self, id: UserId) -> BoxFuture<'_, Result<Option<Vec<TableRows>>, StoreError>>;
+
+    /// Deletes the principal of the deleted user `id`. One statement (STO-19, STO-20).
+    ///
+    /// The foreign keys delete each row that the user owns, and they set each actor
+    /// column to null (STO-14). Gives `false`, and writes nothing, if no deleted user
+    /// `id` exists. Gives [`StoreError::Constraint`], and writes nothing, if a foreign
+    /// key with `ON DELETE RESTRICT` refuses the delete.
+    fn purge_user(&self, id: UserId) -> BoxFuture<'_, Result<bool, StoreError>>;
 }

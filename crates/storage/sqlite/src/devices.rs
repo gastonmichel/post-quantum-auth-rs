@@ -7,6 +7,8 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_types::{DeviceId, Timestamp, UserId};
 
+use sqlx::SqliteExecutor;
+
 use crate::convert::{
     digest, id, ip, ip_text, optional_micros, optional_timestamp, text, timestamp,
 };
@@ -85,7 +87,7 @@ impl DeviceStore for SqliteStore {
         device: &'a KnownDevice,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(async move {
-            sqlx::query_file!(
+            let written = sqlx::query_file!(
                 "sql/kernel/device_create.sql",
                 text(device.id),
                 text(device.user_id),
@@ -96,10 +98,14 @@ impl DeviceStore for SqliteStore {
                 device.last_used_at.unix_micros(),
                 device.expires_at.unix_micros(),
                 optional_micros(device.skip_second_factor_until),
+                text(device.user_id),
             )
             .execute(&self.pool)
             .await
             .map_err(|e| store_error(&e))?;
+            if written.rows_affected() == 0 {
+                return Err(StoreError::Deleted);
+            }
             Ok(())
         })
     }
@@ -159,12 +165,18 @@ impl DeviceStore for SqliteStore {
     }
 
     fn delete_devices(&self, user: UserId) -> BoxFuture<'_, Result<(), StoreError>> {
-        Box::pin(async move {
-            sqlx::query_file!("sql/kernel/devices_delete.sql", text(user))
-                .execute(&self.pool)
-                .await
-                .map_err(|e| store_error(&e))?;
-            Ok(())
-        })
+        Box::pin(delete_user_devices(&self.pool, user))
     }
+}
+
+/// Deletes each known device of `user`, in the executor of the caller (SES-11).
+pub(crate) async fn delete_user_devices<'c>(
+    executor: impl SqliteExecutor<'c>,
+    user: UserId,
+) -> Result<(), StoreError> {
+    sqlx::query_file!("sql/kernel/devices_delete.sql", text(user))
+        .execute(executor)
+        .await
+        .map_err(|e| store_error(&e))?;
+    Ok(())
 }

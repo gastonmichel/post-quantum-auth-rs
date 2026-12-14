@@ -8,10 +8,12 @@ use pqauth_core::{
 
 use core::net::IpAddr;
 
-use pqauth_core::challenge::{Challenge, ChallengePurpose, PendingSignIn};
+pub(crate) use pqauth_core::challenge::Challenge;
+use pqauth_core::challenge::{ChallengePurpose, PendingSignIn};
 use pqauth_core::contracts::FactorKind;
 use pqauth_core::device::KnownDevice;
-use pqauth_core::session::{AuthMethod, MethodRecord, Session, SessionRows, Strength};
+pub(crate) use pqauth_core::session::Session;
+use pqauth_core::session::{AuthMethod, MethodRecord, SessionRows, Strength};
 use pqauth_core::store::TokenDigest;
 use pqauth_core::user::User;
 use pqauth_types::{ChallengeId, DeviceId, Email, SessionId, Timestamp, UserId};

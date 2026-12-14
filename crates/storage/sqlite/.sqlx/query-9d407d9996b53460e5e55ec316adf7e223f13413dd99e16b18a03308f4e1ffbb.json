@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Marks the address of a user as verified (CRD-4, SES-11). The statement keeps an earlier\n-- time, and it changes no user whose principal is deleted (STO-19, STO-20).\n-- Parameters: ? the time of the verification, ? the user.\nUPDATE pqauth_users\nSET email_verified_at = ?\nWHERE id = ?\n    AND email_verified_at IS NULL\n    AND EXISTS (\n        SELECT 1 FROM pqauth_principals AS pr\n        WHERE pr.id = pqauth_users.id AND pr.deleted_at IS NULL\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "9d407d9996b53460e5e55ec316adf7e223f13413dd99e16b18a03308f4e1ffbb"
+}

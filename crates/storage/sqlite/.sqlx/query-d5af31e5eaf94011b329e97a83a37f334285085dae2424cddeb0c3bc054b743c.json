@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes each session of a user, in the batch of the soft delete (STO-19, CRD-10).\n-- Parameters: ? the user.\nDELETE FROM pqauth_sessions\nWHERE user_id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "d5af31e5eaf94011b329e97a83a37f334285085dae2424cddeb0c3bc054b743c"
+}

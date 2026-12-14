@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Clears the soft delete of a user (STO-19, CRD-10). The mark is on the principal (STO-20).\n-- This statement reads a deleted user. Thus it is in the list of exceptions.\n-- Parameters: ? the identifier of the user.\nUPDATE pqauth_principals SET deleted_at = NULL\nWHERE id = ? AND kind = 'user' AND deleted_at IS NOT NULL\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "b8c1c7d183a6c32e7635016f688f5677c7f0b4a62edc035505f48c626baab9ca"
+}
