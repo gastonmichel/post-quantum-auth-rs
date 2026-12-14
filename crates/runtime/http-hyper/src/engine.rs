@@ -52,7 +52,10 @@ impl<R: Resolve, T: Transport> Engine<R, T> {
         req: OutboundRequest,
     ) -> Result<OutboundResponse, HttpClientError> {
         let uri = https_uri(&req.url)?;
-        self.exchange(uri, req).await
+        // One timeout over the lookup, the connection, TLS, the request and the body.
+        tokio::time::timeout(self.timeout, self.exchange(uri, req))
+            .await
+            .unwrap_or(Err(HttpClientError::Timeout))
     }
 
     /// Looks up the host, connects and does one HTTP exchange.
@@ -70,6 +73,7 @@ impl<R: Resolve, T: Transport> Engine<R, T> {
         }
         let io = self.connect(&addresses, port, &uri).await?;
         let request = request(&uri, req)?;
+        let cap = self.max_response_size;
         let (mut sender, connection) = hyper::client::conn::http1::handshake(io)
             .await
             .map_err(|_| HttpClientError::Transport)?;
@@ -89,7 +93,7 @@ impl<R: Resolve, T: Transport> Engine<R, T> {
                     )
                 })
                 .collect();
-            let body = body::read(response.into_body()).await?;
+            let body = body::read(response.into_body(), cap).await?;
             Ok(OutboundResponse {
                 status,
                 headers,

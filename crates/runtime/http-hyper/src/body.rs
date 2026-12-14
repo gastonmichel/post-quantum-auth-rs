@@ -38,12 +38,23 @@ impl Body for Full {
     }
 }
 
-/// Reads the response body.
-pub(crate) async fn read(mut body: Incoming) -> Result<Vec<u8>, HttpClientError> {
+/// Reads the response body, and stops at `cap` bytes (ADP-7).
+///
+/// A declared length larger than `cap` gives an error before the client reads
+/// the body. The count of the bytes that arrive applies also when the length
+/// is absent or false.
+pub(crate) async fn read(mut body: Incoming, cap: usize) -> Result<Vec<u8>, HttpClientError> {
+    // With a content-length, the lower bound is the declared length.
+    if body.size_hint().lower() > cap as u64 {
+        return Err(HttpClientError::ResponseTooLarge);
+    }
     let mut data = Vec::new();
     while let Some(frame) = core::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
         let frame = frame.map_err(|_| HttpClientError::Transport)?;
         if let Some(chunk) = frame.data_ref() {
+            if chunk.len() > cap - data.len() {
+                return Err(HttpClientError::ResponseTooLarge);
+            }
             data.extend_from_slice(chunk);
         }
     }

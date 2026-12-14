@@ -197,3 +197,27 @@ pub(crate) fn get(url: &str) -> OutboundRequest {
 pub(crate) fn no_server() -> Server {
     server(|_stream| async move { panic!("the client must not connect") })
 }
+
+/// A resolver that never answers.
+pub(crate) struct SilentResolver;
+
+impl Resolve for SilentResolver {
+    fn resolve<'a>(&'a self, _host: &'a str, _port: u16) -> BoxFuture<'a, io::Result<Vec<IpAddr>>> {
+        Box::pin(core::future::pending())
+    }
+}
+
+/// A transport whose connection (TCP and TLS) never completes.
+pub(crate) struct SilentTransport;
+
+impl Transport for SilentTransport {
+    type Io = MemoryIo;
+
+    fn connect(
+        &self,
+        _address: SocketAddr,
+        _uri: &http::Uri,
+    ) -> BoxFuture<'_, io::Result<MemoryIo>> {
+        Box::pin(core::future::pending())
+    }
+}
