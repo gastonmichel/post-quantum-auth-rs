@@ -285,3 +285,70 @@ fn ses_5_a_totp_step_up_gives_a_fresh_assurance_of_2() {
         (401, String::from("invalid_credentials"))
     );
 }
+
+/// A world with the store double over the memory store, and with no limits by address or
+/// identifier.
+fn hooked_world() -> (World, world::double::Hooked) {
+    let double = std::sync::OnceLock::new();
+    let world = World::with_store(
+        |ports| {
+            double
+                .get_or_init(|| world::double::Hooked::new(ports.store.clone()))
+                .clone()
+        },
+        world::without_limits,
+    );
+    let double = double.get().unwrap().clone();
+    (world, double)
+}
+
+/// Answers the challenge `id` six times with a valid code, and checks that each answer
+/// gives a server error and that the challenge counts no attempt.
+fn six_server_errors(world: &World, secret: &str, user: pqauth_types::UserId) {
+    let (id, mut browser) = world.pending(user);
+    for _ in 0..6 {
+        let response = world.verify(&mut browser, id, &totp_answer(&world.code(secret)));
+        assert_eq!(problem(&response), (500, String::from("internal")));
+    }
+    assert_eq!(world.ports.store.challenge(id).unwrap().attempts, 0);
+}
+
+#[test]
+fn tfa_7_a_store_error_in_a_verifier_is_a_server_error_and_not_a_wrong_answer() {
+    let (world, double) = hooked_world();
+    let user = world.user(1);
+    let (secret, _) = world.enrolled(user);
+    double.fail("accept_totp_step");
+    six_server_errors(&world, &secret, user);
+}
+
+#[test]
+fn tfa_7_a_secret_under_a_missing_key_is_a_server_error_and_not_a_wrong_answer() {
+    use pqauth_crypto::seal::Sealed;
+    use pqauth_two_factor::store::{TotpStatus, TwoFactorStore as _};
+
+    let (world, double) = hooked_world();
+    let user = world.user(1);
+    let (secret, _) = world.enrolled(user);
+    // The key ring has no key version 99.
+    let mut row = now_or_never(double.inner.find_totp(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let mut blob = row.secret.as_bytes().to_vec();
+    blob[2..6].copy_from_slice(&99_u32.to_be_bytes());
+    row.secret = Sealed::from_bytes(&blob);
+    row.status = TotpStatus::Pending;
+    let step = row.last_step.unwrap();
+    let earlier = pqauth_types::Timestamp::from_unix_micros(0).unwrap();
+    let store = &double.inner;
+    assert!(now_or_never(store.delete_totp(user)).unwrap().unwrap());
+    assert!(
+        now_or_never(store.write_pending_totp(&row))
+            .unwrap()
+            .unwrap()
+    );
+    let activated = store.activate_totp(&row, step, world.now(), earlier, &[]);
+    assert!(now_or_never(activated).unwrap().unwrap());
+    six_server_errors(&world, &secret, user);
+}

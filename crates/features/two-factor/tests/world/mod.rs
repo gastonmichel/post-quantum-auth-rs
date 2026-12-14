@@ -87,14 +87,7 @@ impl World {
     /// A world with limits that do not stop the requests of a test: 1000 requests of the
     /// credential class and for one identifier in a minute (ARC-7).
     pub fn without_limits() -> Self {
-        let minute = Duration::from_mins(1);
-        Self::with(|builder| {
-            builder.rate_limits(RateLimits {
-                credential: Limit::new(1000, minute),
-                identifier: Limit::new(1000, minute),
-                ..RateLimits::default()
-            })
-        })
+        Self::with(without_limits)
     }
 
     /// Sends `request` from the peer address [`CLIENT`].
@@ -255,6 +248,19 @@ impl World {
         while self.ports.spawner.run_until_idle() > 0 {}
         self.ports.outbox.messages()
     }
+}
+
+/// Sets limits that do not stop the requests of a test: 1000 requests of the credential
+/// class and for one identifier in a minute (ARC-7).
+pub fn without_limits(
+    builder: pqauth_core::AuthBuilder<pqauth_core::BaseUrl, pqauth_core::WithStore>,
+) -> pqauth_core::AuthBuilder<pqauth_core::BaseUrl, pqauth_core::WithStore> {
+    let minute = Duration::from_mins(1);
+    builder.rate_limits(RateLimits {
+        credential: Limit::new(1000, minute),
+        identifier: Limit::new(1000, minute),
+        ..RateLimits::default()
+    })
 }
 
 /// A browser: it keeps the cookies, and it sends the fetch metadata of a same-origin request.
