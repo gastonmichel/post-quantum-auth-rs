@@ -185,3 +185,31 @@ fn adp_2_the_body_limit_layer_uses_the_limit_of_the_service() {
         StatusCode::PAYLOAD_TOO_LARGE
     );
 }
+
+#[test]
+fn adp_2_the_sensitive_headers_layer_marks_the_credentials() {
+    async fn handler(request: Request<Body>) -> Response<Body> {
+        let headers = request.headers();
+        assert!(headers["authorization"].is_sensitive());
+        assert!(headers["cookie"].is_sensitive());
+        assert!(!headers["x-request-id"].is_sensitive());
+        Response::builder()
+            .header("set-cookie", "a=b")
+            .body(Body::empty())
+            .unwrap()
+    }
+    let app = Router::new()
+        .route("/me", post(handler))
+        .layer(pqauth_axum::sensitive_headers());
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/me")
+        .header("authorization", "Bearer pqs_secret")
+        .header("cookie", "a=b")
+        .header("x-request-id", "req_1")
+        .body(Body::empty())
+        .unwrap();
+    let response = send(&app, request);
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.headers()["set-cookie"].is_sensitive());
+}

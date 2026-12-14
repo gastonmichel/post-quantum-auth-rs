@@ -280,3 +280,19 @@ pub fn cors(service: &AuthService) -> tower_http::cors::CorsLayer {
 pub fn body_limit(service: &AuthService) -> tower_http::limit::RequestBodyLimitLayer {
     tower_http::limit::RequestBodyLimitLayer::new(service.body_limit())
 }
+
+/// Gives the layer that marks the credential headers as sensitive (ADP-2).
+///
+/// The layer marks `Authorization` and `Cookie` in the request and
+/// `Set-Cookie` in the response. A log or trace layer then hides their values.
+#[cfg(feature = "tower-http")]
+#[must_use]
+pub fn sensitive_headers() -> tower_http::sensitive_headers::SetSensitiveHeadersLayer {
+    use axum::http::header::{AUTHORIZATION, COOKIE, SET_COOKIE};
+
+    tower_http::sensitive_headers::SetSensitiveHeadersLayer::new([
+        AUTHORIZATION,
+        COOKIE,
+        SET_COOKIE,
+    ])
+}
