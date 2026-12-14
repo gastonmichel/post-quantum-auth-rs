@@ -179,6 +179,14 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
     <li><code>rustls-rustcrypto</code> is a provider in pure Rust, but its page says that it is experimental. Thus a native build with TLS has the C toolchain of <code>aws-lc-rs</code> at this time.</li>
   </ul>
   <p>The certificates of TLS stay classical (<a href="01-principles.html#POL-2">POL-2</a>). The hybrid key exchange protects the content of a connection against a later quantum attack. It does not authenticate the server with a post-quantum signature.</p>
+  <p><strong>The tree of the client.</strong> You decided these points on 2026-12-14:</p>
+  <ul>
+    <li>The client speaks HTTP/1.1 and HTTP/2, and it has no cargo feature for the protocol. It selects the protocol with ALPN. The client sets the ALPN list of the configuration that the application gives.</li>
+    <li>The manifest of <code>pqauth-http-hyper</code> names <code>rustls</code> with all default features off. Thus the crate brings no TLS provider, and the type <code>rustls::ClientConfig</code> is the type of the application.</li>
+    <li>Three crates of the tree get a license exception in <code>deny.toml</code>, each for its own name only: <code>rustls-webpki</code> and <code>untrusted</code> (ISC), and <code>subtle</code> (BSD-3-Clause). These licenses do not go on the general list.</li>
+    <li>The lockfile can have entries for crates that no build of the workspace compiles, for example <code>ring</code> as an optional dependency of <code>rustls</code>. The ban on <code>ring</code> stays. If <code>cargo deny</code> fails on such an entry, the work stops until we make a decision.</li>
+    <li>The work on the crate starts only after <code>cargo deny</code> and <code>cargo vet</code> pass on a lockfile with this tree.</li>
+  </ul>
   <p class="alt"><b>Rejected</b> (2026-12-09) A global TLS provider that the application installs (the earlier draft). An absent provider is then an error at run time. A cargo feature of <code>pqauth-http-hyper</code> that builds the configuration. pqauth then selects the provider and the root certificates.</p>
 </article>
 
