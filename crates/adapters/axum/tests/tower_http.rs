@@ -388,3 +388,85 @@ fn adp_2_the_sensitive_headers_layer_marks_the_challenge_binding() {
         .unwrap();
     assert_eq!(send(&app, request).status(), StatusCode::OK);
 }
+
+/// The `Origin` values that the CORS layer must refuse (ADP-2, API-5).
+const REFUSED: [&[u8]; 5] = [
+    b"null",
+    b"https://app.example/path",
+    b"https://app.example:8443",
+    b"not an origin",
+    b"https://app.\xffexample",
+];
+
+/// A preflight request, or an ordinary POST request, from the `Origin` value `origin`.
+fn from_origin(origin: &[u8], preflight: bool) -> Request<Body> {
+    let origin = axum::http::HeaderValue::from_bytes(origin).unwrap();
+    let mut request = Request::builder().uri("/api/me").header("origin", origin);
+    request = if preflight {
+        request
+            .method(Method::OPTIONS)
+            .header("access-control-request-method", "POST")
+    } else {
+        request.method(Method::POST)
+    };
+    request.body(Body::empty()).unwrap()
+}
+
+#[test]
+fn adp_2_the_cors_layer_refuses_each_origin_that_is_not_trusted() {
+    let app = cors_app(&service());
+    for origin in REFUSED {
+        for preflight in [true, false] {
+            let response = send(&app, from_origin(origin, preflight));
+            let case = format!("{} preflight={preflight}", origin.escape_ascii());
+            assert_eq!(
+                header(&response, "access-control-allow-origin"),
+                None,
+                "{case}"
+            );
+            assert_eq!(
+                header(&response, "access-control-allow-credentials"),
+                None,
+                "{case}"
+            );
+        }
+    }
+}
+
+#[test]
+fn api_5_the_cors_layer_gives_the_same_answer_as_the_service_for_case_and_default_port() {
+    let service = service();
+    let app = cors_app(&service);
+    for origin in ["https://APP.example", "https://app.example:443", TRUSTED] {
+        let trusted = service.trusts_origin(origin);
+        for preflight in [true, false] {
+            let response = send(&app, from_origin(origin.as_bytes(), preflight));
+            let allowed = header(&response, "access-control-allow-origin");
+            let credentials = header(&response, "access-control-allow-credentials");
+            let case = format!("{origin} preflight={preflight}");
+            assert_eq!(allowed, trusted.then_some(origin), "{case}");
+            assert_eq!(credentials, trusted.then_some("true"), "{case}");
+        }
+    }
+}
+
+#[test]
+fn adp_2_the_cors_layer_varies_on_the_origin() {
+    let app = cors_app(&service());
+    for origin in [TRUSTED, OTHER] {
+        for preflight in [true, false] {
+            let response = send(&app, from_origin(origin.as_bytes(), preflight));
+            let vary: Vec<String> = response
+                .headers()
+                .get_all("vary")
+                .iter()
+                .flat_map(|value| value.to_str().unwrap().split(','))
+                .map(|value| value.trim().to_ascii_lowercase())
+                .collect();
+            assert!(
+                vary.iter().any(|value| value == "origin"),
+                "{origin} preflight={preflight}: {vary:?}"
+            );
+        }
+    }
+}
