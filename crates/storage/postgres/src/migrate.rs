@@ -34,6 +34,15 @@ pub const MIGRATIONS: &[Migration] = &[
     },
 ];
 
+/// The namespace of each feature of this crate, also when its cargo feature is off (STO-2, STO-7).
+const FEATURE_NAMESPACES: &[&str] = &["credentials"];
+
+/// Gives `true` if this crate knows `namespace` but its cargo feature is off. The runner
+/// ignores the recorded migrations of such a namespace (STO-2, STO-7).
+fn disabled(namespace: &str) -> bool {
+    FEATURE_NAMESPACES.contains(&namespace) && MIGRATIONS.iter().all(|m| m.namespace != namespace)
+}
+
 /// The SQLSTATE of an unknown table.
 const UNDEFINED_TABLE: &str = "42P01";
 
@@ -163,6 +172,7 @@ impl PgStore {
                     checksum: row.try_get("checksum")?,
                 })
             })
+            .filter(|row| !row.as_ref().is_ok_and(|r| disabled(&r.namespace)))
             .collect()
     }
 
@@ -259,6 +269,25 @@ mod tests {
             .map(|m| format!("{} {} {}", m.namespace, m.version, hex(&m.checksum())))
             .collect();
         assert_eq!(embedded, committed);
+    }
+
+    #[test]
+    fn sto_2_the_crate_knows_the_namespace_of_each_migrations_directory() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        let mut found: Vec<String> = std::fs::read_dir(root)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| entry.path().is_dir())
+            .map(|entry| entry.file_name().into_string().unwrap())
+            .filter(|name| name != "kernel")
+            .collect();
+        found.sort();
+        let mut known: Vec<String> = FEATURE_NAMESPACES.iter().map(|&n| n.to_owned()).collect();
+        known.sort();
+        assert_eq!(found, known);
+        assert!(!disabled("kernel"));
+        assert!(!disabled("pqauth_unknown"));
+        assert_eq!(disabled("credentials"), !cfg!(feature = "credentials"));
     }
 
     #[test]

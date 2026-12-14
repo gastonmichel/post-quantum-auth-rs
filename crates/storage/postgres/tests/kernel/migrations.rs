@@ -293,3 +293,56 @@ fn sto_2_a_store_without_the_credentials_feature_creates_no_credentials_table() 
         assert!(MIGRATIONS.iter().all(|m| m.namespace != "credentials"));
     });
 }
+
+/// Records a migration of `namespace` in the database, and does not apply its file.
+async fn record(pool: &PgPool, namespace: &str, checksum: &[u8]) {
+    sqlx::query(include_str!("../sql/migration_insert.sql"))
+        .bind(namespace)
+        .bind(1_i32)
+        .bind(checksum)
+        .bind(time::OffsetDateTime::UNIX_EPOCH)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[cfg(not(feature = "credentials"))]
+#[test]
+fn sto_2_a_database_with_a_disabled_namespace_passes_the_migration_check() {
+    let database = TestDatabase::empty("sto_2_disabled_namespace");
+    run(async {
+        let pool = database.pool().await;
+        let store = PgStore::new(pool.clone());
+        store.migrate(now()).await.unwrap();
+        // A build with the credentials feature on applied this file earlier.
+        let credentials = Migration {
+            namespace: "credentials",
+            version: 1,
+            sql: include_str!("../../migrations/credentials/0001_init.sql"),
+        };
+        record(&pool, "credentials", &credentials.checksum()).await;
+        assert_eq!(store.check().await, Ok(()));
+        assert_eq!(store.migrate(now()).await, Ok(0));
+        assert_eq!(store.check().await, Ok(()));
+    });
+}
+
+#[test]
+fn sto_7_a_database_with_a_namespace_that_the_crate_does_not_know_is_refused() {
+    let database = TestDatabase::empty("sto_7_unknown_namespace");
+    run(async {
+        let pool = database.pool().await;
+        let store = PgStore::new(pool.clone());
+        store.migrate(now()).await.unwrap();
+        record(&pool, "pqauth_unknown", &[0; 32]).await;
+        let unknown = MigrationError::Unknown {
+            namespace: "pqauth_unknown".to_owned(),
+            version: 1,
+        };
+        assert_eq!(
+            store.check().await,
+            Err(CheckError::Migration(unknown.clone()))
+        );
+        assert_eq!(store.migrate(now()).await, Err(unknown));
+    });
+}
