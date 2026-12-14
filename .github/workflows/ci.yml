@@ -152,7 +152,7 @@ jobs:
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
       - run: nix develop path:. -c wasmtime --version
-      - run: nix develop path:. -c cargo test --locked --target wasm32-wasip1 -p pqauth-types -p pqauth-codec -p pqauth-crypto -p pqauth-jose
+      - run: nix develop path:. -c cargo test --locked --target wasm32-wasip1 -p pqauth-types -p pqauth-codec -p pqauth-crypto -p pqauth-jose -p pqauth-aws-sigv4
         env:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime run --dir=${{ github.workspace }}::${{ github.workspace }}
 
