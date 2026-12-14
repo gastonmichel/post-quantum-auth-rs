@@ -538,3 +538,105 @@ fn ses_11_a_verification_link_that_changes_no_row_gives_no_known_device() {
     assert!(browser.cookie("__Host-pqauth.session").is_none());
     assert_eq!(world.ports.store.devices(user).len(), 0);
 }
+
+/// Makes sure that the description of the POST route `path` declares the code of each
+/// problem in `problems` (API-3, API-10).
+fn assert_declared(world: &World, path: &str, problems: &[(u16, String)]) {
+    let declared = world::declared(world, path);
+    for (status, code) in problems {
+        assert!(
+            declared.contains(&code.as_str()),
+            "{path} gives {status} {code}, but its description does not declare it"
+        );
+    }
+}
+
+#[test]
+fn api_10_crd_6_the_email_change_request_declares_each_error_that_it_gives() {
+    let world = World::new();
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.session_browser(user, 1);
+    let mut problems = Vec::new();
+    problems.push(problem(&Browser::default().post(
+        &world,
+        CHANGE,
+        &email_body(NEW),
+    )));
+    problems.push(problem(&browser.post(
+        &world,
+        CHANGE,
+        &email_body("user1@example.com"),
+    )));
+    let response = browser.post(&world, CHANGE, &email_body(NEW));
+    assert_eq!(response.status(), 202, "{}", world::text(&response));
+    // ARC-7: the fourth request of the send class in one minute.
+    problems.push(problem(&browser.post(&world, CHANGE, &email_body(NEW))));
+    world.ports.clock.advance(Duration::from_mins(16));
+    problems.push(problem(&browser.post(&world, CHANGE, &email_body(NEW))));
+    let codes: Vec<&str> = problems.iter().map(|(_, code)| code.as_str()).collect();
+    assert_eq!(
+        codes,
+        [
+            "unauthenticated",
+            "validation_failed",
+            "rate_limited",
+            "reauthentication_required"
+        ]
+    );
+    assert_declared(&world, CHANGE, &problems);
+}
+
+#[test]
+fn api_10_crd_6_the_email_change_confirmation_declares_each_error_that_it_gives() {
+    let world = World::new();
+    let user = world.password_user(1, GOOD);
+    world.user(2);
+    let mut browser = world.session_browser(user, 1);
+    browser.post(&world, CHANGE, &email_body("user2@example.com"));
+    let (verify, approve) = links(&world);
+    let approve = approve.unwrap();
+    assert_eq!(answer(&world, &approve).status(), 200);
+    let mut problems = vec![
+        problem(&answer(&world, &approve)),
+        problem(&answer(&world, &verify)),
+        problem(&answer(
+            &world,
+            "pqc_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        )),
+    ];
+    world.ports.clock.advance(Duration::from_mins(60));
+    problems.push(problem(&answer(&world, &verify)));
+    // ARC-7: the requests of the token class in one minute, until the limit applies.
+    let limited = (0..40)
+        .map(|_| problem(&answer(&world, &verify)))
+        .find(|(status, _)| *status == 429)
+        .unwrap();
+    problems.push(limited);
+    let codes: Vec<&str> = problems.iter().map(|(_, code)| code.as_str()).collect();
+    assert_eq!(
+        codes,
+        [
+            "challenge_consumed",
+            "already_exists",
+            "invalid_token",
+            "challenge_expired",
+            "rate_limited"
+        ]
+    );
+    assert_declared(&world, CONFIRM, &problems);
+}
+
+#[test]
+fn api_10_ses_11_a_verification_link_that_changes_no_row_gives_a_declared_error() {
+    use pqauth_credentials::store::CredentialStore as _;
+    let world = World::new();
+    let user = world.unverified_password_user(1, GOOD);
+    let token = verification_token(&world);
+    now_or_never(world.ports.store.mark_email_verified(user, world.now()))
+        .unwrap()
+        .unwrap();
+    let (_, response) = verify_link(&world, &token);
+    let problems = [problem(&response)];
+    assert_eq!(problems[0], (401, String::from("invalid_token")));
+    assert_declared(&world, "/v1/email/verify", &problems);
+}

@@ -11,6 +11,7 @@ use http::request::Parts;
 use http::{Request, Response};
 use http_body::Body;
 use pqauth_core::limits::limit_address;
+use pqauth_core::operation::{Effects, SessionEffect};
 use pqauth_core::ports::{BoxFuture, MaybeSend};
 use pqauth_core::route::{InputSource, Method, Requirement, Route};
 use pqauth_core::session::ResolvedSession;
@@ -284,6 +285,17 @@ fn media_type(parts: &Parts, route: &Route) -> Result<(), AuthError> {
     }
 }
 
+/// Returns `true` when the operation of `matched` issued a session for the body
+/// transport, but its description does not declare a session (API-4, API-10).
+///
+/// The document shows `session_token` only for an operation that declares a
+/// session. Thus the binding does not send the token for another operation.
+fn undeclared_session(matched: &Matched<'_>, transport: Transport, effects: &Effects) -> bool {
+    transport == Transport::Body
+        && matches!(effects.session, SessionEffect::Issue(_))
+        && !(matched.route.describe)().issues_session
+}
+
 async fn handle<B>(settings: &Settings, request: Request<B>) -> Response<AuthBody>
 where
     B: Body,
@@ -386,6 +398,9 @@ where
         return reply.problem(&error);
     }
     match dispatch::call(&cx, &matched, &body, parts.uri.query()).await {
+        Ok((_, effects)) if undeclared_session(&matched, reply.transport, &effects) => {
+            reply.problem(&AuthError::new(ErrorCode::Internal))
+        }
         Ok((body, effects)) => reply.success(body, &effects),
         Err(error) => reply.problem(&error),
     }

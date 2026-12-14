@@ -217,6 +217,15 @@ Content-Type: application/problem+json
     pub describe: fn() -&gt; OperationDoc,     // input and output schemas, error codes, summary
 }</code></pre>
   <p>The input and output types implement a small first-party <code>Describe</code> trait. This trait gives a JSON Schema fragment. A declarative macro defines a struct and its description together. Thus a dependency that derives schemas is not necessary. A test fails if a route has no description. The test also fails if the committed <code>openapi.json</code> is different from the generated document.</p>
+  <p>Decided on 2026-12-14, with the first version of the generator:</p>
+  <ul>
+    <li>The committed file is <code>openapi.json</code> at the root of the repository. <code>cargo xtask openapi</code> writes it, and a test of <code>xtask</code> compares it with the generated document.</li>
+    <li>Each <code>operationId</code> is in the document only one time. The generator refuses two routes with the same identifier.</li>
+    <li>A field that has a default value is not in the <code>required</code> list of its schema.</li>
+    <li>Each operation also lists the errors that the HTTP layer can give for it, with their status codes.</li>
+    <li>An operation that can create or replace a session shows the field <code>token_transport</code> of the input and the response with <code>session_token</code> (<a href="#API-4">API-4</a>).</li>
+    <li>The success response has the status <code>2XX</code> or <code>204</code>, because a route declaration does not give the exact status.</li>
+  </ul>
   <p class="alt"><b>Alternative</b> <code>utoipa</code> or <code>schemars</code>. Both work. But both add proc-macro dependencies that are not necessary.</p>
   <p>You confirmed this record on 2026-12-09.</p>
 </article>

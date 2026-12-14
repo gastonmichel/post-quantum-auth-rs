@@ -273,7 +273,12 @@ macro_rules! test_operations {
 
 test_operations! {
     TestSignIn = "test.sign_in";
+    UndeclaredSignIn = "test.undeclared_sign_in";
     Echo = "test.echo";
+    QueryEcho = "test.query_echo";
+    FormEcho = "test.form_echo";
+    NoInputGet = "test.no_input_get";
+    NoInputPost = "test.no_input_post";
     Redirect = "test.redirect";
 }
 
@@ -295,10 +300,20 @@ const fn route<O: Operation>(
     }
 }
 
-static ROUTES: [Route; 7] = [
-    route::<TestSignIn>(
+static ROUTES: [Route; 8] = [
+    Route {
+        describe: || OperationDoc::of::<Echo>("A test route.", &[]).issues_session(),
+        ..route::<TestSignIn>(
+            RouteMethod::Post,
+            "/v1/sign-in/test",
+            InputSource::Json,
+            Requirement::Anonymous,
+        )
+    },
+    // API-4: this route issues a session, but its description does not declare it.
+    route::<UndeclaredSignIn>(
         RouteMethod::Post,
-        "/v1/sign-in/test",
+        "/v1/sign-in/undeclared",
         InputSource::Json,
         Requirement::Anonymous,
     ),
@@ -308,25 +323,25 @@ static ROUTES: [Route; 7] = [
         InputSource::Path,
         Requirement::Session,
     ),
-    route::<Echo>(
+    route::<QueryEcho>(
         RouteMethod::Get,
         "/v1/test/query",
         InputSource::Query,
         Requirement::Anonymous,
     ),
-    route::<Echo>(
+    route::<FormEcho>(
         RouteMethod::Post,
         "/v1/test/form",
         InputSource::Form,
         Requirement::Anonymous,
     ),
-    route::<Echo>(
+    route::<NoInputGet>(
         RouteMethod::Get,
         "/v1/test/none",
         InputSource::None,
         Requirement::Anonymous,
     ),
-    route::<Echo>(
+    route::<NoInputPost>(
         RouteMethod::Post,
         "/v1/test/none",
         InputSource::None,
@@ -427,7 +442,7 @@ impl Feature for TestFeature {
     ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
         Box::pin(async move {
             match op {
-                TestSignIn::ID => {
+                TestSignIn::ID | UndeclaredSignIn::ID => {
                     let body: SignInBody = serde_json::from_slice(input.body)
                         .map_err(|_| AuthError::new(ErrorCode::ValidationFailed))?;
                     let method = if body.password {
