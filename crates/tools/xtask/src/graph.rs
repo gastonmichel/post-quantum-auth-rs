@@ -43,6 +43,11 @@ pub enum Violation {
         /// The workspace crate.
         from: String,
     },
+    /// A workspace crate has `pqauth-testkit` as a normal or a build dependency (WS-3).
+    TestkitDependency {
+        /// The workspace crate.
+        from: String,
+    },
     /// A workspace crate is not in a folder of a tier (WS-1).
     NoTier {
         /// The name of the crate.
@@ -336,6 +341,32 @@ pub fn password_code(metadata: &Value) -> Vec<Violation> {
             })
         })
         .map(|member| Violation::PasswordCode {
+            from: member.name.to_owned(),
+        })
+        .collect()
+}
+
+/// The crate of the fakes and fixtures. It enables the feature `password` (WS-3).
+const TESTKIT: &str = "pqauth-testkit";
+
+/// Finds each workspace crate with `pqauth-testkit` as a normal or a build dependency
+/// (WS-3).
+///
+/// The testkit enables the password code. Thus only a test can use it. `xtask` and the
+/// testkit itself are the exceptions.
+#[must_use]
+pub fn testkit_dependencies(metadata: &Value) -> Vec<Violation> {
+    members(metadata)
+        .iter()
+        .filter(|member| member.name != TESTKIT && member.place != Place::Tool)
+        .filter(|member| {
+            list(member.package, "dependencies")
+                .iter()
+                .any(|dependency| {
+                    text(dependency, "name") == TESTKIT && text(dependency, "kind") != "dev"
+                })
+        })
+        .map(|member| Violation::TestkitDependency {
             from: member.name.to_owned(),
         })
         .collect()
@@ -1363,5 +1394,58 @@ mod tests {
             "credentials": ["dep:pqauth-credentials", "pqauth-crypto/password"],
         });
         assert_eq!(password_code(&metadata), vec![]);
+    }
+
+    /// Makes a fixture with `pqauth-testkit`, `xtask` with the testkit as a normal
+    /// dependency, and the facade crate with the testkit as a dependency of the kind `kind`.
+    fn testkit_metadata(kind: Option<&str>) -> Value {
+        tree_metadata(
+            &[
+                package(
+                    "pqauth-testkit",
+                    "/w/crates/tools/testkit",
+                    &json!([]),
+                    &json!({}),
+                ),
+                package(
+                    "xtask",
+                    "/w/crates/tools/xtask",
+                    &json!([declared("pqauth-testkit", None, false, &[])]),
+                    &json!({}),
+                ),
+                package(
+                    "pqauth",
+                    "/w/crates/pqauth",
+                    &json!([declared("pqauth-testkit", kind, false, &[])]),
+                    &json!({}),
+                ),
+            ],
+            &[],
+        )
+    }
+
+    #[test]
+    fn ws_3_a_crate_with_pqauth_testkit_in_its_dependencies_fails() {
+        assert_eq!(
+            testkit_dependencies(&testkit_metadata(None)),
+            vec![Violation::TestkitDependency {
+                from: "pqauth".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn ws_3_a_crate_with_pqauth_testkit_in_its_build_dependencies_fails() {
+        assert_eq!(
+            testkit_dependencies(&testkit_metadata(Some("build"))),
+            vec![Violation::TestkitDependency {
+                from: "pqauth".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn ws_3_pqauth_testkit_as_a_dev_dependency_and_in_xtask_passes() {
+        assert_eq!(testkit_dependencies(&testkit_metadata(Some("dev"))), vec![]);
     }
 }
