@@ -196,7 +196,10 @@ pub enum SigningError {
 ///
 /// # Errors
 ///
-/// Returns a [`SigningError`] if the request cannot be signed.
+/// Returns a [`SigningError`] if the request cannot be signed. The function
+/// refuses a request that does not have exactly one `host` header, a header
+/// name or value that is not valid, a header that the signer adds, a path that
+/// is not absolute or not normalized, and a query that is not valid.
 pub fn sign(
     request: &Request<'_>,
     params: &SigningParams<'_>,
