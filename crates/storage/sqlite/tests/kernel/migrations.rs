@@ -166,14 +166,17 @@ fn sto_7_a_new_database_and_a_database_that_got_each_migration_in_sequence_have_
         }
         let schema = describe(&at_once).await;
         assert_eq!(schema, describe(&in_sequence).await);
-        if std::env::var_os("PQAUTH_WRITE_SCHEMA").is_some() {
-            std::fs::write(SCHEMA_FILE, &schema).unwrap();
+        // The committed file is the schema with the credentials feature on (STO-2).
+        if cfg!(feature = "credentials") {
+            if std::env::var_os("PQAUTH_WRITE_SCHEMA").is_some() {
+                std::fs::write(SCHEMA_FILE, &schema).unwrap();
+            }
+            let committed = std::fs::read_to_string(SCHEMA_FILE).unwrap_or_default();
+            assert_eq!(
+                schema, committed,
+                "the schema is not the committed file. Set PQAUTH_WRITE_SCHEMA to write it again"
+            );
         }
-        let committed = std::fs::read_to_string(SCHEMA_FILE).unwrap_or_default();
-        assert_eq!(
-            schema, committed,
-            "the schema is not the committed file. Set PQAUTH_WRITE_SCHEMA to write it again"
-        );
     });
 }
 
@@ -197,5 +200,37 @@ fn sto_14_each_foreign_key_column_has_an_index() {
         SqliteStore::new(pool.clone()).migrate(now()).await.unwrap();
         let missing = names(&pool, include_str!("../sql/foreign_keys_without_index.sql")).await;
         assert_eq!(missing, Vec::<String>::new());
+    });
+}
+
+/// Gives the names of the tables that the files of `migrations/credentials/` create.
+#[cfg(not(feature = "credentials"))]
+fn credentials_tables() -> Vec<String> {
+    let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations/credentials");
+    let mut tables = Vec::new();
+    for file in std::fs::read_dir(directory).unwrap() {
+        let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+        for rest in text.split("CREATE TABLE ").skip(1) {
+            let name = rest.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+            tables.push(name.into_iter().next().unwrap().to_owned());
+        }
+    }
+    tables
+}
+
+#[cfg(not(feature = "credentials"))]
+#[test]
+fn sto_2_a_store_without_the_credentials_feature_creates_no_credentials_table() {
+    run(async {
+        let pool = memory_pool().await;
+        SqliteStore::new(pool.clone()).migrate(now()).await.unwrap();
+        let schema = describe(&pool).await;
+        assert!(schema.contains("table pqauth_users "));
+        let tables = credentials_tables();
+        assert!(tables.contains(&"pqauth_passwords".to_owned()));
+        for table in tables {
+            assert!(!schema.contains(&table), "{table}");
+        }
+        assert!(MIGRATIONS.iter().all(|m| m.namespace != "credentials"));
     });
 }

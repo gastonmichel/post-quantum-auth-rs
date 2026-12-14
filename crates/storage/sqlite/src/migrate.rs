@@ -26,6 +26,7 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 2,
         sql: include_str!("../migrations/kernel/0002_kernel_tables.sql"),
     },
+    #[cfg(feature = "credentials")]
     Migration {
         namespace: "credentials",
         version: 1,
@@ -190,11 +191,23 @@ mod tests {
         })
     }
 
+    /// The namespaces of the enabled cargo features, in the sequence of the list (STO-2).
+    const NAMESPACES: &[&str] = &[
+        "kernel",
+        #[cfg(feature = "credentials")]
+        "credentials",
+    ];
+
     #[test]
     fn sto_7_each_migration_file_has_the_checksum_of_the_committed_list() {
         let committed: Vec<String> = include_str!("../migrations/checksums.txt")
             .lines()
             .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .filter(|line| {
+                NAMESPACES
+                    .iter()
+                    .any(|n| line.starts_with(&format!("{n} ")))
+            })
             .map(str::to_owned)
             .collect();
         let embedded: Vec<String> = MIGRATIONS
@@ -218,7 +231,7 @@ mod tests {
     fn sto_17_the_list_has_each_file_of_the_migrations_directory_in_sequence() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
         let mut found = Vec::new();
-        for namespace in ["kernel", "credentials"] {
+        for &namespace in NAMESPACES {
             let mut files: Vec<String> = std::fs::read_dir(root.join(namespace))
                 .unwrap()
                 .map(|entry| entry.unwrap().file_name().into_string().unwrap())

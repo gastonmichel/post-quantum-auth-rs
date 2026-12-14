@@ -8,9 +8,12 @@
     missing_docs
 )]
 
+// The conformance suite and the scenarios also run the cases of `CredentialStore` (STO-2).
+#[cfg(feature = "credentials")]
 mod conformance;
 mod counter_conformance;
 mod migrations;
 mod purge;
+#[cfg(feature = "credentials")]
 mod scenarios;
 mod support;

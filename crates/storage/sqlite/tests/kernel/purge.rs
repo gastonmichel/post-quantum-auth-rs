@@ -1,5 +1,6 @@
 //! The purge with the tables of an application on SQLite (STO-14, STO-19, STO-20).
 
+#[cfg(feature = "credentials")]
 use pqauth_core::store::StoreError;
 use pqauth_core::user::{User, UserStore as _};
 use pqauth_store_sqlite::SqliteStore;
@@ -65,6 +66,9 @@ fn sto_19_a_purge_sets_each_actor_column_to_null_and_removes_the_owned_rows() {
     });
 }
 
+// count_purge reads pqauth_passwords, a table of the credentials feature. Thus this
+// test runs only with the credentials feature on (STO-2).
+#[cfg(feature = "credentials")]
 #[test]
 fn sto_19_an_application_row_with_restrict_stops_the_purge_with_no_change() {
     run(async {
