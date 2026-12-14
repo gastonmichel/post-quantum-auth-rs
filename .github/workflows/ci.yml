@@ -51,6 +51,9 @@ jobs:
       # These two commands select only the store crates. Thus the feature is off (STO-2).
       - run: nix develop path:. -c cargo xtask test -p pqauth-store-postgres -p pqauth-store-sqlite --locked
       - run: nix develop path:. -c cargo clippy -p pqauth-store-postgres -p pqauth-store-sqlite --all-targets --locked -- -D warnings
+      # The workspace commands above do not enable the tower-http feature of pqauth-axum (ADP-2).
+      - run: nix develop path:. -c cargo xtask test -p pqauth-axum --features tower-http --locked
+      - run: nix develop path:. -c cargo clippy -p pqauth-axum --features tower-http --all-targets --locked -- -D warnings
       - run: nix develop path:. -c cargo xtask check-graph
       - run: nix develop path:. -c cargo xtask check-store-package
       - run: nix develop path:. -c cargo xtask check-records

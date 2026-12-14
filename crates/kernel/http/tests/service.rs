@@ -506,6 +506,24 @@ fn adp_1_a_body_over_the_limit_is_refused() {
 }
 
 #[test]
+fn adp_2_the_problem_of_a_body_that_is_too_large_is_the_problem_of_a_route() {
+    let world = World::with(TestFeature { two_factor: false }, |builder| {
+        builder.body_limit(16)
+    });
+    let user = world.user(1);
+    let mut request = plain(Method::POST, "/v1/sign-in/test", &sign_in_body(user));
+    request
+        .headers_mut()
+        .insert("x-request-id", "req-413".parse().unwrap());
+    let (parts, _) = request.clone().into_parts();
+    let route = world.send(request);
+    let problem = world.service.body_too_large(&parts);
+    expect_problem(&problem, 413, "malformed_request");
+    assert_eq!(problem.headers(), route.headers());
+    assert_eq!(text(&problem), text(&route));
+}
+
+#[test]
 fn adp_1_the_service_is_a_tower_service_that_is_always_ready() {
     use core::task::{Context, Poll, Waker};
     use tower_service::Service;

@@ -13,8 +13,19 @@ pqauth-http = { path = "../../kernel/http", version = "0.0.0" }
 # All default features are off. Only extractors and routing, and the tokio feature for ConnectInfo (spec/03-dependencies.html).
 axum = { version = "0.8.9", default-features = false, features = ["tokio"] }
 tower-service.workspace = true
+# Optional. All default features are off. Only the cors, limit and sensitive-headers helpers (ADP-2, spec/03-dependencies.html).
+tower-http = { version = "0.7.1", default-features = false, features = ["cors", "limit", "sensitive-headers"], optional = true }
+# Optional. The Layer trait of the outer body limit layer (ADP-2). tower-http already links it.
+tower-layer = { workspace = true, optional = true }
+# Optional. The body type that counts the bytes of a request body for the outer body limit (ADP-2). tower-http already links it.
+http-body = { workspace = true, optional = true }
+
+[features]
+# The preconfigured layers of tower-http for the CORS, the outer body limit and the sensitive headers (ADP-2).
+tower-http = ["dep:tower-http", "dep:tower-layer", "dep:http-body"]
 
 [dev-dependencies]
+pqauth-codec.workspace = true
 pqauth-crypto.workspace = true
 pqauth-testkit.workspace = true
 pqauth-types.workspace = true
