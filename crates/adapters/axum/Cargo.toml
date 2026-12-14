@@ -17,10 +17,12 @@ tower-service.workspace = true
 tower-http = { version = "0.7.1", default-features = false, features = ["cors", "limit", "sensitive-headers"], optional = true }
 # Optional. The Layer trait of the outer body limit layer (ADP-2). tower-http already links it.
 tower-layer = { workspace = true, optional = true }
+# Optional. The body type that counts the bytes of a request body for the outer body limit (ADP-2). tower-http already links it.
+http-body = { workspace = true, optional = true }
 
 [features]
 # The preconfigured layers of tower-http for the CORS, the outer body limit and the sensitive headers (ADP-2).
-tower-http = ["dep:tower-http", "dep:tower-layer"]
+tower-http = ["dep:tower-http", "dep:tower-layer", "dep:http-body"]
 
 [dev-dependencies]
 pqauth-codec.workspace = true

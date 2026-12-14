@@ -306,3 +306,66 @@ fn adp_2_the_body_limit_layer_gives_the_problem_document_on_an_application_route
     let response = send(&app, post_with_length("/upload", 17));
     assert_eq!(parts_of(response), service_problem(&service));
 }
+
+/// A request body with no known length: it gives each chunk in a separate frame.
+struct Chunks(Vec<&'static [u8]>);
+
+impl http_body::Body for Chunks {
+    type Data = axum::body::Bytes;
+    type Error = core::convert::Infallible;
+
+    fn poll_frame(
+        mut self: core::pin::Pin<&mut Self>,
+        _cx: &mut core::task::Context<'_>,
+    ) -> core::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        let chunk = (!self.0.is_empty()).then(|| self.0.remove(0));
+        core::task::Poll::Ready(chunk.map(|chunk| Ok(http_body::Frame::data(chunk.into()))))
+    }
+}
+
+#[test]
+fn adp_2_the_body_limit_layer_gives_the_problem_document_for_a_body_with_no_length() {
+    let service = limited_service();
+    let app = limit_app(&service, true);
+    let body = Body::new(Chunks(vec![b"123456789", b"12345678"]));
+    let request = post_to("/auth/v1/sessions/revoke", body);
+    assert_eq!(request.headers().get("content-length"), None);
+    let response = send(&app, request);
+    assert_eq!(parts_of(response), service_problem(&service));
+    let body = Body::new(Chunks(vec![b"123456789", b"12345678"]));
+    let request = post_to("/auth/v1/sessions/revoke", body);
+    let no_layer = send(&limit_app(&service, false), request);
+    assert_eq!(parts_of(no_layer), service_problem(&service));
+}
+
+/// A request body with no known length that gives an error after one chunk of 4 bytes.
+struct Broken(bool);
+
+impl http_body::Body for Broken {
+    type Data = axum::body::Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(
+        mut self: core::pin::Pin<&mut Self>,
+        _cx: &mut core::task::Context<'_>,
+    ) -> core::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        let first = core::mem::replace(&mut self.0, false);
+        core::task::Poll::Ready(Some(if first {
+            Ok(http_body::Frame::data(axum::body::Bytes::from_static(
+                b"1234",
+            )))
+        } else {
+            Err(std::io::Error::other("the connection broke"))
+        }))
+    }
+}
+
+#[test]
+fn adp_2_the_body_limit_layer_keeps_a_broken_body_apart_from_a_body_over_the_limit() {
+    let service = limited_service();
+    let app = limit_app(&service, true);
+    let request = post_to("/auth/v1/sessions/revoke", Body::new(Broken(true)));
+    let (status, _, body) = parts_of(send(&app, request));
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("\"code\":\"malformed_request\""), "{body}");
+}

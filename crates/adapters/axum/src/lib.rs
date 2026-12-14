@@ -359,23 +359,78 @@ where
 
     fn call(&mut self, request: Request<axum::body::Body>) -> Self::Future {
         use axum::http::header::CONTENT_LENGTH;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
 
         let (parts, body) = request.into_parts();
+        let limit = self.service.body_limit();
         // The same rule as `RequestBodyLimit`: a `Content-Length` over the limit.
-        let too_large = parts
+        let declared = parts
             .headers
             .get(CONTENT_LENGTH)
             .and_then(|value| value.to_str().ok()?.parse::<usize>().ok())
-            .is_some_and(|length| length > self.service.body_limit());
-        let problem = too_large.then(|| self.service.body_too_large(&parts));
+            .is_some_and(|length| length > limit);
+        let over = Arc::new(AtomicBool::new(declared));
+        let service = self.service.clone();
+        let problem_parts = parts.clone();
+        let body = axum::body::Body::new(Counted {
+            body,
+            read: 0,
+            limit,
+            over: Arc::clone(&over),
+        });
         let response = self.inner.call(Request::from_parts(parts, body));
         Box::pin(async move {
             let response = response.await?;
-            Ok(problem.map_or_else(
-                || response.into_response(),
-                IntoResponse::into_response,
-            ))
+            // A body over the limit can come with no `Content-Length` (ADP-2).
+            if over.load(Ordering::Relaxed) {
+                return Ok(service.body_too_large(&problem_parts).into_response());
+            }
+            Ok(response.into_response())
         })
+    }
+}
+
+/// A request body that records when it gives more bytes than the limit (ADP-2).
+///
+/// The `Limited` body of tower-http stops such a body with a frame error.
+/// [`BodyLimit`] then knows that the error comes from the limit, and not
+/// from a broken body.
+#[cfg(feature = "tower-http")]
+struct Counted {
+    body: axum::body::Body,
+    read: usize,
+    limit: usize,
+    over: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[cfg(feature = "tower-http")]
+impl http_body::Body for Counted {
+    type Data = axum::body::Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: core::pin::Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        let frame = core::pin::Pin::new(&mut self.body).poll_frame(cx);
+        if let Poll::Ready(Some(Ok(data))) = &frame
+            && let Some(data) = data.data_ref()
+        {
+            self.read = self.read.saturating_add(data.len());
+            if self.read > self.limit {
+                self.over.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        frame
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        self.body.size_hint()
     }
 }
 
