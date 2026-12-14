@@ -301,21 +301,39 @@ const PASSWORD_HASH: &str = "argon2";
 /// The feature crate that compiles the password code (WS-3).
 const PASSWORD_FEATURE_CRATE: &str = "pqauth-credentials";
 
+/// The crate of the password hash module. Its features other than `default` are not
+/// examined, because its feature `password` is the intended path to argon2 (WS-3).
+const PASSWORD_HASH_MODULE: &str = "pqauth-crypto";
+
 /// Finds each workspace crate whose normal dependency tree contains the password hash
 /// crate, but not `pqauth-credentials` (WS-3).
 ///
 /// The resolve graph of `cargo metadata` unifies the features of all workspace crates.
 /// Thus this check does not use it to find the features. It resolves the features of
-/// each crate alone, with its default features, from the declared dependencies.
+/// each crate alone, from the declared dependencies. It examines the default features,
+/// and each cargo feature of the crate alone.
 #[must_use]
 pub fn password_code(metadata: &Value) -> Vec<Violation> {
     members(metadata)
         .iter()
         .filter(|member| {
-            // A dependency for one platform can bring argon2, but it cannot permit it.
             let id = text(member.package, "id");
-            normal_tree(metadata, id, true).contains(PASSWORD_HASH)
-                && !normal_tree(metadata, id, false).contains(PASSWORD_FEATURE_CRATE)
+            let mut features = vec!["default"];
+            if member.name != PASSWORD_HASH_MODULE {
+                features.extend(
+                    member
+                        .package
+                        .get("features")
+                        .and_then(Value::as_object)
+                        .into_iter()
+                        .flat_map(|table| table.keys().map(String::as_str)),
+                );
+            }
+            // A dependency for one platform can bring argon2, but it cannot permit it.
+            features.into_iter().any(|feature| {
+                normal_tree(metadata, id, feature, true).contains(PASSWORD_HASH)
+                    && !normal_tree(metadata, id, feature, false).contains(PASSWORD_FEATURE_CRATE)
+            })
         })
         .map(|member| Violation::PasswordCode {
             from: member.name.to_owned(),
@@ -324,12 +342,17 @@ pub fn password_code(metadata: &Value) -> Vec<Violation> {
 }
 
 /// Gives the name of each crate in the normal dependency tree of the crate `root`, with
-/// `root`, when a build selects `root` alone with its default features (WS-3).
+/// `root`, when a build selects `root` alone with the feature `feature` (WS-3).
 ///
 /// The walk enables the features that each crate requests, and repeats until no
 /// feature is added. A dev dependency and a build dependency are not in the tree. If
 /// `all_targets` is `false`, a dependency for one platform only is not in the tree.
-fn normal_tree<'a>(metadata: &'a Value, root: &'a str, all_targets: bool) -> BTreeSet<&'a str> {
+fn normal_tree<'a>(
+    metadata: &'a Value,
+    root: &'a str,
+    feature: &str,
+    all_targets: bool,
+) -> BTreeSet<&'a str> {
     let packages: BTreeMap<&str, &Value> = list(metadata, "packages")
         .iter()
         .map(|package| (text(package, "id"), package))
@@ -340,7 +363,7 @@ fn normal_tree<'a>(metadata: &'a Value, root: &'a str, all_targets: bool) -> BTr
         .map(|node| (text(node, "id"), node))
         .collect();
     let mut requested: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
-    requested.insert(root, BTreeSet::from(["default".to_owned()]));
+    requested.insert(root, BTreeSet::from([feature.to_owned()]));
     loop {
         let mut added: Vec<(&str, String)> = Vec::new();
         let mut reached: Vec<&str> = Vec::new();
@@ -1248,14 +1271,17 @@ mod tests {
     }
 
     #[test]
-    fn ws_3_a_cargo_feature_that_forwards_to_the_password_feature_fails_only_when_it_is_on() {
+    fn ws_3_a_cargo_feature_that_forwards_to_the_password_feature_fails_also_when_it_is_off() {
         let core = json!([declared("pqauth-crypto", None, false, &[])]);
         let mut metadata = password_metadata(true, &password_feature(), &core);
         let features = metadata
             .pointer_mut("/packages/1/features")
             .expect("the fixture has pqauth-core");
         *features = json!({ "password": ["pqauth-crypto/password"] });
-        assert_eq!(password_code(&metadata), vec![]);
+        assert_eq!(
+            password_code(&metadata),
+            password_code_violations(&["pqauth-core"])
+        );
         *metadata.pointer_mut("/packages/1/features").unwrap() = json!({
             "default": ["password"],
             "password": ["pqauth-crypto/password"],
@@ -1321,5 +1347,21 @@ mod tests {
             password_code(&metadata),
             password_code_violations(&["pqauth-core"])
         );
+    }
+
+    #[test]
+    fn ws_3_a_cargo_feature_that_also_enables_pqauth_credentials_passes() {
+        let mut metadata = password_metadata(
+            true,
+            &password_feature(),
+            &json!([
+                declared("pqauth-crypto", None, false, &[]),
+                declared("pqauth-credentials", None, true, &[]),
+            ]),
+        );
+        *metadata.pointer_mut("/packages/1/features").unwrap() = json!({
+            "credentials": ["dep:pqauth-credentials", "pqauth-crypto/password"],
+        });
+        assert_eq!(password_code(&metadata), vec![]);
     }
 }
