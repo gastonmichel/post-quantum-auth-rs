@@ -407,6 +407,14 @@ pub async fn check_second_factor_lock(cx: &Cx<'_>, user: UserId) -> Result<(), A
     }
 }
 
+/// The values of TFA-7: 10 wrong answers of one user in 15 minutes give a lock of 15
+/// minutes. The values are fixed. The lock of password sign-in (ARC-7) does not change them.
+const SECOND_FACTOR_LOCK: LockPolicy = LockPolicy {
+    failures: 10,
+    window: Duration::from_mins(15),
+    duration: Duration::from_mins(15),
+};
+
 /// The time before the end of a window at which the kernel stops giving attempts back.
 ///
 /// The count of the given-back attempts must end before the count of the reserved
@@ -513,7 +521,7 @@ pub(crate) async fn reserve_second_factor_attempt(
     user: UserId,
     challenge: Option<(ChallengeId, u32, Timestamp)>,
 ) -> Result<Reservation, AuthError> {
-    let policy = cx.auth().rate_limits().lock;
+    let policy = SECOND_FACTOR_LOCK;
     let mut challenge_slot = None;
     if let Some((id, max_attempts, expires_at)) = challenge {
         let window = until(now(cx.auth())?, expires_at);
@@ -572,8 +580,8 @@ impl Reservation {
     /// Keeps the attempts of a wrong answer (TFA-7).
     ///
     /// When the wrong answers of the user get to the limit in the window, the kernel stops
-    /// second-factor verification for the user. The values are the values of the password
-    /// lock (ARC-7): 10 failures in 15 minutes give a lock of 15 minutes. For each new lock,
+    /// second-factor verification for the user. The values are fixed (TFA-7): 10 failures in
+    /// 15 minutes give a lock of 15 minutes. For each new lock,
     /// the kernel emits one `second_factor_locked` event and sends one `SecondFactorAttempts`
     /// message to a verified address (ADP-20). If it cannot send the message, it continues
     /// (ARC-11).
@@ -596,7 +604,7 @@ async fn count_second_factor_failure(
     user: UserId,
     failures: u64,
 ) -> Result<(), AuthError> {
-    let policy = cx.auth().rate_limits().lock;
+    let policy = SECOND_FACTOR_LOCK;
     if failures < policy.failures {
         return Ok(());
     }

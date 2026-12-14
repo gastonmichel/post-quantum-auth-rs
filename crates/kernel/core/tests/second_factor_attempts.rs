@@ -300,3 +300,42 @@ fn tfa_7_the_reservation_does_not_take_the_fifth_answer_from_the_user() {
     held.set(Outcome::Correct);
     assert_eq!(at_the_same_time(&world, &held, &one, 1), [Ok(())]);
 }
+
+#[test]
+fn tfa_7_the_lock_uses_the_fixed_values_and_not_the_password_lock() {
+    use pqauth_core::limits::LockPolicy;
+
+    let held = Held::new(Outcome::Wrong);
+    let feature = held.clone();
+    let world = World::with(move |builder| {
+        builder.feature(feature).rate_limits(RateLimits {
+            credential: Limit::new(1000, Duration::from_mins(1)),
+            identifier: Limit::new(1000, Duration::from_mins(1)),
+            lock: LockPolicy {
+                failures: 2,
+                window: Duration::from_mins(1),
+                duration: Duration::from_mins(1),
+            },
+            ..RateLimits::default()
+        })
+    });
+    let user = world.user(1);
+    for _ in 0..10 {
+        let one = challenges(&world, user, 1);
+        assert_eq!(
+            at_the_same_time(&world, &held, &one, 1),
+            [Err(ErrorCode::InvalidCredentials)]
+        );
+    }
+    held.set(Outcome::Correct);
+    let one = challenges(&world, user, 1);
+    let (id, binding) = &one[0];
+    let cx = world.cx(caller_with_binding(binding));
+    let input = totp();
+    let error =
+        pqauth_testkit::now_or_never(verify_challenge(&cx, *id, &input, RawInput { body: b"{}" }))
+            .unwrap()
+            .unwrap_err();
+    assert_eq!(error.code(), ErrorCode::RateLimited);
+    assert_eq!(error.retry_after(), Some(Duration::from_mins(15)));
+}
