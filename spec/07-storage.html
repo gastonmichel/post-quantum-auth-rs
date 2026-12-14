@@ -213,6 +213,13 @@ impl SessionStore for PgStore {
 <p><strong>One call, and the application calls it</strong> (decided on 2026-12-14). <code>auth.maintenance()</code> is the one function for all the maintenance work of pqauth. It removes the expired rows, does the purge after the retention time, and does the scheduled work of the features. pqauth gives no interval task and no scheduler. The application calls the function in the way that fits its deployment. Examples: a timer task on a server, a cron job, or a scheduled handler on Workers.</p>
   <p>Thus the same function works for a server deployment and for a serverless deployment. We removed the optional interval task of the tokio runtime crate from this record. The documentation shows one example for each type of deployment.</p>
   <p><strong>The purge after the retention time</strong> (decided on 2026-12-14). We build this step in milestone 1. The step uses the purge of <a href="#STO-19">STO-19</a> in bounded batches. A user that a foreign key of the application holds stays, and the kernel emits one alert event for that user.</p>
+  <p><strong>A user that maintenance cannot purge</strong> (decided on 2026-12-14). The application sets the retention time with <code>retention_time</code>. With no retention time, maintenance purges no user. The final delete examines the retention time again, thus a user that was restored and deleted again stays. One user never stops the purge of the users after it:</p>
+  <ul>
+    <li>A foreign key of the application holds the user. The user stays, and the kernel emits one <code>purge_blocked</code> alert event.</li>
+    <li>The <code>user_purging</code> hook refuses or fails. The user stays, and the kernel emits one <code>purge_refused</code> alert event.</li>
+    <li>A different instance restored or purged the user. Maintenance ignores the user and emits no event.</li>
+    <li>Each other error, for example a store that is not available, stops the call.</li>
+  </ul>
   </article>
 
 <article class="decision" id="STO-10">
