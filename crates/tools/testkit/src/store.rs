@@ -443,6 +443,10 @@ impl UserStore for MemoryStore {
                 "pqauth_passwords",
                 count(usize::from(state.passwords.contains_key(&id))),
             ),
+            (
+                "pqauth_pending_email_changes",
+                count(usize::from(state.email_changes.contains_key(&id))),
+            ),
         ];
         ready(Ok(Some(
             rows.map(|(table, rows)| TableRows { table, rows }).to_vec(),

@@ -720,3 +720,15 @@ pub(crate) async fn count_purge_passwords(
         .await
         .map_err(|e| store_error(&e))
 }
+
+/// Counts the pending email change rows of `user` for the plan of a purge (CRD-6, STO-2,
+/// STO-19).
+pub(crate) async fn count_purge_email_changes(
+    store: &SqliteStore,
+    user: UserId,
+) -> Result<i64, StoreError> {
+    sqlx::query_file_scalar!("sql/credentials/email_change_count_purge.sql", text(user))
+        .fetch_one(&store.pool)
+        .await
+        .map_err(|e| store_error(&e))
+}

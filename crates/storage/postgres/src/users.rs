@@ -92,6 +92,11 @@ impl UserStore for PgStore {
                 Some(_) => crate::credentials::count_purge_passwords(self, user).await?,
                 None => 0,
             };
+            #[cfg(feature = "credentials")]
+            let email_changes = match row {
+                Some(_) => crate::credentials::count_purge_email_changes(self, user).await?,
+                None => 0,
+            };
             row.map(|row| {
                 let rows = [
                     ("pqauth_principals", 1),
@@ -103,6 +108,8 @@ impl UserStore for PgStore {
                     ("pqauth_devices", row.devices),
                     #[cfg(feature = "credentials")]
                     ("pqauth_passwords", passwords),
+                    #[cfg(feature = "credentials")]
+                    ("pqauth_pending_email_changes", email_changes),
                 ];
                 rows.into_iter()
                     .map(|(table, rows)| {
