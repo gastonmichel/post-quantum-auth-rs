@@ -132,7 +132,11 @@ struct Inner {
 pub struct Auth(Arc<Inner>);
 
 impl Auth {
-    /// Starts a builder.
+    /// Starts a builder. This builder does not require a sign-in method.
+    ///
+    /// The supported builder is `pqauth::Auth::builder` in the facade (WS-3, ARC-4).
+    /// The kernel tests and the feature crates use this internal builder.
+    #[doc(hidden)]
     #[must_use]
     pub fn builder() -> AuthBuilder<NoBaseUrl, NoStore> {
         AuthBuilder {

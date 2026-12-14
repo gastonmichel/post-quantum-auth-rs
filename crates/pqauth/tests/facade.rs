@@ -11,19 +11,42 @@
 use std::sync::Arc;
 
 use pqauth::{AuthBuilder, BaseUrl, ConfigProblem, WithStore};
-use pqauth_testkit::{MemoryKeyValue, TestPorts, fixtures};
+use pqauth_testkit::{MemoryKeyValue, MemoryStore, TestPorts, fixtures};
+
+/// Adds the fake ports of `$ports` to the builder `$start`. The builder has no feature.
+macro_rules! configured {
+    ($start:expr, $ports:expr) => {
+        $start
+            .base_url(fixtures::BASE_URL)
+            .unwrap()
+            .store($ports.store.clone())
+            .keyring(fixtures::keyring())
+            .runtime($ports.runtime())
+            .entropy($ports.entropy())
+            .mailer($ports.outbox.clone())
+            .key_value(MemoryKeyValue::new(Arc::new($ports.clock.clone())))
+    };
+}
 
 /// A facade builder with the fake ports and no feature.
-fn builder(ports: &TestPorts) -> AuthBuilder<BaseUrl, WithStore> {
-    pqauth::builder()
-        .base_url(fixtures::BASE_URL)
-        .unwrap()
-        .store(ports.store.clone())
-        .keyring(fixtures::keyring())
-        .runtime(ports.runtime())
-        .entropy(ports.entropy())
-        .mailer(ports.outbox.clone())
-        .key_value(MemoryKeyValue::new(Arc::new(ports.clock.clone())))
+fn builder(ports: &TestPorts) -> AuthBuilder<BaseUrl, WithStore<MemoryStore>> {
+    configured!(pqauth::builder(), ports)
+}
+
+#[test]
+fn ws_3_auth_builder_of_the_facade_names_the_sign_in_features_without_a_sign_in_method() {
+    // ARC-10 shows `pqauth::Auth::builder()` as the entry of an application.
+    let ports = TestPorts::new();
+    let error = configured!(pqauth::Auth::builder(), ports)
+        .build()
+        .err()
+        .unwrap();
+    assert_eq!(
+        error.problems(),
+        [ConfigProblem::NoSignInMethod {
+            features: &["credentials"]
+        }]
+    );
 }
 
 #[test]
@@ -41,16 +64,16 @@ fn ws_3_build_without_a_sign_in_method_names_the_sign_in_features() {
 #[cfg(feature = "credentials")]
 #[test]
 fn ws_3_the_credentials_feature_gives_a_sign_in_method() {
-    use pqauth::credentials::{Credentials, CredentialsConfig};
+    // ARC-4: one method for each feature. The store of the builder is also the store
+    // of the feature (STO-2).
+    use pqauth::credentials::CredentialsConfig;
     let ports = TestPorts::new();
     let result = builder(&ports)
         .no_breach_check()
-        .feature(Credentials::new(
-            CredentialsConfig::default(),
-            ports.store.clone(),
-        ))
+        .credentials(CredentialsConfig::default())
         .build();
-    assert!(result.is_ok(), "{:?}", result.err());
+    let auth = result.unwrap();
+    assert!(auth.routes().count() > 0);
 }
 
 #[cfg(all(feature = "postgres", not(feature = "credentials")))]
