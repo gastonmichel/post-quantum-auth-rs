@@ -7,6 +7,7 @@
     clippy::indexing_slicing
 )]
 
+use core::fmt::Write as _;
 use core::str::FromStr as _;
 use std::sync::Arc;
 
@@ -70,15 +71,12 @@ fn block_on<F: Future>(future: F) -> F::Output {
 
 /// The text that migrate --plan prints for `migrations`.
 fn plan_text(migrations: &[Migration]) -> String {
-    migrations
-        .iter()
-        .map(|m| {
-            format!(
-                "-- pqauth migration {} {}\n{}",
-                m.namespace, m.version, m.sql
-            )
-        })
-        .collect()
+    let mut text = String::new();
+    for m in migrations {
+        writeln!(text, "-- pqauth migration {} {}", m.namespace, m.version).unwrap();
+        text.push_str(m.sql);
+    }
+    text
 }
 
 #[test]
