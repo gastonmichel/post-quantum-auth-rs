@@ -118,8 +118,8 @@
 <tr><td><code>uuid</code></td><td class="num">1.29.3</td><td>types, core</td><td>UUIDv7 values. You confirmed this crate on 2026-12-09. Only the <code>std</code> feature. We do not enable <code>v7</code> or <code>rng</code>. Its minimum Rust version is 1.89.</td></tr>
 <tr><td><code>url</code></td><td class="num">2.5.9</td><td>codec</td><td>Origins and redirect targets. It adds <code>idna</code>, <code>form_urlencoded</code> and <code>percent-encoding</code>.</td></tr>
 <tr><td><code>form_urlencoded</code>, <code>percent-encoding</code></td><td class="num">1.2.3, 2.3.2</td><td>codec, http</td><td>Form bodies and percent-decoding. The <code>url</code> crate already links them.</td></tr>
-<tr><td><code>http</code>, <code>bytes</code>, <code>http-body</code></td><td class="num">1.6, 1.12, 1.1</td><td>http</td><td>The shared HTTP vocabulary of the Rust ecosystem.</td></tr>
-<tr><td><code>tower-service</code>, <code>tower-layer</code></td><td class="num">0.3</td><td>http</td><td>Only the <code>Service</code> and <code>Layer</code> traits. No change since 2024.</td></tr>
+<tr><td><code>http</code>, <code>bytes</code>, <code>http-body</code></td><td class="num">1.6, 1.12, 1.1</td><td>http, axum</td><td>The shared HTTP vocabulary of the Rust ecosystem. The axum adapter uses <code>http-body</code> only for its outer body limit layer (<a href="08-adapters.html#ADP-2">ADP-2</a>).</td></tr>
+<tr><td><code>tower-service</code>, <code>tower-layer</code></td><td class="num">0.3</td><td>http, axum</td><td>Only the <code>Service</code> and <code>Layer</code> traits. No change since 2024.</td></tr>
 </tbody></table></div>
 
 <h3>Optional, enabled by a cargo feature</h3>
