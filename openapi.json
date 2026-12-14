@@ -1,5 +1,107 @@
 {
   "components": {
+    "responses": {
+      "body_too_large": {
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                {
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "malformed_request"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "description": "The body is larger than the limit."
+      },
+      "internal": {
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                {
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "internal"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "description": "An internal error occurred."
+      },
+      "media_type_not_permitted": {
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                {
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "malformed_request"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "description": "The media type of the body is not permitted."
+      },
+      "rate_limited": {
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                {
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "rate_limited"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "description": "Too many requests.",
+        "headers": {
+          "Retry-After": {
+            "description": "The number of seconds to wait before the next request.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    },
     "schemas": {
       "ChallengeView": {
         "properties": {
@@ -256,9 +358,6 @@
             "type": "boolean"
           }
         },
-        "required": [
-          "keep_current"
-        ],
         "type": "object"
       },
       "SessionList": {
@@ -386,8 +485,7 @@
         },
         "required": [
           "email",
-          "password",
-          "remember_me"
+          "password"
         ],
         "type": "object"
       },
@@ -628,6 +726,53 @@
           "204": {
             "description": "No content."
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The origin of the request is not trusted."
+          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -673,6 +818,41 @@
               }
             },
             "description": "The challenge expired."
+          },
+          "413": {
+            "$ref": "#/components/responses/body_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/media_type_not_permitted"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not valid."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
           }
         },
         "security": [],
@@ -697,7 +877,23 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/VerifyChallengeInput"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/VerifyChallengeInput"
+                  },
+                  {
+                    "properties": {
+                      "token_transport": {
+                        "default": "cookie",
+                        "enum": [
+                          "cookie",
+                          "body"
+                        ],
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
               }
             }
           },
@@ -708,11 +904,46 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SignInOutput"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SignInOutput"
+                    },
+                    {
+                      "properties": {
+                        "session_token": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             },
             "description": "The operation succeeded."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
           },
           "401": {
             "content": {
@@ -750,7 +981,8 @@
                         "code": {
                           "enum": [
                             "wrong_browser",
-                            "handoff_required"
+                            "handoff_required",
+                            "origin_not_allowed"
                           ]
                         }
                       }
@@ -759,7 +991,7 @@
                 }
               }
             },
-            "description": "This browser did not start the sign-in. Sign in through the system browser."
+            "description": "This browser did not start the sign-in. Sign in through the system browser. The origin of the request is not trusted."
           },
           "404": {
             "content": {
@@ -808,6 +1040,12 @@
             },
             "description": "The challenge expired. The challenge was used already."
           },
+          "413": {
+            "$ref": "#/components/responses/body_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/media_type_not_permitted"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -830,6 +1068,12 @@
               }
             },
             "description": "The request is not valid."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
           }
         },
         "security": [],
@@ -851,7 +1095,7 @@
             },
             "description": "The operation succeeded."
           },
-          "401": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -863,7 +1107,8 @@
                       "properties": {
                         "code": {
                           "enum": [
-                            "unauthenticated"
+                            "malformed_request",
+                            "validation_failed"
                           ]
                         }
                       }
@@ -872,37 +1117,7 @@
                 }
               }
             },
-            "description": "The request has no valid credential."
-          }
-        },
-        "security": [
-          {
-            "session_cookie": []
-          },
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Lists the known devices of the user.",
-        "x-pqauth-requires": "session"
-      }
-    },
-    "/v1/devices/{id}": {
-      "delete": {
-        "operationId": "kernel.revoke_device",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "No content."
+            "description": "The request is not well formed. The request is not valid."
           },
           "401": {
             "content": {
@@ -939,7 +1154,7 @@
                       "properties": {
                         "code": {
                           "enum": [
-                            "reauthentication_required"
+                            "origin_not_allowed"
                           ]
                         }
                       }
@@ -948,7 +1163,114 @@
                 }
               }
             },
-            "description": "The operation must have a fresh session."
+            "description": "The origin of the request is not trusted."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Lists the known devices of the user.",
+        "x-pqauth-requires": "session"
+      }
+    },
+    "/v1/devices/{id}": {
+      "delete": {
+        "operationId": "kernel.revoke_device",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unauthenticated"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request has no valid credential."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "reauthentication_required",
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The operation must have a fresh session. The origin of the request is not trusted."
           },
           "404": {
             "content": {
@@ -972,6 +1294,12 @@
               }
             },
             "description": "The item does not exist."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
           }
         },
         "security": [
@@ -1010,6 +1338,30 @@
             },
             "description": "The operation succeeded."
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -1045,7 +1397,8 @@
                       "properties": {
                         "code": {
                           "enum": [
-                            "sign_up_not_permitted"
+                            "sign_up_not_permitted",
+                            "origin_not_allowed"
                           ]
                         }
                       }
@@ -1054,7 +1407,7 @@
                 }
               }
             },
-            "description": "The sign-up mode does not permit this account."
+            "description": "The sign-up mode does not permit this account. The origin of the request is not trusted."
           },
           "409": {
             "content": {
@@ -1103,6 +1456,12 @@
             },
             "description": "The challenge was used already. The challenge expired."
           },
+          "413": {
+            "$ref": "#/components/responses/body_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/media_type_not_permitted"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -1125,6 +1484,35 @@
               }
             },
             "description": "The request is not valid."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unavailable"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The server cannot do the operation at this time."
           }
         },
         "security": [],
@@ -1139,15 +1527,73 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ChangePasswordInput"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ChangePasswordInput"
+                  },
+                  {
+                    "properties": {
+                      "token_transport": {
+                        "default": "cookie",
+                        "enum": [
+                          "cookie",
+                          "body"
+                        ],
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
               }
             }
           },
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "session_token": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "session_token"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The operation succeeded and gives the new session token to a client with the body transport."
+          },
           "204": {
             "description": "No content."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
           },
           "401": {
             "content": {
@@ -1185,7 +1631,8 @@
                       "properties": {
                         "code": {
                           "enum": [
-                            "reauthentication_required"
+                            "reauthentication_required",
+                            "origin_not_allowed"
                           ]
                         }
                       }
@@ -1194,7 +1641,13 @@
                 }
               }
             },
-            "description": "The operation must have a fresh session."
+            "description": "The operation must have a fresh session. The origin of the request is not trusted."
+          },
+          "413": {
+            "$ref": "#/components/responses/body_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/media_type_not_permitted"
           },
           "422": {
             "content": {
@@ -1220,6 +1673,12 @@
             "description": "The request is not valid."
           },
           "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1231,7 +1690,7 @@
                       "properties": {
                         "code": {
                           "enum": [
-                            "rate_limited"
+                            "unavailable"
                           ]
                         }
                       }
@@ -1240,7 +1699,7 @@
                 }
               }
             },
-            "description": "Too many requests."
+            "description": "The server cannot do the operation at this time."
           }
         },
         "security": [
@@ -1272,6 +1731,30 @@
           "204": {
             "description": "No content."
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -1294,6 +1777,29 @@
               }
             },
             "description": "The token is not valid."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The origin of the request is not trusted."
           },
           "410": {
             "content": {
@@ -1319,6 +1825,12 @@
             },
             "description": "The challenge was used already. The challenge expired."
           },
+          "413": {
+            "$ref": "#/components/responses/body_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/media_type_not_permitted"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -1343,6 +1855,12 @@
             "description": "The request is not valid."
           },
           "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1354,7 +1872,7 @@
                       "properties": {
                         "code": {
                           "enum": [
-                            "rate_limited"
+                            "unavailable"
                           ]
                         }
                       }
@@ -1363,7 +1881,7 @@
                 }
               }
             },
-            "description": "Too many requests."
+            "description": "The server cannot do the operation at this time."
           }
         },
         "security": [],
@@ -1395,6 +1913,30 @@
             },
             "description": "The operation succeeded."
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -1417,6 +1959,29 @@
               }
             },
             "description": "The token is not valid."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The origin of the request is not trusted."
           },
           "410": {
             "content": {
@@ -1442,7 +2007,13 @@
             },
             "description": "The challenge was used already. The challenge expired."
           },
-          "429": {
+          "413": {
+            "$ref": "#/components/responses/body_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/media_type_not_permitted"
+          },
+          "422": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1454,7 +2025,7 @@
                       "properties": {
                         "code": {
                           "enum": [
-                            "rate_limited"
+                            "validation_failed"
                           ]
                         }
                       }
@@ -1463,7 +2034,13 @@
                 }
               }
             },
-            "description": "Too many requests."
+            "description": "The request is not valid."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
           }
         },
         "security": [],
@@ -1495,6 +2072,59 @@
             },
             "description": "The operation succeeded."
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The origin of the request is not trusted."
+          },
+          "413": {
+            "$ref": "#/components/responses/body_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/media_type_not_permitted"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -1519,27 +2149,10 @@
             "description": "The request is not valid."
           },
           "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            "rate_limited"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "Too many requests."
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
           }
         },
         "security": [],
@@ -1563,6 +2176,30 @@
         "responses": {
           "204": {
             "description": "No content."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
           },
           "401": {
             "content": {
@@ -1599,7 +2236,8 @@
                       "properties": {
                         "code": {
                           "enum": [
-                            "reauthentication_required"
+                            "reauthentication_required",
+                            "origin_not_allowed"
                           ]
                         }
                       }
@@ -1608,7 +2246,7 @@
                 }
               }
             },
-            "description": "The operation must have a fresh session."
+            "description": "The operation must have a fresh session. The origin of the request is not trusted."
           },
           "409": {
             "content": {
@@ -1632,6 +2270,12 @@
               }
             },
             "description": "The item exists already."
+          },
+          "413": {
+            "$ref": "#/components/responses/body_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/media_type_not_permitted"
           },
           "422": {
             "content": {
@@ -1657,6 +2301,12 @@
             "description": "The request is not valid."
           },
           "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1668,7 +2318,7 @@
                       "properties": {
                         "code": {
                           "enum": [
-                            "rate_limited"
+                            "unavailable"
                           ]
                         }
                       }
@@ -1677,7 +2327,7 @@
                 }
               }
             },
-            "description": "Too many requests."
+            "description": "The server cannot do the operation at this time."
           }
         },
         "security": [
@@ -1699,7 +2349,23 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ReauthenticateInput"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ReauthenticateInput"
+                  },
+                  {
+                    "properties": {
+                      "token_transport": {
+                        "default": "cookie",
+                        "enum": [
+                          "cookie",
+                          "body"
+                        ],
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
               }
             }
           },
@@ -1710,11 +2376,46 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CurrentSession"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/CurrentSession"
+                    },
+                    {
+                      "properties": {
+                        "session_token": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             },
             "description": "The operation succeeded."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
           },
           "401": {
             "content": {
@@ -1738,6 +2439,35 @@
               }
             },
             "description": "The request has no valid credential."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The origin of the request is not trusted."
+          },
+          "413": {
+            "$ref": "#/components/responses/body_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/media_type_not_permitted"
           },
           "422": {
             "content": {
@@ -1761,6 +2491,12 @@
               }
             },
             "description": "The request is not valid."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
           }
         },
         "security": [
@@ -1781,6 +2517,30 @@
         "responses": {
           "204": {
             "description": "No content."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
           },
           "401": {
             "content": {
@@ -1804,6 +2564,35 @@
               }
             },
             "description": "The request has no valid credential."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The origin of the request is not trusted."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
           }
         },
         "security": [
@@ -1829,6 +2618,59 @@
               }
             },
             "description": "The operation succeeded."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The origin of the request is not trusted."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
           }
         },
         "security": [],
@@ -1849,6 +2691,30 @@
               }
             },
             "description": "The operation succeeded."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
           },
           "401": {
             "content": {
@@ -1885,7 +2751,8 @@
                       "properties": {
                         "code": {
                           "enum": [
-                            "reauthentication_required"
+                            "reauthentication_required",
+                            "origin_not_allowed"
                           ]
                         }
                       }
@@ -1894,7 +2761,7 @@
                 }
               }
             },
-            "description": "The operation must have a fresh session."
+            "description": "The operation must have a fresh session. The origin of the request is not trusted."
           },
           "404": {
             "content": {
@@ -1918,6 +2785,12 @@
               }
             },
             "description": "The item does not exist."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
           }
         },
         "security": [
@@ -1949,6 +2822,30 @@
           "204": {
             "description": "No content."
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -1984,7 +2881,8 @@
                       "properties": {
                         "code": {
                           "enum": [
-                            "reauthentication_required"
+                            "reauthentication_required",
+                            "origin_not_allowed"
                           ]
                         }
                       }
@@ -1993,7 +2891,7 @@
                 }
               }
             },
-            "description": "The operation must have a fresh session."
+            "description": "The operation must have a fresh session. The origin of the request is not trusted."
           },
           "404": {
             "content": {
@@ -2017,6 +2915,41 @@
               }
             },
             "description": "The item does not exist."
+          },
+          "413": {
+            "$ref": "#/components/responses/body_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/media_type_not_permitted"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not valid."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
           }
         },
         "security": [
@@ -2048,6 +2981,30 @@
           "204": {
             "description": "No content."
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -2083,7 +3040,8 @@
                       "properties": {
                         "code": {
                           "enum": [
-                            "reauthentication_required"
+                            "reauthentication_required",
+                            "origin_not_allowed"
                           ]
                         }
                       }
@@ -2092,7 +3050,7 @@
                 }
               }
             },
-            "description": "The operation must have a fresh session."
+            "description": "The operation must have a fresh session. The origin of the request is not trusted."
           },
           "404": {
             "content": {
@@ -2116,6 +3074,12 @@
               }
             },
             "description": "The item does not exist."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
           }
         },
         "security": [
@@ -2137,7 +3101,23 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SignInInput"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/SignInInput"
+                  },
+                  {
+                    "properties": {
+                      "token_transport": {
+                        "default": "cookie",
+                        "enum": [
+                          "cookie",
+                          "body"
+                        ],
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
               }
             }
           },
@@ -2148,11 +3128,46 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SignInOutput"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SignInOutput"
+                    },
+                    {
+                      "properties": {
+                        "session_token": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             },
             "description": "The operation succeeded."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
           },
           "401": {
             "content": {
@@ -2190,7 +3205,8 @@
                         "code": {
                           "enum": [
                             "email_not_verified",
-                            "handoff_required"
+                            "handoff_required",
+                            "origin_not_allowed"
                           ]
                         }
                       }
@@ -2199,7 +3215,13 @@
                 }
               }
             },
-            "description": "The email address is not verified. Sign in through the system browser."
+            "description": "The email address is not verified. Sign in through the system browser. The origin of the request is not trusted."
+          },
+          "413": {
+            "$ref": "#/components/responses/body_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/media_type_not_permitted"
           },
           "422": {
             "content": {
@@ -2225,27 +3247,10 @@
             "description": "The request is not valid."
           },
           "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            "rate_limited"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "Too many requests."
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
           },
           "503": {
             "content": {
@@ -2300,6 +3305,59 @@
             },
             "description": "The operation succeeded."
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The origin of the request is not trusted."
+          },
+          "413": {
+            "$ref": "#/components/responses/body_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/media_type_not_permitted"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -2324,27 +3382,10 @@
             "description": "The request is not valid."
           },
           "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            "rate_limited"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "Too many requests."
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
           }
         },
         "security": [],
