@@ -235,3 +235,38 @@ fn copy_peer(extensions: &mut Extensions) {
         extensions.insert(peer);
     }
 }
+
+/// Gives the CORS layer of the auth routes, to put on the `Router` with `Router::layer` (ADP-2, ADP-3).
+///
+/// The layer permits only the origins that `service` trusts (API-5), with
+/// the exact origin in `Access-Control-Allow-Origin`. It permits credentials
+/// only for these origins, because the browser sends the session cookie
+/// (API-4). It permits the methods of the auth routes and the request
+/// headers that the service reads.
+#[cfg(feature = "tower-http")]
+#[must_use]
+pub fn cors(service: &AuthService) -> tower_http::cors::CorsLayer {
+    use axum::http::Method;
+    use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
+    use pqauth_http::{CHALLENGE_BINDING, REQUEST_ID};
+    use tower_http::cors::{AllowCredentials, AllowOrigin, CorsLayer};
+
+    let trusts = |service: AuthService| {
+        move |origin: &axum::http::HeaderValue, _: &Parts| {
+            origin
+                .to_str()
+                .is_ok_and(|origin| service.trusts_origin(origin))
+        }
+    };
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(trusts(service.clone())))
+        .allow_credentials(AllowCredentials::predicate(trusts(service.clone())))
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+        ])
+        .allow_headers([CONTENT_TYPE, AUTHORIZATION, REQUEST_ID, CHALLENGE_BINDING])
+}

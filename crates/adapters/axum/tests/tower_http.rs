@@ -1,0 +1,156 @@
+//! The preconfigured layers of tower-http (ADP-2, ADP-3, API-5).
+#![cfg(feature = "tower-http")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, Response, StatusCode};
+use axum::routing::post;
+use pqauth_codec::origin::{Origin, TrustedOrigins};
+use pqauth_http::{AuthService, ClientAddressSource};
+use pqauth_testkit::{TestPorts, now_or_never};
+use tower_service::Service as _;
+
+const TRUSTED: &str = "https://app.example";
+const OTHER: &str = "https://evil.example";
+
+fn service() -> AuthService {
+    let ports = TestPorts::new();
+    let auth = pqauth_testkit::builder(&ports).unwrap().build().unwrap();
+    AuthService::builder(auth)
+        .client_address(ClientAddressSource::Socket)
+        .trusted_origins(TrustedOrigins::new([Origin::parse(TRUSTED).unwrap()]))
+        .build()
+        .unwrap()
+}
+
+fn send(router: &Router, request: Request<Body>) -> Response<Body> {
+    let mut router = router.clone();
+    now_or_never(router.call(request)).unwrap().unwrap()
+}
+
+/// The router of ADP-3, with the CORS layer of the auth routes.
+fn cors_app(service: &AuthService) -> Router {
+    Router::new()
+        .route("/api/me", post(|| async { "me" }))
+        .layer(pqauth_axum::cors(service))
+}
+
+fn preflight(origin: &str) -> Request<Body> {
+    Request::builder()
+        .method(Method::OPTIONS)
+        .uri("/api/me")
+        .header("origin", origin)
+        .header("access-control-request-method", "POST")
+        .header("access-control-request-headers", "content-type")
+        .body(Body::empty())
+        .unwrap()
+}
+
+fn header<'a>(response: &'a Response<Body>, name: &str) -> Option<&'a str> {
+    response
+        .headers()
+        .get(name)
+        .map(|value| value.to_str().unwrap())
+}
+
+#[test]
+fn adp_2_the_cors_layer_permits_a_preflight_from_a_trusted_origin() {
+    let app = cors_app(&service());
+    let response = send(&app, preflight(TRUSTED));
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        header(&response, "access-control-allow-origin"),
+        Some(TRUSTED)
+    );
+}
+
+#[test]
+fn adp_2_the_cors_layer_refuses_a_preflight_from_an_origin_that_is_not_trusted() {
+    let app = cors_app(&service());
+    let response = send(&app, preflight(OTHER));
+    assert_eq!(header(&response, "access-control-allow-origin"), None);
+    assert_eq!(header(&response, "access-control-allow-credentials"), None);
+}
+
+#[test]
+fn adp_2_the_cors_layer_trusts_the_base_url() {
+    let app = cors_app(&service());
+    let base = pqauth_testkit::fixtures::BASE_URL;
+    let response = send(&app, preflight(base));
+    assert_eq!(header(&response, "access-control-allow-origin"), Some(base));
+}
+
+#[test]
+fn adp_2_the_cors_layer_permits_credentials_for_a_trusted_origin() {
+    let app = cors_app(&service());
+    let response = send(&app, preflight(TRUSTED));
+    assert_eq!(
+        header(&response, "access-control-allow-credentials"),
+        Some("true")
+    );
+}
+
+/// Gives the comma-separated values of the header `name`, in lowercase.
+fn list(response: &Response<Body>, name: &str) -> Vec<String> {
+    header(response, name)
+        .unwrap_or_default()
+        .split(',')
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty())
+        .collect()
+}
+
+#[test]
+fn adp_2_the_cors_layer_permits_the_methods_of_the_auth_routes() {
+    let app = cors_app(&service());
+    let response = send(&app, preflight(TRUSTED));
+    assert_eq!(
+        list(&response, "access-control-allow-methods"),
+        ["get", "post", "put", "patch", "delete"]
+    );
+}
+
+#[test]
+fn adp_2_the_cors_layer_permits_the_request_headers_that_the_service_reads() {
+    let app = cors_app(&service());
+    let response = send(&app, preflight(TRUSTED));
+    assert_eq!(
+        list(&response, "access-control-allow-headers"),
+        [
+            "content-type",
+            "authorization",
+            "x-request-id",
+            "x-pqauth-challenge"
+        ]
+    );
+}
+
+#[test]
+fn adp_3_an_application_adds_the_cors_layer_with_one_call() {
+    let auth = service();
+    let app = Router::new()
+        .nest_service("/auth", pqauth_axum::service(auth.clone()))
+        .route("/api/me", post(|| async { "me" }))
+        .layer(pqauth_axum::layer(auth.clone()))
+        .layer(pqauth_axum::cors(&auth));
+    let mut request = Request::builder()
+        .uri("/auth/v1/devices")
+        .header("origin", TRUSTED)
+        .body(Body::empty())
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(pqauth_http::PeerAddress("192.0.2.10".parse().unwrap()));
+    let response = send(&app, request);
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        header(&response, "access-control-allow-origin"),
+        Some(TRUSTED)
+    );
+}

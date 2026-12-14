@@ -21,6 +21,7 @@ tower-http = { version = "0.7.1", default-features = false, features = ["cors", 
 tower-http = ["dep:tower-http"]
 
 [dev-dependencies]
+pqauth-codec.workspace = true
 pqauth-crypto.workspace = true
 pqauth-testkit.workspace = true
 pqauth-types.workspace = true

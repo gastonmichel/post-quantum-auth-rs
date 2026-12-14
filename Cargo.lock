@@ -1026,6 +1026,7 @@ name = "pqauth-axum"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "pqauth-codec",
  "pqauth-core",
  "pqauth-crypto",
  "pqauth-http",

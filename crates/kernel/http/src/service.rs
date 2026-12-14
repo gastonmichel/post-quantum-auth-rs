@@ -94,6 +94,16 @@ impl AuthService {
         crate::address::client_address(&self.settings.client_address, parts)
     }
 
+    /// Returns `true` if the service trusts the `Origin` header value `origin` (API-5, ADP-2).
+    ///
+    /// The service always trusts its base URL. An adapter uses this function
+    /// for its CORS layer. A value that is not a valid origin is not trusted.
+    #[must_use]
+    pub fn trusts_origin(&self, origin: &str) -> bool {
+        pqauth_codec::origin::Origin::parse(origin)
+            .is_ok_and(|origin| self.settings.trusts(&origin))
+    }
+
     /// Examines `requirement` for a session that the binding resolved before (SES-5, ADP-3).
     ///
     /// # Errors
