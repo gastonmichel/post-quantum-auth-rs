@@ -1,6 +1,6 @@
 [package]
 name = "pqauth-actix"
-description = "The actix-web adapter of pqauth: the scope helper, the extractors and their rejections."
+description = "The actix-web adapter of pqauth: the scope helper, the middleware, the extractors and their rejections."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,21 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+pqauth-core.workspace = true
+pqauth-http = { path = "../../kernel/http", version = "0.0.0" }
 # All default features are off (ADP-4, spec/03-dependencies.html).
 actix-web = { version = "4.20", default-features = false }
+# The types of pqauth-http. actix-web 4 has its own HTTP types (ADP-4).
+http.workspace = true
+# The middleware puts the AuthLayer of pqauth-http around a probe service (ADP-1, ADP-4).
+tower-service.workspace = true
+tower-layer.workspace = true
+
+[dev-dependencies]
+pqauth-crypto.workspace = true
+pqauth-testkit.workspace = true
+pqauth-types.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

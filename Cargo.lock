@@ -1292,6 +1292,15 @@ name = "pqauth-actix"
 version = "0.0.0"
 dependencies = [
  "actix-web",
+ "http 1.6.0",
+ "pqauth-core",
+ "pqauth-crypto",
+ "pqauth-http",
+ "pqauth-testkit",
+ "pqauth-types",
+ "serde_json",
+ "tower-layer",
+ "tower-service",
 ]
 
 [[package]]
