@@ -4,6 +4,7 @@
 //! do not include it. The facade builder has one specific method for each
 //! feature. It has no method that registers a feature of a third party.
 
+use crate::auth::{ConfigProblem, ConfigWarning};
 use crate::context::Cx;
 use crate::contracts::Contracts;
 use crate::error::AuthError;
@@ -46,6 +47,18 @@ pub trait Feature: MaybeSend + MaybeSync + 'static {
     /// feature registers a `CredentialLock` (ARC-5, SES-11).
     fn holds_first_factor(&self) -> bool {
         false
+    }
+
+    /// Gives the problems in the configuration of the feature. `build` fails if the list
+    /// is not empty (ARC-10). For example, a setting is out of its range (PWL-1).
+    fn config_problems(&self) -> Vec<ConfigProblem> {
+        Vec::new()
+    }
+
+    /// Gives the warnings about the configuration of the feature. `build` adds them to
+    /// its warnings (ARC-10). For example, the feature accepts a typed code (SES-10).
+    fn config_warnings(&self) -> Vec<ConfigWarning> {
+        Vec::new()
     }
 }
 

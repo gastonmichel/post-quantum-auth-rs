@@ -247,7 +247,7 @@ messages! {
     SignInLink {
         /// The sign-in link.
         link: String,
-        /// The sign-in code.
+        /// The sign-in code. It is empty when the message has no code (PWL-2).
         code: String,
         /// The expiry time of the link and of the code.
         expires_at: Timestamp,
