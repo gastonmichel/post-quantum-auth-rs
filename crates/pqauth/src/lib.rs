@@ -41,15 +41,50 @@
 //!     .feature(Credentials::new(CredentialsConfig::default(), PgStore::new(pool)))
 //!     .build()?;
 //! ```
+//!
+//! # What the facade does not export
+//!
+//! The facade exports the supported kernel API by name. It does not export the internal
+//! feature contract (ARC-4):
+//!
+//! ```compile_fail
+//! use pqauth::feature::Feature;
+//! ```
+//!
+//! The facade does not give the builder of the kernel. That builder has the hidden
+//! methods `feature` and `require_sign_in_method` (ARC-4, WS-3):
+//!
+//! ```compile_fail
+//! let _ = pqauth::Auth::builder().require_sign_in_method(&[]);
+//! ```
+//!
+//! The macro `described!` and its helpers are for the feature crates. The facade does
+//! not export them:
+//!
+//! ```compile_fail
+//! pqauth::__described_serde! {}
+//! ```
 
-pub use pqauth_core::*;
+pub use pqauth_core::{
+    AuthError, BaseUrl, BoxError, Caller, ConfigError, ConfigProblem, ConfigWarning, Cx,
+    ErrorCategory, ErrorCode, FieldError, Keyring, KeyringError, NoBaseUrl, RootKey, Runtime,
+    SqlCounters, Store, Transport,
+};
+pub use pqauth_core::{
+    breach, challenge, deletion, describe, device, devices, events, hooks, kernel_routes, limits,
+    mail, maintenance, operation, ports, route, session, sessions, sign_in, user, users,
+};
 
 /// The credentials feature (cargo feature `credentials`).
 #[cfg(feature = "credentials")]
 pub use pqauth_credentials as credentials;
 
-/// The store crates. Each store feature adds one store crate (WS-3).
+/// The error of the repository traits, and the store crates (STO-2, WS-3).
+///
+/// Each store feature adds one store crate.
 pub mod store {
+    pub use pqauth_core::store::{StoreError, TokenDigest};
+
     /// The Postgres store (cargo feature `postgres`).
     #[cfg(feature = "postgres")]
     pub use pqauth_store_postgres as postgres;
