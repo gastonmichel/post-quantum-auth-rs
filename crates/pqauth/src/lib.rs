@@ -1,3 +1,17 @@
 //! The facade of pqauth: the builder, the cargo features and the re-exports.
 //!
-//! This crate is empty at this time.
+//! This crate gives the kernel API that an application uses (WS-3).
+
+pub use pqauth_core::*;
+
+/// The facade features that give a sign-in method (WS-3).
+pub const SIGN_IN_FEATURES: &[&str] = &["credentials"];
+
+/// Starts a builder of [`Auth`].
+///
+/// If no feature gives a sign-in method, `build` gives
+/// [`ConfigProblem::NoSignInMethod`] with the names of [`SIGN_IN_FEATURES`].
+#[must_use]
+pub fn builder() -> AuthBuilder<NoBaseUrl, NoStore> {
+    Auth::builder().require_sign_in_method(SIGN_IN_FEATURES)
+}

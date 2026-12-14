@@ -1,0 +1,39 @@
+//! The tests of the facade: the builder, the cargo features and the re-exports (WS-3).
+//!
+//! CI runs these tests with each set of cargo features. Some tests apply only to one set.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use std::sync::Arc;
+
+use pqauth::{AuthBuilder, BaseUrl, ConfigProblem, WithStore};
+use pqauth_testkit::{MemoryKeyValue, TestPorts, fixtures};
+
+/// A facade builder with the fake ports and no feature.
+fn builder(ports: &TestPorts) -> AuthBuilder<BaseUrl, WithStore> {
+    pqauth::builder()
+        .base_url(fixtures::BASE_URL)
+        .unwrap()
+        .store(ports.store.clone())
+        .keyring(fixtures::keyring())
+        .runtime(ports.runtime())
+        .entropy(ports.entropy())
+        .mailer(ports.outbox.clone())
+        .key_value(MemoryKeyValue::new(Arc::new(ports.clock.clone())))
+}
+
+#[test]
+fn ws_3_build_without_a_sign_in_method_names_the_sign_in_features() {
+    let ports = TestPorts::new();
+    let error = builder(&ports).build().err().unwrap();
+    assert_eq!(
+        error.problems(),
+        [ConfigProblem::NoSignInMethod {
+            features: &["credentials"]
+        }]
+    );
+}
