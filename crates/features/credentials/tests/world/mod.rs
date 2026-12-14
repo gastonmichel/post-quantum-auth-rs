@@ -539,6 +539,13 @@ impl CredentialStore for Hooked {
         self.inner
             .complete_password_reset(challenge, user, password, now)
     }
+
+    fn count_passwords_with_pepper_version(
+        &self,
+        version: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        self.inner.count_passwords_with_pepper_version(version)
+    }
 }
 
 /// Gives the challenge identifier and the token of the last `DeviceConfirmation` link.

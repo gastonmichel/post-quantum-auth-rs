@@ -746,6 +746,19 @@ impl CredentialStore for MemoryStore {
         pending.retain(|_, row| row.known_device.is_none_or(|id| devices.contains_key(&id)));
         ready(Ok(Some(revoked)))
     }
+
+    fn count_passwords_with_pepper_version(
+        &self,
+        version: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        let state = self.lock();
+        let count = state
+            .passwords
+            .values()
+            .filter(|row| row.pepper_version == Some(version))
+            .count();
+        ready(Ok(u64::try_from(count).unwrap_or(u64::MAX)))
+    }
 }
 
 impl SessionStore for MemoryStore {

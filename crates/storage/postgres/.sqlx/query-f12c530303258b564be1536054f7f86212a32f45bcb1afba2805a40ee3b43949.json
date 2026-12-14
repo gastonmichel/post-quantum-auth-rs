@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the password rows with one pepper version, for auth keys status (CRY-3, CRY-9).\n-- A row with no pepper version is not counted.\n-- Parameters: $1 the root key version of the pepper.\nSELECT count(*) AS \"passwords!\" FROM pqauth_passwords WHERE pepper_version = $1\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "passwords!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "f12c530303258b564be1536054f7f86212a32f45bcb1afba2805a40ee3b43949"
+}

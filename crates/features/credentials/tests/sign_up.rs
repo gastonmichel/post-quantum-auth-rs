@@ -282,6 +282,13 @@ impl CredentialStore for LosesTheRace {
         self.0
             .complete_password_reset(challenge, user, password, now)
     }
+
+    fn count_passwords_with_pepper_version(
+        &self,
+        version: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        self.0.count_passwords_with_pepper_version(version)
+    }
 }
 
 #[test]
