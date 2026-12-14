@@ -135,7 +135,8 @@ pub trait TwoFactorStore: MaybeSend + MaybeSync {
     /// with `codes` (TFA-3, TFA-4). One batch (STO-3).
     ///
     /// The batch changes the factor only if it is pending, it is still the enrollment
-    /// `totp.enrollment`, and its `created_at` is after `created_after`. It writes `now` as `confirmed_at` and `step` as `last_step`. Then it
+    /// `totp.enrollment`, and its `created_at` is after `created_after`. It writes the
+    /// secret of `totp` and its key version (CRY-3). It writes `now` as `confirmed_at` and `step` as `last_step`. Then it
     /// deletes the recovery codes of the user and writes `codes`. Gives `false`, and writes
     /// nothing, when the factor is not pending, is a different enrollment or expired. Gives
     /// [`StoreError::Constraint`], and writes nothing, for a duplicate code.
@@ -153,7 +154,8 @@ pub trait TwoFactorStore: MaybeSend + MaybeSync {
     ///
     /// The update changes the row only if the factor is active, it is still the enrollment
     /// `totp.enrollment`, the user is not deleted, and the stored step is lower than `step`.
-    /// Thus the server never accepts a step two times. Gives `true` for exactly one caller.
+    /// Thus the server never accepts a step two times. It also writes the secret of `totp` and
+    /// its key version (CRY-3). Gives `true` for exactly one caller.
     fn accept_totp_step<'a>(
         &'a self,
         totp: &'a StoredTotp,

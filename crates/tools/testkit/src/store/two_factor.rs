@@ -114,6 +114,7 @@ impl TwoFactorStore for MemoryStore {
             return ready(Err(error));
         }
         if let Some(totp) = state.totp.get_mut(&user) {
+            totp.secret = examined.secret.clone();
             totp.status = TotpStatus::Active;
             totp.last_step = Some(step);
             totp.confirmed_at = Some(now);
@@ -138,6 +139,7 @@ impl TwoFactorStore for MemoryStore {
             && totp.enrollment == examined.enrollment
             && totp.last_step.is_none_or(|last| last < step);
         if accepted {
+            totp.secret = examined.secret.clone();
             totp.last_step = Some(step);
         }
         ready(Ok(accepted))

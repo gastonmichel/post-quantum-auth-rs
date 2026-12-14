@@ -81,6 +81,8 @@ impl TwoFactorStore for PgStore {
                 uuid(user)?,
                 time(created_after)?,
                 uuid(totp.enrollment)?,
+                totp.secret.as_bytes(),
+                key_version(totp)?,
             )
             .execute(&mut *transaction)
             .await
@@ -104,7 +106,9 @@ impl TwoFactorStore for PgStore {
                 "sql/two_factor/totp_accept_step.sql",
                 column_step(step)?,
                 uuid(totp.user_id)?,
-                uuid(totp.enrollment)?
+                uuid(totp.enrollment)?,
+                totp.secret.as_bytes(),
+                key_version(totp)?,
             )
             .execute(&self.pool)
             .await
@@ -226,6 +230,12 @@ async fn count_codes<'e>(
         .await
         .map_err(|e| store_error(&e))?;
     count(codes)
+}
+
+/// Gives the column value of the key version of the sealed secret of `totp` (CRY-3).
+fn key_version(totp: &StoredTotp) -> Result<i64, StoreError> {
+    let version = totp.secret.key_version().ok_or(StoreError::InvalidRow)?;
+    Ok(i64::from(version))
 }
 
 /// Gives the column value of a time step.

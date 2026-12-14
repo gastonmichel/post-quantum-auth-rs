@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::config::TwoFactorConfig;
-use crate::factors::{new_recovery_codes, open_secret, unix_seconds};
+use crate::factors::{new_recovery_codes, open_secret, resealed, unix_seconds};
 use crate::store::{StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore};
 use crate::support::{SecretText, before, internal, new_id, notify_change, now};
 use crate::{base32, totp};
@@ -235,11 +235,13 @@ pub async fn confirm_totp(
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     };
     let (codes, rows) = new_recovery_codes(auth, user.id)?;
+    // CRY-3: the activation writes the secret sealed again under the current key.
+    let row = resealed(auth, &stored, &key)?;
     // The store checks the state, the enrollment and the expiry again, with a new read of
     // the clock (TFA-3).
     let at = now(auth)?;
     if !store
-        .activate_totp(&stored, step, at, before(at, PENDING_FOR)?, &rows)
+        .activate_totp(&row, step, at, before(at, PENDING_FOR)?, &rows)
         .await?
     {
         return Err(AuthError::new(ErrorCode::ChallengeExpired));

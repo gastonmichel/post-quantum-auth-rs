@@ -76,8 +76,9 @@ impl FactorVerifier for TotpVerifier {
             let step = totp::matching_step(key.expose_secret(), step, code.0.expose_secret())
                 .ok_or_else(wrong)?;
             // TFA-3: the conditional update accepts each step one time only, and only for the
-            // enrollment that the server examined.
-            if self.store.accept_totp_step(&stored, step).await? {
+            // enrollment that the server examined. CRY-3: it writes the secret sealed again.
+            let row = resealed(auth, &stored, &key)?;
+            if self.store.accept_totp_step(&row, step).await? {
                 Ok(())
             } else {
                 Err(wrong())
@@ -172,6 +173,30 @@ pub(crate) fn open_secret(auth: &Auth, stored: &StoredTotp) -> Result<Secret<Vec
         &stored.secret,
     )
     .map_err(|_| internal())
+}
+
+/// Gives `stored` with its secret `key` sealed again under the current key version, if
+/// an older version sealed it (CRY-3). The store writes the secret with the next update of
+/// the row. Thus a rotation ends for each row that the server writes.
+pub(crate) fn resealed(
+    auth: &Auth,
+    stored: &StoredTotp,
+    key: &Secret<Vec<u8>>,
+) -> Result<StoredTotp, AuthError> {
+    let mut row = stored.clone();
+    if stored.secret.key_version() == Some(auth.keyring().current_version()) {
+        return Ok(row);
+    }
+    let owner = stored.user_id.to_string();
+    row.secret = seal::seal(
+        auth.keyring(),
+        SealPurpose::TotpSeed,
+        owner.as_bytes(),
+        key.expose_secret(),
+        auth.entropy(),
+    )
+    .map_err(|_| internal())?;
+    Ok(row)
 }
 
 /// Gives the seconds since the Unix epoch of `at`.

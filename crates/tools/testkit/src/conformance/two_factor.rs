@@ -30,6 +30,13 @@ fn pending(user: UserId, n: u8, seconds: i64) -> StoredTotp {
     }
 }
 
+/// A sealed blob under the key version `version`, with the bytes `n`.
+fn sealed(version: u8, n: u8) -> Sealed {
+    let mut blob = vec![1, 1, 0, 0, 0, version];
+    blob.extend_from_slice(&[n; 56]);
+    Sealed::from_bytes(&blob)
+}
+
 /// A set of `count` codes. The MAC of each code is the byte `first + index`.
 fn codes(first: u8, count: u8) -> Vec<NewRecoveryCode> {
     (0..count)
@@ -231,6 +238,35 @@ where
     assert_eq!(store.accept_totp_step(&examined, 101).await, Ok(false));
     assert_eq!(store.accept_totp_step(&newer, 101).await, Ok(true));
     let found = store.find_totp(ada.id).await.unwrap().unwrap();
+    assert_eq!(found.last_step, Some(101));
+}
+
+/// CRY-3: the activation and the acceptance of a step write the secret of the given row and
+/// its key version. Thus the server seals a secret again at the next write of its row.
+pub async fn cry_3_activate_and_accept_write_the_sealed_secret_of_the_row<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let row = pending(ada.id, 1, 0);
+    store.write_pending_totp(&row).await.unwrap();
+    let mut resealed = row.clone();
+    resealed.secret = sealed(8, 5);
+    assert_eq!(
+        store
+            .activate_totp(&resealed, 100, at(10), at(-600), &[])
+            .await,
+        Ok(true)
+    );
+    let found = store.find_totp(ada.id).await.unwrap().unwrap();
+    assert_eq!(found.secret, sealed(8, 5));
+    resealed.secret = sealed(9, 6);
+    assert_eq!(store.accept_totp_step(&resealed, 101).await, Ok(true));
+    let found = store.find_totp(ada.id).await.unwrap().unwrap();
+    assert_eq!(found.secret, sealed(9, 6));
+    assert_eq!(found.secret.key_version(), Some(9));
     assert_eq!(found.last_step, Some(101));
 }
 

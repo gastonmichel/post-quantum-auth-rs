@@ -77,6 +77,8 @@ impl TwoFactorStore for SqliteStore {
                 "sql/two_factor/totp_activate.sql",
                 column_step(step)?,
                 now.unix_micros(),
+                totp.secret.as_bytes(),
+                key_version(totp)?,
                 text(user),
                 created_after.unix_micros(),
                 text(totp.enrollment),
@@ -103,6 +105,8 @@ impl TwoFactorStore for SqliteStore {
             let result = sqlx::query_file!(
                 "sql/two_factor/totp_accept_step.sql",
                 step,
+                totp.secret.as_bytes(),
+                key_version(totp)?,
                 text(totp.user_id),
                 text(totp.enrollment),
                 step
@@ -227,6 +231,12 @@ async fn count_codes<'c>(
         .await
         .map_err(|e| store_error(&e))?;
     count(codes)
+}
+
+/// Gives the column value of the key version of the sealed secret of `totp` (CRY-3).
+fn key_version(totp: &StoredTotp) -> Result<i64, StoreError> {
+    let version = totp.secret.key_version().ok_or(StoreError::InvalidRow)?;
+    Ok(i64::from(version))
 }
 
 /// Gives the column value of a time step.

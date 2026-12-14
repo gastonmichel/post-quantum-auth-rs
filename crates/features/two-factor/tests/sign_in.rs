@@ -352,3 +352,113 @@ fn tfa_7_a_secret_under_a_missing_key_is_a_server_error_and_not_a_wrong_answer()
     assert!(now_or_never(activated).unwrap().unwrap());
     six_server_errors(&world, &secret, user);
 }
+
+/// A world whose key ring has the fixture key as version 1 and a new key as version 2. The
+/// version 2 is the current version (CRY-3).
+fn rotated_world() -> (World, world::double::Hooked) {
+    let double = std::sync::OnceLock::new();
+    let world = World::with_store(
+        |ports| {
+            double
+                .get_or_init(|| world::double::Hooked::new(ports.store.clone()))
+                .clone()
+        },
+        |builder| {
+            let old = pqauth_testkit::fixtures::root_key();
+            let new = (2, pqauth_types::Secret::new(vec![0x43; 32]));
+            builder.keyring(pqauth_core::Keyring::new([old, new]).unwrap())
+        },
+    );
+    let double = double.get().unwrap().clone();
+    (world, double)
+}
+
+/// Gives the row of `user` with the secret `secret` (base32) sealed under the version 1.
+fn sealed_under_version_1(
+    double: &world::double::Hooked,
+    user: pqauth_types::UserId,
+    secret: &str,
+) -> pqauth_two_factor::store::StoredTotp {
+    use pqauth_crypto::seal::{self, SealPurpose};
+    use pqauth_two_factor::store::TwoFactorStore as _;
+
+    let mut row = now_or_never(double.inner.find_totp(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let key = pqauth_two_factor::base32::decode(secret).unwrap();
+    row.secret = seal::seal(
+        &pqauth_testkit::fixtures::keyring(),
+        SealPurpose::TotpSeed,
+        user.to_string().as_bytes(),
+        &key,
+        &pqauth_testkit::FakeEntropy::with_seed(5),
+    )
+    .unwrap();
+    assert_eq!(row.secret.key_version(), Some(1));
+    row
+}
+
+fn stored_version(double: &world::double::Hooked, user: pqauth_types::UserId) -> Option<u32> {
+    use pqauth_two_factor::store::TwoFactorStore as _;
+
+    let row = now_or_never(double.inner.find_totp(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    row.secret.key_version()
+}
+
+#[test]
+fn cry_3_tfa_3_a_sign_in_seals_an_old_secret_again_with_the_current_key() {
+    use pqauth_two_factor::store::{TotpStatus, TwoFactorStore as _};
+
+    let (world, double) = rotated_world();
+    let user = world.user(1);
+    let (secret, _) = world.enrolled(user);
+    let mut row = sealed_under_version_1(&double, user, &secret);
+    row.status = TotpStatus::Pending;
+    let step = row.last_step.unwrap();
+    let earlier = pqauth_types::Timestamp::from_unix_micros(0).unwrap();
+    let store = &double.inner;
+    assert!(now_or_never(store.delete_totp(user)).unwrap().unwrap());
+    assert!(
+        now_or_never(store.write_pending_totp(&row))
+            .unwrap()
+            .unwrap()
+    );
+    let activated = store.activate_totp(&row, step, world.now(), earlier, &[]);
+    assert!(now_or_never(activated).unwrap().unwrap());
+    assert_eq!(stored_version(&double, user), Some(1));
+    let (id, mut browser) = world.pending(user);
+    let response = world.verify(&mut browser, id, &totp_answer(&world.code(&secret)));
+    assert_eq!(response.status(), 200, "{}", text(&response));
+    assert_eq!(stored_version(&double, user), Some(2));
+    // The new seal opens: the next code of the same secret is valid.
+    world.advance(Duration::from_secs(totp::STEP_SECONDS));
+    let (id, mut browser) = world.pending(user);
+    let response = world.verify(&mut browser, id, &totp_answer(&world.code(&secret)));
+    assert_eq!(response.status(), 200, "{}", text(&response));
+}
+
+#[test]
+fn cry_3_tfa_3_a_confirmation_seals_an_old_secret_again_with_the_current_key() {
+    use pqauth_two_factor::store::TwoFactorStore as _;
+
+    let (world, double) = rotated_world();
+    let user = world.user(1);
+    let mut browser = world.session_browser(user, 1);
+    let response = browser.post(&world, "/v1/two-factor/totp/enroll", "{}");
+    let secret = json(&response)["secret"].as_str().unwrap().to_owned();
+    assert_eq!(stored_version(&double, user), Some(2));
+    let row = sealed_under_version_1(&double, user, &secret);
+    assert!(
+        now_or_never(double.inner.write_pending_totp(&row))
+            .unwrap()
+            .unwrap()
+    );
+    let body = serde_json::json!({"code": world.code(&secret)}).to_string();
+    let response = browser.post(&world, "/v1/two-factor/totp/confirm", &body);
+    assert_eq!(response.status(), 200, "{}", text(&response));
+    assert_eq!(stored_version(&double, user), Some(2));
+}

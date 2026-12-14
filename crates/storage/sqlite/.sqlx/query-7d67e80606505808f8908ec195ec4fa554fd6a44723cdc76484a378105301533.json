@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Records the last accepted time step of an active TOTP factor (TFA-3). The statement\n-- changes the row only for the examined enrollment, if the step is later than the stored\n-- step and the principal is not deleted. Thus the server accepts each step one time only\n-- (STO-19). It writes the secret again, sealed under the current key (CRY-3).\n-- Parameters: ? the step, ? the sealed secret, ? its key version, ? the user, ? the\n-- enrollment, ? the step.\nUPDATE pqauth_totp\nSET last_step = ?, secret = ?, sealed_key_version = ?\nWHERE user_id = ?\n    AND status = 'active'\n    AND enrollment_id = ?\n    AND (last_step IS NULL OR last_step < ?)\n    AND user_id IN (SELECT id FROM pqauth_principals WHERE deleted_at IS NULL)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "7d67e80606505808f8908ec195ec4fa554fd6a44723cdc76484a378105301533"
+}
