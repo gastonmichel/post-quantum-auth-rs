@@ -36,7 +36,7 @@ pub mod token;
 
 pub use ct::ct_eq;
 pub use invalid::Invalid;
-pub use keyring::{Keyring, KeyringError, MIN_ROOT_KEY_LEN, RootKey};
+pub use keyring::{Keyring, KeyringError, MIN_ROOT_KEY_LEN, RootKey, generate_root_key};
 #[cfg(feature = "os-entropy")]
 pub use os_entropy::OsEntropy;
 pub use suite::Suite;

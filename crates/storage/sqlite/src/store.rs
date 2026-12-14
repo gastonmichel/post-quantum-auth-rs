@@ -2,6 +2,10 @@
 
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
+/// The statement that starts a transaction of the store. The plan of the runner also
+/// prints it (PLT-3, STO-7).
+pub(crate) const TRANSACTION_BEGIN: &str = include_str!("../sql/kernel/transaction_begin.sql");
+
 /// The kernel repository traits on SQLite (STO-2).
 ///
 /// The application makes the pool. Each connection of the pool must enforce foreign
@@ -22,8 +26,6 @@ impl SqliteStore {
     ///
     /// A batch of STO-2 and each step of the migration runner use it.
     pub(crate) async fn begin(&self) -> Result<Transaction<'static, Sqlite>, sqlx::Error> {
-        self.pool
-            .begin_with(include_str!("../sql/kernel/transaction_begin.sql"))
-            .await
+        self.pool.begin_with(TRANSACTION_BEGIN).await
     }
 }

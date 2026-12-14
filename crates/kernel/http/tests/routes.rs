@@ -420,6 +420,29 @@ fn ses_5_reauthenticate_with_a_method_that_has_no_verifier_fails_validation() {
     expect_problem(&response, 422, "validation_failed");
 }
 
+#[test]
+fn api_10_ses_5_reauthenticate_declares_invalid_credentials_for_a_wrong_answer() {
+    let world = World::new();
+    let mut browser = world.signed_in(world.user(1));
+    let response = browser.send(
+        &world,
+        Method::POST,
+        "/v1/reauthenticate",
+        r#"{"method":"totp","code":"000000"}"#,
+    );
+    // The factor verifier refuses the answer (SES-5).
+    expect_problem(&response, 401, "invalid_credentials");
+    let route = pqauth_core::kernel_routes::KERNEL_ROUTES
+        .iter()
+        .find(|route| route.path == "/v1/reauthenticate")
+        .unwrap();
+    let declared = (route.describe)().errors;
+    assert!(
+        declared.contains(&pqauth_core::ErrorCode::InvalidCredentials),
+        "{declared:?}"
+    );
+}
+
 // POST /v1/challenges/{id}/verify (API-7)
 
 /// Starts a sign-in that asks for a TOTP code. Gives the browser and the challenge identifier.

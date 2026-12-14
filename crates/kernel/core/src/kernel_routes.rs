@@ -166,6 +166,7 @@ pub static KERNEL_ROUTES: [Route; 10] = [
                     ErrorCode::RateLimited,
                 ],
             )
+            .issues_session()
         },
     ),
     route::<VerifyChallenge>(
@@ -179,6 +180,7 @@ pub static KERNEL_ROUTES: [Route; 10] = [
                 "Answers a pending challenge with a factor.",
                 VERIFY_ERRORS,
             )
+            .issues_session()
         },
     ),
     route::<DenySignIn>(

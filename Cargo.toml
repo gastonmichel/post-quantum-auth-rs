@@ -19,6 +19,7 @@ members = [
     "crates/adapters/workers",
     "crates/adapters/axum",
     "crates/pqauth",
+    "crates/tools/cli",
     "crates/tools/testkit",
     "crates/tools/xtask",
     "crates/features/two-factor",

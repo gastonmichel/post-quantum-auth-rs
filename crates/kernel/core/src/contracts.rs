@@ -108,6 +108,16 @@ pub trait Listener: MaybeSend + MaybeSync {
     ) -> BoxFuture<'a, Result<(), AuthError>>;
 }
 
+/// A count of the rows of a feature that use a root key version (ARC-5, CRY-3).
+///
+/// Each feature that stores a value under a root key version registers this
+/// contract. Examples are a sealed blob and a keyed MAC. The command
+/// `auth keys status` adds the counts of all features.
+pub trait KeyUse: MaybeSend + MaybeSync {
+    /// Gives the count of rows of this feature that use the root key `version`.
+    fn count<'a>(&'a self, cx: &'a Cx<'a>, version: u32) -> BoxFuture<'a, Result<u64, AuthError>>;
+}
+
 /// A user who passed a first factor (ARC-5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -222,6 +232,7 @@ pub struct Contracts {
     credential_locks: Vec<Arc<dyn CredentialLock>>,
     listeners: Vec<Arc<dyn Listener>>,
     second_factor_statuses: Vec<Arc<dyn SecondFactorStatus>>,
+    key_uses: Vec<Arc<dyn KeyUse>>,
 }
 
 impl Contracts {
@@ -253,6 +264,11 @@ impl Contracts {
     /// Registers a listener.
     pub fn listener(&mut self, listener: Arc<dyn Listener>) {
         self.listeners.push(listener);
+    }
+
+    /// Registers a key use (CRY-3).
+    pub fn key_use(&mut self, key_use: Arc<dyn KeyUse>) {
+        self.key_uses.push(key_use);
     }
 
     /// Gives the sign-in gates, in the sequence of registration.
@@ -294,6 +310,12 @@ impl Contracts {
     /// Registers the value "the user has a second factor" of a feature (TFA-8).
     pub fn second_factor_status(&mut self, status: Arc<dyn SecondFactorStatus>) {
         self.second_factor_statuses.push(status);
+    }
+
+    /// Gives the key uses, in the sequence of registration.
+    #[must_use]
+    pub fn key_uses(&self) -> &[Arc<dyn KeyUse>] {
+        &self.key_uses
     }
 }
 

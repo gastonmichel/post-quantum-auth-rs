@@ -363,6 +363,31 @@ pub fn problem(response: &Response<Buffered>) -> (u16, String) {
     (response.status().as_u16(), code)
 }
 
+/// Gives the error codes that the description of the POST route `path` declares (API-10).
+pub fn declared(world: &World, path: &str) -> Vec<&'static str> {
+    let route = world
+        .auth
+        .routes()
+        .find(|route| route.path == path)
+        .unwrap();
+    (route.describe)()
+        .errors
+        .iter()
+        .map(|code| code.as_str())
+        .collect()
+}
+
+/// A world in which the breach checker fails, and the feature refuses the password then (CRD-7).
+pub fn breach_check_down() -> World {
+    World::with(
+        |mut config| {
+            config.reject_on_breach_check_failure = true;
+            config
+        },
+        |builder| builder.breach_checker(pqauth_testkit::FakeBreachChecker::failing()),
+    )
+}
+
 /// The hook of [`Hooked`]: it gets the memory store and the user.
 pub type PasswordHook = Box<dyn Fn(&pqauth_testkit::MemoryStore, UserId) + Send + Sync + 'static>;
 
@@ -545,6 +570,13 @@ impl CredentialStore for Hooked {
         }
         self.inner
             .complete_password_reset(challenge, user, password, now)
+    }
+
+    fn count_passwords_with_pepper_version(
+        &self,
+        version: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        self.inner.count_passwords_with_pepper_version(version)
     }
 
     fn complete_password_change<'a>(

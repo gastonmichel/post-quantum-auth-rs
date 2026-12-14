@@ -10,6 +10,11 @@ publish = false
 
 [dependencies]
 serde_json.workspace = true
+# `cargo xtask openapi` makes the document from the route table of each feature (API-10).
+pqauth-credentials.workspace = true
+pqauth-two-factor.workspace = true
+pqauth-http = { path = "../../kernel/http" }
+pqauth-testkit.workspace = true
 
 # The workspace tests run the store crates with each feature on (STO-2).
 [dev-dependencies]

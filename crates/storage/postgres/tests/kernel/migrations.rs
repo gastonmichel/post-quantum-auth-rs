@@ -5,7 +5,7 @@ use pqauth_store_sql::{Migration, MigrationDriver as _, MigrationError};
 use pqauth_types::Timestamp;
 use sqlx::{Executor as _, PgPool, Row as _};
 
-use crate::support::{TestDatabase, run};
+use crate::support::{TestDatabase, TestRole, run};
 
 /// The committed description of the schema that the migrations make (QA-12).
 const SCHEMA_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/schema.txt");
@@ -127,6 +127,55 @@ fn sto_7_a_migration_that_fails_has_no_effect() {
 }
 
 #[test]
+fn plt_3_sto_16_the_plan_on_a_plain_connection_puts_the_tables_into_the_schema_of_the_setting() {
+    let database = TestDatabase::empty("plt_3_plan_schema");
+    let reference = TestDatabase::empty("plt_3_plan_reference");
+    run(async {
+        // The operator sets the search path of the role of pqauth (STO-16).
+        let store = PgStore::new(database.pool_with_search_path("auth").await)
+            .schema("auth")
+            .unwrap();
+        let pending: Vec<&Migration> = MIGRATIONS.iter().collect();
+        let script = store.plan_script(&pending, now());
+        // The plan writes nothing. An external tool runs it on a plain connection,
+        // with the default search path.
+        let plain = database.pool().await;
+        assert_eq!(describe(&plain, "auth").await, "");
+        sqlx::raw_sql(sqlx::AssertSqlSafe(script))
+            .execute(&plain)
+            .await
+            .unwrap();
+        assert_eq!(store.check().await, Ok(()));
+        assert_eq!(store.migrate(now()).await, Ok(0));
+        PgStore::new(reference.pool().await)
+            .migrate(now())
+            .await
+            .unwrap();
+        assert_eq!(
+            describe(&plain, "auth").await,
+            describe(&reference.pool().await, "public").await
+        );
+        assert_eq!(describe(&plain, "public").await, "");
+    });
+}
+
+#[test]
+fn plt_3_sto_7_the_plan_on_a_plain_connection_gives_the_database_that_migrate_gives() {
+    let database = TestDatabase::empty("plt_3_plan");
+    run(async {
+        let pool = database.pool().await;
+        let store = PgStore::new(pool.clone());
+        let pending: Vec<&Migration> = MIGRATIONS.iter().collect();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(store.plan_script(&pending, now())))
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(store.check().await, Ok(()));
+        assert_eq!(store.migrate(now()).await, Ok(0));
+    });
+}
+
+#[test]
 fn sto_16_with_a_schema_setting_the_tables_go_into_the_schema() {
     let database = TestDatabase::empty("sto_16_schema");
     let reference = TestDatabase::empty("sto_16_reference");
@@ -145,6 +194,44 @@ fn sto_16_with_a_schema_setting_the_tables_go_into_the_schema() {
             describe(&reference.pool().await, "public").await
         );
         assert_eq!(describe(&pool, "public").await, "");
+    });
+}
+
+#[test]
+fn sto_16_migrate_creates_the_schema_of_the_setting_if_it_does_not_exist() {
+    let database = TestDatabase::empty("sto_16_create");
+    let reference = TestDatabase::empty("sto_16_create_reference");
+    run(async {
+        let pool = database.pool().await;
+        let store = PgStore::new(pool.clone()).schema("auth_new").unwrap();
+        assert_eq!(store.migrate(now()).await, Ok(MIGRATIONS.len()));
+        PgStore::new(reference.pool().await)
+            .migrate(now())
+            .await
+            .unwrap();
+        assert_eq!(
+            describe(&pool, "auth_new").await,
+            describe(&reference.pool().await, "public").await
+        );
+        assert_eq!(describe(&pool, "public").await, "");
+    });
+}
+
+#[test]
+fn sto_16_migrate_succeeds_for_a_role_that_cannot_create_a_schema_when_the_schema_exists() {
+    // The role drops after the database, because its tables are in the database.
+    let role = TestRole::create("sto_16_role");
+    let database = TestDatabase::empty("sto_16_role");
+    run(async {
+        let admin = database.pool().await;
+        let grant = format!("CREATE SCHEMA auth AUTHORIZATION {}", role.name());
+        admin.execute(sqlx::AssertSqlSafe(grant)).await.unwrap();
+        let pool = database.pool_as(&role).await;
+        // The role cannot create a schema in the database.
+        assert!(pool.execute("CREATE SCHEMA other").await.is_err());
+        let store = PgStore::new(pool).schema("auth").unwrap();
+        assert_eq!(store.migrate(now()).await, Ok(MIGRATIONS.len()));
+        assert_ne!(describe(&admin, "auth").await, "");
     });
 }
 

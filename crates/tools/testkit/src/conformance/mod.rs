@@ -181,6 +181,7 @@ pub const CREDENTIAL_CASES: &[&str] = &[
     "sto_18_a_password_with_null_columns_reads_back_with_none",
     "sto_3_a_user_with_password_and_a_duplicate_address_writes_nothing",
     "sto_19_find_password_gives_none_for_a_deleted_user",
+    "cry_3_count_passwords_with_pepper_version_counts_the_rows_of_the_version",
     "sto_14_deleting_the_principal_deletes_the_password",
     "crd_6_create_password_writes_only_a_first_password",
     "ses_11_require_password_reset_keeps_the_first_mark",
