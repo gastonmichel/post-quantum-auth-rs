@@ -7,7 +7,7 @@ use pqauth_core::{
 };
 
 use super::ConformanceStore;
-use super::fixtures::{at, challenge, digest, given_user, password, rows, session};
+use super::fixtures::{at, challenge, digest, given_user, password, rows, session, user_id};
 
 /// STO-9: a session is expired at its idle limit or at its absolute limit. One call
 /// deletes at most `limit` expired sessions, and never a live session.
@@ -97,4 +97,27 @@ pub async fn sto_9_delete_expired_counters_deletes_at_most_the_limit_and_no_coun
     assert!(!case.counter_exists("a").await);
     assert!(!case.counter_exists("b").await);
     assert!(case.counter_exists("c").await);
+}
+
+/// STO-9, STO-19: the list gives the users that were deleted before a time, in the
+/// sequence of their identifiers, after the cursor, and at most `limit`. An active user
+/// and a user that was deleted at that time or later are not in the list.
+pub async fn sto_9_list_deleted_users_gives_at_most_the_limit_after_the_cursor<
+    S: ConformanceStore,
+>(
+    case: S,
+) {
+    let store = case.store();
+    for n in 1..=5 {
+        given_user(store, n).await;
+    }
+    case.mark_user_deleted(user_id(1), at(100)).await;
+    case.mark_user_deleted(user_id(2), at(599)).await;
+    case.mark_user_deleted(user_id(3), at(600)).await;
+    case.mark_user_deleted(user_id(5), at(0)).await;
+
+    let list = |after, limit| store.list_deleted_users(at(600), after, limit);
+    assert_eq!(list(None, 2).await, Ok(vec![user_id(1), user_id(2)]));
+    assert_eq!(list(Some(user_id(2)), 2).await, Ok(vec![user_id(5)]));
+    assert_eq!(list(Some(user_id(5)), 2).await, Ok(vec![]));
 }

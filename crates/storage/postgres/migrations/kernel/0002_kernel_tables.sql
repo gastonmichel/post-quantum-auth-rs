@@ -15,6 +15,10 @@ CREATE TABLE pqauth_principals (
     UNIQUE (id, kind)
 );
 
+-- The deleted principals, for the purge of the maintenance call (STO-9, STO-19). Most
+-- principals are not deleted. Thus the index holds only the deleted rows.
+CREATE INDEX pqauth_principals_deleted ON pqauth_principals (id) WHERE deleted_at IS NOT NULL;
+
 CREATE TABLE pqauth_users (
     id uuid PRIMARY KEY,
     kind text NOT NULL CHECK (kind = 'user'),

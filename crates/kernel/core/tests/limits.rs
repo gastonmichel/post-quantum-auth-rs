@@ -978,6 +978,15 @@ impl MaintenanceStore for NoUserLookup {
     ) -> BoxFuture<'_, Result<u64, StoreError>> {
         self.0.delete_expired_counters(now, limit)
     }
+
+    fn list_deleted_users(
+        &self,
+        before: Timestamp,
+        after: Option<UserId>,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<Vec<UserId>, StoreError>> {
+        self.0.list_deleted_users(before, after, limit)
+    }
 }
 
 #[test]

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Lists the users that were deleted before a time, in the sequence of their identifiers\n-- (STO-9, STO-19). The list starts after a cursor. Thus the maintenance call does not\n-- select again a user that it could not purge. The lowercase text form of a UUID has\n-- the sequence of its bytes. The partial index of the deleted principals serves this\n-- statement (STO-14).\n-- This statement reads deleted users. Thus it is in the list of exceptions.\n-- Parameters: ? the time, ? the identifier of the cursor or null two times, ? the\n-- maximum count of rows.\nSELECT pr.id\nFROM pqauth_principals AS pr\nWHERE pr.kind = 'user' AND pr.deleted_at < ? AND (? IS NULL OR pr.id > ?)\nORDER BY pr.id\nLIMIT ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_principals",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ae8ef19bac009339335c1f7524c6074ce71e15eee3a8d36c3213578501949c18"
+}

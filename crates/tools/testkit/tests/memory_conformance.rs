@@ -100,4 +100,5 @@ pqauth_testkit::store_conformance! { harness;
     #[test] fn sto_9_delete_expired_sessions_deletes_at_most_the_limit_and_no_live_session;
     #[test] fn sto_9_delete_expired_challenges_deletes_at_most_the_limit_and_no_open_challenge;
     #[test] fn sto_9_delete_expired_counters_deletes_at_most_the_limit_and_no_counter_in_its_window;
+    #[test] fn sto_9_list_deleted_users_gives_at_most_the_limit_after_the_cursor;
 }

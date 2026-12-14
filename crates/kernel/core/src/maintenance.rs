@@ -5,7 +5,7 @@
 //! always enforces expiry when it reads a row. Thus if maintenance does not run, the
 //! cost is disk space, not security.
 
-use pqauth_types::Timestamp;
+use pqauth_types::{Timestamp, UserId};
 
 use crate::auth::Auth;
 use crate::error::AuthError;
@@ -72,4 +72,14 @@ pub trait MaintenanceStore: MaybeSend + MaybeSync {
         now: Timestamp,
         limit: u32,
     ) -> BoxFuture<'_, Result<u64, StoreError>>;
+
+    /// Gives the users that were deleted before `before`, in the sequence of their
+    /// identifiers (STO-19). The list starts after the user `after`, or at the first user
+    /// when `after` is `None`. It has at most `limit` users.
+    fn list_deleted_users(
+        &self,
+        before: Timestamp,
+        after: Option<UserId>,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<Vec<UserId>, StoreError>>;
 }

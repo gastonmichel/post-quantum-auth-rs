@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Lists the users that were deleted before a time, in the sequence of their identifiers\n-- (STO-9, STO-19). The list starts after a cursor. Thus the maintenance call does not\n-- select again a user that it could not purge. The partial index of the deleted\n-- principals serves this statement (STO-14).\n-- This statement reads deleted users. Thus it is in the list of exceptions.\n-- Parameters: $1 the time, $2 the identifier of the cursor or null, $3 the maximum\n-- count of rows.\nSELECT pr.id\nFROM pqauth_principals AS pr\nWHERE pr.kind = 'user' AND pr.deleted_at < $1 AND ($2::uuid IS NULL OR pr.id > $2)\nORDER BY pr.id\nLIMIT $3\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_principals",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f6acd1bde16fb54ac83769f80b707a8fab9bebb08ead7267dac088cc32107440"
+}
