@@ -182,7 +182,7 @@ fn aky_1_a_revocation_has_an_immediate_effect() {
 
 #[test]
 fn aky_1_a_key_is_refused_on_each_kind_of_session_route() {
-    let world = World::new();
+    let world = World::with_many_creations(|_| {});
     let client = world.client(1);
     let key = client.key(&world);
     let own = format!("/v1/api-keys/{}", key.id);
@@ -270,7 +270,7 @@ fn aky_1_the_server_writes_last_used_at_one_time_in_a_minute_at_maximum() {
 
 #[test]
 fn aky_1_the_count_of_the_active_keys_has_no_expired_key() {
-    let world = World::new();
+    let world = World::with_many_creations(|_| {});
     let client = world.client(1);
     client.key(&world);
     client.key(&world);

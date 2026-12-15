@@ -79,7 +79,7 @@ fn aky_1_the_list_has_the_keys_from_the_oldest_to_the_newest() {
 
 #[test]
 fn aky_1_a_name_has_1_to_100_characters() {
-    let world = World::new();
+    let world = World::with_many_creations(|_| {});
     let client = world.client(1);
     let create =
         |name: &str| client.post(&world, &json!({"name": name, "scopes": ["project:read"]}));
@@ -93,7 +93,7 @@ fn aky_1_a_name_has_1_to_100_characters() {
 
 #[test]
 fn aky_1_a_key_must_have_a_minimum_of_one_scope_in_the_form_resource_action() {
-    let world = World::new();
+    let world = World::with_many_creations(|_| {});
     let client = world.client(1);
     let create = |scopes: &[&str]| client.post(&world, &input(scopes));
     assert_eq!(create(&[]).field(), ("scopes", "required"));
@@ -182,7 +182,7 @@ fn aky_1_without_a_source_of_permissions_the_builder_gives_an_error() {
 
 #[test]
 fn aky_1_the_expiry_time_is_in_the_limits_of_the_configuration() {
-    let world = World::new();
+    let world = World::with_many_creations(|_| {});
     let client = world.client(1);
     let create = |expires_at: Timestamp| {
         let mut body = input(&["project:read"]);
@@ -230,7 +230,7 @@ fn aky_1_no_expiry_is_available_only_if_the_application_permits_it() {
 
 #[test]
 fn aky_1_an_owner_can_have_a_maximum_count_of_keys() {
-    let world = World::with(|config| config.max_keys = 2, |builder| builder);
+    let world = World::with_many_creations(|config| config.max_keys = 2);
     let client = world.client(1);
     let first = client.key(&world);
     client.key(&world);
@@ -396,7 +396,7 @@ fn aky_3_the_policy_of_the_kind_user_permits_only_the_user() {
 
 #[test]
 fn aky_3_an_unknown_principal_and_a_kind_with_no_policy_give_the_same_not_found() {
-    let world = World::new();
+    let world = World::with_many_creations(|_| {});
     let client = world.client(1);
     let owner = world.client(2);
     let kind_without_policy = world.organization(8);
@@ -542,6 +542,30 @@ fn aky_1_the_debug_form_of_the_response_of_the_creation_shows_no_secret() {
     let secret = Answer::of(&response).key().secret;
     let text = format!("{response:?}");
     assert!(!text.contains(&secret["pqk_".len()..]), "{text}");
+}
+
+#[test]
+fn arc_7_the_two_creation_routes_have_the_limit_of_the_class_send() {
+    for own in [true, false] {
+        let manager = fixtures::user_id(1);
+        let world = World::with(|_| {}, |builder| builder.feature(Organizations { manager }));
+        let client = world.client(1);
+        let path = if own {
+            String::from("/v1/api-keys")
+        } else {
+            format!("/v1/principals/{}/api-keys", world.organization(8))
+        };
+        let create = || client.send(&world, Method::POST, &path, &input(&["project:read"]));
+        // The class `send` permits 3 requests in one minute for one client address.
+        for _ in 0..3 {
+            assert_eq!(create().status, 200, "{path}");
+        }
+        assert_eq!(create().code(), (429, "rate_limited"), "{path}");
+        // The other routes of the feature send no message. They keep the class `default`.
+        assert_eq!(client.get(&world, &path).status, 200, "{path}");
+        world.advance(60);
+        assert_eq!(create().status, 200, "{path}");
+    }
 }
 
 #[test]

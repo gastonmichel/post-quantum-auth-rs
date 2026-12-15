@@ -14,6 +14,7 @@ use pqauth_api_keys::{ApiKeysConfig, ApiKeysFeature, PermissionsError, UserPermi
 use pqauth_core::contracts::{Bearer, Contracts, KeyOwner, KeyOwnerPolicy};
 use pqauth_core::events::AuditEvent;
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
+use pqauth_core::limits::{Limit, RateLimits};
 use pqauth_core::mail::OutboundEmail;
 use pqauth_core::operation::OperationId;
 use pqauth_core::ports::{BoxFuture, Clock as _};
@@ -192,6 +193,16 @@ impl World {
         configure: impl FnOnce(Builder) -> Builder,
     ) -> Self {
         Self::instance(TestPorts::new(), 1, Users::default(), change, configure)
+    }
+
+    /// Makes a world where one client address can create many keys in one minute (ARC-7).
+    pub fn with_many_creations(change: impl FnOnce(&mut ApiKeysConfig)) -> Self {
+        Self::with(change, |builder| {
+            builder.rate_limits(RateLimits {
+                send: Limit::new(100, Duration::from_mins(1)),
+                ..RateLimits::default()
+            })
+        })
     }
 
     /// Makes the instance `n` of a deployment. Each instance has its own entropy.

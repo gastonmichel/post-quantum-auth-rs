@@ -105,7 +105,7 @@ static ROUTES: [Route; 11] = [
         operation: CreateApiKey::ID,
         input: InputSource::Json,
         requires: Requirement::FreshSession,
-        rate_class: RateClass::Default,
+        rate_class: RateClass::Send,
         browser_only: false,
         describe: || {
             OperationDoc::of::<CreateApiKey>(
@@ -187,7 +187,7 @@ static ROUTES: [Route; 11] = [
         operation: CreatePrincipalApiKey::ID,
         input: InputSource::Json,
         requires: Requirement::FreshSession,
-        rate_class: RateClass::Default,
+        rate_class: RateClass::Send,
         browser_only: false,
         describe: || {
             OperationDoc::of::<CreatePrincipalApiKey>(
