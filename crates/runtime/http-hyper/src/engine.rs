@@ -6,7 +6,7 @@ use core::task::Poll;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
-use http::header::HOST;
+use http::header::{CONTENT_LENGTH, HOST, TRANSFER_ENCODING};
 use http::uri::Scheme;
 use http::{Method, Uri, Version};
 use hyper::body::Incoming;
@@ -61,6 +61,7 @@ impl<R: Resolve, T: Transport> Engine<R, T> {
     ) -> Result<OutboundResponse, HttpClientError> {
         let uri = https_uri(&req.url)?;
         validate_authority(&uri)?;
+        validate_headers(&uri, &req.headers)?;
         // One timeout over the lookup, the connection, TLS, the request and the body.
         tokio::time::timeout(self.timeout, self.exchange(uri, req))
             .await
@@ -199,8 +200,12 @@ fn request(
     } else {
         builder.uri(target.as_str()).header(HOST, host)
     };
+    // The client makes the `host` header (or `:authority` for HTTP/2) from the
+    // URL. A `host` header of the request is equal to it (`validate_headers`).
     for (name, value) in &req.headers {
-        builder = builder.header(name.as_str(), value.as_str());
+        if !name.eq_ignore_ascii_case(HOST.as_str()) {
+            builder = builder.header(name.as_str(), value.as_str());
+        }
     }
     builder
         .body(Full::new(req.body))
@@ -276,4 +281,29 @@ fn validate_authority(uri: &Uri) -> Result<(), HttpClientError> {
         Ok(0) | Err(_) => Err(HttpClientError::Transport),
         Ok(_) => Ok(()),
     }
+}
+
+/// Refuses a `Content-Length` or `Transfer-Encoding` header, and a `Host`
+/// header that is not the only one or not equal to the authority (ADP-7).
+///
+/// The comparison is exact. It does not ignore case or spaces, and it does not
+/// add or remove the port 443. A signed request (ADP-18) gives the authority of
+/// its URL as it is, thus it passes.
+fn validate_headers(uri: &Uri, headers: &[(String, String)]) -> Result<(), HttpClientError> {
+    let authority = uri.authority().ok_or(HttpClientError::Transport)?.as_str();
+    let mut hosts = 0_usize;
+    for (name, value) in headers {
+        if name.eq_ignore_ascii_case(CONTENT_LENGTH.as_str())
+            || name.eq_ignore_ascii_case(TRANSFER_ENCODING.as_str())
+        {
+            return Err(HttpClientError::Transport);
+        }
+        if name.eq_ignore_ascii_case(HOST.as_str()) {
+            hosts += 1;
+            if hosts > 1 || value != authority {
+                return Err(HttpClientError::Transport);
+            }
+        }
+    }
+    Ok(())
 }

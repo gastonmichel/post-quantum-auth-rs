@@ -18,6 +18,13 @@
 //!   configuration ([`pqauth_rt::UrlSource::Configuration`]), the client does
 //!   not do this check.
 //!
+//! The client makes the `Content-Length`, `Transfer-Encoding` and `Host`
+//! headers. It refuses a request that gives `Content-Length` or
+//! `Transfer-Encoding`. A request can give one `Host` header, for example for a
+//! signature (ADP-18). Its value must be equal to the authority of the URL, byte
+//! for byte. The client sends the host one time: in the `host` header for
+//! HTTP/1.1, and in `:authority` for HTTP/2.
+//!
 //! The client speaks HTTP/1.1 and HTTP/2. It sets the ALPN list of the TLS
 //! configuration to `h2` and `http/1.1`, and it speaks the protocol that the
 //! server selects. It has no cookies, no proxies and no automatic decompression.
