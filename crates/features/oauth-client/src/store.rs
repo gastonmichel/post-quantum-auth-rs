@@ -72,6 +72,9 @@ pub struct Identity {
     pub updated_at: Timestamp,
 }
 
+/// An identity and its scopes in alphabetical sequence.
+pub type IdentityWithScopes = (Identity, Vec<String>);
+
 /// The condition of a new identity of a user that exists (OAC-5). The store examines it in
 /// the statement that writes the row.
 #[derive(Debug, Clone, Copy)]
@@ -167,7 +170,7 @@ pub trait OAuthClientStore: MaybeSend + MaybeSync {
     fn list_identities(
         &self,
         user: UserId,
-    ) -> BoxFuture<'_, Result<Vec<(Identity, Vec<String>)>, StoreError>>;
+    ) -> BoxFuture<'_, Result<Vec<IdentityWithScopes>, StoreError>>;
 
     /// Deletes the identity `id` of `user`, with its scopes and its tokens (OAC-5, OAC-6).
     /// One batch (STO-3).

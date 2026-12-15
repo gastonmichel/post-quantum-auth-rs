@@ -204,9 +204,9 @@ impl OAuthClientStore for MemoryStore {
         let Some(row) = state.identities.get_mut(&identity.id) else {
             return ready(Ok(false));
         };
-        row.identity.email = identity.email.clone();
+        row.identity.email.clone_from(&identity.email);
         row.identity.email_verified = identity.email_verified;
-        row.identity.tokens = identity.tokens.clone();
+        row.identity.tokens.clone_from(&identity.tokens);
         row.identity.updated_at = identity.updated_at;
         row.scopes = sorted(scopes);
         row.refresh_until = None;

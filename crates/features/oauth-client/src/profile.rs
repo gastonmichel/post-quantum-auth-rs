@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-/// The longest subject in bytes. OpenID Connect has the same limit.
+/// The longest subject in bytes. `OpenID` Connect has the same limit.
 const MAX_SUBJECT: usize = 255;
 
 /// The longest display name in characters.
@@ -58,7 +58,7 @@ fn states(value: &Value, name: &str) -> bool {
     value.get(name) == Some(&Value::Bool(true))
 }
 
-/// The mapping of the standard claims of OpenID Connect: `sub`, `email`, `email_verified`,
+/// The mapping of the standard claims of `OpenID` Connect: `sub`, `email`, `email_verified`,
 /// `name` and `picture`. It is the default of a generic provider (OAC-4).
 #[must_use]
 pub fn standard_profile(profile: &Value, _emails: Option<&Value>) -> Option<Profile> {

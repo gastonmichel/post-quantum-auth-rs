@@ -14,13 +14,22 @@
     )
 )]
 
+mod callback;
+mod client;
 mod config;
+mod feature;
+pub mod identities;
 mod profile;
 mod provider;
+pub mod start;
 pub mod store;
+mod support;
+mod tokens;
 
 pub use config::{OAuthClientConfig, ProviderConfig};
+pub use feature::OAuthClient;
 pub use profile::{Profile, standard_profile, subject};
 pub use provider::{
     ClientAuthentication, DISCORD, GITHUB, ProfileMapping, ProviderDefinition, ResponseMode,
 };
+pub use tokens::{ProviderToken, ProviderTokens};

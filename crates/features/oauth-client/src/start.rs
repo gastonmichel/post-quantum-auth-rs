@@ -1,0 +1,252 @@
+//! `POST /v1/sign-in/oauth/{provider}` and `POST /v1/user/identities/{provider}/link`: the
+//! start of a flow (OAC-1, OAC-5).
+
+use core::time::Duration;
+
+use pqauth_codec::base64url;
+use pqauth_codec::form::encode_form;
+use pqauth_core::challenge::{Challenge, ChallengePurpose};
+use pqauth_core::operation::{ClientState, Operation, OperationId, Reply};
+use pqauth_core::sign_in::{OAUTH_FLOW_COOKIE, OAUTH_FLOW_POST_COOKIE};
+use pqauth_core::{AuthError, Cx, ErrorCode, Transport};
+use pqauth_crypto::digest::pkce_s256;
+use pqauth_crypto::seal::{self, SealPurpose};
+use pqauth_crypto::token;
+use pqauth_types::ChallengeId;
+use serde::{Deserialize, Serialize};
+
+use crate::config::{OAuthClientConfig, ProviderConfig};
+use crate::provider::ResponseMode;
+use crate::store::{LinkStart, OAuthClientStore, OAuthFlow};
+use crate::support::{after, internal, invalid, new_id, new_token, now};
+
+/// The lifetime of a flow (OAC-1). No setting changes it.
+pub const FLOW_LIFETIME: Duration = Duration::from_mins(10);
+
+/// The longest redirect target in bytes.
+const MAX_TARGET: usize = 2048;
+
+/// The longest login hint in bytes.
+const MAX_LOGIN_HINT: usize = 255;
+
+/// The start of a sign-in with a provider (OAC-1).
+#[derive(Debug)]
+pub struct StartSignIn;
+
+impl Operation for StartSignIn {
+    const ID: OperationId = OperationId::new("oauth_client.start_sign_in");
+    type Input = StartInput;
+    type Output = StartOutput;
+}
+
+/// The start of a link of a provider to the signed-in user (OAC-5).
+#[derive(Debug)]
+pub struct LinkIdentity;
+
+impl Operation for LinkIdentity {
+    const ID: OperationId = OperationId::new("oauth_client.link_identity");
+    type Input = StartInput;
+    type Output = StartOutput;
+}
+
+pqauth_core::described! {
+    /// The input of the two start routes.
+    #[derive(Debug, Deserialize)]
+    pub struct StartInput {
+        /// The target after a successful flow: a path of the application, or a URL of a
+        /// trusted origin (API-5).
+        pub redirect_to: String,
+        /// The target after a failed flow. The server adds the query `error=`.
+        pub error_redirect_to: String,
+        /// More scopes. Each one must be on the list of the configuration.
+        #[serde(default)]
+        pub scopes: Option<Vec<String>>,
+        /// The account that the provider shows first, for example an address.
+        #[serde(default)]
+        pub login_hint: Option<String>,
+    }
+}
+
+pqauth_core::described! {
+    /// The output of the two start routes.
+    #[derive(Serialize)]
+    pub struct StartOutput {
+        /// The URL of the provider. Send the browser to it.
+        pub authorization_url: String,
+    }
+}
+
+impl core::fmt::Debug for StartOutput {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        // POL-8: the query has the state.
+        f.debug_struct("StartOutput")
+            .field("authorization_url", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Gives the name of the flow cookie for the answer of the provider (API-4, OAC-1).
+pub(crate) fn flow_cookie(mode: ResponseMode) -> &'static str {
+    match mode {
+        ResponseMode::Query => OAUTH_FLOW_COOKIE,
+        ResponseMode::FormPost => OAUTH_FLOW_POST_COOKIE,
+    }
+}
+
+/// Starts a flow with the provider `provider` (OAC-1). `link` has the user and the session
+/// of an explicit link (OAC-5).
+///
+/// The function makes a random state, a random PKCE verifier and a random flow secret. The
+/// database gets the digests of the state and of the flow secret, and the sealed verifier.
+///
+/// # Errors
+///
+/// Returns `not_found` for an unknown provider, `handoff_required` for a client that is not
+/// a browser, `validation_failed` for a target that the rules do not permit, for a scope
+/// that is not on the list and for a long login hint, or an internal error.
+pub async fn start(
+    cx: &Cx<'_>,
+    config: &OAuthClientConfig,
+    store: &dyn OAuthClientStore,
+    provider: &str,
+    input: StartInput,
+    link: Option<LinkStart>,
+) -> Result<Reply<StartOutput>, AuthError> {
+    let auth = cx.auth();
+    let Some(provider) = config.provider(provider) else {
+        return Err(AuthError::new(ErrorCode::NotFound));
+    };
+    // OAC-1: the cookie binds the flow to a browser. A different client has no cookie.
+    if cx.caller().transport != Transport::Cookie {
+        return Err(AuthError::new(ErrorCode::HandoffRequired));
+    }
+    let policy = config.redirect_policy(auth.base_url());
+    let target = |text: &str, field| {
+        let validated = policy
+            .validate(text)
+            .ok()
+            .filter(|_| text.len() <= MAX_TARGET);
+        validated
+            .map(|target| target.as_str().to_owned())
+            .ok_or_else(|| invalid(field))
+    };
+    let redirect_to = target(&input.redirect_to, "redirect_to")?;
+    let error_redirect_to = target(&input.error_redirect_to, "error_redirect_to")?;
+    let scopes = scopes(provider, input.scopes.as_deref().unwrap_or_default())?;
+    if input
+        .login_hint
+        .as_ref()
+        .is_some_and(|hint| hint.len() > MAX_LOGIN_HINT)
+    {
+        return Err(invalid("login_hint"));
+    }
+
+    let now = now(auth)?;
+    let (state, verifier, binding) = (new_token(auth)?, new_token(auth)?, new_token(auth)?);
+    let id = new_id(auth, now, ChallengeId::new)?;
+    let sealed = seal::seal(
+        auth.keyring(),
+        SealPurpose::OAuthTokens,
+        id.to_string().as_bytes(),
+        verifier.expose_secret().as_bytes(),
+        auth.entropy(),
+    )
+    .map_err(|_| internal())?;
+    let challenge = Challenge {
+        id,
+        purpose: ChallengePurpose::OAuthState,
+        user_id: None,
+        secret_digest: Some(token::digest(&state)),
+        attempts: 0,
+        max_attempts: 1,
+        created_at: now,
+        expires_at: after(now, FLOW_LIFETIME)?,
+        consumed_at: None,
+        denied_after_sign_in: None,
+    };
+    let flow = OAuthFlow {
+        provider: provider.definition.id.clone().into_owned(),
+        verifier: sealed,
+        binding_digest: token::digest(&binding),
+        redirect_to,
+        error_redirect_to,
+        link,
+    };
+    store.create_flow(&challenge, &flow).await?;
+
+    let url = authorization_url(
+        provider,
+        &config.redirect_uri(auth.base_url(), &provider.definition.id),
+        &scopes.join(" "),
+        state.expose_secret(),
+        &base64url::encode(&pkce_s256(verifier.expose_secret())),
+        input.login_hint.as_deref(),
+    );
+    let mut reply = Reply::new(StartOutput {
+        authorization_url: url,
+    });
+    reply.effects.client_state.push(ClientState {
+        name: flow_cookie(provider.definition.response_mode),
+        value: Some(binding.expose_secret().to_owned()),
+        max_age: FLOW_LIFETIME,
+    });
+    Ok(reply)
+}
+
+/// Gives the scopes of the request: the scopes of the configuration and the permitted scopes
+/// that the client asks for (OAC-4).
+fn scopes<'a>(
+    provider: &'a ProviderConfig,
+    asked: &'a [String],
+) -> Result<Vec<&'a str>, AuthError> {
+    let mut scopes = provider.requested_scopes();
+    for scope in asked {
+        if scopes.contains(&scope.as_str()) {
+            continue;
+        }
+        if !provider.optional_scopes.contains(scope) {
+            return Err(invalid("scopes"));
+        }
+        scopes.push(scope);
+    }
+    Ok(scopes)
+}
+
+/// Makes the URL of the authorization request with PKCE S256 (OAC-1, RFC 7636).
+fn authorization_url(
+    provider: &ProviderConfig,
+    redirect_uri: &str,
+    scope: &str,
+    state: &str,
+    code_challenge: &str,
+    login_hint: Option<&str>,
+) -> String {
+    let definition = &provider.definition;
+    let mut fields = vec![
+        ("response_type", "code"),
+        ("client_id", provider.client_id.as_str()),
+        ("redirect_uri", redirect_uri),
+        ("state", state),
+        ("code_challenge", code_challenge),
+        ("code_challenge_method", "S256"),
+    ];
+    if !scope.is_empty() {
+        fields.push(("scope", scope));
+    }
+    if definition.response_mode == ResponseMode::FormPost {
+        fields.push(("response_mode", "form_post"));
+    }
+    if let (Some(name), Some(hint)) = (&definition.login_hint_parameter, login_hint) {
+        fields.push((name, hint));
+    }
+    let separator = if definition.authorization_url.contains('?') {
+        '&'
+    } else {
+        '?'
+    };
+    format!(
+        "{}{separator}{}",
+        definition.authorization_url,
+        encode_form(fields)
+    )
+}

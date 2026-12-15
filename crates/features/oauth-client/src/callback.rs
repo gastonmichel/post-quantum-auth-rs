@@ -1,0 +1,625 @@
+//! `GET` and `POST /v1/oauth/callback/{provider}`: the end of a flow (OAC-1, OAC-5, OAC-8).
+//!
+//! The callback always answers with a redirect. An error goes to the error target of the
+//! flow only after the server knows that the browser started the flow. Before that, it goes
+//! to the error page of the configuration. A text of the provider is never in the redirect.
+
+use core::time::Duration;
+
+use pqauth_codec::origin::{RedirectPolicy, RedirectTarget};
+use pqauth_core::challenge::ChallengePurpose;
+use pqauth_core::contracts::{Authenticated, KernelEvent};
+use pqauth_core::events::{Actor, Event, EventKind, Outcome, record};
+use pqauth_core::operation::{ClientState, Operation, OperationId, Reply};
+use pqauth_core::session::{AuthMethod, Strength};
+use pqauth_core::sessions::emit;
+use pqauth_core::sign_in::{SignInOutcome, complete_sign_in, sign_in_reply};
+use pqauth_core::store::StoreError;
+use pqauth_core::users::{NewUser, SignUpSource, create_user_with};
+use pqauth_core::{AuthError, Cx, ErrorCode, Transport};
+use pqauth_crypto::seal::{self, SealPurpose};
+use pqauth_crypto::token::{self, SecretToken, TokenKind};
+use pqauth_types::{ChallengeId, Email, IdentityId, Secret, Timestamp, UserId};
+use serde::Deserialize;
+
+use crate::client::{TokenAnswer, exchange_code, fetch_profile, unavailable};
+use crate::config::{OAuthClientConfig, ProviderConfig};
+use crate::profile::Profile;
+use crate::provider::ResponseMode;
+use crate::start::flow_cookie;
+use crate::store::{Identity, LinkGuard, LinkStart, OAuthClientStore, OAuthFlow};
+use crate::support::{SecretText, digest_matches, internal, new_id, now, parse_email};
+use crate::tokens::seal_tokens;
+
+/// The longest code in bytes.
+const MAX_CODE: usize = 4096;
+
+/// The callback of a provider that answers with a redirect (OAC-1).
+#[derive(Debug)]
+pub(crate) struct Callback;
+
+impl Operation for Callback {
+    const ID: OperationId = OperationId::new("oauth_client.callback");
+    type Input = CallbackInput;
+    type Output = ();
+}
+
+/// The callback of a provider that answers with a form (OAC-1).
+#[derive(Debug)]
+pub(crate) struct FormCallback;
+
+impl Operation for FormCallback {
+    const ID: OperationId = OperationId::new("oauth_client.form_callback");
+    type Input = CallbackInput;
+    type Output = ();
+}
+
+pqauth_core::described! {
+    /// The answer of the provider (RFC 6749, RFC 9207). The server ignores each other field.
+    #[derive(Debug, Deserialize)]
+    pub struct CallbackInput {
+        /// The state of the start.
+        #[serde(default)]
+        state: Option<SecretText>,
+        /// The authorization code.
+        #[serde(default)]
+        code: Option<SecretText>,
+        /// The issuer of the answer.
+        #[serde(default)]
+        iss: Option<String>,
+        /// The error code of the provider. The server never shows it.
+        #[serde(default)]
+        error: Option<SecretText>,
+    }
+}
+
+/// What the callback knows about the flow when an error occurs.
+#[derive(Default)]
+struct Progress {
+    /// The error target of the flow, after the browser showed the flow cookie.
+    error_target: Option<String>,
+    /// `true` after the claim of the flow. Then the cookie has no more use.
+    claimed: bool,
+}
+
+/// Completes a flow with the provider `provider` (OAC-1). `input` is `None` for an answer
+/// that does not decode, for example with two states.
+///
+/// # Errors
+///
+/// Returns an internal error only if the server cannot make a redirect. Each other error
+/// goes in the query `error=` of the redirect.
+pub(crate) async fn callback(
+    cx: &Cx<'_>,
+    config: &OAuthClientConfig,
+    store: &dyn OAuthClientStore,
+    provider: &str,
+    mode: ResponseMode,
+    input: Option<CallbackInput>,
+) -> Result<Reply<()>, AuthError> {
+    let policy = config.redirect_policy(cx.auth().base_url());
+    let flow = Flow {
+        cx,
+        config,
+        store,
+        policy: &policy,
+    };
+    let mut progress = Progress::default();
+    let mut reply = match flow.run(provider, mode, input, &mut progress).await {
+        Ok(reply) => reply,
+        Err(error) => {
+            let code = error.code();
+            let wanted = progress.error_target.and_then(|target| {
+                policy
+                    .validate(&with_query(&target, "error", code.as_str()))
+                    .ok()
+            });
+            let target = match wanted {
+                Some(target) => target,
+                None => policy
+                    .validate(&with_query(&config.error_page, "error", code.as_str()))
+                    .map_err(|_| internal())?,
+            };
+            redirect(target)
+        }
+    };
+    if progress.claimed {
+        reply.effects.client_state.push(ClientState {
+            name: flow_cookie(mode),
+            value: None,
+            max_age: Duration::ZERO,
+        });
+    }
+    Ok(reply)
+}
+
+fn redirect(target: RedirectTarget) -> Reply<()> {
+    let mut reply = Reply::new(());
+    reply.effects.redirect = Some(target);
+    reply
+}
+
+/// Adds `name=value` to the query of `target`, before the fragment.
+fn with_query(target: &str, name: &str, value: &str) -> String {
+    let (url, fragment) = match target.split_once('#') {
+        Some((url, fragment)) => (url, Some(fragment)),
+        None => (target, None),
+    };
+    let separator = if url.contains('?') { '&' } else { '?' };
+    let end = fragment.map_or_else(String::new, |text| format!("#{text}"));
+    format!("{url}{separator}{name}={value}{end}")
+}
+
+/// The answer of the provider for one person, after the profile request.
+struct Person {
+    subject: String,
+    email: Option<Email>,
+    /// `true` only with an address that the provider states as verified (OAC-5).
+    verified: bool,
+    name: Option<String>,
+    tokens: TokenAnswer,
+}
+
+struct Flow<'a> {
+    cx: &'a Cx<'a>,
+    config: &'a OAuthClientConfig,
+    store: &'a dyn OAuthClientStore,
+    policy: &'a RedirectPolicy,
+}
+
+impl Flow<'_> {
+    async fn run(
+        &self,
+        provider: &str,
+        mode: ResponseMode,
+        input: Option<CallbackInput>,
+        progress: &mut Progress,
+    ) -> Result<Reply<()>, AuthError> {
+        let provider = self
+            .config
+            .provider(provider)
+            .filter(|provider| provider.definition.response_mode == mode)
+            .ok_or_else(|| AuthError::new(ErrorCode::NotFound))?;
+        if self.cx.caller().transport != Transport::Cookie {
+            return Err(AuthError::new(ErrorCode::HandoffRequired));
+        }
+        let input = input.ok_or_else(|| AuthError::new(ErrorCode::ValidationFailed))?;
+        let (challenge, flow) = self.claim(mode, input.state.as_ref(), progress).await?;
+        // OAC-1: the state of one provider is not valid at the callback of a different
+        // provider. The flow is already consumed, thus a second attempt is not possible.
+        if flow.provider != provider.definition.id {
+            return Err(invalid_token());
+        }
+        // RFC 9207: the issuer check comes before each other value of the answer.
+        if let Some(issuer) = &provider.definition.issuer
+            && input.iss.as_deref() != Some(issuer)
+        {
+            return Err(invalid_token());
+        }
+        if let Some(error) = &input.error {
+            // The user can cancel at the provider. The text itself is never shown.
+            return Err(if error.0.expose_secret() == "access_denied" {
+                AuthError::new(ErrorCode::PermissionDenied)
+            } else {
+                unavailable()
+            });
+        }
+        let code = input
+            .code
+            .filter(|code| (1..=MAX_CODE).contains(&code.0.expose_secret().len()))
+            .ok_or_else(invalid_token)?;
+        // API-5: the rules can be different from the rules at the start.
+        let target = self
+            .policy
+            .validate(&flow.redirect_to)
+            .map_err(|_| AuthError::new(ErrorCode::ValidationFailed))?;
+        let person = self.person(provider, challenge, &flow, &code.0).await?;
+        if let Some(link) = flow.link {
+            self.link(provider, link, &person).await?;
+            return Ok(redirect(target));
+        }
+        let user = self.user(provider, &person).await?;
+        self.sign_in(user, target).await
+    }
+
+    /// Finds the flow of `state`, examines the flow cookie, and claims the flow (OAC-1).
+    async fn claim(
+        &self,
+        mode: ResponseMode,
+        state: Option<&SecretText>,
+        progress: &mut Progress,
+    ) -> Result<(ChallengeId, OAuthFlow), AuthError> {
+        let state = state
+            .and_then(|state| SecretToken::parse(TokenKind::OneTime, state.0.expose_secret()).ok())
+            .ok_or_else(invalid_token)?;
+        let (challenge, flow) = self
+            .store
+            .find_flow(&token::digest(&state))
+            .await?
+            .filter(|(challenge, _)| challenge.purpose == ChallengePurpose::OAuthState)
+            .ok_or_else(invalid_token)?;
+        let caller = self.cx.caller();
+        let cookie = match mode {
+            ResponseMode::Query => caller.oauth_flow.as_ref(),
+            ResponseMode::FormPost => caller.oauth_flow_post.as_ref(),
+        };
+        let cookie = cookie.map(|cookie| cookie.expose_secret().as_str());
+        // A state without the cookie of the same flow is a login CSRF. The flow stays open
+        // for its own browser.
+        if !digest_matches(cookie, &flow.binding_digest) {
+            return Err(AuthError::new(ErrorCode::WrongBrowser));
+        }
+        progress.error_target = Some(flow.error_redirect_to.clone());
+        let at = now(self.cx.auth())?;
+        let consumed = challenge.consumed_at.is_some();
+        if !consumed
+            && challenge.expires_at > at
+            && self
+                .cx
+                .auth()
+                .store()
+                .claim_challenge(challenge.id, at)
+                .await?
+        {
+            progress.claimed = true;
+            return Ok((challenge.id, flow));
+        }
+        Err(AuthError::new(if !consumed && challenge.expires_at <= at {
+            ErrorCode::ChallengeExpired
+        } else {
+            ErrorCode::ChallengeConsumed
+        }))
+    }
+
+    /// Exchanges the code and gets the profile (OAC-1, OAC-4).
+    async fn person(
+        &self,
+        provider: &ProviderConfig,
+        challenge: ChallengeId,
+        flow: &OAuthFlow,
+        code: &Secret<String>,
+    ) -> Result<Person, AuthError> {
+        let auth = self.cx.auth();
+        let verifier = seal::open(
+            auth.keyring(),
+            SealPurpose::OAuthTokens,
+            challenge.to_string().as_bytes(),
+            &flow.verifier,
+        )
+        .map_err(|_| internal())?;
+        let verifier = core::str::from_utf8(verifier.expose_secret()).map_err(|_| internal())?;
+        let redirect_uri = self
+            .config
+            .redirect_uri(auth.base_url(), &provider.definition.id);
+        let tokens = exchange_code(
+            auth,
+            provider,
+            code.expose_secret(),
+            verifier,
+            &redirect_uri,
+        )
+        .await?;
+        let profile: Profile = fetch_profile(auth, provider, &tokens.access).await?;
+        // OAC-8: a text that is not an address is the same as no address.
+        let email = profile.email.as_deref().and_then(parse_email);
+        Ok(Person {
+            subject: profile.subject,
+            verified: profile.email_verified && email.is_some(),
+            email,
+            name: profile.name,
+            tokens,
+        })
+    }
+
+    /// Makes the identity row `id` of `user`, with the sealed tokens (OAC-6).
+    fn identity(
+        &self,
+        provider: &ProviderConfig,
+        person: &Person,
+        id: IdentityId,
+        user: UserId,
+        at: Timestamp,
+    ) -> Result<Identity, AuthError> {
+        let tokens = provider
+            .store_tokens
+            .then(|| seal_tokens(self.cx.auth(), id, &person.tokens, None, at))
+            .transpose()?;
+        Ok(Identity {
+            id,
+            user_id: user,
+            provider: provider.definition.id.clone().into_owned(),
+            subject: person.subject.clone(),
+            email: person.email.clone(),
+            email_verified: person.verified,
+            tokens,
+            created_at: at,
+            updated_at: at,
+        })
+    }
+
+    /// Finds the identity of the person at the provider. Gives `None` for a deleted user.
+    async fn find(
+        &self,
+        provider: &ProviderConfig,
+        person: &Person,
+    ) -> Result<Option<Identity>, AuthError> {
+        Ok(self
+            .store
+            .find_identity(&provider.definition.id, &person.subject)
+            .await?)
+    }
+
+    /// Writes the new address and the new tokens of an identity that exists (OAC-6).
+    async fn refresh_identity(
+        &self,
+        provider: &ProviderConfig,
+        person: &Person,
+        found: &Identity,
+    ) -> Result<(), AuthError> {
+        let at = now(self.cx.auth())?;
+        let row = self.identity(provider, person, found.id, found.user_id, at)?;
+        let scopes = granted_scopes(provider, person);
+        if self.store.update_identity(&row, &scopes).await? {
+            Ok(())
+        } else {
+            // A different request unlinked the provider at the same time.
+            Err(AuthError::new(ErrorCode::AccountLinkRequired))
+        }
+    }
+
+    /// Gives the user of the person: the user of the identity, a user with the same verified
+    /// address, or a new user (OAC-5, OAC-8).
+    async fn user(&self, provider: &ProviderConfig, person: &Person) -> Result<UserId, AuthError> {
+        if let Some(found) = self.find(provider, person).await? {
+            self.refresh_identity(provider, person, &found).await?;
+            return Ok(found.user_id);
+        }
+        if let Some(email) = &person.email {
+            if let Some(user) = self.store.find_user_by_email(email).await? {
+                // OAC-5: the three conditions of an implicit link. Without them, a person
+                // with a false address could get the account of a different user.
+                let permitted =
+                    provider.trusted && person.verified && user.email_verified_at.is_some();
+                if !permitted {
+                    return Err(self
+                        .refuse(ErrorCode::AccountLinkRequired, Some(user.id))
+                        .await);
+                }
+                return self.link_by_address(provider, person, email, user.id).await;
+            }
+            // CRD-1: a deleted account keeps its address until the purge.
+            if let Some(user) = self.store.find_deleted_user_by_email(email).await? {
+                let event =
+                    Event::new(EventKind::SignUpForDeletedAccount, Outcome::Failure).subject(user);
+                record(self.cx, event).await;
+                return Err(AuthError::new(ErrorCode::AccountLinkRequired));
+            }
+        }
+        self.sign_up(provider, person).await
+    }
+
+    /// Links the identity to the user with the same verified address (OAC-5).
+    async fn link_by_address(
+        &self,
+        provider: &ProviderConfig,
+        person: &Person,
+        email: &Email,
+        user: UserId,
+    ) -> Result<UserId, AuthError> {
+        let auth = self.cx.auth();
+        let at = now(auth)?;
+        let row = self.identity(
+            provider,
+            person,
+            new_id(auth, at, IdentityId::new)?,
+            user,
+            at,
+        )?;
+        let scopes = granted_scopes(provider, person);
+        // The store examines the address again in the statement that writes the row.
+        let guard = LinkGuard::VerifiedEmail(email);
+        match self.store.link_identity(&row, &scopes, guard).await {
+            Ok(true) => {
+                self.linked(user).await;
+                Ok(user)
+            }
+            Ok(false) => Err(self
+                .refuse(ErrorCode::AccountLinkRequired, Some(user))
+                .await),
+            Err(StoreError::Constraint) => self.after_conflict(provider, person).await,
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Creates the user and the identity in one batch (ARC-13, OAC-8).
+    async fn sign_up(
+        &self,
+        provider: &ProviderConfig,
+        person: &Person,
+    ) -> Result<UserId, AuthError> {
+        if provider.require_email && !person.verified {
+            let code = if person.email.is_none() {
+                ErrorCode::EmailRequired
+            } else {
+                ErrorCode::EmailNotVerified
+            };
+            return Err(self.refuse(code, None).await);
+        }
+        let auth = self.cx.auth();
+        let at = now(auth)?;
+        let id = new_id(auth, at, IdentityId::new)?;
+        let new = NewUser {
+            // OAC-5, OAC-8: an address that nobody verified stays only on the identity. Thus
+            // no person can reserve the address of a different person.
+            email: person.email.clone().filter(|_| person.verified),
+            email_verified: person.verified,
+            name: person.name.clone(),
+        };
+        // The seal of the tokens does not depend on the user. Thus it can fail before the write.
+        let row = self.identity(provider, person, id, placeholder_user(at)?, at)?;
+        let scopes = granted_scopes(provider, person);
+        let store = self.store;
+        let created = create_user_with(self.cx, new, SignUpSource::SignUp, |user, at| async move {
+            let row = Identity {
+                user_id: user.id,
+                ..row
+            };
+            store
+                .create_user_with_identity(&user, &row, &scopes, at)
+                .await
+        })
+        .await;
+        match created {
+            Ok(user) => {
+                if user.email_verified_at.is_some() {
+                    emit(self.cx, &KernelEvent::EmailVerified(user.id)).await;
+                }
+                Ok(user.id)
+            }
+            Err(error) if error.code() == ErrorCode::AlreadyExists => {
+                self.after_conflict(provider, person).await
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Gives the user after a constraint error: a concurrent callback of the same person
+    /// wrote the identity first, or the address or the identity belongs to a different user.
+    async fn after_conflict(
+        &self,
+        provider: &ProviderConfig,
+        person: &Person,
+    ) -> Result<UserId, AuthError> {
+        match self.find(provider, person).await? {
+            Some(found) => {
+                self.refresh_identity(provider, person, &found).await?;
+                Ok(found.user_id)
+            }
+            None => Err(self.refuse(ErrorCode::AccountLinkRequired, None).await),
+        }
+    }
+
+    /// Links the identity to the user who started the flow, if the session still exists
+    /// (OAC-5). The session of the browser at the callback has no effect.
+    async fn link(
+        &self,
+        provider: &ProviderConfig,
+        link: LinkStart,
+        person: &Person,
+    ) -> Result<(), AuthError> {
+        let auth = self.cx.auth();
+        let at = now(auth)?;
+        let sessions = auth.store().list_sessions(link.user_id, at).await?;
+        if !sessions
+            .iter()
+            .any(|(session, _)| session.id == link.session_id)
+        {
+            return Err(AuthError::new(ErrorCode::Unauthenticated));
+        }
+        if provider.require_email && person.email.is_none() {
+            return Err(AuthError::new(ErrorCode::EmailRequired));
+        }
+        let mut found = self.find(provider, person).await?;
+        if found.is_none() {
+            let id = new_id(auth, at, IdentityId::new)?;
+            let row = self.identity(provider, person, id, link.user_id, at)?;
+            let scopes = granted_scopes(provider, person);
+            let guard = LinkGuard::Session(link.session_id);
+            match self.store.link_identity(&row, &scopes, guard).await {
+                Ok(true) => {
+                    self.linked(link.user_id).await;
+                    return Ok(());
+                }
+                Ok(false) => return Err(AuthError::new(ErrorCode::Unauthenticated)),
+                Err(StoreError::Constraint) => found = self.find(provider, person).await?,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        match found.filter(|found| found.user_id == link.user_id) {
+            Some(found) => self.refresh_identity(provider, person, &found).await,
+            None => Err(AuthError::new(ErrorCode::AlreadyExists)),
+        }
+    }
+
+    /// Records the link of a provider to `user` (OAC-5). The callback has no session, thus
+    /// the actor comes from the flow.
+    async fn linked(&self, user: UserId) {
+        let event = Event::new(EventKind::IdentityLinked, Outcome::Success)
+            .actor(Actor::User(user))
+            .subject(user);
+        record(self.cx, event).await;
+    }
+
+    /// Records a refused sign-in, and gives its error.
+    async fn refuse(&self, code: ErrorCode, user: Option<UserId>) -> AuthError {
+        let mut event =
+            Event::new(EventKind::SignIn, Outcome::Failure).method(AuthMethod::Provider);
+        if let Some(user) = user {
+            event = event.subject(user);
+        }
+        record(self.cx, event).await;
+        AuthError::new(code)
+    }
+
+    /// Ends the sign-in through the kernel, with the strength `classical` (SES-4). A second
+    /// factor gives a redirect to the challenge page with the challenge identifier (API-7).
+    async fn sign_in(&self, user: UserId, target: RedirectTarget) -> Result<Reply<()>, AuthError> {
+        let attempt = Authenticated::new(user).method(AuthMethod::Provider, Strength::Classical);
+        let outcome = complete_sign_in(self.cx, attempt).await?;
+        let target = match &outcome {
+            SignInOutcome::ChallengeRequired { challenge, .. } => {
+                let page = &self.config.challenge_page;
+                self.policy
+                    .validate(&with_query(page, "challenge", &challenge.to_string()))
+                    .map_err(|_| internal())?
+            }
+            _ => target,
+        };
+        let mut effects = sign_in_reply(self.cx, outcome)?.effects;
+        effects.redirect = Some(target);
+        Ok(Reply { body: (), effects })
+    }
+}
+
+fn invalid_token() -> AuthError {
+    AuthError::new(ErrorCode::InvalidToken)
+}
+
+/// Gives the scopes that the provider granted. With no list in the answer, the provider
+/// granted the scopes of the request (RFC 6749, section 5.1).
+fn granted_scopes(provider: &ProviderConfig, person: &Person) -> Vec<String> {
+    person.tokens.scopes.clone().unwrap_or_else(|| {
+        let requested = provider.requested_scopes();
+        requested.into_iter().map(str::to_owned).collect()
+    })
+}
+
+/// Gives a user identifier for a row before the kernel makes the user. The batch replaces it.
+fn placeholder_user(at: Timestamp) -> Result<UserId, AuthError> {
+    UserId::new(at, [0; 10]).map_err(|_| internal())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn api_5_the_error_parameter_goes_in_the_query_before_the_fragment() {
+        let add = |target| with_query(target, "error", "x");
+        assert_eq!(add("/a"), "/a?error=x");
+        assert_eq!(add("/a?b=c"), "/a?b=c&error=x");
+        assert_eq!(add("/a#top"), "/a?error=x#top");
+        assert_eq!(add("/a?b=c#top?d"), "/a?b=c&error=x#top?d");
+    }
+
+    #[test]
+    fn pol_8_the_debug_form_of_the_callback_input_shows_no_secret() {
+        let input: CallbackInput = serde_json::from_str(
+            r#"{"state":"secret-1","code":"secret-2","iss":"https://idp.example","error":"secret-3"}"#,
+        )
+        .unwrap();
+        let text = format!("{input:?}");
+        assert!(text.contains("https://idp.example"), "{text}");
+        assert!(!text.contains("secret"), "{text}");
+    }
+}
