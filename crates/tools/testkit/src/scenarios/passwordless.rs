@@ -16,6 +16,7 @@ use pqauth_core::sign_in::CHALLENGE_COOKIE;
 use pqauth_core::user::User;
 use pqauth_core::{Auth, Caller, Cx, ErrorCode, Store};
 use pqauth_passwordless::email::{CompleteEmailSignIn, RequestEmailSignIn};
+use pqauth_passwordless::handoff::{ExchangeHandoff, StartHandoff};
 use pqauth_passwordless::store::PasswordlessStore;
 use pqauth_passwordless::{Passwordless, PasswordlessConfig};
 use pqauth_types::{Email, Secret, Timestamp};
@@ -296,4 +297,51 @@ where
     assert_eq!(reply["user"]["id"], user.id.to_string());
     assert_eq!(user.name.as_deref(), Some("Ada"));
     assert!(user.email_verified_at.is_some());
+}
+
+/// PWL-7: a browser signs in with a link and asks for a code. A second client exchanges the
+/// code for a session of its own. The code works one time, and only with a valid source
+/// session.
+pub async fn pwl_7_scenario_a_handoff_gives_a_session_to_a_second_client<S>(store: S)
+where
+    S: Store + PasswordlessStore + Clone,
+{
+    // The verifier and the challenge of RFC 7636, appendix B.
+    const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+    let world = World::new(store, PasswordlessConfig::default());
+    let user = world.unverified_user(1).await;
+    let mut browser = Browser::default();
+    let email = serde_json::json!({ "email": "user1@example.com" });
+    world.ask(&mut browser, email).await;
+    let token = token(&world.last_link().await);
+    world.open_link(&mut browser, &token).await.unwrap();
+
+    let start = serde_json::json!({ "code_challenge": CHALLENGE }).to_string();
+    let exchange = |reply: &serde_json::Value| {
+        serde_json::json!({ "code": reply["code"], "code_verifier": VERIFIER }).to_string()
+    };
+    let reply = world.call(&mut browser, StartHandoff::ID, &start).await;
+    let body = exchange(&reply.unwrap());
+    let mut client = Browser::default();
+    let reply = world.call(&mut client, ExchangeHandoff::ID, &body).await;
+    let reply = reply.unwrap();
+    assert_eq!(reply["status"], "complete");
+    assert_eq!(
+        reply["session"]["methods"],
+        serde_json::json!(["email_link", "handoff"])
+    );
+    let cx = Cx::resolve(&world.auth, client.caller()).await.unwrap();
+    assert_eq!(cx.session().unwrap().user.id, user.id);
+    let again = world.call(&mut client, ExchangeHandoff::ID, &body).await;
+    assert_eq!(again.err(), Some(ErrorCode::InvalidToken));
+
+    let reply = world.call(&mut browser, StartHandoff::ID, &start).await;
+    let body = exchange(&reply.unwrap());
+    let revoked = world.store.delete_sessions(user.id, None).await.unwrap();
+    assert_eq!(revoked.len(), 2);
+    let late = world.call(&mut client, ExchangeHandoff::ID, &body).await;
+    assert_eq!(late.err(), Some(ErrorCode::InvalidToken));
+    let sessions = world.store.list_sessions(user.id, world.now()).await;
+    assert_eq!(sessions, Ok(Vec::new()));
 }

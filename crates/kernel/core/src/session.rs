@@ -34,6 +34,8 @@ pub enum AuthMethod {
     EmailLink,
     /// A sign-in through a provider.
     Provider,
+    /// A session handoff (PWL-7). It proves no presence of the user.
+    Handoff,
 }
 
 impl Describe for AuthMethod {

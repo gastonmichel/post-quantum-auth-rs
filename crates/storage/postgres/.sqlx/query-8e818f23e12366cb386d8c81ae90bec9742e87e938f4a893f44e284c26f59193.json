@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes the earlier handoff code of a session (PWL-7). The foreign key deletes its flow\n-- row (STO-14). The batch of replace_handoff runs it before it writes the new code.\n-- Parameters: $1 the session.\nDELETE FROM pqauth_challenges\nWHERE id IN (SELECT h.challenge_id FROM pqauth_handoffs AS h WHERE h.session_id = $1)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8e818f23e12366cb386d8c81ae90bec9742e87e938f4a893f44e284c26f59193"
+}

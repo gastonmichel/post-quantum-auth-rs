@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the handoff rows that a purge of a user removes (PWL-7, STO-2, STO-19). A row\n-- belongs to the user of its challenge. The kernel statement user_count_purge.sql first\n-- finds the deleted user.\n-- Parameters: ? the identifier of the user.\nSELECT count(*) AS \"handoffs!: i64\"\nFROM pqauth_handoffs AS h\nJOIN pqauth_challenges AS c ON c.id = h.challenge_id\nWHERE c.user_id = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "handoffs!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "44753de6805d894a8782d3f9542977f1f9bf0510812ee6955f81216f01706e7b"
+}

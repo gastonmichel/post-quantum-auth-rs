@@ -16,9 +16,11 @@ use crate::config::{MAX_LIFETIME, MIN_LIFETIME, PasswordlessConfig};
 use crate::email::{
     CompleteEmailSignIn, RequestEmailSignIn, complete_email_sign_in, request_email_sign_in,
 };
+use crate::handoff::{ExchangeHandoff, StartHandoff, exchange_handoff, start_handoff};
 use crate::store::PasswordlessStore;
 
-/// The passwordless feature: sign-in with an email link or an email code (PWL-1).
+/// The passwordless feature: sign-in with an email link or an email code (PWL-1), and the
+/// session handoff (PWL-7).
 pub struct Passwordless {
     config: PasswordlessConfig,
     store: Arc<dyn PasswordlessStore>,
@@ -34,7 +36,7 @@ impl Passwordless {
     }
 }
 
-static ROUTES: [Route; 2] = [
+static ROUTES: [Route; 4] = [
     Route {
         method: Method::Post,
         path: "/v1/sign-in/email",
@@ -77,6 +79,47 @@ static ROUTES: [Route; 2] = [
             .issues_session()
         },
     },
+    Route {
+        method: Method::Post,
+        path: "/v1/handoff",
+        operation: StartHandoff::ID,
+        input: InputSource::Json,
+        requires: Requirement::Session,
+        rate_class: RateClass::Token,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<StartHandoff>(
+                "Gives a single-use code that moves the session to a different context.",
+                &[
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::Unauthenticated,
+                    ErrorCode::RateLimited,
+                ],
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/handoff/exchange",
+        operation: ExchangeHandoff::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Token,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<ExchangeHandoff>(
+                "Gives a new session for a handoff code and its PKCE verifier.",
+                &[
+                    ErrorCode::InvalidToken,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::RateLimited,
+                    // ARC-8: the hook of a new session can fail.
+                    ErrorCode::HookUnavailable,
+                ],
+            )
+            .issues_session()
+        },
+    },
 ];
 
 impl Feature for Passwordless {
@@ -113,6 +156,8 @@ impl Feature for Passwordless {
                         complete_email_sign_in(cx, &self.config, store, decode(input)?).await?;
                     encode(reply)
                 }
+                StartHandoff::ID => encode(start_handoff(cx, store, decode(input)?).await?),
+                ExchangeHandoff::ID => encode(exchange_handoff(cx, store, decode(input)?).await?),
                 _ => Err(AuthError::new(ErrorCode::NotFound)),
             }
         })

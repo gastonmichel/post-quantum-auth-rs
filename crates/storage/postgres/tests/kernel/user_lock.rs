@@ -1,0 +1,442 @@
+//! The sequence of the locks of the batches on Postgres (STO-3).
+//!
+//! A batch locks the user row before it locks a challenge, a pending email change or a
+//! session of the user. Two batches with different sequences can wait for each other. Then
+//! the database aborts one of them.
+//!
+//! Each test holds the row of the challenge 1. The first batch locks the user row, and then
+//! it waits for the challenge 1. The second batch then starts and waits too. At the release
+//! of the challenge 1, the first batch locks the other rows of the user. If the second batch
+//! holds one of these rows, the two batches wait for each other.
+
+use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
+use pqauth_core::session::{
+    AuthMethod, MethodRecord, Session, SessionRows, SessionStore as _, Strength,
+};
+use pqauth_core::store::{StoreError, TokenDigest};
+use pqauth_core::user::{User, UserStore as _};
+use pqauth_store_postgres::PgStore;
+use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
+use sqlx::PgPool;
+use sqlx::types::Uuid;
+
+use crate::support::{TestDatabase, commit_when_connections_wait, run};
+
+fn at(seconds: i64) -> Timestamp {
+    Timestamp::from_unix_micros(1_796_460_191_000_000 + seconds * 1_000_000).unwrap()
+}
+
+fn session_id() -> SessionId {
+    SessionId::new(at(0), [1; 10]).unwrap()
+}
+
+fn challenge(n: u8, user: UserId, purpose: ChallengePurpose) -> Challenge {
+    Challenge {
+        id: ChallengeId::new(at(0), [n; 10]).unwrap(),
+        purpose,
+        user_id: Some(user),
+        secret_digest: Some(TokenDigest::from_bytes([n; 32])),
+        attempts: 0,
+        max_attempts: 5,
+        created_at: at(0),
+        expires_at: at(600),
+        consumed_at: None,
+        denied_after_sign_in: None,
+    }
+}
+
+/// The user and the session 1. Each test writes the challenge 1, which the first batch waits
+/// for. A statement that changes many challenges locks them in the sequence of the inserts.
+struct World {
+    pool: PgPool,
+    store: PgStore,
+    user: UserId,
+}
+
+impl World {
+    async fn new(database: &TestDatabase) -> Self {
+        let pool = database.pool().await;
+        let store = PgStore::new(pool.clone());
+        let ada = User {
+            id: UserId::new(at(0), [1; 10]).unwrap(),
+            email: Some(Email::new("ada@example.com")),
+            email_verified_at: Some(at(0)),
+            name: None,
+        };
+        store.create_user(&ada, at(0)).await.unwrap();
+        let rows = SessionRows {
+            session: Session {
+                id: session_id(),
+                user_id: ada.id,
+                created_at: at(0),
+                last_seen_at: at(0),
+                idle_expires_at: at(600),
+                absolute_expires_at: at(3600),
+                authenticated_at: at(0),
+                assurance: 1,
+                fresh_assurance: 1,
+                classical: false,
+                persistent: true,
+                ip: None,
+                user_agent: None,
+            },
+            token_digest: TokenDigest::from_bytes([1; 32]),
+            methods: vec![MethodRecord {
+                method: AuthMethod::Password,
+                strength: Strength::Symmetric,
+                at: at(0),
+            }],
+        };
+        store.create_session(&rows).await.unwrap();
+        Self {
+            pool,
+            store,
+            user: ada.id,
+        }
+    }
+
+    /// Writes the challenge `n` of the user.
+    async fn given(&self, n: u8, purpose: ChallengePurpose) -> Challenge {
+        let row = challenge(n, self.user, purpose);
+        self.store.create_challenge(&row).await.unwrap();
+        row
+    }
+
+    /// Runs `first` until it waits for the challenge 1. Then runs `second` until it waits
+    /// too. Then releases the challenge 1, and gives the two results.
+    async fn race<A: Send + 'static, B: Send + 'static>(
+        &self,
+        first: impl Future<Output = A> + Send + 'static,
+        second: impl Future<Output = B> + Send + 'static,
+    ) -> (A, B) {
+        let id = ChallengeId::new(at(0), [1; 10]).unwrap();
+        let mut held = self.pool.begin().await.unwrap();
+        sqlx::query(include_str!("../sql/challenge_row_lock.sql"))
+            .bind(Uuid::parse_str(&id.to_string()).unwrap())
+            .execute(&mut *held)
+            .await
+            .unwrap();
+        let first = tokio::spawn(first);
+        loop {
+            let waits: i64 = sqlx::query_scalar(include_str!("../sql/lock_waits.sql"))
+                .fetch_one(&self.pool)
+                .await
+                .unwrap();
+            if waits >= 1 {
+                break;
+            }
+            assert!(!first.is_finished(), "the first batch must wait");
+            tokio::task::yield_now().await;
+        }
+        let second = [tokio::spawn(second)];
+        commit_when_connections_wait(&self.pool, held, 2, &second).await;
+        let [second] = second;
+        (first.await.unwrap(), second.await.unwrap())
+    }
+
+    /// The batch of a call of `set_email`. It gives the count of the deleted sessions.
+    fn set_email(
+        &self,
+    ) -> impl Future<Output = Result<Option<usize>, StoreError>> + Send + 'static {
+        let (store, user) = (self.store.clone(), self.user);
+        async move {
+            let email = Email::new("new@example.com");
+            let written = store.set_user_email(user, &email, at(5)).await?;
+            Ok(written.map(|(_, revoked)| revoked.len()))
+        }
+    }
+
+    async fn email(&self) -> Option<Email> {
+        let user = self.store.find_user(self.user).await.unwrap().unwrap();
+        user.email
+    }
+}
+
+/// The request of a new reset link ends the earlier link, and then the insert of the new link
+/// locks the user row.
+#[test]
+fn crd_5_a_reset_request_and_a_change_of_the_address_do_not_block_each_other() {
+    let database = TestDatabase::migrated("crd_5_request_lock");
+    run(async {
+        let world = World::new(&database).await;
+        world.given(1, ChallengePurpose::EmailVerification).await;
+        world.given(2, ChallengePurpose::PasswordReset).await;
+        let link = Challenge {
+            created_at: at(5),
+            ..challenge(3, world.user, ChallengePurpose::PasswordReset)
+        };
+        let (store, id) = (world.store.clone(), link.id);
+        let request = async move { store.replace_challenge(&link).await };
+
+        let (changed, requested) = world.race(world.set_email(), request).await;
+        assert_eq!(changed, Ok(Some(1)));
+        assert_eq!(requested, Ok(()));
+        assert_eq!(world.email().await, Some(Email::new("new@example.com")));
+        let claimed = world.store.claim_challenge(id, at(6)).await;
+        assert_eq!(claimed, Ok(true));
+    });
+}
+
+/// The request of an email sign-in ends the earlier sign-in of the address, and then the
+/// insert of the new one locks the user row.
+#[cfg(feature = "passwordless")]
+#[test]
+fn pwl_1_an_email_sign_in_and_a_change_of_the_address_do_not_block_each_other() {
+    use pqauth_passwordless::store::{PasswordlessStore as _, PendingEmailSignIn};
+
+    let database = TestDatabase::migrated("pwl_1_request_lock");
+    run(async {
+        let world = World::new(&database).await;
+        world.given(1, ChallengePurpose::EmailVerification).await;
+        let pending = PendingEmailSignIn {
+            email: Email::new("ada@example.com"),
+            name: None,
+            persistent: true,
+            binding_digest: TokenDigest::from_bytes([9; 32]),
+            code: None,
+        };
+        let sign_in = |n| challenge(n, world.user, ChallengePurpose::EmailSignIn);
+        let earlier = sign_in(2);
+        let replaced = world.store.replace_email_sign_in(&earlier, &pending);
+        assert_eq!(replaced.await, Ok(()));
+        let (store, next) = (world.store.clone(), sign_in(3));
+        let request = async move { store.replace_email_sign_in(&next, &pending).await };
+
+        let (changed, requested) = world.race(world.set_email(), request).await;
+        assert_eq!(changed, Ok(Some(1)));
+        assert_eq!(requested, Ok(()));
+        assert_eq!(world.email().await, Some(Email::new("new@example.com")));
+    });
+}
+
+/// An explicit link of an identity locks the session, and then the insert of the identity
+/// locks the user row. The change of the address deletes the session. Thus no link occurs.
+#[cfg(feature = "oauth-client")]
+#[test]
+fn oac_5_a_link_and_a_change_of_the_address_do_not_block_each_other() {
+    use pqauth_oauth_client::store::{Identity, LinkGuard, OAuthClientStore as _};
+    use pqauth_types::IdentityId;
+
+    let database = TestDatabase::migrated("oac_5_link_lock");
+    run(async {
+        let world = World::new(&database).await;
+        world.given(1, ChallengePurpose::EmailVerification).await;
+        let identity = Identity {
+            id: IdentityId::new(at(0), [1; 10]).unwrap(),
+            user_id: world.user,
+            provider: String::from("github"),
+            subject: String::from("1"),
+            email: None,
+            email_verified: false,
+            tokens: None,
+            created_at: at(0),
+            updated_at: at(0),
+        };
+        let store = world.store.clone();
+        let link = async move {
+            let guard = LinkGuard::Session(session_id());
+            store.link_identity(&identity, &[], guard).await
+        };
+
+        let (changed, linked) = world.race(world.set_email(), link).await;
+        assert_eq!(changed, Ok(Some(1)));
+        assert_eq!(linked, Ok(false));
+        let identities = world.store.list_identities(world.user).await.unwrap();
+        assert_eq!(identities, []);
+    });
+}
+
+/// A deletion of the user waits for a change of the address, and then it applies. The change
+/// writes the user row that the deletion locks.
+#[test]
+fn sto_19_a_deletion_of_the_user_applies_after_a_change_of_the_address() {
+    let database = TestDatabase::migrated("sto_19_delete_email");
+    run(async {
+        let world = World::new(&database).await;
+        world.given(2, ChallengePurpose::EmailVerification).await;
+        world.given(1, ChallengePurpose::EmailVerification).await;
+        let (store, user) = (world.store.clone(), world.user);
+        let delete = async move { store.delete_user(user, at(5)).await };
+
+        let (changed, deleted) = world.race(world.set_email(), delete).await;
+        assert_eq!(changed, Ok(Some(1)));
+        assert_eq!(deleted, Ok(true));
+        assert_eq!(world.store.find_user(world.user).await, Ok(None));
+    });
+}
+
+#[cfg(feature = "credentials")]
+mod credentials {
+    use pqauth_credentials::store::{
+        CredentialStore as _, EmailChangeStep, PendingEmailChange, StoredPassword,
+    };
+    use pqauth_crypto::password::PasswordHash;
+
+    use super::*;
+
+    fn stored(hash: &str) -> StoredPassword {
+        StoredPassword {
+            hash: PasswordHash::from_phc(hash),
+            pepper_version: None,
+            updated_at: at(5),
+            reset_required_at: None,
+        }
+    }
+
+    fn old() -> StoredPassword {
+        stored("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo")
+    }
+
+    fn new() -> StoredPassword {
+        stored("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$bmV3aGFzaG5ld2hhc2g")
+    }
+
+    /// The batch of a password change. It gives the count of the deleted sessions.
+    fn change(
+        world: &World,
+    ) -> impl Future<Output = Result<Option<usize>, StoreError>> + Send + 'static {
+        let (store, user) = (world.store.clone(), world.user);
+        async move {
+            let changed = store
+                .complete_password_change(user, &old().hash, &new(), None)
+                .await?;
+            Ok(changed.map(|revoked| revoked.len()))
+        }
+    }
+
+    /// Writes an email change of the user with the link `n`, from the session `session`.
+    async fn request(
+        store: &PgStore,
+        user: UserId,
+        n: u8,
+        session: Option<SessionId>,
+    ) -> Result<(), StoreError> {
+        let verify = challenge(n, user, ChallengePurpose::EmailChangeVerify);
+        let pending = PendingEmailChange {
+            user_id: user,
+            email: Email::new("other@example.com"),
+            verify: verify.id,
+            approve: None,
+            session,
+        };
+        store.create_email_change(&pending, &verify, None).await
+    }
+
+    /// A reset claims its link, and a password change ends each reset link. The change comes
+    /// first. Thus the reset does not apply, and it changes no row.
+    #[test]
+    fn crd_5_a_reset_and_a_password_change_do_not_block_each_other() {
+        let database = TestDatabase::migrated("crd_5_reset_lock");
+        run(async {
+            let world = World::new(&database).await;
+            world
+                .store
+                .create_password(world.user, &old())
+                .await
+                .unwrap();
+            world.given(1, ChallengePurpose::SignInPending).await;
+            let link = world.given(2, ChallengePurpose::PasswordReset).await;
+            let (store, user) = (world.store.clone(), world.user);
+            let reset = async move {
+                let other = stored("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$cmVzZXRyZXNldHJlc2V0");
+                store
+                    .complete_password_reset(link.id, user, &other, at(5))
+                    .await
+            };
+
+            let (changed, reset) = world.race(change(&world), reset).await;
+            assert_eq!(changed, Ok(Some(1)));
+            assert_eq!(reset, Ok(None));
+            let password = world
+                .store
+                .find_password(world.user)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(password.hash, new().hash);
+            let digest = TokenDigest::from_bytes([2; 32]);
+            let link = world
+                .store
+                .find_user_challenge(&digest, ChallengePurpose::PasswordReset)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(link.consumed_at, None);
+        });
+    }
+
+    /// The answer to an email change claims its link, and a call of `set_email` ends each
+    /// link. The call comes first. Thus the answer does not apply, and it changes no row.
+    #[test]
+    fn crd_6_an_answer_and_a_change_of_the_address_do_not_block_each_other() {
+        let database = TestDatabase::migrated("crd_6_answer_lock");
+        run(async {
+            let world = World::new(&database).await;
+            world.given(1, ChallengePurpose::EmailVerification).await;
+            request(&world.store, world.user, 2, None).await.unwrap();
+            let (store, user) = (world.store.clone(), world.user);
+            let link = challenge(2, user, ChallengePurpose::EmailChangeVerify).id;
+            let answer = async move { store.answer_email_change(user, link, at(5)).await };
+
+            let (changed, answered) = world.race(world.set_email(), answer).await;
+            assert_eq!(changed, Ok(Some(1)));
+            assert!(matches!(answered, Ok(EmailChangeStep::NotClaimed)));
+            assert_eq!(world.email().await, Some(Email::new("new@example.com")));
+            let digest = TokenDigest::from_bytes([2; 32]);
+            let (link, _) = world
+                .store
+                .find_email_change(&digest)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(link.consumed_at, None);
+        });
+    }
+
+    /// The request of an email change deletes the earlier pending row, and then the insert of
+    /// the link locks the user row. A delete of the session changes the pending row.
+    #[test]
+    fn crd_6_a_request_and_a_change_of_the_address_do_not_block_each_other() {
+        let database = TestDatabase::migrated("crd_6_request_lock");
+        run(async {
+            let world = World::new(&database).await;
+            world.given(1, ChallengePurpose::EmailVerification).await;
+            let session = Some(session_id());
+            request(&world.store, world.user, 2, session).await.unwrap();
+            let (store, user) = (world.store.clone(), world.user);
+            let next = async move { request(&store, user, 3, None).await };
+
+            let (changed, requested) = world.race(world.set_email(), next).await;
+            assert_eq!(changed, Ok(Some(1)));
+            assert_eq!(requested, Ok(()));
+            let digest = TokenDigest::from_bytes([3; 32]);
+            let found = world.store.find_email_change(&digest).await.unwrap();
+            assert!(found.is_some());
+        });
+    }
+
+    /// The deletion of a user deletes the sessions, and then it marks the challenges. A
+    /// password change marks the challenges, and then it deletes the sessions.
+    #[test]
+    fn sto_19_a_deletion_of_the_user_and_a_password_change_do_not_block_each_other() {
+        let database = TestDatabase::migrated("sto_19_delete_lock");
+        run(async {
+            let world = World::new(&database).await;
+            world
+                .store
+                .create_password(world.user, &old())
+                .await
+                .unwrap();
+            // The change locks the challenge 2, and then it waits for the challenge 1.
+            world.given(2, ChallengePurpose::SignInPending).await;
+            world.given(1, ChallengePurpose::SignInPending).await;
+            let (store, user) = (world.store.clone(), world.user);
+            let delete = async move { store.delete_user(user, at(5)).await };
+
+            let (changed, deleted) = world.race(change(&world), delete).await;
+            assert_eq!(changed, Ok(Some(1)));
+            assert_eq!(deleted, Ok(true));
+            assert_eq!(world.store.find_user(world.user).await, Ok(None));
+        });
+    }
+}

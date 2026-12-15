@@ -18,24 +18,24 @@ use crate::error::store_error;
 use crate::store::PgStore;
 
 /// The columns of a session row, as a statement gives them.
-struct SessionColumns {
-    id: Uuid,
-    user_id: Uuid,
-    created_at: OffsetDateTime,
-    last_seen_at: OffsetDateTime,
-    idle_expires_at: OffsetDateTime,
-    absolute_expires_at: OffsetDateTime,
-    authenticated_at: OffsetDateTime,
-    assurance: i16,
-    fresh_assurance: i16,
-    classical: bool,
-    persistent: bool,
-    ip: Option<String>,
-    user_agent: Option<String>,
+pub(crate) struct SessionColumns {
+    pub(crate) id: Uuid,
+    pub(crate) user_id: Uuid,
+    pub(crate) created_at: OffsetDateTime,
+    pub(crate) last_seen_at: OffsetDateTime,
+    pub(crate) idle_expires_at: OffsetDateTime,
+    pub(crate) absolute_expires_at: OffsetDateTime,
+    pub(crate) authenticated_at: OffsetDateTime,
+    pub(crate) assurance: i16,
+    pub(crate) fresh_assurance: i16,
+    pub(crate) classical: bool,
+    pub(crate) persistent: bool,
+    pub(crate) ip: Option<String>,
+    pub(crate) user_agent: Option<String>,
 }
 
 impl SessionColumns {
-    fn session(self) -> Result<Session, StoreError> {
+    pub(crate) fn session(self) -> Result<Session, StoreError> {
         Ok(Session {
             id: id(self.id)?,
             user_id: id(self.user_id)?,
@@ -57,7 +57,7 @@ impl SessionColumns {
 /// Copies the session columns of a row of the macros into [`SessionColumns`].
 macro_rules! session_columns {
     ($row:expr) => {
-        SessionColumns {
+        $crate::sessions::SessionColumns {
             id: $row.id,
             user_id: $row.user_id,
             created_at: $row.created_at,
@@ -74,6 +74,8 @@ macro_rules! session_columns {
         }
     };
 }
+#[cfg(feature = "passwordless")]
+pub(crate) use session_columns;
 
 fn method(
     method: Option<String>,
@@ -97,42 +99,7 @@ fn ip_text(value: Option<IpAddr>) -> Option<String> {
 
 impl PgStore {
     async fn create_session_rows(&self, rows: &SessionRows) -> Result<(), StoreError> {
-        let session = &rows.session;
-        let mut methods = Vec::with_capacity(rows.methods.len());
-        let mut strengths = Vec::with_capacity(rows.methods.len());
-        let mut times = Vec::with_capacity(rows.methods.len());
-        for record in &rows.methods {
-            methods.push(method_text(record.method)?.to_owned());
-            strengths.push(strength_text(record.strength)?.to_owned());
-            times.push(time(record.at)?);
-        }
-        let row = sqlx::query_file!(
-            "sql/kernel/session_create.sql",
-            uuid(session.id)?,
-            uuid(session.user_id)?,
-            rows.token_digest.as_bytes().as_slice(),
-            time(session.created_at)?,
-            time(session.last_seen_at)?,
-            time(session.idle_expires_at)?,
-            time(session.absolute_expires_at)?,
-            time(session.authenticated_at)?,
-            i16::from(session.assurance),
-            i16::from(session.fresh_assurance),
-            session.classical,
-            session.persistent,
-            ip_text(session.ip),
-            session.user_agent.as_deref(),
-            &methods,
-            &strengths,
-            &times,
-        )
-        .fetch_one(&self.pool)
-        .await
-        .map_err(|e| store_error(&e))?;
-        if row.written == 0 {
-            return Err(StoreError::Deleted);
-        }
-        Ok(())
+        insert_session(&self.pool, rows).await
     }
 
     async fn rotate(
@@ -291,8 +258,32 @@ impl SessionStore for PgStore {
         user: UserId,
         except: Option<SessionId>,
     ) -> BoxFuture<'_, Result<Vec<SessionId>, StoreError>> {
-        Box::pin(delete_user_sessions(&self.pool, user, except))
+        Box::pin(async move {
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            lock_user_sessions(&mut *transaction, user).await?;
+            let deleted = delete_user_sessions(&mut *transaction, user, except).await?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(deleted)
+        })
     }
+}
+
+/// Locks the user row before a batch that changes the sessions or the challenges of `user`
+/// (PWL-7, SES-6, STO-3).
+///
+/// A batch calls it before it locks a challenge, a pending email change or a session of the
+/// user. Thus it waits for an exchange of a handoff code, and then it also deletes the new
+/// session. Two batches of one user then run one after the other, and they do not wait for
+/// each other in a cycle.
+pub(crate) async fn lock_user_sessions<'e>(
+    executor: impl PgExecutor<'e>,
+    user: UserId,
+) -> Result<(), StoreError> {
+    sqlx::query_file!("sql/kernel/user_sessions_lock.sql", uuid(user)?)
+        .fetch_optional(executor)
+        .await
+        .map_err(|e| store_error(&e))?;
+    Ok(())
 }
 
 /// Deletes each session of `user` but `except`, in the executor of the caller (SES-6,
@@ -308,4 +299,47 @@ pub(crate) async fn delete_user_sessions<'e>(
         .await
         .map_err(|e| store_error(&e))?;
     rows.into_iter().map(|row| id(row.id)).collect()
+}
+
+/// Writes a session and its methods, in the executor of the caller (STO-2, STO-11).
+pub(crate) async fn insert_session<'e>(
+    executor: impl PgExecutor<'e>,
+    rows: &SessionRows,
+) -> Result<(), StoreError> {
+    let session = &rows.session;
+    let mut methods = Vec::with_capacity(rows.methods.len());
+    let mut strengths = Vec::with_capacity(rows.methods.len());
+    let mut times = Vec::with_capacity(rows.methods.len());
+    for record in &rows.methods {
+        methods.push(method_text(record.method)?.to_owned());
+        strengths.push(strength_text(record.strength)?.to_owned());
+        times.push(time(record.at)?);
+    }
+    let row = sqlx::query_file!(
+        "sql/kernel/session_create.sql",
+        uuid(session.id)?,
+        uuid(session.user_id)?,
+        rows.token_digest.as_bytes().as_slice(),
+        time(session.created_at)?,
+        time(session.last_seen_at)?,
+        time(session.idle_expires_at)?,
+        time(session.absolute_expires_at)?,
+        time(session.authenticated_at)?,
+        i16::from(session.assurance),
+        i16::from(session.fresh_assurance),
+        session.classical,
+        session.persistent,
+        ip_text(session.ip),
+        session.user_agent.as_deref(),
+        &methods,
+        &strengths,
+        &times,
+    )
+    .fetch_one(executor)
+    .await
+    .map_err(|e| store_error(&e))?;
+    if row.written == 0 {
+        return Err(StoreError::Deleted);
+    }
+    Ok(())
 }

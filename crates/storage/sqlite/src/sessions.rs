@@ -14,24 +14,24 @@ use crate::error::store_error;
 use crate::store::SqliteStore;
 
 /// The columns of a session row, as a statement gives them.
-struct SessionColumns {
-    id: String,
-    user_id: String,
-    created_at: i64,
-    last_seen_at: i64,
-    idle_expires_at: i64,
-    absolute_expires_at: i64,
-    authenticated_at: i64,
-    assurance: i64,
-    fresh_assurance: i64,
-    classical: i64,
-    persistent: i64,
-    ip: Option<String>,
-    user_agent: Option<String>,
+pub(crate) struct SessionColumns {
+    pub(crate) id: String,
+    pub(crate) user_id: String,
+    pub(crate) created_at: i64,
+    pub(crate) last_seen_at: i64,
+    pub(crate) idle_expires_at: i64,
+    pub(crate) absolute_expires_at: i64,
+    pub(crate) authenticated_at: i64,
+    pub(crate) assurance: i64,
+    pub(crate) fresh_assurance: i64,
+    pub(crate) classical: i64,
+    pub(crate) persistent: i64,
+    pub(crate) ip: Option<String>,
+    pub(crate) user_agent: Option<String>,
 }
 
 impl SessionColumns {
-    fn session(self) -> Result<Session, StoreError> {
+    pub(crate) fn session(self) -> Result<Session, StoreError> {
         Ok(Session {
             id: id(&self.id)?,
             user_id: id(&self.user_id)?,
@@ -53,7 +53,7 @@ impl SessionColumns {
 /// Copies the session columns of a row of the macros into [`SessionColumns`].
 macro_rules! session_columns {
     ($row:expr) => {
-        SessionColumns {
+        $crate::sessions::SessionColumns {
             id: $row.id,
             user_id: $row.user_id,
             created_at: $row.created_at,
@@ -70,6 +70,8 @@ macro_rules! session_columns {
         }
     };
 }
+#[cfg(feature = "passwordless")]
+pub(crate) use session_columns;
 
 fn method(
     method: Option<String>,
@@ -89,47 +91,10 @@ fn method(
 
 impl SqliteStore {
     async fn create_session_rows(&self, rows: &SessionRows) -> Result<(), StoreError> {
-        let session = &rows.session;
-        let session_id = text(session.id);
         // One batch: the session row, then one row for each method (STO-2, STO-11). A
         // constraint violation drops the transaction, and no row stays (STO-3).
         let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-        let written = sqlx::query_file!(
-            "sql/kernel/session_create.sql",
-            session_id,
-            text(session.user_id),
-            rows.token_digest.as_bytes().as_slice(),
-            session.created_at.unix_micros(),
-            session.last_seen_at.unix_micros(),
-            session.idle_expires_at.unix_micros(),
-            session.absolute_expires_at.unix_micros(),
-            session.authenticated_at.unix_micros(),
-            i64::from(session.assurance),
-            i64::from(session.fresh_assurance),
-            session.classical,
-            session.persistent,
-            ip_text(session.ip),
-            session.user_agent.as_deref(),
-            text(session.user_id),
-        )
-        .execute(&mut *transaction)
-        .await
-        .map_err(|e| store_error(&e))?;
-        if written.rows_affected() == 0 {
-            return Err(StoreError::Deleted);
-        }
-        for record in &rows.methods {
-            sqlx::query_file!(
-                "sql/kernel/session_method_create.sql",
-                session_id,
-                method_text(record.method)?,
-                strength_text(record.strength)?,
-                record.at.unix_micros(),
-            )
-            .execute(&mut *transaction)
-            .await
-            .map_err(|e| store_error(&e))?;
-        }
+        insert_session(&mut transaction, rows).await?;
         transaction.commit().await.map_err(|e| store_error(&e))
     }
 
@@ -316,4 +281,51 @@ pub(crate) async fn delete_user_sessions<'c>(
         .await
         .map_err(|e| store_error(&e))?;
     rows.into_iter().map(|row| id(&row.id)).collect()
+}
+
+/// Writes a session row and one row for each method, in the transaction of the caller
+/// (STO-2, STO-11).
+pub(crate) async fn insert_session(
+    connection: &mut sqlx::SqliteConnection,
+    rows: &SessionRows,
+) -> Result<(), StoreError> {
+    let session = &rows.session;
+    let session_id = text(session.id);
+    let written = sqlx::query_file!(
+        "sql/kernel/session_create.sql",
+        session_id,
+        text(session.user_id),
+        rows.token_digest.as_bytes().as_slice(),
+        session.created_at.unix_micros(),
+        session.last_seen_at.unix_micros(),
+        session.idle_expires_at.unix_micros(),
+        session.absolute_expires_at.unix_micros(),
+        session.authenticated_at.unix_micros(),
+        i64::from(session.assurance),
+        i64::from(session.fresh_assurance),
+        session.classical,
+        session.persistent,
+        ip_text(session.ip),
+        session.user_agent.as_deref(),
+        text(session.user_id),
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(|e| store_error(&e))?;
+    if written.rows_affected() == 0 {
+        return Err(StoreError::Deleted);
+    }
+    for record in &rows.methods {
+        sqlx::query_file!(
+            "sql/kernel/session_method_create.sql",
+            session_id,
+            method_text(record.method)?,
+            strength_text(record.strength)?,
+            record.at.unix_micros(),
+        )
+        .execute(&mut *connection)
+        .await
+        .map_err(|e| store_error(&e))?;
+    }
+    Ok(())
 }

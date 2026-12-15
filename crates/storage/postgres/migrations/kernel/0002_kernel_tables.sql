@@ -58,7 +58,9 @@ CREATE INDEX pqauth_sessions_user_id ON pqauth_sessions (user_id);
 CREATE TABLE pqauth_session_methods (
     session_id uuid NOT NULL REFERENCES pqauth_sessions (id) ON DELETE CASCADE,
     method text NOT NULL CHECK (
-        method IN ('password', 'totp', 'recovery_code', 'email_code', 'email_link', 'provider')
+        method IN (
+            'password', 'totp', 'recovery_code', 'email_code', 'email_link', 'provider', 'handoff'
+        )
     ),
     strength text NOT NULL CHECK (strength IN ('symmetric', 'post_quantum', 'classical')),
     at timestamptz NOT NULL,
@@ -70,7 +72,8 @@ CREATE TABLE pqauth_challenges (
     purpose text NOT NULL CHECK (
         purpose IN (
             'sign_in_pending', 'device_confirmation', 'password_reset', 'email_verification',
-            'email_sign_in', 'email_change_verify', 'email_change_approve', 'oauth_state'
+            'email_sign_in', 'email_change_verify', 'email_change_approve', 'oauth_state',
+            'handoff'
         )
     ),
     user_id uuid REFERENCES pqauth_users (id) ON DELETE CASCADE,

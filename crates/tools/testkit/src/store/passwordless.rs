@@ -2,12 +2,13 @@
 
 use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::BoxFuture;
+use pqauth_core::session::SessionRows;
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
-use pqauth_passwordless::store::{PasswordlessStore, PendingEmailSignIn};
-use pqauth_types::{ChallengeId, Email, Timestamp, UserId};
+use pqauth_passwordless::store::{Handoff, OpenHandoff, PasswordlessStore, PendingEmailSignIn};
+use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
 
-use super::{MemoryStore, State, normalized, ready};
+use super::{MemoryStore, State, live, normalized, open, ready};
 
 impl State {
     /// Gives the challenge `id` and its email sign-in row, if the user of the challenge is
@@ -19,6 +20,24 @@ impl State {
             .filter(|c| self.challenge_user_is_live(c))?;
         let pending = self.email_sign_ins.get(&id)?;
         Some((challenge.clone(), pending.clone()))
+    }
+
+    /// Counts the handoff rows of `user` for the plan of a purge (PWL-7, STO-19).
+    pub(super) fn handoff_count(&self, user: UserId) -> usize {
+        self.handoffs
+            .values()
+            .filter_map(|row| self.sessions.get(&row.session_id))
+            .filter(|row| row.session.user_id == user)
+            .count()
+    }
+
+    /// Gives `true` if `source` is a valid session of `user` at `now` (PWL-7, SES-2, STO-19).
+    fn source_is_valid(&self, source: SessionId, user: UserId, now: Timestamp) -> bool {
+        self.live_user(user).is_some()
+            && self
+                .sessions
+                .get(&source)
+                .is_some_and(|row| row.session.user_id == user && live(&row.session, now))
     }
 }
 
@@ -118,5 +137,87 @@ impl PasswordlessStore for MemoryStore {
             row.user.email_verified_at.get_or_insert(at);
         }
         ready(Ok(same))
+    }
+
+    fn replace_handoff<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        handoff: &'a Handoff,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let Some(user) = challenge.user_id else {
+            return ready(Err(StoreError::Constraint));
+        };
+        if !state.source_is_valid(handoff.session_id, user, challenge.created_at) {
+            return ready(Ok(false));
+        }
+        if !state.challenge_is_valid(challenge) {
+            return ready(Err(StoreError::Constraint));
+        }
+        let earlier: Vec<ChallengeId> = state
+            .handoffs
+            .iter()
+            .filter(|(_, row)| row.session_id == handoff.session_id)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in earlier {
+            state.challenges.remove(&id);
+            state.handoffs.remove(&id);
+        }
+        state.challenges.insert(challenge.id, challenge.clone());
+        state.handoffs.insert(challenge.id, *handoff);
+        ready(Ok(true))
+    }
+
+    fn find_handoff<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<OpenHandoff>, StoreError>> {
+        let state = self.lock();
+        let find = || {
+            let challenge = state.challenges.values().find(|c| {
+                c.secret_digest.map(|d| *d.as_bytes()) == Some(*digest.as_bytes()) && open(c, now)
+            })?;
+            let handoff = state.handoffs.get(&challenge.id)?;
+            let row = state
+                .sessions
+                .get(&handoff.session_id)
+                .filter(|row| live(&row.session, now))?;
+            Some(OpenHandoff {
+                challenge_id: challenge.id,
+                code_challenge: handoff.code_challenge,
+                session: row.session.clone(),
+                methods: row.methods.clone(),
+                user: state.live_user(row.session.user_id)?.clone(),
+            })
+        };
+        ready(Ok(find()))
+    }
+
+    fn exchange_handoff<'a>(
+        &'a self,
+        challenge: ChallengeId,
+        source: SessionId,
+        rows: &'a SessionRows,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let claimable = state.source_is_valid(source, rows.session.user_id, now)
+            && state
+                .challenges
+                .get(&challenge)
+                .is_some_and(|c| open(c, now) && state.challenge_user_is_live(c));
+        if !claimable {
+            return ready(Ok(false));
+        }
+        // STO-3: each check comes before the first write.
+        if let Err(error) = state.insert_session(rows) {
+            return ready(Err(error));
+        }
+        if let Some(row) = state.challenges.get_mut(&challenge) {
+            row.consumed_at = Some(now);
+        }
+        ready(Ok(true))
     }
 }

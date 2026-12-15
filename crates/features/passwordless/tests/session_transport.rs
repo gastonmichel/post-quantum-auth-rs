@@ -50,7 +50,12 @@ type Row = (&'static str, fn(&World) -> Response<Buffered>);
 ///
 /// Add a row here for each new route whose handler can issue a session
 /// (`SessionEffect::Issue`).
-const ROUTES: [Row; 1] = [("passwordless.complete_email_sign_in", |world| {
+const ROUTES: [Row; 2] = [
+    ("passwordless.complete_email_sign_in", email_sign_in),
+    ("passwordless.exchange_handoff", handoff),
+];
+
+fn email_sign_in(world: &World) -> Response<Buffered> {
     world.user(1);
     let body = serde_json::json!({"email": "user1@example.com", "token_transport": "body"});
     let response = send(world, REQUEST, &[], &body.to_string());
@@ -64,7 +69,24 @@ const ROUTES: [Row; 1] = [("passwordless.complete_email_sign_in", |world| {
         &[("x-pqauth-challenge", binding)],
         &body.to_string(),
     )
-})];
+}
+
+/// PWL-7: the session of an email sign-in asks for a code, and the client exchanges it.
+fn handoff(world: &World) -> Response<Buffered> {
+    let source = json(&email_sign_in(world));
+    let token = source["session_token"].as_str().unwrap();
+    // The verifier and the challenge of RFC 7636, appendix B.
+    let body = serde_json::json!({"code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"});
+    let bearer = [("authorization", format!("Bearer {token}"))];
+    let response = send(world, "/v1/handoff", &bearer, &body.to_string());
+    assert_eq!(response.status(), 200, "{}", text(&response));
+    let body = serde_json::json!({
+        "code": json(&response)["code"],
+        "code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+        "token_transport": "body",
+    });
+    send(world, "/v1/handoff/exchange", &[], &body.to_string())
+}
 
 #[test]
 fn api_4_api_10_each_passwordless_route_that_issues_a_session_gives_the_token_to_the_body_transport()

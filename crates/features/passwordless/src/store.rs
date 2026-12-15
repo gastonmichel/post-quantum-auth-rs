@@ -5,10 +5,11 @@
 
 use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
+use pqauth_core::session::{MethodRecord, Session, SessionRows};
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
 use pqauth_crypto::mac::Tag;
-use pqauth_types::{ChallengeId, Email, Timestamp, UserId};
+use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
 
 /// The flow row of an email sign-in that waits for its link or its code (STO-12, the
 /// table `pqauth_pending_email_sign_ins`).
@@ -26,6 +27,30 @@ pub struct PendingEmailSignIn {
     /// `None` when the application did not relax the setting `same_device` (PWL-2).
     /// The store keeps the MAC in the column `code_mac` of the challenge.
     pub code: Option<Tag>,
+}
+
+/// The flow row of a handoff code (PWL-7, STO-12, the table `pqauth_handoffs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Handoff {
+    /// The source session. A delete of the session deletes the row.
+    pub session_id: SessionId,
+    /// The PKCE challenge of the receiver: the SHA-256 digest of its verifier.
+    pub code_challenge: [u8; 32],
+}
+
+/// An open handoff code with its source session (PWL-7).
+#[derive(Debug, Clone)]
+pub struct OpenHandoff {
+    /// The identifier of the challenge of the code.
+    pub challenge_id: ChallengeId,
+    /// The PKCE challenge of the receiver.
+    pub code_challenge: [u8; 32],
+    /// The source session.
+    pub session: Session,
+    /// The methods of the source session.
+    pub methods: Vec<MethodRecord>,
+    /// The user of the source session.
+    pub user: User,
 }
 
 /// The repository trait of the passwordless feature (STO-2).
@@ -92,5 +117,44 @@ pub trait PasswordlessStore: MaybeSend + MaybeSync {
         user: UserId,
         email: &'a Email,
         at: Timestamp,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
+    /// Writes the challenge and the flow row of a handoff code, and deletes the earlier code
+    /// of the session `handoff.session_id` (PWL-7). One batch (STO-2, STO-3).
+    ///
+    /// Two batches of one session run one after the other. Thus one code of the session
+    /// stays. Gives `false`, and writes nothing, when the source session is not valid at
+    /// `challenge.created_at`. The session is valid when it is a session of
+    /// `challenge.user_id`, it is not past one of its limits, and the user is not deleted
+    /// (SES-2, STO-19).
+    fn replace_handoff<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        handoff: &'a Handoff,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
+    /// Finds the handoff code with the secret digest `digest`, its source session, the
+    /// methods and the user. One statement with joins (STO-15).
+    ///
+    /// Gives `None` for a code that expired or that a caller consumed. Gives `None` also when
+    /// the source session is not valid at `now`.
+    fn find_handoff<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<OpenHandoff>, StoreError>>;
+
+    /// Claims the handoff code `challenge` at `now` and writes the new session `rows`, only
+    /// if the session `source` is valid at `now` (PWL-7). One batch (STO-3).
+    ///
+    /// Gives `true` for exactly one caller. Gives `false`, and writes nothing, when the code
+    /// is not open or when the source session is not valid. A revocation of each session of
+    /// the user at the same time also deletes the new session, or this batch writes nothing.
+    fn exchange_handoff<'a>(
+        &'a self,
+        challenge: ChallengeId,
+        source: SessionId,
+        rows: &'a SessionRows,
+        now: Timestamp,
     ) -> BoxFuture<'a, Result<bool, StoreError>>;
 }

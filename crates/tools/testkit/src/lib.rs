@@ -126,6 +126,32 @@ macro_rules! passwordless_conformance {
     };
 }
 
+/// Runs each case of [`conformance::HANDOFF_PASSWORD_CASES`] with `$harness` (QA-3, STO-2).
+///
+/// The harness and the list are as for [`store_conformance!`]. A generated test fails if
+/// the list does not have each case that uses the passwordless feature and the credentials
+/// feature together.
+#[macro_export]
+macro_rules! handoff_password_conformance {
+    ($harness:path; $(#[test] fn $name:ident;)+) => {
+        $(
+            #[test]
+            fn $name() {
+                $harness(|store| $crate::conformance::$name(store));
+            }
+        )+
+
+        #[test]
+        fn qa_3_the_store_runs_each_case_of_the_handoff_password_suite() {
+            let mut listed = vec![$(stringify!($name)),+];
+            listed.sort_unstable();
+            let mut cases = $crate::conformance::HANDOFF_PASSWORD_CASES.to_vec();
+            cases.sort_unstable();
+            assert_eq!(listed, cases);
+        }
+    };
+}
+
 /// Runs each case of [`conformance::TWO_FACTOR_CASES`] with `$harness` (QA-3, STO-2).
 ///
 /// The harness and the list are as for [`store_conformance!`]. A generated test fails if

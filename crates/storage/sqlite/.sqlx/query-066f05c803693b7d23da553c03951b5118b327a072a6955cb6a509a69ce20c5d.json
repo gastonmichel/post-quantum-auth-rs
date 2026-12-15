@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds the source session of a handoff, only if it is valid (PWL-7, SES-2, STO-19, STO-20).\n-- The batches of replace_handoff and exchange_handoff run it first. The transaction holds\n-- the write lock from its start. Thus no revocation comes between this read and the writes.\n-- Parameters: ? the session, ? the user, ? the time now, ? the time now.\nSELECT s.id\nFROM pqauth_sessions AS s\nJOIN pqauth_principals AS pr ON pr.id = s.user_id\nWHERE s.id = ?\n    AND s.user_id = ?\n    AND pr.deleted_at IS NULL\n    AND s.idle_expires_at > ?\n    AND s.absolute_expires_at > ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_sessions",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "066f05c803693b7d23da553c03951b5118b327a072a6955cb6a509a69ce20c5d"
+}

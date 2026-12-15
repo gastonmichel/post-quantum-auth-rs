@@ -158,7 +158,10 @@ const SQLITE_ONLY: [&str; 4] = [
 
 /// The Postgres files that are not a SQLite file. SQLite has one writer, and a batch takes
 /// the write lock at its start. Thus SQLite needs no statement for these locks.
-const POSTGRES_ONLY: [&str; 1] = ["kernel/user_challenge_lock.sql"];
+const POSTGRES_ONLY: [&str; 2] = [
+    "kernel/user_challenge_lock.sql",
+    "kernel/user_sessions_lock.sql",
+];
 
 #[test]
 fn sto_10_each_repository_function_has_a_postgres_file_and_a_sqlite_file() {

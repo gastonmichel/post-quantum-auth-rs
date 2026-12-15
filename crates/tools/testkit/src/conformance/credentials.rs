@@ -1543,6 +1543,66 @@ pub async fn pwl_1_answer_email_change_ends_each_email_sign_in_of_the_user<S: Co
     );
 }
 
+/// PWL-1: a password change ends each open email sign-in of the user, in the same batch. A
+/// first password does the same. A claimed challenge gets the mark of a deny after the
+/// sign-in, and another user keeps its own.
+pub async fn pwl_1_a_password_change_ends_each_email_sign_in_of_the_user<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let unmarked = StoredPassword {
+        reset_required_at: None,
+        ..password(5)
+    };
+    let new = StoredPassword {
+        updated_at: at(10),
+        ..reset_password()
+    };
+    // The user 1 changes a password. The user 2 writes a first password. The user 3 does
+    // neither.
+    let ada = user(1, Some("ada@example.com"));
+    store
+        .create_user_with_password(&ada, &unmarked, at(0))
+        .await
+        .unwrap();
+    let bob = fixtures::given_user(store, 2).await;
+    let eve = fixtures::given_user(store, 3).await;
+    let sign_in = ChallengePurpose::EmailSignIn;
+    for (n, owner) in [
+        (1, ada.id),
+        (2, ada.id),
+        (3, bob.id),
+        (4, bob.id),
+        (5, eve.id),
+    ] {
+        store
+            .create_challenge(&user_challenge(n, owner, sign_in, 0))
+            .await
+            .unwrap();
+    }
+    for claimed in [2, 4] {
+        let id = challenge_id(claimed);
+        assert_eq!(store.claim_challenge(id, at(5)).await, Ok(true));
+    }
+    let changed = store
+        .complete_password_change(ada.id, &unmarked.hash, &new, None)
+        .await;
+    assert_eq!(changed, Ok(Some(Vec::new())));
+    let first = store.complete_first_password(bob.id, &new, None).await;
+    assert_eq!(first, Ok(Vec::new()));
+    for (n, completed) in [(1, false), (2, true), (3, false), (4, true)] {
+        let id = challenge_id(n);
+        assert_eq!(store.claim_challenge(id, at(11)).await, Ok(false), "{n}");
+        // `deny_challenge` keeps the first mark. Thus it shows the mark of the batch.
+        let mark = store.deny_challenge(id, at(11)).await;
+        assert_eq!(mark, Ok(Some(completed)), "{n}");
+    }
+    let other = challenge_id(5);
+    assert_eq!(store.claim_challenge(other, at(11)).await, Ok(true));
+}
+
 /// SES-11, CRD-4: `mark_email_verified` gives `true` only when it writes the row. An
 /// address that is already verified, an unknown user and a deleted user give `false`.
 pub async fn ses_11_mark_email_verified_gives_false_when_it_changes_no_row<S: ConformanceStore>(

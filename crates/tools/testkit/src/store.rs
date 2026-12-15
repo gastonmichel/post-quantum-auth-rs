@@ -65,6 +65,9 @@ struct State {
     /// The flow rows of the passwordless feature (PWL-1). A delete of the challenge removes
     /// its row, as `ON DELETE CASCADE` does (STO-12).
     email_sign_ins: BTreeMap<ChallengeId, pqauth_passwordless::store::PendingEmailSignIn>,
+    /// The flow rows of the handoff codes (PWL-7). A row with a source session that does not
+    /// exist is not used, because `ON DELETE CASCADE` deletes it in the schema.
+    handoffs: BTreeMap<ChallengeId, pqauth_passwordless::store::Handoff>,
     /// The pending email change of each user (CRD-6).
     email_changes: BTreeMap<UserId, PendingEmailChange>,
     /// The owners of the rows of an application table with `ON DELETE RESTRICT` (STO-19).
@@ -145,6 +148,8 @@ impl State {
             .retain(|challenge, _| challenges.contains_key(challenge));
         self.email_sign_ins
             .retain(|challenge, _| challenges.contains_key(challenge));
+        self.handoffs
+            .retain(|challenge, _| challenges.contains_key(challenge));
         let (challenges, devices) = (&self.challenges, &self.devices);
         self.pending.retain(|challenge, pending| {
             challenges.contains_key(challenge)
@@ -152,6 +157,28 @@ impl State {
                     .known_device
                     .is_none_or(|device| devices.contains_key(&device))
         });
+    }
+
+    /// Writes a session and its methods, as one batch (STO-3).
+    fn insert_session(&mut self, rows: &SessionRows) -> Result<(), StoreError> {
+        if self.user_is_deleted(rows.session.user_id) {
+            return Err(StoreError::Deleted);
+        }
+        let digest = *rows.token_digest.as_bytes();
+        let duplicate = self.sessions.contains_key(&rows.session.id)
+            || self.sessions.values().any(|row| row.digest == digest);
+        if duplicate || !self.users.contains_key(&rows.session.user_id) {
+            return Err(StoreError::Constraint);
+        }
+        self.sessions.insert(
+            rows.session.id,
+            SessionRow {
+                session: rows.session.clone(),
+                digest,
+                methods: rows.methods.clone(),
+            },
+        );
+        Ok(())
     }
 
     /// The constraints of a new user row: a new identifier and a new address (STO-3).
@@ -412,6 +439,7 @@ impl UserStore for MemoryStore {
                     ChallengePurpose::SignInPending
                         | ChallengePurpose::DeviceConfirmation
                         | ChallengePurpose::EmailSignIn
+                        | ChallengePurpose::Handoff
                 )
         }) {
             deny(challenge, at);
@@ -506,6 +534,7 @@ impl UserStore for MemoryStore {
                         .count(),
                 ),
             ),
+            ("pqauth_handoffs", count(state.handoff_count(id))),
             (
                 "pqauth_pending_email_changes",
                 count(usize::from(state.email_changes.contains_key(&id))),
@@ -895,6 +924,7 @@ impl CredentialStore for MemoryStore {
                     ChallengePurpose::SignInPending
                         | ChallengePurpose::DeviceConfirmation
                         | ChallengePurpose::EmailSignIn
+                        | ChallengePurpose::Handoff
                 )
         }) {
             deny(sign_in, now);
@@ -957,7 +987,10 @@ impl CredentialStore for MemoryStore {
             .filter(|c| c.user_id == Some(user) && deniable(c, now))
         {
             match challenge.purpose {
-                ChallengePurpose::SignInPending | ChallengePurpose::DeviceConfirmation => {
+                ChallengePurpose::SignInPending
+                | ChallengePurpose::DeviceConfirmation
+                | ChallengePurpose::EmailSignIn
+                | ChallengePurpose::Handoff => {
                     deny(challenge, now);
                 }
                 ChallengePurpose::PasswordReset if challenge.expires_at > now => {
@@ -991,6 +1024,8 @@ impl CredentialStore for MemoryStore {
             return ready(Err(StoreError::Constraint));
         }
         state.passwords.insert(user, password.clone());
+        // PWL-1: an old message in the mailbox is of no use after the first password.
+        deny_user_sign_ins(&mut state, user, password.updated_at);
         let revoked: Vec<SessionId> = state
             .sessions
             .values()
@@ -1172,6 +1207,7 @@ fn deny_user_sign_ins(state: &mut State, user: UserId, now: Timestamp) {
                 ChallengePurpose::SignInPending
                     | ChallengePurpose::DeviceConfirmation
                     | ChallengePurpose::EmailSignIn
+                    | ChallengePurpose::Handoff
             )
     }) {
         deny(challenge, now);
@@ -1217,25 +1253,7 @@ impl SessionStore for MemoryStore {
         &'a self,
         rows: &'a SessionRows,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
-        let mut state = self.lock();
-        if state.user_is_deleted(rows.session.user_id) {
-            return ready(Err(StoreError::Deleted));
-        }
-        let digest = *rows.token_digest.as_bytes();
-        let duplicate = state.sessions.contains_key(&rows.session.id)
-            || state.sessions.values().any(|row| row.digest == digest);
-        if duplicate || !state.users.contains_key(&rows.session.user_id) {
-            return ready(Err(StoreError::Constraint));
-        }
-        state.sessions.insert(
-            rows.session.id,
-            SessionRow {
-                session: rows.session.clone(),
-                digest,
-                methods: rows.methods.clone(),
-            },
-        );
-        ready(Ok(()))
+        ready(self.lock().insert_session(rows))
     }
 
     fn touch_session(
@@ -1462,6 +1480,7 @@ impl ChallengeStore for MemoryStore {
                     ChallengePurpose::SignInPending
                         | ChallengePurpose::DeviceConfirmation
                         | ChallengePurpose::EmailSignIn
+                        | ChallengePurpose::Handoff
                 )
         }) {
             deny(challenge, now);
@@ -1719,6 +1738,7 @@ impl MaintenanceStore for MemoryStore {
             state.sign_ups.remove(id);
             state.email_sign_ins.remove(id);
             state.oauth_flows.remove(id);
+            state.handoffs.remove(id);
             state
                 .email_changes
                 .retain(|_, row| row.verify != *id && row.approve != Some(*id));

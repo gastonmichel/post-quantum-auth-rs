@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the flow row of a handoff code, after its challenge row (PWL-7, STO-12).\n-- Parameters: ? the challenge, ? the source session, ? the PKCE challenge.\nINSERT INTO pqauth_handoffs (challenge_id, session_id, code_challenge)\nVALUES (?, ?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "3cd0683ba7a6a2b72024d2afb6be5af15c52d5029240e293b084f3ddcf6a5a83"
+}
