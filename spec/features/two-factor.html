@@ -182,6 +182,15 @@
     <li>If the application enables the admin feature without the two-factor feature, the build fails. The exception is when the application sets <code>admin.require_second_factor(false)</code>. Then the builder reports a warning.</li>
   </ul>
   <p><strong>Email.</strong> This record sends the message type <code>SecondFactorChanged</code> (<a href="../08-adapters.html#ADP-20">ADP-20</a>).</p>
+  <p><strong>The email code of an administrator</strong> (you decided this on 2026-12-15). The application decides if an email code is sufficient as the second factor of an administrator.</p>
+  <ul>
+    <li>The setting is <code>admin.accept_email_code</code>. The default is <code>false</code>.</li>
+    <li>With the default, an administrator with no TOTP must enroll it at the next sign-in. An email code and a confirmation link do not satisfy the rule.</li>
+    <li>With the default, an admin route refuses a session whose only second factor is the mailbox. The session has assurance 2, thus the admin routes also examine the methods of the session (<a href="sessions.html#SES-4">SES-4</a>).</li>
+    <li>With the value <code>true</code>, the email code and the confirmation link are sufficient, and the builder gives a warning.</li>
+    <li>The value <code>true</code> has an effect only if the application also enabled the email code (<a href="#TFA-6">TFA-6</a>). If it did not, the builder reports a problem.</li>
+  </ul>
+  <p class="why"><b>Why</b> A person who controls the mailbox of an administrator can also reset the password. Then an email code gives no more protection. Some applications accept this risk, because their administrators do not use an authenticator app.</p>
   <p class="alt"><b>Rejected</b> Optional for all users by default (the recommendation). Necessary for each password account by default. A restricted session that can call only the enrollment routes (the earlier draft). A full session with blocked routes.</p>
 </article>
 

@@ -77,6 +77,7 @@
     <li>OAuth clients: <code>oauth_client_created</code>, <code>oauth_client_changed</code> and <code>oauth_client_deleted</code>. A new client secret is a change.</li>
   </ul>
   <p class="why"><b>Why</b> An organization can own API keys and other data. If the subject can be only a user, an event about an organization has no subject. No version is released, thus we can change this public type now.</p>
+  <p>An event that stops a request of an API key at its limit has the key as the actor, and it has no subject (2026-12-15). The payload of a key event has the identifier of the key.</p>
   <p class="alt"><b>Rejected</b> A <code>pqauth_audit_events</code> table in pqauth. One option was to enable it by default and keep rows for 90 days (the recommendation). The other option was to let operators opt in (the earlier draft).</p>
 </article>
 
