@@ -19,6 +19,7 @@ members = [
     "crates/runtime/http-hyper",
     "crates/mail/core",
     "crates/mail/resend",
+    "crates/mail/cloudflare",
     "crates/adapters/workers",
     "crates/adapters/axum",
     "crates/pqauth",
