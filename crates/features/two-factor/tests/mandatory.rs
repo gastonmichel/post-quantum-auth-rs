@@ -430,22 +430,48 @@ fn send(
 
 #[test]
 fn tfa_8_tfa_7_requests_at_the_same_time_examine_a_maximum_of_five_codes() {
-    let (world, double) = hooked();
+    // The answer to a wrong sixth code shows that the server did not examine it.
+    for sixth_is_good in [true, false] {
+        let (world, double) = hooked();
+        let user = world.user(1);
+        let (id, mut browser) = world.pending(user);
+        let secret = secret(&world, &mut browser, id);
+        let good = world.code(&secret);
+        // Five other requests run after the first request read the open challenge.
+        let (service, other, code) = (world.service.clone(), browser.clone(), wrong(&good));
+        double.after_find(move |_| {
+            for _ in 0..5 {
+                let response = send(&service, &other, id, code);
+                assert_problem(&response, 401, "invalid_credentials");
+            }
+        });
+        let sixth = if sixth_is_good { good.as_str() } else { code };
+        let response = browser.post(&world, &confirm(id), &answer(sixth));
+        assert_problem(&response, 410, "challenge_consumed");
+        assert_eq!(factor(&world, user), Some(TotpStatus::Pending));
+    }
+}
+
+#[test]
+fn tfa_8_tfa_7_the_lock_stops_a_good_code_after_the_window_of_the_counter() {
+    let world = strict();
     let user = world.user(1);
-    let (id, mut browser) = world.pending(user);
-    let secret = secret(&world, &mut browser, id);
-    let good = world.code(&secret);
-    // Five other requests run after the first request read the open challenge.
-    let (service, other, code) = (world.service.clone(), browser.clone(), wrong(&good));
-    double.after_find(move |_| {
+    for minutes in [10, 6] {
+        let (id, mut browser) = world.pending(user);
+        let secret = secret(&world, &mut browser, id);
         for _ in 0..5 {
-            let response = send(&service, &other, id, code);
+            let code = wrong(&world.code(&secret)).to_owned();
+            let response = browser.post(&world, &confirm(id), &answer(&code));
             assert_problem(&response, 401, "invalid_credentials");
         }
-    });
-    let response = browser.post(&world, &confirm(id), &answer(&good));
-    assert_problem(&response, 410, "challenge_consumed");
-    assert_eq!(factor(&world, user), Some(TotpStatus::Pending));
+        world.ports.clock.advance(Duration::from_mins(minutes));
+    }
+    // 16 minutes after the first answer, and 6 minutes after the start of the lock.
+    let (id, mut browser) = world.pending(user);
+    let secret = secret(&world, &mut browser, id);
+    let response = browser.post(&world, &confirm(id), &answer(&world.code(&secret)));
+    assert_problem(&response, 429, "rate_limited");
+    assert_eq!(world.ports.store.session_count(user), 0);
 }
 
 #[test]
