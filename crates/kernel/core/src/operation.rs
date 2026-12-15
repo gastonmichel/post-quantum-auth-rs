@@ -82,6 +82,12 @@ pub struct Effects {
     /// `true` when the operation accepted the request and did not show its result,
     /// for example a sign-up (CRD-1). The HTTP binding sends the status 202.
     pub accepted: bool,
+    /// The time that a public cache can keep the output. The default `None` gives
+    /// `Cache-Control: no-store`.
+    ///
+    /// Only the key set sets this value (TOK-2). The output must be the same for each
+    /// caller. The HTTP binding then sets no cookie in the response.
+    pub cache_for: Option<Duration>,
 }
 
 /// The effect of an operation on the session (ARC-2).

@@ -116,6 +116,18 @@ impl Counters {
     }
 }
 
+impl Counters {
+    /// Removes the value of `key`.
+    pub(crate) async fn delete(&self, key: &str) -> Counted<()> {
+        self.local.delete(key);
+        let outage = match &self.shared {
+            Some(shared) => self.stopped(shared.delete(key).await.is_ok()),
+            None => false,
+        };
+        Counted { value: (), outage }
+    }
+}
+
 struct Entry {
     value: Vec<u8>,
     expires_at: Duration,
@@ -202,6 +214,10 @@ impl Local {
                 },
             );
         });
+    }
+
+    fn delete(&self, key: &str) {
+        self.with_entries(key, false, |entries, _| entries.remove(key));
     }
 
     #[cfg(test)]

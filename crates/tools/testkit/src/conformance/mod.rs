@@ -29,6 +29,7 @@ mod oauth_client;
 mod passwordless;
 mod principals;
 mod sessions;
+mod tokens;
 mod two_factor;
 mod users;
 
@@ -42,6 +43,7 @@ pub use oauth_client::*;
 pub use passwordless::*;
 pub use principals::*;
 pub use sessions::*;
+pub use tokens::*;
 pub use two_factor::*;
 pub use users::*;
 

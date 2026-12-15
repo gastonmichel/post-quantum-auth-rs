@@ -52,6 +52,12 @@ impl Auth {
     ///
     /// Each event of this call has the actor `system` (PLT-2).
     ///
+    /// # The tasks of the features
+    ///
+    /// The call then runs the task of each feature. The tokens feature starts a rotation of
+    /// the signing key that is due, and it removes the keys that are past their time (TOK-2).
+    /// If one task fails, the call runs the other tasks, and it gives the first error.
+    ///
     /// # How to call this function
     ///
     /// pqauth gives no interval task and no scheduler. The application calls this function
@@ -122,10 +128,17 @@ impl Auth {
             .await?
             >= u64::from(MAINTENANCE_BATCH)
         {}
-        if let Some(retention) = self.retention_time() {
-            self.purge_deleted_users(before(now, retention)?).await?;
+        let purged = match self.retention_time() {
+            Some(retention) => self.purge_deleted_users(before(now, retention)?).await,
+            None => Ok(()),
+        };
+        // A task that fails, or a purge that fails, does not stop the other tasks (TOK-2).
+        let cx = Cx::system(self);
+        let mut result = purged;
+        for task in self.contracts().maintenance_tasks() {
+            result = result.and(task.run(&cx).await);
         }
-        Ok(())
+        result
     }
 
     /// Purges each user that was deleted before `deleted_before`, in batches of at most
