@@ -1355,6 +1355,7 @@ dependencies = [
  "pqauth-core",
  "pqauth-credentials",
  "pqauth-http",
+ "pqauth-oauth-client",
  "pqauth-store-postgres",
  "pqauth-store-sqlite",
  "pqauth-testkit",

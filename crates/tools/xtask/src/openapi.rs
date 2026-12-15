@@ -4,8 +4,11 @@
 //! `pqauth-testkit` make this value. The ports have no effect on the route table.
 
 use pqauth_credentials::{Credentials, CredentialsConfig};
+use pqauth_oauth_client::{
+    DISCORD, GITHUB, OAuthClient, OAuthClientConfig, ProviderConfig, Secret,
+};
 use pqauth_passwordless::{Passwordless, PasswordlessConfig};
-use pqauth_testkit::{TestPorts, builder};
+use pqauth_testkit::{FakeHttpClient, TestPorts, builder};
 use pqauth_two_factor::{TwoFactor, TwoFactorConfig};
 
 /// The committed document, relative to the workspace root.
@@ -33,8 +36,19 @@ pub fn generate() -> Result<String, String> {
                     TwoFactorConfig::default(),
                     ports.store.clone(),
                 ))
+                .http_client(FakeHttpClient::new())
+                .feature(OAuthClient::new(providers(), ports.store.clone()))
                 .build()
         })
         .map_err(|error| format!("{error:?}"))?;
     pqauth_http::openapi::for_auth(&auth).map_err(|error| format!("{error:?}"))
+}
+
+/// The built-in providers, with client values that have no effect on the route table.
+fn providers() -> OAuthClientConfig {
+    let secret = || Secret::new(String::from("client-secret"));
+    OAuthClientConfig::new([
+        ProviderConfig::new(GITHUB, "client", secret()),
+        ProviderConfig::new(DISCORD, "client", secret()),
+    ])
 }

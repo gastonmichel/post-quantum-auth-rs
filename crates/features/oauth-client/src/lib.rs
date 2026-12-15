@@ -33,3 +33,7 @@ pub use provider::{
     ClientAuthentication, DISCORD, GITHUB, ProfileMapping, ProviderDefinition, ResponseMode,
 };
 pub use tokens::{ProviderToken, ProviderTokens};
+
+/// The type of a client secret and of a provider token. An application names it to make a
+/// [`ProviderConfig`].
+pub use pqauth_types::Secret;

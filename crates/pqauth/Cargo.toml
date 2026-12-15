@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 pqauth-core.workspace = true
 pqauth-credentials = { workspace = true, optional = true }
+pqauth-oauth-client = { workspace = true, optional = true }
 pqauth-store-postgres = { workspace = true, optional = true }
 pqauth-store-sqlite = { workspace = true, optional = true }
 
@@ -20,6 +21,11 @@ credentials = [
     "dep:pqauth-credentials",
     "pqauth-store-postgres?/credentials",
     "pqauth-store-sqlite?/credentials",
+]
+oauth-client = [
+    "dep:pqauth-oauth-client",
+    "pqauth-store-postgres?/oauth-client",
+    "pqauth-store-sqlite?/oauth-client",
 ]
 # Each store feature adds one store crate (WS-3, STO-2).
 postgres = ["dep:pqauth-store-postgres"]

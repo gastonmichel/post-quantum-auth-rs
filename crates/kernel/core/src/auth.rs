@@ -338,7 +338,7 @@ pub struct NoBaseUrl;
 pub struct BaseUrl(Origin);
 
 /// The names of the facade features that give a sign-in method (WS-3).
-pub const SIGN_IN_FEATURES: &[&str] = &["credentials"];
+pub const SIGN_IN_FEATURES: &[&str] = &["credentials", "oauth-client"];
 
 /// The typestate of a builder with no store.
 #[derive(Debug)]

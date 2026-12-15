@@ -15,7 +15,7 @@
 
 use std::sync::Arc;
 
-#[cfg(feature = "credentials")]
+#[cfg(any(feature = "credentials", feature = "oauth-client"))]
 use pqauth::prelude::*;
 use pqauth::{AuthBuilder, BaseUrl, ConfigProblem, WithStore};
 use pqauth_testkit::{MemoryKeyValue, MemoryStore, TestPorts, fixtures};
@@ -64,7 +64,7 @@ fn ws_3_auth_builder_of_the_facade_names_the_sign_in_features_without_a_sign_in_
     assert_eq!(
         error.problems(),
         [ConfigProblem::NoSignInMethod {
-            features: &["credentials"]
+            features: &["credentials", "oauth-client"]
         }]
     );
 }
@@ -76,7 +76,7 @@ fn ws_3_build_without_a_sign_in_method_names_the_sign_in_features() {
     assert_eq!(
         error.problems(),
         [ConfigProblem::NoSignInMethod {
-            features: &["credentials"]
+            features: &["credentials", "oauth-client"]
         }]
     );
 }
@@ -124,4 +124,56 @@ fn ws_3_the_credentials_feature_adds_the_credentials_sql_to_the_postgres_store()
 fn ws_3_the_credentials_feature_adds_the_credentials_sql_to_the_sqlite_store() {
     let migrations = pqauth::store::sqlite::MIGRATIONS;
     assert!(migrations.iter().any(|m| m.namespace == "credentials"));
+}
+
+/// Adds the provider GitHub to `builder`. The function compiles only if the store `T`
+/// implements the repository trait of the feature (STO-2).
+#[cfg(feature = "oauth-client")]
+fn with_a_provider<T>(
+    builder: AuthBuilder<BaseUrl, WithStore<T>>,
+) -> Result<pqauth::Auth, pqauth::ConfigError>
+where
+    T: pqauth::Store + pqauth::oauth_client::store::OAuthClientStore + Clone,
+{
+    use pqauth::oauth_client::{GITHUB, OAuthClientConfig, ProviderConfig, Secret};
+    let secret = Secret::new(String::from("client-secret"));
+    let github = ProviderConfig::new(GITHUB, "client-id", secret);
+    builder
+        .http_client(pqauth_testkit::FakeHttpClient::new())
+        .oauth_client(OAuthClientConfig::new([github]))
+        .build()
+}
+
+#[cfg(feature = "oauth-client")]
+#[test]
+fn ws_3_oac_4_an_application_with_only_the_oauth_client_feature_builds() {
+    let ports = TestPorts::new();
+    let auth = with_a_provider(configured!(pqauth::Auth::builder(), ports)).unwrap();
+    let path = "/v1/oauth/callback/{provider}";
+    assert!(auth.routes().any(|r| r.path == path));
+    // OAC-6: the prelude gives the server-side function.
+    let user = fixtures::user_id(1);
+    let error = pqauth_testkit::now_or_never(auth.provider_token(user, "github"))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.code(), pqauth::ErrorCode::NotFound);
+    // Compile tests: the SQL of the feature is in each enabled store crate (WS-3).
+    #[cfg(feature = "postgres")]
+    let _ = with_a_provider::<pqauth::store::postgres::PgStore>;
+    #[cfg(feature = "sqlite")]
+    let _ = with_a_provider::<pqauth::store::sqlite::SqliteStore>;
+}
+
+#[cfg(all(feature = "postgres", feature = "oauth-client"))]
+#[test]
+fn ws_3_the_oauth_client_feature_adds_the_oauth_client_sql_to_the_postgres_store() {
+    let migrations = pqauth::store::postgres::MIGRATIONS;
+    assert!(migrations.iter().any(|m| m.namespace == "oauth_client"));
+}
+
+#[cfg(all(feature = "sqlite", feature = "oauth-client"))]
+#[test]
+fn ws_3_the_oauth_client_feature_adds_the_oauth_client_sql_to_the_sqlite_store() {
+    let migrations = pqauth::store::sqlite::MIGRATIONS;
+    assert!(migrations.iter().any(|m| m.namespace == "oauth_client"));
 }
