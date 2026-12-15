@@ -16,6 +16,7 @@
 
 pub mod base32;
 mod config;
+pub mod enrollment;
 mod factors;
 mod feature;
 mod import;

@@ -19,6 +19,7 @@ pub struct Hooked {
     pub inner: MemoryStore,
     after_find: Arc<Mutex<Option<AfterFind>>>,
     after_use: Arc<Mutex<Option<AfterFind>>>,
+    after_activate: Arc<Mutex<Option<AfterFind>>>,
     failing: Arc<Mutex<Vec<&'static str>>>,
 }
 
@@ -29,6 +30,7 @@ impl Hooked {
             inner,
             after_find: Arc::default(),
             after_use: Arc::default(),
+            after_activate: Arc::default(),
             failing: Arc::default(),
         }
     }
@@ -45,6 +47,14 @@ impl Hooked {
     pub fn after_use(&self, hook: impl FnOnce(&MemoryStore) + Send + 'static) {
         *self
             .after_use
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
+    }
+
+    /// Runs `hook` one time after the next call of `activate_totp`.
+    pub fn after_activate(&self, hook: impl FnOnce(&MemoryStore) + Send + 'static) {
+        *self
+            .after_activate
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
     }
@@ -113,12 +123,23 @@ impl TwoFactorStore for Hooked {
         created_after: Timestamp,
         codes: &'a [NewRecoveryCode],
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
-        call!(
-            self,
-            "activate_totp",
-            self.inner
-                .activate_totp(totp, step, now, created_after, codes)
-        )
+        if self.fails("activate_totp") {
+            return Box::pin(async { Err(StoreError::Unavailable) });
+        }
+        let call = self
+            .inner
+            .activate_totp(totp, step, now, created_after, codes);
+        let result = pqauth_testkit::now_or_never(call);
+        let hook = self
+            .after_activate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(hook) = hook {
+            hook(&self.inner);
+        }
+        let result = result.unwrap_or(Err(StoreError::Unavailable));
+        Box::pin(async move { result })
     }
 
     fn import_totp<'a>(

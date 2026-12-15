@@ -926,7 +926,7 @@ pub async fn verify_challenge(
 /// # Errors
 ///
 /// Returns `challenge_consumed` if a deny marked the challenge or if its row is gone, or an internal error.
-async fn undo_if_denied(
+pub(crate) async fn undo_if_denied(
     cx: &Cx<'_>,
     challenge: ChallengeId,
     user_id: UserId,
