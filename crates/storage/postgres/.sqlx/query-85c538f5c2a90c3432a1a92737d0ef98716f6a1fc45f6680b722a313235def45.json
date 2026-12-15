@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks the row of a principal that is not deleted (AKY-1, STO-19). The batch of\n-- create_api_key runs it first. Thus two creations for one owner run one after the other,\n-- and the second one counts the key of the first one.\n-- Parameters: $1 the principal.\nSELECT id FROM pqauth_principals WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_principals",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "85c538f5c2a90c3432a1a92737d0ef98716f6a1fc45f6680b722a313235def45"
+}

@@ -53,6 +53,18 @@ pub struct OpenHandoff {
     pub user: User,
 }
 
+/// An email code as a second factor, as the store keeps it (TFA-6, the table
+/// `pqauth_second_factor_codes`).
+#[derive(Debug, Clone)]
+pub struct StoredCode {
+    /// The address that got the code. The store keeps and gives its lowercase form.
+    pub email: Email,
+    /// The keyed MAC of the code and the version of its root key (CRY-7).
+    pub code: Tag,
+    /// The time when the code stops.
+    pub expires_at: Timestamp,
+}
+
 /// The repository trait of the passwordless feature (STO-2).
 pub trait PasswordlessStore: MaybeSend + MaybeSync {
     /// Finds the user with the address `email`. The store compares the lowercase form.
@@ -197,4 +209,52 @@ pub trait PasswordlessStore: MaybeSend + MaybeSync {
         rotation: &'a Rotation,
         now: Timestamp,
     ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
+    /// Makes `code` the only email code of the sign-in challenge `challenge` of `user`
+    /// (TFA-6). One batch (STO-3). It does not change the attempt counter of the challenge.
+    ///
+    /// Gives `false`, and writes nothing, when the challenge is not an open `sign_in_pending`
+    /// challenge of `user` at `now`, or when `code.email` is not the verified address of the
+    /// user. The store compares the lowercase form. A deleted user has no open challenge
+    /// (STO-19).
+    fn replace_sign_in_code<'a>(
+        &'a self,
+        challenge: ChallengeId,
+        user: UserId,
+        code: &'a StoredCode,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
+    /// Finds the email code of the sign-in challenge `challenge` (TFA-6). One statement.
+    ///
+    /// Gives the code also if it expired. Gives `None` for a code of a step-up, and for the
+    /// challenge of a deleted user (STO-19).
+    fn find_sign_in_code(
+        &self,
+        challenge: ChallengeId,
+    ) -> BoxFuture<'_, Result<Option<StoredCode>, StoreError>>;
+
+    /// Writes the challenge and the email code of a step-up of the session `session`, and
+    /// deletes the earlier code of the session (TFA-6, SES-5). One batch (STO-2, STO-3). It
+    /// does not change the step-up link of the session.
+    ///
+    /// Two batches of one session run one after the other. Thus one code of the session
+    /// stays. Gives `false`, and writes nothing, in the same conditions as
+    /// [`PasswordlessStore::replace_step_up`].
+    fn replace_step_up_code<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        session: SessionId,
+        code: &'a StoredCode,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
+    /// Finds the email code of a step-up of the session `session`, with its challenge (TFA-6).
+    /// One statement with a join (STO-15).
+    ///
+    /// Gives the row also if it expired or a caller consumed it. Gives `None` for the
+    /// challenge of a deleted user (STO-19).
+    fn find_step_up_code(
+        &self,
+        session: SessionId,
+    ) -> BoxFuture<'_, Result<Option<(Challenge, StoredCode)>, StoreError>>;
 }

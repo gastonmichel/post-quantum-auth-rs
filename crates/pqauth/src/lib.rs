@@ -23,6 +23,7 @@
 //! | `two-factor` | `pqauth-two-factor` | `pqauth::two_factor` |
 //! | `oauth-client` | `pqauth-oauth-client` | `pqauth::oauth_client` |
 //! | `tokens` | `pqauth-tokens` | `pqauth::tokens` |
+//! | `api-keys` | `pqauth-api-keys` | `pqauth::api_keys` |
 //! | `postgres` | `pqauth-store-postgres`, with the SQL of each enabled feature | `pqauth::store::postgres` |
 //! | `sqlite` | `pqauth-store-sqlite`, with the SQL of each enabled feature | `pqauth::store::sqlite` |
 //!
@@ -113,6 +114,10 @@ pub use pqauth_oauth_client as oauth_client;
 /// The signed access tokens and the key set (cargo feature `tokens`).
 #[cfg(feature = "tokens")]
 pub use pqauth_tokens as tokens;
+
+/// The API keys (cargo feature `api-keys`).
+#[cfg(feature = "api-keys")]
+pub use pqauth_api_keys as api_keys;
 
 /// The error of the repository traits, and the store crates (STO-2, WS-3).
 ///
@@ -271,11 +276,42 @@ where
     }
 }
 
+/// The method of the API keys on the builder (cargo feature `api-keys`, ARC-4).
+///
+/// Rust does not let the facade add a method to the builder of the kernel. Thus the
+/// facade gives the method with this trait. [`prelude`] exports it.
+#[cfg(feature = "api-keys")]
+pub trait ApiKeysExt: Sized {
+    /// Adds the API keys (AKY-1, AKY-3).
+    ///
+    /// The feature uses the store of the builder. Thus the store must also implement
+    /// the repository trait of the feature (STO-2). The facade enables the SQL of the
+    /// feature in the selected store crate (WS-3). The builder must also have a mailer.
+    ///
+    /// An API key is not a sign-in method. Thus the application must also add a feature of
+    /// [`SIGN_IN_FEATURES`].
+    #[must_use]
+    fn api_keys(self, config: api_keys::ApiKeysConfig) -> Self;
+}
+
+#[cfg(feature = "api-keys")]
+impl<U, T> ApiKeysExt for AuthBuilder<U, WithStore<T>>
+where
+    T: api_keys::store::ApiKeyStore + Clone + 'static,
+{
+    fn api_keys(self, config: api_keys::ApiKeysConfig) -> Self {
+        let feature = api_keys::ApiKeysFeature::new(config, self.store_value().clone());
+        self.feature(feature)
+    }
+}
+
 /// The traits that give the method of each feature on the builder (ARC-4).
 ///
 /// Add `use pqauth::prelude::*;` to call the method of a feature, for example
 /// `.credentials(config)`.
 pub mod prelude {
+    #[cfg(feature = "api-keys")]
+    pub use crate::ApiKeysExt;
     #[cfg(feature = "credentials")]
     pub use crate::CredentialsExt;
     #[cfg(feature = "oauth-client")]
@@ -286,6 +322,8 @@ pub mod prelude {
     pub use crate::TokensExt;
     #[cfg(feature = "two-factor")]
     pub use crate::TwoFactorExt;
+    #[cfg(feature = "api-keys")]
+    pub use crate::api_keys::BearerPermissions;
     #[cfg(feature = "oauth-client")]
     pub use crate::oauth_client::ProviderTokens;
     #[cfg(feature = "tokens")]

@@ -81,6 +81,7 @@
     <li>NIST recommends shorter sessions for AAL2 than the defaults of <a href="#SES-2">SES-2</a>.</li>
     <li>A relying party must not read the <code>acr</code> value <code>2</code> as AAL2. The documentation of the tokens says this. The <code>amr</code> claim shows the methods.</li>
   </ul>
+  <p>An email link and an email code count as one factor, in each combination (2026-12-15). Each one with a factor of a different kind gives assurance 2. Example: an email code and a TOTP code give assurance 2.</p>
   <p class="alt"><b>Rejected</b> No default rule against classical methods for administrators (the earlier draft).</p>
 </article>
 
@@ -108,7 +109,7 @@
     <li>Each admin route that changes state (<a href="organizations.html#ADM-1">ADM-1</a>), and all actions of an organization owner.</li>
   </ul>
   <p>Upstream applies freshness only when the user lists sessions or unlinks a provider.</p>
-  <p><strong>The list of methods</strong> (decided on 2026-12-15). The <code>reauthentication_required</code> response has the member <code>methods</code>. The values are <code>password</code>, <code>totp</code>, <code>recovery_code</code>, <code>email_link</code> and <code>provider</code>. The list has only the methods that the account can use at this time. The last two values show only for an account with no password and no second factor.</p>
+  <p><strong>The list of methods</strong> (decided on 2026-12-15). The <code>reauthentication_required</code> response has the member <code>methods</code>. The values are <code>password</code>, <code>totp</code>, <code>recovery_code</code>, <code>email_code</code>, <code>email_link</code> and <code>provider</code>. The list has only the methods that the account can use at this time. The last two values show only for an account with no password and no second factor.</p>
   <p><strong>The step-up with an email link</strong> (decided on 2026-12-15):</p>
   <ul>
     <li><code>POST /v1/reauthenticate/email</code> sends the message <code>ReauthenticationLink</code> to the verified address of the user. With no verified address, the error is <code>email_not_verified</code>. <code>POST /v1/reauthenticate/email/complete</code> takes the token. The passwordless feature has the two routes.</li>

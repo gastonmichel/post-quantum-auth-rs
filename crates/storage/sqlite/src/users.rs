@@ -117,6 +117,11 @@ impl UserStore for SqliteStore {
                 Some(_) => crate::passwordless::count_purge_step_ups(self, user).await?,
                 None => 0,
             };
+            #[cfg(feature = "passwordless")]
+            let codes = match row {
+                Some(_) => crate::passwordless::count_purge_codes(self, user).await?,
+                None => 0,
+            };
             #[cfg(feature = "credentials")]
             let email_changes = match row {
                 Some(_) => crate::credentials::count_purge_email_changes(self, user).await?,
@@ -135,6 +140,11 @@ impl UserStore for SqliteStore {
                 Some(_) => crate::oauth_client::count_purge(self, user).await?,
                 None => (0, 0, 0, 0),
             };
+            #[cfg(feature = "api-keys")]
+            let (api_keys, api_key_scopes) = match row {
+                Some(_) => crate::api_keys::count_purge(self, user).await?,
+                None => (0, 0),
+            };
             row.map(|row| {
                 let rows = [
                     ("pqauth_principals", 1),
@@ -152,6 +162,8 @@ impl UserStore for SqliteStore {
                     ("pqauth_handoffs", handoffs),
                     #[cfg(feature = "passwordless")]
                     ("pqauth_pending_step_ups", step_ups),
+                    #[cfg(feature = "passwordless")]
+                    ("pqauth_second_factor_codes", codes),
                     #[cfg(feature = "credentials")]
                     ("pqauth_pending_email_changes", email_changes),
                     #[cfg(feature = "two-factor")]
@@ -166,6 +178,10 @@ impl UserStore for SqliteStore {
                     ("pqauth_oauth_states", oauth_states),
                     #[cfg(feature = "oauth-client")]
                     ("pqauth_oauth_state_scopes", oauth_state_scopes),
+                    #[cfg(feature = "api-keys")]
+                    ("pqauth_api_keys", api_keys),
+                    #[cfg(feature = "api-keys")]
+                    ("pqauth_api_key_scopes", api_key_scopes),
                 ];
                 rows.into_iter()
                     .map(|(table, rows)| {

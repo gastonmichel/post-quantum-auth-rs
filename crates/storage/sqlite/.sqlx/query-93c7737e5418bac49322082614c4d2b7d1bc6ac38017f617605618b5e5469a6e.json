@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the mark of the expiry notice for one expiry time (AKY-1, ARC-6). Only one caller\n-- changes the row.\n-- Parameters: ? the time now, ? the key, ? the expiry time.\nUPDATE pqauth_api_keys\nSET expiry_notice_at = ?\nWHERE id = ? AND expires_at = ? AND expiry_notice_at IS NULL\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "93c7737e5418bac49322082614c4d2b7d1bc6ac38017f617605618b5e5469a6e"
+}

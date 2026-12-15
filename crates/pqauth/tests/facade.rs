@@ -20,7 +20,8 @@ use std::sync::Arc;
     feature = "passwordless",
     feature = "two-factor",
     feature = "oauth-client",
-    feature = "tokens"
+    feature = "tokens",
+    feature = "api-keys"
 ))]
 use pqauth::prelude::*;
 use pqauth::{AuthBuilder, BaseUrl, ConfigProblem, WithStore};
@@ -377,4 +378,74 @@ fn ws_3_the_tokens_feature_adds_the_tokens_sql_to_the_postgres_store() {
 fn ws_3_the_tokens_feature_adds_the_tokens_sql_to_the_sqlite_store() {
     let migrations = pqauth::store::sqlite::MIGRATIONS;
     assert!(migrations.iter().any(|m| m.namespace == "tokens"));
+}
+
+/// Adds the API keys to `builder`. The function compiles only if the store `T` implements
+/// the repository trait of the feature (STO-2).
+#[cfg(feature = "api-keys")]
+fn with_api_keys<T>(
+    builder: AuthBuilder<BaseUrl, WithStore<T>>,
+) -> Result<pqauth::Auth, pqauth::ConfigError>
+where
+    T: pqauth::Store + pqauth::api_keys::store::ApiKeyStore + Clone,
+{
+    use pqauth::api_keys::{ApiKeysConfig, PermissionSet};
+    let permissions: PermissionSet = ["project:read"]
+        .iter()
+        .map(|p| p.parse().unwrap())
+        .collect();
+    builder
+        .api_keys(ApiKeysConfig::with_fixed_permissions(permissions))
+        .build()
+}
+
+#[cfg(feature = "api-keys")]
+#[test]
+fn ws_3_arc_5_an_application_with_only_the_api_keys_feature_has_no_sign_in_method() {
+    let ports = TestPorts::new();
+    let error = with_api_keys(configured!(pqauth::Auth::builder(), ports))
+        .err()
+        .unwrap();
+    assert_eq!(
+        error.problems(),
+        [ConfigProblem::NoSignInMethod {
+            features: &["credentials", "passwordless", "oauth-client"]
+        }]
+    );
+    // Compile tests: the SQL of the feature is in each enabled store crate (WS-3).
+    #[cfg(feature = "postgres")]
+    let _ = with_api_keys::<pqauth::store::postgres::PgStore>;
+    #[cfg(feature = "sqlite")]
+    let _ = with_api_keys::<pqauth::store::sqlite::SqliteStore>;
+}
+
+#[cfg(all(feature = "credentials", feature = "api-keys"))]
+#[test]
+fn ws_3_aky_1_the_api_keys_feature_builds_with_the_credentials_feature() {
+    let ports = TestPorts::new();
+    let builder = configured!(pqauth::Auth::builder(), ports)
+        .no_breach_check()
+        .credentials(pqauth::credentials::CredentialsConfig::default());
+    let auth = with_api_keys(builder).unwrap();
+    for path in [
+        "/v1/api-keys",
+        "/v1/principals/{id}/api-keys",
+        "/v1/identity",
+    ] {
+        assert!(auth.routes().any(|r| r.path == path), "{path}");
+    }
+}
+
+#[cfg(all(feature = "postgres", feature = "api-keys"))]
+#[test]
+fn ws_3_the_api_keys_feature_adds_its_sql_to_the_postgres_store() {
+    let migrations = pqauth::store::postgres::MIGRATIONS;
+    assert!(migrations.iter().any(|m| m.namespace == "api_keys"));
+}
+
+#[cfg(all(feature = "sqlite", feature = "api-keys"))]
+#[test]
+fn ws_3_the_api_keys_feature_adds_its_sql_to_the_sqlite_store() {
+    let migrations = pqauth::store::sqlite::MIGRATIONS;
+    assert!(migrations.iter().any(|m| m.namespace == "api_keys"));
 }

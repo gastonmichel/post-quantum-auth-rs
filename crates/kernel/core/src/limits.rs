@@ -7,7 +7,7 @@
 use core::net::{IpAddr, Ipv6Addr};
 use core::time::Duration;
 
-use pqauth_types::{ChallengeId, MessageId, Timestamp, UserId};
+use pqauth_types::{ApiKeyId, ChallengeId, MessageId, Timestamp, UserId};
 use serde::Serialize;
 
 use crate::context::Cx;
@@ -112,6 +112,8 @@ pub enum LimitScope {
     SecondFactorLock,
     /// The limit of new tokens for a session and an audience (TOK-1).
     TokenAudience,
+    /// The limit of requests of one API key (AKY-1).
+    ApiKey,
 }
 
 impl RateLimits {
@@ -241,6 +243,28 @@ pub async fn limit_token(cx: &Cx<'_>, name: &str, window: Duration) -> Result<()
 pub async fn forget_token(cx: &Cx<'_>, name: &str) {
     let key = format!("pqauth:token:{name}");
     alert(cx, cx.auth().counters().delete(&key).await).await;
+}
+
+/// Counts one request with the API key `key`, and permits `max` requests in one minute (AKY-1).
+///
+/// The feature of the API keys calls this function for a key that has a limit. The count is in
+/// the key-value store. The event of a refused request has the key as its actor.
+///
+/// # Errors
+///
+/// Returns `rate_limited` with the time for `Retry-After` when the count is over the limit.
+pub async fn limit_api_key(cx: &Cx<'_>, key: ApiKeyId, max: u64) -> Result<(), AuthError> {
+    let name = format!("pqauth:api-key:{key}");
+    let window = Duration::from_mins(1);
+    let counted = cx.auth().counters().increment(&name, window).await;
+    let counted = alert(cx, counted).await;
+    if counted.count <= max {
+        return Ok(());
+    }
+    let refused = Event::new(EventKind::RateLimited(LimitScope::ApiKey), Outcome::Failure);
+    record(cx, refused.actor(Actor::ApiKey(key))).await;
+    let retry_after = counted.remaining.max(Duration::from_secs(1));
+    Err(AuthError::new(ErrorCode::RateLimited).with_retry_after(retry_after))
 }
 
 /// Counts one request for the target identifier `identifier` (ARC-7).
@@ -441,6 +465,36 @@ const SECOND_FACTOR_LOCK: LockPolicy = LockPolicy {
     duration: Duration::from_mins(15),
 };
 
+/// Counts one answer to the challenge `id` before the caller examines the answer (TFA-7).
+///
+/// `window` is the time until the challenge expires. The increment is one atomic operation,
+/// and only the value that it gives decides. The kernel gives no counted answer back. Thus
+/// answers at the same time cannot pass the limit `max_attempts`.
+///
+/// The kernel calls this function for a pending sign-in. A verifier that has its own challenge
+/// for a step-up must call it (TFA-6). The function does not count on the user, because the
+/// kernel already counted the step-up on the user.
+///
+/// # Errors
+///
+/// Returns `challenge_consumed` when the count is over `max_attempts`. Then the caller must not
+/// examine the answer.
+pub async fn count_challenge_answer(
+    cx: &Cx<'_>,
+    id: ChallengeId,
+    max_attempts: u32,
+    window: Duration,
+) -> Result<(), AuthError> {
+    let key = format!("pqauth:challenge-answers:{id}");
+    let counted = cx.auth().counters().increment(&key, window).await;
+    // The answers before this one used each attempt. Thus the challenge ends after them,
+    // as for a winner of the claim (ARC-6).
+    if alert(cx, counted).await.count > u64::from(max_attempts) {
+        return Err(AuthError::new(ErrorCode::ChallengeConsumed));
+    }
+    Ok(())
+}
+
 /// Counts one answer of `user`, and of the challenge if one, before a verifier examines the
 /// answer (TFA-7).
 ///
@@ -460,13 +514,7 @@ pub(crate) async fn count_second_factor_answer(
     challenge: Option<(ChallengeId, u32, Duration)>,
 ) -> Result<(), AuthError> {
     if let Some((id, max_attempts, window)) = challenge {
-        let key = format!("pqauth:challenge-answers:{id}");
-        let counted = cx.auth().counters().increment(&key, window).await;
-        // The answers before this one used each attempt. Thus the challenge ends after them,
-        // as for a winner of the claim (ARC-6).
-        if alert(cx, counted).await.count > u64::from(max_attempts) {
-            return Err(AuthError::new(ErrorCode::ChallengeConsumed));
-        }
+        count_challenge_answer(cx, id, max_attempts, window).await?;
     }
     let key = format!("pqauth:second-factor-answers:{user}");
     let scope = LimitScope::SecondFactorLock;

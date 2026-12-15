@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Finds the email code of a sign-in by the identifier of its challenge (TFA-6, STO-15). A code\n-- of a step-up gives no row. No row if the user is deleted (STO-19, STO-20).\n-- Parameters: $1 the challenge.\nSELECT f.email_normalized, f.code_mac, f.code_key_version, f.expires_at\nFROM pqauth_second_factor_codes AS f\nJOIN pqauth_challenges AS c ON c.id = f.challenge_id\nJOIN pqauth_principals AS pr ON pr.id = c.user_id\nWHERE f.challenge_id = $1\n    AND f.session_id IS NULL\n    AND pr.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "email_normalized",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_second_factor_codes",
+            "name": "email_normalized"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "code_mac",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "pqauth_second_factor_codes",
+            "name": "code_mac"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "code_key_version",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "pqauth_second_factor_codes",
+            "name": "code_key_version"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_second_factor_codes",
+            "name": "expires_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "a224da55a8a377e642d497380de08ca037c9c30b036b9ea8913fc8b65fca4871"
+}

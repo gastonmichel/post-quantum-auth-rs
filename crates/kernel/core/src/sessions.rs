@@ -9,6 +9,7 @@ use pqauth_types::{DeviceId, Secret, SessionId, Timestamp, UserId};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::auth::Auth;
+use crate::bearer::resolve_bearer;
 use crate::context::{Caller, Cx, Transport};
 use crate::contracts::{FactorKind, KernelEvent};
 use crate::describe::{Describe, Schema};
@@ -40,10 +41,17 @@ impl<'a> Cx<'a> {
     /// When `last_seen_at` is older than the touch interval, the kernel
     /// writes the use with a conditional write (SES-2).
     ///
+    /// A caller with an API key gets no session (AKY-1). The kernel gives the key to the
+    /// credential resolvers of the features, and [`Cx::bearer`] gives the result.
+    ///
     /// # Errors
     ///
-    /// Returns an internal error if the store or the clock fails.
+    /// Returns an internal error if the store or the clock fails, and the error of a
+    /// credential resolver.
     pub async fn resolve(auth: &'a Auth, caller: Caller) -> Result<Cx<'a>, AuthError> {
+        if caller.api_key.is_some() {
+            return resolve_bearer(auth, caller).await;
+        }
         let session = resolve_session(auth, &caller).await?;
         Ok(Cx::with_session(auth, caller, session))
     }
@@ -369,14 +377,13 @@ fn truncated_user_agent(caller: &Caller, len: usize) -> Option<String> {
 
 /// Gives 1 for a single factor and 2 for two independent factors (SES-4).
 ///
-/// An email code is independent only of a password or a provider. The same
-/// rule applies to a step-up with an email code (SES-5).
+/// An email link and an email code prove the same mailbox. Thus all of them are one factor
+/// (TFA-6). The same rule applies to a step-up with an email code (SES-5).
 fn assurance(methods: &[MethodRecord]) -> u8 {
-    let email_code = methods.iter().any(|m| m.method == AuthMethod::EmailCode);
-    let independent = methods
-        .iter()
-        .any(|m| matches!(m.method, AuthMethod::Password | AuthMethod::Provider));
-    if methods.len() >= 2 && (!email_code || independent) {
+    let mailbox =
+        |m: &&MethodRecord| matches!(m.method, AuthMethod::EmailLink | AuthMethod::EmailCode);
+    let mailboxes = methods.iter().filter(mailbox).count();
+    if methods.len() - mailboxes + mailboxes.min(1) >= 2 {
         2
     } else {
         1
@@ -387,11 +394,15 @@ fn assurance(methods: &[MethodRecord]) -> u8 {
 ///
 /// # Errors
 ///
-/// Returns `unauthenticated` with no session, `reauthentication_required`
+/// Returns `unauthenticated` with no session, `permission_denied` for an API key on a route
+/// that must have a session (AKY-1), `reauthentication_required`
 /// for a session that is not fresh, or that is fresh at assurance 1 when the
 /// route must have a second factor, and `permission_denied` for a permission.
 pub fn require(cx: &Cx<'_>, requirement: Requirement) -> Result<(), AuthError> {
     if requirement == Requirement::Anonymous {
+        return Ok(());
+    }
+    if requirement == Requirement::Credential && cx.bearer().is_some() {
         return Ok(());
     }
     session_for(cx, requirement).map(|_| ())
@@ -403,7 +414,11 @@ pub(crate) fn session_for<'c>(
     requirement: Requirement,
 ) -> Result<&'c ResolvedSession, AuthError> {
     let Some(resolved) = cx.session() else {
-        return Err(AuthError::new(ErrorCode::Unauthenticated));
+        // AKY-1: a key is never a session.
+        return Err(AuthError::new(match cx.bearer() {
+            Some(_) => ErrorCode::PermissionDenied,
+            None => ErrorCode::Unauthenticated,
+        }));
     };
     let session = &resolved.session;
     let fresh = || -> Result<bool, AuthError> {
@@ -417,7 +432,7 @@ pub(crate) fn session_for<'c>(
         Ok(now(cx.auth())? < until)
     };
     match requirement {
-        Requirement::Anonymous | Requirement::Session => Ok(resolved),
+        Requirement::Anonymous | Requirement::Session | Requirement::Credential => Ok(resolved),
         Requirement::FreshSession if fresh()? => Ok(resolved),
         Requirement::FreshSecondFactor if fresh()? && session.fresh_assurance >= 2 => Ok(resolved),
         Requirement::FreshSession | Requirement::FreshSecondFactor => {
@@ -626,23 +641,33 @@ pub fn step_up_reply(issued: IssuedSession) -> Reply<CurrentSession> {
 }
 
 /// Gives the assurance of a step-up with an email code (SES-4, SES-5, TFA-6).
-///
-/// The email code is a second factor only when the session has a password
-/// or a provider as a first factor. Then the step-up has assurance 2. After
-/// only an email link or an email code, the step-up has assurance 1,
-/// because the link and the code use the same mailbox.
 async fn email_code_assurance(cx: &Cx<'_>, resolved: &ResolvedSession) -> Result<u8, AuthError> {
+    let second_factor = email_code_is_second_factor(cx, resolved).await?;
+    Ok(if second_factor { 2 } else { 1 })
+}
+
+/// Gives `true` if an email code is a second factor for the session `resolved` (SES-5, TFA-6).
+///
+/// The session must have a password or a provider as a method. After only an email link or an
+/// email code, the code proves the same mailbox again.
+///
+/// # Errors
+///
+/// Returns an internal error if a port fails.
+pub async fn email_code_is_second_factor(
+    cx: &Cx<'_>,
+    resolved: &ResolvedSession,
+) -> Result<bool, AuthError> {
     let sessions = cx
         .auth()
         .store()
         .list_sessions(resolved.user.id, now(cx.auth())?)
         .await?;
-    let independent = sessions
+    Ok(sessions
         .iter()
         .filter(|(session, _)| session.id == resolved.session.id)
         .flat_map(|(_, methods)| methods)
-        .any(|record| matches!(record.method, AuthMethod::Password | AuthMethod::Provider));
-    Ok(if independent { 2 } else { 1 })
+        .any(|record| matches!(record.method, AuthMethod::Password | AuthMethod::Provider)))
 }
 
 crate::described! {
@@ -988,6 +1013,64 @@ pub async fn emit(cx: &Cx<'_>, event: &KernelEvent) {
     for listener in cx.auth().contracts().listeners() {
         if listener.on(cx, event).await.is_err() {
             record(cx, Event::new(EventKind::ListenerFailed, Outcome::Failure)).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use AuthMethod::{EmailCode, EmailLink, Password, Provider, RecoveryCode, Totp};
+
+    fn of(methods: &[AuthMethod]) -> u8 {
+        let records: Vec<MethodRecord> = methods
+            .iter()
+            .map(|method| MethodRecord {
+                method: *method,
+                strength: Strength::Symmetric,
+                at: Timestamp::from_unix_micros(1).unwrap(),
+            })
+            .collect();
+        assurance(&records)
+    }
+
+    #[test]
+    fn ses_4_one_factor_gives_assurance_1() {
+        for method in [Password, Provider, EmailLink, EmailCode, Totp] {
+            assert_eq!(of(&[method]), 1, "{method:?}");
+        }
+    }
+
+    #[test]
+    fn ses_4_tfa_6_two_independent_factors_give_assurance_2() {
+        for methods in [
+            &[Password, Totp][..],
+            &[Password, RecoveryCode],
+            &[Password, EmailCode],
+            &[Password, EmailLink],
+            &[Provider, Totp],
+            &[Provider, EmailCode],
+            &[Provider, EmailLink],
+            &[EmailLink, Totp],
+            &[EmailCode, Totp],
+            &[Password, EmailLink, Totp],
+            &[Provider, EmailLink, Totp],
+            &[Password, EmailLink, EmailCode],
+            &[EmailLink, EmailCode, Totp],
+        ] {
+            assert_eq!(of(methods), 2, "{methods:?}");
+        }
+    }
+
+    #[test]
+    fn ses_4_tfa_6_two_proofs_of_the_same_mailbox_give_assurance_1() {
+        for methods in [
+            &[EmailLink, EmailCode][..],
+            &[EmailCode, EmailLink],
+            &[EmailCode, EmailCode],
+            &[EmailLink, EmailLink],
+        ] {
+            assert_eq!(of(methods), 1, "{methods:?}");
         }
     }
 }

@@ -22,7 +22,7 @@ use pqauth_types::Secret;
 use serde::Deserialize;
 
 use crate::body::{AuthBody, ReadError, read};
-use crate::caller::{self, Incoming};
+use crate::caller::{self, Incoming, LayerBearer};
 use crate::config::{AuthServiceBuilder, Settings};
 use crate::cross_site;
 use crate::dispatch::{self, Matched};
@@ -336,6 +336,20 @@ async fn call(
     }
 }
 
+/// Resolves the credential of `caller`. A bearer that the session layer of this service found
+/// for the same request is used again (ADP-1, AKY-1).
+async fn resolve<'a>(
+    settings: &'a Settings,
+    parts: &Parts,
+    caller: Caller,
+) -> Result<Cx<'a>, AuthError> {
+    let found = LayerBearer::find(parts, settings);
+    match found.filter(|_| caller.api_key.is_some()) {
+        Some(bearer) => Ok(Cx::with_bearer(&settings.auth, caller, bearer)),
+        None => Cx::resolve(&settings.auth, caller).await,
+    }
+}
+
 async fn handle<B>(settings: &Settings, request: Request<B>) -> Response<AuthBody>
 where
     B: Body,
@@ -380,7 +394,11 @@ where
         Ok(incoming) => incoming,
         Err(error) => return reply.problem(&error),
     };
-    if !parts.method.is_safe() && !incoming.bearer {
+    // API-5: a browser does not add a key to a request. Thus a key is exempt, as a bearer token.
+    // An anonymous route does not use the key, and it can set a cookie. It keeps the check.
+    let keyed =
+        incoming.caller.api_key.is_some() && matched.route.requires != Requirement::Anonymous;
+    if !parts.method.is_safe() && !incoming.bearer && !keyed {
         let checked = cross_site::check(
             incoming.sec_fetch_site.as_deref(),
             &incoming.origin,
@@ -425,7 +443,7 @@ where
         .then_some(incoming.caller.credential.as_ref())
         .flatten()
         .map(|credential| Secret::new(credential.expose_secret().clone()));
-    let cx = match Cx::resolve(auth, incoming.caller).await {
+    let cx = match resolve(settings, &parts, incoming.caller).await {
         Ok(cx) => cx,
         Err(error) => return reply.problem(&error),
     };

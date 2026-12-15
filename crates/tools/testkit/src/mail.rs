@@ -3,12 +3,13 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use pqauth_core::mail::{
-    AccountExists, AdminPasswordReset, ApiKeyExpiring, DeliveryError, DeviceConfirmation,
-    EmailChangeApprove, EmailChangeCause, EmailChangeVerify, EmailChanged, ForcedPasswordReset,
-    LinkedProviderChange, LinkedProviderChanged, Mailer, OrganizationInvitation, OutboundEmail,
-    PasswordChangeCause, PasswordChanged, PasswordReset, ReauthenticationLink, RecoveryCodeUsed,
-    RequestData, SecondFactorAttempts, SecondFactorChange, SecondFactorChanged,
-    SetPasswordInvitation, SignInLink, SignInLocked, VerifyEmail,
+    AccountExists, AdminPasswordReset, ApiKeyCreated, ApiKeyExpiring, DeliveryError,
+    DeviceConfirmation, EmailChangeApprove, EmailChangeCause, EmailChangeVerify, EmailChanged,
+    ForcedPasswordReset, LinkedProviderChange, LinkedProviderChanged, Mailer,
+    OrganizationInvitation, OutboundEmail, PasswordChangeCause, PasswordChanged, PasswordReset,
+    ReauthenticationLink, RecoveryCodeUsed, RequestData, SecondFactorAttempts, SecondFactorChange,
+    SecondFactorChanged, SecondFactorCode, SetPasswordInvitation, SignInLink, SignInLocked,
+    VerifyEmail,
 };
 use pqauth_core::ports::BoxFuture;
 use pqauth_mail::{DefaultRenderer, EmailRenderer, render};
@@ -56,7 +57,7 @@ pub mod sample {
         core::net::IpAddr::V4(core::net::Ipv4Addr::new(192, 0, 2, 7));
     /// The raw text of the `User-Agent` header in each request data.
     pub const USER_AGENT: &str = "SampleAgent/1.0";
-    /// The sign-in code of the `SignInLink` message.
+    /// The code of the `SignInLink` message and of the `SecondFactorCode` message.
     pub const CODE: &str = "482913";
     /// The name of the organization in the invitation.
     pub const ORGANIZATION: &str = "Example Org";
@@ -70,7 +71,7 @@ pub mod sample {
     }
 }
 
-/// One message of each of the 20 types of ADP-20, with deterministic values.
+/// One message of each of the 22 types of ADP-20, with deterministic values.
 ///
 /// Message number `n` (from 1) has the link [`sample::link`]`(n)`, if its type has a link.
 ///
@@ -138,6 +139,7 @@ pub fn one_message_of_each_type() -> Vec<OutboundEmail> {
             message_id: id(6),
             display_name: name(),
             cause: PasswordChangeCause::Reset,
+            active_api_keys: Some(2),
             occurred_at,
             request: request(),
         }),
@@ -267,6 +269,26 @@ pub fn one_message_of_each_type() -> Vec<OutboundEmail> {
             expires_at,
             request: request(),
         }),
+        OutboundEmail::ApiKeyCreated(ApiKeyCreated {
+            to: to(),
+            locale: None,
+            message_id: id(21),
+            display_name: name(),
+            key_name: String::from("ci"),
+            key_prefix: String::from("ab12cd34"),
+            expires_at: Some(expires_at),
+            occurred_at,
+            request: request(),
+        }),
+        OutboundEmail::SecondFactorCode(SecondFactorCode {
+            to: to(),
+            locale: None,
+            message_id: id(22),
+            display_name: name(),
+            code: String::from(sample::CODE),
+            expires_at,
+            request: request(),
+        }),
     ]
 }
 
@@ -295,14 +317,14 @@ mod fixture_tests {
     use pqauth_mail::RenderedEmail;
 
     #[test]
-    fn adp_20_the_fixture_has_one_message_of_each_of_the_20_types() {
+    fn adp_20_the_fixture_has_one_message_of_each_of_the_22_types() {
         let mut names: Vec<&str> = one_message_of_each_type()
             .iter()
             .map(OutboundEmail::type_name)
             .collect();
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 20);
+        assert_eq!(names.len(), 22);
     }
 
     struct OneStyledType;
@@ -320,10 +342,10 @@ mod fixture_tests {
     #[test]
     fn adp_20_the_check_lists_each_message_type_that_still_uses_the_default_text() {
         let unstyled = types_with_default_text(&OneStyledType);
-        assert_eq!(unstyled.len(), 19);
+        assert_eq!(unstyled.len(), 21);
         assert!(!unstyled.contains(&"SignInLocked"));
         assert!(unstyled.contains(&"VerifyEmail"));
-        assert_eq!(types_with_default_text(&DefaultRenderer).len(), 20);
+        assert_eq!(types_with_default_text(&DefaultRenderer).len(), 22);
     }
 }
 

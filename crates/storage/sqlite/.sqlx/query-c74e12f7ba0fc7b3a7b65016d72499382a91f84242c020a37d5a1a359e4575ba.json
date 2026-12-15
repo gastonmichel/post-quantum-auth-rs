@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the email code of a challenge, or replaces its earlier code (TFA-6, STO-12).\n-- The batch of replace_sign_in_code and the batch of replace_step_up_code run it last.\n-- Parameters: ? the challenge, ? the session of a step-up or null, ? the lowercase address,\n-- ? the MAC of the code, ? its root key version, ? the expiry.\nINSERT INTO pqauth_second_factor_codes (\n    challenge_id, session_id, email_normalized, code_mac, code_key_version, expires_at\n)\nVALUES (?, ?, ?, ?, ?, ?)\nON CONFLICT (challenge_id) DO UPDATE\nSET email_normalized = excluded.email_normalized,\n    code_mac = excluded.code_mac,\n    code_key_version = excluded.code_key_version,\n    expires_at = excluded.expires_at\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "c74e12f7ba0fc7b3a7b65016d72499382a91f84242c020a37d5a1a359e4575ba"
+}

@@ -3,6 +3,7 @@
 //! The document comes from an `Auth` value with each feature. The fake ports of
 //! `pqauth-testkit` make this value. The ports have no effect on the route table.
 
+use pqauth_api_keys::{ApiKeysConfig, ApiKeysFeature, PermissionSet};
 use pqauth_credentials::{Credentials, CredentialsConfig};
 use pqauth_oauth_client::{
     DISCORD, GITHUB, OAuthClient, OAuthClientConfig, ProviderConfig, Secret,
@@ -22,6 +23,9 @@ pub const FILE: &str = "openapi.json";
 /// Returns the text of the problem when the document cannot be made.
 pub fn generate() -> Result<String, String> {
     let ports = TestPorts::new();
+    // TFA-6: the document also has the routes that exist only with this setting.
+    let mut passwordless = PasswordlessConfig::default();
+    passwordless.second_factor = true;
     let auth = builder(&ports)
         .and_then(|builder| {
             builder
@@ -29,10 +33,7 @@ pub fn generate() -> Result<String, String> {
                     CredentialsConfig::default(),
                     ports.store.clone(),
                 ))
-                .feature(Passwordless::new(
-                    PasswordlessConfig::default(),
-                    ports.store.clone(),
-                ))
+                .feature(Passwordless::new(passwordless, ports.store.clone()))
                 .feature(TwoFactor::new(
                     TwoFactorConfig::default(),
                     ports.store.clone(),
@@ -41,6 +42,10 @@ pub fn generate() -> Result<String, String> {
                 .feature(OAuthClient::new(providers(), ports.store.clone()))
                 .feature(TokensFeature::new(
                     TokensConfig::new([Audience::new("https://api.example.com")]),
+                    ports.store.clone(),
+                ))
+                .feature(ApiKeysFeature::new(
+                    ApiKeysConfig::with_fixed_permissions(PermissionSet::default()),
                     ports.store.clone(),
                 ))
                 .build()

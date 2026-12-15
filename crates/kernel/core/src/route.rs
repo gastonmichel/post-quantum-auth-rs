@@ -68,6 +68,8 @@ pub enum InputSource {
 pub enum Requirement {
     /// No credential is necessary.
     Anonymous,
+    /// A credential of each type is necessary: a session or an API key (AKY-1).
+    Credential,
     /// A session is necessary.
     Session,
     /// A fresh session is necessary (SES-5).

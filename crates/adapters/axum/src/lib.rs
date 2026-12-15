@@ -73,6 +73,7 @@ use axum::extract::{ConnectInfo, FromRef, FromRequestParts};
 use axum::http::request::Parts;
 use axum::http::{Extensions, Request};
 use axum::response::{IntoResponse, Response};
+use pqauth_core::contracts::Bearer;
 use pqauth_core::route::Requirement;
 use pqauth_core::session::ResolvedSession;
 use pqauth_core::{AuthError, ErrorCode};
@@ -167,11 +168,14 @@ where
 /// Gives the error of a request with no session (ADP-1, ADP-3).
 ///
 /// A request that failed the cross-site check of the session layer gets
-/// `origin_not_allowed` (decided on 2026-12-12). Each other request gets
+/// `origin_not_allowed` (decided on 2026-12-12). A request with an API key gets
+/// `permission_denied`, as on an auth route (AKY-1). Each other request gets
 /// `unauthenticated`.
 fn no_session(parts: &Parts) -> AuthError {
     let code = if parts.extensions.get::<OriginRefused>().is_some() {
         ErrorCode::OriginNotAllowed
+    } else if parts.extensions.get::<Bearer>().is_some() {
+        ErrorCode::PermissionDenied
     } else {
         ErrorCode::Unauthenticated
     };

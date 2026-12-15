@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the API keys of one owner that are not expired (AKY-1, STO-19).\n-- Parameters: ? the owner, ? the time now.\nSELECT count(*) AS \"keys!: i64\"\nFROM pqauth_api_keys AS k\nJOIN pqauth_principals AS pr ON pr.id = k.owner_id\nWHERE k.owner_id = ? AND (k.expires_at IS NULL OR k.expires_at > ?)\n    AND pr.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "keys!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6bb90ddc7170d4bee7aa7a875bbf5fa3c2d499cde8c272637c2effba9b27f501"
+}

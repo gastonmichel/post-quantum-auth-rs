@@ -340,6 +340,16 @@ pqauth_testkit::passwordless_conformance! { harness;
     #[test] fn ses_5_ses_11_a_deny_ends_the_step_up_link_and_keeps_the_session;
     #[test] fn ses_5_a_change_of_the_address_and_a_deletion_end_the_step_up_link;
     #[test] fn sto_19_count_purge_counts_the_step_up_links_of_a_deleted_user;
+    #[test] fn tfa_6_a_new_sign_in_code_replaces_the_earlier_code_of_the_challenge;
+    #[test] fn tfa_6_a_sign_in_code_needs_an_open_challenge_and_the_verified_address;
+    #[test] fn tfa_6_concurrent_codes_of_one_sign_in_leave_one_code;
+    #[test] fn tfa_6_the_cleanup_of_a_challenge_deletes_its_code;
+    #[test] fn tfa_6_a_new_step_up_code_ends_the_earlier_code_of_the_session;
+    #[test] fn tfa_6_a_step_up_code_and_a_step_up_link_stay_separate;
+    #[test] fn tfa_6_concurrent_step_up_codes_of_one_session_leave_one_code;
+    #[test] fn tfa_6_a_step_up_code_needs_a_valid_session_and_the_verified_address;
+    #[test] fn tfa_6_a_deny_a_new_address_and_a_deletion_end_the_step_up_code;
+    #[test] fn sto_19_count_purge_counts_the_second_factor_codes_of_a_deleted_user;
 }
 
 // These cases must have the passwordless feature and the credentials feature (STO-2).
@@ -349,6 +359,7 @@ pqauth_testkit::handoff_password_conformance! { harness;
     #[test] fn pwl_7_a_first_password_closes_the_code_of_the_kept_session;
     #[test] fn pwl_7_a_password_reset_closes_the_code_of_the_user;
     #[test] fn ses_5_each_password_batch_ends_the_step_up_link;
+    #[test] fn tfa_6_each_password_batch_ends_the_step_up_code;
 }
 
 // The cases of `TwoFactorStore` run only with the two-factor feature (STO-2).
@@ -431,4 +442,31 @@ pqauth_testkit::tokens_conformance! { harness;
     #[test] fn tok_2_concurrent_rotations_leave_one_published_key;
     #[test] fn tok_2_concurrent_activations_give_one_success;
     #[test] fn tok_2_an_activation_and_a_revocation_at_the_same_time_leave_no_revoked_key;
+}
+
+#[cfg(feature = "api-keys")]
+pqauth_testkit::api_keys_conformance! { harness;
+    #[test] fn aky_1_create_api_key_then_each_find_gives_the_same_key;
+    #[test] fn sto_18_a_key_with_null_columns_reads_back_with_none;
+    #[test] fn aky_1_create_api_key_refuses_a_duplicate_and_writes_nothing;
+    #[test] fn aky_1_create_api_key_stops_at_the_maximum_count_of_the_owner;
+    #[test] fn aky_1_concurrent_creations_do_not_pass_the_maximum_count;
+    #[test] fn sto_19_create_api_key_refuses_a_deleted_and_an_unknown_owner;
+    #[test] fn aky_3_find_key_owner_gives_the_kind_of_a_live_principal;
+    #[test] fn aky_3_a_principal_that_is_not_a_user_can_own_a_key;
+    #[test] fn sto_19_no_function_gives_a_key_of_a_deleted_owner;
+    #[test] fn aky_1_list_api_keys_gives_the_keys_of_the_owner_from_the_oldest;
+    #[test] fn aky_1_touch_api_key_writes_only_when_the_last_use_is_old;
+    #[test] fn aky_1_update_api_key_writes_only_the_given_fields;
+    #[test] fn aky_1_update_api_key_refuses_an_expired_key_and_a_different_owner;
+    #[test] fn aky_1_delete_api_key_deletes_the_key_of_the_owner_one_time;
+    #[test] fn aky_1_count_active_api_keys_has_no_expired_key;
+    #[test] fn aky_1_list_expiring_api_keys_gives_the_keys_that_must_get_a_notice;
+    #[test] fn aky_1_list_expiring_api_keys_gives_batches_in_sequence;
+    #[test] fn arc_6_exactly_one_of_n_concurrent_claims_of_a_notice_wins;
+    #[test] fn aky_1_a_new_expiry_time_clears_the_mark_of_the_notice;
+    #[test] fn sto_9_delete_expired_api_keys_deletes_the_old_keys_in_batches;
+    #[test] fn sto_14_deleting_the_owner_deletes_the_keys;
+    #[test] fn aky_3_deleting_the_creator_keeps_the_key_of_a_different_owner;
+    #[test] fn sto_19_count_purge_counts_the_api_keys_and_their_scopes;
 }

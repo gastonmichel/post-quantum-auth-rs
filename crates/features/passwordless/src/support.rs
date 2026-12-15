@@ -33,6 +33,12 @@ pub(crate) fn after(at: Timestamp, by: Duration) -> Result<Timestamp, AuthError>
     Timestamp::from_unix_micros(micros).map_err(|_| internal())
 }
 
+/// Gives the duration from `from` to `to`, or zero if `to` is not after `from`.
+pub(crate) fn until(from: Timestamp, to: Timestamp) -> Duration {
+    let micros = to.unix_micros().saturating_sub(from.unix_micros());
+    Duration::from_micros(u64::try_from(micros).unwrap_or(0))
+}
+
 /// Makes a new identifier from the clock port and the entropy port (STO-5).
 pub(crate) fn new_id<T>(
     auth: &Auth,
@@ -86,6 +92,34 @@ pub(crate) fn code_message(id: ChallengeId, code: &str) -> Result<Vec<u8>, AuthE
         return Err(internal());
     }
     message.extend_from_slice(code.as_bytes());
+    Ok(message)
+}
+
+/// The use of an email code as a second factor (TFA-6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CodeUse {
+    /// The answer to a pending sign-in.
+    SignIn,
+    /// The answer to a step-up.
+    StepUp,
+}
+
+/// Gives the message of the MAC of a second-factor code: the label of its use, and then the
+/// message of [`code_message`] (TFA-6, CRY-7).
+///
+/// Thus the MAC of a code for a sign-in with email, for a second factor and for a step-up are
+/// always different, also for the same identifier and the same digits.
+pub(crate) fn second_factor_message(
+    usage: CodeUse,
+    id: ChallengeId,
+    code: &str,
+) -> Result<Vec<u8>, AuthError> {
+    let label: &[u8] = match usage {
+        CodeUse::SignIn => b"second-factor:",
+        CodeUse::StepUp => b"step-up:",
+    };
+    let mut message = label.to_vec();
+    message.extend_from_slice(&code_message(id, code)?);
     Ok(message)
 }
 
@@ -158,6 +192,16 @@ mod tests {
             ]
         );
         assert_eq!(&message[16..], b"042917");
+    }
+
+    #[test]
+    fn tfa_6_each_use_of_a_code_has_a_different_message() {
+        let id: ChallengeId = "0193a5e4-7d2f-7c11-8a3b-0123456789ab".parse().unwrap();
+        let plain = code_message(id, "042917").unwrap();
+        let sign_in = second_factor_message(CodeUse::SignIn, id, "042917").unwrap();
+        let step_up = second_factor_message(CodeUse::StepUp, id, "042917").unwrap();
+        assert_eq!(sign_in, [b"second-factor:".as_slice(), &plain].concat());
+        assert_eq!(step_up, [b"step-up:".as_slice(), &plain].concat());
     }
 
     #[test]

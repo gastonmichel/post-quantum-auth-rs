@@ -115,7 +115,37 @@
   <header><span class="id">TFA-6</span><span class="chip agreed">Agreed</span><h3>An email or SMS code as a second factor is permitted but off by default</h3></header>
   <p>This factor uses the same challenge mechanism as passwordless sign-in. It is weaker than TOTP (an attacker who controls the inbox usually also controls the password reset). Thus the application must enable it explicitly. This factor is never sufficient for a policy that makes a phishing-resistant factor necessary.</p>
   <p>An email code is a second factor only after a password or a provider. Refer to <a href="sessions.html#SES-5">SES-5</a> for the step-up rule (decided on 2026-12-10).</p>
-</article>
+<p><strong>Who uses the email code</strong> (you decided this on 2026-12-15). When the application enables the email code, each user with no TOTP gets it as the second factor. The user does not enroll it. A user with TOTP cannot use it, because it makes TOTP as weak as the mailbox.</p>
+  <p><strong>The confirmation link is sufficient</strong> (you decided this on 2026-12-15). An unknown browser gets a confirmation link by email (<a href="sessions.html#SES-10">SES-10</a>). After this link, the server does not ask for an email code, because the link and the code prove the same thing. The session records the method <code>email_link</code> after the first method, and it has assurance 2. This rule applies only when the application enabled the email code.</p>
+  <p><strong>Details</strong> (decided on 2026-12-15):</p>
+  <ul>
+    <li>The setting is <code>second_factor</code> of the passwordless configuration. The default is <code>false</code>. The passwordless feature has the gate, the verifier and the routes.</li>
+    <li>The gate asks for the code only after a password or a provider (<a href="sessions.html#SES-4">SES-4</a>). The method in the challenge is <code>email_code</code>.</li>
+    <li>A user with no verified address cannot get a code. The sign-in then completes at assurance 1.</li>
+    <li>The server sends no code when the challenge starts. The client asks for it with <code>POST /v1/challenges/{id}/email-code</code>. This route examines the challenge cookie (<a href="../06-http-api.html#API-7">API-7</a>). A new request sends a new code, and the earlier code stops.</li>
+    <li>The code has six digits. The database has only a MAC of the code, which is bound to its challenge. The code has the life of a passwordless sign-in (<a href="passwordless.html#PWL-1">PWL-1</a>), but not longer than its challenge.</li>
+    <li>The send limits of <a href="../05-architecture.html#ARC-7">ARC-7</a> apply. Over the limit of the recipient, the answer is the same, the server sends nothing, and the earlier code stays valid.</li>
+    <li>The limits of <a href="#TFA-7">TFA-7</a> apply to each answer. A new code does not set a counter to zero.</li>
+    <li>If the user enables TOTP before the answer, the code of the open challenge is refused. The user signs in again with TOTP.</li>
+    <li>For a step-up, <code>POST /v1/reauthenticate/email-code</code> sends a code for the session. The answer is <code>{"method": "email_code", "code": "…"}</code> to <code>POST /v1/reauthenticate</code>. The code belongs to the session that asked for it. The list of methods has <code>email_code</code> only for a user with no TOTP and with a verified address. The first factor of the session must also be a password or a provider.</li>
+    <li>The value "the user has a second factor" (<a href="#TFA-8">TFA-8</a>) does not include the email code. Thus a person who signed in with an email link can still do a step-up with an email link (<a href="sessions.html#SES-5">SES-5</a>).</li>
+    <li>The option "do not ask again on this device" applies to the email code as it applies to TOTP (<a href="#TFA-5">TFA-5</a>).</li>
+    <li>With no mailer, the request of a code gives <code>unavailable</code>.</li>
+    <li>This record sends the message type <code>SecondFactorCode</code> (<a href="../08-adapters.html#ADP-20">ADP-20</a>). pqauth sends no SMS in milestone 1.</li>
+  </ul>
+  <p><strong>More details</strong> (2026-12-15, with the first version of the code):</p>
+  <ul>
+    <li>The session rows do not keep the sequence of the methods. Thus the rule for a step-up is: the session has a password or a provider as one of its methods.</li>
+    <li>The server examines a maximum of five answers for one step-up code, also with requests at the same time. It counts each answer before it examines the answer. The limits of <a href="#TFA-7">TFA-7</a> for each user also apply.</li>
+    <li>An answer that is not six digits uses one of the five answers.</li>
+    <li>For a step-up, an answer over the limit gives <code>invalid_credentials</code>. It also counts as a wrong answer for the lock of the user.</li>
+    <li>The confirmation link counts as the second factor only if the address of the user did not change after the challenge started. If it changed, the server asks for a code.</li>
+    <li>If the user has TOTP, the request of a sign-in code gives <code>validation_failed</code>. The request of a step-up code gives <code>reauthentication_required</code> with the list of methods.</li>
+    <li>A new account from a provider also gets the email code at its first sign-in, if its address is verified.</li>
+    <li>The builder gives no warning for this setting. The documentation of the setting says that the code is weaker than TOTP.</li>
+    <li>A cost that we accept: if a user enables TOTP during the checks of one sign-in, that sign-in can complete with assurance 1. It is the same result as a sign-in immediately before the change.</li>
+  </ul>
+  </article>
 
 <article class="decision" id="TFA-7">
   <header><span class="id">TFA-7</span><span class="chip agreed">Agreed</span><h3>Limits on wrong answers at two levels</h3></header>

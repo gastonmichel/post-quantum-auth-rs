@@ -1,3 +1,16 @@
+column pqauth_api_key_scopes.api_key_id uuid not null default none
+column pqauth_api_key_scopes.scope text not null default none
+column pqauth_api_keys.created_at timestamp with time zone not null default none
+column pqauth_api_keys.created_by uuid null default none
+column pqauth_api_keys.display_prefix text not null default none
+column pqauth_api_keys.expires_at timestamp with time zone null default none
+column pqauth_api_keys.expiry_notice_at timestamp with time zone null default none
+column pqauth_api_keys.id uuid not null default none
+column pqauth_api_keys.key_digest bytea not null default none
+column pqauth_api_keys.last_used_at timestamp with time zone null default none
+column pqauth_api_keys.name text not null default none
+column pqauth_api_keys.owner_id uuid not null default none
+column pqauth_api_keys.rate_limit bigint null default none
 column pqauth_challenges.attempts bigint not null default none
 column pqauth_challenges.code_mac bytea null default none
 column pqauth_challenges.consumed_at timestamp with time zone null default none
@@ -104,6 +117,12 @@ column pqauth_recovery_codes.mac bytea not null default none
 column pqauth_recovery_codes.mac_key_version bigint not null default none
 column pqauth_recovery_codes.used_at timestamp with time zone null default none
 column pqauth_recovery_codes.user_id uuid not null default none
+column pqauth_second_factor_codes.challenge_id uuid not null default none
+column pqauth_second_factor_codes.code_key_version bigint not null default none
+column pqauth_second_factor_codes.code_mac bytea not null default none
+column pqauth_second_factor_codes.email_normalized text not null default none
+column pqauth_second_factor_codes.expires_at timestamp with time zone not null default none
+column pqauth_second_factor_codes.session_id uuid null default none
 column pqauth_session_methods.at timestamp with time zone not null default none
 column pqauth_session_methods.method text not null default none
 column pqauth_session_methods.session_id uuid not null default none
@@ -152,6 +171,17 @@ column pqauth_users.image_url text null default none
 column pqauth_users.kind text not null default none
 column pqauth_users.name text null default none
 column pqauth_users.updated_at timestamp with time zone not null default none
+constraint pqauth_api_key_scopes.pqauth_api_key_scopes_api_key_id_fkey FOREIGN KEY (api_key_id) REFERENCES pqauth_api_keys(id) ON DELETE CASCADE
+constraint pqauth_api_key_scopes.pqauth_api_key_scopes_pkey PRIMARY KEY (api_key_id, scope)
+constraint pqauth_api_key_scopes.pqauth_api_key_scopes_scope_check CHECK ((scope <> ''::text))
+constraint pqauth_api_keys.pqauth_api_keys_created_by_fkey FOREIGN KEY (created_by) REFERENCES pqauth_users(id) ON DELETE SET NULL
+constraint pqauth_api_keys.pqauth_api_keys_display_prefix_check CHECK ((length(display_prefix) = 8))
+constraint pqauth_api_keys.pqauth_api_keys_key_digest_check CHECK ((octet_length(key_digest) = 32))
+constraint pqauth_api_keys.pqauth_api_keys_key_digest_key UNIQUE (key_digest)
+constraint pqauth_api_keys.pqauth_api_keys_name_check CHECK ((name <> ''::text))
+constraint pqauth_api_keys.pqauth_api_keys_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES pqauth_principals(id) ON DELETE CASCADE
+constraint pqauth_api_keys.pqauth_api_keys_pkey PRIMARY KEY (id)
+constraint pqauth_api_keys.pqauth_api_keys_rate_limit_check CHECK ((rate_limit > 0))
 constraint pqauth_challenges.pqauth_challenges_attempts_check CHECK ((attempts >= 0))
 constraint pqauth_challenges.pqauth_challenges_max_attempts_check CHECK ((max_attempts >= 0))
 constraint pqauth_challenges.pqauth_challenges_pkey PRIMARY KEY (id)
@@ -231,6 +261,12 @@ constraint pqauth_recovery_codes.pqauth_recovery_codes_mac_key_version_check CHE
 constraint pqauth_recovery_codes.pqauth_recovery_codes_mac_key_version_mac_key UNIQUE (mac_key_version, mac)
 constraint pqauth_recovery_codes.pqauth_recovery_codes_pkey PRIMARY KEY (id)
 constraint pqauth_recovery_codes.pqauth_recovery_codes_user_id_fkey FOREIGN KEY (user_id) REFERENCES pqauth_users(id) ON DELETE CASCADE
+constraint pqauth_second_factor_codes.pqauth_second_factor_codes_challenge_id_fkey FOREIGN KEY (challenge_id) REFERENCES pqauth_challenges(id) ON DELETE CASCADE
+constraint pqauth_second_factor_codes.pqauth_second_factor_codes_code_key_version_check CHECK ((code_key_version >= 0))
+constraint pqauth_second_factor_codes.pqauth_second_factor_codes_code_mac_check CHECK ((octet_length(code_mac) = 32))
+constraint pqauth_second_factor_codes.pqauth_second_factor_codes_pkey PRIMARY KEY (challenge_id)
+constraint pqauth_second_factor_codes.pqauth_second_factor_codes_session_id_fkey FOREIGN KEY (session_id) REFERENCES pqauth_sessions(id) ON DELETE CASCADE
+constraint pqauth_second_factor_codes.pqauth_second_factor_codes_session_id_key UNIQUE (session_id)
 constraint pqauth_session_methods.pqauth_session_methods_method_check CHECK ((method = ANY (ARRAY['password'::text, 'totp'::text, 'recovery_code'::text, 'email_code'::text, 'email_link'::text, 'provider'::text, 'handoff'::text])))
 constraint pqauth_session_methods.pqauth_session_methods_pkey PRIMARY KEY (session_id, method)
 constraint pqauth_session_methods.pqauth_session_methods_session_id_fkey FOREIGN KEY (session_id) REFERENCES pqauth_sessions(id) ON DELETE CASCADE
@@ -262,6 +298,9 @@ constraint pqauth_users.pqauth_users_email_normalized_key UNIQUE (email_normaliz
 constraint pqauth_users.pqauth_users_id_kind_fkey FOREIGN KEY (id, kind) REFERENCES pqauth_principals(id, kind) ON DELETE CASCADE
 constraint pqauth_users.pqauth_users_kind_check CHECK ((kind = 'user'::text))
 constraint pqauth_users.pqauth_users_pkey PRIMARY KEY (id)
+index CREATE INDEX pqauth_api_keys_created_by ON pqauth_api_keys USING btree (created_by)
+index CREATE INDEX pqauth_api_keys_expires_at ON pqauth_api_keys USING btree (expires_at)
+index CREATE INDEX pqauth_api_keys_owner_id ON pqauth_api_keys USING btree (owner_id)
 index CREATE INDEX pqauth_challenges_subject_digest ON pqauth_challenges USING btree (subject_digest)
 index CREATE INDEX pqauth_challenges_user_id ON pqauth_challenges USING btree (user_id)
 index CREATE INDEX pqauth_counters_window_end ON pqauth_counters USING btree (window_end)
@@ -281,6 +320,9 @@ index CREATE INDEX pqauth_sessions_user_id ON pqauth_sessions USING btree (user_
 index CREATE INDEX pqauth_signing_keys_sealed_key_version ON pqauth_signing_keys USING btree (sealed_key_version)
 index CREATE INDEX pqauth_totp_sealed_key_version ON pqauth_totp USING btree (sealed_key_version)
 index CREATE INDEX pqauth_users_id_kind ON pqauth_users USING btree (id, kind)
+index CREATE UNIQUE INDEX pqauth_api_key_scopes_pkey ON pqauth_api_key_scopes USING btree (api_key_id, scope)
+index CREATE UNIQUE INDEX pqauth_api_keys_key_digest_key ON pqauth_api_keys USING btree (key_digest)
+index CREATE UNIQUE INDEX pqauth_api_keys_pkey ON pqauth_api_keys USING btree (id)
 index CREATE UNIQUE INDEX pqauth_challenges_pkey ON pqauth_challenges USING btree (id)
 index CREATE UNIQUE INDEX pqauth_challenges_secret_digest_key ON pqauth_challenges USING btree (secret_digest)
 index CREATE UNIQUE INDEX pqauth_counters_pkey ON pqauth_counters USING btree (key)
@@ -309,6 +351,8 @@ index CREATE UNIQUE INDEX pqauth_principals_id_kind_key ON pqauth_principals USI
 index CREATE UNIQUE INDEX pqauth_principals_pkey ON pqauth_principals USING btree (id)
 index CREATE UNIQUE INDEX pqauth_recovery_codes_mac_key_version_mac_key ON pqauth_recovery_codes USING btree (mac_key_version, mac)
 index CREATE UNIQUE INDEX pqauth_recovery_codes_pkey ON pqauth_recovery_codes USING btree (id)
+index CREATE UNIQUE INDEX pqauth_second_factor_codes_pkey ON pqauth_second_factor_codes USING btree (challenge_id)
+index CREATE UNIQUE INDEX pqauth_second_factor_codes_session_id_key ON pqauth_second_factor_codes USING btree (session_id)
 index CREATE UNIQUE INDEX pqauth_session_methods_pkey ON pqauth_session_methods USING btree (session_id, method)
 index CREATE UNIQUE INDEX pqauth_sessions_pkey ON pqauth_sessions USING btree (id)
 index CREATE UNIQUE INDEX pqauth_sessions_token_digest_key ON pqauth_sessions USING btree (token_digest)

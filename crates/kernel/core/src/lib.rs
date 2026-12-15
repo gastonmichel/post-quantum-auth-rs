@@ -10,6 +10,7 @@
 )]
 
 mod auth;
+mod bearer;
 pub mod breach;
 pub mod challenge;
 mod context;

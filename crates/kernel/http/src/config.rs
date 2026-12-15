@@ -23,6 +23,8 @@ pub(crate) struct Settings {
     pub(crate) problem_base: String,
     /// `true` for a base URL on plain HTTP: the cookies then have no `__Host-` prefix and no `Secure` (API-4).
     pub(crate) local: bool,
+    /// The identity of the service. Its address is different for each service (ADP-1).
+    pub(crate) identity: Arc<()>,
 }
 
 impl Settings {
@@ -140,6 +142,7 @@ impl AuthServiceBuilder {
             body_limit: self.body_limit,
             client_address,
             problem_base,
+            identity: Arc::new(()),
         })))
     }
 }

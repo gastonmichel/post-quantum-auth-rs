@@ -17,6 +17,7 @@
     clippy::indexing_slicing
 )]
 
+mod api_keys;
 mod challenges;
 mod counters;
 mod credentials;
@@ -33,6 +34,7 @@ mod tokens;
 mod two_factor;
 mod users;
 
+pub use api_keys::*;
 pub use challenges::*;
 pub use counters::*;
 pub use credentials::*;
@@ -278,6 +280,16 @@ pub const PASSWORDLESS_CASES: &[&str] = &[
     "ses_5_ses_11_a_deny_ends_the_step_up_link_and_keeps_the_session",
     "ses_5_a_change_of_the_address_and_a_deletion_end_the_step_up_link",
     "sto_19_count_purge_counts_the_step_up_links_of_a_deleted_user",
+    "tfa_6_a_new_sign_in_code_replaces_the_earlier_code_of_the_challenge",
+    "tfa_6_a_sign_in_code_needs_an_open_challenge_and_the_verified_address",
+    "tfa_6_concurrent_codes_of_one_sign_in_leave_one_code",
+    "tfa_6_the_cleanup_of_a_challenge_deletes_its_code",
+    "tfa_6_a_new_step_up_code_ends_the_earlier_code_of_the_session",
+    "tfa_6_a_step_up_code_and_a_step_up_link_stay_separate",
+    "tfa_6_concurrent_step_up_codes_of_one_session_leave_one_code",
+    "tfa_6_a_step_up_code_needs_a_valid_session_and_the_verified_address",
+    "tfa_6_a_deny_a_new_address_and_a_deletion_end_the_step_up_code",
+    "sto_19_count_purge_counts_the_second_factor_codes_of_a_deleted_user",
 ];
 
 /// The name of each case that uses `PasswordlessStore` and `CredentialStore` together
@@ -288,6 +300,7 @@ pub const HANDOFF_PASSWORD_CASES: &[&str] = &[
     "pwl_7_a_first_password_closes_the_code_of_the_kept_session",
     "pwl_7_a_password_reset_closes_the_code_of_the_user",
     "ses_5_each_password_batch_ends_the_step_up_link",
+    "tfa_6_each_password_batch_ends_the_step_up_code",
 ];
 
 /// The name of each case of `TwoFactorStore` (TFA-3, TFA-4, TFA-8). A store crate with the

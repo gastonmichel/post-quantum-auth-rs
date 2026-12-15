@@ -257,6 +257,45 @@ fn ses_5_a_step_up_link_and_a_change_of_the_address_do_not_block_each_other() {
     }
 }
 
+/// The request of an email code locks the user row, and then the challenge of the sign-in or the
+/// session of the step-up. The change of the address comes first. Thus no code is written for
+/// the earlier address.
+#[cfg(feature = "passwordless")]
+#[test]
+fn tfa_6_an_email_code_and_a_change_of_the_address_do_not_block_each_other() {
+    use pqauth_crypto::mac::Tag;
+    use pqauth_passwordless::store::{PasswordlessStore as _, StoredCode};
+
+    for step_up in [false, true] {
+        let database = TestDatabase::migrated(&format!("tfa_6_code_lock_{step_up}"));
+        run(async {
+            let world = World::new(&database).await;
+            world.given(1, ChallengePurpose::EmailVerification).await;
+            let sign_in = world.given(2, ChallengePurpose::SignInPending).await;
+            let code = StoredCode {
+                email: Email::new("ada@example.com"),
+                code: Tag::new(1, [1; 32]),
+                expires_at: at(600),
+            };
+            let (store, user) = (world.store.clone(), world.user);
+            let next = challenge(3, user, ChallengePurpose::StepUp);
+            let request = async move {
+                if step_up {
+                    store.replace_step_up_code(&next, session_id(), &code).await
+                } else {
+                    store
+                        .replace_sign_in_code(sign_in.id, user, &code, at(5))
+                        .await
+                }
+            };
+
+            let (changed, written) = world.race(world.set_email(), request).await;
+            assert_eq!(changed, Ok(Some(1)));
+            assert_eq!(written, Ok(false));
+        });
+    }
+}
+
 /// An explicit link of an identity locks the session, and then the insert of the identity
 /// locks the user row. The change of the address deletes the session. Thus no link occurs.
 #[cfg(feature = "oauth-client")]

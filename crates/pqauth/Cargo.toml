@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+pqauth-api-keys = { workspace = true, optional = true }
 pqauth-core.workspace = true
 pqauth-credentials = { workspace = true, optional = true }
 pqauth-oauth-client = { workspace = true, optional = true }
@@ -45,14 +46,21 @@ tokens = [
     "pqauth-store-postgres?/tokens",
     "pqauth-store-sqlite?/tokens",
 ]
+api-keys = [
+    "dep:pqauth-api-keys",
+    "pqauth-store-postgres?/api-keys",
+    "pqauth-store-sqlite?/api-keys",
+]
 # Each store feature adds one store crate (WS-3, STO-2).
 postgres = ["dep:pqauth-store-postgres"]
 sqlite = ["dep:pqauth-store-sqlite"]
 
 [dev-dependencies]
 http.workspace = true
+pqauth-crypto.workspace = true
 pqauth-http = { path = "../kernel/http", version = "0.0.0" }
 pqauth-testkit.workspace = true
+pqauth-types.workspace = true
 serde_json.workspace = true
 
 [lints]

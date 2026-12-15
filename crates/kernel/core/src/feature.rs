@@ -177,10 +177,8 @@ features! {
     Passkeys = "passkeys";
     /// ML-DSA tokens and the key set.
     Tokens = "tokens";
-    /// The API keys of a user.
+    /// The API keys of each kind of owner (AKY-1, AKY-3).
     ApiKeys = "api_keys";
-    /// The API keys of an organization.
-    OrganizationApiKeys = "organization_api_keys";
     /// Organizations.
     Organizations = "organizations";
     /// Administrator operations.

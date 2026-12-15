@@ -8,21 +8,28 @@
 
 use core::net::{IpAddr, SocketAddr};
 use core::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::ConnectInfo;
 use axum::http::{Method, Request, Response, StatusCode};
 use axum::routing::{get, post};
+use pqauth_core::contracts::{Bearer, Contracts, CredentialResolver, KeyOwner};
+use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
+use pqauth_core::operation::OperationId;
+use pqauth_core::ports::BoxFuture;
+use pqauth_core::route::Route;
 use pqauth_core::session::{
     ResolvedSession, Session as SessionRow, SessionRows, SessionStore as _,
 };
 use pqauth_core::user::User;
-use pqauth_core::{Auth, Caller, Cx};
+use pqauth_core::{Auth, AuthError, Caller, Cx, ErrorCode};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
 use pqauth_http::{AuthService, ClientAddressSource, PeerAddress, TrustedProxies};
 use pqauth_testkit::{TestPorts, fixtures, now_or_never};
-use pqauth_types::{Email, Secret, SessionId, Timestamp};
+use pqauth_types::{ApiKeyId, Email, Secret, SessionId, Timestamp};
 use tower_service::Service as _;
 
 const CLIENT: &str = "192.0.2.10";
@@ -451,4 +458,99 @@ fn adp_1_after_a_failed_cross_site_check_the_session_extractors_give_origin_not_
     assert_eq!(bytes(send(&app, cross_site_post("/fresh"))), expected);
     let (status, _, body) = bytes(send(&app, cross_site_post("/optional")));
     assert_eq!((status, body), (StatusCode::OK, Vec::new()));
+}
+
+/// A feature that knows the key [`KEY`]. It counts the calls (AKY-1).
+#[derive(Clone, Default)]
+struct Keys(Arc<AtomicUsize>);
+
+const KEY: &str = "pqk_known";
+
+impl CredentialResolver for Keys {
+    fn resolve<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        credential: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Bearer>, AuthError>> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        let bearer = (credential == KEY).then(|| Bearer::ApiKey {
+            key_id: ApiKeyId::new(World::start(), [9; 10]).unwrap(),
+            owner: KeyOwner::from(fixtures::user_id(1)),
+            scopes: Vec::new(),
+        });
+        Box::pin(async { Ok(bearer) })
+    }
+}
+
+impl Feature for Keys {
+    fn id(&self) -> FeatureId {
+        FeatureId::ApiKeys
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.credential_resolver(Arc::new(self.clone()));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+/// A world with the feature of the keys.
+fn world_with_keys() -> (World, Keys) {
+    let keys = Keys::default();
+    let ports = TestPorts::new();
+    let builder = pqauth_testkit::builder(&ports).unwrap();
+    let auth = builder.feature(keys.clone()).build().unwrap();
+    let service = AuthService::builder(auth.clone())
+        .client_address(ClientAddressSource::Socket)
+        .build()
+        .unwrap();
+    let world = World {
+        ports,
+        auth,
+        service,
+    };
+    (world, keys)
+}
+
+#[test]
+fn aky_1_adp_3_a_key_gives_its_bearer_and_the_session_extractors_refuse_it() {
+    async fn bearer(bearer: axum::Extension<Bearer>) -> String {
+        let Bearer::ApiKey { owner, .. } = bearer.0 else {
+            return String::new();
+        };
+        owner.id.to_string()
+    }
+    let (world, keys) = world_with_keys();
+    world.session();
+    let app = app(&world)
+        .route("/bearer", get(bearer))
+        .layer(pqauth_axum::layer(world.service.clone()));
+    // The request also has the session cookie.
+    let with_key = |path: &str| {
+        let mut request = with_cookie(path);
+        let value = format!("Bearer {KEY}").parse().unwrap();
+        request.headers_mut().insert("authorization", value);
+        request
+    };
+    for path in ["/session", "/fresh"] {
+        let (status, _, body) = bytes(send(&app, with_key(path)));
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(code(&body), "permission_denied");
+    }
+    let (_, _, body) = bytes(send(&app, with_key("/optional")));
+    assert_eq!(body, b"");
+    let (_, _, body) = bytes(send(&app, with_key("/bearer")));
+    assert_eq!(body, fixtures::user_id(1).to_string().into_bytes());
+    assert_eq!(keys.0.load(Ordering::Relaxed), 4);
 }

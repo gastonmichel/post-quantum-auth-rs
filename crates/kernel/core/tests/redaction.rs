@@ -5,7 +5,7 @@
 use pqauth_core::feature::{RawInput, RawReply};
 use pqauth_core::mail::{
     DeviceConfirmation, Email, ForcedPasswordReset, MessageId, OutboundEmail, PasswordReset,
-    RequestData, SignInLink, Timestamp, VerifyEmail,
+    RequestData, SecondFactorCode, SignInLink, Timestamp, VerifyEmail,
 };
 use pqauth_core::operation::Effects;
 
@@ -41,6 +41,21 @@ fn pwl_1_the_debug_form_of_a_sign_in_link_shows_no_link_and_no_code() {
     // The other fields stay visible.
     assert!(format!("{message:?}").contains("ada@example.com"));
     assert_hidden(&format!("{:?}", OutboundEmail::SignInLink(message)));
+}
+
+#[test]
+fn tfa_6_the_debug_form_of_a_second_factor_code_shows_no_code() {
+    let message = SecondFactorCode {
+        to: Email::new("ada@example.com"),
+        locale: None,
+        message_id: id(),
+        display_name: None,
+        code: String::from(CODE),
+        expires_at: at(),
+        request: RequestData::default(),
+    };
+    assert_hidden(&format!("{message:?}"));
+    assert_hidden(&format!("{:?}", OutboundEmail::SecondFactorCode(message)));
 }
 
 #[test]

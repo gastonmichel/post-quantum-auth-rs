@@ -1,11 +1,13 @@
 //! `PasswordlessStore` in memory (PWL-1, PWL-3, STO-12).
 
-use pqauth_core::challenge::Challenge;
+use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::{Rotation, Session, SessionRows};
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
-use pqauth_passwordless::store::{Handoff, OpenHandoff, PasswordlessStore, PendingEmailSignIn};
+use pqauth_passwordless::store::{
+    Handoff, OpenHandoff, PasswordlessStore, PendingEmailSignIn, StoredCode,
+};
 use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
 
 use super::{MemoryStore, State, live, normalized, open, ready};
@@ -38,6 +40,28 @@ impl State {
             .filter_map(|session| self.sessions.get(session))
             .filter(|row| row.session.user_id == user)
             .count()
+    }
+
+    /// Counts the second-factor code rows of `user` for the plan of a purge (TFA-6, STO-19).
+    /// The delete of a session deletes the code of its step-up (STO-14).
+    pub(super) fn second_factor_code_count(&self, user: UserId) -> usize {
+        self.second_factor_codes
+            .iter()
+            .filter(|(id, (session, _))| {
+                self.challenges
+                    .get(id)
+                    .is_some_and(|c| c.user_id == Some(user))
+                    && session.is_none_or(|session| self.sessions.contains_key(&session))
+            })
+            .count()
+    }
+
+    /// Gives `true` if `email` is the verified address of the live user `user` (STO-19).
+    fn address_is_verified(&self, user: UserId, email: &Email) -> bool {
+        self.live_user(user).is_some_and(|row| {
+            row.email_verified_at.is_some()
+                && normalized(row.email.as_ref()) == normalized(Some(email))
+        })
     }
 
     /// Gives `true` if `source` is a valid session of `user` at `now` (PWL-7, SES-2, STO-19).
@@ -312,5 +336,102 @@ impl PasswordlessStore for MemoryStore {
             row.consumed_at = Some(now);
         }
         ready(Ok(true))
+    }
+
+    fn replace_sign_in_code<'a>(
+        &'a self,
+        challenge: ChallengeId,
+        user: UserId,
+        code: &'a StoredCode,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let writable = state.address_is_verified(user, &code.email)
+            && state.challenges.get(&challenge).is_some_and(|c| {
+                open(c, now)
+                    && c.user_id == Some(user)
+                    && c.purpose == ChallengePurpose::SignInPending
+            });
+        if writable {
+            let row = (None, stored(code));
+            state.second_factor_codes.insert(challenge, row);
+        }
+        ready(Ok(writable))
+    }
+
+    fn find_sign_in_code(
+        &self,
+        challenge: ChallengeId,
+    ) -> BoxFuture<'_, Result<Option<StoredCode>, StoreError>> {
+        let state = self.lock();
+        let find = || {
+            let row = state.challenges.get(&challenge)?;
+            let (session, code) = state.second_factor_codes.get(&challenge)?;
+            let found = session.is_none() && state.challenge_user_is_live(row);
+            found.then(|| code.clone())
+        };
+        ready(Ok(find()))
+    }
+
+    fn replace_step_up_code<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        session: SessionId,
+        code: &'a StoredCode,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let Some(user) = challenge.user_id else {
+            return ready(Err(StoreError::Constraint));
+        };
+        if !state.address_is_verified(user, &code.email)
+            || !state.source_is_valid(session, user, challenge.created_at)
+        {
+            return ready(Ok(false));
+        }
+        if !state.challenge_is_valid(challenge) {
+            return ready(Err(StoreError::Constraint));
+        }
+        let earlier: Vec<ChallengeId> = state
+            .second_factor_codes
+            .iter()
+            .filter(|(_, (owner, _))| *owner == Some(session))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in earlier {
+            state.challenges.remove(&id);
+            state.second_factor_codes.remove(&id);
+        }
+        state.challenges.insert(challenge.id, challenge.clone());
+        let row = (Some(session), stored(code));
+        state.second_factor_codes.insert(challenge.id, row);
+        ready(Ok(true))
+    }
+
+    fn find_step_up_code(
+        &self,
+        session: SessionId,
+    ) -> BoxFuture<'_, Result<Option<(Challenge, StoredCode)>, StoreError>> {
+        let state = self.lock();
+        let find = || {
+            let (id, (_, code)) = state
+                .second_factor_codes
+                .iter()
+                .find(|(_, (owner, _))| *owner == Some(session))?;
+            let challenge = state
+                .challenges
+                .get(id)
+                .filter(|c| state.challenge_user_is_live(c))?;
+            let live = state.sessions.contains_key(&session);
+            live.then(|| (challenge.clone(), code.clone()))
+        };
+        ready(Ok(find()))
+    }
+}
+
+/// The row of a code: the store keeps the lowercase form of the address.
+fn stored(code: &StoredCode) -> StoredCode {
+    StoredCode {
+        email: Email::new(code.email.as_str().to_lowercase()),
+        ..code.clone()
     }
 }
