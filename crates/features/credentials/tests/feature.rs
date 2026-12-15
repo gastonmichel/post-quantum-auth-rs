@@ -102,3 +102,10 @@ fn cry_3_cry_9_key_status_counts_the_password_rows_of_each_pepper_version() {
     let rows: Vec<(u32, u64)> = statuses.iter().map(|s| (s.version, s.rows)).collect();
     assert_eq!(rows, [(3, 2), (4, 0)]);
 }
+
+#[test]
+fn arc_5_the_credentials_feature_holds_a_first_factor() {
+    use pqauth_core::feature::Feature as _;
+    let ports = TestPorts::new();
+    assert!(feature(&ports).holds_first_factor());
+}

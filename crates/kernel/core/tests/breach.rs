@@ -96,3 +96,39 @@ fn crd_7_a_setting_of_the_configuration_stops_the_warning() {
     assert!(!auth.warnings().contains(&ConfigWarning::NoBreachChecker));
     assert!(auth.breach_checker().is_none());
 }
+
+/// A feature that does not say if it sets passwords.
+struct OtherFeature;
+
+impl Feature for OtherFeature {
+    fn id(&self) -> FeatureId {
+        FeatureId::Admin
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, _reg: &mut pqauth_core::contracts::Contracts) {}
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+#[test]
+fn crd_7_a_feature_sets_no_passwords_when_it_does_not_say_so() {
+    assert!(!OtherFeature.sets_passwords());
+    let ports = TestPorts::new();
+    let auth = pqauth_testkit::builder(&ports)
+        .unwrap()
+        .feature(OtherFeature)
+        .build()
+        .unwrap();
+    assert!(!auth.warnings().contains(&ConfigWarning::NoBreachChecker));
+}
