@@ -53,6 +53,18 @@ pub trait FactorVerifier: MaybeSend + MaybeSync {
         challenge: Option<ChallengeId>,
         answer: RawInput<'a>,
     ) -> BoxFuture<'a, Result<(), AuthError>>;
+
+    /// Gives `true` if `user`, who has a second factor, can answer with this verifier at this
+    /// time (SES-5). The default is `true`.
+    ///
+    /// The kernel uses the value only for the list of the step-up methods.
+    fn available<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async { Ok(true) })
+    }
 }
 
 /// A resolver for a credential that is not a session, for example an API key (ARC-5).
@@ -112,6 +124,59 @@ pub trait FirstFactorStatus: MaybeSend + MaybeSync {
         cx: &'a Cx<'a>,
         user: UserId,
     ) -> BoxFuture<'a, Result<bool, AuthError>>;
+
+    /// Gives the step-up method of this feature if the account of `user` has it (SES-5).
+    ///
+    /// The default is `None`: the feature has no step-up method.
+    fn step_up<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+    ) -> BoxFuture<'a, Result<Option<StepUpOffer>, AuthError>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+/// A method that completes a step-up (SES-5). The sequence is the sequence of the list in
+/// the `reauthentication_required` problem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum StepUpMethod {
+    /// The password of the user.
+    Password,
+    /// A TOTP code.
+    Totp,
+    /// A recovery code.
+    RecoveryCode,
+    /// A link to the verified address of the user.
+    EmailLink,
+    /// A round trip to a provider that the user linked before.
+    Provider,
+}
+
+impl StepUpMethod {
+    /// Gives the stable name of the method.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Password => "password",
+            Self::Totp => "totp",
+            Self::RecoveryCode => "recovery_code",
+            Self::EmailLink => "email_link",
+            Self::Provider => "provider",
+        }
+    }
+}
+
+/// The step-up method that an account has from one feature (SES-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StepUpOffer {
+    /// The method.
+    pub method: StepUpMethod,
+    /// `false` if the account has the method, but the user cannot use it at this time. An
+    /// example is a password that waits for a reset (SES-11). Such a password is not in the
+    /// list, and it still stops the two weak methods.
+    pub usable: bool,
 }
 
 /// A listener for kernel events (ARC-5).
@@ -355,6 +420,18 @@ pub async fn has_second_factor(cx: &Cx<'_>, user: UserId) -> Result<bool, AuthEr
         }
     }
     Ok(false)
+}
+
+/// Gives the step-up methods that the features give for `user` (SES-5).
+pub(crate) async fn step_up_offers(
+    cx: &Cx<'_>,
+    user: UserId,
+) -> Result<Vec<StepUpOffer>, AuthError> {
+    let mut offers = Vec::new();
+    for status in &cx.auth().contracts().first_factor_statuses {
+        offers.extend(status.step_up(cx, user).await?);
+    }
+    Ok(offers)
 }
 
 /// Gives `true` if `user` has a first factor of a feature that is not `except` (OAC-5).
