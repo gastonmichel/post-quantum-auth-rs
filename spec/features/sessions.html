@@ -241,6 +241,22 @@
     <li>This method is not a second factor. It does not change the assurance, and it does not use the counters of <a href="two-factor.html#TFA-7">TFA-7</a>. The session has the time of the callback for the provider method.</li>
     <li>A deny, a password reset and the deletion of the user end this challenge, as they end each other pending sign-in.</li>
   </ul>
+  <p><strong>The option "this was not me" for a social sign-in</strong> (you decided this on 2026-12-15). A different person controls an account at the provider, and this person did not show the password. Thus the deny has these results in place of the forced password reset of <a href="#SES-11">SES-11</a>:</p>
+  <ul>
+    <li>The server stops the sign-in and emits the security event. It ends the open email sign-ins and the pending provider sign-ins, as each deny does.</li>
+    <li>The server unlinks the identity that the sign-in used. It sends <code>LinkedProviderChanged</code>. The other identities of the user stay.</li>
+    <li>The password stays usable, and the server sends no reset link.</li>
+    <li>If the sign-in completed before the deny, the server also revokes all sessions and clears all known devices.</li>
+    <li>The server unlinks also the last sign-in method. The user can then use an email link or a password reset. With a verified address at a trusted provider, a new sign-in links the provider again (<a href="oauth-client.html#OAC-5">OAC-5</a>). This sign-in must have a new confirmation.</li>
+    <li>The pending sign-in row keeps the identity of the sign-in. If the identity is gone, the deny does the other steps. The deny is safe to repeat.</li>
+  </ul>
+  <p><strong>Small rules</strong> (decided on 2026-12-15):</p>
+  <ul>
+    <li>A social sign-in that must have a confirmation counts on the identifier limit of the account (<a href="../05-architecture.html#ARC-7">ARC-7</a>). Over this limit, the redirect has <code>rate_limited</code>.</li>
+    <li>A client with no cookies gets <code>handoff_required</code> for <code>provider_sign_in</code>. The challenge stays open.</li>
+    <li>If the application disables the setting during a <code>provider_sign_in</code> challenge, an unknown browser must still confirm.</li>
+    <li>For an account with no verified address, the server sends no verification link.</li>
+  </ul>
   <p class="alt"><b>Rejected</b> Confirmation of social sign-in on new browsers by default. Also rejected: a typed code for bearer clients by default.</p>
 </article>
 

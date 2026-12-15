@@ -111,6 +111,7 @@
     <li>Two first sign-ins of one person at the same time give one user, and the two sign-ins complete.</li>
   </ul>
   <p>A user with no verified address gets no notice (decided on 2026-12-15). A link flow fails with <code>invalid_token</code> if the session was revoked, and with <code>unauthenticated</code> if the session expired.</p>
+  <p>There is one exception (you decided this on 2026-12-15). If a user denies a sign-in through a provider, the server unlinks the identity of that sign-in (<a href="sessions.html#SES-12">SES-12</a>). This occurs only when the application enables the confirmation of social sign-in. A deny of a password sign-in still keeps each provider.</p>
   <p class="alt"><b>Rejected</b> (2026-12-15) A deny after a completed sign-in unlinks all providers (this was the recommendation). A deny unlinks only the providers that the user linked after the sign-in.</p>
   </article>
 
