@@ -133,6 +133,16 @@
     <li>With no mailer, the request of a code gives <code>unavailable</code>.</li>
     <li>This record sends the message type <code>SecondFactorCode</code> (<a href="../08-adapters.html#ADP-20">ADP-20</a>). pqauth sends no SMS in milestone 1.</li>
   </ul>
+  <p><strong>More details</strong> (2026-12-15, with the first version of the code):</p>
+  <ul>
+    <li>The session rows do not keep the sequence of the methods. Thus the rule for a step-up is: the session has a password or a provider as one of its methods.</li>
+    <li>Five wrong answers end a step-up code. The limits of <a href="#TFA-7">TFA-7</a> for each user also apply.</li>
+    <li>The confirmation link counts as the second factor only if the address of the user did not change after the challenge started. If it changed, the server asks for a code.</li>
+    <li>If the user has TOTP, the request of a sign-in code gives <code>validation_failed</code>. The request of a step-up code gives <code>reauthentication_required</code> with the list of methods.</li>
+    <li>A new account from a provider also gets the email code at its first sign-in, if its address is verified.</li>
+    <li>The builder gives no warning for this setting. The documentation of the setting says that the code is weaker than TOTP.</li>
+    <li>A cost that we accept: if a user enables TOTP during the checks of one sign-in, that sign-in can complete with assurance 1. It is the same result as a sign-in immediately before the change.</li>
+  </ul>
   </article>
 
 <article class="decision" id="TFA-7">
