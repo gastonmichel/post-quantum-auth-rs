@@ -793,6 +793,87 @@ where
     assert_eq!(store.find_password(ada.id).await, Ok(Some(new)));
 }
 
+/// SES-11: each batch that writes the deny mark also marks a challenge that a sign-in claimed
+/// before its expiry. The batches are a password reset, a password change, the two changes
+/// of the address and a deletion.
+pub async fn ses_11_each_batch_with_a_deny_marks_a_claimed_challenge_after_its_expiry<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let old = StoredPassword {
+        reset_required_at: None,
+        ..password(5)
+    };
+    let mut claimed = Vec::new();
+    for n in 1..=5 {
+        let row = user(n, None);
+        store
+            .create_user_with_password(&row, &old, at(5))
+            .await
+            .unwrap();
+        let sign_in = Challenge {
+            expires_at: at(8),
+            ..challenge(n, Some(row.id))
+        };
+        store
+            .create_pending_sign_in(&sign_in, &fixtures::pending(None, 100 + n))
+            .await
+            .unwrap();
+        assert_eq!(store.claim_challenge(sign_in.id, at(7)).await, Ok(true));
+        claimed.push((row.id, sign_in.id));
+    }
+    let [reset, change, answer, set, deletion] = claimed.try_into().unwrap();
+    let new = reset_password();
+
+    let link = user_challenge(21, reset.0, ChallengePurpose::PasswordReset, 0);
+    store.create_challenge(&link).await.unwrap();
+    let revoked = store
+        .complete_password_reset(link.id, reset.0, &new, at(9))
+        .await;
+    assert_eq!(revoked, Ok(Some(Vec::new())));
+    // The batch uses the time of the new password.
+    assert_eq!(new.updated_at, at(9));
+    let revoked = store
+        .complete_password_change(change.0, &old.hash, &new, None)
+        .await;
+    assert_eq!(revoked, Ok(Some(Vec::new())));
+    fixtures::given_session(store, 1, answer.0).await;
+    let (pending, links) = email_change(answer.0, "new3@example.com", false);
+    store
+        .create_email_change(&pending, &links[0], None)
+        .await
+        .unwrap();
+    let step = store
+        .answer_email_change(answer.0, pending.verify, at(9))
+        .await;
+    assert!(matches!(step, Ok(EmailChangeStep::Applied { .. })));
+    let replaced = store
+        .set_user_email(set.0, &Email::new("new4@example.com"), at(9))
+        .await;
+    assert!(matches!(replaced, Ok(Some(_))));
+    assert_eq!(store.delete_user(deletion.0, at(9)).await, Ok(true));
+    assert_eq!(store.restore_user(deletion.0).await, Ok(true));
+
+    let mut marks = Vec::new();
+    for (batch, (_, id)) in [
+        ("reset", reset),
+        ("change", change),
+        ("answer", answer),
+        ("set", set),
+        ("deletion", deletion),
+    ] {
+        let stored = read_challenge(store, id).await;
+        marks.push((batch, stored.denied_after_sign_in, stored.consumed_at));
+    }
+    let expected = ["reset", "change", "answer", "set", "deletion"]
+        .map(|batch| (batch, Some(true), Some(at(7))));
+    assert_eq!(marks, expected);
+}
+
 /// CRD-5, STO-3: a batch in which a step fails writes no row. The link stays valid, and a
 /// later batch with the same link completes the reset.
 pub async fn crd_5_a_complete_password_reset_that_fails_writes_no_row<S: ConformanceStore>(case: S)

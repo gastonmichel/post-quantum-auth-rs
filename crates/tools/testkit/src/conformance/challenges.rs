@@ -422,6 +422,52 @@ pub async fn ses_11_deny_sign_ins_marks_each_sign_in_challenge_of_the_user<S: Co
     }
 }
 
+/// SES-11: a sign-in can claim its challenge immediately before the expiry. A deny after the
+/// expiry marks that challenge, because the sign-in can still be in progress. A challenge
+/// that expired and that no one claimed stays.
+pub async fn ses_11_deny_sign_ins_marks_a_claimed_challenge_after_its_expiry<
+    S: ConformanceStore,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let purposes = [
+        ChallengePurpose::SignInPending,
+        ChallengePurpose::DeviceConfirmation,
+        ChallengePurpose::EmailSignIn,
+    ];
+    let mut expected = Vec::new();
+    for (n, purpose) in (1..).step_by(2).zip(purposes) {
+        for (n, claimed) in [(n, true), (n + 1, false)] {
+            let row = Challenge {
+                purpose,
+                expires_at: at(8),
+                ..challenge(n, Some(ada.id))
+            };
+            store
+                .create_pending_sign_in(&row, &pending(None, 100 + n))
+                .await
+                .unwrap();
+            if claimed {
+                assert_eq!(store.claim_challenge(row.id, at(7)).await, Ok(true));
+                expected.push((row.id, Some(true), Some(at(7))));
+            } else {
+                expected.push((row.id, None, None));
+            }
+        }
+    }
+    assert_eq!(store.deny_sign_ins(ada.id, at(9)).await, Ok(()));
+    for (id, mark, consumed) in expected {
+        let stored = read_challenge(store, id).await;
+        assert_eq!(
+            (stored.denied_after_sign_in, stored.consumed_at),
+            (mark, consumed),
+            "{id}"
+        );
+    }
+}
+
 /// SES-11, CRD-5, STO-3: one batch ends the earlier challenges of the user with the same
 /// purpose and writes the new challenge. The challenges of a different purpose or of a
 /// different user stay. A challenge with no user writes nothing.

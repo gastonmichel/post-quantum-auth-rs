@@ -2,12 +2,13 @@
 
 use std::sync::Arc;
 
-use pqauth_core::contracts::Contracts;
+use pqauth_core::contracts::{Contracts, CredentialLock};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
 use pqauth_core::{AuthError, ConfigProblem, ConfigWarning, Cx, ErrorCode};
+use pqauth_types::UserId;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -87,7 +88,9 @@ impl Feature for Passwordless {
         &ROUTES
     }
 
-    fn contracts(&self, _reg: &mut Contracts) {}
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.credential_lock(Arc::new(EmailLock));
+    }
 
     fn call<'a>(
         &'a self,
@@ -117,6 +120,10 @@ impl Feature for Passwordless {
         &[RequiredPort::Mailer]
     }
 
+    fn holds_first_factor(&self) -> bool {
+        true
+    }
+
     fn config_problems(&self) -> Vec<ConfigProblem> {
         let range = MIN_LIFETIME..=MAX_LIFETIME;
         if range.contains(&self.config.lifetime) {
@@ -139,6 +146,18 @@ impl Feature for Passwordless {
                 feature: FeatureId::Passwordless,
             }]
         }
+    }
+}
+
+/// The `CredentialLock` contract of the email sign-in (ARC-5, SES-11).
+///
+/// The lock changes no row (PWL-1). The deny already ended each open email sign-in of the
+/// user, and the feature keeps no password.
+struct EmailLock;
+
+impl CredentialLock for EmailLock {
+    fn lock<'a>(&'a self, _cx: &'a Cx<'a>, _user: UserId) -> BoxFuture<'a, Result<(), AuthError>> {
+        Box::pin(async { Ok(()) })
     }
 }
 
