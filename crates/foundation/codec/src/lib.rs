@@ -6,6 +6,7 @@
 //! - Form bodies (`application/x-www-form-urlencoded`) and percent-decoding.
 //! - Origins and redirect targets (API-5).
 //! - Base64url without padding, for JOSE (CRY-8).
+//! - Email addresses (CRD-1).
 //!
 //! Each parser refuses input that is ambiguous. No parser panics on any input.
 //! The established crates `url`, `form_urlencoded`, `percent-encoding` and `base64ct` do the standard formats (DEP-2).
@@ -21,6 +22,7 @@
 
 pub mod base64url;
 pub mod cookie;
+pub mod email;
 mod error;
 pub mod form;
 pub mod origin;

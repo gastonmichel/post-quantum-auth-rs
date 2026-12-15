@@ -14,7 +14,7 @@ use pqauth_core::sign_in::{
     CHALLENGE_COOKIE, SignInOutput, complete_sign_in, sign_in_reply, undo_sign_in,
 };
 use pqauth_core::store::StoreError;
-use pqauth_core::users::{NewUser, SignUpMode, SignUpSource, create_user};
+use pqauth_core::users::{NewUser, SignUpMode, SignUpSource, create_user, parse_email};
 use pqauth_core::{AuthError, Cx, ErrorCode, Transport};
 use pqauth_crypto::mac::{self, MacPurpose};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
@@ -25,7 +25,7 @@ use crate::config::PasswordlessConfig;
 use crate::store::{PasswordlessStore, PendingEmailSignIn};
 use crate::support::{
     SecretText, after, code_message, digest_matches, internal, is_code, new_code, new_id,
-    new_token, now, parse_email, send_mail,
+    new_token, now, send_mail,
 };
 
 /// The number of wrong codes that closes a challenge (PWL-1). No setting changes it.

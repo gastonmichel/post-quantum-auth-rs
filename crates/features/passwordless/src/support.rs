@@ -1,5 +1,5 @@
 //! Small helpers of the feature: the time, new identifiers, new tokens, the code, the
-//! digest comparison, the address and the mail send. The kernel has the same helpers, but
+//! digest comparison and the mail send. The kernel has the same helpers, but
 //! they are not public.
 
 use core::time::Duration;
@@ -7,10 +7,10 @@ use core::time::Duration;
 use pqauth_core::describe::{Describe, Schema};
 use pqauth_core::mail::OutboundEmail;
 use pqauth_core::store::TokenDigest;
-use pqauth_core::{Auth, AuthError, Cx, ErrorCode, FieldError};
+use pqauth_core::{Auth, AuthError, Cx, ErrorCode};
 use pqauth_crypto::ct_eq;
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
-use pqauth_types::{ChallengeId, Email, IdError, Secret, Timestamp};
+use pqauth_types::{ChallengeId, IdError, Secret, Timestamp};
 use serde::{Deserialize, Deserializer};
 
 /// The count of digits of a code (PWL-1).
@@ -118,26 +118,6 @@ pub(crate) fn send_mail(cx: &Cx<'_>, message: OutboundEmail) -> Result<(), AuthE
         }
     }));
     Ok(())
-}
-
-/// Gives the address of `text`, or `validation_failed` for a text that is not an address.
-///
-/// This is not a full RFC 5322 parser. It refuses an address with more than 254 bytes,
-/// white space, a control character, a second `@`, or an empty local part or domain. The
-/// credentials feature uses the same rules (CRD-1).
-pub(crate) fn parse_email(text: &str) -> Result<Email, AuthError> {
-    let text = text.trim();
-    let valid = text.len() <= 254
-        && !text.chars().any(|c| c.is_whitespace() || c.is_control())
-        && text.split_once('@').is_some_and(|(local, domain)| {
-            !local.is_empty() && !domain.is_empty() && !domain.contains('@')
-        });
-    if valid {
-        Ok(Email::new(text))
-    } else {
-        Err(AuthError::new(ErrorCode::ValidationFailed)
-            .with_field(FieldError::new("email", "invalid")))
-    }
 }
 
 /// A secret text in a JSON input: a token or a code. The text goes into the secret type

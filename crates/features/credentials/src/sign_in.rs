@@ -8,6 +8,7 @@ use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::route::RateClass;
 use pqauth_core::sign_in::{SignInOutput, complete_sign_in, sign_in_reply};
 use pqauth_core::user::User;
+use pqauth_core::users::parse_email;
 use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_crypto::password::Verdict;
 use pqauth_crypto::token;
@@ -16,7 +17,7 @@ use serde::Deserialize;
 
 use crate::config::CredentialsConfig;
 use crate::policy::normalize;
-use crate::sign_up::{VERIFICATION_LIFETIME, parse_email};
+use crate::sign_up::VERIFICATION_LIFETIME;
 use crate::store::{CredentialStore, StoredPassword};
 use crate::support::{
     SecretText, after, hash_password, new_id, new_token, now, send_mail, verify_password,

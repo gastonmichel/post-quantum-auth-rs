@@ -21,6 +21,7 @@ use crate::sessions::emit;
 use crate::sign_in::send_mail;
 use crate::store::StoreError;
 use crate::user::TableRows;
+use crate::users::parse_email;
 
 /// The time in which a purge accepts a plan (STO-19).
 pub const PLAN_LIFETIME: Duration = Duration::from_mins(5);
@@ -197,14 +198,16 @@ impl Users<'_> {
     /// the user by its own means. One batch writes the address, ends each open link of an
     /// email change, ends each pending sign-in of the user, and deletes the sessions and the
     /// known devices of the user. Then the kernel records the audit event `email_changed`
-    /// and sends the `EmailChanged` notice to the old address and to the new address. This
-    /// function does not validate the text of the address.
+    /// and sends the `EmailChanged` notice to the old address and to the new address. An
+    /// international domain of `email` gets its ASCII form (CRD-1).
     ///
     /// # Errors
     ///
-    /// Returns `not_found` for an unknown or a deleted user, `already_exists` when a
-    /// different user has the address, `unavailable` with no mailer, or an internal error.
+    /// Returns `validation_failed` for an address that CRD-1 does not permit, `not_found`
+    /// for an unknown or a deleted user, `already_exists` when a different user has the
+    /// address, `unavailable` with no mailer, or an internal error.
     pub async fn set_email(&self, user: UserId, email: Email) -> Result<(), AuthError> {
+        let email = parse_email(email.as_str())?;
         let cx = Cx::system(self.auth);
         let store = self.auth.store();
         let Some(found) = store.find_user(user).await? else {
