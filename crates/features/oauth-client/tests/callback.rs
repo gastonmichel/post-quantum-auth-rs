@@ -976,6 +976,7 @@ fn tfa_1_a_provider_sign_in_with_a_second_factor_goes_to_the_challenge_page() {
     let target = browser.sign_in(&world, "github");
     let id = target
         .strip_prefix("https://app.example/sign-in/challenge?challenge=")
+        .and_then(|rest| rest.strip_suffix("&methods=totp,recovery_code"))
         .unwrap();
     let challenge = world.ports.store.challenge(id.parse().unwrap()).unwrap();
     assert_eq!(challenge.user_id, Some(user));

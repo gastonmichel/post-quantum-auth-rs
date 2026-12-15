@@ -215,7 +215,8 @@ messages! {
         /// The expiry time of the link.
         expires_at: Timestamp,
     }
-    /// The password reset link after the "this was not me" option (SES-11).
+    /// The password reset link after the "this was not me" option (SES-11). A deny of a sign-in
+    /// through a provider does not send it (SES-12).
     ForcedPasswordReset {
         /// The display name of the user, if the user has one.
         display_name: Option<String>,
