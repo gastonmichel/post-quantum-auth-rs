@@ -262,4 +262,42 @@ mod tests {
         clock.0.store(1_060, Ordering::SeqCst);
         assert_eq!(local.increment("c", Duration::from_secs(60)).count, 1);
     }
+
+    #[test]
+    fn sto_8_a_value_that_the_local_counters_set_can_be_read() {
+        let (_clock, local) = local(8);
+        local.set("lock", b"end", Duration::from_secs(60));
+        assert_eq!(local.get("lock"), Some(b"end".to_vec()));
+    }
+
+    #[test]
+    fn sto_8_a_read_of_a_new_key_in_a_full_local_store_removes_no_key() {
+        let (_clock, local) = local(2);
+        local.increment("a", Duration::from_secs(60));
+        local.increment("b", Duration::from_secs(120));
+        assert_eq!(local.get("absent"), None);
+        assert_eq!(local.len(), 2);
+        assert_eq!(local.get("a"), Some(1_u64.to_be_bytes().to_vec()));
+    }
+
+    #[test]
+    fn sto_8_an_increment_of_a_present_key_in_a_full_local_store_removes_no_key() {
+        let (_clock, local) = local(2);
+        local.increment("a", Duration::from_secs(60));
+        local.increment("b", Duration::from_secs(120));
+        assert_eq!(local.increment("b", Duration::from_secs(120)).count, 2);
+        assert_eq!(local.len(), 2);
+        assert_eq!(local.get("a"), Some(1_u64.to_be_bytes().to_vec()));
+    }
+
+    #[test]
+    fn sto_8_a_full_local_store_removes_each_key_that_expires_at_the_time_of_the_add() {
+        let (clock, local) = local(3);
+        local.increment("a", Duration::from_secs(5));
+        local.increment("b", Duration::from_secs(5));
+        local.increment("c", Duration::from_secs(60));
+        clock.0.store(1_005, Ordering::SeqCst);
+        local.increment("d", Duration::from_secs(60));
+        assert_eq!(local.len(), 2);
+    }
 }

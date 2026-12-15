@@ -1055,3 +1055,193 @@ fn arc_7_an_in_process_call_with_no_client_address_keeps_the_other_limits() {
     let error = lock(&world, Caller::default(), "eve@example.com", None).unwrap_err();
     assert_eq!(error.code(), ErrorCode::RateLimited);
 }
+
+/// A key-value store that obeys the contract of the port. The connection to the store fails for
+/// each claim of a lock after the first claim. Then the kernel counts the claim in its local
+/// counters (STO-8).
+struct ClaimFails {
+    store: MemoryKeyValue,
+    claims: std::sync::atomic::AtomicUsize,
+}
+
+impl KeyValue for ClaimFails {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, KvError>> {
+        self.store.get(key)
+    }
+
+    fn set<'a>(
+        &'a self,
+        key: &'a str,
+        value: &'a [u8],
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<(), KvError>> {
+        self.store.set(key, value, ttl)
+    }
+
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), KvError>> {
+        self.store.delete(key)
+    }
+
+    fn increment<'a>(
+        &'a self,
+        key: &'a str,
+        window: Duration,
+    ) -> BoxFuture<'a, Result<Counted, KvError>> {
+        if key.starts_with("pqauth:lock-claim:")
+            && self
+                .claims
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                > 0
+        {
+            return Box::pin(async { Err(KvError::Unavailable) });
+        }
+        self.store.increment(key, window)
+    }
+}
+
+#[test]
+fn arc_7_a_wrong_password_during_a_lock_starts_no_new_lock_when_the_claim_uses_the_local_counters()
+{
+    let ports = TestPorts::new();
+    let store = ClaimFails {
+        store: MemoryKeyValue::new(Arc::new(ports.clock.clone())),
+        claims: std::sync::atomic::AtomicUsize::new(0),
+    };
+    let world = World::with_ports(ports, |builder| builder.key_value(store));
+    let user = world.user(1);
+    fail_for(&world, "user1@example.com", Some(user), 12);
+    assert_eq!(sign_in_locked(&world).len(), 1);
+}
+
+/// A key-value store that obeys the contract of the port. Time passes while it writes a lock:
+/// the fake clock moves by `delay` before the store writes the value.
+struct SlowLockWrite {
+    store: MemoryKeyValue,
+    clock: pqauth_testkit::FakeClock,
+    delay: Duration,
+}
+
+impl KeyValue for SlowLockWrite {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, KvError>> {
+        self.store.get(key)
+    }
+
+    fn set<'a>(
+        &'a self,
+        key: &'a str,
+        value: &'a [u8],
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<(), KvError>> {
+        if key.starts_with("pqauth:lock:") {
+            self.clock.advance(self.delay);
+        }
+        self.store.set(key, value, ttl)
+    }
+
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), KvError>> {
+        self.store.delete(key)
+    }
+
+    fn increment<'a>(
+        &'a self,
+        key: &'a str,
+        window: Duration,
+    ) -> BoxFuture<'a, Result<Counted, KvError>> {
+        self.store.increment(key, window)
+    }
+}
+
+#[test]
+fn arc_7_a_lock_ends_at_its_end_also_when_the_store_writes_the_lock_late() {
+    let ports = TestPorts::new();
+    let delay = Duration::from_secs(1);
+    let store = SlowLockWrite {
+        store: MemoryKeyValue::new(Arc::new(ports.clock.clone())),
+        clock: ports.clock.clone(),
+        delay,
+    };
+    let world = World::with_ports(ports, |builder| {
+        builder.key_value(store).rate_limits(RateLimits {
+            lock: LockPolicy {
+                failures: 10,
+                window: 30 * MINUTE,
+                duration: 15 * MINUTE,
+            },
+            ..RateLimits::default()
+        })
+    });
+    let rest = (15 * MINUTE).checked_sub(delay).unwrap();
+    let user = world.user(1);
+    fail_for(&world, "user1@example.com", Some(user), 10);
+    assert!(lock(&world, from("192.0.2.7"), "user1@example.com", Some(user)).is_err());
+    // Now is the end of the lock. The store keeps the value until `delay` after the end.
+    world.advance(rest);
+    assert!(lock(&world, from("192.0.2.7"), "user1@example.com", Some(user)).is_ok());
+    // The count is still over the limit in its window. Thus this failure starts a new lock.
+    fail_for(&world, "user1@example.com", Some(user), 1);
+    assert_eq!(sign_in_locked(&world).len(), 2);
+    let error = lock(&world, from("192.0.2.7"), "user1@example.com", Some(user)).unwrap_err();
+    assert_eq!(error.retry_after(), Some(rest));
+}
+
+/// A `user_purging` hook that restores the other user of `users`, as a different instance does.
+struct RestoreTheOther {
+    store: MemoryStore,
+    users: [UserId; 2],
+}
+
+impl pqauth_core::hooks::Hooks for RestoreTheOther {
+    fn user_purging(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<pqauth_core::hooks::HookDecision, pqauth_core::hooks::HookError>>
+    {
+        let other = if user == self.users[0] {
+            self.users[1]
+        } else {
+            self.users[0]
+        };
+        now_or_never(self.store.restore_user(other))
+            .unwrap()
+            .unwrap();
+        Box::pin(async { Ok(pqauth_core::hooks::HookDecision::Continue(())) })
+    }
+}
+
+/// This test is in this file because the file has the store whose user lookup fails.
+#[test]
+fn sto_9_a_failed_read_in_the_plan_of_a_purge_stops_the_maintenance_call() {
+    let ports = TestPorts::new();
+    let users = [1, 2].map(fixtures::user_id);
+    let auth = Auth::builder_unchecked()
+        .base_url(fixtures::BASE_URL)
+        .unwrap()
+        .store(NoUserLookup(ports.store.clone()))
+        .keyring(fixtures::keyring())
+        .runtime(ports.runtime())
+        .entropy(ports.entropy())
+        .key_value(MemoryKeyValue::new(Arc::new(ports.clock.clone())))
+        .retention_time(Duration::from_hours(24))
+        .hooks(RestoreTheOther {
+            store: ports.store.clone(),
+            users,
+        })
+        .build()
+        .unwrap();
+    let world = World { ports, auth };
+    for (n, user) in [1, 2].into_iter().zip(users) {
+        assert_eq!(world.user(n), user);
+        assert!(
+            now_or_never(world.ports.store.delete_user(user, world.now()))
+                .unwrap()
+                .unwrap()
+        );
+    }
+    world.advance(Duration::from_hours(25));
+    // The plan of the restored user reads the user, and the read fails.
+    let error = now_or_never(world.auth.maintenance()).unwrap().unwrap_err();
+    assert_eq!(
+        error.code(),
+        AuthError::from(StoreError::Unavailable).code()
+    );
+}

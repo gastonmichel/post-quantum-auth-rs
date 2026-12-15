@@ -333,3 +333,20 @@ fn arc_8_a_failed_listener_does_not_fail_the_request_and_the_other_listeners_run
         (EventKind::ListenerFailed, Outcome::Failure)
     );
 }
+
+#[test]
+fn plt_2_a_denied_sign_in_emits_sign_in_denied_for_the_user() {
+    use pqauth_core::contracts::KernelEvent;
+    use pqauth_core::sessions::emit;
+
+    let (world, sink) = recorded(|sink| World::with(|builder| builder.event_sink(sink.clone())));
+    let user = world.user(1);
+    now_or_never(emit(&world.cx(caller()), &KernelEvent::SignInDenied(user))).unwrap();
+    let events = sink.events();
+    let [event] = events.as_slice() else {
+        panic!("the sink does not have one event: {events:?}");
+    };
+    assert_eq!(event.kind, EventKind::SignInDenied);
+    assert_eq!(event.outcome, Outcome::Success);
+    assert_eq!(event.subject, Some(user));
+}

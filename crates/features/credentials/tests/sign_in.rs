@@ -404,3 +404,49 @@ fn crd_4_a_new_link_for_an_existing_account_ends_the_earlier_link() {
     let response = Browser::default().post(&world, "/v1/email/verify", &verify(&second));
     assert_eq!(response.status(), 200, "{}", world::text(&response));
 }
+
+#[test]
+fn ses_11_a_verified_user_that_must_hand_off_gets_no_verification_link() {
+    let world = World::new();
+    world.password_user(1, GOOD);
+    let request = serde_json::json!({
+        "email": "user1@example.com",
+        "password": GOOD,
+        "token_transport": "body",
+    });
+    // A client that is not a browser: no `Origin` and no known-device cookie (SES-12).
+    let request = http::Request::builder()
+        .method(http::Method::POST)
+        .uri(SIGN_IN)
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .body(Buffered::from(request.to_string().into_bytes()))
+        .unwrap();
+    let response = world.send(request);
+    assert_eq!(
+        problem(&response).1,
+        "handoff_required",
+        "{}",
+        world::text(&response)
+    );
+    assert_eq!(world.messages(), []);
+}
+
+#[test]
+fn arc_7_the_verification_link_at_sign_in_stays_in_the_limit_of_the_recipient() {
+    let world = World::new();
+    world.unverified_password_user(1, GOOD);
+    // Each request comes from a different address. Thus only the limit of the recipient applies.
+    for n in 1..=4 {
+        let response = sign_in_from(&world, n, "user1@example.com", GOOD);
+        assert_eq!(
+            problem(&response),
+            (403, String::from("email_not_verified"))
+        );
+    }
+    let messages = world.messages();
+    let sent = messages
+        .iter()
+        .filter(|message| matches!(message, OutboundEmail::VerifyEmail(_)))
+        .count();
+    assert_eq!(sent, 3, "{messages:?}");
+}

@@ -402,3 +402,28 @@ fn crd_4_a_new_sign_up_during_the_breach_check_ends_the_token() {
     assert_eq!(problem(&response), (410, String::from("challenge_expired")));
     assert!(find_user(&world).is_none());
 }
+
+#[test]
+fn ses_11_a_browser_with_the_binding_of_a_different_sign_up_gets_no_session() {
+    let world = World::new();
+    let (_, token) = signed_up(&world);
+    // The other browser has a well-formed binding, but of its own sign-up.
+    let mut other = Browser::default();
+    let response = other.post(
+        &world,
+        SIGN_UP,
+        r#"{"email":"bob@example.com","name":"Bob"}"#,
+    );
+    assert_eq!(response.status(), 202);
+    assert!(other.cookie("__Host-pqauth.challenge").is_some());
+    let response = other.post(&world, VERIFY, &body(&token, GOOD));
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    assert_eq!(json(&response), serde_json::json!({"status": "verified"}));
+    assert!(other.cookie(SESSION).is_none());
+}
+
+#[test]
+fn pol_8_the_debug_form_of_a_secret_text_is_the_redacted_marker() {
+    let text = pqauth_credentials::SecretText(Secret::new(String::from("hidden")));
+    assert_eq!(format!("{text:?}"), "[REDACTED]");
+}
