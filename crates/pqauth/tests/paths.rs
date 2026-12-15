@@ -65,7 +65,7 @@ fn credentials_method<B: pqauth::CredentialsExt + pqauth::prelude::CredentialsEx
 fn ws_3_the_facade_gives_the_kernel_store_items_in_pqauth_store() {
     let error: AuthError = StoreError::Unavailable.into();
     assert_eq!(error.code(), ErrorCode::Internal);
-    assert_eq!(SIGN_IN_FEATURES, ["credentials"]);
+    assert_eq!(SIGN_IN_FEATURES, ["credentials", "passwordless"]);
     assert_ne!(
         ConfigProblem::NoSignInMethod {
             features: SIGN_IN_FEATURES

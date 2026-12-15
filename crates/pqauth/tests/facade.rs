@@ -64,7 +64,7 @@ fn ws_3_auth_builder_of_the_facade_names_the_sign_in_features_without_a_sign_in_
     assert_eq!(
         error.problems(),
         [ConfigProblem::NoSignInMethod {
-            features: &["credentials"]
+            features: &["credentials", "passwordless"]
         }]
     );
 }
@@ -76,7 +76,7 @@ fn ws_3_build_without_a_sign_in_method_names_the_sign_in_features() {
     assert_eq!(
         error.problems(),
         [ConfigProblem::NoSignInMethod {
-            features: &["credentials"]
+            features: &["credentials", "passwordless"]
         }]
     );
 }
