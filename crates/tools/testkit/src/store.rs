@@ -23,6 +23,7 @@ use pqauth_types::{
     ChallengeId, DeviceId, Email, PrincipalId, PrincipalKind, SessionId, Timestamp, UserId,
 };
 
+mod api_keys;
 mod oauth_client;
 mod passwordless;
 mod tokens;
@@ -90,6 +91,8 @@ struct State {
     identities: BTreeMap<pqauth_types::IdentityId, oauth_client::IdentityRow>,
     /// The signing keys of the deployment (CRY-4).
     signing_keys: BTreeMap<String, pqauth_tokens::store::StoredSigningKey>,
+    /// The API keys of the principals (AKY-1).
+    api_keys: BTreeMap<pqauth_types::ApiKeyId, api_keys::KeyRow>,
 }
 
 impl State {
@@ -129,6 +132,7 @@ impl State {
     /// Deletes the principal `id` and each row that it owns, as `ON DELETE CASCADE` does (STO-14).
     fn delete_principal(&mut self, id: PrincipalId) {
         self.principals.remove(&id);
+        self.delete_keys_of(id);
         let Some(user) = self
             .users
             .keys()
@@ -138,6 +142,7 @@ impl State {
             return;
         };
         self.users.remove(&user);
+        self.clear_key_creator(user);
         self.sessions.retain(|_, row| row.session.user_id != user);
         self.challenges
             .retain(|_, challenge| challenge.user_id != Some(user));
@@ -290,6 +295,16 @@ impl MemoryStore {
 
     fn lock(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Writes a principal of the kind `kind` with no user, as a later feature does (STO-20).
+    pub fn insert_principal(&self, id: PrincipalId, kind: PrincipalKind) {
+        let row = PrincipalRow {
+            kind,
+            deleted: false,
+            deleted_at: None,
+        };
+        self.lock().principals.insert(id, row);
     }
 
     /// Writes a user row. The credentials feature creates users. A test uses this function.
@@ -518,6 +533,7 @@ impl UserStore for MemoryStore {
         ready(Ok(deleted))
     }
 
+    #[allow(clippy::too_many_lines, reason = "one entry for each table")]
     fn count_purge(&self, id: UserId) -> BoxFuture<'_, Result<Option<Vec<TableRows>>, StoreError>> {
         let state = self.lock();
         let deleted = state.users.contains_key(&id)
@@ -614,6 +630,11 @@ impl UserStore for MemoryStore {
             (
                 "pqauth_oauth_state_scopes",
                 count(link_flows.map(|flow| flow.scopes.len()).sum()),
+            ),
+            ("pqauth_api_keys", count(state.key_count(id.into()))),
+            (
+                "pqauth_api_key_scopes",
+                count(state.key_scope_count(id.into())),
             ),
         ];
         ready(Ok(Some(

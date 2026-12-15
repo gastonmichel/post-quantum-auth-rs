@@ -165,6 +165,8 @@ pub async fn sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user
             ]
             .contains(&rows.table)
         })
+        // The case of the API keys shows the counts of their tables (STO-2, AKY-3).
+        .filter(|rows| !["pqauth_api_keys", "pqauth_api_key_scopes"].contains(&rows.table))
         .collect();
     assert!(plan == expected || plan == with_two_factor, "{plan:?}");
     assert_eq!(store.count_purge(bob.id).await, Ok(None));
