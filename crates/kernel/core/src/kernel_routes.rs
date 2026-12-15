@@ -9,7 +9,7 @@ use crate::devices::{DenySignInInput, DeviceList};
 use crate::error::ErrorCode;
 use crate::operation::{Operation, OperationId};
 use crate::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
-use crate::sessions::{CurrentSession, ReauthenticateInput, RevokeSessionsInput, SessionList};
+use crate::sessions::{CurrentSession, RevokeSessionsInput, SessionList, StepUpInput};
 use crate::sign_in::{SignInOutput, VerifyChallengeInput};
 
 macro_rules! operations {
@@ -42,7 +42,7 @@ operations! {
     /// `DELETE /v1/devices/{id}` (SES-11).
     RevokeDevice = "kernel.revoke_device", () => ();
     /// `POST /v1/reauthenticate` (SES-5).
-    Reauthenticate = "kernel.reauthenticate", ReauthenticateInput => CurrentSession;
+    Reauthenticate = "kernel.reauthenticate", StepUpInput => CurrentSession;
     /// `POST /v1/challenges/{id}/verify` (API-7).
     VerifyChallenge = "kernel.verify_challenge", VerifyChallengeInput => SignInOutput;
     /// `POST /v1/challenges/{id}/deny`: the "this was not me" option (SES-11).

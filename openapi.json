@@ -502,17 +502,6 @@
         ],
         "type": "object"
       },
-      "ReauthenticateInput": {
-        "properties": {
-          "method": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "method"
-        ],
-        "type": "object"
-      },
       "RecoveryCodes": {
         "properties": {
           "recovery_codes": {
@@ -948,6 +937,27 @@
         "required": [
           "redirect_to",
           "error_redirect_to"
+        ],
+        "type": "object"
+      },
+      "StepUpInput": {
+        "properties": {
+          "method": {
+            "type": "string"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "method"
         ],
         "type": "object"
       },
@@ -3702,7 +3712,7 @@
               "schema": {
                 "allOf": [
                   {
-                    "$ref": "#/components/schemas/ReauthenticateInput"
+                    "$ref": "#/components/schemas/StepUpInput"
                   },
                   {
                     "properties": {

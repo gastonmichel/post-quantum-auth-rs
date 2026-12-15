@@ -421,6 +421,19 @@ fn ses_5_reauthenticate_with_a_method_that_has_no_verifier_fails_validation() {
 }
 
 #[test]
+fn ses_5_reauthenticate_with_a_password_and_no_feature_that_verifies_it_fails_validation() {
+    let world = World::new();
+    let mut browser = world.signed_in(world.user(1));
+    let response = browser.send(
+        &world,
+        Method::POST,
+        "/v1/reauthenticate",
+        r#"{"method":"password","password":"correct horse battery staple"}"#,
+    );
+    expect_problem(&response, 422, "validation_failed");
+}
+
+#[test]
 fn api_10_ses_5_reauthenticate_declares_invalid_credentials_for_a_wrong_answer() {
     let world = World::new();
     let mut browser = world.signed_in(world.user(1));

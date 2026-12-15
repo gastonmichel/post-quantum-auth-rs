@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use pqauth_types::{ChallengeId, SessionId, UserId};
+use pqauth_types::{ChallengeId, Secret, SessionId, UserId};
 
 use crate::context::Cx;
 use crate::describe::{Describe, Schema};
@@ -66,6 +66,25 @@ pub trait FactorVerifier: MaybeSend + MaybeSync {
     ) -> BoxFuture<'a, Result<bool, AuthError>> {
         Box::pin(async { Ok(true) })
     }
+}
+
+/// The check of a password for a step-up (SES-5, ARC-7).
+///
+/// The feature that holds the passwords registers this contract. It is not a
+/// [`FactorVerifier`], and [`FactorKind`] has no password. Thus a password can never be an
+/// answer to a second-factor challenge, and a gate can never ask for it.
+pub trait PasswordVerifier: MaybeSend + MaybeSync {
+    /// Verifies `password` of `user`, who has a session.
+    ///
+    /// The feature counts the request and each wrong password on the limits and on the lock
+    /// of a password sign-in (ARC-7). An account with no password and a password that waits
+    /// for a reset (SES-11) give the error of a wrong password, in the same time.
+    fn verify_password<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: &'a User,
+        password: &'a Secret<String>,
+    ) -> BoxFuture<'a, Result<(), AuthError>>;
 }
 
 /// A resolver for a credential that is not a session, for example an API key (ARC-5).
@@ -349,6 +368,7 @@ pub struct Contracts {
     first_factor_statuses: Vec<Arc<dyn FirstFactorStatus>>,
     second_factor_skip_policies: Vec<Arc<dyn SecondFactorSkipPolicy>>,
     second_factor_removals: Vec<Arc<dyn SecondFactorRemoval>>,
+    password_verifiers: Vec<Arc<dyn PasswordVerifier>>,
 }
 
 impl Contracts {
@@ -454,6 +474,17 @@ impl Contracts {
     #[must_use]
     pub fn second_factor_removals(&self) -> &[Arc<dyn SecondFactorRemoval>] {
         &self.second_factor_removals
+    }
+
+    /// Registers the check of a password for a step-up (SES-5).
+    pub fn password_verifier(&mut self, verifier: Arc<dyn PasswordVerifier>) {
+        self.password_verifiers.push(verifier);
+    }
+
+    /// Gives the checks of a password, in the sequence of registration.
+    #[must_use]
+    pub fn password_verifiers(&self) -> &[Arc<dyn PasswordVerifier>] {
+        &self.password_verifiers
     }
 
     /// Gives the key uses, in the sequence of registration.

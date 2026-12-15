@@ -24,6 +24,7 @@ use crate::reset::{
 };
 use crate::sign_in::{SignIn, sign_in};
 use crate::sign_up::{SignUp, sign_up};
+use crate::step_up::StepUpPasswords;
 use crate::store::CredentialStore;
 use crate::support::now;
 use crate::verify::{VerifyEmailAddress, verify_email};
@@ -263,6 +264,11 @@ impl Feature for Credentials {
     fn contracts(&self, reg: &mut Contracts) {
         // ARC-5, SES-11: a deny makes the password unusable until a reset.
         reg.credential_lock(Arc::new(PasswordLock {
+            store: Arc::clone(&self.store),
+        }));
+        // SES-5: the password completes a step-up.
+        reg.password_verifier(Arc::new(StepUpPasswords {
+            config: self.config.clone(),
             store: Arc::clone(&self.store),
         }));
         // CRY-3, CRY-9: a password row uses the root key version of its pepper.

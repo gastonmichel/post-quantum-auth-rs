@@ -24,7 +24,7 @@ use crate::support::{
 };
 
 /// The fixed dummy password that the server hashes for an unknown user (CRY-9).
-const DUMMY: &str = "pqauth dummy password for an unknown user";
+pub(crate) const DUMMY: &str = "pqauth dummy password for an unknown user";
 
 /// The password sign-in operation.
 #[derive(Debug)]

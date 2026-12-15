@@ -5,12 +5,13 @@
 use core::fmt;
 
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
-use pqauth_types::{DeviceId, SessionId, Timestamp, UserId};
-use serde::{Deserialize, Serialize};
+use pqauth_types::{DeviceId, Secret, SessionId, Timestamp, UserId};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::auth::Auth;
 use crate::context::{Caller, Cx, Transport};
 use crate::contracts::{FactorKind, KernelEvent};
+use crate::describe::{Describe, Schema};
 use crate::device::DEVICE_COOKIE;
 use crate::device::KnownDevice;
 use crate::error::{AuthError, ErrorCode};
@@ -645,13 +646,62 @@ async fn email_code_assurance(cx: &Cx<'_>, resolved: &ResolvedSession) -> Result
 }
 
 crate::described! {
-    /// The input of `POST /v1/reauthenticate` (SES-5).
+    /// The input of a step-up with a factor (SES-5). [`StepUpInput`] is the input of the route.
     ///
     /// The kernel gives the complete body of the request to the verifier of `method`.
     #[derive(Debug, Deserialize)]
     pub struct ReauthenticateInput {
         /// The method of the answer.
         pub method: FactorKind,
+    }
+}
+
+/// The method of a request to `POST /v1/reauthenticate` (SES-5).
+///
+/// This type is not [`FactorKind`], because a password is not a second factor (TFA-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepUpInputMethod {
+    /// The password of the user.
+    Password,
+    /// A factor with a [`FactorVerifier`](crate::contracts::FactorVerifier).
+    #[serde(untagged)]
+    Factor(FactorKind),
+}
+
+impl Describe for StepUpInputMethod {
+    fn describe() -> Schema {
+        Schema::String
+    }
+}
+
+/// The password in the input of a step-up (SES-5, POL-8). Its `Debug` form does not show it.
+#[derive(Debug)]
+pub struct StepUpPassword(pub Secret<String>);
+
+impl<'de> Deserialize<'de> for StepUpPassword {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(|text| Self(Secret::new(text)))
+    }
+}
+
+impl Describe for StepUpPassword {
+    fn describe() -> Schema {
+        Schema::String
+    }
+}
+
+crate::described! {
+    /// The input of `POST /v1/reauthenticate` on the wire: a factor or the password (SES-5).
+    ///
+    /// For a factor, the kernel gives the complete body of the request to its verifier.
+    #[derive(Debug, Deserialize)]
+    pub struct StepUpInput {
+        /// The method of the answer.
+        pub method: StepUpInputMethod,
+        /// The password, for the method `password`.
+        #[serde(default)]
+        pub password: Option<StepUpPassword>,
     }
 }
 
@@ -667,7 +717,37 @@ crate::described! {
     }
 }
 
-/// Proves presence again with a factor: `POST /v1/reauthenticate` (SES-5).
+/// Proves presence again with a factor or with the password: `POST /v1/reauthenticate`
+/// (SES-5).
+///
+/// A step-up with a password has assurance 1. The contract
+/// [`PasswordVerifier`](crate::contracts::PasswordVerifier) counts it on the limits and on the
+/// lock of a password sign-in (ARC-7). It does not use the lock of the second factor (TFA-7).
+///
+/// # Errors
+///
+/// Returns the errors of [`reauthenticate`] for a factor. For the password, returns
+/// `unauthenticated` with no session, `validation_failed` with no password in the input or
+/// with no feature that verifies it, the error of the feature, or an internal error.
+pub async fn reauthenticate_with(
+    cx: &Cx<'_>,
+    input: &StepUpInput,
+    answer: RawInput<'_>,
+) -> Result<Reply<CurrentSession>, AuthError> {
+    if let StepUpInputMethod::Factor(method) = input.method {
+        return reauthenticate(cx, &ReauthenticateInput { method }, answer).await;
+    }
+    let user = &session_for(cx, Requirement::Session)?.user;
+    let verifier = cx.auth().contracts().password_verifiers().first();
+    let (Some(StepUpPassword(password)), Some(verifier)) = (&input.password, verifier) else {
+        return Err(AuthError::new(ErrorCode::ValidationFailed));
+    };
+    verifier.verify_password(cx, user, password).await?;
+    let issued = step_up(cx, AuthMethod::Password, Strength::Symmetric).await?;
+    Ok(step_up_reply(issued))
+}
+
+/// Proves presence again with a factor (SES-5).
 ///
 /// The kernel calls the verifier of the method. If the answer is correct,
 /// the kernel updates `authenticated_at` and rotates the token.

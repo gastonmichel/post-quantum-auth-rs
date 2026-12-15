@@ -10,7 +10,7 @@ use pqauth_core::kernel_routes::{
 use pqauth_core::operation::{Effects, Operation, Reply};
 use pqauth_core::route::{InputSource, Method, Route};
 use pqauth_core::sessions::{
-    ReauthenticateInput, RevokeSessionsInput, get_session, list_sessions, reauthenticate,
+    RevokeSessionsInput, StepUpInput, get_session, list_sessions, reauthenticate_with,
     revoke_session, revoke_sessions, sign_out,
 };
 use pqauth_core::sign_in::{VerifyChallengeInput, verify_challenge};
@@ -245,8 +245,8 @@ pub(crate) async fn call(
         ListDevices::ID => encode(list_devices(cx).await?),
         RevokeDevice::ID => encode(revoke_device(cx, id(matched)?).await?),
         Reauthenticate::ID => {
-            let input: ReauthenticateInput = json(body)?;
-            encode(reauthenticate(cx, &input, answer).await?)
+            let input: StepUpInput = json(body)?;
+            encode(reauthenticate_with(cx, &input, answer).await?)
         }
         VerifyChallenge::ID => {
             let input: VerifyChallengeInput = json(body)?;

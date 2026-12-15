@@ -835,3 +835,67 @@ fn ses_12_scenario_a_password_sign_in_in_the_browser_gives_a_session_to_a_bearer
     let response = client(&world, Method::POST, START, None, &body);
     assert_eq!(problem(&response), (401, String::from("unauthenticated")));
 }
+
+/// SES-5: a session of a handoff is never fresh. A step-up with the password makes it fresh.
+#[test]
+fn ses_5_pwl_7_a_handoff_session_becomes_fresh_with_a_password() {
+    use pqauth_credentials::store::{CredentialStore as _, StoredPassword};
+    use pqauth_credentials::{Credentials, CredentialsConfig};
+    use pqauth_crypto::password::{self, Argon2Params};
+
+    const PASSWORD: &str = "correct horse battery staple";
+    let argon2 = Argon2Params {
+        memory_kib: 8,
+        iterations: 1,
+        lanes: 1,
+    };
+    let ports = pqauth_testkit::TestPorts::new();
+    let store = ports.store.clone();
+    let world = World::on_ports(
+        ports,
+        |config| config,
+        |builder| {
+            let mut config = CredentialsConfig::default();
+            config.argon2 = argon2;
+            builder
+                .no_breach_check()
+                .feature(Credentials::new(config, store))
+        },
+        |ports| ports.store.clone(),
+    );
+    let (user, mut browser) = signed_in(&world);
+    let secret = pqauth_types::Secret::new(PASSWORD.to_owned());
+    let stored = StoredPassword {
+        hash: password::hash(&argon2, &secret, None, &world.ports.entropy()).unwrap(),
+        pepper_version: None,
+        reset_required_at: None,
+        updated_at: world.now(),
+    };
+    now_or_never(world.ports.store.create_password(user, &stored))
+        .unwrap()
+        .unwrap();
+    let code = code(&world, &mut browser);
+    let (_, token) = exchanged(&world, &exchange(&world, &code, VERIFIER));
+    let list = |token: &str| client(&world, Method::GET, "/v1/sessions", Some(token), "");
+    let refused = list(&token);
+    assert_eq!(problem(&refused).1, "reauthentication_required");
+    assert_eq!(json(&refused)["methods"], json!(["password"]));
+
+    let body = json!({ "method": "password", "password": PASSWORD, "token_transport": "body" })
+        .to_string();
+    let response = client(
+        &world,
+        Method::POST,
+        "/v1/reauthenticate",
+        Some(&token),
+        &body,
+    );
+    assert_eq!(response.status(), 200, "{}", json(&response));
+    let fresh = json(&response)["session_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(list(&fresh).status(), 200);
+    assert_eq!(list(&token).status(), 401);
+    assert_eq!(session_of(&world, &fresh).fresh_assurance, 1);
+}
