@@ -19,13 +19,18 @@ use crate::email::{
     CompleteEmailSignIn, RequestEmailSignIn, complete_email_sign_in, request_email_sign_in,
 };
 use crate::handoff::{ExchangeHandoff, StartHandoff, exchange_handoff, start_handoff};
+use crate::second_factor::{
+    CodeVerifier, EmailCodeGate, RequestSignInCode, RequestStepUpCode, request_sign_in_code,
+    request_step_up_code,
+};
 use crate::step_up::{
     CompleteEmailStepUp, RequestEmailStepUp, complete_email_step_up, request_email_step_up,
 };
 use crate::store::PasswordlessStore;
 
 /// The passwordless feature: sign-in with an email link or an email code (PWL-1), the
-/// session handoff (PWL-7), and the step-up with an email link (SES-5).
+/// session handoff (PWL-7), the step-up with an email link (SES-5), and the email code as a
+/// second factor (TFA-6).
 pub struct Passwordless {
     config: PasswordlessConfig,
     store: Arc<dyn PasswordlessStore>,
@@ -41,7 +46,11 @@ impl Passwordless {
     }
 }
 
-static ROUTES: [Route; 6] = [
+/// The number of routes at the end of [`ROUTES`] that exist only with the setting
+/// `second_factor` (TFA-6).
+const SECOND_FACTOR_ROUTES: usize = 2;
+
+static ROUTES: [Route; 8] = [
     Route {
         method: Method::Post,
         path: "/v1/sign-in/email",
@@ -170,6 +179,48 @@ static ROUTES: [Route; 6] = [
             .issues_session()
         },
     },
+    Route {
+        method: Method::Post,
+        path: "/v1/challenges/{id}/email-code",
+        operation: RequestSignInCode::ID,
+        input: InputSource::Path,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Send,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<RequestSignInCode>(
+                "Sends a code as the second factor of a pending sign-in.",
+                &[
+                    ErrorCode::NotFound,
+                    ErrorCode::ChallengeConsumed,
+                    ErrorCode::ChallengeExpired,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::EmailNotVerified,
+                    ErrorCode::RateLimited,
+                ],
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/reauthenticate/email-code",
+        operation: RequestStepUpCode::ID,
+        input: InputSource::None,
+        requires: Requirement::Session,
+        rate_class: RateClass::Send,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<RequestStepUpCode>(
+                "Sends a step-up code to the verified address of the user.",
+                &[
+                    ErrorCode::Unauthenticated,
+                    ErrorCode::ReauthenticationRequired,
+                    ErrorCode::EmailNotVerified,
+                    ErrorCode::RateLimited,
+                ],
+            )
+        },
+    },
 ];
 
 impl Feature for Passwordless {
@@ -178,13 +229,24 @@ impl Feature for Passwordless {
     }
 
     fn routes(&self) -> &'static [Route] {
-        &ROUTES
+        match ROUTES.split_last_chunk::<SECOND_FACTOR_ROUTES>() {
+            Some((always, _)) if !self.config.second_factor => always,
+            _ => &ROUTES,
+        }
     }
 
     fn contracts(&self, reg: &mut Contracts) {
         reg.credential_lock(Arc::new(EmailLock));
         // OAC-5: a user with a verified address can unlink each provider.
         reg.first_factor_status(Arc::new(VerifiedAddress));
+        // TFA-6: the email code is off by default. The feature does not register it as a value
+        // "the user has a second factor", because the user did not enroll it (TFA-8).
+        if self.config.second_factor {
+            reg.sign_in_gate(Arc::new(EmailCodeGate));
+            reg.factor_verifier(Arc::new(CodeVerifier {
+                store: Arc::clone(&self.store),
+            }));
+        }
     }
 
     fn call<'a>(
@@ -213,6 +275,13 @@ impl Feature for Passwordless {
                 }
                 CompleteEmailStepUp::ID => {
                     encode(complete_email_step_up(cx, store, decode(input)?).await?)
+                }
+                RequestSignInCode::ID if self.config.second_factor => {
+                    let input = decode(input)?;
+                    encode(request_sign_in_code(cx, &self.config, store, &input).await?)
+                }
+                RequestStepUpCode::ID if self.config.second_factor => {
+                    encode(request_step_up_code(cx, &self.config, store).await?)
                 }
                 _ => Err(AuthError::new(ErrorCode::NotFound)),
             }
