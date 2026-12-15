@@ -23,7 +23,7 @@ use pqauth_crypto::token::{self, SecretToken, TokenKind};
 use pqauth_oauth_client::store::{LinkStart, OAuthClientStore as _};
 use pqauth_testkit::fixtures;
 use serde_json::{Value, json};
-use world::{Browser, World, problem, run, sent, session_id};
+use world::{Browser, Sent, WELCOME, World, error_page, location, problem, run, sent, session_id};
 
 const START: &str = "/v1/sign-in/oauth/github";
 
@@ -282,4 +282,72 @@ fn pol_8_the_output_of_the_start_shows_no_state_in_its_debug_form() {
     };
     let text = format!("{output:?}");
     assert!(!text.contains("pqc_secret"), "{text}");
+}
+
+/// Starts a flow with each of the two answer modes in one browser. Gives the browser and the
+/// two requests to the providers: `github` answers with a redirect, and `forms` with a form.
+fn two_flows(world: &World, form_is_newest: bool) -> (Browser, Sent, Sent) {
+    let mut browser = Browser::default();
+    world.github_with(5, "octo@example.com", true);
+    world.generic_with("forms", "sub-1", "f@example.com", &json!(true));
+    if form_is_newest {
+        let github = browser.start(world, "github");
+        let forms = browser.start(world, "forms");
+        return (browser, github, forms);
+    }
+    let forms = browser.start(world, "forms");
+    let github = browser.start(world, "github");
+    (browser, github, forms)
+}
+
+fn form_back(world: &World, browser: &mut Browser, sent: &Sent) -> String {
+    let form = format!("code=c&state={}", sent.get("state"));
+    let path = "/v1/oauth/callback/forms";
+    location(&browser.post_form(world, path, "https://forms.example", &form))
+}
+
+#[test]
+fn oac_1_only_the_newest_flow_completes_when_a_form_flow_starts_after_a_redirect_flow() {
+    let world = World::new();
+    let (mut browser, github, forms) = two_flows(&world, true);
+    let earlier = browser.come_back(&world, "github", github.get("state"));
+    assert_eq!(location(&earlier), error_page("wrong_browser"));
+    assert_eq!(world.signed_in(&browser), None);
+    assert_eq!(form_back(&world, &mut browser, &forms), WELCOME);
+    assert!(world.signed_in(&browser).is_some());
+}
+
+#[test]
+fn oac_1_only_the_newest_flow_completes_when_a_redirect_flow_starts_after_a_form_flow() {
+    let world = World::new();
+    let (mut browser, github, forms) = two_flows(&world, false);
+    let earlier = form_back(&world, &mut browser, &forms);
+    assert_eq!(earlier, error_page("wrong_browser"));
+    assert_eq!(world.signed_in(&browser), None);
+    let newest = browser.come_back(&world, "github", github.get("state"));
+    assert_eq!(location(&newest), WELCOME);
+    assert!(world.signed_in(&browser).is_some());
+}
+
+/// API-4: a browser accepts the removal of a `__Host-` cookie only with the attributes of
+/// that cookie.
+#[test]
+fn oac_1_api_4_the_start_clears_the_cookie_of_the_other_mode_with_its_attributes() {
+    let world = World::new();
+    for (first, second, name, same_site) in [
+        ("github", "forms", "__Host-pqauth.oauth", "Lax"),
+        ("forms", "github", "__Host-pqauth.oauth-post", "None"),
+    ] {
+        let mut browser = Browser::default();
+        browser.start(&world, first);
+        let path = format!("/v1/sign-in/oauth/{second}");
+        let response = browser.call(&world, Method::POST, &path, &body("/a", "/b"));
+        let cleared = format!("{name}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite={same_site}");
+        let cookies: Vec<_> = response.headers().get_all(SET_COOKIE).iter().collect();
+        assert_eq!(cookies.len(), 2, "{cookies:?}");
+        assert!(
+            cookies.iter().any(|cookie| *cookie == &cleared),
+            "{cookies:?}"
+        );
+    }
 }

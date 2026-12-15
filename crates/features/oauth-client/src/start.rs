@@ -253,12 +253,30 @@ async fn start_flow(
     let mut reply = Reply::new(StartOutput {
         authorization_url: url,
     });
+    let mode = provider.definition.response_mode;
     reply.effects.client_state.push(ClientState {
-        name: flow_cookie(provider.definition.response_mode),
+        name: flow_cookie(mode),
         value: Some(binding.expose_secret().to_owned()),
         max_age: FLOW_LIFETIME,
     });
+    reply.effects.client_state.extend(earlier_flow(cx, mode));
     Ok(reply)
+}
+
+/// Clears the flow cookie of the other answer mode, if the browser sent it (OAC-1).
+///
+/// The two modes have two cookies (API-4). Without this step, an earlier flow of the other
+/// mode can complete after the start of a new flow.
+fn earlier_flow(cx: &Cx<'_>, mode: ResponseMode) -> Option<ClientState> {
+    let (other, sent) = match mode {
+        ResponseMode::Query => (ResponseMode::FormPost, &cx.caller().oauth_flow_post),
+        ResponseMode::FormPost => (ResponseMode::Query, &cx.caller().oauth_flow),
+    };
+    sent.as_ref().map(|_| ClientState {
+        name: flow_cookie(other),
+        value: None,
+        max_age: Duration::ZERO,
+    })
 }
 
 /// Gives the scopes of the request: the scopes of the configuration and the permitted scopes
