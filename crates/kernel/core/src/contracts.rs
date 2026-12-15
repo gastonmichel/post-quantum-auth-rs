@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use pqauth_types::{ChallengeId, SessionId, UserId};
+use pqauth_types::{ChallengeId, Secret, SessionId, UserId};
 
 use crate::context::Cx;
 use crate::describe::{Describe, Schema};
@@ -54,6 +54,37 @@ pub trait FactorVerifier: MaybeSend + MaybeSync {
         user: UserId,
         challenge: Option<ChallengeId>,
         answer: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<(), AuthError>>;
+
+    /// Gives `true` if `user`, who has a second factor, can answer with this verifier at this
+    /// time (SES-5). The default is `true`.
+    ///
+    /// The kernel uses the value only for the list of the step-up methods.
+    fn available<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async { Ok(true) })
+    }
+}
+
+/// The check of a password for a step-up (SES-5, ARC-7).
+///
+/// The feature that holds the passwords registers this contract. It is not a
+/// [`FactorVerifier`], and [`FactorKind`] has no password. Thus a password can never be an
+/// answer to a second-factor challenge, and a gate can never ask for it.
+pub trait PasswordVerifier: MaybeSend + MaybeSync {
+    /// Verifies `password` of `user`, who has a session.
+    ///
+    /// The feature counts the request and each wrong password on the limits and on the lock
+    /// of a password sign-in (ARC-7). An account with no password and a password that waits
+    /// for a reset (SES-11) give the error of a wrong password, in the same time.
+    fn verify_password<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: &'a User,
+        password: &'a Secret<String>,
     ) -> BoxFuture<'a, Result<(), AuthError>>;
 }
 
@@ -145,6 +176,59 @@ pub trait FirstFactorStatus: MaybeSend + MaybeSync {
         cx: &'a Cx<'a>,
         user: UserId,
     ) -> BoxFuture<'a, Result<bool, AuthError>>;
+
+    /// Gives the step-up method of this feature if the account of `user` has it (SES-5).
+    ///
+    /// The default is `None`: the feature has no step-up method.
+    fn step_up<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+    ) -> BoxFuture<'a, Result<Option<StepUpOffer>, AuthError>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+/// A method that completes a step-up (SES-5). The sequence is the sequence of the list in
+/// the `reauthentication_required` problem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum StepUpMethod {
+    /// The password of the user.
+    Password,
+    /// A TOTP code.
+    Totp,
+    /// A recovery code.
+    RecoveryCode,
+    /// A link to the verified address of the user.
+    EmailLink,
+    /// A round trip to a provider that the user linked before.
+    Provider,
+}
+
+impl StepUpMethod {
+    /// Gives the stable name of the method.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Password => "password",
+            Self::Totp => "totp",
+            Self::RecoveryCode => "recovery_code",
+            Self::EmailLink => "email_link",
+            Self::Provider => "provider",
+        }
+    }
+}
+
+/// The step-up method that an account has from one feature (SES-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StepUpOffer {
+    /// The method.
+    pub method: StepUpMethod,
+    /// `false` if the account has the method, but the user cannot use it at this time. An
+    /// example is a password that waits for a reset (SES-11). Such a password is not in the
+    /// list, and it still stops the two weak methods.
+    pub usable: bool,
 }
 
 /// A listener for kernel events (ARC-5).
@@ -315,6 +399,7 @@ pub struct Contracts {
     first_factor_statuses: Vec<Arc<dyn FirstFactorStatus>>,
     second_factor_skip_policies: Vec<Arc<dyn SecondFactorSkipPolicy>>,
     second_factor_removals: Vec<Arc<dyn SecondFactorRemoval>>,
+    password_verifiers: Vec<Arc<dyn PasswordVerifier>>,
     maintenance_tasks: Vec<Arc<dyn MaintenanceTask>>,
     signing_keys: Option<Arc<dyn SigningKeys>>,
 }
@@ -424,6 +509,17 @@ impl Contracts {
         &self.second_factor_removals
     }
 
+    /// Registers the check of a password for a step-up (SES-5).
+    pub fn password_verifier(&mut self, verifier: Arc<dyn PasswordVerifier>) {
+        self.password_verifiers.push(verifier);
+    }
+
+    /// Gives the checks of a password, in the sequence of registration.
+    #[must_use]
+    pub fn password_verifiers(&self) -> &[Arc<dyn PasswordVerifier>] {
+        &self.password_verifiers
+    }
+
     /// Registers a task of the maintenance call (STO-9).
     pub fn maintenance_task(&mut self, task: Arc<dyn MaintenanceTask>) {
         self.maintenance_tasks.push(task);
@@ -468,6 +564,18 @@ pub async fn has_second_factor(cx: &Cx<'_>, user: UserId) -> Result<bool, AuthEr
         }
     }
     Ok(false)
+}
+
+/// Gives the step-up methods that the features give for `user` (SES-5).
+pub(crate) async fn step_up_offers(
+    cx: &Cx<'_>,
+    user: UserId,
+) -> Result<Vec<StepUpOffer>, AuthError> {
+    let mut offers = Vec::new();
+    for status in &cx.auth().contracts().first_factor_statuses {
+        offers.extend(status.step_up(cx, user).await?);
+    }
+    Ok(offers)
 }
 
 /// Gives `true` if `user` has a first factor of a feature that is not `except` (OAC-5).

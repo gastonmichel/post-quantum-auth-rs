@@ -102,6 +102,36 @@
     <li>Each admin route that changes state (<a href="organizations.html#ADM-1">ADM-1</a>), and all actions of an organization owner.</li>
   </ul>
   <p>Upstream applies freshness only when the user lists sessions or unlinks a provider.</p>
+  <p><strong>The list of methods</strong> (decided on 2026-12-15). The <code>reauthentication_required</code> response has the member <code>methods</code>. The values are <code>password</code>, <code>totp</code>, <code>recovery_code</code>, <code>email_link</code> and <code>provider</code>. The list has only the methods that the account can use at this time. The last two values show only for an account with no password and no second factor.</p>
+  <p><strong>The step-up with an email link</strong> (decided on 2026-12-15):</p>
+  <ul>
+    <li><code>POST /v1/reauthenticate/email</code> sends the message <code>ReauthenticationLink</code> to the verified address of the user. With no verified address, the error is <code>email_not_verified</code>. <code>POST /v1/reauthenticate/email/complete</code> takes the token. The passwordless feature has the two routes.</li>
+    <li>The challenge belongs to the session that asked for it. Only a request with that session can complete it. A request with a different session gets <code>wrong_browser</code>, and the link stays open.</li>
+    <li>The link has the life of a sign-in link, and it is single-use. A new request ends the earlier link of the session.</li>
+    <li>A password change, a password reset, a change of the address and a deny end each open link of the user.</li>
+  </ul>
+  <p><strong>The step-up through a provider</strong> (decided on 2026-12-15):</p>
+  <ul>
+    <li><code>POST /v1/reauthenticate/oauth/{provider}</code> gives the URL of the provider, as the route for a link does. It takes <code>redirect_to</code> and <code>error_redirect_to</code>.</li>
+    <li>The callback accepts only an identity that the user linked before. For a different identity, the error is <code>invalid_credentials</code>, and the server links nothing.</li>
+    <li>The callback finds the session with the identifier in the flow row. It rotates the token and sets the new session cookie. If the session does not exist or expired, it changes nothing. The errors are the errors of a link flow (<a href="oauth-client.html#OAC-5">OAC-5</a>).</li>
+    <li>A client with no cookies gets <code>handoff_required</code>.</li>
+    <li>The comparison of <code>auth_time</code> with <code>max_age</code> comes with the OIDC engine in milestone 2.</li>
+  </ul>
+  <p>The two methods examine the account two times: at the start and at the end. If the user has a password or a second factor, the error is <code>reauthentication_required</code> with the correct list. The two methods give a step-up at assurance 1. They do not make the browser a known device.</p>
+  <p><strong>The step-up with a password</strong> (decided on 2026-12-15) has assurance 1. <code>POST /v1/reauthenticate</code> takes <code>{"method": "password", "password": "…"}</code>. A wrong password gives <code>invalid_credentials</code>. It counts on the limits of a password sign-in and not on the lock of the second factor (<a href="../05-architecture.html#ARC-7">ARC-7</a>). A password that waits for a reset gives the same error, and it is not in the list of methods. But it still stops the email link and the provider.</p>
+  <p><strong>Small rules</strong> (decided on 2026-12-15):</p>
+  <ul>
+    <li>The purpose of the challenge is <code>step_up</code>. The default page of the link is <code>/reauthenticate/email</code>.</li>
+    <li>The request of a link gives <code>202</code> with <code>status</code> and <code>expires_at</code>. Over the limit of the recipient, the answer is the same, the server sends nothing, and the earlier link stays open.</li>
+    <li><code>recovery_code</code> is in the list only if the user has an unused code. The list can be empty. If the server cannot read the list, the response has no <code>methods</code>.</li>
+    <li>The start through a provider does not say if the user linked that provider. The callback examines this.</li>
+    <li>At the callback, <code>reauthentication_required</code> is only a code in the redirect.</li>
+    <li>A step-up through a provider marks the session as classical, as a sign-in does.</li>
+    <li>A deny of a pending sign-in also ends the step-up links of the user.</li>
+  </ul>
+  <p><strong>A change during the last step</strong> (decided on 2026-12-15). A user can add a second factor or unlink a provider after the last account check and before the write of the new token. The step-up then completes. The result is the same as for a step-up that ended immediately before the change, because such a change does not end the sessions. If the session expires in this time, it stays expired, and its new token has no use.</p>
+  <p><strong>The check of the password</strong> (decided on 2026-12-15). The credentials feature registers the contract <code>PasswordVerifier</code> (<a href="../05-architecture.html#ARC-5">ARC-5</a>). <code>FactorKind</code> has no password. Thus a password is never an answer to a challenge of a second factor. A known browser is exempt from the lock, as at a sign-in (<a href="../05-architecture.html#ARC-7">ARC-7</a>). The limit by identifier always applies.</p>
   <p class="alt"><b>Rejected</b> The email link as a fallback for all users. No step-up without a password or a second factor. One factor that makes the session fresh for all routes (the earlier draft). A second factor for each step-up of a user who has one.</p>
 </article>
 

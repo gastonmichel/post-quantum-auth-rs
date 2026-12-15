@@ -62,7 +62,9 @@ impl State {
             flow.link.is_none_or(|link| {
                 self.users.contains_key(&link.user_id)
                     && self.sessions.contains_key(&link.session_id)
-            })
+            }) && flow
+                .step_up
+                .is_none_or(|session| self.sessions.contains_key(&session))
         })
     }
 
@@ -84,7 +86,9 @@ impl OAuthClientStore for MemoryStore {
         let mut state = self.lock();
         let owner_exists = flow.link.is_none_or(|link| {
             state.users.contains_key(&link.user_id) && state.sessions.contains_key(&link.session_id)
-        });
+        }) && flow
+            .step_up
+            .is_none_or(|session| state.sessions.contains_key(&session));
         if !state.challenge_is_valid(challenge) || !owner_exists {
             return ready(Err(StoreError::Constraint));
         }

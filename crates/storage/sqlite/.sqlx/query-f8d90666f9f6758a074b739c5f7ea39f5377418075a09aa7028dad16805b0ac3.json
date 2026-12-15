@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds the session of a new step-up link, only if it is valid and if its user still has the\n-- verified address (SES-5, SES-2, STO-19, STO-20). The batch of replace_step_up runs it first.\n-- The transaction holds the write lock from its start. Thus no change of the address comes\n-- between this read and the writes.\n-- Parameters: ? the session, ? the user, ? the lowercase address, ? the time now,\n-- ? the time now.\nSELECT s.id\nFROM pqauth_sessions AS s\nJOIN pqauth_users AS u ON u.id = s.user_id\nJOIN pqauth_principals AS pr ON pr.id = u.id\nWHERE s.id = ?\n    AND s.user_id = ?\n    AND pr.deleted_at IS NULL\n    AND u.email_normalized = ?\n    AND u.email_verified_at IS NOT NULL\n    AND s.idle_expires_at > ?\n    AND s.absolute_expires_at > ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_sessions",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f8d90666f9f6758a074b739c5f7ea39f5377418075a09aa7028dad16805b0ac3"
+}

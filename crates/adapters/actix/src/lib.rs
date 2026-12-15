@@ -310,28 +310,30 @@ pub struct Fresh;
 
 impl FromRequest for Fresh {
     type Error = Rejection;
-    type Future = Ready<Result<Self, Rejection>>;
+    type Future = Pin<Box<dyn Future<Output = Result<Self, Rejection>>>>;
 
     fn from_request(request: &HttpRequest, _: &mut Payload) -> Self::Future {
-        let extensions = request.extensions();
-        let session = extensions.get::<ResolvedSession>();
-        let checked = service(request).map_or_else(
-            || Err(AuthError::new(ErrorCode::Internal)),
-            |service| service.require(session, Requirement::FreshSession),
-        );
-        let checked = checked.map_err(|error| {
-            if session.is_none() {
-                no_session(request)
-            } else {
-                error
-            }
-        });
-        drop(extensions);
-        ready(
-            checked
-                .map(|()| Self)
-                .map_err(|error| Rejection::new(request, &error)),
-        )
+        let request = request.clone();
+        Box::pin(async move {
+            let session = request.extensions().get::<ResolvedSession>().cloned();
+            let anonymous = session.is_none();
+            let checked = match service(&request) {
+                Some(service) => {
+                    service
+                        .require_with_methods(session, Requirement::FreshSession)
+                        .await
+                }
+                None => Err(AuthError::new(ErrorCode::Internal)),
+            };
+            checked.map(|()| Self).map_err(|error| {
+                let error = if anonymous {
+                    no_session(&request)
+                } else {
+                    error
+                };
+                Rejection::new(&request, &error)
+            })
+        })
     }
 }
 

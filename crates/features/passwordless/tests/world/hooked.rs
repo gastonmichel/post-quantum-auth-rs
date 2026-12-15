@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::BoxFuture;
-use pqauth_core::session::SessionRows;
+use pqauth_core::session::{Rotation, Session, SessionRows};
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
 use pqauth_passwordless::store::{Handoff, OpenHandoff, PasswordlessStore, PendingEmailSignIn};
@@ -123,5 +123,37 @@ impl PasswordlessStore for Hooked {
         now: Timestamp,
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
         self.inner.exchange_handoff(challenge, source, rows, now)
+    }
+
+    fn replace_step_up<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        session: SessionId,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        self.inner.replace_step_up(challenge, session, email)
+    }
+
+    fn find_step_up<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, SessionId)>, StoreError>> {
+        Box::pin(async move {
+            let found = self.inner.find_step_up(digest).await;
+            run(&self.steps.after_find);
+            found
+        })
+    }
+
+    fn complete_step_up<'a>(
+        &'a self,
+        challenge: ChallengeId,
+        session: &'a Session,
+        old: &'a TokenDigest,
+        rotation: &'a Rotation,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        self.inner
+            .complete_step_up(challenge, session, old, rotation, now)
     }
 }

@@ -56,7 +56,7 @@ fn adp_15_an_application_can_replace_only_the_renderer() {
         now_or_never(mailer.send(message)).unwrap().unwrap();
     }
     let sent = transport.0.lock().unwrap();
-    assert_eq!(sent.len(), 19);
+    assert_eq!(sent.len(), 20);
     assert_eq!(sent[0].1.subject, "Welcome to Example");
     assert!(sent[0].1.html.is_some());
     for ((_, email), message) in sent.iter().zip(&messages).skip(1) {

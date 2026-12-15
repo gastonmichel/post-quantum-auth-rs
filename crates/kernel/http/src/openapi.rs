@@ -407,6 +407,7 @@ fn problem() -> Value {
                 "properties": { "field": string(), "code": string() },
                 "required": ["field", "code"],
             } },
+            "methods": { "type": "array", "items": string() },
             "request_id": string(),
         },
         "required": ["type", "title", "status", "code", "request_id"],
@@ -856,6 +857,11 @@ mod tests {
         assert_eq!(
             schema["properties"]["errors"]["items"]["required"],
             json!(["field", "code"])
+        );
+        // SES-5: only a `reauthentication_required` problem has the list of the methods.
+        assert_eq!(
+            schema["properties"]["methods"],
+            json!({ "type": "array", "items": { "type": "string" } })
         );
     }
 

@@ -20,4 +20,5 @@ pqauth_testkit::passwordless_scenarios! { harness;
     #[test] fn pwl_1_scenario_a_new_request_closes_the_earlier_link;
     #[test] fn pwl_3_scenario_the_code_signs_up_a_new_user;
     #[test] fn pwl_7_scenario_a_handoff_gives_a_session_to_a_second_client;
+    #[test] fn ses_5_scenario_an_email_link_makes_a_session_fresh;
 }

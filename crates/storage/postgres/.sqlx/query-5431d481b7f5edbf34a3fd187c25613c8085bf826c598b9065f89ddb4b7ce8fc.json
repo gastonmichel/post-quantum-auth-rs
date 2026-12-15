@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks the source session of a handoff, only if it is valid (PWL-7, SES-2, STO-19, STO-20).\n-- The batches of replace_handoff and exchange_handoff run it first, and also the batch of\n-- complete_step_up (SES-5). The lock of the session puts the batches of one session in a\n-- sequence. The FOR SHARE locks of the principal and of the user row make a deletion of the\n-- user, and a revocation of each session of the user, wait for this batch\n-- (user_sessions_lock.sql). If one of these came first, this statement waits, and then it\n-- gives no row.\n-- Parameters: $1 the session, $2 the user, $3 the time now.\nSELECT s.id\nFROM pqauth_principals AS pr\nJOIN pqauth_users AS u ON u.id = pr.id\nJOIN pqauth_sessions AS s ON s.user_id = u.id\nWHERE pr.id = $2\n    AND pr.deleted_at IS NULL\n    AND s.id = $1\n    AND s.idle_expires_at > $3\n    AND s.absolute_expires_at > $3\nFOR SHARE OF pr, u FOR NO KEY UPDATE OF s\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_sessions",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5431d481b7f5edbf34a3fd187c25613c8085bf826c598b9065f89ddb4b7ce8fc"
+}

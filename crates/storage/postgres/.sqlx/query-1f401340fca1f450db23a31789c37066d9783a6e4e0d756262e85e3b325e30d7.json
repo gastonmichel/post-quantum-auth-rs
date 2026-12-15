@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes the earlier step-up link of a session (SES-5). The foreign key deletes its flow\n-- row (STO-14). The batch of replace_step_up runs it before it writes the new link.\n-- Parameters: $1 the session.\nDELETE FROM pqauth_challenges\nWHERE id IN (SELECT p.challenge_id FROM pqauth_pending_step_ups AS p WHERE p.session_id = $1)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1f401340fca1f450db23a31789c37066d9783a6e4e0d756262e85e3b325e30d7"
+}

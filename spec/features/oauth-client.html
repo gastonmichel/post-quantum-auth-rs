@@ -45,6 +45,7 @@
   </ul>
   <p>The redirect goes to the error target of the flow only after the browser showed the flow cookie. Before that, it goes to the error page of the configuration. The server never shows a text of the provider. A refusal before the operation, for example <code>429</code>, is a problem response and not a redirect.</p>
   <p>If the definition of a provider has an issuer, an answer with no <code>iss</code> fails. When one browser starts two flows, only the newest flow can complete. A client with no cookies gets <code>handoff_required</code> (<a href="sessions.html#SES-12">SES-12</a>).</p>
+  <p>The start of a flow clears the flow cookie of the other answer mode, if the browser sent this cookie (decided on 2026-12-15). Thus a new flow ends the earlier flow. If a browser starts two flows of different modes at the same time, the two flows can complete. This is permitted, because the same browser started the two flows.</p>
   </article>
 
 <article class="decision" id="OAC-2">
@@ -170,6 +171,7 @@
 <tr><td><code>POST /v1/oauth/callback/{provider}</code></td><td>flow cookie</td><td>Same, for providers that use <code>form_post</code> (for example Apple, through the generic OIDC engine, in milestone 2). pqauth permits the origin of the provider only for this route.</td></tr>
 <tr><td><code>POST /v1/sign-in/oauth/{provider}/id-token</code></td><td>none (interop feature, milestone 2)</td><td>Sign-in result</td></tr>
 <tr><td><code>POST /v1/user/identities/{provider}/link</code></td><td>fresh session</td><td><code>{"authorization_url": "…"}</code></td></tr>
+<tr><td><code>POST /v1/reauthenticate/oauth/{provider}</code> (<a href="sessions.html#SES-5">SES-5</a>)</td><td>session</td><td><code>{"authorization_url": "…"}</code>. Body: <code>redirect_to</code>, <code>error_redirect_to</code>.</td></tr>
 <tr><td><code>GET /v1/user/identities</code></td><td>session</td><td>Linked providers: id, provider, email at provider, linked at</td></tr>
 <tr><td><code>DELETE /v1/user/identities/{id}</code></td><td>fresh session</td><td><code>204</code></td></tr>
 </tbody></table></div>

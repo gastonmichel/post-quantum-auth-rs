@@ -225,6 +225,9 @@ pub struct Rotation {
     pub method: Option<MethodRecord>,
 }
 
+/// A session, its user and the digest of its token at the time of the read (SES-5).
+pub type FoundSession = (Session, User, TokenDigest);
+
 /// The repository trait of the session tables (STO-2).
 ///
 /// Each method is one SQL statement or one batch (STO-3).
@@ -237,6 +240,17 @@ pub trait SessionStore: MaybeSend + MaybeSync {
         digest: &'a TokenDigest,
         now: Timestamp,
     ) -> BoxFuture<'a, Result<Option<(Session, User)>, StoreError>>;
+
+    /// Finds the session `id`, its user and the digest of its token at this time (SES-5). One
+    /// statement with a join (STO-15).
+    ///
+    /// A callback of a provider has no session cookie, and it finds the session with this
+    /// method. Gives `None` in the same conditions as [`SessionStore::find_session`].
+    fn find_session_by_id(
+        &self,
+        id: SessionId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Option<FoundSession>, StoreError>>;
 
     /// Writes the session and its methods. One batch.
     fn create_session<'a>(&'a self, rows: &'a SessionRows)

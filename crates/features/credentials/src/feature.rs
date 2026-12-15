@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use pqauth_core::contracts::{Contracts, CredentialLock, FirstFactorStatus, KeyUse};
+use pqauth_core::contracts::{
+    Contracts, CredentialLock, FirstFactorStatus, KeyUse, StepUpMethod, StepUpOffer,
+};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
@@ -22,6 +24,7 @@ use crate::reset::{
 };
 use crate::sign_in::{SignIn, sign_in};
 use crate::sign_up::{SignUp, sign_up};
+use crate::step_up::StepUpPasswords;
 use crate::store::CredentialStore;
 use crate::support::now;
 use crate::verify::{VerifyEmailAddress, verify_email};
@@ -263,6 +266,11 @@ impl Feature for Credentials {
         reg.credential_lock(Arc::new(PasswordLock {
             store: Arc::clone(&self.store),
         }));
+        // SES-5: the password completes a step-up.
+        reg.password_verifier(Arc::new(StepUpPasswords {
+            config: self.config.clone(),
+            store: Arc::clone(&self.store),
+        }));
         // CRY-3, CRY-9: a password row uses the root key version of its pepper.
         reg.key_use(Arc::new(PepperUse {
             store: Arc::clone(&self.store),
@@ -373,6 +381,21 @@ impl FirstFactorStatus for UsablePassword {
             }
             let password = self.store.find_password(user).await?;
             Ok(password.is_some_and(|password| password.reset_required_at.is_none()))
+        })
+    }
+
+    fn step_up<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<Option<StepUpOffer>, AuthError>> {
+        Box::pin(async move {
+            let password = self.store.find_password(user).await?;
+            Ok(password.map(|password| StepUpOffer {
+                method: StepUpMethod::Password,
+                // SES-11: a deny locked the password until a reset.
+                usable: password.reset_required_at.is_none(),
+            }))
         })
     }
 }

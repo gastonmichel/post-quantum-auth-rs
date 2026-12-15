@@ -209,20 +209,18 @@ where
         state: &S,
     ) -> impl Future<Output = Result<Self, Rejection>> + Send {
         let service = AuthService::from_ref(state);
-        let session = parts.extensions.get::<ResolvedSession>();
-        ready(
+        let session = parts.extensions.get::<ResolvedSession>().cloned();
+        async move {
+            let anonymous = session.is_none();
             service
-                .require(session, Requirement::FreshSession)
+                .require_with_methods(session, Requirement::FreshSession)
+                .await
                 .map(|()| Self)
                 .map_err(|error| {
-                    let error = if session.is_none() {
-                        no_session(parts)
-                    } else {
-                        error
-                    };
+                    let error = if anonymous { no_session(parts) } else { error };
                     Rejection::new(&service, parts, &error)
-                }),
-        )
+                })
+        }
     }
 }
 

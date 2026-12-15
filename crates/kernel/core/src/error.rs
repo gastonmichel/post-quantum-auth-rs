@@ -4,6 +4,8 @@ use core::time::Duration;
 use std::borrow::Cow;
 use std::fmt;
 
+use crate::contracts::StepUpMethod;
+
 pub use pqauth_types::{ErrorCategory, ErrorCode};
 
 /// A boxed error that the kernel keeps as the source of an [`AuthError`].
@@ -20,6 +22,7 @@ pub struct AuthError {
     fields: Vec<FieldError>,
     source: Option<BoxError>,
     retry_after: Option<Duration>,
+    methods: Option<Vec<StepUpMethod>>,
 }
 
 impl AuthError {
@@ -32,6 +35,7 @@ impl AuthError {
             fields: Vec::new(),
             source: None,
             retry_after: None,
+            methods: None,
         }
     }
 
@@ -69,6 +73,21 @@ impl AuthError {
     #[must_use]
     pub fn retry_after(&self) -> Option<Duration> {
         self.retry_after
+    }
+
+    /// Sets the methods that complete the step-up of a `reauthentication_required` error (SES-5).
+    ///
+    /// An empty list says that the account has no such method at this time.
+    #[must_use]
+    pub fn with_methods(mut self, methods: Vec<StepUpMethod>) -> Self {
+        self.methods = Some(methods);
+        self
+    }
+
+    /// Gives the methods that complete the step-up, if the kernel read them (SES-5).
+    #[must_use]
+    pub fn methods(&self) -> Option<&[StepUpMethod]> {
+        self.methods.as_deref()
     }
 
     /// Gives the stable code.

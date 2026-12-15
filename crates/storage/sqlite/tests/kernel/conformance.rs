@@ -172,6 +172,8 @@ pqauth_testkit::store_conformance! { harness;
     #[test] fn ses_3_rotate_session_replaces_the_digest_and_applies_the_rotation;
     #[test] fn ses_3_rotate_session_with_a_wrong_digest_writes_nothing;
     #[test] fn ses_3_rotate_session_without_a_method_keeps_the_methods;
+    #[test] fn ses_5_find_session_by_id_gives_the_live_session_and_its_digest;
+    #[test] fn ses_5_find_session_by_id_gives_none_for_a_session_that_ended;
     #[test] fn sto_3_rotate_session_to_a_digest_that_exists_is_refused;
     #[test] fn arc_6_rotate_session_with_a_wrong_digest_to_a_digest_that_exists_gives_false;
     #[test] fn sto_11_a_repeated_method_updates_its_row_and_adds_no_row;
@@ -310,6 +312,17 @@ pqauth_testkit::passwordless_conformance! { harness;
     #[test] fn sto_3_an_exchange_with_a_duplicate_token_digest_keeps_the_code;
     #[test] fn pwl_7_ses_11_a_deny_closes_the_code_and_keeps_the_session;
     #[test] fn sto_19_count_purge_counts_the_handoffs_of_a_deleted_user;
+    #[test] fn ses_5_replace_step_up_then_find_gives_the_challenge_and_the_session;
+    #[test] fn ses_5_a_sign_in_link_and_a_handoff_code_are_not_step_up_links;
+    #[test] fn ses_5_a_new_step_up_link_ends_the_earlier_link_of_the_session;
+    #[test] fn ses_5_concurrent_step_up_requests_of_one_session_leave_one_link;
+    #[test] fn ses_5_a_step_up_link_needs_a_valid_session_and_the_verified_address;
+    #[test] fn ses_5_a_step_up_completion_rotates_the_token_one_time;
+    #[test] fn ses_5_concurrent_step_up_completions_rotate_one_time;
+    #[test] fn ses_5_a_step_up_completion_that_does_not_apply_writes_nothing;
+    #[test] fn ses_5_ses_11_a_deny_ends_the_step_up_link_and_keeps_the_session;
+    #[test] fn ses_5_a_change_of_the_address_and_a_deletion_end_the_step_up_link;
+    #[test] fn sto_19_count_purge_counts_the_step_up_links_of_a_deleted_user;
 }
 
 // These cases must have the passwordless feature and the credentials feature (STO-2).
@@ -318,6 +331,7 @@ pqauth_testkit::handoff_password_conformance! { harness;
     #[test] fn pwl_7_a_password_change_closes_the_code_of_the_kept_session;
     #[test] fn pwl_7_a_first_password_closes_the_code_of_the_kept_session;
     #[test] fn pwl_7_a_password_reset_closes_the_code_of_the_user;
+    #[test] fn ses_5_each_password_batch_ends_the_step_up_link;
 }
 
 // The cases of `TwoFactorStore` run only with the two-factor feature (STO-2).
@@ -358,6 +372,7 @@ pqauth_testkit::oauth_client_conformance! { harness;
     #[test] fn oac_1_create_flow_then_find_flow_gives_both_rows;
     #[test] fn sto_3_a_flow_that_breaks_a_constraint_writes_nothing;
     #[test] fn oac_5_a_link_flow_goes_away_with_its_session;
+    #[test] fn ses_5_a_step_up_flow_has_its_session_and_goes_away_with_it;
     #[test] fn oac_1_exactly_one_of_n_concurrent_callbacks_claims_a_flow;
     #[test] fn oac_5_create_user_with_identity_then_find_gives_the_same_rows;
     #[test] fn oac_5_an_identity_is_unique_on_provider_and_subject;

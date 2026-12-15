@@ -48,7 +48,7 @@ table pqauth_challenges CREATE TABLE pqauth_challenges (
         purpose IN (
             'sign_in_pending', 'device_confirmation', 'password_reset', 'email_verification',
             'email_sign_in', 'email_change_verify', 'email_change_approve', 'oauth_state',
-            'handoff'
+            'handoff', 'step_up'
         )
     ),
     user_id TEXT REFERENCES pqauth_users (id) ON DELETE CASCADE,
@@ -130,7 +130,7 @@ table pqauth_oauth_states CREATE TABLE pqauth_oauth_states (
     error_redirect_to TEXT NOT NULL,
     user_id TEXT REFERENCES pqauth_users (id) ON DELETE CASCADE,
     session_id TEXT REFERENCES pqauth_sessions (id) ON DELETE CASCADE,
-    CHECK ((user_id IS NULL) = (session_id IS NULL))
+    CHECK (user_id IS NULL OR session_id IS NOT NULL)
 ) STRICT
 table pqauth_pending_sign_ins CREATE TABLE pqauth_pending_sign_ins (
     challenge_id TEXT PRIMARY KEY REFERENCES pqauth_challenges (id) ON DELETE CASCADE,

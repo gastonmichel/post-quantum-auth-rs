@@ -11,7 +11,7 @@ use pqauth_types::{Email, SessionId, Timestamp, UserId};
 use sqlx::types::Uuid;
 use time::OffsetDateTime;
 
-use crate::convert::{id, ip, optional_timestamp, small, time, timestamp, uuid};
+use crate::convert::{digest, id, ip, optional_timestamp, small, time, timestamp, uuid};
 use sqlx::PgExecutor;
 
 use crate::error::store_error;
@@ -102,39 +102,6 @@ impl PgStore {
         insert_session(&self.pool, rows).await
     }
 
-    async fn rotate(
-        &self,
-        session: SessionId,
-        old: &TokenDigest,
-        rotation: &Rotation,
-    ) -> Result<bool, StoreError> {
-        let (method, strength, at) = match rotation.method {
-            Some(record) => (
-                Some(method_text(record.method)?),
-                Some(strength_text(record.strength)?),
-                Some(time(record.at)?),
-            ),
-            None => (None, None, None),
-        };
-        let row = sqlx::query_file!(
-            "sql/kernel/session_rotate.sql",
-            uuid(session)?,
-            old.as_bytes().as_slice(),
-            rotation.new_digest.as_bytes().as_slice(),
-            time(rotation.authenticated_at)?,
-            i16::from(rotation.assurance),
-            i16::from(rotation.fresh_assurance),
-            rotation.classical,
-            method,
-            strength,
-            at,
-        )
-        .fetch_one(&self.pool)
-        .await
-        .map_err(|e| store_error(&e))?;
-        Ok(row.rotated > 0)
-    }
-
     async fn list(
         &self,
         user: UserId,
@@ -192,6 +159,35 @@ impl SessionStore for PgStore {
         })
     }
 
+    fn find_session_by_id(
+        &self,
+        session: SessionId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Option<(Session, User, TokenDigest)>, StoreError>> {
+        Box::pin(async move {
+            let row = sqlx::query_file!(
+                "sql/kernel/session_find_by_id.sql",
+                uuid(session)?,
+                time(now)?,
+            )
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            let user = User {
+                id: id(row.user_id)?,
+                email: row.email.clone().map(Email::new),
+                email_verified_at: optional_timestamp(row.email_verified_at)?,
+                name: row.name.clone(),
+            };
+            let token = digest(&row.token_digest)?;
+            let session = session_columns!(row).session()?;
+            Ok(Some((session, user, token)))
+        })
+    }
+
     fn create_session<'a>(
         &'a self,
         rows: &'a SessionRows,
@@ -227,7 +223,7 @@ impl SessionStore for PgStore {
         old: &'a TokenDigest,
         rotation: &'a Rotation,
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
-        Box::pin(self.rotate(session, old, rotation))
+        Box::pin(rotate_session_row(&self.pool, session, old, rotation))
     }
 
     fn list_sessions(
@@ -342,4 +338,39 @@ pub(crate) async fn insert_session<'e>(
         return Err(StoreError::Deleted);
     }
     Ok(())
+}
+
+/// Replaces the token digest of a session and applies `rotation`, in the executor of the
+/// caller (SES-3, SES-5). Gives `false` if the session has a digest that is not `old`.
+pub(crate) async fn rotate_session_row<'e>(
+    executor: impl PgExecutor<'e>,
+    session: SessionId,
+    old: &TokenDigest,
+    rotation: &Rotation,
+) -> Result<bool, StoreError> {
+    let (method, strength, at) = match rotation.method {
+        Some(record) => (
+            Some(method_text(record.method)?),
+            Some(strength_text(record.strength)?),
+            Some(time(record.at)?),
+        ),
+        None => (None, None, None),
+    };
+    let row = sqlx::query_file!(
+        "sql/kernel/session_rotate.sql",
+        uuid(session)?,
+        old.as_bytes().as_slice(),
+        rotation.new_digest.as_bytes().as_slice(),
+        time(rotation.authenticated_at)?,
+        i16::from(rotation.assurance),
+        i16::from(rotation.fresh_assurance),
+        rotation.classical,
+        method,
+        strength,
+        at,
+    )
+    .fetch_one(executor)
+    .await
+    .map_err(|e| store_error(&e))?;
+    Ok(row.rotated > 0)
 }

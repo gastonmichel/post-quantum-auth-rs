@@ -42,6 +42,7 @@ fn flow(n: u8, link: Option<LinkStart>) -> OAuthFlow {
         redirect_to: String::from("https://app.example/welcome"),
         error_redirect_to: String::from("https://app.example/sign-in?tab=1#top"),
         link,
+        step_up: None,
         scopes: scopes(&["user:email", "gist"]),
     }
 }
@@ -56,6 +57,7 @@ fn assert_same_flow(found: &OAuthFlow, expected: &OAuthFlow) {
     assert_eq!(found.redirect_to, expected.redirect_to);
     assert_eq!(found.error_redirect_to, expected.error_redirect_to);
     assert_eq!(found.link, expected.link);
+    assert_eq!(found.step_up, expected.step_up);
     // The scopes come back in alphabetical sequence (STO-11).
     let mut scopes = expected.scopes.clone();
     scopes.sort_unstable();
@@ -196,6 +198,32 @@ where
     store.delete_session(ada.id, session.id).await.unwrap();
     assert!(store.find_flow(&digest(1)).await.unwrap().is_none());
     assert!(store.find_flow(&digest(2)).await.unwrap().is_some());
+}
+
+/// SES-5, STO-14: the flow of a step-up has its session, and it ends with its session.
+pub async fn ses_5_a_step_up_flow_has_its_session_and_goes_away_with_it<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: OAuthClientStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let session = given_session(store, 1, ada.id).await;
+    let step_up = |n, session| OAuthFlow {
+        step_up: Some(session),
+        ..flow(n, None)
+    };
+    let unknown = step_up(2, session_id(9));
+    assert_eq!(
+        store.create_flow(&state(2), &unknown).await,
+        Err(StoreError::Constraint)
+    );
+    let pending = step_up(1, session.id);
+    store.create_flow(&state(1), &pending).await.unwrap();
+    let (_, found) = store.find_flow(&digest(1)).await.unwrap().unwrap();
+    assert_same_flow(&found, &pending);
+    store.delete_session(ada.id, session.id).await.unwrap();
+    assert!(store.find_flow(&digest(1)).await.unwrap().is_none());
 }
 
 /// OAC-1, ARC-6: exactly one of the callbacks at the same time claims a flow.

@@ -68,6 +68,9 @@ struct State {
     /// The flow rows of the handoff codes (PWL-7). A row with a source session that does not
     /// exist is not used, because `ON DELETE CASCADE` deletes it in the schema.
     handoffs: BTreeMap<ChallengeId, pqauth_passwordless::store::Handoff>,
+    /// The session of each step-up link (SES-5). A row with a session that does not exist is
+    /// not used, as a row of `handoffs`.
+    step_ups: BTreeMap<ChallengeId, SessionId>,
     /// The pending email change of each user (CRD-6).
     email_changes: BTreeMap<UserId, PendingEmailChange>,
     /// The owners of the rows of an application table with `ON DELETE RESTRICT` (STO-19).
@@ -154,6 +157,8 @@ impl State {
             .retain(|challenge, _| challenges.contains_key(challenge));
         self.handoffs
             .retain(|challenge, _| challenges.contains_key(challenge));
+        self.step_ups
+            .retain(|challenge, _| challenges.contains_key(challenge));
         let (challenges, devices) = (&self.challenges, &self.devices);
         self.pending.retain(|challenge, pending| {
             challenges.contains_key(challenge)
@@ -161,6 +166,47 @@ impl State {
                     .known_device
                     .is_none_or(|device| devices.contains_key(&device))
         });
+    }
+
+    /// Replaces the token digest `old` of the session `id` and applies `rotation`, as one batch
+    /// (SES-3, STO-3).
+    fn rotate(
+        &mut self,
+        id: SessionId,
+        old: &TokenDigest,
+        rotation: &Rotation,
+    ) -> Result<bool, StoreError> {
+        let new_digest = *rotation.new_digest.as_bytes();
+        // The conditional update examines the old digest first: a wrong one gives `false` (ARC-6).
+        let found = self
+            .sessions
+            .get(&id)
+            .is_some_and(|row| row.digest == *old.as_bytes());
+        if !found {
+            return Ok(false);
+        }
+        if self.sessions.values().any(|row| row.digest == new_digest) {
+            return Err(StoreError::Constraint);
+        }
+        let Some(row) = self
+            .sessions
+            .get_mut(&id)
+            .filter(|row| row.digest == *old.as_bytes())
+        else {
+            return Ok(false);
+        };
+        row.digest = new_digest;
+        row.session.authenticated_at = rotation.authenticated_at;
+        row.session.assurance = rotation.assurance;
+        row.session.fresh_assurance = rotation.fresh_assurance;
+        row.session.classical = rotation.classical;
+        if let Some(method) = rotation.method {
+            match row.methods.iter_mut().find(|m| m.method == method.method) {
+                Some(existing) => *existing = method,
+                None => row.methods.push(method),
+            }
+        }
+        Ok(true)
     }
 
     /// Writes a session and its methods, as one batch (STO-3).
@@ -444,6 +490,7 @@ impl UserStore for MemoryStore {
                         | ChallengePurpose::DeviceConfirmation
                         | ChallengePurpose::EmailSignIn
                         | ChallengePurpose::Handoff
+                        | ChallengePurpose::StepUp
                 )
         }) {
             deny(challenge, at);
@@ -539,6 +586,7 @@ impl UserStore for MemoryStore {
                 ),
             ),
             ("pqauth_handoffs", count(state.handoff_count(id))),
+            ("pqauth_pending_step_ups", count(state.step_up_count(id))),
             (
                 "pqauth_pending_email_changes",
                 count(usize::from(state.email_changes.contains_key(&id))),
@@ -929,6 +977,7 @@ impl CredentialStore for MemoryStore {
                         | ChallengePurpose::DeviceConfirmation
                         | ChallengePurpose::EmailSignIn
                         | ChallengePurpose::Handoff
+                        | ChallengePurpose::StepUp
                 )
         }) {
             deny(sign_in, now);
@@ -994,7 +1043,8 @@ impl CredentialStore for MemoryStore {
                 ChallengePurpose::SignInPending
                 | ChallengePurpose::DeviceConfirmation
                 | ChallengePurpose::EmailSignIn
-                | ChallengePurpose::Handoff => {
+                | ChallengePurpose::Handoff
+                | ChallengePurpose::StepUp => {
                     deny(challenge, now);
                 }
                 ChallengePurpose::PasswordReset if challenge.expires_at > now => {
@@ -1212,6 +1262,7 @@ fn deny_user_sign_ins(state: &mut State, user: UserId, now: Timestamp) {
                     | ChallengePurpose::DeviceConfirmation
                     | ChallengePurpose::EmailSignIn
                     | ChallengePurpose::Handoff
+                    | ChallengePurpose::StepUp
             )
     }) {
         deny(challenge, now);
@@ -1253,6 +1304,24 @@ impl SessionStore for MemoryStore {
         ready(Ok(found))
     }
 
+    fn find_session_by_id(
+        &self,
+        id: SessionId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Option<(Session, User, TokenDigest)>, StoreError>> {
+        let state = self.lock();
+        let found = state
+            .sessions
+            .get(&id)
+            .filter(|row| live(&row.session, now))
+            .and_then(|row| {
+                let user = state.live_user(row.session.user_id)?;
+                let digest = TokenDigest::from_bytes(row.digest);
+                Some((row.session.clone(), user.clone(), digest))
+            });
+        ready(Ok(found))
+    }
+
     fn create_session<'a>(
         &'a self,
         rows: &'a SessionRows,
@@ -1286,38 +1355,7 @@ impl SessionStore for MemoryStore {
         old: &'a TokenDigest,
         rotation: &'a Rotation,
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
-        let mut state = self.lock();
-        let new_digest = *rotation.new_digest.as_bytes();
-        // The conditional update examines the old digest first: a wrong one gives `false` (ARC-6).
-        let found = state
-            .sessions
-            .get(&id)
-            .is_some_and(|row| row.digest == *old.as_bytes());
-        if !found {
-            return ready(Ok(false));
-        }
-        if state.sessions.values().any(|row| row.digest == new_digest) {
-            return ready(Err(StoreError::Constraint));
-        }
-        let Some(row) = state
-            .sessions
-            .get_mut(&id)
-            .filter(|row| row.digest == *old.as_bytes())
-        else {
-            return ready(Ok(false));
-        };
-        row.digest = new_digest;
-        row.session.authenticated_at = rotation.authenticated_at;
-        row.session.assurance = rotation.assurance;
-        row.session.fresh_assurance = rotation.fresh_assurance;
-        row.session.classical = rotation.classical;
-        if let Some(method) = rotation.method {
-            match row.methods.iter_mut().find(|m| m.method == method.method) {
-                Some(existing) => *existing = method,
-                None => row.methods.push(method),
-            }
-        }
-        ready(Ok(true))
+        ready(self.lock().rotate(id, old, rotation))
     }
 
     fn list_sessions(
@@ -1485,6 +1523,7 @@ impl ChallengeStore for MemoryStore {
                         | ChallengePurpose::DeviceConfirmation
                         | ChallengePurpose::EmailSignIn
                         | ChallengePurpose::Handoff
+                        | ChallengePurpose::StepUp
                 )
         }) {
             deny(challenge, now);
@@ -1501,7 +1540,10 @@ impl ChallengeStore for MemoryStore {
         for challenge in state.challenges.values_mut().filter(|c| {
             c.user_id == Some(user)
                 && deniable(c, now)
-                && c.purpose == ChallengePurpose::EmailSignIn
+                && matches!(
+                    c.purpose,
+                    ChallengePurpose::EmailSignIn | ChallengePurpose::StepUp
+                )
         }) {
             deny(challenge, now);
         }
@@ -1745,6 +1787,7 @@ impl MaintenanceStore for MemoryStore {
             state.email_sign_ins.remove(id);
             state.oauth_flows.remove(id);
             state.handoffs.remove(id);
+            state.step_ups.remove(id);
             state
                 .email_changes
                 .retain(|_, row| row.verify != *id && row.approve != Some(*id));

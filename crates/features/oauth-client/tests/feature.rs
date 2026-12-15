@@ -103,6 +103,7 @@ fn api_10_each_route_has_its_operation_its_limit_and_its_errors() {
                 Requirement::FreshSession,
                 RateClass::Credential
             ),
+            ("start_step_up", Requirement::Session, RateClass::Credential),
             ("list_identities", Requirement::Session, RateClass::Default),
             (
                 "unlink_identity",

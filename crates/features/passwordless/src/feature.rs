@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use pqauth_core::contracts::{Contracts, CredentialLock, FirstFactorStatus};
+use pqauth_core::contracts::{
+    Contracts, CredentialLock, FirstFactorStatus, StepUpMethod, StepUpOffer,
+};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
@@ -17,10 +19,13 @@ use crate::email::{
     CompleteEmailSignIn, RequestEmailSignIn, complete_email_sign_in, request_email_sign_in,
 };
 use crate::handoff::{ExchangeHandoff, StartHandoff, exchange_handoff, start_handoff};
+use crate::step_up::{
+    CompleteEmailStepUp, RequestEmailStepUp, complete_email_step_up, request_email_step_up,
+};
 use crate::store::PasswordlessStore;
 
-/// The passwordless feature: sign-in with an email link or an email code (PWL-1), and the
-/// session handoff (PWL-7).
+/// The passwordless feature: sign-in with an email link or an email code (PWL-1), the
+/// session handoff (PWL-7), and the step-up with an email link (SES-5).
 pub struct Passwordless {
     config: PasswordlessConfig,
     store: Arc<dyn PasswordlessStore>,
@@ -36,7 +41,7 @@ impl Passwordless {
     }
 }
 
-static ROUTES: [Route; 4] = [
+static ROUTES: [Route; 6] = [
     Route {
         method: Method::Post,
         path: "/v1/sign-in/email",
@@ -120,6 +125,51 @@ static ROUTES: [Route; 4] = [
             .issues_session()
         },
     },
+    Route {
+        method: Method::Post,
+        path: "/v1/reauthenticate/email",
+        operation: RequestEmailStepUp::ID,
+        input: InputSource::None,
+        requires: Requirement::Session,
+        rate_class: RateClass::Send,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<RequestEmailStepUp>(
+                "Sends a step-up link to the verified address of the user.",
+                &[
+                    ErrorCode::Unauthenticated,
+                    ErrorCode::ReauthenticationRequired,
+                    ErrorCode::EmailNotVerified,
+                    ErrorCode::RateLimited,
+                ],
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/reauthenticate/email/complete",
+        operation: CompleteEmailStepUp::ID,
+        input: InputSource::Json,
+        requires: Requirement::Session,
+        rate_class: RateClass::Token,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<CompleteEmailStepUp>(
+                "Completes a step-up with the token of the link, and rotates the session token.",
+                &[
+                    ErrorCode::Unauthenticated,
+                    ErrorCode::InvalidToken,
+                    ErrorCode::WrongBrowser,
+                    ErrorCode::ReauthenticationRequired,
+                    ErrorCode::ChallengeConsumed,
+                    ErrorCode::ChallengeExpired,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::RateLimited,
+                ],
+            )
+            .issues_session()
+        },
+    },
 ];
 
 impl Feature for Passwordless {
@@ -158,6 +208,12 @@ impl Feature for Passwordless {
                 }
                 StartHandoff::ID => encode(start_handoff(cx, store, decode(input)?).await?),
                 ExchangeHandoff::ID => encode(exchange_handoff(cx, store, decode(input)?).await?),
+                RequestEmailStepUp::ID => {
+                    encode(request_email_step_up(cx, &self.config, store).await?)
+                }
+                CompleteEmailStepUp::ID => {
+                    encode(complete_email_step_up(cx, store, decode(input)?).await?)
+                }
                 _ => Err(AuthError::new(ErrorCode::NotFound)),
             }
         })
@@ -224,6 +280,20 @@ impl FirstFactorStatus for VerifiedAddress {
         Box::pin(async move {
             let user = cx.auth().store().find_user(user).await?;
             Ok(user.is_some_and(|user| user.email.is_some() && user.email_verified_at.is_some()))
+        })
+    }
+
+    fn step_up<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<Option<StepUpOffer>, AuthError>> {
+        Box::pin(async move {
+            let verified = self.has_first_factor(cx, user).await?;
+            Ok(verified.then_some(StepUpOffer {
+                method: StepUpMethod::EmailLink,
+                usable: true,
+            }))
         })
     }
 }

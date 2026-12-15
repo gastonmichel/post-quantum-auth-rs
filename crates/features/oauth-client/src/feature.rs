@@ -3,7 +3,9 @@
 use std::sync::Arc;
 
 use pqauth_codec::origin::Origin;
-use pqauth_core::contracts::{Contracts, CredentialLock, KeyUse};
+use pqauth_core::contracts::{
+    Contracts, CredentialLock, FirstFactorStatus, KeyUse, StepUpMethod, StepUpOffer,
+};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
@@ -17,7 +19,7 @@ use crate::callback::{Callback, FormCallback, callback};
 use crate::config::OAuthClientConfig;
 use crate::identities::{ListIdentities, UnlinkIdentity, list_identities, unlink_identity};
 use crate::provider::ResponseMode;
-use crate::start::{LinkIdentity, StartInput, StartSignIn, start};
+use crate::start::{LinkIdentity, StartInput, StartSignIn, StartStepUp, start, start_step_up};
 use crate::store::{LinkStart, OAuthClientStore};
 use crate::tokens::{self, GetProviderToken};
 
@@ -43,7 +45,7 @@ const START_ERRORS: &[ErrorCode] = &[
     ErrorCode::HandoffRequired,
 ];
 
-static ROUTES: [Route; 6] = [
+static ROUTES: [Route; 7] = [
     Route {
         method: Method::Post,
         path: "/v1/sign-in/oauth/{provider}",
@@ -107,6 +109,27 @@ static ROUTES: [Route; 6] = [
         },
     },
     Route {
+        method: Method::Post,
+        path: "/v1/reauthenticate/oauth/{provider}",
+        operation: StartStepUp::ID,
+        input: InputSource::Json,
+        requires: Requirement::Session,
+        rate_class: RateClass::Credential,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<StartStepUp>(
+                "Starts a step-up through a provider and gives the URL of the provider.",
+                &[
+                    ErrorCode::Unauthenticated,
+                    ErrorCode::ReauthenticationRequired,
+                    ErrorCode::NotFound,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::HandoffRequired,
+                ],
+            )
+        },
+    },
+    Route {
         method: Method::Get,
         path: "/v1/user/identities",
         operation: ListIdentities::ID,
@@ -159,6 +182,16 @@ impl Feature for OAuthClient {
         reg.key_use(Arc::new(SealedRows {
             store: Arc::clone(&self.store),
         }));
+        // SES-5: a user with a linked provider can do a step-up with it.
+        reg.first_factor_status(Arc::new(LinkedProvider {
+            providers: self
+                .config
+                .providers
+                .iter()
+                .map(|provider| provider.definition.id.clone().into_owned())
+                .collect(),
+            store: Arc::clone(&self.store),
+        }));
     }
 
     fn call<'a>(
@@ -179,6 +212,11 @@ impl Feature for OAuthClient {
                     let path: ProviderPath = decode(input)?;
                     let input: StartInput = decode(input)?;
                     encode(start(cx, config, store, &path.provider, input, link).await?)
+                }
+                StartStepUp::ID => {
+                    let path: ProviderPath = decode(input)?;
+                    let input = decode(input)?;
+                    encode(start_step_up(cx, config, store, &path.provider, input).await?)
                 }
                 Callback::ID | FormCallback::ID => {
                     let path: ProviderPath = decode(input)?;
@@ -259,6 +297,47 @@ struct NoLock;
 impl CredentialLock for NoLock {
     fn lock<'a>(&'a self, _cx: &'a Cx<'a>, _user: UserId) -> BoxFuture<'a, Result<(), AuthError>> {
         Box::pin(async { Ok(()) })
+    }
+}
+
+/// The value "the user can sign in with a linked provider" (OAC-5, SES-5).
+struct LinkedProvider {
+    /// The identifiers of the providers of the configuration.
+    providers: Vec<String>,
+    store: Arc<dyn OAuthClientStore>,
+}
+
+impl FirstFactorStatus for LinkedProvider {
+    fn feature(&self) -> FeatureId {
+        FeatureId::OAuthClient
+    }
+
+    fn has_first_factor<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async move {
+            let rows = self.store.list_identities(user).await?;
+            // A provider that the application removed gives no sign-in.
+            Ok(rows
+                .iter()
+                .any(|(row, _)| self.providers.contains(&row.provider)))
+        })
+    }
+
+    fn step_up<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<Option<StepUpOffer>, AuthError>> {
+        Box::pin(async move {
+            let linked = self.has_first_factor(cx, user).await?;
+            Ok(linked.then_some(StepUpOffer {
+                method: StepUpMethod::Provider,
+                usable: true,
+            }))
+        })
     }
 }
 
