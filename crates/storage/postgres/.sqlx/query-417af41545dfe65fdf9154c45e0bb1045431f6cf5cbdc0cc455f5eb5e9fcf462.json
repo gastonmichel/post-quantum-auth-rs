@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Marks each email sign-in, each step-up link, each pending provider sign-in and each pending\n-- enrollment of a user as denied, with one statement (PWL-1, SES-5, SES-11, SES-12, TFA-8).\n-- Each other challenge of the user stays, for example a second-factor challenge (TFA-7).\n-- The rules are the rules of challenge_deny.sql, with one difference: a claimed challenge\n-- also gets the mark after its expiry. Its sign-in can still be in progress.\n-- Parameters: $1 the user, $2 the time now.\nUPDATE pqauth_challenges\nSET denied_after_sign_in = COALESCE(denied_after_sign_in, consumed_at IS NOT NULL),\n    consumed_at = COALESCE(consumed_at, $2)\nWHERE user_id = $1\n    AND (\n        purpose IN ('email_sign_in', 'step_up')\n        OR (\n            purpose = 'sign_in_pending'\n            AND id IN (\n                SELECT challenge_id FROM pqauth_pending_sign_ins\n                WHERE factors IN ('provider_sign_in', 'totp_enrollment')\n            )\n        )\n    )\n    AND (expires_at > $2 OR consumed_at IS NOT NULL)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "417af41545dfe65fdf9154c45e0bb1045431f6cf5cbdc0cc455f5eb5e9fcf462"
+}

@@ -543,6 +543,43 @@ pub async fn ses_12_deny_email_sign_ins_also_marks_the_provider_sign_ins_of_the_
     assert_eq!(store.claim_challenge(open.id, at(11)).await, Ok(false));
 }
 
+/// TFA-8: the challenge of an enrollment comes back as the store wrote it.
+pub async fn tfa_8_an_enrollment_challenge_comes_back_as_stored<S: ConformanceStore>(case: S) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let row = given_factor(store, 1, ada.id, at(600), FactorKind::TotpEnrollment).await;
+    let (_, found) = store.find_pending_sign_in(row.id).await.unwrap().unwrap();
+    assert_eq!(found.factors, [FactorKind::TotpEnrollment]);
+}
+
+/// TFA-8, SES-11: each deny ends the open enrollments of the user, because an enrollment
+/// challenge asks for no second factor that the user has. An enrollment in progress gets the mark
+/// also after its expiry. The enrollment of a different user stays.
+pub async fn tfa_8_ses_11_deny_email_sign_ins_also_marks_the_enrollments_of_the_user<
+    S: ConformanceStore,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let kind = FactorKind::TotpEnrollment;
+    let open = given_factor(store, 1, ada.id, at(600), kind).await;
+    let claimed = given_factor(store, 2, ada.id, at(8), kind).await;
+    assert_eq!(store.claim_challenge(claimed.id, at(7)).await, Ok(true));
+    let other = given_factor(store, 3, bob.id, at(600), kind).await;
+    assert_eq!(store.deny_email_sign_ins(ada.id, at(10)).await, Ok(()));
+    for (id, mark) in [
+        (open.id, Some(false)),
+        (claimed.id, Some(true)),
+        (other.id, None),
+    ] {
+        let stored = read_challenge(store, id).await;
+        assert_eq!(stored.denied_after_sign_in, mark, "{id}");
+    }
+    assert_eq!(store.claim_challenge(open.id, at(11)).await, Ok(false));
+}
+
 fn provider_method() -> MethodRecord {
     MethodRecord {
         method: AuthMethod::Provider,
@@ -559,13 +596,24 @@ async fn given_provider_sign_in<S: Store>(
     user: UserId,
     expires_at: Timestamp,
 ) -> Challenge {
+    given_factor(store, n, user, expires_at, FactorKind::ProviderSignIn).await
+}
+
+/// Creates the pending sign-in `n` of `user` with the one factor `kind`.
+async fn given_factor<S: Store>(
+    store: &S,
+    n: u8,
+    user: UserId,
+    expires_at: Timestamp,
+    kind: FactorKind,
+) -> Challenge {
     let row = Challenge {
         expires_at,
         ..challenge(n, Some(user))
     };
     let flow = PendingSignIn {
         first: provider_method(),
-        factors: vec![FactorKind::ProviderSignIn],
+        factors: vec![kind],
         ..pending(None, 100 + n)
     };
     store.create_pending_sign_in(&row, &flow).await.unwrap();

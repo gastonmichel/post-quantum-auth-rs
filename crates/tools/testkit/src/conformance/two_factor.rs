@@ -458,6 +458,44 @@ pub async fn tfa_8_delete_totp_deletes_the_factor_and_the_codes_of_the_user<S: C
     assert_eq!(store.find_totp(ada.id).await, Ok(None));
 }
 
+/// TFA-8: the removal of an enrollment deletes the factor and the codes only if the factor is
+/// this enrollment and is active. If not, no row changes and the skips stay (TFA-5).
+pub async fn tfa_8_delete_enrollment_deletes_only_the_active_factor_of_the_enrollment<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    given_active(store, ada.id, 1).await;
+    given_active(store, bob.id, 20).await;
+    let factor = store.find_totp(ada.id).await.unwrap().unwrap();
+    let before = given_skip(store, ada.id, 1).await;
+
+    let different = pending(ada.id, 2, 5).enrollment;
+    assert_eq!(store.delete_enrollment(ada.id, different).await, Ok(false));
+    assert_eq!(store.find_totp(ada.id).await, Ok(Some(factor.clone())));
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(3));
+    assert_eq!(skip_of(store, ada.id).await, Some(at(300)));
+
+    let own = factor.enrollment;
+    assert_eq!(store.delete_enrollment(ada.id, own).await, Ok(true));
+    assert_eq!(store.find_totp(ada.id).await, Ok(None));
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(0));
+    assert_skips_ended(store, ada.id, 1, before).await;
+    assert_eq!(store.delete_enrollment(ada.id, own).await, Ok(false));
+    assert_eq!(store.count_recovery_codes(bob.id).await, Ok(3));
+
+    // A pending factor is not an active factor.
+    let row = pending(ada.id, 1, 0);
+    store.write_pending_totp(&row).await.unwrap();
+    assert_eq!(store.delete_enrollment(ada.id, own).await, Ok(false));
+    assert_eq!(store.find_totp(ada.id).await, Ok(Some(row)));
+}
+
 /// STO-19: the reads and the writes of a sign-in ignore a deleted user. A restore brings
 /// back the rows.
 pub async fn sto_19_the_two_factor_rows_of_a_deleted_user_do_not_operate<S: ConformanceStore>(

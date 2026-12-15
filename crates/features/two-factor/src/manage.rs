@@ -5,6 +5,7 @@
 use core::fmt;
 use core::time::Duration;
 
+use pqauth_core::contracts::{SecondFactorRule, second_factor_rule};
 use pqauth_core::devices::{DeviceSummary, list_devices};
 use pqauth_core::mail::SecondFactorChange;
 use pqauth_core::operation::{Operation, OperationId, Reply};
@@ -175,6 +176,17 @@ pub async fn enroll_totp(
     store: &dyn TwoFactorStore,
 ) -> Result<Reply<TotpEnrollment>, AuthError> {
     let user = fresh_session_user(cx)?;
+    write_enrollment(cx, config, store, &user).await
+}
+
+/// Writes a new pending factor of `user`, and gives its secret (TFA-3). The caller examines
+/// the access of the request: a fresh session, or the challenge of a pending sign-in (TFA-8).
+pub(crate) async fn write_enrollment(
+    cx: &Cx<'_>,
+    config: &TwoFactorConfig,
+    store: &dyn TwoFactorStore,
+    user: &User,
+) -> Result<Reply<TotpEnrollment>, AuthError> {
     let auth = cx.auth();
     let mut key = Zeroizing::new([0_u8; totp::SECRET_LEN]);
     auth.entropy().fill(key.as_mut()).map_err(|_| internal())?;
@@ -237,39 +249,75 @@ pub async fn confirm_totp(
     input: CodeInput,
 ) -> Result<Reply<RecoveryCodes>, AuthError> {
     let user = fresh_session_user(cx)?;
-    let auth = cx.auth();
     let Some(stored) = store.find_totp(user.id).await? else {
         return Err(AuthError::new(ErrorCode::NotFound));
     };
     if stored.status != TotpStatus::Pending {
         return Err(AuthError::new(ErrorCode::NotFound));
     }
-    let at = now(auth)?;
-    if stored.created_at <= before(at, PENDING_FOR)? {
+    if is_expired(cx, &stored)? {
         return Err(AuthError::new(ErrorCode::ChallengeExpired));
     }
-    let key = open_secret(auth, &stored)?;
-    let step = totp::step_at(unix_seconds(at)?);
-    let Some(step) = totp::matching_step(key.expose_secret(), step, input.code.0.expose_secret())
-    else {
-        return Err(AuthError::new(ErrorCode::InvalidCredentials));
+    let confirmed = matching_code(cx, &stored, &input.code)?;
+    let Some(recovery_codes) = activate(cx, store, &confirmed).await? else {
+        return Err(AuthError::new(ErrorCode::ChallengeExpired));
     };
-    let (codes, rows) = new_recovery_codes(auth, user.id)?;
+    notice_after_change(cx, &user, SecondFactorChange::Added);
+    Ok(Reply::new(RecoveryCodes { recovery_codes }))
+}
+
+/// Gives `true` for a pending factor older than 10 minutes (TFA-3).
+pub(crate) fn is_expired(cx: &Cx<'_>, stored: &StoredTotp) -> Result<bool, AuthError> {
+    Ok(stored.created_at <= before(now(cx.auth())?, PENDING_FOR)?)
+}
+
+/// A pending factor whose user gave a valid code.
+pub(crate) struct Confirmed {
+    /// The row with the secret sealed under the current key (CRY-3).
+    row: StoredTotp,
+    /// The time step of the code.
+    step: u64,
+}
+
+/// Examines `code` for the pending factor `stored` (TFA-3). Gives `invalid_credentials` for a
+/// wrong code.
+pub(crate) fn matching_code(
+    cx: &Cx<'_>,
+    stored: &StoredTotp,
+    code: &SecretText,
+) -> Result<Confirmed, AuthError> {
+    let auth = cx.auth();
+    let key = open_secret(auth, stored)?;
+    let step = totp::step_at(unix_seconds(now(auth)?)?);
+    let step = totp::matching_step(key.expose_secret(), step, code.0.expose_secret())
+        .ok_or_else(|| AuthError::new(ErrorCode::InvalidCredentials))?;
     // CRY-3: the activation writes the secret sealed again under the current key.
-    let row = resealed(auth, &stored, &key)?;
+    let row = resealed(auth, stored, &key)?;
+    Ok(Confirmed { row, step })
+}
+
+/// Makes the factor active and gives its recovery codes (TFA-3, TFA-4). Gives `None` if the
+/// enrollment is not the pending enrollment of the user, or if it expired.
+pub(crate) async fn activate(
+    cx: &Cx<'_>,
+    store: &dyn TwoFactorStore,
+    confirmed: &Confirmed,
+) -> Result<Option<Vec<SecretText>>, AuthError> {
+    let auth = cx.auth();
+    let (codes, rows) = new_recovery_codes(auth, confirmed.row.user_id)?;
     // The store checks the state, the enrollment and the expiry again, with a new read of
     // the clock (TFA-3).
     let at = now(auth)?;
-    if !store
-        .activate_totp(&row, step, at, before(at, PENDING_FOR)?, &rows)
-        .await?
-    {
-        return Err(AuthError::new(ErrorCode::ChallengeExpired));
-    }
-    notice_after_change(cx, &user, SecondFactorChange::Added);
-    Ok(Reply::new(RecoveryCodes {
-        recovery_codes: codes,
-    }))
+    let activated = store
+        .activate_totp(
+            &confirmed.row,
+            confirmed.step,
+            at,
+            before(at, PENDING_FOR)?,
+            &rows,
+        )
+        .await?;
+    Ok(activated.then_some(codes))
 }
 
 /// Removes the TOTP factor and the recovery codes: `DELETE /v1/two-factor/totp` (TFA-8).
@@ -277,9 +325,16 @@ pub async fn confirm_totp(
 /// # Errors
 ///
 /// Returns `unauthenticated` with no session, `reauthentication_required` for a session
-/// that is not fresh, `not_found` with no active factor, or an internal error.
+/// that is not fresh, `conflict` if a second factor is necessary for the user, `not_found` with
+/// no active factor, the error of a rule, or an internal error.
 pub async fn delete_totp(cx: &Cx<'_>, store: &dyn TwoFactorStore) -> Result<Reply<()>, AuthError> {
     let user = fresh_session_user(cx)?;
+    // TFA-8: a rule can start to apply after this read and before the deletion. The result is
+    // the result of a removal immediately before the change of the rule: the user has no factor,
+    // and the next sign-in asks for the enrollment. Thus a second read is not necessary.
+    if second_factor_rule(cx, user.id).await? != SecondFactorRule::NotNecessary {
+        return Err(AuthError::new(ErrorCode::Conflict));
+    }
     if !store.delete_totp(user.id).await? {
         return Err(AuthError::new(ErrorCode::NotFound));
     }

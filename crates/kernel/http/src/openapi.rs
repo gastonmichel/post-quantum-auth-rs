@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use pqauth_core::describe::Schema;
+use pqauth_core::describe::{Schema, SchemaField};
 use pqauth_core::kernel_routes::KERNEL_ROUTES;
 use pqauth_core::route::{
     InputSource, Method, OperationDoc, Requirement, Route, RouteProblem, check_routes,
@@ -94,14 +94,17 @@ fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Result<Value, O
     };
     operation.insert("security".into(), security);
     operation.insert("x-pqauth-requires".into(), requires.into());
-    let mut parameters: Vec<Value> = route
+    let in_path: Vec<&str> = route
         .path
         .split('/')
         .filter_map(|part| part.strip_prefix('{')?.strip_suffix('}'))
+        .collect();
+    let mut parameters: Vec<Value> = in_path
+        .iter()
         .map(|name| json!({ "name": name, "in": "path", "required": true, "schema": { "type": "string" } }))
         .collect();
     if let (InputSource::Query, Schema::Object { fields, .. }) = (route.input, &doc.input) {
-        for field in fields {
+        for field in fields.iter().filter(|field| !in_path.contains(&field.name)) {
             parameters.push(json!({
                 "name": field.name,
                 "in": "query",
@@ -117,10 +120,13 @@ fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Result<Value, O
     // ARC-7: a POST with no input still has a JSON object as its body.
     let body = match route.input {
         InputSource::Json if doc.input == Schema::Empty => Some(("application/json", object())),
-        InputSource::Json => Some(("application/json", schema(&doc.input, schemas)?)),
+        InputSource::Json => Some((
+            "application/json",
+            body_schema(&doc.input, &in_path, schemas)?,
+        )),
         InputSource::Form => Some((
             "application/x-www-form-urlencoded",
-            schema(&doc.input, schemas)?,
+            body_schema(&doc.input, &in_path, schemas)?,
         )),
         _ if route.method == Method::Post => Some(("application/json", object())),
         _ => None,
@@ -194,21 +200,7 @@ fn schema(schema: &Schema, schemas: &mut Map<String, Value>) -> Result<Value, Op
         // API-10: the default is a fact of presence. The `required` list gives it.
         Schema::Defaulted(inner) => self::schema(inner, schemas)?,
         Schema::Object { name, fields } => {
-            let mut properties = Map::new();
-            let mut required = Vec::new();
-            for field in fields {
-                properties.insert(field.name.into(), self::schema(&field.schema, schemas)?);
-                if is_required(&field.schema) {
-                    required.push(Value::from(field.name));
-                }
-            }
-            let mut object = Map::new();
-            object.insert("type".into(), "object".into());
-            object.insert("properties".into(), Value::Object(properties));
-            if !required.is_empty() {
-                object.insert("required".into(), Value::Array(required));
-            }
-            let object = Value::Object(object);
+            let object = object(fields, schemas)?;
             match schemas.get(*name) {
                 Some(known) if *known != object => return Err(OpenApiError::SchemaName(name)),
                 Some(_) => {}
@@ -221,6 +213,47 @@ fn schema(schema: &Schema, schemas: &mut Map<String, Value>) -> Result<Value, Op
         // An empty input or a kind of value that this version does not know: each value.
         _ => json!({}),
     })
+}
+
+/// Gives the JSON Schema of an object with `fields`.
+fn object<'a>(
+    fields: impl IntoIterator<Item = &'a SchemaField>,
+    schemas: &mut Map<String, Value>,
+) -> Result<Value, OpenApiError> {
+    let mut properties = Map::new();
+    let mut required = Vec::new();
+    for field in fields {
+        properties.insert(field.name.into(), schema(&field.schema, schemas)?);
+        if is_required(&field.schema) {
+            required.push(Value::from(field.name));
+        }
+    }
+    let mut object = Map::new();
+    object.insert("type".into(), "object".into());
+    object.insert("properties".into(), Value::Object(properties));
+    if !required.is_empty() {
+        object.insert("required".into(), Value::Array(required));
+    }
+    Ok(Value::Object(object))
+}
+
+/// Gives the JSON Schema of a body with the fields of `input`, but with no field of `in_path`.
+///
+/// The router puts the path parameters in the input of the operation. Thus the client does not
+/// send them in the body. If the input has such a field, the operation has its own schema. The
+/// schema with the name of the type must stay correct for the other routes that use the type.
+fn body_schema(
+    input: &Schema,
+    in_path: &[&str],
+    schemas: &mut Map<String, Value>,
+) -> Result<Value, OpenApiError> {
+    let from_path = |field: &&SchemaField| in_path.contains(&field.name);
+    match input {
+        Schema::Object { fields, .. } if fields.iter().any(|field| from_path(&field)) => {
+            object(fields.iter().filter(|field| !from_path(field)), schemas)
+        }
+        _ => schema(input, schemas),
+    }
 }
 
 /// Adds a problem response to `responses` for each status that the operation of `route` can give (API-3).
@@ -863,6 +896,84 @@ mod tests {
             doc["paths"]["/v1/sign-in"]["post"]["requestBody"]["content"]["application/x-www-form-urlencoded"]
                 ["schema"],
             json!({ "$ref": "#/components/schemas/SignInInput" })
+        );
+    }
+
+    /// Gives the body schema of [`SignInInput`] when `email` comes from the path.
+    fn remember_only() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "remember": { "anyOf": [{ "type": "boolean" }, { "type": "null" }] },
+            },
+        })
+    }
+
+    #[test]
+    fn api_10_a_path_parameter_is_not_in_the_body_schema() {
+        for (input, media_type) in [
+            (InputSource::Json, "application/json"),
+            (InputSource::Form, "application/x-www-form-urlencoded"),
+        ] {
+            let route = Route {
+                path: "/v1/sign-in/{email}",
+                input,
+                ..SIGN_IN
+            };
+            let doc = parse(&document(&[route]).unwrap());
+            let post = &doc["paths"]["/v1/sign-in/{email}"]["post"];
+            assert_eq!(
+                post["requestBody"]["content"][media_type]["schema"],
+                remember_only()
+            );
+            assert_eq!(post["parameters"][0]["name"], "email");
+        }
+    }
+
+    #[test]
+    fn api_10_a_path_parameter_is_not_a_query_parameter() {
+        let search = Route {
+            method: Method::Get,
+            path: "/v1/sign-in/{email}",
+            input: InputSource::Query,
+            ..SIGN_IN
+        };
+        let doc = parse(&document(&[search]).unwrap());
+        let parameters = &doc["paths"]["/v1/sign-in/{email}"]["get"]["parameters"];
+        let names: Vec<_> = parameters.as_array().unwrap().iter().collect();
+        assert_eq!(names.len(), 2, "{parameters}");
+        assert_eq!(
+            (&names[0]["name"], &names[0]["in"]),
+            (&json!("email"), &json!("path"))
+        );
+        assert_eq!(
+            (&names[1]["name"], &names[1]["in"]),
+            (&json!("remember"), &json!("query"))
+        );
+    }
+
+    #[test]
+    fn api_10_a_type_of_two_routes_is_correct_for_the_route_with_the_path_parameter_and_for_the_other()
+     {
+        let with_path = Route {
+            path: "/v1/sign-in/{email}",
+            ..SIGN_IN_AGAIN
+        };
+        let text = document(&[with_path, SIGN_IN]).unwrap();
+        assert_eq!(text, document(&[SIGN_IN, with_path]).unwrap());
+        let doc = parse(&text);
+        let body = |path: &str| {
+            doc["paths"][path]["post"]["requestBody"]["content"]["application/json"]["schema"]
+                .clone()
+        };
+        assert_eq!(body("/v1/sign-in/{email}"), remember_only());
+        assert_eq!(
+            body("/v1/sign-in"),
+            json!({ "$ref": "#/components/schemas/SignInInput" })
+        );
+        assert_eq!(
+            doc["components"]["schemas"]["SignInInput"]["required"],
+            json!(["email"])
         );
     }
 

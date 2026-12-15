@@ -90,7 +90,8 @@ pub async fn deny_sign_in(
         return Err(AuthError::new(ErrorCode::ChallengeExpired));
     };
     // PWL-1, SES-12: each deny ends the open email sign-ins and the pending provider sign-ins
-    // of the user. A second-factor challenge of a different sign-in stays (TFA-7).
+    // of the user. A second-factor challenge of a different sign-in stays (TFA-7). An enrollment
+    // does not stay, because it asks for no factor that the user has (TFA-8).
     auth.store().deny_email_sign_ins(user_id, now).await?;
     // SES-12: a different person controls the account at the provider, and this person did not
     // show the password. Thus the password stays usable.

@@ -13,6 +13,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::config::TwoFactorConfig;
+use crate::enrollment::{
+    ConfirmEnrollment, RequiredForAll, StartEnrollment, confirm_enrollment, start_enrollment,
+};
 use crate::factors::{Gate, RecoveryCodeVerifier, Removal, Status, TotpVerifier};
 use crate::import::{ImportTotp, import_totp};
 use crate::manage::{
@@ -45,7 +48,17 @@ const FRESH: [ErrorCode; 3] = [
     ErrorCode::RateLimited,
 ];
 
-static ROUTES: [Route; 6] = [
+/// The errors of each route with the identifier of a pending sign-in (TFA-8, API-7).
+const PENDING: [ErrorCode; 6] = [
+    ErrorCode::NotFound,
+    ErrorCode::ChallengeConsumed,
+    ErrorCode::ChallengeExpired,
+    ErrorCode::ValidationFailed,
+    ErrorCode::AlreadyExists,
+    ErrorCode::RateLimited,
+];
+
+static ROUTES: [Route; 8] = [
     Route {
         method: Method::Get,
         path: "/v1/two-factor",
@@ -110,7 +123,13 @@ static ROUTES: [Route; 6] = [
         describe: || {
             OperationDoc::of::<DeleteTotp>(
                 "Removes the TOTP factor and the recovery codes.",
-                &[FRESH[0], FRESH[1], FRESH[2], ErrorCode::NotFound],
+                &[
+                    FRESH[0],
+                    FRESH[1],
+                    FRESH[2],
+                    ErrorCode::NotFound,
+                    ErrorCode::Conflict,
+                ],
             )
         },
     },
@@ -148,6 +167,45 @@ static ROUTES: [Route; 6] = [
             )
         },
     },
+    Route {
+        method: Method::Post,
+        path: "/v1/challenges/{id}/totp-enrollment",
+        operation: StartEnrollment::ID,
+        input: InputSource::Path,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Credential,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<StartEnrollment>(
+                "Gives a TOTP secret to a user who must enroll a second factor to sign in. A second request gives a new secret.",
+                &PENDING,
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/challenges/{id}/totp-enrollment/confirm",
+        operation: ConfirmEnrollment::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Credential,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<ConfirmEnrollment>(
+                "Makes the TOTP factor active with a valid code, completes the sign-in, and gives the recovery codes.",
+                &[
+                    PENDING[0],
+                    PENDING[1],
+                    PENDING[2],
+                    PENDING[3],
+                    PENDING[4],
+                    PENDING[5],
+                    ErrorCode::InvalidCredentials,
+                ],
+            )
+            .issues_session()
+        },
+    },
 ];
 
 /// The path parameter of the route of one trusted device.
@@ -180,6 +238,10 @@ impl Feature for TwoFactor {
         reg.second_factor_status(Arc::new(Status {
             store: Arc::clone(&self.store),
         }));
+        // TFA-8: the value "a second factor is necessary".
+        if self.config.required_for_all {
+            reg.second_factor_requirement(Arc::new(RequiredForAll));
+        }
         // TFA-4: the removal by the application.
         reg.second_factor_removal(Arc::new(Removal {
             store: Arc::clone(&self.store),
@@ -204,6 +266,12 @@ impl Feature for TwoFactor {
                 EnrollTotp::ID => encode(enroll_totp(cx, &self.config, store).await?),
                 ConfirmTotp::ID => encode(confirm_totp(cx, store, decode(input)?).await?),
                 DeleteTotp::ID => encode(delete_totp(cx, store).await?),
+                StartEnrollment::ID => {
+                    encode(start_enrollment(cx, &self.config, store, &decode(input)?).await?)
+                }
+                ConfirmEnrollment::ID => {
+                    encode(confirm_enrollment(cx, store, &decode(input)?).await?)
+                }
                 ReplaceRecoveryCodes::ID => encode(replace_recovery_codes(cx, store).await?),
                 ClearTrustedDevice::ID => {
                     let path: DevicePath = decode(input)?;

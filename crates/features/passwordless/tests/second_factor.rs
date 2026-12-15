@@ -17,7 +17,7 @@ use std::sync::atomic::Ordering;
 use http::Response;
 use http::header::ORIGIN;
 use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
-use pqauth_core::contracts::{Authenticated, StepUpMethod, has_second_factor};
+use pqauth_core::contracts::{Authenticated, SecondFactorRule, StepUpMethod, has_second_factor};
 use pqauth_core::device::{DEVICE_COOKIE, DeviceStore as _, KnownDevice};
 use pqauth_core::events::{EventKind, Outcome};
 use pqauth_core::limits::{Limit, RateLimits};
@@ -52,6 +52,7 @@ use pqauth_types::{ChallengeId, DeviceId, Email, Secret, SessionId, Timestamp, U
 use serde_json::{Value, json};
 use world::held::{Gate, Held};
 use world::hooked::{Hooked, Steps};
+use world::mandatory::Mandatory;
 use world::{Browser, Builder, World, assert_declared, declared, json, problem};
 
 /// The route that asks for a step-up code.
@@ -1427,4 +1428,92 @@ fn plt_2_tfa_6_no_event_debug_text_or_answer_shows_the_code() {
     reauthenticate(&world, &mut browser, &step_up);
     let text = format!("{:?}", sink.events());
     assert!(!text.contains(&sent.code) && !text.contains(&step_up));
+}
+
+/// A world with the email code, in which `rule` applies to each user (TFA-8).
+fn mandatory(rule: SecondFactorRule) -> World {
+    world_with(enabled, |builder| builder.feature(Mandatory(rule)))
+}
+
+/// Makes sure that `reply` has no session, and that its challenge asks only for `method`.
+fn assert_asks(world: &World, user: UserId, reply: &Value, method: &str) {
+    assert_eq!(reply["status"], "challenge_required", "{reply}");
+    assert_eq!(reply["challenge"]["methods"], json!([method]), "{reply}");
+    assert_eq!(world.ports.store.session_count(user), 0, "{reply}");
+}
+
+#[test]
+fn tfa_8_tfa_6_the_strict_rule_never_offers_the_email_code() {
+    let world = mandatory(SecondFactorRule::NecessaryNotMailbox);
+    let (user, mut browser) = password_user(&world);
+    let reply = sign_in(&world, &mut browser, 1);
+    assert_asks(&world, user, &reply, "totp_enrollment");
+    let id = reply["challenge"]["id"].as_str().unwrap();
+    let refused = ask(&world, &mut browser, id);
+    assert_eq!(problem(&refused), code(422, "validation_failed"));
+    assert_eq!(codes(&world).len(), 0);
+}
+
+#[test]
+fn tfa_8_tfa_6_the_email_code_satisfies_the_rule_that_accepts_the_mailbox() {
+    let world = mandatory(SecondFactorRule::Necessary);
+    let (user, mut browser) = password_user(&world);
+    let reply = sign_in(&world, &mut browser, 1);
+    assert_asks(&world, user, &reply, "email_code");
+    let id = challenge_of(&reply);
+    let sent = new_code(&world, &mut browser, &id);
+    let reply = answer(&world, &mut browser, &id, &sent);
+    assert_complete(&json(&reply), &["password", "email_code"], 2);
+}
+
+#[test]
+fn tfa_8_ses_10_the_confirmation_link_is_sufficient_only_if_the_rule_accepts_the_mailbox() {
+    for (rule, complete) in [
+        (SecondFactorRule::Necessary, true),
+        (SecondFactorRule::NecessaryNotMailbox, false),
+    ] {
+        let world = mandatory(rule);
+        let user = world.user(1);
+        give_password(&world, user);
+        let mut browser = Browser::default();
+        let reply = sign_in(&world, &mut browser, 1);
+        assert_asks(&world, user, &reply, "device_confirmation");
+        let reply = confirm(&world, &mut browser, &reply);
+        if complete {
+            assert_eq!(reply["status"], "complete", "{reply}");
+            assert_eq!(reply["session"]["assurance"], 2);
+        } else {
+            assert_asks(&world, user, &reply, "totp_enrollment");
+        }
+    }
+}
+
+#[test]
+fn tfa_8_ses_4_an_email_sign_in_must_enroll_also_if_the_rule_accepts_the_mailbox() {
+    for rule in [
+        SecondFactorRule::Necessary,
+        SecondFactorRule::NecessaryNotMailbox,
+    ] {
+        let world = mandatory(rule);
+        let user = world.user(1);
+        let mut browser = Browser::default();
+        browser.ask(&world, "user1@example.com");
+        let response = browser.open_link(&world, &world.link_token());
+        assert_eq!(response.status(), 200, "{}", json(&response));
+        assert_asks(&world, user, &json(&response), "totp_enrollment");
+        assert!(browser.cookie(SESSION).is_none());
+    }
+}
+
+#[test]
+fn tfa_8_a_provider_sign_in_obeys_the_rule() {
+    for (rule, method) in [
+        (SecondFactorRule::Necessary, "email_code"),
+        (SecondFactorRule::NecessaryNotMailbox, "totp_enrollment"),
+    ] {
+        let world = mandatory(rule);
+        let (user, mut browser) = password_user(&world);
+        let reply = first_factor(&world, &mut browser, user, AuthMethod::Provider);
+        assert_asks(&world, user, &reply, method);
+    }
 }

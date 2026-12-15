@@ -5,7 +5,7 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
 use pqauth_crypto::mac::Tag;
 use pqauth_two_factor::store::{NewRecoveryCode, StoredTotp, TotpStatus, TwoFactorStore};
-use pqauth_types::{Timestamp, UserId};
+use pqauth_types::{EnrollmentId, Timestamp, UserId};
 
 use super::{MemoryStore, State, deniable, deny, ready};
 
@@ -194,6 +194,25 @@ impl TwoFactorStore for MemoryStore {
             end_skips(&mut state, user);
         }
         ready(Ok(was_active))
+    }
+
+    fn delete_enrollment(
+        &self,
+        user: UserId,
+        enrollment: EnrollmentId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let matches = active(&state, user)
+            && state
+                .totp
+                .get(&user)
+                .is_some_and(|totp| totp.enrollment == enrollment);
+        if matches {
+            state.totp.remove(&user);
+            state.recovery_codes.retain(|_, row| row.user_id != user);
+            end_skips(&mut state, user);
+        }
+        ready(Ok(matches))
     }
 
     fn remove_factors(
