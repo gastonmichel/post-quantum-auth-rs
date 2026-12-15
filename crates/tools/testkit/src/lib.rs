@@ -226,6 +226,31 @@ macro_rules! passwordless_scenarios {
     };
 }
 
+/// Runs each provider sign-in case of [`scenarios`] with `$harness`, and checks that the list
+/// names each case (QA-4).
+///
+/// `$harness` takes a function that gets the store and gives a future.
+#[macro_export]
+macro_rules! oauth_client_scenarios {
+    ($harness:path; $(#[test] fn $name:ident;)+) => {
+        $(
+            #[test]
+            fn $name() {
+                $harness(|store| $crate::scenarios::$name(store));
+            }
+        )+
+
+        #[test]
+        fn qa_4_the_store_runs_each_scenario_of_the_oauth_client_feature() {
+            let mut listed = vec![$(stringify!($name)),+];
+            listed.sort_unstable();
+            let mut cases = $crate::scenarios::OAUTH_CLIENT_SCENARIOS.to_vec();
+            cases.sort_unstable();
+            assert_eq!(listed, cases);
+        }
+    };
+}
+
 /// Runs each case of [`scenarios::TWO_FACTOR_SCENARIOS`] with `$harness`, and checks
 /// that the list names each case (QA-4). The store must have the credentials feature and
 /// the two-factor feature.

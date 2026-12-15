@@ -14,6 +14,8 @@ mod conformance;
 mod counter_conformance;
 mod migrations;
 // The scenarios of the passwordless feature run only with that feature (STO-2).
+#[cfg(feature = "oauth-client")]
+mod oauth_client_scenarios;
 #[cfg(feature = "passwordless")]
 mod passwordless_scenarios;
 mod purge;
