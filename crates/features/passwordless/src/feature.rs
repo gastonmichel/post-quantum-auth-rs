@@ -2,12 +2,13 @@
 
 use std::sync::Arc;
 
-use pqauth_core::contracts::Contracts;
+use pqauth_core::contracts::{Contracts, FirstFactorStatus};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
 use pqauth_core::{AuthError, ConfigProblem, ConfigWarning, Cx, ErrorCode};
+use pqauth_types::UserId;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -87,7 +88,10 @@ impl Feature for Passwordless {
         &ROUTES
     }
 
-    fn contracts(&self, _reg: &mut Contracts) {}
+    fn contracts(&self, reg: &mut Contracts) {
+        // OAC-5: a user with a verified address can unlink each provider.
+        reg.first_factor_status(Arc::new(VerifiedAddress));
+    }
 
     fn call<'a>(
         &'a self,
@@ -139,6 +143,26 @@ impl Feature for Passwordless {
                 feature: FeatureId::Passwordless,
             }]
         }
+    }
+}
+
+/// The value "the user can sign in with an email link" (OAC-5).
+struct VerifiedAddress;
+
+impl FirstFactorStatus for VerifiedAddress {
+    fn feature(&self) -> FeatureId {
+        FeatureId::Passwordless
+    }
+
+    fn has_first_factor<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async move {
+            let user = cx.auth().store().find_user(user).await?;
+            Ok(user.is_some_and(|user| user.email.is_some() && user.email_verified_at.is_some()))
+        })
     }
 }
 

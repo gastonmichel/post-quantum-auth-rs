@@ -450,3 +450,29 @@ fn arc_7_the_verification_link_at_sign_in_stays_in_the_limit_of_the_recipient() 
         .count();
     assert_eq!(sent, 3, "{messages:?}");
 }
+
+#[test]
+fn oac_5_a_password_is_a_first_factor_only_when_the_user_can_sign_in_with_it() {
+    use pqauth_core::contracts::has_first_factor_outside;
+    use pqauth_core::feature::FeatureId;
+    use pqauth_core::{Caller, Cx};
+    use pqauth_credentials::store::CredentialStore as _;
+
+    let world = World::new();
+    let ask = |user| {
+        let cx = Cx::new(&world.auth, Caller::default());
+        now_or_never(has_first_factor_outside(&cx, user, FeatureId::OAuthClient))
+            .unwrap()
+            .unwrap()
+    };
+    let user = world.password_user(1, "a long test password");
+    assert!(ask(user));
+    assert!(!ask(world.user(2)));
+    assert!(!ask(
+        world.unverified_password_user(3, "a long test password")
+    ));
+    // SES-11: a deny locked the password.
+    let lock = world.ports.store.require_password_reset(user, world.now());
+    now_or_never(lock).unwrap().unwrap();
+    assert!(!ask(user));
+}
