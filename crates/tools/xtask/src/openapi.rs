@@ -9,6 +9,7 @@ use pqauth_oauth_client::{
 };
 use pqauth_passwordless::{Passwordless, PasswordlessConfig};
 use pqauth_testkit::{FakeHttpClient, TestPorts, builder};
+use pqauth_tokens::{Audience, TokensConfig, TokensFeature};
 use pqauth_two_factor::{TwoFactor, TwoFactorConfig};
 
 /// The committed document, relative to the workspace root.
@@ -38,6 +39,10 @@ pub fn generate() -> Result<String, String> {
                 ))
                 .http_client(FakeHttpClient::new())
                 .feature(OAuthClient::new(providers(), ports.store.clone()))
+                .feature(TokensFeature::new(
+                    TokensConfig::new([Audience::new("https://api.example.com")]),
+                    ports.store.clone(),
+                ))
                 .build()
         })
         .map_err(|error| format!("{error:?}"))?;

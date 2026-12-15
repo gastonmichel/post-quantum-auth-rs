@@ -11,9 +11,11 @@
 
 use std::sync::Mutex;
 
-use pqauth_crypto::Invalid;
+use pqauth_crypto::seal::{self, SealPurpose};
 use pqauth_crypto::sig::{self, SigContext, Signature, VerifyingKey};
+use pqauth_crypto::{Invalid, Keyring};
 use pqauth_rt::{Entropy, EntropyError};
+use pqauth_types::Secret;
 use serde_json::Value;
 
 /// An entropy port that gives fixed bytes and records each request.
@@ -262,4 +264,77 @@ fn pol_8_the_debug_form_of_a_signing_key_is_redacted() {
     let text = format!("{:?}", key_a());
     assert!(text.contains("REDACTED"), "text: {text}");
     assert!(!text.contains("17"), "text: {text}");
+}
+
+fn ring(versions: &[u32]) -> Keyring {
+    let roots = versions.iter().map(|version| {
+        let byte = u8::try_from(*version).unwrap();
+        (*version, Secret::new(vec![byte; 32]))
+    });
+    Keyring::new(roots).unwrap()
+}
+
+/// CRY-4: the database holds only the sealed seed. The key signs again after it is opened.
+#[test]
+fn cry_4_a_sealed_signing_key_opens_as_the_same_key() {
+    let key = key_a();
+    let sealed = key
+        .seal(&ring(&[1]), b"kid-1", &FixedEntropy::new(&[7; 32]))
+        .unwrap();
+    assert_eq!(sealed.key_version(), Some(1));
+    assert!(!sealed.as_bytes().windows(32).any(|part| part == [0x11; 32]));
+    // CRY-3: the key opens after a rotation of the root key.
+    let opened = sig::SigningKey::open(&ring(&[1, 2]), b"kid-1", &sealed).unwrap();
+    assert_eq!(opened.verifying_key(), key.verifying_key());
+}
+
+/// CRY-6: the blob of one row does not open for a different row or a different purpose.
+#[test]
+fn cry_4_a_sealed_signing_key_opens_only_for_its_row_and_its_purpose() {
+    let entropy = FixedEntropy::new(&[7; 32]);
+    let ring = ring(&[1]);
+    let sealed = key_a().seal(&ring, b"kid-1", &entropy).unwrap();
+    assert!(sig::SigningKey::open(&ring, b"kid-2", &sealed).is_err());
+    let other = seal::seal(
+        &ring,
+        SealPurpose::TotpSeed,
+        b"kid-1",
+        &[0x11; 32],
+        &entropy,
+    )
+    .unwrap();
+    assert!(sig::SigningKey::open(&ring, b"kid-1", &other).is_err());
+    let short = seal::seal(
+        &ring,
+        SealPurpose::SigningKey,
+        b"kid-1",
+        &[0x11; 31],
+        &entropy,
+    );
+    assert!(sig::SigningKey::open(&ring, b"kid-1", &short.unwrap()).is_err());
+}
+
+/// CRY-13: the external mu is SHAKE256(SHAKE256(pk, 64) || 0 || |ctx| || ctx || msg, 64).
+/// The vectors of Wycheproof give the mu of their messages.
+#[test]
+fn cry_13_the_external_mu_is_the_mu_of_the_vectors() {
+    let file = parse(include_str!(
+        "vectors/wycheproof/mldsa_65_sign_seed_test.json"
+    ));
+    let mut count = 0;
+    for (group, test) in tests(&file) {
+        let empty_ctx = test.get("ctx").is_none_or(|ctx| ctx == "");
+        let seed = group["privateSeed"].as_str().unwrap();
+        if seed.len() != 64 || test.get("msg").is_none() || test.get("mu").is_none() || !empty_ctx {
+            continue;
+        }
+        let key = sig::generate(&FixedEntropy::new(&hex(seed))).unwrap();
+        let mu = key
+            .verifying_key()
+            .external_mu(SigContext::Jws, &bytes(test, "msg"))
+            .unwrap();
+        assert_eq!(mu.to_vec(), bytes(test, "mu"), "tcId {}", id(test));
+        count += 1;
+    }
+    assert_eq!(count, 81);
 }

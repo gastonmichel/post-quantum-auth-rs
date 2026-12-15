@@ -217,6 +217,7 @@ pub fn migration_directories(workspace: &Path) -> Vec<PathBuf> {
         workspace.join("crates/storage/postgres/migrations/passwordless"),
         workspace.join("crates/storage/postgres/migrations/two_factor"),
         workspace.join("crates/storage/postgres/migrations/oauth_client"),
+        workspace.join("crates/storage/postgres/migrations/tokens"),
     ]
 }
 
@@ -781,6 +782,7 @@ mod tests {
                 PathBuf::from("/w/crates/storage/postgres/migrations/passwordless"),
                 PathBuf::from("/w/crates/storage/postgres/migrations/two_factor"),
                 PathBuf::from("/w/crates/storage/postgres/migrations/oauth_client"),
+                PathBuf::from("/w/crates/storage/postgres/migrations/tokens"),
             ]
         );
     }

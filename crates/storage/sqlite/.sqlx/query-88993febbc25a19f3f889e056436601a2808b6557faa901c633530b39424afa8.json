@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Makes a published signing key active (TOK-2). It is the second statement of the\n-- activation batch.\n-- Parameters: ? the time of the start, ? the kid.\nUPDATE pqauth_signing_keys\nSET state = 'active', activate_at = ?\nWHERE kid = ? AND state = 'published'\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "88993febbc25a19f3f889e056436601a2808b6557faa901c633530b39424afa8"
+}

@@ -14,7 +14,7 @@
 //! ```
 //!
 //! At this time, the facade has these features. The other features of WS-3, for example
-//! `oauth-client` and `tokens`, come in a later change.
+//! `access` and `organizations`, come in a later change.
 //!
 //! | Feature | Adds | Path |
 //! |---|---|---|
@@ -22,6 +22,7 @@
 //! | `passwordless` | `pqauth-passwordless` | `pqauth::passwordless` |
 //! | `two-factor` | `pqauth-two-factor` | `pqauth::two_factor` |
 //! | `oauth-client` | `pqauth-oauth-client` | `pqauth::oauth_client` |
+//! | `tokens` | `pqauth-tokens` | `pqauth::tokens` |
 //! | `postgres` | `pqauth-store-postgres`, with the SQL of each enabled feature | `pqauth::store::postgres` |
 //! | `sqlite` | `pqauth-store-sqlite`, with the SQL of each enabled feature | `pqauth::store::sqlite` |
 //!
@@ -90,7 +91,7 @@ pub use pqauth_core::{
 };
 pub use pqauth_core::{
     breach, challenge, deletion, describe, device, devices, events, hooks, kernel_routes, limits,
-    mail, maintenance, operation, ports, route, session, sessions, sign_in, user, users,
+    mail, maintenance, operation, ports, route, session, sessions, sign_in, signer, user, users,
 };
 
 /// The credentials feature (cargo feature `credentials`).
@@ -108,6 +109,10 @@ pub use pqauth_two_factor as two_factor;
 /// The sign-in with an OAuth 2 provider (cargo feature `oauth-client`).
 #[cfg(feature = "oauth-client")]
 pub use pqauth_oauth_client as oauth_client;
+
+/// The signed access tokens and the key set (cargo feature `tokens`).
+#[cfg(feature = "tokens")]
+pub use pqauth_tokens as tokens;
 
 /// The error of the repository traits, and the store crates (STO-2, WS-3).
 ///
@@ -237,6 +242,35 @@ where
     }
 }
 
+/// The method of the tokens feature on the builder (cargo feature `tokens`, ARC-4).
+///
+/// Rust does not let the facade add a method to the builder of the kernel. Thus the
+/// facade gives the method with this trait. [`prelude`] exports it.
+#[cfg(feature = "tokens")]
+pub trait TokensExt: Sized {
+    /// Adds the signed access tokens for the audiences of `config` (TOK-1, TOK-2).
+    ///
+    /// The feature uses the store of the builder. Thus the store must also implement
+    /// the repository trait of the feature (STO-2). The facade enables the SQL of the
+    /// feature in the selected store crate (WS-3).
+    ///
+    /// A token is not a sign-in method. Thus the application must also add a feature of
+    /// [`SIGN_IN_FEATURES`].
+    #[must_use]
+    fn tokens(self, config: tokens::TokensConfig) -> Self;
+}
+
+#[cfg(feature = "tokens")]
+impl<U, T> TokensExt for AuthBuilder<U, WithStore<T>>
+where
+    T: tokens::store::TokenStore + Clone + 'static,
+{
+    fn tokens(self, config: tokens::TokensConfig) -> Self {
+        let feature = tokens::TokensFeature::new(config, self.store_value().clone());
+        self.feature(feature)
+    }
+}
+
 /// The traits that give the method of each feature on the builder (ARC-4).
 ///
 /// Add `use pqauth::prelude::*;` to call the method of a feature, for example
@@ -248,10 +282,14 @@ pub mod prelude {
     pub use crate::OAuthClientExt;
     #[cfg(feature = "passwordless")]
     pub use crate::PasswordlessExt;
+    #[cfg(feature = "tokens")]
+    pub use crate::TokensExt;
     #[cfg(feature = "two-factor")]
     pub use crate::TwoFactorExt;
     #[cfg(feature = "oauth-client")]
     pub use crate::oauth_client::ProviderTokens;
+    #[cfg(feature = "tokens")]
+    pub use crate::tokens::AuthTokens;
     #[cfg(feature = "two-factor")]
     pub use crate::two_factor::TotpImport;
 }

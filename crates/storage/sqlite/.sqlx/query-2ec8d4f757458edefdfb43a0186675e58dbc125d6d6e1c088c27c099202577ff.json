@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Retires each signing key whose time in the key set ended (CRY-4, TOK-2).\n-- Parameters: ? the time.\nUPDATE pqauth_signing_keys\nSET state = 'retired'\nWHERE state = 'retiring' AND remove_at <= ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "2ec8d4f757458edefdfb43a0186675e58dbc125d6d6e1c088c27c099202577ff"
+}

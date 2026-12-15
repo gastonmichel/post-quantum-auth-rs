@@ -69,4 +69,17 @@ pub(crate) trait Backend {
         msg: &[u8],
         signature: &[u8],
     ) -> Result<(), Invalid>;
+
+    /// Calculates the external mu of a message for pure ML-DSA-65 (FIPS 204, algorithm 2,
+    /// step 6, and CRY-13).
+    ///
+    /// # Errors
+    ///
+    /// Returns `Invalid` if the public key has an incorrect length, or if `ctx` is longer
+    /// than 255 bytes.
+    fn ml_dsa_65_external_mu(
+        public_key: &[u8],
+        ctx: &[u8],
+        msg: &[u8],
+    ) -> Result<[u8; 64], Invalid>;
 }

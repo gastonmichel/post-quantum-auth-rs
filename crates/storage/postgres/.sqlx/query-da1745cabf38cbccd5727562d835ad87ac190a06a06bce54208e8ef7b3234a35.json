@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes the seed of a signing key again, sealed under the current root key (CRY-3). The\n-- statement changes the row only if it has the expected key version.\n-- Parameters: $1 the sealed seed, $2 its key version, $3 the kid, $4 the expected key\n-- version.\nUPDATE pqauth_signing_keys\nSET seed_sealed = $1, sealed_key_version = $2\nWHERE kid = $3 AND sealed_key_version = $4\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "da1745cabf38cbccd5727562d835ad87ac190a06a06bce54208e8ef7b3234a35"
+}

@@ -20,6 +20,7 @@ pqauth-crypto = { workspace = true, features = ["os-entropy"] }
 
 [dev-dependencies]
 pqauth-testkit.workspace = true
+pqauth-tokens.workspace = true
 pqauth-store-sqlite = { path = "../../storage/sqlite" }
 # The workspace has no shared entry for sqlx. The store crates also give its version locally.
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite-bundled"] }

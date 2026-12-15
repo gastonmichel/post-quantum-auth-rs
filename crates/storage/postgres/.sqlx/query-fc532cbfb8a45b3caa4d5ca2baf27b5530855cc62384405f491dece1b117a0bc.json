@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Retires each signing key whose time in the key set ended (CRY-4, TOK-2).\n-- Parameters: $1 the time.\nUPDATE pqauth_signing_keys\nSET state = 'retired'\nWHERE state = 'retiring' AND remove_at <= $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fc532cbfb8a45b3caa4d5ca2baf27b5530855cc62384405f491dece1b117a0bc"
+}

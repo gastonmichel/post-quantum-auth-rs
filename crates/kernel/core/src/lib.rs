@@ -35,6 +35,7 @@ pub mod route;
 pub mod session;
 pub mod sessions;
 pub mod sign_in;
+pub mod signer;
 pub mod step_up;
 pub mod store;
 pub mod user;

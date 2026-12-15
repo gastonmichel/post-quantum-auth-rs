@@ -143,7 +143,14 @@ pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
     <li>A <code>Signer</code> port lets a KMS or an HSM keep the key. Then the kernel sees only public keys. Two implementations ship in milestone 1 (<a href="#CRY-13">CRY-13</a>).</li>
     <li>Each signature is hedged (the FIPS 204 default). Each signature uses 32 new random bytes.</li>
   </ul>
-</article>
+<p>Decided on 2026-12-15, with the first version of <code>pqauth-tokens</code>:</p>
+  <ul>
+    <li>The store erases the sealed seed when the key stops signing. Thus a <code>retiring</code> key and a <code>retired</code> key have no private key in the database.</li>
+    <li>A key stays in the key set for 3,660 seconds after it stops signing. This is the maximum life of a token (one hour) and the maximum clock skew (60 seconds).</li>
+    <li>The maintenance call seals each seed again when the root key has a new version (<a href="#CRY-3">CRY-3</a>).</li>
+    <li>The column <code>suite</code> has the value 1 for the first crypto suite. The <code>algorithm</code> column has the JOSE name.</li>
+  </ul>
+  </article>
 
 <h2>Formats</h2>
 
@@ -169,6 +176,13 @@ pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
   <div class="note risk"><b class="tag">Costs to know</b>
   <p>Each signature becomes a network call, with the latency, quota and price of the provider. <a href="features/tokens.html#TOK-1">TOK-1</a> shows a cost calculation for each life of a token. If pqauth cannot reach the KMS, it cannot issue JWTs and ID tokens. Sessions are opaque tokens, and they continue to operate. We did not examine the regional availability of ML-DSA keys in the two services.</p>
   </div>
+  <p>Decided on 2026-12-15, with the <code>Signer</code> port:</p>
+  <ul>
+    <li>The application registers an external key with <code>auth.tokens().register_key(name)</code>. The key then follows the rotation of <a href="features/tokens.html#TOK-2">TOK-2</a>. <code>auth keys add</code> comes with the signer crates.</li>
+    <li>With an external signer, pqauth makes no key. Thus <code>keys rotate</code> gives <code>unavailable</code> if no rotation is in progress, and the maintenance call starts no rotation.</li>
+    <li>The server verifies each signature of an external signer with the public key in the database. If the signature is not valid, the server issues no token.</li>
+  </ul>
+  <p>A deployment can change from sealed seeds to an external signer (decided on 2026-12-15). The sealed key signs until the registered key becomes active. Then the store erases the seed. Thus there is no interruption. To stop the sealed key immediately, the operator revokes it after the registration.</p>
   <p class="alt"><b>Rejected</b> Only keys sealed in the database at the first release, and KMS in milestone 3 (this was the recommendation). Only one cloud. The official SDKs in the signer crates.</p>
   <p>Not included: Azure Key Vault (we found no ML-DSA support) and HashiCorp Vault (only in Enterprise, and marked as experimental). We can add them when this changes.</p>
 </article>

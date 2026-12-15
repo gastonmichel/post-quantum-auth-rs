@@ -15,6 +15,7 @@ pqauth-core.workspace = true
 pqauth-credentials = { workspace = true, optional = true }
 pqauth-oauth-client = { workspace = true, optional = true }
 pqauth-passwordless = { workspace = true, optional = true }
+pqauth-tokens = { workspace = true, optional = true }
 pqauth-two-factor = { workspace = true, optional = true }
 pqauth-crypto.workspace = true
 pqauth-store-sql.workspace = true
@@ -28,12 +29,14 @@ sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio
 credentials = ["dep:pqauth-credentials"]
 oauth-client = ["dep:pqauth-oauth-client"]
 passwordless = ["dep:pqauth-passwordless"]
+tokens = ["dep:pqauth-tokens"]
 two-factor = ["dep:pqauth-two-factor"]
 
 [dev-dependencies]
 pqauth-testkit.workspace = true
 pqauth-store-sql.workspace = true
 pqauth-types.workspace = true
+serde_json.workspace = true
 tokio = { version = "1.54", default-features = false, features = ["rt"] }
 
 [lints]

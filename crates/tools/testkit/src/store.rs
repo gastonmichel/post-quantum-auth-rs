@@ -25,7 +25,7 @@ use pqauth_types::{
 
 mod oauth_client;
 mod passwordless;
-
+mod tokens;
 mod two_factor;
 
 #[derive(Debug)]
@@ -88,6 +88,8 @@ struct State {
     oauth_flows: BTreeMap<ChallengeId, pqauth_oauth_client::store::OAuthFlow>,
     /// The identities of the users at the providers (OAC-5).
     identities: BTreeMap<pqauth_types::IdentityId, oauth_client::IdentityRow>,
+    /// The signing keys of the deployment (CRY-4).
+    signing_keys: BTreeMap<String, pqauth_tokens::store::StoredSigningKey>,
 }
 
 impl State {

@@ -8,15 +8,22 @@
 
 mod world;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
+use pqauth_core::contracts::{Contracts, MaintenanceTask};
 use pqauth_core::events::{Actor, AuditEvent, EventKind, Outcome};
+use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::hooks::{HookDecision, HookError, HookName, Hooks};
 use pqauth_core::maintenance::MAINTENANCE_BATCH;
+use pqauth_core::operation::OperationId;
 use pqauth_core::ports::{BoxFuture, Clock as _};
+use pqauth_core::route::Route;
 use pqauth_core::session::{Session, SessionRows};
 use pqauth_core::store::TokenDigest;
 use pqauth_core::user::{User, UserStore as _};
-use pqauth_core::{AuthError, ErrorCode};
+use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_testkit::conformance::ConformanceStore as _;
 use pqauth_testkit::{FakeClock, MemoryEventSink, MemoryStore, TestPorts, now_or_never};
 use pqauth_types::{ChallengeId, PrincipalId, SessionId, Timestamp, UserId};
@@ -494,4 +501,69 @@ fn sto_9_a_store_error_in_the_purge_stops_the_maintenance_call() {
     assert!(!is_purged(&world, users[0]));
     assert!(!is_purged(&world, users[1]));
     assert_eq!(events_after(&sink, earlier), []);
+}
+
+/// A maintenance task that counts its calls. It fails if `fails` is `true`.
+#[derive(Clone, Default)]
+struct Task {
+    fails: bool,
+    calls: Arc<AtomicU32>,
+}
+
+impl MaintenanceTask for Task {
+    fn run<'a>(&'a self, cx: &'a Cx<'a>) -> BoxFuture<'a, Result<(), AuthError>> {
+        assert!(cx.is_system());
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        Box::pin(async {
+            if self.fails {
+                return Err(AuthError::new(ErrorCode::Unavailable));
+            }
+            Ok(())
+        })
+    }
+}
+
+/// A feature that registers its tasks.
+struct WithTasks(Vec<Task>);
+
+impl Feature for WithTasks {
+    fn id(&self) -> FeatureId {
+        FeatureId::Tokens
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        for task in &self.0 {
+            reg.maintenance_task(Arc::new(task.clone()));
+        }
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+#[test]
+fn sto_9_maintenance_runs_each_task_of_the_features_also_after_a_task_that_fails() {
+    let (failing, good) = (
+        Task {
+            fails: true,
+            ..Task::default()
+        },
+        Task::default(),
+    );
+    let feature = WithTasks(vec![failing.clone(), good.clone()]);
+    let world = World::with(|builder| builder.feature(feature));
+    let error = now_or_never(world.auth.maintenance()).unwrap().unwrap_err();
+    assert_eq!(error.code(), ErrorCode::Unavailable);
+    assert_eq!(failing.calls.load(Ordering::Relaxed), 1);
+    assert_eq!(good.calls.load(Ordering::Relaxed), 1);
 }

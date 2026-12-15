@@ -410,3 +410,22 @@ pqauth_testkit::oauth_client_conformance! { harness;
     #[test] fn sto_19_count_purge_counts_the_rows_of_the_provider_sign_in;
     #[test] fn sto_9_the_cleanup_deletes_the_flow_of_an_expired_challenge;
 }
+
+// The cases of `TokenStore` run only with the tokens feature (STO-2).
+#[cfg(feature = "tokens")]
+pqauth_testkit::tokens_conformance! { harness;
+    #[test] fn cry_4_insert_active_signing_key_then_list_gives_the_same_row;
+    #[test] fn cry_13_an_external_key_reads_back_with_no_seed;
+    #[test] fn cry_4_only_one_key_can_be_active;
+    #[test] fn tok_2_insert_published_signing_key_needs_the_expected_active_key;
+    #[test] fn tok_2_activate_signing_key_changes_the_two_keys_in_one_batch;
+    #[test] fn tok_2_activate_signing_key_with_no_active_key_makes_the_published_key_active;
+    #[test] fn tok_2_revoke_signing_key_retires_a_key_in_each_state_one_time;
+    #[test] fn cry_4_retire_signing_keys_retires_only_the_keys_past_their_time;
+    #[test] fn cry_3_reseal_signing_key_needs_the_expected_key_version;
+    #[test] fn cry_3_count_signing_keys_with_key_version_counts_the_seeds_of_the_version;
+    #[test] fn tok_2_concurrent_first_keys_leave_one_active_key;
+    #[test] fn tok_2_concurrent_rotations_leave_one_published_key;
+    #[test] fn tok_2_concurrent_activations_give_one_success;
+    #[test] fn tok_2_an_activation_and_a_revocation_at_the_same_time_leave_no_revoked_key;
+}

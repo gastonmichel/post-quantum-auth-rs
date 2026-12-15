@@ -280,6 +280,7 @@ test_operations! {
     NoInputGet = "test.no_input_get";
     NoInputPost = "test.no_input_post";
     Redirect = "test.redirect";
+    Cached = "test.cached";
 }
 
 const fn route<O: Operation>(
@@ -300,7 +301,7 @@ const fn route<O: Operation>(
     }
 }
 
-static ROUTES: [Route; 8] = [
+static ROUTES: [Route; 9] = [
     Route {
         describe: || OperationDoc::of::<Echo>("A test route.", &[]).issues_session(),
         ..route::<TestSignIn>(
@@ -351,6 +352,12 @@ static ROUTES: [Route; 8] = [
         RouteMethod::Post,
         "/v1/test/redirect",
         InputSource::Json,
+        Requirement::Anonymous,
+    ),
+    route::<Cached>(
+        RouteMethod::Get,
+        "/v1/test/cached",
+        InputSource::None,
         Requirement::Anonymous,
     ),
 ];
@@ -474,6 +481,13 @@ impl Feature for TestFeature {
                         effects,
                     })
                 }
+                Cached::ID => Ok(RawReply {
+                    body: b"{}".to_vec(),
+                    effects: Effects {
+                        cache_for: Some(Duration::from_mins(5)),
+                        ..Effects::default()
+                    },
+                }),
                 _ => Ok(RawReply {
                     body: input.body.to_vec(),
                     effects: Effects::default(),

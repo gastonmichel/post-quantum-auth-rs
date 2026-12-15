@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes the active signing key (TOK-2). The unique index of the active key and the\n-- primary key refuse a second active key and a known kid. Then no row changes.\n-- Parameters: $1 the kid, $2 the public key, $3 the sealed seed, $4 its key version, $5 the\n-- external key, $6 created_at, $7 activate_at.\nINSERT INTO pqauth_signing_keys (\n    kid, suite, algorithm, public_key, seed_sealed, sealed_key_version, external_key_ref,\n    state, created_at, activate_at, retire_at, remove_at\n)\nVALUES ($1, 1, 'ML-DSA-65', $2, $3, $4, $5, 'active', $6, $7, NULL, NULL)\nON CONFLICT DO NOTHING\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bytea",
+        "Bytea",
+        "Int8",
+        "Text",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ec5db0907a4de361f9be0fcfb1630a5b5f435d498b47eb40876b594be6a9b58e"
+}
