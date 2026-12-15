@@ -60,6 +60,8 @@ pub trait FactorEnrollment: MaybeSync {
     fn activate(&self, proof: Self::Proof) -> BoxFuture<'_, Result<Self::Output, AuthError>>;
 
     /// Removes the factor that [`FactorEnrollment::activate`] made active.
+    ///
+    /// It keeps a factor that a different enrollment activated after that.
     fn remove(&self) -> BoxFuture<'_, Result<(), AuthError>>;
 }
 

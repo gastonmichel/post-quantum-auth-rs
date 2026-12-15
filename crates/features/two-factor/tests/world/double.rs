@@ -8,7 +8,7 @@ use pqauth_core::store::StoreError;
 use pqauth_crypto::mac::Tag;
 use pqauth_testkit::MemoryStore;
 use pqauth_two_factor::store::{NewRecoveryCode, StoredTotp, TwoFactorStore};
-use pqauth_types::{Timestamp, UserId};
+use pqauth_types::{EnrollmentId, Timestamp, UserId};
 
 /// A hook that runs one time after a call of `find_totp`.
 pub type AfterFind = Box<dyn FnOnce(&MemoryStore) + Send>;
@@ -164,6 +164,18 @@ impl TwoFactorStore for Hooked {
 
     fn delete_totp(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
         call!(self, "delete_totp", self.inner.delete_totp(user))
+    }
+
+    fn delete_enrollment(
+        &self,
+        user: UserId,
+        enrollment: EnrollmentId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        call!(
+            self,
+            "delete_enrollment",
+            self.inner.delete_enrollment(user, enrollment)
+        )
     }
 
     fn remove_factors(

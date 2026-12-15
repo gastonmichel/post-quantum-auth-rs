@@ -286,6 +286,7 @@ enum Change {
     Activate,
     Import,
     Delete,
+    DeleteEnrollment,
     Remove,
     ReplaceCodes,
 }
@@ -321,7 +322,7 @@ impl Change {
         let written = match self {
             Self::Import => Ok(true),
             Self::Activate => store.write_pending_totp(&pending_totp()).await,
-            Self::Delete | Self::Remove | Self::ReplaceCodes => {
+            Self::Delete | Self::DeleteEnrollment | Self::Remove | Self::ReplaceCodes => {
                 store.import_totp(&imported(), &[]).await
             }
         };
@@ -338,6 +339,7 @@ impl Change {
             }
             Self::Import => store.import_totp(&imported(), &codes()).await,
             Self::Delete => store.delete_totp(user_id()).await,
+            Self::DeleteEnrollment => store.delete_enrollment(user_id(), totp.enrollment).await,
             Self::Remove => store.remove_factors(user_id(), at(2)).await,
             Self::ReplaceCodes => store.replace_recovery_codes(user_id(), &codes()).await,
         }
@@ -354,6 +356,7 @@ fn tfa_4_each_change_of_a_factor_waits_for_the_lock_of_the_user() {
         Change::Activate,
         Change::Import,
         Change::Delete,
+        Change::DeleteEnrollment,
         Change::Remove,
         Change::ReplaceCodes,
     ] {

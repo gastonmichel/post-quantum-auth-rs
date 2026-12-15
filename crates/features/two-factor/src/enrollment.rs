@@ -146,7 +146,9 @@ impl FactorEnrollment for Enrollment<'_> {
 
     fn remove(&self) -> BoxFuture<'_, Result<(), AuthError>> {
         Box::pin(async {
-            if self.store.delete_totp(self.user.id).await? {
+            // A different enrollment can have a new factor at this time. That factor stays.
+            let (user, enrollment) = (self.user.id, self.stored.enrollment);
+            if self.store.delete_enrollment(user, enrollment).await? {
                 notice_after_change(self.cx, self.user, SecondFactorChange::Removed);
             }
             Ok(())

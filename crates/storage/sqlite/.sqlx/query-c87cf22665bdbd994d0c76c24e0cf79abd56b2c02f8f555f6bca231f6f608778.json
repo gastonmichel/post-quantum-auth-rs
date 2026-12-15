@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes the active TOTP factor of a user, if it is the given enrollment (TFA-8).\n-- Parameters: ? the user, ? the enrollment.\nDELETE FROM pqauth_totp WHERE user_id = ? AND enrollment_id = ? AND status = 'active'\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "c87cf22665bdbd994d0c76c24e0cf79abd56b2c02f8f555f6bca231f6f608778"
+}

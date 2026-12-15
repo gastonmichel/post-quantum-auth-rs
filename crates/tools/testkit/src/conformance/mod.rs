@@ -324,6 +324,7 @@ pub const TWO_FACTOR_CASES: &[&str] = &[
     "sto_3_a_set_with_a_duplicate_code_writes_nothing",
     "tfa_4_concurrent_replacements_leave_one_set",
     "tfa_8_delete_totp_deletes_the_factor_and_the_codes_of_the_user",
+    "tfa_8_delete_enrollment_deletes_only_the_active_factor_of_the_enrollment",
     "sto_19_the_two_factor_rows_of_a_deleted_user_do_not_operate",
     "sto_14_deleting_the_principal_deletes_the_two_factor_rows",
     "sto_19_count_purge_counts_the_two_factor_rows",

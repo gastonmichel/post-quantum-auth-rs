@@ -803,6 +803,43 @@ fn tfa_8_ses_11_a_device_that_is_revoked_during_a_failed_confirmation_removes_th
 }
 
 #[test]
+fn tfa_8_a_deny_during_the_confirmation_keeps_the_factor_of_a_different_enrollment() {
+    let (world, double) = hooked();
+    let user = world.user(1);
+    let (id, mut browser) = world.pending(user);
+    let secret = secret(&world, &mut browser, id);
+    let now = world.now();
+    // Before the removal, the application removes the factor, and a different enrollment
+    // activates a new factor.
+    double.after_activate(move |store| {
+        now_or_never(store.deny_email_sign_ins(user, now))
+            .unwrap()
+            .unwrap();
+        let mut row = now_or_never(store.find_totp(user))
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let removed = now_or_never(store.remove_factors(user, now));
+        assert!(removed.unwrap().unwrap());
+        row.enrollment = pqauth_types::EnrollmentId::new(now, [7; 10]).unwrap();
+        let code = pqauth_two_factor::store::NewRecoveryCode {
+            id: pqauth_types::RecoveryCodeId::new(now, [7; 10]).unwrap(),
+            mac: pqauth_crypto::mac::Tag::new(1, [7; 32]),
+            created_at: now,
+        };
+        let imported = now_or_never(store.import_totp(&row, &[code]));
+        assert!(imported.unwrap().unwrap());
+    });
+    let response = browser.post(&world, &confirm(id), &answer(&world.code(&secret)));
+    assert_problem(&response, 410, "challenge_consumed");
+    assert_eq!(factor(&world, user), Some(TotpStatus::Active));
+    assert_eq!(recovery_codes(&world, user), 1);
+    assert_eq!(world.ports.store.session_count(user), 0);
+    // The server removed no factor. Thus it sends no notice of a removal.
+    assert_eq!(changes(&world), [SecondFactorChange::Added]);
+}
+
+#[test]
 fn tfa_8_the_user_cannot_remove_the_factor_while_the_rule_applies() {
     let world = strict();
     let user = world.user(1);
