@@ -7,5 +7,27 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[dependencies]
+pqauth-core.workspace = true
+pqauth-credentials = { workspace = true, optional = true }
+pqauth-store-postgres = { workspace = true, optional = true }
+pqauth-store-sqlite = { workspace = true, optional = true }
+
+# Each facade feature enables one feature crate (WS-3). No feature is on by default.
+[features]
+# A weak dependency feature enables the SQL of the feature in the selected store crate.
+credentials = [
+    "dep:pqauth-credentials",
+    "pqauth-store-postgres?/credentials",
+    "pqauth-store-sqlite?/credentials",
+]
+# Each store feature adds one store crate (WS-3, STO-2).
+postgres = ["dep:pqauth-store-postgres"]
+sqlite = ["dep:pqauth-store-sqlite"]
+
+[dev-dependencies]
+pqauth-http = { path = "../kernel/http", version = "0.0.0" }
+pqauth-testkit.workspace = true
+
 [lints]
 workspace = true

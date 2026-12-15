@@ -37,6 +37,46 @@ pub enum Violation {
         /// The feature crate.
         to: String,
     },
+    /// The facade has a default feature (WS-3).
+    FacadeDefault,
+    /// A facade feature enables a feature crate, but it does not enable the cargo feature
+    /// of the same name in a store crate with a weak dependency feature (WS-3, STO-2).
+    FacadeStoreFeature {
+        /// The facade feature.
+        feature: String,
+        /// The store crate.
+        store: String,
+    },
+    /// A facade feature activates a store crate, but it is not the store feature of that
+    /// crate (WS-3). Only the application selects a store.
+    FacadeActivatesStore {
+        /// The facade feature.
+        feature: String,
+        /// The store crate.
+        store: String,
+    },
+    /// No store feature activates the store crate. The store feature of
+    /// `pqauth-store-NAME` is `NAME` (WS-3).
+    FacadeNoStoreFeature {
+        /// The store crate.
+        store: String,
+    },
+    /// The facade has a store crate as a dependency that is not optional (WS-3).
+    FacadeStoreNotOptional {
+        /// The store crate.
+        store: String,
+    },
+    /// A facade feature enables the SQL of the feature `sql` in a store crate, but the
+    /// facade feature does not enable the feature crate `sql` (WS-3, STO-2). An empty
+    /// `feature` is the dependency entry of the store crate.
+    FacadeStoreSql {
+        /// The facade feature.
+        feature: String,
+        /// The store crate.
+        store: String,
+        /// The cargo feature of the store crate.
+        sql: String,
+    },
     /// The normal dependency tree of a crate alone contains the password hash crate, but
     /// it does not contain `pqauth-credentials` (WS-3).
     PasswordCode {
@@ -298,6 +338,183 @@ fn default_enables(features: &Value, feature: &str, dependency: &str) -> bool {
         }
     }
     false
+}
+
+/// Examines the cargo features of the facade (WS-3, STO-2).
+///
+/// The facade has no default feature. Each facade feature that enables a feature crate
+/// also has the weak entry `store?/feature` for each store crate of the facade. Thus the
+/// store has the SQL of each enabled feature.
+///
+/// The facade enables no store itself. Each store dependency is optional. The check
+/// follows the local feature graph of each facade feature to its end. Only the store
+/// feature `NAME` can activate the store crate `pqauth-store-NAME`, and it activates
+/// no other store crate.
+#[must_use]
+pub fn facade_features(metadata: &Value) -> Vec<Violation> {
+    let members = members(metadata);
+    let mut violations = Vec::new();
+    let Some(facade) = members
+        .iter()
+        .find(|member| member.folder == "crates/pqauth")
+    else {
+        return violations;
+    };
+    let features = facade.package.get("features").unwrap_or(&Value::Null);
+    if !list(features, "default").is_empty() {
+        violations.push(Violation::FacadeDefault);
+    }
+    let place_of = |name: &str| {
+        members
+            .iter()
+            .find(|other| other.name == name)
+            .map(|other| (&other.place, other.folder.as_str()))
+    };
+    let stores: Vec<&str> = list(facade.package, "dependencies")
+        .iter()
+        .filter(|dependency| text(dependency, "kind") != "dev")
+        .map(|dependency| text(dependency, "name"))
+        .filter(|name| {
+            place_of(name).is_some_and(|(_, folder)| folder.starts_with("crates/storage/"))
+        })
+        .collect();
+    violations.extend(store_dependencies(facade.package, &stores));
+    let Some(table) = features.as_object() else {
+        return violations;
+    };
+    let enables_feature_crate = |feature: &str| {
+        list(features, feature)
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|item| {
+                item.strip_prefix("dep:")
+                    .and_then(place_of)
+                    .is_some_and(|(place, _)| matches!(place, Place::Tier(Tier::Features, _)))
+            })
+    };
+    for feature in table.keys() {
+        let (reached, dependencies) = walk(features, feature);
+        for store in dependencies {
+            if stores.contains(&store) && store_feature(store) != feature {
+                violations.push(Violation::FacadeActivatesStore {
+                    feature: feature.clone(),
+                    store: store.to_owned(),
+                });
+            }
+        }
+        // The SQL of a feature comes only with the facade feature of the same name.
+        for local in &reached {
+            for item in list(features, local).iter().filter_map(Value::as_str) {
+                let Some((name, sql)) = item.split_once('/') else {
+                    continue;
+                };
+                let store = name.trim_end_matches('?');
+                if stores.contains(&store) && !(reached.contains(sql) && enables_feature_crate(sql))
+                {
+                    violations.push(Violation::FacadeStoreSql {
+                        feature: feature.clone(),
+                        store: store.to_owned(),
+                        sql: sql.to_owned(),
+                    });
+                }
+            }
+        }
+        let items: Vec<&str> = list(features, feature)
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        if !enables_feature_crate(feature) {
+            continue;
+        }
+        for store in &stores {
+            let weak = format!("{store}?/{feature}");
+            if !items.contains(&weak.as_str())
+                || items.contains(&format!("{store}/{feature}").as_str())
+            {
+                violations.push(Violation::FacadeStoreFeature {
+                    feature: feature.clone(),
+                    store: (*store).to_owned(),
+                });
+            }
+        }
+    }
+    for store in &stores {
+        if !walk(features, store_feature(store)).1.contains(store) {
+            violations.push(Violation::FacadeNoStoreFeature {
+                store: (*store).to_owned(),
+            });
+        }
+    }
+    violations
+}
+
+/// Examines the store dependencies of the facade (WS-3, STO-2).
+///
+/// Each store dependency is optional, and its entry enables no cargo feature of the
+/// store crate. Thus only a facade feature enables the SQL of a feature.
+fn store_dependencies(facade: &Value, stores: &[&str]) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    for dependency in list(facade, "dependencies") {
+        if text(dependency, "kind") == "dev" {
+            continue;
+        }
+        let name = text(dependency, "name");
+        let optional = dependency.get("optional").and_then(Value::as_bool) == Some(true);
+        if stores.contains(&name) && !optional {
+            violations.push(Violation::FacadeStoreNotOptional {
+                store: name.to_owned(),
+            });
+        }
+        if stores.contains(&name) {
+            for sql in list(dependency, "features")
+                .iter()
+                .filter_map(Value::as_str)
+            {
+                violations.push(Violation::FacadeStoreSql {
+                    feature: String::new(),
+                    store: name.to_owned(),
+                    sql: sql.to_owned(),
+                });
+            }
+        }
+    }
+    violations
+}
+
+/// Gives the name of the store feature of a store crate: `NAME` for `pqauth-store-NAME` (WS-3).
+fn store_feature(store: &str) -> &str {
+    store.strip_prefix("pqauth-store-").unwrap_or(store)
+}
+
+/// Gives each local feature that the cargo feature `feature` enables, with `feature`
+/// itself, and each dependency that it activates (WS-3).
+///
+/// The walk follows the local feature graph to its end. A `dep:` entry and a
+/// `crate/feature` entry activate the dependency. A weak `crate?/feature` entry does
+/// not activate it. An unknown feature activates nothing.
+fn walk<'a>(features: &'a Value, feature: &'a str) -> (BTreeSet<&'a str>, BTreeSet<&'a str>) {
+    let mut seen = BTreeSet::new();
+    let mut dependencies = BTreeSet::new();
+    let mut stack = vec![feature];
+    while let Some(next) = stack.pop() {
+        if !seen.insert(next) {
+            continue;
+        }
+        for item in list(features, next).iter().filter_map(Value::as_str) {
+            if let Some(dependency) = item.strip_prefix("dep:") {
+                dependencies.insert(dependency);
+            } else if let Some((name, _)) = item.split_once('/') {
+                if !name.ends_with('?') {
+                    // A `crate/feature` entry also enables the feature with the name `crate`.
+                    dependencies.insert(name);
+                    stack.push(name);
+                }
+            } else {
+                stack.push(item);
+            }
+        }
+    }
+    (seen, dependencies)
 }
 
 /// The crate of the password hash (CRY-9).
@@ -1139,6 +1356,272 @@ mod tests {
             "b": ["a"],
         }));
         assert_eq!(store_features(&metadata), vec![]);
+    }
+
+    /// Makes a fixture of `cargo metadata` with the facade, the credentials crate and
+    /// two store crates. `features` is the feature table of the facade manifest.
+    fn facade_metadata(features: &Value) -> Value {
+        let package = |name: &str, folder: &str, dependencies: Value, features: Value| {
+            json!({
+                "name": name,
+                "id": format!("{name} 0.0.0"),
+                "manifest_path": format!("/w/{folder}/Cargo.toml"),
+                "dependencies": dependencies,
+                "features": features,
+            })
+        };
+        let optional = |name: &str| json!({ "name": name, "kind": null, "optional": true });
+        json!({
+            "packages": [
+                package(
+                    "pqauth",
+                    "crates/pqauth",
+                    json!([
+                        optional("pqauth-credentials"),
+                        optional("pqauth-store-postgres"),
+                        optional("pqauth-store-sqlite"),
+                    ]),
+                    features.clone(),
+                ),
+                package("pqauth-credentials", "crates/features/credentials", json!([]), json!({})),
+                package("pqauth-store-postgres", "crates/storage/postgres", json!([]), json!({})),
+                package("pqauth-store-sqlite", "crates/storage/sqlite", json!([]), json!({})),
+            ],
+            "workspace_members": [
+                "pqauth 0.0.0",
+                "pqauth-credentials 0.0.0",
+                "pqauth-store-postgres 0.0.0",
+                "pqauth-store-sqlite 0.0.0",
+            ],
+            "workspace_root": "/w",
+            "resolve": { "nodes": [] },
+        })
+    }
+
+    /// The feature table of the facade that WS-3 gives, for the crates that exist.
+    fn facade_features_of_ws_3() -> Value {
+        json!({
+            "credentials": [
+                "dep:pqauth-credentials",
+                "pqauth-store-postgres?/credentials",
+                "pqauth-store-sqlite?/credentials",
+            ],
+            "postgres": ["dep:pqauth-store-postgres"],
+            "sqlite": ["dep:pqauth-store-sqlite"],
+        })
+    }
+
+    #[test]
+    fn ws_3_the_facade_features_of_ws_3_pass() {
+        let metadata = facade_metadata(&facade_features_of_ws_3());
+        assert_eq!(facade_features(&metadata), vec![]);
+    }
+
+    #[test]
+    fn ws_3_a_facade_with_a_default_feature_fails() {
+        let mut features = facade_features_of_ws_3();
+        features
+            .as_object_mut()
+            .unwrap()
+            .insert("default".into(), json!(["credentials"]));
+        let metadata = facade_metadata(&features);
+        assert_eq!(facade_features(&metadata), vec![Violation::FacadeDefault]);
+    }
+
+    #[test]
+    fn ws_3_a_facade_feature_with_no_weak_entry_for_a_store_fails() {
+        let mut features = facade_features_of_ws_3();
+        features.as_object_mut().unwrap().insert(
+            "credentials".into(),
+            json!([
+                "dep:pqauth-credentials",
+                "pqauth-store-postgres?/credentials",
+            ]),
+        );
+        let metadata = facade_metadata(&features);
+        assert_eq!(
+            facade_features(&metadata),
+            vec![Violation::FacadeStoreFeature {
+                feature: "credentials".into(),
+                store: "pqauth-store-sqlite".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn ws_3_a_facade_feature_with_a_strong_entry_for_a_store_fails() {
+        // A strong entry also enables the store crate. Then the store is not the
+        // selection of the application. The weak entry is also present. Thus only the
+        // condition for a strong entry refuses the manifest.
+        let mut features = facade_features_of_ws_3();
+        features.as_object_mut().unwrap().insert(
+            "credentials".into(),
+            json!([
+                "dep:pqauth-credentials",
+                "pqauth-store-postgres?/credentials",
+                "pqauth-store-postgres/credentials",
+                "pqauth-store-sqlite?/credentials",
+            ]),
+        );
+        let metadata = facade_metadata(&features);
+        assert_eq!(
+            facade_features(&metadata),
+            vec![
+                Violation::FacadeActivatesStore {
+                    feature: "credentials".into(),
+                    store: "pqauth-store-postgres".into(),
+                },
+                Violation::FacadeStoreFeature {
+                    feature: "credentials".into(),
+                    store: "pqauth-store-postgres".into(),
+                },
+            ]
+        );
+    }
+
+    /// Gives a copy of the WS-3 feature table with `feature` set to `items`.
+    fn facade_features_with(feature: &str, items: &Value) -> Value {
+        let mut features = facade_features_of_ws_3();
+        features
+            .as_object_mut()
+            .unwrap()
+            .insert(feature.into(), items.clone());
+        features
+    }
+
+    #[test]
+    fn ws_3_a_facade_feature_that_enables_a_store_feature_fails() {
+        // The local feature `postgres` activates the store crate.
+        let features = facade_features_with(
+            "credentials",
+            &json!([
+                "dep:pqauth-credentials",
+                "postgres",
+                "pqauth-store-postgres?/credentials",
+                "pqauth-store-sqlite?/credentials",
+            ]),
+        );
+        let metadata = facade_metadata(&features);
+        assert_eq!(
+            facade_features(&metadata),
+            vec![Violation::FacadeActivatesStore {
+                feature: "credentials".into(),
+                store: "pqauth-store-postgres".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn ws_3_a_facade_feature_that_enables_a_store_crate_next_to_its_weak_entry_fails() {
+        let features = facade_features_with(
+            "credentials",
+            &json!([
+                "dep:pqauth-credentials",
+                "dep:pqauth-store-postgres",
+                "pqauth-store-postgres?/credentials",
+                "pqauth-store-sqlite?/credentials",
+            ]),
+        );
+        let metadata = facade_metadata(&features);
+        assert_eq!(
+            facade_features(&metadata),
+            vec![Violation::FacadeActivatesStore {
+                feature: "credentials".into(),
+                store: "pqauth-store-postgres".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn ws_3_a_store_feature_that_enables_two_store_crates_fails() {
+        let features = facade_features_with(
+            "postgres",
+            &json!(["dep:pqauth-store-postgres", "dep:pqauth-store-sqlite"]),
+        );
+        let metadata = facade_metadata(&features);
+        assert_eq!(
+            facade_features(&metadata),
+            vec![Violation::FacadeActivatesStore {
+                feature: "postgres".into(),
+                store: "pqauth-store-sqlite".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn ws_3_a_store_crate_with_no_store_feature_of_its_name_fails() {
+        // The store feature of `pqauth-store-postgres` is `postgres`.
+        let mut features = facade_features_of_ws_3();
+        let table = features.as_object_mut().unwrap();
+        table.remove("postgres");
+        table.insert("pg".into(), json!(["dep:pqauth-store-postgres"]));
+        let metadata = facade_metadata(&features);
+        assert_eq!(
+            facade_features(&metadata),
+            vec![
+                Violation::FacadeActivatesStore {
+                    feature: "pg".into(),
+                    store: "pqauth-store-postgres".into(),
+                },
+                Violation::FacadeNoStoreFeature {
+                    store: "pqauth-store-postgres".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn ws_3_a_store_dependency_of_the_facade_that_is_not_optional_fails() {
+        let mut metadata = facade_metadata(&facade_features_of_ws_3());
+        *metadata
+            .pointer_mut("/packages/0/dependencies/2/optional")
+            .unwrap() = json!(false);
+        assert_eq!(
+            facade_features(&metadata),
+            vec![Violation::FacadeStoreNotOptional {
+                store: "pqauth-store-sqlite".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn ws_3_a_store_feature_that_enables_the_sql_of_a_feature_fails() {
+        // Then the facade feature `postgres` alone gives the SQL of the credentials feature.
+        let features = facade_features_with(
+            "postgres",
+            &json!([
+                "dep:pqauth-store-postgres",
+                "pqauth-store-postgres?/credentials",
+            ]),
+        );
+        let metadata = facade_metadata(&features);
+        assert_eq!(
+            facade_features(&metadata),
+            vec![Violation::FacadeStoreSql {
+                feature: "postgres".into(),
+                store: "pqauth-store-postgres".into(),
+                sql: "credentials".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn ws_3_a_store_dependency_of_the_facade_with_features_fails() {
+        let mut metadata = facade_metadata(&facade_features_of_ws_3());
+        *metadata.pointer_mut("/packages/0/dependencies/1").unwrap() = json!({
+            "name": "pqauth-store-postgres",
+            "kind": null,
+            "optional": true,
+            "features": ["credentials"],
+        });
+        assert_eq!(
+            facade_features(&metadata),
+            vec![Violation::FacadeStoreSql {
+                feature: String::new(),
+                store: "pqauth-store-postgres".into(),
+                sql: "credentials".into(),
+            }]
+        );
     }
 
     /// Makes one package of a fixture of `cargo metadata`. A registry crate has a folder

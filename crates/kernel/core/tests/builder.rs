@@ -15,8 +15,8 @@ use pqauth_types::Secret;
 use support::{MailFeature, NoDescriptionFeature};
 
 /// A builder with all the necessary items except the root key.
-fn without_key(ports: &TestPorts) -> AuthBuilder<BaseUrl, WithStore> {
-    Auth::builder()
+fn without_key(ports: &TestPorts) -> AuthBuilder<BaseUrl, WithStore<MemoryStore>> {
+    Auth::builder_unchecked()
         .base_url(fixtures::BASE_URL)
         .unwrap()
         .store(MemoryStore::new())
@@ -30,7 +30,7 @@ fn counters(ports: &TestPorts) -> MemoryKeyValue {
     MemoryKeyValue::new(std::sync::Arc::new(ports.clock.clone()))
 }
 
-fn problems(builder: AuthBuilder<BaseUrl, WithStore>) -> Vec<ConfigProblem> {
+fn problems(builder: AuthBuilder<BaseUrl, WithStore<MemoryStore>>) -> Vec<ConfigProblem> {
     match builder.build() {
         Ok(_) => panic!("the builder accepted an incorrect configuration"),
         Err(error) => error.problems().to_vec(),
@@ -97,7 +97,7 @@ fn arc_10_the_builder_takes_a_keyring_of_root_keys() {
 #[test]
 fn arc_10_build_fails_for_an_http_base_url_that_is_not_localhost() {
     let ports = TestPorts::new();
-    let builder = Auth::builder()
+    let builder = Auth::builder_unchecked()
         .base_url("http://app.example")
         .unwrap()
         .store(MemoryStore::new())
@@ -111,7 +111,7 @@ fn arc_10_build_fails_for_an_http_base_url_that_is_not_localhost() {
 #[test]
 fn arc_10_an_http_base_url_on_localhost_is_valid() {
     let ports = TestPorts::new();
-    let auth = Auth::builder()
+    let auth = Auth::builder_unchecked()
         .base_url("http://localhost:3000")
         .unwrap()
         .store(MemoryStore::new())
@@ -126,7 +126,7 @@ fn arc_10_an_http_base_url_on_localhost_is_valid() {
 
 #[test]
 fn arc_10_a_base_url_that_is_not_an_origin_fails_at_once() {
-    let result = Auth::builder().base_url("https://app.example/path");
+    let result = Auth::builder_unchecked().base_url("https://app.example/path");
     assert!(matches!(
         result.map(|_| ()).map_err(|error| error.problems().to_vec()),
         Err(problems) if problems == [ConfigProblem::MalformedBaseUrl]
@@ -150,7 +150,7 @@ fn arc_10_build_fails_for_a_feature_that_must_have_a_mailer_when_no_mailer_is_co
 #[test]
 fn arc_10_the_runtime_gives_the_entropy_source() {
     let ports = TestPorts::new();
-    let auth = Auth::builder()
+    let auth = Auth::builder_unchecked()
         .base_url(fixtures::BASE_URL)
         .unwrap()
         .store(MemoryStore::new())
@@ -183,7 +183,7 @@ fn arc_10_the_entropy_function_replaces_the_source_of_the_runtime() {
 
 #[test]
 fn arc_10_build_fails_with_no_runtime_and_no_entropy_source() {
-    let builder = Auth::builder()
+    let builder = Auth::builder_unchecked()
         .base_url(fixtures::BASE_URL)
         .unwrap()
         .store(MemoryStore::new())
@@ -197,7 +197,7 @@ fn arc_10_build_fails_with_no_runtime_and_no_entropy_source() {
 
 #[test]
 fn arc_10_build_reports_every_problem_together() {
-    let builder = Auth::builder()
+    let builder = Auth::builder_unchecked()
         .base_url("http://app.example")
         .unwrap()
         .store(MemoryStore::new())
@@ -240,7 +240,7 @@ fn api_10_build_fails_when_a_route_has_no_description() {
 
 #[test]
 fn arc_10_the_error_of_build_names_each_problem() {
-    let builder = Auth::builder()
+    let builder = Auth::builder_unchecked()
         .base_url("http://app.example")
         .unwrap()
         .store(MemoryStore::new());
@@ -252,7 +252,7 @@ fn arc_10_the_error_of_build_names_each_problem() {
 #[test]
 fn sto_8_build_fails_when_the_application_selects_no_counter_store() {
     let ports = TestPorts::new();
-    let builder = Auth::builder()
+    let builder = Auth::builder_unchecked()
         .base_url(fixtures::BASE_URL)
         .unwrap()
         .store(MemoryStore::new())
@@ -282,8 +282,8 @@ impl pqauth_core::SqlCounters for RecordingCounters {
     }
 }
 
-fn without_counters(ports: &TestPorts) -> AuthBuilder<BaseUrl, WithStore> {
-    Auth::builder()
+fn without_counters(ports: &TestPorts) -> AuthBuilder<BaseUrl, WithStore<MemoryStore>> {
+    Auth::builder_unchecked()
         .base_url(fixtures::BASE_URL)
         .unwrap()
         .store(MemoryStore::new())

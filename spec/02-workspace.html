@@ -152,6 +152,7 @@ credentials = ["dep:pqauth-credentials",
   <tr><td><code>interop-classical-jose</code>, <code>interop-classical-webauthn</code> (both in milestone 2)</td><td>the quarantined verify-only crates</td><td>off</td></tr>
   <tr><td><code>tracing</code></td><td>instrumentation for spans and events</td><td>off</td></tr>
   </tbody></table></div>
+  <p>Decided on 2026-12-14: the facade and the kernel have one <code>Auth</code> type. The facade exports the type of the kernel again. <code>Auth::builder()</code> always refuses a configuration with no sign-in method, and the error names the sign-in features. A test of the kernel that makes an <code>Auth</code> value with no feature uses a hidden constructor of <code>pqauth-core</code>. The facade builder has one typed method for each feature (<a href="05-architecture.html#ARC-4">ARC-4</a>), and it forwards to the builder of the kernel.</p>
   <p class="alt"><b>Rejected</b> <code>credentials</code> on by default (the earlier draft). A default set of <code>credentials</code>, <code>two-factor</code> and <code>passwordless</code>. A direct dependency of the application on the store crate, with a second list of features.</p>
 </article>
 
