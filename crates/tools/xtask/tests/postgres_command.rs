@@ -4,7 +4,7 @@
 //! prints the URL that it gets and its arguments, then it waits for an exit code on its
 //! input. Thus the test controls the time of each step, with no sleep.
 //!
-//! These tests do not skip. Run them in the Nix flake shell: `nix develop path:. -c cargo test`.
+//! These tests do not skip. Run them in the Nix flake shell: `scripts/dev.sh cargo test`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -241,7 +241,7 @@ fn qa_16_without_binaries_cargo_xtask_test_names_the_nix_flake() {
         .output()
         .unwrap();
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("nix develop path:."));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("scripts/dev.sh cargo xtask test"));
     assert_eq!(run_directories(&root), Vec::<PathBuf>::new());
     std::fs::remove_dir_all(&root).unwrap();
 }

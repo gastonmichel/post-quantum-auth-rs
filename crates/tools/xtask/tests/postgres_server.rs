@@ -1,7 +1,7 @@
 //! Tests of the Postgres server of the xtask with the real binaries (QA-16).
 //!
 //! These tests do not skip. If the binaries are not on `PATH` and `PQAUTH_PG_BIN` is not
-//! set, they fail. Run them in the Nix flake shell: `nix develop path:. -c cargo test`.
+//! set, they fail. Run them in the Nix flake shell: `scripts/dev.sh cargo test`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::path::{Path, PathBuf};
