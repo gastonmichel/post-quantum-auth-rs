@@ -68,7 +68,7 @@ impl fmt::Display for Error {
             Self::NoBinary { bin: None } => write!(
                 f,
                 "cannot find initdb on PATH. Run the command in the Nix flake shell \
-                 (nix develop path:. -c cargo xtask test), or set {BIN_VARIABLE} \
+                 (scripts/dev.sh cargo xtask test), or set {BIN_VARIABLE} \
                  to the directory of the Postgres binaries"
             ),
             Self::Io { step, source } => write!(f, "{step}: {source}"),
@@ -703,7 +703,11 @@ mod tests {
         let dir = scratch("bin-none");
         let path = std::env::join_paths([&dir]).unwrap();
         let error = find_binaries(None, Some(&path)).unwrap_err();
-        assert!(error.to_string().contains("nix develop path:."));
+        assert!(
+            error
+                .to_string()
+                .contains("scripts/dev.sh cargo xtask test")
+        );
         let error = find_binaries(Some(dir.as_os_str()), None).unwrap_err();
         assert!(error.to_string().contains("PQAUTH_PG_BIN"));
         std::fs::remove_dir_all(&dir).unwrap();
