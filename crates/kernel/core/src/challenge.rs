@@ -165,12 +165,17 @@ pub trait ChallengeStore: MaybeSend + MaybeSync {
     /// The statement applies the rules of `deny_challenge` to each challenge
     /// of `user` with the purpose `sign_in_pending`, `device_confirmation` or
     /// `email_sign_in` (PWL-1).
+    ///
+    /// There is one difference: the statement also marks a claimed challenge
+    /// after its expiry, because its sign-in can still be in progress. An
+    /// expired challenge that no caller claimed stays.
     fn deny_sign_ins(&self, user: UserId, now: Timestamp) -> BoxFuture<'_, Result<(), StoreError>>;
 
     /// Marks each email sign-in challenge of `user` as denied: one statement (PWL-1, SES-11).
     ///
     /// The statement applies the rules of `deny_challenge` to each challenge of `user` with
     /// the purpose `email_sign_in`. It keeps each other challenge of `user` (TFA-7).
+    /// As `deny_sign_ins`, it also marks a claimed challenge after its expiry.
     fn deny_email_sign_ins(
         &self,
         user: UserId,

@@ -421,3 +421,30 @@ fn pwl_1_ses_11_a_deny_of_a_pending_sign_in_ends_an_open_email_link() {
     assert_eq!(problem(&response).0, 410, "{}", json(&response));
     assert_eq!(world.ports.store.session_count(user), 0);
 }
+
+#[test]
+fn pwl_1_ses_11_a_deny_after_the_expiry_of_a_claimed_link_removes_the_session_of_the_link() {
+    let steps = Steps::default();
+    let world = hooked(true, &steps);
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    browser.ask(&world, "user1@example.com");
+    // The completion claims the link in its lifetime. The link expires, and then the deny
+    // comes before the completion writes its session.
+    let (clock, store) = (world.ports.clock.clone(), world.ports.store.clone());
+    let denied_at = at(world.now().unix_micros() + 600_000_000);
+    *steps.after_verify.lock().unwrap() = Some(Box::new(move || {
+        clock.advance(Duration::from_mins(10));
+        now_or_never(store.deny_email_sign_ins(user, denied_at))
+            .unwrap()
+            .unwrap();
+    }));
+    let response = browser.open_link(&world, &world.link_token());
+    assert_eq!(
+        problem(&response),
+        (410, String::from("challenge_consumed")),
+        "{}",
+        json(&response)
+    );
+    assert_eq!(world.ports.store.session_count(user), 0);
+}

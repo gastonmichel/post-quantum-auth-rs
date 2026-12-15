@@ -402,6 +402,49 @@ pub async fn pwl_1_deny_email_sign_ins_marks_only_the_email_sign_ins_of_the_user
     }
 }
 
+/// PWL-1, SES-11: an email sign-in can claim its challenge immediately before the expiry. A
+/// deny after the expiry marks that challenge, because the sign-in can still be in progress.
+/// A challenge that expired and that no one claimed stays.
+pub async fn pwl_1_ses_11_deny_email_sign_ins_marks_a_claimed_challenge_after_its_expiry<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let expiring = |n| Challenge {
+        expires_at: at(8),
+        ..sign_in_challenge(n, Some(ada.id))
+    };
+    let (claimed, expired) = (expiring(1), expiring(2));
+    for (row, email, binding) in [
+        (&claimed, "ada@example.com", 7),
+        (&expired, "ada.old@example.com", 8),
+    ] {
+        store
+            .replace_email_sign_in(row, &sign_in(email, binding))
+            .await
+            .unwrap();
+    }
+    assert_eq!(store.claim_challenge(claimed.id, at(7)).await, Ok(true));
+    assert_eq!(store.deny_email_sign_ins(ada.id, at(9)).await, Ok(()));
+    let marks = [
+        (claimed.id, Some(true), Some(at(7))),
+        (expired.id, None, None),
+    ];
+    for (id, mark, consumed) in marks {
+        let (stored, _) = store.find_email_sign_in(id).await.unwrap().unwrap();
+        assert_eq!(
+            (stored.denied_after_sign_in, stored.consumed_at),
+            (mark, consumed),
+            "{id}"
+        );
+    }
+}
+
 /// SES-11, STO-19: a deletion ends each open email sign-in of the user. Thus a restore
 /// does not make the link valid again.
 pub async fn ses_11_delete_user_ends_the_email_sign_ins_of_the_user<S: ConformanceStore>(case: S)
