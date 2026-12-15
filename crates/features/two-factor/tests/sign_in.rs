@@ -568,3 +568,37 @@ fn cry_3_plt_3_key_status_counts_an_active_factor_and_its_unused_recovery_codes(
     assert_eq!(response.status(), 200, "{}", text(&response));
     assert_eq!(key_rows(&world), [(1, 0), (2, 10)]);
 }
+
+#[test]
+fn tfa_4_pwl_1_the_debug_form_of_a_verify_request_does_not_show_the_recovery_code() {
+    use pqauth_core::contracts::FactorKind;
+    use pqauth_core::feature::RawInput;
+    use pqauth_core::sign_in::{CHALLENGE_COOKIE, VerifyChallengeInput, verify_challenge};
+    use pqauth_types::Secret;
+
+    let world = World::new();
+    let user = world.user(1);
+    let (_, codes) = world.enrolled(user);
+    let (id, browser) = world.pending(user);
+    let body = recovery_answer(&codes[0]).to_string();
+    let request = RawInput {
+        body: body.as_bytes(),
+    };
+    let form = format!("{request:?}");
+    assert!(!form.contains(&codes[0]), "{form}");
+    // The bytes of the code as a list of numbers are also a secret.
+    let bytes = format!("{:?}", codes[0].as_bytes());
+    assert!(!form.contains(&bytes[1..bytes.len() - 1]), "{form}");
+    // The server accepts this request. Thus the code in it is a real code.
+    let caller = Caller {
+        challenge_binding: Some(Secret::new(browser.cookies[CHALLENGE_COOKIE].clone())),
+        ..Caller::default()
+    };
+    let cx = Cx::new(&world.auth, caller);
+    let input = VerifyChallengeInput {
+        method: FactorKind::RecoveryCode,
+        token: None,
+    };
+    let reply = now_or_never(verify_challenge(&cx, id, &input, request)).unwrap();
+    assert!(reply.is_ok());
+}
