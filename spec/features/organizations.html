@@ -44,6 +44,21 @@ let ac = AccessControl::builder()
     <li>The capabilities document shows the role definitions. Thus the client can hide controls. Checks on the client are only advice. The server always makes the decision.</li>
   </ul>
   <p>A member can have more than one role, and the permissions of the roles add together. You confirmed this record on 2026-12-09.</p>
+  <p>Decided on 2026-12-15, with the first version of <code>pqauth-access</code>:</p>
+  <ul>
+    <li>A name has 1 to 48 characters: lower-case ASCII letters, digits and underscores. The first character is a letter.</li>
+    <li>The roles of an organization and the global roles are in two different <code>AccessControl</code> values. Thus <code>all()</code> for the owner of an organization gives no permission on the users of the deployment.</li>
+    <li>The resources for organizations are in this list. The <code>role</code> resource has no route before milestone 2.
+      <ul>
+        <li><code>organization</code>: <code>update</code>, <code>delete</code>.</li>
+        <li><code>member</code>: <code>update</code>, <code>delete</code>. A person becomes a member only with an invitation.</li>
+        <li><code>invitation</code>: <code>create</code>, <code>cancel</code>.</li>
+        <li><code>role</code> and <code>api_key</code>: <code>create</code>, <code>read</code>, <code>update</code>, <code>delete</code>.</li>
+      </ul></li>
+    <li>The resources for admin have the actions of the admin route table: <code>user</code>, <code>session</code>, and <code>organization</code> with <code>restore</code> and <code>purge</code>. If an application puts the two lists in one builder, <code>build</code> gives an error, because <code>organization</code> then has two definitions.</li>
+    <li>In the rules of one role, <code>except</code> always wins over <code>all</code> and <code>allow</code>. The sequence of the rules has no effect. A different role can still give the permission.</li>
+    <li>A check with an unknown role name gives no permission. To grant an unknown role is an error.</li>
+  </ul>
   <p class="alt"><b>Rejected</b> (2026-12-09) Negative grants, where a deny wins. The result then depends on each role of the user, and an incorrect deny is hard to find.</p>
 </article>
 
@@ -193,11 +208,11 @@ Router::new()
 <tr><td><code>/users/{id}</code></td><td>GET, PATCH, DELETE</td><td><code>user:get</code>, <code>user:update</code>, <code>user:delete</code>. DELETE is a soft delete (<a href="../07-storage.html#STO-19">STO-19</a>).</td></tr>
 <tr><td><code>/users/{id}/restore</code></td><td>POST</td><td><code>user:restore</code></td></tr>
 <tr><td><code>/users/{id}/purge-plan</code>, <code>/users/{id}/purge</code></td><td>POST</td><td><code>user:purge</code>, with a fresh session at assurance 2. The purge request carries the plan.</td></tr>
-<tr><td><code>/users/{id}/roles</code></td><td>PUT</td><td><code>user:set-role</code></td></tr>
+<tr><td><code>/users/{id}/roles</code></td><td>PUT</td><td><code>user:set_role</code></td></tr>
 <tr><td><code>/users/{id}/ban</code></td><td>POST, DELETE</td><td><code>user:ban</code></td></tr>
 <tr><td><code>/users/{id}/sessions</code></td><td>GET, DELETE</td><td><code>session:list</code>, <code>session:revoke</code></td></tr>
-<tr><td><code>/users/{id}/password-reset</code></td><td>POST</td><td><code>user:reset-password</code></td></tr>
-<tr><td><code>/users/{id}/factors</code></td><td>DELETE</td><td><code>user:reset-factors</code></td></tr>
+<tr><td><code>/users/{id}/password-reset</code></td><td>POST</td><td><code>user:reset_password</code></td></tr>
+<tr><td><code>/users/{id}/factors</code></td><td>DELETE</td><td><code>user:reset_factors</code></td></tr>
 <tr><td><code>/organizations/{id}/restore</code></td><td>POST</td><td><code>organization:restore</code> (<a href="../07-storage.html#STO-19">STO-19</a>)</td></tr>
 <tr><td><code>/organizations/{id}/purge-plan</code>, <code>/organizations/{id}/purge</code></td><td>POST</td><td><code>organization:purge</code>, with a fresh session at assurance 2. The purge request carries the plan.</td></tr>
 </tbody></table></div>
