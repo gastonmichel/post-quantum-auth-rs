@@ -103,6 +103,94 @@
       }
     },
     "schemas": {
+      "ApiKeyList": {
+        "properties": {
+          "api_keys": {
+            "items": {
+              "$ref": "#/components/schemas/ApiKeyOutput"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "api_keys"
+        ],
+        "type": "object"
+      },
+      "ApiKeyOutput": {
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "display_prefix": {
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner_id": {
+            "type": "string"
+          },
+          "rate_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "owner_id",
+          "name",
+          "display_prefix",
+          "scopes",
+          "created_at"
+        ],
+        "type": "object"
+      },
       "CallbackInput": {
         "properties": {
           "code": {
@@ -184,6 +272,46 @@
         ],
         "type": "object"
       },
+      "ChangeKeyInput": {
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "rate_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
       "ChangePasswordInput": {
         "properties": {
           "current_password": {
@@ -196,6 +324,50 @@
         "required": [
           "current_password",
           "new_password"
+        ],
+        "type": "object"
+      },
+      "ChangePrincipalKeyInput": {
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "rate_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "key"
         ],
         "type": "object"
       },
@@ -290,6 +462,107 @@
         },
         "required": [
           "status"
+        ],
+        "type": "object"
+      },
+      "CreateKeyInput": {
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "no_expiry": {
+            "type": "boolean"
+          },
+          "rate_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "scopes"
+        ],
+        "type": "object"
+      },
+      "CreatePrincipalKeyInput": {
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "no_expiry": {
+            "type": "boolean"
+          },
+          "rate_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "scopes"
+        ],
+        "type": "object"
+      },
+      "CreatedKey": {
+        "properties": {
+          "api_key": {
+            "$ref": "#/components/schemas/ApiKeyOutput"
+          },
+          "secret": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "api_key",
+          "secret"
         ],
         "type": "object"
       },
@@ -419,6 +692,54 @@
         ],
         "type": "object"
       },
+      "IdentityOutput": {
+        "properties": {
+          "credential": {
+            "type": "string"
+          },
+          "key_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "principal": {
+            "$ref": "#/components/schemas/PrincipalOutput"
+          },
+          "scopes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "credential",
+          "principal"
+        ],
+        "type": "object"
+      },
       "IdentityView": {
         "properties": {
           "email": {
@@ -459,6 +780,21 @@
         },
         "required": [
           "keys"
+        ],
+        "type": "object"
+      },
+      "PrincipalOutput": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind"
         ],
         "type": "object"
       },
@@ -1284,6 +1620,785 @@
         "x-pqauth-requires": "anonymous"
       }
     },
+    "/v1/api-keys": {
+      "get": {
+        "operationId": "api_keys.list",
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyList"
+                }
+              }
+            },
+            "description": "The operation succeeded."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unauthenticated"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request has no valid credential."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "permission_denied",
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The caller does not have the permission. The origin of the request is not trusted."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Lists the API keys of the user, without secrets.",
+        "x-pqauth-requires": "session"
+      },
+      "post": {
+        "operationId": "api_keys.create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateKeyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedKey"
+                }
+              }
+            },
+            "description": "The operation succeeded."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unauthenticated"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request has no valid credential."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "permission_denied",
+                            "reauthentication_required",
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The caller does not have the permission. The operation must have a fresh session. The origin of the request is not trusted."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "conflict"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The operation conflicts with the state of the item."
+          },
+          "413": {
+            "$ref": "#/components/responses/body_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/media_type_not_permitted"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not valid."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unavailable"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The server cannot do the operation at this time."
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Creates an API key for the user. The response shows the secret one time only.",
+        "x-pqauth-requires": "fresh_session"
+      }
+    },
+    "/v1/api-keys/{id}": {
+      "delete": {
+        "operationId": "api_keys.revoke",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unauthenticated"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request has no valid credential."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "permission_denied",
+                            "reauthentication_required",
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The caller does not have the permission. The operation must have a fresh session. The origin of the request is not trusted."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "not_found"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The item does not exist."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Revokes an API key of the user. The effect is immediate.",
+        "x-pqauth-requires": "fresh_session"
+      },
+      "get": {
+        "operationId": "api_keys.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyOutput"
+                }
+              }
+            },
+            "description": "The operation succeeded."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unauthenticated"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request has no valid credential."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "permission_denied",
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The caller does not have the permission. The origin of the request is not trusted."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "not_found"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The item does not exist."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Gives one API key of the user, without the secret.",
+        "x-pqauth-requires": "session"
+      },
+      "patch": {
+        "operationId": "api_keys.change",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeKeyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyOutput"
+                }
+              }
+            },
+            "description": "The operation succeeded."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unauthenticated"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request has no valid credential."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "permission_denied",
+                            "reauthentication_required",
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The caller does not have the permission. The operation must have a fresh session. The origin of the request is not trusted."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "not_found"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The item does not exist."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "conflict"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The operation conflicts with the state of the item."
+          },
+          "413": {
+            "$ref": "#/components/responses/body_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/media_type_not_permitted"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not valid."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unavailable"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The server cannot do the operation at this time."
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Changes the name, the scopes, the expiry or the limit of an API key of the user. An expired key cannot change.",
+        "x-pqauth-requires": "fresh_session"
+      }
+    },
     "/v1/challenges/{id}/deny": {
       "post": {
         "operationId": "kernel.deny_sign_in",
@@ -1763,6 +2878,7 @@
                       "properties": {
                         "code": {
                           "enum": [
+                            "permission_denied",
                             "origin_not_allowed"
                           ]
                         }
@@ -1772,7 +2888,7 @@
                 }
               }
             },
-            "description": "The origin of the request is not trusted."
+            "description": "The caller does not have the permission. The origin of the request is not trusted."
           },
           "429": {
             "$ref": "#/components/responses/rate_limited"
@@ -1870,6 +2986,7 @@
                         "code": {
                           "enum": [
                             "reauthentication_required",
+                            "permission_denied",
                             "origin_not_allowed"
                           ]
                         }
@@ -1879,7 +2996,7 @@
                 }
               }
             },
-            "description": "The operation must have a fresh session. The origin of the request is not trusted."
+            "description": "The operation must have a fresh session. The caller does not have the permission. The origin of the request is not trusted."
           },
           "404": {
             "content": {
@@ -2007,6 +3124,7 @@
                         "code": {
                           "enum": [
                             "reauthentication_required",
+                            "permission_denied",
                             "origin_not_allowed"
                           ]
                         }
@@ -2016,7 +3134,7 @@
                 }
               }
             },
-            "description": "The operation must have a fresh session. The origin of the request is not trusted."
+            "description": "The operation must have a fresh session. The caller does not have the permission. The origin of the request is not trusted."
           },
           "413": {
             "$ref": "#/components/responses/body_too_large"
@@ -2537,6 +3655,7 @@
                       "properties": {
                         "code": {
                           "enum": [
+                            "permission_denied",
                             "origin_not_allowed"
                           ]
                         }
@@ -2546,7 +3665,7 @@
                 }
               }
             },
-            "description": "The origin of the request is not trusted."
+            "description": "The caller does not have the permission. The origin of the request is not trusted."
           },
           "413": {
             "$ref": "#/components/responses/body_too_large"
@@ -2779,6 +3898,132 @@
         "security": [],
         "summary": "Gives a new session for a handoff code and its PKCE verifier.",
         "x-pqauth-requires": "anonymous"
+      }
+    },
+    "/v1/identity": {
+      "get": {
+        "operationId": "api_keys.identity",
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityOutput"
+                }
+              }
+            },
+            "description": "The operation succeeded."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unauthenticated"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request has no valid credential."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The origin of the request is not trusted."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unavailable"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The server cannot do the operation at this time."
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Gives the identity of the session or the API key of the request.",
+        "x-pqauth-requires": "credential"
       }
     },
     "/v1/jwks": {
@@ -3206,6 +4451,7 @@
                         "code": {
                           "enum": [
                             "reauthentication_required",
+                            "permission_denied",
                             "origin_not_allowed"
                           ]
                         }
@@ -3215,7 +4461,7 @@
                 }
               }
             },
-            "description": "The operation must have a fresh session. The origin of the request is not trusted."
+            "description": "The operation must have a fresh session. The caller does not have the permission. The origin of the request is not trusted."
           },
           "413": {
             "$ref": "#/components/responses/body_too_large"
@@ -3811,6 +5057,7 @@
                         "code": {
                           "enum": [
                             "reauthentication_required",
+                            "permission_denied",
                             "origin_not_allowed"
                           ]
                         }
@@ -3820,7 +5067,7 @@
                 }
               }
             },
-            "description": "The operation must have a fresh session. The origin of the request is not trusted."
+            "description": "The operation must have a fresh session. The caller does not have the permission. The origin of the request is not trusted."
           },
           "409": {
             "content": {
@@ -3913,6 +5160,875 @@
           }
         ],
         "summary": "Sets a first password for an account that has no password.",
+        "x-pqauth-requires": "fresh_session"
+      }
+    },
+    "/v1/principals/{id}/api-keys": {
+      "get": {
+        "operationId": "api_keys.list_for_principal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyList"
+                }
+              }
+            },
+            "description": "The operation succeeded."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unauthenticated"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request has no valid credential."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "permission_denied",
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The caller does not have the permission. The origin of the request is not trusted."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "not_found"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The item does not exist."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Lists the API keys of a principal, without secrets.",
+        "x-pqauth-requires": "session"
+      },
+      "post": {
+        "operationId": "api_keys.create_for_principal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePrincipalKeyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedKey"
+                }
+              }
+            },
+            "description": "The operation succeeded."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unauthenticated"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request has no valid credential."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "permission_denied",
+                            "reauthentication_required",
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The caller does not have the permission. The operation must have a fresh session. The origin of the request is not trusted."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "not_found"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The item does not exist."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "conflict"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The operation conflicts with the state of the item."
+          },
+          "413": {
+            "$ref": "#/components/responses/body_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/media_type_not_permitted"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not valid."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unavailable"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The server cannot do the operation at this time."
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Creates an API key for a principal. The response shows the secret one time only.",
+        "x-pqauth-requires": "fresh_session"
+      }
+    },
+    "/v1/principals/{id}/api-keys/{key}": {
+      "delete": {
+        "operationId": "api_keys.revoke_for_principal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unauthenticated"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request has no valid credential."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "permission_denied",
+                            "reauthentication_required",
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The caller does not have the permission. The operation must have a fresh session. The origin of the request is not trusted."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "not_found"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The item does not exist."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Revokes an API key of a principal. The effect is immediate.",
+        "x-pqauth-requires": "fresh_session"
+      },
+      "get": {
+        "operationId": "api_keys.get_for_principal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyOutput"
+                }
+              }
+            },
+            "description": "The operation succeeded."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unauthenticated"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request has no valid credential."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "permission_denied",
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The caller does not have the permission. The origin of the request is not trusted."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "not_found"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The item does not exist."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Gives one API key of a principal, without the secret.",
+        "x-pqauth-requires": "session"
+      },
+      "patch": {
+        "operationId": "api_keys.change_for_principal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePrincipalKeyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyOutput"
+                }
+              }
+            },
+            "description": "The operation succeeded."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unauthenticated"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request has no valid credential."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "permission_denied",
+                            "reauthentication_required",
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The caller does not have the permission. The operation must have a fresh session. The origin of the request is not trusted."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "not_found"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The item does not exist."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "conflict"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The operation conflicts with the state of the item."
+          },
+          "413": {
+            "$ref": "#/components/responses/body_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/media_type_not_permitted"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not valid."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unavailable"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The server cannot do the operation at this time."
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Changes the name, the scopes, the expiry or the limit of an API key of a principal. An expired key cannot change.",
         "x-pqauth-requires": "fresh_session"
       }
     },
@@ -4027,6 +6143,7 @@
                       "properties": {
                         "code": {
                           "enum": [
+                            "permission_denied",
                             "origin_not_allowed"
                           ]
                         }
@@ -4036,7 +6153,7 @@
                 }
               }
             },
-            "description": "The origin of the request is not trusted."
+            "description": "The caller does not have the permission. The origin of the request is not trusted."
           },
           "413": {
             "$ref": "#/components/responses/body_too_large"
@@ -4171,6 +6288,7 @@
                           "enum": [
                             "reauthentication_required",
                             "email_not_verified",
+                            "permission_denied",
                             "origin_not_allowed"
                           ]
                         }
@@ -4180,7 +6298,7 @@
                 }
               }
             },
-            "description": "The operation must have a fresh session. The email address is not verified. The origin of the request is not trusted."
+            "description": "The operation must have a fresh session. The email address is not verified. The caller does not have the permission. The origin of the request is not trusted."
           },
           "413": {
             "$ref": "#/components/responses/body_too_large"
@@ -4320,6 +6438,7 @@
                           "enum": [
                             "wrong_browser",
                             "reauthentication_required",
+                            "permission_denied",
                             "origin_not_allowed"
                           ]
                         }
@@ -4329,7 +6448,7 @@
                 }
               }
             },
-            "description": "This browser did not start the sign-in. The operation must have a fresh session. The origin of the request is not trusted."
+            "description": "This browser did not start the sign-in. The operation must have a fresh session. The caller does not have the permission. The origin of the request is not trusted."
           },
           "410": {
             "content": {
@@ -4498,6 +6617,7 @@
                           "enum": [
                             "reauthentication_required",
                             "handoff_required",
+                            "permission_denied",
                             "origin_not_allowed"
                           ]
                         }
@@ -4507,7 +6627,7 @@
                 }
               }
             },
-            "description": "The operation must have a fresh session. Sign in through the system browser. The origin of the request is not trusted."
+            "description": "The operation must have a fresh session. Sign in through the system browser. The caller does not have the permission. The origin of the request is not trusted."
           },
           "404": {
             "content": {
@@ -4646,6 +6766,7 @@
                       "properties": {
                         "code": {
                           "enum": [
+                            "permission_denied",
                             "origin_not_allowed"
                           ]
                         }
@@ -4655,7 +6776,7 @@
                 }
               }
             },
-            "description": "The origin of the request is not trusted."
+            "description": "The caller does not have the permission. The origin of the request is not trusted."
           },
           "429": {
             "$ref": "#/components/responses/rate_limited"
@@ -4821,6 +6942,7 @@
                         "code": {
                           "enum": [
                             "reauthentication_required",
+                            "permission_denied",
                             "origin_not_allowed"
                           ]
                         }
@@ -4830,7 +6952,7 @@
                 }
               }
             },
-            "description": "The operation must have a fresh session. The origin of the request is not trusted."
+            "description": "The operation must have a fresh session. The caller does not have the permission. The origin of the request is not trusted."
           },
           "404": {
             "content": {
@@ -4951,6 +7073,7 @@
                         "code": {
                           "enum": [
                             "reauthentication_required",
+                            "permission_denied",
                             "origin_not_allowed"
                           ]
                         }
@@ -4960,7 +7083,7 @@
                 }
               }
             },
-            "description": "The operation must have a fresh session. The origin of the request is not trusted."
+            "description": "The operation must have a fresh session. The caller does not have the permission. The origin of the request is not trusted."
           },
           "404": {
             "content": {
@@ -5110,6 +7233,7 @@
                         "code": {
                           "enum": [
                             "reauthentication_required",
+                            "permission_denied",
                             "origin_not_allowed"
                           ]
                         }
@@ -5119,7 +7243,7 @@
                 }
               }
             },
-            "description": "The operation must have a fresh session. The origin of the request is not trusted."
+            "description": "The operation must have a fresh session. The caller does not have the permission. The origin of the request is not trusted."
           },
           "404": {
             "content": {
@@ -6038,6 +8162,7 @@
                       "properties": {
                         "code": {
                           "enum": [
+                            "permission_denied",
                             "origin_not_allowed"
                           ]
                         }
@@ -6047,7 +8172,7 @@
                 }
               }
             },
-            "description": "The origin of the request is not trusted."
+            "description": "The caller does not have the permission. The origin of the request is not trusted."
           },
           "413": {
             "$ref": "#/components/responses/body_too_large"
@@ -6194,6 +8319,7 @@
                       "properties": {
                         "code": {
                           "enum": [
+                            "permission_denied",
                             "origin_not_allowed"
                           ]
                         }
@@ -6203,7 +8329,7 @@
                 }
               }
             },
-            "description": "The origin of the request is not trusted."
+            "description": "The caller does not have the permission. The origin of the request is not trusted."
           },
           "429": {
             "$ref": "#/components/responses/rate_limited"
@@ -6308,6 +8434,7 @@
                         "code": {
                           "enum": [
                             "reauthentication_required",
+                            "permission_denied",
                             "origin_not_allowed"
                           ]
                         }
@@ -6317,7 +8444,7 @@
                 }
               }
             },
-            "description": "The operation must have a fresh session. The origin of the request is not trusted."
+            "description": "The operation must have a fresh session. The caller does not have the permission. The origin of the request is not trusted."
           },
           "404": {
             "content": {
@@ -6434,6 +8561,7 @@
                         "code": {
                           "enum": [
                             "reauthentication_required",
+                            "permission_denied",
                             "origin_not_allowed"
                           ]
                         }
@@ -6443,7 +8571,7 @@
                 }
               }
             },
-            "description": "The operation must have a fresh session. The origin of the request is not trusted."
+            "description": "The operation must have a fresh session. The caller does not have the permission. The origin of the request is not trusted."
           },
           "404": {
             "content": {
@@ -6572,6 +8700,7 @@
                         "code": {
                           "enum": [
                             "reauthentication_required",
+                            "permission_denied",
                             "origin_not_allowed"
                           ]
                         }
@@ -6581,7 +8710,7 @@
                 }
               }
             },
-            "description": "The operation must have a fresh session. The origin of the request is not trusted."
+            "description": "The operation must have a fresh session. The caller does not have the permission. The origin of the request is not trusted."
           },
           "404": {
             "content": {
@@ -6761,6 +8890,7 @@
                         "code": {
                           "enum": [
                             "reauthentication_required",
+                            "permission_denied",
                             "origin_not_allowed"
                           ]
                         }
@@ -6770,7 +8900,7 @@
                 }
               }
             },
-            "description": "The operation must have a fresh session. The origin of the request is not trusted."
+            "description": "The operation must have a fresh session. The caller does not have the permission. The origin of the request is not trusted."
           },
           "409": {
             "content": {
@@ -6896,6 +9026,7 @@
                       "properties": {
                         "code": {
                           "enum": [
+                            "permission_denied",
                             "origin_not_allowed"
                           ]
                         }
@@ -6905,7 +9036,7 @@
                 }
               }
             },
-            "description": "The origin of the request is not trusted."
+            "description": "The caller does not have the permission. The origin of the request is not trusted."
           },
           "404": {
             "content": {
@@ -7022,6 +9153,7 @@
                       "properties": {
                         "code": {
                           "enum": [
+                            "permission_denied",
                             "origin_not_allowed"
                           ]
                         }
@@ -7031,7 +9163,7 @@
                 }
               }
             },
-            "description": "The origin of the request is not trusted."
+            "description": "The caller does not have the permission. The origin of the request is not trusted."
           },
           "429": {
             "$ref": "#/components/responses/rate_limited"
@@ -7128,6 +9260,7 @@
                       "properties": {
                         "code": {
                           "enum": [
+                            "permission_denied",
                             "reauthentication_required",
                             "origin_not_allowed"
                           ]
@@ -7138,7 +9271,7 @@
                 }
               }
             },
-            "description": "The operation must have a fresh session. The origin of the request is not trusted."
+            "description": "The caller does not have the permission. The operation must have a fresh session. The origin of the request is not trusted."
           },
           "404": {
             "content": {
@@ -7299,6 +9432,7 @@
                         "code": {
                           "enum": [
                             "handoff_required",
+                            "permission_denied",
                             "reauthentication_required",
                             "origin_not_allowed"
                           ]
@@ -7309,7 +9443,7 @@
                 }
               }
             },
-            "description": "Sign in through the system browser. The operation must have a fresh session. The origin of the request is not trusted."
+            "description": "Sign in through the system browser. The caller does not have the permission. The operation must have a fresh session. The origin of the request is not trusted."
           },
           "404": {
             "content": {

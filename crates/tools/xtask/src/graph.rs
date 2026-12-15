@@ -111,15 +111,11 @@ enum Tier {
 
 /// The permitted edges from one feature crate to a different feature crate (WS-2).
 /// Each item is a pair of folder names in `crates/features/`.
-const FEATURE_PAIRS: [(&str, &str); 11] = [
+const FEATURE_PAIRS: [(&str, &str); 7] = [
     ("organizations", "access"),
     ("admin", "access"),
     ("oauth-provider", "tokens"),
     ("api-keys", "access"),
-    ("api-keys", "api-key-engine"),
-    ("organization-api-keys", "api-key-engine"),
-    ("organization-api-keys", "organizations"),
-    ("organization-api-keys", "access"),
     ("scim", "organizations"),
     ("sso", "oauth-client"),
     ("sso", "organizations"),
@@ -1026,10 +1022,6 @@ mod tests {
             ("admin", "access"),
             ("oauth-provider", "tokens"),
             ("api-keys", "access"),
-            ("api-keys", "api-key-engine"),
-            ("organization-api-keys", "api-key-engine"),
-            ("organization-api-keys", "organizations"),
-            ("organization-api-keys", "access"),
             ("scim", "organizations"),
             ("sso", "oauth-client"),
             ("sso", "organizations"),

@@ -21,6 +21,7 @@ pub fn migration_directories(workspace: &Path) -> Vec<PathBuf> {
         workspace.join("crates/storage/sqlite/migrations/two_factor"),
         workspace.join("crates/storage/sqlite/migrations/oauth_client"),
         workspace.join("crates/storage/sqlite/migrations/tokens"),
+        workspace.join("crates/storage/sqlite/migrations/api_keys"),
     ]
 }
 
@@ -97,6 +98,7 @@ mod tests {
                 PathBuf::from("/w/crates/storage/sqlite/migrations/two_factor"),
                 PathBuf::from("/w/crates/storage/sqlite/migrations/oauth_client"),
                 PathBuf::from("/w/crates/storage/sqlite/migrations/tokens"),
+                PathBuf::from("/w/crates/storage/sqlite/migrations/api_keys"),
             ]
         );
     }
