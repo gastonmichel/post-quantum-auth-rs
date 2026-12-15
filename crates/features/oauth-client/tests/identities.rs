@@ -232,3 +232,31 @@ fn ses_5_an_unlink_must_have_a_fresh_session() {
     assert_eq!(found, (401, "unauthenticated".into()));
     assert_ne!(json(&response), Value::Null);
 }
+
+#[test]
+fn ses_5_a_provider_is_a_step_up_method_only_with_an_identity_at_a_provider_of_the_configuration() {
+    use pqauth_core::contracts::{StepUpMethod, has_first_factor_outside};
+    use pqauth_core::feature::FeatureId;
+    use pqauth_core::route::Requirement;
+    use pqauth_core::step_up::step_up_methods;
+    use pqauth_core::{Caller, Cx};
+
+    let world = World::new();
+    let cx = Cx::new(&world.auth, Caller::default());
+    let list = |user| run(step_up_methods(&cx, user, Requirement::FreshSession)).unwrap();
+    let first_factor =
+        |user| run(has_first_factor_outside(&cx, user, FeatureId::Credentials)).unwrap();
+    let (linked, removed, none) = (
+        world.user(1, true),
+        world.user(2, true),
+        world.user(3, true),
+    );
+    link(&world, linked, 1, "github");
+    link(&world, removed, 2, "removed-provider");
+    assert_eq!(list(linked), [StepUpMethod::Provider]);
+    assert!(first_factor(linked));
+    for user in [removed, none] {
+        assert!(list(user).is_empty());
+        assert!(!first_factor(user));
+    }
+}

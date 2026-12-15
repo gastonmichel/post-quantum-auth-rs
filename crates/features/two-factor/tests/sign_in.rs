@@ -602,3 +602,28 @@ fn tfa_4_pwl_1_the_debug_form_of_a_verify_request_does_not_show_the_recovery_cod
     let reply = now_or_never(verify_challenge(&cx, id, &input, request)).unwrap();
     assert!(reply.is_ok());
 }
+
+#[test]
+fn ses_5_the_step_up_methods_have_a_recovery_code_only_while_an_unused_code_remains() {
+    use pqauth_core::contracts::StepUpMethod;
+    use pqauth_core::route::Requirement;
+    use pqauth_core::step_up::step_up_methods;
+
+    let world = World::without_limits();
+    let user = world.user(1);
+    let cx = Cx::new(&world.auth, Caller::default());
+    let list = || {
+        now_or_never(step_up_methods(&cx, user, Requirement::FreshSecondFactor))
+            .unwrap()
+            .unwrap()
+    };
+    assert!(list().is_empty());
+    let (_, codes) = world.enrolled(user);
+    assert_eq!(list(), [StepUpMethod::Totp, StepUpMethod::RecoveryCode]);
+    for code in &codes {
+        let (id, mut browser) = world.pending(user);
+        let response = world.verify(&mut browser, id, &recovery_answer(code));
+        assert_eq!(response.status(), 200, "{}", text(&response));
+    }
+    assert_eq!(list(), [StepUpMethod::Totp]);
+}

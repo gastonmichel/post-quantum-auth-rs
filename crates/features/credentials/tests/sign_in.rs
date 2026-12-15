@@ -476,3 +476,33 @@ fn oac_5_a_password_is_a_first_factor_only_when_the_user_can_sign_in_with_it() {
     now_or_never(lock).unwrap().unwrap();
     assert!(!ask(user));
 }
+
+#[test]
+fn ses_5_a_password_is_a_step_up_method_also_with_an_address_that_is_not_verified() {
+    use pqauth_core::contracts::StepUpMethod;
+    use pqauth_core::route::Requirement;
+    use pqauth_core::step_up::{check_weak_step_up, step_up_methods};
+    use pqauth_core::{Caller, Cx};
+    use pqauth_credentials::store::CredentialStore as _;
+
+    let world = World::new();
+    let cx = Cx::new(&world.auth, Caller::default());
+    let list = |user| {
+        now_or_never(step_up_methods(&cx, user, Requirement::FreshSession))
+            .unwrap()
+            .unwrap()
+    };
+    let weak = |user| now_or_never(check_weak_step_up(&cx, user)).unwrap().is_ok();
+    let user = world.unverified_password_user(1, "a long test password");
+    assert_eq!(list(user), [StepUpMethod::Password]);
+    assert!(!weak(user));
+    let without = world.user(2);
+    assert!(list(without).is_empty());
+    assert!(weak(without));
+    // SES-11: a deny locked the password. It is not in the list, and it still stops the two
+    // weak methods.
+    let lock = world.ports.store.require_password_reset(user, world.now());
+    now_or_never(lock).unwrap().unwrap();
+    assert!(list(user).is_empty());
+    assert!(!weak(user));
+}

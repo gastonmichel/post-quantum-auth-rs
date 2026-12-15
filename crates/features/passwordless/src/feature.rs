@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use pqauth_core::contracts::{Contracts, CredentialLock, FirstFactorStatus};
+use pqauth_core::contracts::{
+    Contracts, CredentialLock, FirstFactorStatus, StepUpMethod, StepUpOffer,
+};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
@@ -224,6 +226,20 @@ impl FirstFactorStatus for VerifiedAddress {
         Box::pin(async move {
             let user = cx.auth().store().find_user(user).await?;
             Ok(user.is_some_and(|user| user.email.is_some() && user.email_verified_at.is_some()))
+        })
+    }
+
+    fn step_up<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<Option<StepUpOffer>, AuthError>> {
+        Box::pin(async move {
+            let verified = self.has_first_factor(cx, user).await?;
+            Ok(verified.then_some(StepUpOffer {
+                method: StepUpMethod::EmailLink,
+                usable: true,
+            }))
         })
     }
 }

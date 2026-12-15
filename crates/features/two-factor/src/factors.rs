@@ -124,6 +124,14 @@ impl FactorVerifier for RecoveryCodeVerifier {
             Err(wrong())
         })
     }
+
+    fn available<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async move { Ok(self.store.count_recovery_codes(user).await? > 0) })
+    }
 }
 
 /// The value "the user has a second factor" (TFA-8).

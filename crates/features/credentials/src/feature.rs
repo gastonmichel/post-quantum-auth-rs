@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use pqauth_core::contracts::{Contracts, CredentialLock, FirstFactorStatus, KeyUse};
+use pqauth_core::contracts::{
+    Contracts, CredentialLock, FirstFactorStatus, KeyUse, StepUpMethod, StepUpOffer,
+};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
@@ -373,6 +375,21 @@ impl FirstFactorStatus for UsablePassword {
             }
             let password = self.store.find_password(user).await?;
             Ok(password.is_some_and(|password| password.reset_required_at.is_none()))
+        })
+    }
+
+    fn step_up<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<Option<StepUpOffer>, AuthError>> {
+        Box::pin(async move {
+            let password = self.store.find_password(user).await?;
+            Ok(password.map(|password| StepUpOffer {
+                method: StepUpMethod::Password,
+                // SES-11: a deny locked the password until a reset.
+                usable: password.reset_required_at.is_none(),
+            }))
         })
     }
 }
