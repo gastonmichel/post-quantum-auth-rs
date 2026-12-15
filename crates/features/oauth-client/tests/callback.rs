@@ -986,6 +986,33 @@ fn tfa_1_a_provider_sign_in_with_a_second_factor_goes_to_the_challenge_page() {
 }
 
 #[test]
+fn tfa_8_a_provider_sign_in_without_a_necessary_second_factor_goes_to_the_enrollment() {
+    let world = World::with(
+        |_| {},
+        |builder, ports| {
+            let mut config = pqauth_two_factor::TwoFactorConfig::default();
+            config.required_for_all = true;
+            builder.feature(pqauth_two_factor::TwoFactor::new(
+                config,
+                ports.store.clone(),
+            ))
+        },
+    );
+    world.github_with(5, "octo@example.com", true);
+    let mut browser = Browser::default();
+    let target = browser.sign_in(&world, "github");
+    let id = target
+        .strip_prefix("https://app.example/sign-in/challenge?challenge=")
+        .and_then(|rest| rest.strip_suffix("&methods=totp_enrollment"))
+        .unwrap();
+    let challenge = world.ports.store.challenge(id.parse().unwrap()).unwrap();
+    let user = world.find_user("octo@example.com").unwrap().id;
+    assert_eq!(challenge.user_id, Some(user));
+    assert_eq!(world.signed_in(&browser), None);
+    assert!(browser.cookie("__Host-pqauth.challenge").is_some());
+}
+
+#[test]
 fn oac_5_a_link_flow_links_the_provider_to_the_user_who_started_it() {
     let world = World::new();
     let user = world.user(1, true);

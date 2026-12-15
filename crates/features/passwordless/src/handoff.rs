@@ -158,8 +158,9 @@ pqauth_core::described! {
 ///
 /// Returns `validation_failed` for a verifier with a wrong format, and the code then stays
 /// open. Returns `invalid_token` for a code that is unknown, used or expired, for a wrong
-/// verifier, and for a source session that is not valid. Returns the error of the hook,
-/// and an internal error if a port fails.
+/// verifier, and for a source session that is not valid. Returns `permission_denied` if a
+/// second factor is necessary and the user has none (TFA-8). Returns the error of the
+/// hook, and an internal error if a port fails.
 pub async fn exchange_handoff(
     cx: &Cx<'_>,
     store: &dyn PasswordlessStore,

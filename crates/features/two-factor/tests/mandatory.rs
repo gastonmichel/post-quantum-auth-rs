@@ -703,3 +703,13 @@ fn tfa_8_plt_2_no_event_has_the_secret_or_a_recovery_code() {
     }
     assert!(!shown.contains(&secret) && !mails.contains(&secret));
 }
+
+#[test]
+fn tfa_8_pol_8_the_debug_form_of_a_confirmation_does_not_show_the_code() {
+    let body = serde_json::json!({ "id": "x", "code": "123456" });
+    let input: pqauth_two_factor::enrollment::ConfirmEnrollmentInput =
+        serde_json::from_value(body).unwrap();
+    let text = format!("{input:?}");
+    assert!(text.contains("ConfirmEnrollmentInput"), "{text}");
+    assert!(!text.contains("123456"), "{text}");
+}

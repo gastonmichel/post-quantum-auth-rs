@@ -126,6 +126,8 @@ static ROUTES: [Route; 8] = [
                 &[
                     ErrorCode::InvalidToken,
                     ErrorCode::ValidationFailed,
+                    // TFA-8: the user must enroll a second factor with a sign-in.
+                    ErrorCode::PermissionDenied,
                     ErrorCode::RateLimited,
                     // ARC-8: the hook of a new session can fail.
                     ErrorCode::HookUnavailable,
