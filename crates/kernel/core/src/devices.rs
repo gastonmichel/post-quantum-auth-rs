@@ -96,10 +96,12 @@ pub async fn deny_sign_in(
         // SES-11: a confirmation completed the sign-in. Thus a different
         // person has the password and can read the mailbox.
         auth.store().deny_sign_ins(user_id, now).await?;
+        // The devices go first. A sign-in on a known device reads the device again after it
+        // writes its session. Thus the sign-in or this deny deletes that session.
+        auth.store().delete_devices(user_id).await?;
         for session in auth.store().delete_sessions(user_id, None).await? {
             emit(cx, &KernelEvent::SessionRevoked(session)).await;
         }
-        auth.store().delete_devices(user_id).await?;
     }
     emit(cx, &KernelEvent::SignInDenied(user_id)).await;
     if let Some(user) = auth.store().find_user(user_id).await? {

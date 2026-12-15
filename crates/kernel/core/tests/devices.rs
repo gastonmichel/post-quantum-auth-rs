@@ -23,10 +23,10 @@ use pqauth_core::mail::OutboundEmail;
 use pqauth_core::operation::{OperationId, Reply, SessionEffect};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::Route;
-use pqauth_core::session::{AuthMethod, Strength};
+use pqauth_core::session::{AuthMethod, SessionStore as _, Strength};
 use pqauth_core::sign_in::{
-    CHALLENGE_COOKIE, SignInOutcome, SignInOutput, VerifyChallengeInput, sign_in_reply,
-    verify_challenge,
+    CHALLENGE_COOKIE, SignInOutcome, SignInOutput, VerifyChallengeInput, complete_sign_in,
+    sign_in_reply, verify_challenge,
 };
 use pqauth_core::user::User;
 use pqauth_core::{Auth, AuthError, Caller, Cx, ErrorCode, Transport};
@@ -982,6 +982,101 @@ fn ses_11_a_sign_in_whose_pending_row_is_gone_at_the_last_check_keeps_no_session
     let error = second_factor(&world, &mut browser, &body).unwrap_err();
     assert_eq!(error.code(), ErrorCode::ChallengeConsumed);
     assert_eq!(world.ports.store.session_count(user), before);
+}
+
+#[test]
+fn ses_11_a_sign_in_whose_known_device_is_gone_keeps_no_session() {
+    let hook = ActInHook::default();
+    let world = World::with({
+        let hook = hook.clone();
+        move |builder| builder.hooks(hook)
+    });
+    let user = world.user(1);
+    let mut browser = known_browser(&world, user);
+    let store = world.ports.store.clone();
+    // A password reset deletes the sessions and the devices after the sign-in read the device.
+    *hook.pending.lock().unwrap() = Some(Box::new(move || {
+        now_or_never(store.delete_sessions(user, None))
+            .unwrap()
+            .unwrap();
+        now_or_never(store.delete_devices(user)).unwrap().unwrap();
+    }));
+    let error = sign_in(&world, &mut browser, user).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::InvalidCredentials);
+    assert!(hook.pending.lock().unwrap().is_none());
+    assert_eq!(world.ports.store.session_count(user), 0);
+    assert!(world.ports.store.devices(user).is_empty());
+}
+
+/// A listener that runs a stored action at the first revoked session, one time.
+#[derive(Clone, Default)]
+struct ActOnRevocation {
+    pending: Arc<Mutex<Option<Action>>>,
+}
+
+impl Listener for ActOnRevocation {
+    fn on<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        event: &'a KernelEvent,
+    ) -> BoxFuture<'a, Result<(), AuthError>> {
+        if matches!(event, KernelEvent::SessionRevoked(_))
+            && let Some(action) = self.pending.lock().unwrap().take()
+        {
+            action();
+        }
+        Box::pin(async { Ok(()) })
+    }
+}
+
+impl Feature for ActOnRevocation {
+    fn id(&self) -> FeatureId {
+        FeatureId::Credentials
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.listener(Arc::new(self.clone()));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+#[test]
+fn ses_11_a_sign_in_on_a_known_device_during_a_deny_keeps_no_session() {
+    let listener = ActOnRevocation::default();
+    let world = World::with({
+        let listener = listener.clone();
+        move |builder| builder.feature(listener)
+    });
+    let user = world.user(1);
+    let known = known_browser(&world, user);
+    let mut other = Browser::default();
+    sign_in(&world, &mut other, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    confirm(&world, &mut other, id, &token).unwrap();
+    // The deny deleted the sessions. The sign-in then completes before the next step.
+    let auth = world.auth.clone();
+    *listener.pending.lock().unwrap() = Some(Box::new(move || {
+        let cx = Cx::new(&auth, known.caller());
+        now_or_never(complete_sign_in(&cx, password(user)))
+            .unwrap()
+            .unwrap();
+    }));
+    deny(&world, id, &token).unwrap();
+    assert!(listener.pending.lock().unwrap().is_none());
+    assert_eq!(world.ports.store.session_count(user), 0);
+    assert!(world.ports.store.devices(user).is_empty());
 }
 
 /// A listener that fails its first `fail` calls.

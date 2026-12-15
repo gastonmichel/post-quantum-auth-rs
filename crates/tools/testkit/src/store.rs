@@ -144,6 +144,8 @@ impl State {
         self.identities
             .retain(|_, row| row.identity.user_id != user);
         let challenges = &self.challenges;
+        self.skip_refused
+            .retain(|challenge| challenges.contains_key(challenge));
         self.sign_ups
             .retain(|challenge, _| challenges.contains_key(challenge));
         self.email_sign_ins
@@ -1652,7 +1654,8 @@ impl DeviceStore for MemoryStore {
         until: Timestamp,
     ) -> BoxFuture<'_, Result<bool, StoreError>> {
         let mut state = self.lock();
-        let completed = state.pending.contains_key(&sign_in)
+        let of_device = |row: &PendingSignIn| row.known_device.is_none_or(|id| id == device);
+        let completed = state.pending.get(&sign_in).is_some_and(of_device)
             && !state.skip_refused.contains(&sign_in)
             && state.challenges.get(&sign_in).is_some_and(|c| {
                 c.user_id == Some(user)
@@ -1735,6 +1738,7 @@ impl MaintenanceStore for MemoryStore {
             // The flow rows go with the challenge, as `ON DELETE CASCADE` does (STO-12).
             state.challenges.remove(id);
             state.pending.remove(id);
+            state.skip_refused.remove(id);
             state.sign_ups.remove(id);
             state.email_sign_ins.remove(id);
             state.oauth_flows.remove(id);
@@ -1903,6 +1907,76 @@ mod tests {
             .unwrap();
         assert_eq!(now_or_never(store.purge_user(ada.id)).unwrap(), Ok(true));
         assert!(store.lock().email_sign_ins.is_empty());
+    }
+
+    #[test]
+    fn tfa_5_each_deletion_of_a_challenge_removes_its_skip_mark() {
+        use pqauth_passwordless::store::{Handoff, PasswordlessStore as _};
+
+        let store = MemoryStore::new();
+        let ada = new_user(1, "ada@example.com");
+        now_or_never(store.create_user(&ada, at(0)))
+            .unwrap()
+            .unwrap();
+        let owned = |n| Challenge {
+            user_id: Some(ada.id),
+            ..challenge(n)
+        };
+        let marks = || -> Vec<ChallengeId> { store.lock().skip_refused.iter().copied().collect() };
+        let expired = Challenge {
+            expires_at: at(10),
+            ..owned(1)
+        };
+        for row in [&expired, &owned(2)] {
+            now_or_never(store.create_pending_sign_in(row, &pending()))
+                .unwrap()
+                .unwrap();
+            store.lock().skip_refused.insert(row.id);
+        }
+
+        // STO-9: the cleanup of the expired challenges.
+        let deleted = now_or_never(store.delete_expired_challenges(at(10), 1)).unwrap();
+        assert_eq!(deleted, Ok(1));
+        assert_eq!(marks(), [owned(2).id]);
+
+        // PWL-7: a new handoff code deletes the earlier code of the session.
+        let session = Session {
+            id: SessionId::new(at(0), [1; 10]).unwrap(),
+            user_id: ada.id,
+            created_at: at(0),
+            last_seen_at: at(0),
+            idle_expires_at: at(600),
+            absolute_expires_at: at(600),
+            authenticated_at: at(0),
+            assurance: 1,
+            fresh_assurance: 1,
+            classical: false,
+            persistent: true,
+            ip: None,
+            user_agent: None,
+        };
+        let handoff = Handoff {
+            session_id: session.id,
+            code_challenge: [7; 32],
+        };
+        let rows = SessionRows {
+            session,
+            token_digest: TokenDigest::from_bytes([1; 32]),
+            methods: Vec::new(),
+        };
+        now_or_never(store.create_session(&rows)).unwrap().unwrap();
+        let replace = |n| now_or_never(store.replace_handoff(&owned(n), &handoff)).unwrap();
+        assert_eq!(replace(3), Ok(true));
+        store.lock().skip_refused.insert(owned(3).id);
+        assert_eq!(replace(4), Ok(true));
+        assert_eq!(marks(), [owned(2).id]);
+
+        // STO-19: the purge of the user deletes its challenges with a cascade.
+        now_or_never(store.delete_user(ada.id, at(1)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(now_or_never(store.purge_user(ada.id)).unwrap(), Ok(true));
+        assert_eq!(marks(), []);
     }
 
     #[test]

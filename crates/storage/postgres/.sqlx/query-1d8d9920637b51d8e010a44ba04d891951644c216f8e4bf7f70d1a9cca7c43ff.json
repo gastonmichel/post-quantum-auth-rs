@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks the user row of a user that is not deleted, before a batch that deletes the\n-- sessions of the user (PWL-7, SES-6, STO-3, STO-19, STO-20). An exchange of a handoff code\n-- holds the same row with FOR SHARE (handoff_source_lock.sql). Thus the batch waits for the\n-- exchange, and the DELETE that follows gets a new snapshot. It then also deletes the\n-- session that the exchange wrote. A deleted user has no lock and no exchange. Each write of\n-- a session does the same (session_create.sql, SES-11). A batch that changes a factor also\n-- runs this statement, because it changes the challenges and the devices (TFA-4, TFA-5).\n-- Parameters: $1 the user.\nSELECT u.id\nFROM pqauth_users AS u\nJOIN pqauth_principals AS pr ON pr.id = u.id\nWHERE u.id = $1 AND pr.deleted_at IS NULL\nFOR NO KEY UPDATE OF u\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1d8d9920637b51d8e010a44ba04d891951644c216f8e4bf7f70d1a9cca7c43ff"
+}

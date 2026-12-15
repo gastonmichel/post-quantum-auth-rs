@@ -156,6 +156,8 @@ pub const CASES: &[&str] = &[
     "ses_10_deleting_a_device_deletes_its_pending_sign_ins",
     "tfa_5_set_device_skip_needs_the_completed_sign_in_of_the_user",
     "tfa_5_set_device_skip_refuses_a_denied_sign_in",
+    "tfa_5_set_device_skip_refuses_a_sign_in_whose_pending_row_is_gone",
+    "tfa_5_set_device_skip_refuses_a_device_that_is_not_the_device_of_the_sign_in",
     "tfa_5_clear_device_skip_clears_only_the_skip_of_a_device_of_the_user",
     "sto_20_create_user_writes_a_principal_of_the_kind_user_with_the_same_identifier",
     "sto_3_a_user_with_a_duplicate_address_writes_no_principal",

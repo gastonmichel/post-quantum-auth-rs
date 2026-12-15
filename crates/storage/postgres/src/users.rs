@@ -57,6 +57,9 @@ impl UserStore for PgStore {
             if marked.is_none() {
                 return Ok(false);
             }
+            // SES-11, PWL-1: a restore does not open a sign-in again. The mark comes before the
+            // deletes, because a skip locks the challenge and then the device (TFA-5).
+            deny_user_sign_ins(&mut *transaction, user_id, at).await?;
             sqlx::query_file!("sql/kernel/user_delete_sessions.sql", user)
                 .execute(&mut *transaction)
                 .await
@@ -65,8 +68,6 @@ impl UserStore for PgStore {
                 .execute(&mut *transaction)
                 .await
                 .map_err(|e| store_error(&e))?;
-            // SES-11, PWL-1: a restore does not open a sign-in again.
-            deny_user_sign_ins(&mut *transaction, user_id, at).await?;
             // OAC-6: the delete erases the tokens of each provider.
             #[cfg(feature = "oauth-client")]
             crate::oauth_client::erase_tokens(&mut transaction, user_id).await?;

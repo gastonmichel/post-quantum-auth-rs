@@ -325,6 +325,68 @@ pub async fn tfa_5_set_device_skip_refuses_a_denied_sign_in<S: ConformanceStore>
     assert_eq!(listed[0].skip_second_factor_until, None);
 }
 
+/// TFA-5, STO-14: a skip needs the pending sign-in row of the challenge. The deletion of a
+/// known device deletes the row with a cascade, but the challenge stays.
+pub async fn tfa_5_set_device_skip_refuses_a_sign_in_whose_pending_row_is_gone<
+    S: ConformanceStore,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    for n in [1, 2] {
+        let known = KnownDevice {
+            skip_second_factor_until: None,
+            ..device(n, ada.id)
+        };
+        store.create_device(&known).await.unwrap();
+    }
+    let sign_in = challenge(1, Some(ada.id));
+    store
+        .create_pending_sign_in(&sign_in, &pending(Some(device_id(1)), 7))
+        .await
+        .unwrap();
+    assert_eq!(store.claim_challenge(sign_in.id, at(1)).await, Ok(true));
+    assert_eq!(store.delete_device(ada.id, device_id(1)).await, Ok(true));
+    assert_eq!(
+        store
+            .set_device_skip(ada.id, device_id(2), sign_in.id, at(400))
+            .await,
+        Ok(false)
+    );
+    let listed = store.list_devices(ada.id, at(1)).await.unwrap();
+    assert_eq!(listed[0].skip_second_factor_until, None);
+}
+
+/// TFA-5: a sign-in that started on a known device sets the skip only on that device.
+pub async fn tfa_5_set_device_skip_refuses_a_device_that_is_not_the_device_of_the_sign_in<
+    S: ConformanceStore,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    for n in [1, 2] {
+        let known = KnownDevice {
+            skip_second_factor_until: None,
+            ..device(n, ada.id)
+        };
+        store.create_device(&known).await.unwrap();
+    }
+    let sign_in = challenge(1, Some(ada.id));
+    store
+        .create_pending_sign_in(&sign_in, &pending(Some(device_id(1)), 7))
+        .await
+        .unwrap();
+    assert_eq!(store.claim_challenge(sign_in.id, at(1)).await, Ok(true));
+    let set = |n| store.set_device_skip(ada.id, device_id(n), sign_in.id, at(400));
+    assert_eq!(set(2).await, Ok(false));
+    assert_eq!(set(1).await, Ok(true));
+    let listed = store.list_devices(ada.id, at(1)).await.unwrap();
+    let skips: Vec<_> = listed.iter().map(|d| d.skip_second_factor_until).collect();
+    assert_eq!(skips, [Some(at(400)), None]);
+}
+
 /// TFA-5: a user clears the skip of one device of that user. The device stays known.
 pub async fn tfa_5_clear_device_skip_clears_only_the_skip_of_a_device_of_the_user<
     S: ConformanceStore,

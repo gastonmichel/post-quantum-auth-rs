@@ -8,14 +8,17 @@ use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _, P
 use pqauth_core::contracts::FactorKind;
 use pqauth_core::device::{DeviceStore as _, KnownDevice};
 use pqauth_core::session::{AuthMethod, MethodRecord, Strength};
-use pqauth_core::store::TokenDigest;
+use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::{User, UserStore as _};
 use pqauth_credentials::store::{CredentialStore as _, StoredPassword};
+use pqauth_crypto::mac::Tag;
 use pqauth_crypto::password::PasswordHash;
 use pqauth_crypto::seal::Sealed;
 use pqauth_store_postgres::PgStore;
-use pqauth_two_factor::store::{StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore as _};
-use pqauth_types::{ChallengeId, DeviceId, Email, EnrollmentId, Timestamp, UserId};
+use pqauth_two_factor::store::{
+    NewRecoveryCode, StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore as _,
+};
+use pqauth_types::{ChallengeId, DeviceId, Email, EnrollmentId, RecoveryCodeId, Timestamp, UserId};
 use sqlx::types::Uuid;
 
 use crate::support::{TestDatabase, commit_when_a_connection_waits, run};
@@ -58,6 +61,21 @@ fn device() -> KnownDevice {
     }
 }
 
+fn pending_totp() -> StoredTotp {
+    let mut blob = vec![1, 1, 0, 0, 0, 7];
+    blob.extend_from_slice(&[5; 56]);
+    StoredTotp {
+        user_id: user_id(),
+        enrollment: EnrollmentId::new(at(0), [1; 10]).unwrap(),
+        secret: Sealed::from_bytes(&blob),
+        algorithm: TotpAlgorithm::Sha256,
+        status: TotpStatus::Pending,
+        last_step: None,
+        created_at: at(0),
+        confirmed_at: None,
+    }
+}
+
 /// A user with an active factor, a known device and a completed second-factor sign-in.
 /// Gives the identifier of the sign-in.
 async fn given_sign_in(store: &PgStore) -> ChallengeId {
@@ -68,18 +86,7 @@ async fn given_sign_in(store: &PgStore) -> ChallengeId {
         name: None,
     };
     store.create_user(&ada, at(0)).await.unwrap();
-    let mut blob = vec![1, 1, 0, 0, 0, 7];
-    blob.extend_from_slice(&[5; 56]);
-    let totp = StoredTotp {
-        user_id: ada.id,
-        enrollment: EnrollmentId::new(at(0), [1; 10]).unwrap(),
-        secret: Sealed::from_bytes(&blob),
-        algorithm: TotpAlgorithm::Sha256,
-        status: TotpStatus::Pending,
-        last_step: None,
-        created_at: at(0),
-        confirmed_at: None,
-    };
+    let totp = pending_totp();
     store.write_pending_totp(&totp).await.unwrap();
     let activated = store.activate_totp(&totp, 1, at(0), at(-600), &[]).await;
     assert_eq!(activated, Ok(true));
@@ -269,5 +276,158 @@ fn tfa_5_a_skip_on_a_new_device_waits_for_the_password_reset() {
         };
         commit_when_a_connection_waits(&pool, batch, &skip).await;
         assert_eq!(skip.await.unwrap(), Ok(false));
+    });
+}
+
+/// A batch that changes a factor of the user.
+#[derive(Debug, Clone, Copy)]
+enum Change {
+    Activate,
+    Import,
+    Delete,
+    Remove,
+    ReplaceCodes,
+}
+
+/// The factor of an import: active, with no accepted step.
+fn imported() -> StoredTotp {
+    StoredTotp {
+        status: TotpStatus::Active,
+        confirmed_at: Some(at(0)),
+        ..pending_totp()
+    }
+}
+
+fn codes() -> Vec<NewRecoveryCode> {
+    let code = |n: u8| NewRecoveryCode {
+        id: RecoveryCodeId::new(at(0), [n; 10]).unwrap(),
+        mac: Tag::new(1, [n; 32]),
+        created_at: at(0),
+    };
+    vec![code(1), code(2)]
+}
+
+impl Change {
+    /// Writes the user, and the factor that the batch changes.
+    async fn given(self, store: &PgStore) {
+        let ada = User {
+            id: user_id(),
+            email: None,
+            email_verified_at: None,
+            name: None,
+        };
+        store.create_user(&ada, at(0)).await.unwrap();
+        let written = match self {
+            Self::Import => Ok(true),
+            Self::Activate => store.write_pending_totp(&pending_totp()).await,
+            Self::Delete | Self::Remove | Self::ReplaceCodes => {
+                store.import_totp(&imported(), &[]).await
+            }
+        };
+        assert_eq!(written, Ok(true));
+    }
+
+    async fn run(self, store: PgStore) -> Result<bool, StoreError> {
+        let totp = pending_totp();
+        match self {
+            Self::Activate => {
+                let codes = codes();
+                let activated = store.activate_totp(&totp, 1, at(0), at(-600), &codes);
+                activated.await
+            }
+            Self::Import => store.import_totp(&imported(), &codes()).await,
+            Self::Delete => store.delete_totp(user_id()).await,
+            Self::Remove => store.remove_factors(user_id(), at(2)).await,
+            Self::ReplaceCodes => store.replace_recovery_codes(user_id(), &codes()).await,
+        }
+    }
+}
+
+/// Each batch that changes a factor also changes the challenges and the devices of the user.
+/// Thus it waits for the lock of the user row, and the batches of one user run one after the
+/// other.
+#[test]
+fn tfa_4_each_change_of_a_factor_waits_for_the_lock_of_the_user() {
+    let mut passed = Vec::new();
+    for change in [
+        Change::Activate,
+        Change::Import,
+        Change::Delete,
+        Change::Remove,
+        Change::ReplaceCodes,
+    ] {
+        let database = TestDatabase::migrated("tfa_4_user_lock");
+        run(async {
+            let pool = database.pool().await;
+            let store = PgStore::new(pool.clone());
+            change.given(&store).await;
+            let sql = include_str!("../../sql/kernel/user_sessions_lock.sql");
+            let held = lock_row(&pool, sql, user_id().to_string()).await;
+            let task = tokio::spawn(change.run(store));
+            let waits = loop {
+                let waits: i64 = sqlx::query_scalar(include_str!("../sql/lock_waits.sql"))
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+                if waits >= 1 || task.is_finished() {
+                    break waits;
+                }
+                tokio::task::yield_now().await;
+            };
+            if waits == 0 {
+                passed.push(change);
+            }
+            held.commit().await.unwrap();
+            assert_eq!(task.await.unwrap(), Ok(true), "{change:?}");
+        });
+    }
+    assert!(passed.is_empty(), "these batches did not wait: {passed:?}");
+}
+
+/// A removal finds no factor, and an import of a factor then starts. The import waits for
+/// the removal. Thus the removal does not delete the new recovery codes.
+#[test]
+fn tfa_3_tfa_4_an_import_during_a_removal_keeps_its_recovery_codes() {
+    let database = TestDatabase::migrated("tfa_4_import_race");
+    run(async {
+        let pool = database.pool().await;
+        let store = PgStore::new(pool.clone());
+        Change::Import.given(&store).await;
+        // The test does the steps of the removal. The import starts after the second step.
+        let step = async |removal: &mut sqlx::PgConnection, sql: &'static str| {
+            sqlx::query(sql)
+                .bind(Uuid::parse_str(&user_id().to_string()).unwrap())
+                .execute(removal)
+                .await
+                .unwrap();
+        };
+        let lock = include_str!("../../sql/kernel/user_sessions_lock.sql");
+        let mut removal = lock_row(&pool, lock, user_id().to_string()).await;
+        step(
+            &mut removal,
+            include_str!("../../sql/two_factor/totp_delete.sql"),
+        )
+        .await;
+        let import = tokio::spawn(Change::Import.run(store.clone()));
+        while !import.is_finished() {
+            let waits: i64 = sqlx::query_scalar(include_str!("../sql/lock_waits.sql"))
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            if waits >= 1 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        step(
+            &mut removal,
+            include_str!("../../sql/two_factor/recovery_codes_delete.sql"),
+        )
+        .await;
+        removal.commit().await.unwrap();
+
+        assert_eq!(import.await.unwrap(), Ok(true));
+        assert!(store.find_totp(user_id()).await.unwrap().is_some());
+        assert_eq!(store.count_recovery_codes(user_id()).await, Ok(2));
     });
 }

@@ -451,6 +451,9 @@ pub(crate) fn send_mail(cx: &Cx<'_>, message: OutboundEmail) -> Result<(), AuthE
 }
 
 /// Runs the gates. Then issues a session, or starts a challenge for a further factor.
+///
+/// If `known_device` is gone after the write of the session, the function deletes the
+/// session and gives `invalid_credentials` (SES-11).
 async fn after_first_factor(
     cx: &Cx<'_>,
     attempt: &Authenticated,
@@ -484,8 +487,15 @@ async fn after_first_factor(
         }
     }
     if methods.is_empty() {
+        let user_id = user.id;
         let issued =
             issue_session(cx, user, vec![first], attempt.persistent, known_device, now).await?;
+        // SES-11: a password reset or a revocation can delete the device during the sign-in.
+        // The read comes after the write of the session. Thus no session stays.
+        if known_device.is_some() && self::known_device(cx, user_id, now).await? != known_device {
+            cx.auth().store().delete_session(user_id, issued.id).await?;
+            return Err(AuthError::new(ErrorCode::InvalidCredentials));
+        }
         return Ok(SignInOutcome::Complete(issued));
     }
     let pending = Pending {

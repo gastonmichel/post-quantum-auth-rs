@@ -1,0 +1,39 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes a session and its methods in one statement (STO-2, STO-11).\n-- A constraint violation aborts the statement, and no row stays (STO-3).\n-- The insert writes no row if the principal of the user has the mark of a soft delete\n-- (STO-19). The statement locks the principal row and then the user row with FOR SHARE. The\n-- delete batch updates the principal row first. Each batch that deletes the sessions of the\n-- user locks the user row first (user_sessions_lock.sql, SES-6, SES-11). Thus one of the two\n-- waits for the other. An unknown user goes to the insert, and the foreign key refuses it\n-- (STO-14).\n-- Parameters: $1 the identifier, $2 the user, $3 the token digest, $4 the time of\n-- creation, $5 last_seen_at, $6 idle_expires_at, $7 absolute_expires_at,\n-- $8 authenticated_at, $9 assurance, $10 fresh_assurance, $11 classical,\n-- $12 persistent, $13 the client address as text, $14 the user agent,\n-- $15 the methods, $16 their strengths, $17 their times.\n-- Returns the count of written sessions: 0 or 1.\nWITH principal AS (\n    SELECT pr.deleted_at IS NULL AS active\n    FROM pqauth_principals AS pr\n    JOIN pqauth_users AS u ON u.id = pr.id\n    WHERE pr.id = $2\n    FOR SHARE OF pr, u\n),\nsession AS (\n    INSERT INTO pqauth_sessions (\n        id, user_id, token_digest, created_at, last_seen_at, idle_expires_at,\n        absolute_expires_at, authenticated_at, assurance, fresh_assurance,\n        classical, persistent, ip, user_agent\n    )\n    SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::text::inet, $14\n    WHERE (SELECT active FROM principal) IS NOT FALSE\n    RETURNING id\n),\nmethods AS (\n    INSERT INTO pqauth_session_methods (session_id, method, strength, at)\n    SELECT session.id, m.method, m.strength, m.at\n    FROM session, unnest($15::text[], $16::text[], $17::timestamptz[]) AS m (method, strength, at)\n)\nSELECT count(*) AS \"written!\" FROM session\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "written!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bytea",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz",
+        "Int2",
+        "Int2",
+        "Bool",
+        "Bool",
+        "Text",
+        "Text",
+        "TextArray",
+        "TextArray",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "767a459e98e92ebb190152e78ec3a9fb907126f80e7e08da6c1a97e361442032"
+}

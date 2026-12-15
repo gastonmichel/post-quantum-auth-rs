@@ -11,6 +11,7 @@ use pqauth_types::{Timestamp, UserId};
 
 use crate::convert::{count, id, optional_time, optional_timestamp, time, timestamp, uuid};
 use crate::error::store_error;
+use crate::sessions::lock_user_sessions;
 use crate::store::PgStore;
 
 impl TwoFactorStore for PgStore {
@@ -70,10 +71,11 @@ impl TwoFactorStore for PgStore {
         let user = totp.user_id;
         Box::pin(async move {
             // One batch (TFA-3, TFA-4, STO-3): make the factor active, then replace the
-            // recovery codes. The update locks the row of the factor until the commit. A
+            // recovery codes. Each batch that changes a factor locks the user row first. A
             // factor that is not pending or that expired, and an error, drop the
             // transaction. Then no row changes.
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            lock_user_sessions(&mut *transaction, user).await?;
             let result = sqlx::query_file!(
                 "sql/two_factor/totp_activate.sql",
                 column_step(step)?,
@@ -109,6 +111,7 @@ impl TwoFactorStore for PgStore {
             // transaction. Then no row changes.
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
             lock_user(&mut transaction, user).await?;
+            lock_user_sessions(&mut *transaction, user).await?;
             let result = sqlx::query_file!(
                 "sql/two_factor/totp_import.sql",
                 uuid(user)?,
@@ -157,6 +160,7 @@ impl TwoFactorStore for PgStore {
         Box::pin(async move {
             // One batch (TFA-8, STO-3): delete the factor, then the recovery codes.
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            lock_user_sessions(&mut *transaction, user).await?;
             let active = delete_factors(&mut transaction, user).await?;
             if active {
                 end_skips(&mut transaction, user).await?;
@@ -176,6 +180,7 @@ impl TwoFactorStore for PgStore {
             // sign-ins and the skips. An error drops the transaction.
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
             lock_user(&mut transaction, user).await?;
+            lock_user_sessions(&mut *transaction, user).await?;
             let active = delete_factors(&mut transaction, user).await?;
             if active {
                 sqlx::query_file!("sql/two_factor/sign_ins_deny.sql", uuid(user)?, time(now)?)
@@ -195,9 +200,11 @@ impl TwoFactorStore for PgStore {
         codes: &'a [NewRecoveryCode],
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
         Box::pin(async move {
-            // One batch (TFA-4, STO-3). The batch locks the row of the active factor first.
-            // Thus two batches of one user run one after the other, and one set stays.
+            // One batch (TFA-4, STO-3). The batch locks the user row, and then the row of the
+            // active factor. Thus two batches of one user run one after the other, and one
+            // set stays.
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            lock_user_sessions(&mut *transaction, user).await?;
             let active =
                 sqlx::query_file_scalar!("sql/two_factor/totp_active_lock.sql", uuid(user)?)
                     .fetch_optional(&mut *transaction)

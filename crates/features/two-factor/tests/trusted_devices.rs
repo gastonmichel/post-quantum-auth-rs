@@ -10,18 +10,19 @@
 mod world;
 
 use core::time::Duration;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use pqauth_core::contracts::{Authenticated, Contracts, SecondFactorSkipPolicy};
 use pqauth_core::device::{DEVICE_COOKIE, DeviceStore as _};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
+use pqauth_core::hooks::{HookDecision, HookError, Hooks, SignInCompleting};
 use pqauth_core::operation::{OperationId, SessionEffect};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::Route;
 use pqauth_core::session::{AuthMethod, SessionConfig, SessionStore as _, Strength};
 use pqauth_core::sign_in::{CHALLENGE_COOKIE, SignInOutput, complete_sign_in, sign_in_reply};
 use pqauth_core::{AuthError, Caller, Cx, ErrorCode, Transport};
-use pqauth_testkit::now_or_never;
+use pqauth_testkit::{MemoryStore, now_or_never};
 use pqauth_types::{ChallengeId, Secret, Timestamp, UserId};
 use world::{Browser, SESSION_COOKIE, World, json, problem, text};
 
@@ -109,6 +110,47 @@ fn tfa_5_the_gate_does_not_ask_again_on_a_device_with_the_skip() {
     let world = World::new();
     let (user, _, mut browser) = trusted(&world);
     assert!(!asks(&world, &mut browser, user));
+}
+
+/// A hook that deletes the sessions and the devices of a user, as a password reset does. It
+/// runs one time, after the gate read the skip and before the kernel writes the session.
+#[derive(Clone, Default)]
+struct ResetInHook(Arc<Mutex<Option<(MemoryStore, UserId)>>>);
+
+impl Hooks for ResetInHook {
+    fn sign_in_completing<'a>(
+        &'a self,
+        _sign_in: &'a SignInCompleting,
+    ) -> BoxFuture<'a, Result<HookDecision, HookError>> {
+        if let Some((store, user)) = self.0.lock().unwrap().take() {
+            now_or_never(store.delete_sessions(user, None))
+                .unwrap()
+                .unwrap();
+            now_or_never(store.delete_devices(user)).unwrap().unwrap();
+        }
+        Box::pin(async { Ok(HookDecision::Continue(())) })
+    }
+}
+
+#[test]
+fn tfa_5_ses_11_a_skip_on_a_device_that_a_reset_deletes_gives_no_session() {
+    let hook = ResetInHook::default();
+    let world = World::with({
+        let hook = hook.clone();
+        move |builder| builder.hooks(hook)
+    });
+    let (user, _, browser) = trusted(&world);
+    *hook.0.lock().unwrap() = Some((world.ports.store.clone(), user));
+    let caller = Caller {
+        known_device: Some(Secret::new(browser.cookies[DEVICE_COOKIE].clone())),
+        ..Caller::default()
+    };
+    let cx = Cx::new(&world.auth, caller);
+    let attempt = Authenticated::new(user).method(AuthMethod::Password, Strength::Symmetric);
+    let result = now_or_never(complete_sign_in(&cx, attempt)).unwrap();
+    assert!(hook.0.lock().unwrap().is_none());
+    assert_eq!(result.unwrap_err().code(), ErrorCode::InvalidCredentials);
+    assert_eq!(world.ports.store.session_count(user), 0);
 }
 
 #[test]
