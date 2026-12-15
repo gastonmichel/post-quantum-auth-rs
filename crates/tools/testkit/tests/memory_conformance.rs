@@ -138,6 +138,7 @@ pqauth_testkit::passwordless_conformance! { harness;
     #[test] fn pwl_1_concurrent_replacements_of_one_address_leave_one_active_challenge;
     #[test] fn pwl_1_a_replaced_challenge_cannot_be_claimed_at_an_earlier_time;
     #[test] fn ses_11_deny_sign_ins_marks_each_email_sign_in_of_the_user;
+    #[test] fn pwl_1_deny_email_sign_ins_marks_only_the_email_sign_ins_of_the_user;
     #[test] fn ses_11_delete_user_ends_the_email_sign_ins_of_the_user;
     #[test] fn sto_19_find_email_sign_in_gives_none_for_a_deleted_user;
     #[test] fn sto_14_deleting_the_challenge_deletes_the_email_sign_in;

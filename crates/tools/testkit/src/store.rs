@@ -1432,6 +1432,22 @@ impl ChallengeStore for MemoryStore {
         ready(Ok(()))
     }
 
+    fn deny_email_sign_ins(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        let mut state = self.lock();
+        for challenge in state.challenges.values_mut().filter(|c| {
+            c.user_id == Some(user)
+                && c.expires_at > now
+                && c.purpose == ChallengePurpose::EmailSignIn
+        }) {
+            deny(challenge, now);
+        }
+        ready(Ok(()))
+    }
+
     fn count_failure(
         &self,
         id: ChallengeId,

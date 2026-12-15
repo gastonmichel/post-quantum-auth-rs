@@ -335,6 +335,73 @@ where
     assert_eq!(store.claim_challenge(open.id, at(11)).await, Ok(false));
 }
 
+/// PWL-1, SES-11, TFA-7: each deny ends the open email sign-ins of the user. A claimed
+/// challenge gets the mark of a deny after the sign-in. An expired challenge, a pending
+/// sign-in of the user and the email sign-in of another user stay.
+pub async fn pwl_1_deny_email_sign_ins_marks_only_the_email_sign_ins_of_the_user<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let bob = user(2, Some("bob@example.com"));
+    store.create_user(&bob, at(0)).await.unwrap();
+    let open = sign_in_challenge(1, Some(ada.id));
+    let claimed = sign_in_challenge(2, Some(ada.id));
+    let other = sign_in_challenge(3, Some(bob.id));
+    let expired = Challenge {
+        expires_at: at(10),
+        ..sign_in_challenge(4, Some(ada.id))
+    };
+    for (row, email, binding) in [
+        (&open, "ada@example.com", 7),
+        (&claimed, "ada.old@example.com", 8),
+        (&other, "bob@example.com", 9),
+        (&expired, "ada.older@example.com", 10),
+    ] {
+        store
+            .replace_email_sign_in(row, &sign_in(email, binding))
+            .await
+            .unwrap();
+    }
+    let mut pending = Vec::new();
+    for (n, purpose) in [
+        (5, ChallengePurpose::SignInPending),
+        (6, ChallengePurpose::DeviceConfirmation),
+    ] {
+        let row = Challenge {
+            purpose,
+            ..sign_in_challenge(n, Some(ada.id))
+        };
+        store.create_challenge(&row).await.unwrap();
+        pending.push(row.id);
+    }
+    assert_eq!(store.claim_challenge(claimed.id, at(5)).await, Ok(true));
+    assert_eq!(store.deny_email_sign_ins(ada.id, at(10)).await, Ok(()));
+    let marks = [
+        (open.id, Some(false), Some(at(10))),
+        (claimed.id, Some(true), Some(at(5))),
+        (other.id, None, None),
+        (expired.id, None, None),
+    ];
+    for (id, mark, consumed) in marks {
+        let (stored, _) = store.find_email_sign_in(id).await.unwrap().unwrap();
+        assert_eq!(
+            (stored.denied_after_sign_in, stored.consumed_at),
+            (mark, consumed),
+            "{id}"
+        );
+    }
+    assert_eq!(store.claim_challenge(open.id, at(11)).await, Ok(false));
+    for id in pending {
+        assert_eq!(store.claim_challenge(id, at(11)).await, Ok(true), "{id}");
+    }
+}
+
 /// SES-11, STO-19: a deletion ends each open email sign-in of the user. Thus a restore
 /// does not make the link valid again.
 pub async fn ses_11_delete_user_ends_the_email_sign_ins_of_the_user<S: ConformanceStore>(case: S)

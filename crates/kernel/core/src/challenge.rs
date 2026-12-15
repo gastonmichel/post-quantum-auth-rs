@@ -167,6 +167,16 @@ pub trait ChallengeStore: MaybeSend + MaybeSync {
     /// `email_sign_in` (PWL-1).
     fn deny_sign_ins(&self, user: UserId, now: Timestamp) -> BoxFuture<'_, Result<(), StoreError>>;
 
+    /// Marks each email sign-in challenge of `user` as denied: one statement (PWL-1, SES-11).
+    ///
+    /// The statement applies the rules of `deny_challenge` to each challenge of `user` with
+    /// the purpose `email_sign_in`. It keeps each other challenge of `user` (TFA-7).
+    fn deny_email_sign_ins(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>>;
+
     /// Counts one wrong answer: one conditional update (ARC-6, CRY-7).
     ///
     /// The update adds one to `attempts` only if the challenge is not
