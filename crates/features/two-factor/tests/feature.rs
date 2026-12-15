@@ -15,7 +15,7 @@ fn feature(ports: &TestPorts) -> TwoFactor {
 #[test]
 fn tfa_8_the_two_factor_feature_needs_the_mailer() {
     let ports = TestPorts::new();
-    let result = pqauth_core::Auth::builder()
+    let result = pqauth_core::Auth::builder_unchecked()
         .base_url(pqauth_testkit::fixtures::BASE_URL)
         .unwrap()
         .store(ports.store.clone())

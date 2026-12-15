@@ -51,9 +51,14 @@ impl World {
 
     pub fn with(
         auth: impl FnOnce(
-            pqauth_core::AuthBuilder<pqauth_core::BaseUrl, pqauth_core::WithStore>,
-        )
-            -> pqauth_core::AuthBuilder<pqauth_core::BaseUrl, pqauth_core::WithStore>,
+            pqauth_core::AuthBuilder<
+                pqauth_core::BaseUrl,
+                pqauth_core::WithStore<pqauth_testkit::MemoryStore>,
+            >,
+        ) -> pqauth_core::AuthBuilder<
+            pqauth_core::BaseUrl,
+            pqauth_core::WithStore<pqauth_testkit::MemoryStore>,
+        >,
     ) -> Self {
         Self::with_store(|ports| ports.store.clone(), auth)
     }
@@ -62,9 +67,14 @@ impl World {
     pub fn with_store<S: pqauth_two_factor::store::TwoFactorStore + 'static>(
         store: impl FnOnce(&TestPorts) -> S,
         auth: impl FnOnce(
-            pqauth_core::AuthBuilder<pqauth_core::BaseUrl, pqauth_core::WithStore>,
-        )
-            -> pqauth_core::AuthBuilder<pqauth_core::BaseUrl, pqauth_core::WithStore>,
+            pqauth_core::AuthBuilder<
+                pqauth_core::BaseUrl,
+                pqauth_core::WithStore<pqauth_testkit::MemoryStore>,
+            >,
+        ) -> pqauth_core::AuthBuilder<
+            pqauth_core::BaseUrl,
+            pqauth_core::WithStore<pqauth_testkit::MemoryStore>,
+        >,
     ) -> Self {
         let ports = TestPorts::new();
         let feature = TwoFactor::new(TwoFactorConfig::default(), store(&ports));
@@ -253,8 +263,14 @@ impl World {
 /// Sets limits that do not stop the requests of a test: 1000 requests of the credential
 /// class and for one identifier in a minute (ARC-7).
 pub fn without_limits(
-    builder: pqauth_core::AuthBuilder<pqauth_core::BaseUrl, pqauth_core::WithStore>,
-) -> pqauth_core::AuthBuilder<pqauth_core::BaseUrl, pqauth_core::WithStore> {
+    builder: pqauth_core::AuthBuilder<
+        pqauth_core::BaseUrl,
+        pqauth_core::WithStore<pqauth_testkit::MemoryStore>,
+    >,
+) -> pqauth_core::AuthBuilder<
+    pqauth_core::BaseUrl,
+    pqauth_core::WithStore<pqauth_testkit::MemoryStore>,
+> {
     let minute = Duration::from_mins(1);
     builder.rate_limits(RateLimits {
         credential: Limit::new(1000, minute),

@@ -626,7 +626,7 @@ fn adp_20_an_account_with_no_verified_address_gets_no_sign_in_locked_message() {
 #[test]
 fn adp_20_with_no_mailer_a_new_lock_sends_nothing_and_does_not_fail() {
     let ports = TestPorts::new();
-    let auth = Auth::builder()
+    let auth = Auth::builder_unchecked()
         .base_url(fixtures::BASE_URL)
         .unwrap()
         .store(ports.store.clone())
@@ -862,7 +862,7 @@ impl DeviceStore for NoUserLookup {
 fn arc_7_a_failed_user_lookup_does_not_stop_the_sign_in_locked_event_of_a_new_lock() {
     let ports = TestPorts::new();
     let sink = MemoryEventSink::new();
-    let auth = Auth::builder()
+    let auth = Auth::builder_unchecked()
         .base_url(fixtures::BASE_URL)
         .unwrap()
         .store(NoUserLookup(ports.store.clone()))
