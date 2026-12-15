@@ -104,13 +104,14 @@ pub fn purpose_from_text(text: &str) -> Result<ChallengePurpose, StoreError> {
 }
 
 /// The text of each factor kind in the `factors` column (TFA-1).
-const FACTOR_TEXTS: [(FactorKind, &str); 6] = [
+const FACTOR_TEXTS: [(FactorKind, &str); 7] = [
     (FactorKind::Totp, "totp"),
     (FactorKind::RecoveryCode, "recovery_code"),
     (FactorKind::EmailCode, "email_code"),
     (FactorKind::Passkey, "passkey"),
     (FactorKind::DeviceConfirmation, "device_confirmation"),
     (FactorKind::ProviderSignIn, "provider_sign_in"),
+    (FactorKind::TotpEnrollment, "totp_enrollment"),
 ];
 
 /// Gives the text of the `factors` column: the kinds in their sequence,

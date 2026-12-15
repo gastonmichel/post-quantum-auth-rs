@@ -215,6 +215,8 @@ pqauth_testkit::store_conformance! { harness;
     #[test] fn ses_12_a_provider_sign_in_challenge_comes_back_as_stored;
     #[test] fn ses_12_the_identity_of_a_pending_sign_in_comes_back_as_stored;
     #[test] fn ses_12_deny_email_sign_ins_also_marks_the_provider_sign_ins_of_the_user;
+    #[test] fn tfa_8_an_enrollment_challenge_comes_back_as_stored;
+    #[test] fn tfa_8_ses_11_deny_email_sign_ins_also_marks_the_enrollments_of_the_user;
     #[test] fn ses_11_replace_challenge_leaves_one_open_challenge_of_the_user_and_purpose;
     #[test] fn cry_7_concurrent_failures_never_count_too_low_and_stop_at_the_limit;
     #[test] fn cry_7_count_failure_stops_after_a_claim_and_at_the_expiry;
