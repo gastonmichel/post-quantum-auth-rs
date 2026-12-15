@@ -226,6 +226,7 @@ Content-Type: application/problem+json
     <li>An operation that can create or replace a session shows the field <code>token_transport</code> of the input and the response with <code>session_token</code> (<a href="#API-4">API-4</a>).</li>
     <li>The success response has the status <code>2XX</code> or <code>204</code>, because a route declaration does not give the exact status.</li>
   </ul>
+    <p><strong>Path parameters</strong> (decided on 2026-12-15). The router puts the path parameters into the input of the operation. Thus the document shows them only as path parameters, and not in the body or the query. The body of such a route has its own schema with no component name.</p>
   <p class="alt"><b>Alternative</b> <code>utoipa</code> or <code>schemars</code>. Both work. But both add proc-macro dependencies that are not necessary.</p>
   <p>You confirmed this record on 2026-12-09.</p>
 </article>
