@@ -1,0 +1,21 @@
+[package]
+name = "pqauth-mail-ses"
+description = "The email transport of pqauth for the API v2 of AWS SES."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+pqauth-aws-sigv4.workspace = true
+pqauth-core.workspace = true
+pqauth-mail.workspace = true
+pqauth-types.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+pqauth-testkit.workspace = true
+
+[lints]
+workspace = true
