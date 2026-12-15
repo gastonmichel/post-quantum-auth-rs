@@ -4,7 +4,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use pqauth_core::ports::{
     BoxFuture, HttpClient, HttpClientError, OutboundMethod, OutboundRequest, OutboundResponse,
-    UrlSource,
 };
 
 /// An HTTP client that gives recorded answers and never uses the network.
@@ -73,7 +72,7 @@ impl HttpClient for FakeHttpClient {
 mod tests {
     use super::*;
     use crate::now_or_never;
-    use pqauth_core::ports::HttpClient;
+    use pqauth_core::ports::{HttpClient, UrlSource};
 
     fn request(url: &str) -> OutboundRequest {
         OutboundRequest {

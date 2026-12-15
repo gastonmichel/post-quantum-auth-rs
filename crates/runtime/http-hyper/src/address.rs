@@ -11,10 +11,10 @@
 //!
 //! For IPv6, the check permits only `2000::/3`. Thus it refuses the
 //! unspecified, loopback, IPv4-mapped, IPv4-compatible, NAT64 (`64:ff9b::/96`
-//! and `64:ff9b:1::/48`), discard, dummy, SRv6, unique-local, link-local,
-//! site-local and multicast ranges. In `2000::/3`, it refuses the ranges in
+//! and `64:ff9b:1::/48`), discard, dummy, segment routing (`5f00::/16`),
+//! unique-local, link-local, site-local and multicast ranges. In `2000::/3`, it refuses the ranges in
 //! `IPV6_REFUSED`. It refuses `2001::/23` as a whole, with Teredo, PCP anycast,
-//! AMT, AS112-v6, ORCHIDv2 and the benchmarking range in it.
+//! AMT, AS112-v6, ORCHID and the benchmarking range in it.
 //!
 //! An IPv6 address that contains an IPv4 address is refused, because a gateway
 //! can send it to an internal IPv4 address. Limit: a NAT64 prefix that is
@@ -48,7 +48,7 @@ const IPV4_REFUSED: [([u8; 4], u8); 18] = [
 /// The IPv6 ranges in `2000::/3` that are not public, as (first address, prefix length).
 const IPV6_REFUSED: [(u128, u8); 5] = [
     // IETF protocol assignments: Teredo, PCP anycast, benchmarking, AMT,
-    // AS112-v6 and ORCHIDv2.
+    // AS112-v6 and ORCHID.
     (0x2001_0000 << 96, 23),
     (0x2001_0db8 << 96, 32),      // Documentation.
     (0x2002 << 112, 16),          // 6to4.

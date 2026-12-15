@@ -245,7 +245,7 @@ async fn adp_7_a_globally_reachable_special_purpose_address_is_refused() {
         "192.175.48.1",
         "192.175.48.255",
         // In 2001::/23, which is refused as a whole: PCP anycast, AMT, AS112-v6
-        // and ORCHIDv2.
+        // and ORCHID.
         "2001:1::1",
         "2001:3::1",
         "2001:4:112::1",
@@ -277,6 +277,6 @@ async fn adp_7_an_address_next_to_a_special_purpose_range_is_permitted() {
 }
 
 #[tokio::test]
-async fn adp_7_a_dummy_or_srv6_address_outside_global_unicast_is_refused() {
+async fn adp_7_a_dummy_or_segment_routing_address_outside_global_unicast_is_refused() {
     assert_refused(&["100:0:0:1::1", "5f00::1", "5f00:ffff::1"]).await;
 }
