@@ -1,7 +1,7 @@
-//! Sign-in with an email link or an email code for pqauth (PWL-1, PWL-2, PWL-3).
+//! Sign-in with an email link or an email code for pqauth (PWL-1, PWL-2, PWL-3), and the
+//! session handoff (PWL-7).
 //!
-//! Add the feature to the builder with [`Passwordless::new`]. The session handoff
-//! (PWL-7) is not in this crate yet.
+//! Add the feature to the builder with [`Passwordless::new`].
 #![cfg_attr(
     test,
     allow(
@@ -15,6 +15,7 @@
 mod config;
 pub mod email;
 mod feature;
+pub mod handoff;
 pub mod store;
 mod support;
 

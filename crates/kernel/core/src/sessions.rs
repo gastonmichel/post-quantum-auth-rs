@@ -2,6 +2,8 @@
 //! requirement of a route, the token change, the step-up and the revocation
 //! (SES-1 to SES-6).
 
+use core::fmt;
+
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
 use pqauth_types::{DeviceId, SessionId, Timestamp, UserId};
 use serde::{Deserialize, Serialize};
@@ -15,7 +17,7 @@ use crate::error::{AuthError, ErrorCode};
 use crate::events::{Actor, Event, EventKind, Outcome, record};
 use crate::feature::RawInput;
 use crate::hooks::{SessionCreating, SignInCompleting, session_creating, sign_in_completing};
-use crate::kernel::{after, before, new_id, new_token, now};
+use crate::kernel::{after, before, internal, new_id, new_token, now};
 use crate::operation::{ClientState, IssuedSession, Reply, SessionEffect};
 use crate::route::Requirement;
 use crate::session::{
@@ -178,6 +180,109 @@ pub(crate) async fn issue_session(
         assurance,
         device,
         device_extended: known_device.is_some(),
+    })
+}
+
+/// A new session that copies a session of the same user, before a store wrote it (PWL-7).
+pub struct CopiedSession {
+    /// The rows of the new session. The feature writes them in its batch (STO-2).
+    pub rows: SessionRows,
+    token: SecretToken,
+}
+
+impl fmt::Debug for CopiedSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CopiedSession")
+            .field("session", &self.rows.session)
+            .finish_non_exhaustive()
+    }
+}
+
+impl CopiedSession {
+    /// Gives the session for the reply, after the store wrote the rows.
+    #[must_use]
+    pub fn issued(self, user: User) -> IssuedSession {
+        let session = self.rows.session;
+        IssuedSession {
+            id: session.id,
+            token: self.token,
+            expires_at: session.expires_at(),
+            persistent: session.persistent,
+            user,
+            methods: self.rows.methods.iter().map(|m| m.method).collect(),
+            assurance: session.assurance,
+            // PWL-7: the receiver does not become a known device.
+            device: None,
+            device_extended: false,
+        }
+    }
+}
+
+/// Makes a new session for the caller that copies `source` and its `methods` (PWL-7).
+///
+/// The new session has the method [`AuthMethod::Handoff`] too. It keeps the strength, the
+/// persistence and the absolute expiry of `source`. It is not fresh: `authenticated_at` is
+/// the Unix epoch, thus no setting makes it fresh, and `fresh_assurance` is 1. The
+/// `session_creating` hook runs. The function writes no row.
+///
+/// # Errors
+///
+/// Returns the error of the hook, and an internal error if a port fails.
+pub async fn copy_session(
+    cx: &Cx<'_>,
+    source: &Session,
+    methods: &[MethodRecord],
+) -> Result<CopiedSession, AuthError> {
+    let auth = cx.auth();
+    let names = methods.iter().map(|record| record.method);
+    let names = names.filter(|method| *method != AuthMethod::Handoff);
+    let view = SessionCreating {
+        user_id: source.user_id,
+        methods: names.chain([AuthMethod::Handoff]).collect(),
+        assurance: source.assurance,
+        persistent: source.persistent,
+    };
+    session_creating(cx, &view).await?;
+    // The hook takes time. Thus the clock read comes after it.
+    let now = now(auth)?;
+    let token = new_token(auth, TokenKind::Session)?;
+    let idle = after(
+        now,
+        auth.session_config().idle_timeout_for(source.persistent),
+    )?;
+    let session = Session {
+        id: new_id(auth, now, SessionId::new)?,
+        user_id: source.user_id,
+        created_at: now,
+        last_seen_at: now,
+        idle_expires_at: idle.min(source.absolute_expires_at),
+        absolute_expires_at: source.absolute_expires_at,
+        authenticated_at: Timestamp::from_unix_micros(0).map_err(|_| internal())?,
+        assurance: source.assurance,
+        fresh_assurance: 1,
+        classical: source.classical,
+        persistent: source.persistent,
+        ip: cx.caller().client_address,
+        user_agent: truncated_user_agent(cx.caller(), USER_AGENT_LEN),
+    };
+    // STO-11: a session has one row for each method.
+    let mut methods: Vec<MethodRecord> = methods
+        .iter()
+        .copied()
+        .filter(|record| record.method != AuthMethod::Handoff)
+        .collect();
+    methods.push(MethodRecord {
+        method: AuthMethod::Handoff,
+        strength: Strength::Symmetric,
+        at: now,
+    });
+    Ok(CopiedSession {
+        rows: SessionRows {
+            session,
+            token_digest: token::digest(&token),
+            methods,
+        },
+        token,
     })
 }
 

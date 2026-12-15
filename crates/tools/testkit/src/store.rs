@@ -531,18 +531,7 @@ impl UserStore for MemoryStore {
                         .count(),
                 ),
             ),
-            (
-                "pqauth_handoffs",
-                count(
-                    state
-                        .handoffs
-                        .iter()
-                        .filter(|(c, row)| {
-                            challenges(c) && state.sessions.contains_key(&row.session_id)
-                        })
-                        .count(),
-                ),
-            ),
+            ("pqauth_handoffs", count(state.handoff_count(id))),
             (
                 "pqauth_pending_email_changes",
                 count(usize::from(state.email_changes.contains_key(&id))),

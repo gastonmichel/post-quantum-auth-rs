@@ -22,6 +22,15 @@ impl State {
         Some((challenge.clone(), pending.clone()))
     }
 
+    /// Counts the handoff rows of `user` for the plan of a purge (PWL-7, STO-19).
+    pub(super) fn handoff_count(&self, user: UserId) -> usize {
+        self.handoffs
+            .values()
+            .filter_map(|row| self.sessions.get(&row.session_id))
+            .filter(|row| row.session.user_id == user)
+            .count()
+    }
+
     /// Gives `true` if `source` is a valid session of `user` at `now` (PWL-7, SES-2, STO-19).
     fn source_is_valid(&self, source: SessionId, user: UserId, now: Timestamp) -> bool {
         self.live_user(user).is_some()
