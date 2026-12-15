@@ -117,6 +117,11 @@ impl UserStore for SqliteStore {
                 Some(_) => crate::passwordless::count_purge_step_ups(self, user).await?,
                 None => 0,
             };
+            #[cfg(feature = "passwordless")]
+            let codes = match row {
+                Some(_) => crate::passwordless::count_purge_codes(self, user).await?,
+                None => 0,
+            };
             #[cfg(feature = "credentials")]
             let email_changes = match row {
                 Some(_) => crate::credentials::count_purge_email_changes(self, user).await?,
@@ -152,6 +157,8 @@ impl UserStore for SqliteStore {
                     ("pqauth_handoffs", handoffs),
                     #[cfg(feature = "passwordless")]
                     ("pqauth_pending_step_ups", step_ups),
+                    #[cfg(feature = "passwordless")]
+                    ("pqauth_second_factor_codes", codes),
                     #[cfg(feature = "credentials")]
                     ("pqauth_pending_email_changes", email_changes),
                     #[cfg(feature = "two-factor")]

@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds the email code of a sign-in by the identifier of its challenge (TFA-6, STO-15). A code\n-- of a step-up gives no row. No row if the user is deleted (STO-19, STO-20).\n-- Parameters: ? the challenge.\nSELECT f.email_normalized, f.code_mac, f.code_key_version, f.expires_at\nFROM pqauth_second_factor_codes AS f\nJOIN pqauth_challenges AS c ON c.id = f.challenge_id\nJOIN pqauth_principals AS pr ON pr.id = c.user_id\nWHERE f.challenge_id = ?\n    AND f.session_id IS NULL\n    AND pr.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "email_normalized",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_second_factor_codes",
+            "name": "email_normalized"
+          }
+        }
+      },
+      {
+        "name": "code_mac",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "pqauth_second_factor_codes",
+            "name": "code_mac"
+          }
+        }
+      },
+      {
+        "name": "code_key_version",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_second_factor_codes",
+            "name": "code_key_version"
+          }
+        }
+      },
+      {
+        "name": "expires_at",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_second_factor_codes",
+            "name": "expires_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e6e35666d3293b9947fbe32c6f597fba36838a8da57ae4d5a20138d741eabd5e"
+}

@@ -34,6 +34,13 @@ pub struct PasswordlessConfig {
     /// The path of the application page that opens the step-up link (SES-5, API-6). The link
     /// adds the query `?token=`. The default is `/reauthenticate/email`.
     pub reauthentication_page: String,
+    /// `true` to use an email code as the second factor of each user with no TOTP (TFA-6).
+    /// The default is `false`.
+    ///
+    /// The sign-in gate then asks for the code after a password or a provider. The confirmation
+    /// link of an unknown browser is also sufficient as the second factor. The code is weaker
+    /// than TOTP, because a person who controls the mailbox gets it.
+    pub second_factor: bool,
 }
 
 impl Default for PasswordlessConfig {
@@ -44,6 +51,7 @@ impl Default for PasswordlessConfig {
             allow_sign_up: false,
             sign_in_page: String::from("/sign-in/email"),
             reauthentication_page: String::from("/reauthenticate/email"),
+            second_factor: false,
         }
     }
 }

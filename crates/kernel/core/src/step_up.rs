@@ -9,11 +9,14 @@ use crate::context::Cx;
 use crate::contracts::{FactorKind, StepUpMethod, has_second_factor, step_up_offers};
 use crate::error::{AuthError, ErrorCode};
 use crate::route::Requirement;
+use crate::sessions::email_code_is_second_factor;
 
 /// Gives the methods that `user` can use at this time for a step-up to `requirement` (SES-5).
 ///
 /// The email link and the provider show only for an account with no password and no second
-/// factor. For [`Requirement::FreshSecondFactor`], the list has only second factors.
+/// factor. The email code shows only for an account with no second factor, in a session with a
+/// password or a provider (TFA-6). For [`Requirement::FreshSecondFactor`], the list has only
+/// second factors.
 ///
 /// # Errors
 ///
@@ -73,6 +76,15 @@ struct Account {
     weak: bool,
 }
 
+/// Gives `true` if the session of the request is a session of `user` in which an email code is a
+/// second factor (TFA-6).
+async fn after_other_factor(cx: &Cx<'_>, user: UserId) -> Result<bool, AuthError> {
+    match cx.session().filter(|resolved| resolved.user.id == user) {
+        Some(resolved) => email_code_is_second_factor(cx, resolved).await,
+        None => Ok(false),
+    }
+}
+
 async fn examine(
     cx: &Cx<'_>,
     user: UserId,
@@ -80,16 +92,19 @@ async fn examine(
 ) -> Result<Account, AuthError> {
     let mut methods = Vec::new();
     let second_factor = has_second_factor(cx, user).await?;
-    if second_factor {
-        for verifier in cx.auth().contracts().factor_verifiers() {
-            let method = match verifier.kind() {
-                FactorKind::Totp => StepUpMethod::Totp,
-                FactorKind::RecoveryCode => StepUpMethod::RecoveryCode,
-                _ => continue,
-            };
-            if verifier.available(cx, user).await? {
-                methods.push(method);
+    for verifier in cx.auth().contracts().factor_verifiers() {
+        let method = match verifier.kind() {
+            FactorKind::Totp if second_factor => StepUpMethod::Totp,
+            FactorKind::RecoveryCode if second_factor => StepUpMethod::RecoveryCode,
+            // TFA-6: the email code is not for a user with a second factor, and it is a second
+            // factor only after a password or a provider.
+            FactorKind::EmailCode if !second_factor && after_other_factor(cx, user).await? => {
+                StepUpMethod::EmailCode
             }
+            _ => continue,
+        };
+        if verifier.available(cx, user).await? {
+            methods.push(method);
         }
     }
     let offers = step_up_offers(cx, user).await?;

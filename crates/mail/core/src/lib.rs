@@ -17,7 +17,8 @@ use pqauth_core::mail::{
     EmailChangeApprove, EmailChangeVerify, EmailChanged, ForcedPasswordReset,
     LinkedProviderChanged, Mailer, MessageId, OrganizationInvitation, OutboundEmail,
     PasswordChanged, PasswordReset, ReauthenticationLink, RecoveryCodeUsed, SecondFactorAttempts,
-    SecondFactorChanged, SetPasswordInvitation, SignInLink, SignInLocked, VerifyEmail,
+    SecondFactorChanged, SecondFactorCode, SetPasswordInvitation, SignInLink, SignInLocked,
+    VerifyEmail,
 };
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
 
@@ -189,6 +190,10 @@ pub trait EmailRenderer: MaybeSend + MaybeSync {
     fn reauthentication_link(&self, m: &ReauthenticationLink) -> RenderedEmail {
         default_text::reauthentication_link(m)
     }
+    /// Renders a [`SecondFactorCode`] message.
+    fn second_factor_code(&self, m: &SecondFactorCode) -> RenderedEmail {
+        default_text::second_factor_code(m)
+    }
     /// Renders a [`SecondFactorChanged`] message.
     fn second_factor_changed(&self, m: &SecondFactorChanged) -> RenderedEmail {
         default_text::second_factor_changed(m)
@@ -244,6 +249,7 @@ pub fn render<R: EmailRenderer + ?Sized>(
         OutboundEmail::DeviceConfirmation(m) => renderer.device_confirmation(m),
         OutboundEmail::SignInLink(m) => renderer.sign_in_link(m),
         OutboundEmail::ReauthenticationLink(m) => renderer.reauthentication_link(m),
+        OutboundEmail::SecondFactorCode(m) => renderer.second_factor_code(m),
         OutboundEmail::SecondFactorChanged(m) => renderer.second_factor_changed(m),
         OutboundEmail::RecoveryCodeUsed(m) => renderer.recovery_code_used(m),
         OutboundEmail::SecondFactorAttempts(m) => renderer.second_factor_attempts(m),
@@ -295,6 +301,7 @@ impl Envelope {
             DeviceConfirmation,
             SignInLink,
             ReauthenticationLink,
+            SecondFactorCode,
             SecondFactorChanged,
             RecoveryCodeUsed,
             SecondFactorAttempts,
@@ -411,7 +418,7 @@ mod tests {
         }
         subjects.sort_unstable();
         subjects.dedup();
-        assert_eq!(subjects.len(), 20);
+        assert_eq!(subjects.len(), 21);
     }
 
     #[test]
@@ -428,6 +435,7 @@ mod tests {
                     | OutboundEmail::SignInLocked(_)
                     | OutboundEmail::ApiKeyExpiring(_)
                     | OutboundEmail::LinkedProviderChanged(_)
+                    | OutboundEmail::SecondFactorCode(_)
             );
             assert_eq!(
                 text.contains(&sample::link(n)),
@@ -435,7 +443,10 @@ mod tests {
                 "{}",
                 message.type_name()
             );
-            let has_code = matches!(message, OutboundEmail::SignInLink(_));
+            let has_code = matches!(
+                message,
+                OutboundEmail::SignInLink(_) | OutboundEmail::SecondFactorCode(_)
+            );
             assert_eq!(
                 text.contains(sample::CODE),
                 has_code,

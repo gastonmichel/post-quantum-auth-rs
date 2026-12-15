@@ -22,6 +22,9 @@ pub const FILE: &str = "openapi.json";
 /// Returns the text of the problem when the document cannot be made.
 pub fn generate() -> Result<String, String> {
     let ports = TestPorts::new();
+    // TFA-6: the document also has the routes that exist only with this setting.
+    let mut passwordless = PasswordlessConfig::default();
+    passwordless.second_factor = true;
     let auth = builder(&ports)
         .and_then(|builder| {
             builder
@@ -29,10 +32,7 @@ pub fn generate() -> Result<String, String> {
                     CredentialsConfig::default(),
                     ports.store.clone(),
                 ))
-                .feature(Passwordless::new(
-                    PasswordlessConfig::default(),
-                    ports.store.clone(),
-                ))
+                .feature(Passwordless::new(passwordless, ports.store.clone()))
                 .feature(TwoFactor::new(
                     TwoFactorConfig::default(),
                     ports.store.clone(),

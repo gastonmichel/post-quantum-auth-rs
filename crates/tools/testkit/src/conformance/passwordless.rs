@@ -13,7 +13,7 @@ use pqauth_core::user::User;
 use pqauth_credentials::store::{CredentialStore, StoredPassword};
 use pqauth_crypto::mac::Tag;
 use pqauth_crypto::password::PasswordHash;
-use pqauth_passwordless::store::{Handoff, PasswordlessStore, PendingEmailSignIn};
+use pqauth_passwordless::store::{Handoff, PasswordlessStore, PendingEmailSignIn, StoredCode};
 use pqauth_types::{Email, UserId};
 
 use super::ConformanceStore;
@@ -1633,6 +1633,388 @@ where
     assert_eq!(store.claim_challenge(row.id, at(2)).await, Ok(false));
 
     let row = given_step_up(store, 3, &source, 1).await;
+    let link = Challenge {
+        purpose: ChallengePurpose::PasswordReset,
+        ..challenge(4, Some(ada.id))
+    };
+    store.create_challenge(&link).await.unwrap();
+    let reset = store.complete_password_reset(link.id, ada.id, &new, at(1));
+    assert_eq!(reset.await, Ok(Some(vec![source.id])));
+    assert_eq!(store.claim_challenge(row.id, at(2)).await, Ok(false));
+}
+
+/// The email code `n` for the address `email`, open to `at(600)`.
+fn emailed_code(n: u8, email: &str) -> StoredCode {
+    StoredCode {
+        email: Email::new(email),
+        code: Tag::new(u32::from(n), [n; 32]),
+        expires_at: at(600),
+    }
+}
+
+/// Examines the number of a code that the store gives, with its address and its expiry.
+fn assert_same_code(found: &StoredCode, n: u8, email: &str) {
+    let expected = emailed_code(n, email);
+    assert_eq!(found.email, expected.email);
+    assert_eq!(found.code.version(), expected.code.version());
+    assert_eq!(found.code.as_bytes(), expected.code.as_bytes());
+    assert_eq!(found.expires_at, expected.expires_at);
+}
+
+/// Writes the code `n` of the step-up of `source`, whose user is `user{owner}@example.com`.
+async fn given_step_up_code<S>(store: &S, n: u8, source: &Session, owner: u8) -> Challenge
+where
+    S: PasswordlessStore,
+{
+    let row = Challenge {
+        secret_digest: None,
+        max_attempts: 5,
+        ..step_up_challenge(n, source.user_id)
+    };
+    let code = emailed_code(n, &format!("USER{owner}@example.com"));
+    let written = store.replace_step_up_code(&row, source.id, &code).await;
+    assert_eq!(written, Ok(true));
+    row
+}
+
+/// TFA-6, STO-12: the newest code of a sign-in replaces the earlier code. The attempt counter
+/// of the challenge stays. The code belongs to one challenge.
+pub async fn tfa_6_a_new_sign_in_code_replaces_the_earlier_code_of_the_challenge<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    for n in [1, 2] {
+        let row = challenge(n, Some(ada.id));
+        store.create_challenge(&row).await.unwrap();
+    }
+    let id = super::fixtures::challenge_id;
+    assert_eq!(store.count_failure(id(1), at(1)).await, Ok(true));
+    assert!(store.find_sign_in_code(id(1)).await.unwrap().is_none());
+    for n in [3, 4] {
+        let code = emailed_code(n, "USER1@example.com");
+        let written = store.replace_sign_in_code(id(1), ada.id, &code, at(1));
+        assert_eq!(written.await, Ok(true));
+        let found = store.find_sign_in_code(id(1)).await.unwrap().unwrap();
+        assert_same_code(&found, n, "user1@example.com");
+    }
+    assert!(store.find_sign_in_code(id(2)).await.unwrap().is_none());
+    assert_eq!(case.challenge_attempts(id(1)).await, Some(1));
+}
+
+/// TFA-6, CRY-7, STO-19: a code must have an open sign-in challenge of the user and the
+/// verified address of the user at this time. Else the batch writes nothing.
+pub async fn tfa_6_a_sign_in_code_needs_an_open_challenge_and_the_verified_address<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let eve = User {
+        email_verified_at: None,
+        ..user(3, Some("user3@example.com"))
+    };
+    store.create_user(&eve, at(0)).await.unwrap();
+    let id = super::fixtures::challenge_id;
+    let open = |n, user: &User| challenge(n, Some(user.id));
+    let device = Challenge {
+        purpose: ChallengePurpose::DeviceConfirmation,
+        ..open(3, &ada)
+    };
+    for row in [open(1, &ada), open(2, &ada), device, open(4, &eve)] {
+        store.create_challenge(&row).await.unwrap();
+    }
+    assert_eq!(store.claim_challenge(id(2), at(1)).await, Ok(true));
+    let code = emailed_code(1, "user1@example.com");
+    let written = store.replace_sign_in_code(id(1), ada.id, &code, at(1));
+    assert_eq!(written.await, Ok(true));
+
+    let refused = async |n: u8, owner: &User, email: &str, seconds: i64| {
+        let code = emailed_code(9, email);
+        let written = store.replace_sign_in_code(id(n), owner.id, &code, at(seconds));
+        assert_eq!(written.await, Ok(false), "{n} {email} {seconds}");
+    };
+    // A claimed challenge, a different purpose, an unknown challenge, an expired challenge.
+    refused(2, &ada, "user1@example.com", 1).await;
+    refused(3, &ada, "user1@example.com", 1).await;
+    refused(8, &ada, "user1@example.com", 1).await;
+    refused(1, &ada, "user1@example.com", 600).await;
+    // The challenge of a different user, a different address, an address with no verification.
+    refused(1, &bob, "user2@example.com", 1).await;
+    refused(1, &ada, "user2@example.com", 1).await;
+    refused(4, &eve, "user3@example.com", 1).await;
+    for n in [2, 3, 4, 8] {
+        assert!(store.find_sign_in_code(id(n)).await.unwrap().is_none());
+    }
+    let found = store.find_sign_in_code(id(1)).await.unwrap().unwrap();
+    assert_same_code(&found, 1, "user1@example.com");
+    case.mark_user_deleted(ada.id, at(1)).await;
+    refused(1, &ada, "user1@example.com", 1).await;
+    assert!(store.find_sign_in_code(id(1)).await.unwrap().is_none());
+}
+
+/// TFA-6, STO-3: concurrent requests of one sign-in each succeed, and one code stays.
+pub async fn tfa_6_concurrent_codes_of_one_sign_in_leave_one_code<S: ConformanceStore>(case: S)
+where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let row = challenge(1, Some(ada.id));
+    store.create_challenge(&row).await.unwrap();
+    let codes: Vec<_> = (1..=8)
+        .map(|n| emailed_code(n, "user1@example.com"))
+        .collect();
+    let calls = codes
+        .iter()
+        .map(|code| store.replace_sign_in_code(row.id, ada.id, code, at(1)))
+        .collect();
+    let results = join_all(calls).await;
+    assert!(
+        results.iter().all(|result| *result == Ok(true)),
+        "{results:?}"
+    );
+    let found = store.find_sign_in_code(row.id).await.unwrap().unwrap();
+    let n = found.code.as_bytes()[0];
+    assert_same_code(&found, n, "user1@example.com");
+}
+
+/// TFA-6, STO-12, STO-14: the cleanup of a challenge deletes its code.
+pub async fn tfa_6_the_cleanup_of_a_challenge_deletes_its_code<S: ConformanceStore>(case: S)
+where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let row = challenge(1, Some(ada.id));
+    store.create_challenge(&row).await.unwrap();
+    let code = emailed_code(1, "user1@example.com");
+    let written = store.replace_sign_in_code(row.id, ada.id, &code, at(1));
+    assert_eq!(written.await, Ok(true));
+    let source = given_session(store, 1, ada.id).await;
+    given_step_up_code(store, 2, &source, 1).await;
+
+    assert_eq!(store.delete_expired_challenges(at(600), 9).await, Ok(2));
+    assert!(store.find_sign_in_code(row.id).await.unwrap().is_none());
+    assert!(store.find_step_up_code(source.id).await.unwrap().is_none());
+    // The same challenge identifier can have a code again. Thus no earlier row stays.
+    store.create_challenge(&row).await.unwrap();
+    assert!(store.find_sign_in_code(row.id).await.unwrap().is_none());
+}
+
+/// TFA-6, SES-5: a step-up code belongs to its session. A new code ends the earlier code of
+/// the session only.
+pub async fn tfa_6_a_new_step_up_code_ends_the_earlier_code_of_the_session<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+    let other = given_session(store, 2, ada.id).await;
+    let first = given_step_up_code(store, 1, &source, 1).await;
+    let kept = given_step_up_code(store, 2, &other, 1).await;
+    let next = given_step_up_code(store, 3, &source, 1).await;
+
+    assert_eq!(store.claim_challenge(first.id, at(1)).await, Ok(false));
+    for (session, n, row) in [(&source, 3, next), (&other, 2, kept)] {
+        let (found, code) = store.find_step_up_code(session.id).await.unwrap().unwrap();
+        assert_same_challenge(&found, &row);
+        assert_same_code(&code, n, "user1@example.com");
+        // The code of a step-up is not the code of a sign-in.
+        assert!(store.find_sign_in_code(row.id).await.unwrap().is_none());
+        assert_eq!(store.claim_challenge(row.id, at(1)).await, Ok(true));
+        let (found, _) = store.find_step_up_code(session.id).await.unwrap().unwrap();
+        assert_eq!(found.consumed_at, Some(at(1)));
+    }
+}
+
+/// TFA-6, SES-5: a link and a code of one session do not end each other, and they do not find
+/// each other.
+pub async fn tfa_6_a_step_up_code_and_a_step_up_link_stay_separate<S: ConformanceStore>(case: S)
+where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+    given_step_up(store, 1, &source, 1).await;
+    assert!(store.find_step_up_code(source.id).await.unwrap().is_none());
+    given_step_up_code(store, 2, &source, 1).await;
+    given_step_up(store, 3, &source, 1).await;
+
+    assert!(store.find_step_up(&digest(3)).await.unwrap().is_some());
+    let (found, _) = store.find_step_up_code(source.id).await.unwrap().unwrap();
+    assert_eq!(found.id, super::fixtures::challenge_id(2));
+}
+
+/// TFA-6, STO-3: of concurrent requests of one session, exactly one code stays.
+pub async fn tfa_6_concurrent_step_up_codes_of_one_session_leave_one_code<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+    let calls = (1..=8)
+        .map(|n| given_step_up_code(store, n, &source, 1))
+        .collect();
+    let rows = join_all(calls).await;
+
+    let mut open = 0;
+    for row in rows {
+        let claimed = store.claim_challenge(row.id, at(1)).await;
+        open += usize::from(claimed.unwrap());
+    }
+    assert_eq!(open, 1);
+}
+
+/// TFA-6, SES-2, STO-19: a step-up code must have a valid session of the user and the verified
+/// address of the user at this time. Else the batch writes nothing, and the earlier code stays.
+pub async fn tfa_6_a_step_up_code_needs_a_valid_session_and_the_verified_address<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let eve = User {
+        email_verified_at: None,
+        ..user(3, Some("user3@example.com"))
+    };
+    store.create_user(&eve, at(0)).await.unwrap();
+    let source = given_session(store, 1, ada.id).await;
+    given_session(store, 3, eve.id).await;
+    given_step_up_code(store, 1, &source, 1).await;
+    for (n, ended) in (11..).zip(ended_sessions(ada.id)) {
+        let ended = rows(ended, n, vec![password(0)]);
+        store.create_session(&ended).await.unwrap();
+    }
+    let refused = async |n: u8, user: UserId, session: u8, email: &str| {
+        let row = Challenge {
+            created_at: at(5),
+            ..step_up_challenge(n, user)
+        };
+        let session = super::fixtures::session_id(session);
+        let code = emailed_code(n, email);
+        let written = store.replace_step_up_code(&row, session, &code).await;
+        assert_eq!(written, Ok(false), "{n}");
+        assert_eq!(case.challenge_attempts(row.id).await, None);
+    };
+    // A session past its idle limit, past its absolute limit, unknown, and of a different user.
+    refused(2, ada.id, 11, "user1@example.com").await;
+    refused(3, ada.id, 12, "user1@example.com").await;
+    refused(4, ada.id, 9, "user1@example.com").await;
+    refused(5, bob.id, 1, "user2@example.com").await;
+    // An address that the user does not have, and an address that is not verified.
+    refused(6, ada.id, 1, "user2@example.com").await;
+    refused(7, eve.id, 3, "user3@example.com").await;
+    assert!(store.find_step_up_code(source.id).await.unwrap().is_some());
+    case.mark_user_deleted(ada.id, at(1)).await;
+    refused(8, ada.id, 1, "user1@example.com").await;
+    assert!(store.find_step_up_code(source.id).await.unwrap().is_none());
+}
+
+/// TFA-6, SES-11, CRD-6, STO-19: each deny, a change of the address and a deletion of the user
+/// end the step-up code, as they end the step-up link.
+pub async fn tfa_6_a_deny_a_new_address_and_a_deletion_end_the_step_up_code<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let first = given_session(store, 1, ada.id).await;
+    let second = given_session(store, 2, bob.id).await;
+
+    let row = given_step_up_code(store, 1, &first, 1).await;
+    store.deny_email_sign_ins(ada.id, at(1)).await.unwrap();
+    assert_eq!(store.claim_challenge(row.id, at(2)).await, Ok(false));
+    let row = given_step_up_code(store, 2, &first, 1).await;
+    store.deny_sign_ins(ada.id, at(1)).await.unwrap();
+    assert_eq!(store.claim_challenge(row.id, at(2)).await, Ok(false));
+
+    let changed = given_step_up_code(store, 3, &first, 1).await;
+    let deleted = given_step_up_code(store, 4, &second, 2).await;
+    let email = Email::new("new@example.com");
+    let set = store.set_user_email(ada.id, &email, at(1)).await;
+    assert!(set.unwrap().is_some());
+    assert_eq!(store.delete_user(bob.id, at(1)).await, Ok(true));
+    // A restore does not open the code again.
+    assert_eq!(store.restore_user(bob.id).await, Ok(true));
+    for row in [changed, deleted] {
+        assert_eq!(store.claim_challenge(row.id, at(2)).await, Ok(false));
+    }
+}
+
+/// STO-2, STO-14, STO-19: the plan of a purge counts the code of a sign-in and the code of a
+/// step-up of the deleted user. A delete of the session deletes its row.
+pub async fn sto_19_count_purge_counts_the_second_factor_codes_of_a_deleted_user<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    for (n, owner, address) in [(1, ada.id, 1), (2, ada.id, 1), (3, bob.id, 2)] {
+        let source = given_session(store, n, owner).await;
+        given_step_up_code(store, n, &source, address).await;
+    }
+    let row = challenge(4, Some(ada.id));
+    store.create_challenge(&row).await.unwrap();
+    let code = emailed_code(4, "user1@example.com");
+    let written = store.replace_sign_in_code(row.id, ada.id, &code, at(1));
+    assert_eq!(written.await, Ok(true));
+    let revoked = super::fixtures::session_id(2);
+    assert_eq!(store.delete_session(ada.id, revoked).await, Ok(true));
+    case.mark_user_deleted(ada.id, at(1)).await;
+
+    let plan = store.count_purge(ada.id).await.unwrap().unwrap();
+    let counted = plan
+        .iter()
+        .find(|rows| rows.table == "pqauth_second_factor_codes");
+    assert_eq!(counted.map(|rows| rows.rows), Some(2), "{plan:?}");
+}
+
+/// TFA-6, CRD-5, CRD-6: a password change and a first password end the step-up code of the
+/// session that the batch keeps. A reset ends the code too.
+pub async fn tfa_6_each_password_batch_ends_the_step_up_code<S: ConformanceStore>(case: S)
+where
+    S::Store: PasswordlessStore + CredentialStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+
+    let row = given_step_up_code(store, 1, &source, 1).await;
+    let (old, new) = (old_password(), new_password());
+    let first = store.complete_first_password(ada.id, &old, Some(source.id));
+    assert_eq!(first.await, Ok(Vec::new()));
+    assert_eq!(store.claim_challenge(row.id, at(2)).await, Ok(false));
+
+    let row = given_step_up_code(store, 2, &source, 1).await;
+    let changed = store.complete_password_change(ada.id, &old.hash, &new, Some(source.id));
+    assert_eq!(changed.await, Ok(Some(Vec::new())));
+    assert_eq!(store.claim_challenge(row.id, at(2)).await, Ok(false));
+
+    let row = given_step_up_code(store, 3, &source, 1).await;
     let link = Challenge {
         purpose: ChallengePurpose::PasswordReset,
         ..challenge(4, Some(ada.id))

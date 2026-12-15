@@ -186,6 +186,16 @@ pqauth_testkit::passwordless_conformance! { harness;
     #[test] fn ses_5_ses_11_a_deny_ends_the_step_up_link_and_keeps_the_session;
     #[test] fn ses_5_a_change_of_the_address_and_a_deletion_end_the_step_up_link;
     #[test] fn sto_19_count_purge_counts_the_step_up_links_of_a_deleted_user;
+    #[test] fn tfa_6_a_new_sign_in_code_replaces_the_earlier_code_of_the_challenge;
+    #[test] fn tfa_6_a_sign_in_code_needs_an_open_challenge_and_the_verified_address;
+    #[test] fn tfa_6_concurrent_codes_of_one_sign_in_leave_one_code;
+    #[test] fn tfa_6_the_cleanup_of_a_challenge_deletes_its_code;
+    #[test] fn tfa_6_a_new_step_up_code_ends_the_earlier_code_of_the_session;
+    #[test] fn tfa_6_a_step_up_code_and_a_step_up_link_stay_separate;
+    #[test] fn tfa_6_concurrent_step_up_codes_of_one_session_leave_one_code;
+    #[test] fn tfa_6_a_step_up_code_needs_a_valid_session_and_the_verified_address;
+    #[test] fn tfa_6_a_deny_a_new_address_and_a_deletion_end_the_step_up_code;
+    #[test] fn sto_19_count_purge_counts_the_second_factor_codes_of_a_deleted_user;
 }
 
 pqauth_testkit::handoff_password_conformance! { harness;
@@ -193,6 +203,7 @@ pqauth_testkit::handoff_password_conformance! { harness;
     #[test] fn pwl_7_a_first_password_closes_the_code_of_the_kept_session;
     #[test] fn pwl_7_a_password_reset_closes_the_code_of_the_user;
     #[test] fn ses_5_each_password_batch_ends_the_step_up_link;
+    #[test] fn tfa_6_each_password_batch_ends_the_step_up_code;
 }
 
 pqauth_testkit::two_factor_conformance! { harness;

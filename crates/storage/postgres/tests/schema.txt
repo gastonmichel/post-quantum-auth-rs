@@ -104,6 +104,12 @@ column pqauth_recovery_codes.mac bytea not null default none
 column pqauth_recovery_codes.mac_key_version bigint not null default none
 column pqauth_recovery_codes.used_at timestamp with time zone null default none
 column pqauth_recovery_codes.user_id uuid not null default none
+column pqauth_second_factor_codes.challenge_id uuid not null default none
+column pqauth_second_factor_codes.code_key_version bigint not null default none
+column pqauth_second_factor_codes.code_mac bytea not null default none
+column pqauth_second_factor_codes.email_normalized text not null default none
+column pqauth_second_factor_codes.expires_at timestamp with time zone not null default none
+column pqauth_second_factor_codes.session_id uuid null default none
 column pqauth_session_methods.at timestamp with time zone not null default none
 column pqauth_session_methods.method text not null default none
 column pqauth_session_methods.session_id uuid not null default none
@@ -231,6 +237,12 @@ constraint pqauth_recovery_codes.pqauth_recovery_codes_mac_key_version_check CHE
 constraint pqauth_recovery_codes.pqauth_recovery_codes_mac_key_version_mac_key UNIQUE (mac_key_version, mac)
 constraint pqauth_recovery_codes.pqauth_recovery_codes_pkey PRIMARY KEY (id)
 constraint pqauth_recovery_codes.pqauth_recovery_codes_user_id_fkey FOREIGN KEY (user_id) REFERENCES pqauth_users(id) ON DELETE CASCADE
+constraint pqauth_second_factor_codes.pqauth_second_factor_codes_challenge_id_fkey FOREIGN KEY (challenge_id) REFERENCES pqauth_challenges(id) ON DELETE CASCADE
+constraint pqauth_second_factor_codes.pqauth_second_factor_codes_code_key_version_check CHECK ((code_key_version >= 0))
+constraint pqauth_second_factor_codes.pqauth_second_factor_codes_code_mac_check CHECK ((octet_length(code_mac) = 32))
+constraint pqauth_second_factor_codes.pqauth_second_factor_codes_pkey PRIMARY KEY (challenge_id)
+constraint pqauth_second_factor_codes.pqauth_second_factor_codes_session_id_fkey FOREIGN KEY (session_id) REFERENCES pqauth_sessions(id) ON DELETE CASCADE
+constraint pqauth_second_factor_codes.pqauth_second_factor_codes_session_id_key UNIQUE (session_id)
 constraint pqauth_session_methods.pqauth_session_methods_method_check CHECK ((method = ANY (ARRAY['password'::text, 'totp'::text, 'recovery_code'::text, 'email_code'::text, 'email_link'::text, 'provider'::text, 'handoff'::text])))
 constraint pqauth_session_methods.pqauth_session_methods_pkey PRIMARY KEY (session_id, method)
 constraint pqauth_session_methods.pqauth_session_methods_session_id_fkey FOREIGN KEY (session_id) REFERENCES pqauth_sessions(id) ON DELETE CASCADE
@@ -309,6 +321,8 @@ index CREATE UNIQUE INDEX pqauth_principals_id_kind_key ON pqauth_principals USI
 index CREATE UNIQUE INDEX pqauth_principals_pkey ON pqauth_principals USING btree (id)
 index CREATE UNIQUE INDEX pqauth_recovery_codes_mac_key_version_mac_key ON pqauth_recovery_codes USING btree (mac_key_version, mac)
 index CREATE UNIQUE INDEX pqauth_recovery_codes_pkey ON pqauth_recovery_codes USING btree (id)
+index CREATE UNIQUE INDEX pqauth_second_factor_codes_pkey ON pqauth_second_factor_codes USING btree (challenge_id)
+index CREATE UNIQUE INDEX pqauth_second_factor_codes_session_id_key ON pqauth_second_factor_codes USING btree (session_id)
 index CREATE UNIQUE INDEX pqauth_session_methods_pkey ON pqauth_session_methods USING btree (session_id, method)
 index CREATE UNIQUE INDEX pqauth_sessions_pkey ON pqauth_sessions USING btree (id)
 index CREATE UNIQUE INDEX pqauth_sessions_token_digest_key ON pqauth_sessions USING btree (token_digest)

@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks the sign-in challenge of a new email code, only if it is open and if its user still has\n-- the verified address (TFA-6, STO-19, STO-20). The batch of replace_sign_in_code runs it\n-- first. The locks of the principal and of the user row come before the lock of the challenge\n-- (STO-3). Thus a change of the address and this batch run one after the other.\n-- Parameters: $1 the challenge, $2 the user, $3 the time now, $4 the lowercase address.\nSELECT c.id\nFROM pqauth_principals AS pr\nJOIN pqauth_users AS u ON u.id = pr.id\nJOIN pqauth_challenges AS c ON c.user_id = u.id\nWHERE pr.id = $2\n    AND pr.deleted_at IS NULL\n    AND u.email_normalized = $4\n    AND u.email_verified_at IS NOT NULL\n    AND c.id = $1\n    AND c.purpose = 'sign_in_pending'\n    AND c.consumed_at IS NULL\n    AND c.expires_at > $3\nFOR SHARE OF pr, u FOR NO KEY UPDATE OF c\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "73427d1222390a312b242e62179f4892b4821e647e7a7afaa3d23ed76a540c6a"
+}

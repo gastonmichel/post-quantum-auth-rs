@@ -22,6 +22,8 @@ http.workspace = true
 pqauth-credentials.workspace = true
 pqauth-http = { path = "../../kernel/http" }
 pqauth-testkit.workspace = true
+# The tests of the email code have a user with TOTP (TFA-6).
+pqauth-two-factor.workspace = true
 
 [lints]
 workspace = true

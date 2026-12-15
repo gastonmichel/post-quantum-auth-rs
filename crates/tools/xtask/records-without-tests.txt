@@ -74,4 +74,3 @@ PWL-4 not yet implemented: issue 40
 TOK-4 not yet implemented: issue 10
 AKY-1 not yet implemented: issue 42
 AKY-3 not yet implemented: issue 42
-TFA-6 not yet implemented: issue 41
