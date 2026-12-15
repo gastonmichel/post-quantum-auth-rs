@@ -452,7 +452,7 @@ mod session_write {
             assert_eq!(write.await.unwrap(), Ok(()));
             assert_eq!(reset.await.unwrap(), Ok(Some(2)));
             let sessions = world.store.list_sessions(world.user, at(5)).await.unwrap();
-            assert!(sessions.is_empty());
+            assert_eq!(sessions, []);
         });
     }
 
