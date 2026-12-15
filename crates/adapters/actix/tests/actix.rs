@@ -1,0 +1,915 @@
+//! The actix-web adapter: the scope helper, the middleware, the extractors and their rejections (ADP-4, ADP-8).
+//!
+//! The tests use `actix_web::test`. They open no socket, and the fake ports of
+//! `pqauth-testkit` give the clock and the entropy.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use core::net::SocketAddr;
+use core::time::Duration;
+
+use actix_web::dev::Service as _;
+use actix_web::test::{self, TestRequest};
+use actix_web::{App, HttpMessage as _, web};
+use pqauth_core::session::{
+    ResolvedSession, Session as SessionRow, SessionRows, SessionStore as _,
+};
+use pqauth_core::user::User;
+use pqauth_core::{Auth, Caller, Cx};
+use pqauth_crypto::token::{self, SecretToken, TokenKind};
+use pqauth_http::{AuthService, ClientAddressSource, PeerAddress, TrustedProxies};
+use pqauth_testkit::{TestPorts, fixtures, now_or_never};
+use pqauth_types::{Email, Secret, SessionId, Timestamp};
+
+const CLIENT: &str = "192.0.2.10";
+const TOKEN: &str = "pqs_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+struct World {
+    ports: TestPorts,
+    auth: Auth,
+    service: AuthService,
+}
+
+impl World {
+    fn new(source: ClientAddressSource) -> Self {
+        let ports = TestPorts::new();
+        let auth = pqauth_testkit::builder(&ports).unwrap().build().unwrap();
+        let service = AuthService::builder(auth.clone())
+            .client_address(source)
+            .build()
+            .unwrap();
+        Self {
+            ports,
+            auth,
+            service,
+        }
+    }
+
+    fn start() -> Timestamp {
+        Timestamp::from_unix_micros(i64::try_from(fixtures::START.as_micros()).unwrap()).unwrap()
+    }
+
+    /// Writes a user with a session for [`TOKEN`], and gives the session that the kernel resolves.
+    fn session(&self) -> ResolvedSession {
+        self.session_with(false)
+    }
+
+    /// Does the work of [`World::session`]. `persistent` tells if the session is persistent (SES-2).
+    fn session_with(&self, persistent: bool) -> ResolvedSession {
+        let now = Self::start();
+        let user = fixtures::user_id(1);
+        self.ports.store.insert_user(User {
+            id: user,
+            email: Some(Email::new("user1@example.com")),
+            email_verified_at: Some(now),
+            name: None,
+        });
+        let token = SecretToken::parse(TokenKind::Session, TOKEN).unwrap();
+        let rows = SessionRows {
+            session: SessionRow {
+                id: SessionId::new(now, [1; 10]).unwrap(),
+                user_id: user,
+                created_at: now,
+                last_seen_at: now,
+                idle_expires_at: Timestamp::from_unix_micros(now.unix_micros() + 3_600_000_000)
+                    .unwrap(),
+                absolute_expires_at: Timestamp::from_unix_micros(now.unix_micros() + 7_200_000_000)
+                    .unwrap(),
+                authenticated_at: now,
+                assurance: 1,
+                fresh_assurance: 1,
+                classical: false,
+                persistent,
+                ip: None,
+                user_agent: None,
+            },
+            token_digest: token::digest(&token),
+            methods: Vec::new(),
+        };
+        now_or_never(self.ports.store.create_session(&rows))
+            .unwrap()
+            .unwrap();
+        let caller = Caller {
+            credential: Some(Secret::new(TOKEN.to_owned())),
+            ..Caller::default()
+        };
+        let cx = now_or_never(Cx::resolve(&self.auth, caller))
+            .unwrap()
+            .unwrap();
+        cx.session().unwrap().clone()
+    }
+
+    fn advance(&self, by: Duration) {
+        self.ports.clock.advance(by);
+    }
+}
+
+/// Gives an `App` that puts `$value` in the extensions of each request.
+///
+/// The session middleware and the application use the request extensions in this way.
+macro_rules! storing {
+    ($value:expr) => {{
+        let value = $value;
+        App::new().wrap_fn(move |request, service| {
+            request.extensions_mut().insert(value.clone());
+            service.call(request)
+        })
+    }};
+}
+
+/// The status, the headers (sorted) and the body of a response.
+type Reply = (u16, Vec<(String, String)>, Vec<u8>);
+
+/// Sends `request` to the application `app` and gives the reply.
+///
+/// Each future is ready at the first poll: the fake ports answer at once.
+macro_rules! send {
+    ($app:expr, $request:expr) => {{
+        let app = now_or_never(test::init_service($app)).unwrap();
+        let response = now_or_never(test::call_service(&app, $request.to_request())).unwrap();
+        let status = response.status().as_u16();
+        let mut headers: Vec<(String, String)> = response
+            .headers()
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_owned()))
+            .collect();
+        headers.sort();
+        let body = now_or_never(test::read_body(response)).unwrap();
+        let reply: Reply = (status, headers, body.to_vec());
+        reply
+    }};
+}
+
+fn peer(address: &str) -> SocketAddr {
+    SocketAddr::new(address.parse().unwrap(), 50_000)
+}
+
+/// Gives a request for `path` from the peer [`CLIENT`].
+fn request(path: &str) -> TestRequest {
+    TestRequest::get()
+        .uri(path)
+        .insert_header(("x-request-id", "req_actix"))
+        .peer_addr(peer(CLIENT))
+}
+
+/// Gives the reply of the route `path` of the service, with no adapter.
+fn route(world: &World, path: &str) -> Reply {
+    let mut request = http::Request::builder()
+        .uri(path)
+        .header("x-request-id", "req_actix")
+        .body(pqauth_http::Buffered::empty())
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(pqauth_http::PeerAddress(CLIENT.parse().unwrap()));
+    let response = now_or_never(world.service.handle(request)).unwrap();
+    let (parts, body) = response.into_parts();
+    let mut headers: Vec<(String, String)> = parts
+        .headers
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_owned()))
+        .collect();
+    headers.sort();
+    (parts.status.as_u16(), headers, body.bytes().to_vec())
+}
+
+fn code(body: &[u8]) -> String {
+    let json: serde_json::Value = serde_json::from_slice(body).unwrap();
+    json["code"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn adp_4_the_scope_helper_mounts_the_routes_under_the_scope_path() {
+    let world = World::new(ClientAddressSource::Socket);
+    let app = App::new().service(pqauth_actix::scope("/auth", world.service.clone()));
+    let mounted = send!(app, request("/auth/v1/devices"));
+    assert_eq!(mounted.0, 401);
+    assert_eq!(code(&mounted.2), "unauthenticated");
+    assert_eq!(mounted, route(&world, "/v1/devices"));
+}
+
+/// Gives the routes of an application with the extractors, as ADP-4 shows them.
+///
+/// The extractors get the [`AuthService`] from the app data `web::Data<AuthService>`.
+fn app(world: &World) -> impl FnOnce(&mut web::ServiceConfig) + use<> {
+    async fn session(session: pqauth_actix::Session) -> String {
+        session.0.user.id.to_string()
+    }
+    async fn optional(session: pqauth_actix::OptionalSession) -> String {
+        session
+            .0
+            .map_or_else(String::new, |s| s.user.id.to_string())
+    }
+    async fn fresh(_: pqauth_actix::Fresh, session: pqauth_actix::Session) -> String {
+        session.0.user.id.to_string()
+    }
+    async fn address(address: pqauth_actix::ClientAddress) -> String {
+        address.0.map_or_else(String::new, |a| a.to_string())
+    }
+    let service = world.service.clone();
+    move |config| {
+        config
+            .app_data(web::Data::new(service))
+            .route("/session", web::get().to(session))
+            .route("/optional", web::get().to(optional))
+            .route("/fresh", web::get().to(fresh))
+            .route("/address", web::get().to(address));
+    }
+}
+
+#[test]
+fn adp_4_a_rejection_of_an_extractor_is_the_problem_document_of_a_route() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/v1/devices");
+    assert_eq!(code(&expected.2), "unauthenticated");
+    assert_eq!(
+        send!(App::new().configure(app(&world)), request("/session")),
+        expected
+    );
+    assert_eq!(
+        send!(App::new().configure(app(&world)), request("/fresh")),
+        expected
+    );
+}
+
+#[test]
+fn adp_4_the_session_extractors_give_the_session_that_the_middleware_stored() {
+    let world = World::new(ClientAddressSource::Socket);
+    let user = fixtures::user_id(1).to_string();
+    let session = world.session();
+    let (status, _, body) = send!(
+        storing!(session.clone()).configure(app(&world)),
+        request("/session")
+    );
+    assert_eq!((status, body), (200, user.clone().into_bytes()));
+    let (status, _, body) = send!(
+        storing!(session).configure(app(&world)),
+        request("/optional")
+    );
+    assert_eq!((status, body), (200, user.into_bytes()));
+    let (status, _, body) = send!(App::new().configure(app(&world)), request("/optional"));
+    assert_eq!((status, body), (200, Vec::new()));
+}
+
+#[test]
+fn adp_4_fresh_rejects_a_session_that_is_not_fresh_with_the_problem_of_a_route() {
+    let world = World::new(ClientAddressSource::Socket);
+    let session = world.session();
+    let (status, _, _) = send!(
+        storing!(session.clone()).configure(app(&world)),
+        request("/fresh")
+    );
+    assert_eq!(status, 200);
+    world.advance(Duration::from_mins(16));
+    let (status, headers, body) =
+        send!(storing!(session).configure(app(&world)), request("/fresh"));
+    assert_eq!(status, 403);
+    assert_eq!(code(&body), "reauthentication_required");
+    assert!(headers.contains(&(
+        "content-type".to_owned(),
+        "application/problem+json".to_owned()
+    )));
+}
+
+/// Gives the text that the route `/address` of [`app`] returns for `request`.
+fn address_of(world: &World, request: TestRequest) -> String {
+    let (_, _, body) = send!(App::new().configure(app(world)), request);
+    String::from_utf8(body).unwrap()
+}
+
+#[test]
+fn adp_8_the_address_extractor_trusts_a_proxy_header_only_by_configuration() {
+    let forwarded = |world: &World, from: &str| {
+        let request = request("/address")
+            .insert_header(("x-forwarded-for", "203.0.113.9"))
+            .peer_addr(peer(from));
+        address_of(world, request)
+    };
+    let socket = World::new(ClientAddressSource::Socket);
+    assert_eq!(forwarded(&socket, "10.0.0.1"), "10.0.0.1");
+    let proxies = TrustedProxies::new(["10.0.0.0/8"]).unwrap();
+    let behind = World::new(ClientAddressSource::Proxies(proxies));
+    assert_eq!(forwarded(&behind, "10.0.0.1"), "203.0.113.9");
+    assert_eq!(forwarded(&behind, CLIENT), CLIENT);
+}
+
+/// Gives a request for `path` with no socket peer address.
+fn no_peer(path: &str) -> TestRequest {
+    TestRequest::get()
+        .uri(path)
+        .insert_header(("x-request-id", "req_actix"))
+}
+
+#[test]
+fn adp_8_with_no_peer_address_the_adapter_reads_the_peer_address_of_the_application() {
+    let world = World::new(ClientAddressSource::Socket);
+    let set = PeerAddress("198.51.100.7".parse().unwrap());
+    let (_, _, body) = send!(storing!(set).configure(app(&world)), no_peer("/address"));
+    assert_eq!(String::from_utf8(body).unwrap(), "198.51.100.7");
+    let scope = storing!(set).service(pqauth_actix::scope("/auth", world.service.clone()));
+    let (status, _, body) = send!(scope, no_peer("/auth/v1/devices"));
+    assert_eq!(status, 401);
+    assert_eq!(code(&body), "unauthenticated");
+}
+
+#[test]
+fn adp_8_with_no_peer_address_there_is_no_client_address() {
+    let world = World::new(ClientAddressSource::Socket);
+    assert_eq!(address_of(&world, no_peer("/address")), "");
+    let scope = App::new().service(pqauth_actix::scope("/auth", world.service.clone()));
+    let (status, _, body) = send!(scope, no_peer("/auth/v1/devices"));
+    assert_eq!(status, 400);
+    assert_eq!(code(&body), "validation_failed");
+}
+
+#[test]
+fn adp_8_the_socket_peer_address_wins_over_a_peer_address_that_the_application_set() {
+    let world = World::new(ClientAddressSource::Socket);
+    let set = PeerAddress(CLIENT.parse().unwrap());
+    let request = request("/address").peer_addr(peer("198.51.100.7"));
+    let (_, _, body) = send!(storing!(set).configure(app(&world)), request);
+    assert_eq!(String::from_utf8(body).unwrap(), "198.51.100.7");
+}
+
+/// Gives a request for `path` with the session cookie of [`TOKEN`].
+fn with_cookie(path: &str) -> TestRequest {
+    request(path).insert_header(("cookie", format!("__Host-pqauth.session={TOKEN}")))
+}
+
+/// Gives an `App` with the session middleware of `world`, as ADP-4 shows it.
+fn with_middleware(
+    world: &World,
+) -> App<
+    impl actix_web::dev::ServiceFactory<
+        actix_web::dev::ServiceRequest,
+        Config = (),
+        Response = actix_web::dev::ServiceResponse<impl actix_web::body::MessageBody + use<>>,
+        Error = actix_web::Error,
+        InitError = (),
+    > + use<>,
+> {
+    App::new()
+        .wrap(pqauth_actix::middleware(world.service.clone()))
+        .configure(app(world))
+}
+
+#[test]
+fn adp_4_the_middleware_gives_the_session_of_the_cookie_to_the_session_extractor() {
+    let world = World::new(ClientAddressSource::Socket);
+    world.session();
+    let (status, _, body) = send!(with_middleware(&world), with_cookie("/session"));
+    let user = fixtures::user_id(1).to_string();
+    assert_eq!((status, body), (200, user.into_bytes()));
+}
+
+#[test]
+fn adp_4_with_the_middleware_and_no_cookie_the_session_extractor_gives_the_401_problem() {
+    let world = World::new(ClientAddressSource::Socket);
+    world.session();
+    let expected = route(&world, "/v1/devices");
+    assert_eq!(code(&expected.2), "unauthenticated");
+    assert_eq!(
+        send!(with_middleware(&world), request("/session")),
+        expected
+    );
+}
+
+#[test]
+fn adp_4_with_the_middleware_fresh_rejects_an_old_session_with_the_403_problem() {
+    let world = World::new(ClientAddressSource::Socket);
+    world.session();
+    let (status, _, _) = send!(with_middleware(&world), with_cookie("/fresh"));
+    assert_eq!(status, 200);
+    world.advance(Duration::from_mins(16));
+    let (status, _, body) = send!(with_middleware(&world), with_cookie("/fresh"));
+    assert_eq!(status, 403);
+    assert_eq!(code(&body), "reauthentication_required");
+}
+
+/// Gives a cross-site `POST` request for `path` with the session cookie of [`TOKEN`] (API-5).
+fn cross_site_post(path: &str) -> TestRequest {
+    with_cookie(path)
+        .method(actix_web::http::Method::POST)
+        .insert_header(("origin", "https://evil.example"))
+        .insert_header(("sec-fetch-site", "cross-site"))
+}
+
+#[test]
+fn adp_1_after_a_failed_cross_site_check_the_session_extractors_give_origin_not_allowed() {
+    async fn session(session: pqauth_actix::Session) -> String {
+        session.0.user.id.to_string()
+    }
+    async fn optional(session: pqauth_actix::OptionalSession) -> String {
+        session
+            .0
+            .map_or_else(String::new, |s| s.user.id.to_string())
+    }
+    async fn fresh(_: pqauth_actix::Fresh) -> &'static str {
+        "fresh"
+    }
+    let world = World::new(ClientAddressSource::Socket);
+    world.session();
+    let app = || {
+        App::new()
+            .wrap(pqauth_actix::middleware(world.service.clone()))
+            .app_data(web::Data::new(world.service.clone()))
+            .route("/session", web::post().to(session))
+            .route("/optional", web::post().to(optional))
+            .route("/fresh", web::post().to(fresh))
+    };
+    let mut sign_out = http::Request::builder()
+        .method("DELETE")
+        .uri("/v1/session")
+        .header("x-request-id", "req_actix")
+        .header("cookie", format!("__Host-pqauth.session={TOKEN}"))
+        .header("origin", "https://evil.example")
+        .header("sec-fetch-site", "cross-site")
+        .body(pqauth_http::Buffered::empty())
+        .unwrap();
+    sign_out
+        .extensions_mut()
+        .insert(PeerAddress(CLIENT.parse().unwrap()));
+    let response = now_or_never(world.service.handle(sign_out)).unwrap();
+    assert_eq!(response.status().as_u16(), 403);
+    let expected = response.into_body().bytes().to_vec();
+    assert_eq!(code(&expected), "origin_not_allowed");
+    let (status, _, body) = send!(app(), cross_site_post("/session"));
+    assert_eq!((status, body), (403, expected.clone()));
+    let (status, _, body) = send!(app(), cross_site_post("/fresh"));
+    assert_eq!((status, body), (403, expected));
+    let (status, _, body) = send!(app(), cross_site_post("/optional"));
+    assert_eq!((status, body), (200, Vec::new()));
+}
+
+/// Gives the `Set-Cookie` headers of `reply`.
+fn set_cookies(reply: &Reply) -> Vec<&str> {
+    reply
+        .1
+        .iter()
+        .filter(|(name, _)| name == "set-cookie")
+        .map(|(_, value)| value.as_str())
+        .collect()
+}
+
+#[test]
+fn ses_1_the_middleware_clears_a_session_cookie_that_gives_no_session() {
+    let world = World::new(ClientAddressSource::Socket);
+    let reply = send!(with_middleware(&world), with_cookie("/optional"));
+    assert_eq!((reply.0, reply.2.clone()), (200, Vec::new()));
+    let cookies = set_cookies(&reply);
+    assert_eq!(cookies.len(), 1);
+    assert!(cookies[0].starts_with("__Host-pqauth.session=;"));
+    assert!(cookies[0].contains("Max-Age=0"));
+}
+
+#[test]
+fn ses_2_the_middleware_does_not_change_the_session_cookie_that_a_route_sets() {
+    async fn sets_cookie() -> actix_web::HttpResponse {
+        actix_web::HttpResponse::Ok()
+            .append_header(("set-cookie", "other=1; Path=/"))
+            .append_header((
+                "set-cookie",
+                "__Host-pqauth.session=pqs_new; Path=/; Secure",
+            ))
+            .finish()
+    }
+    let world = World::new(ClientAddressSource::Socket);
+    let app = App::new()
+        .wrap(pqauth_actix::middleware(world.service.clone()))
+        .route("/sign-in", web::get().to(sets_cookie));
+    let reply = send!(app, with_cookie("/sign-in"));
+    assert_eq!(reply.0, 200);
+    assert_eq!(
+        set_cookies(&reply),
+        vec![
+            "__Host-pqauth.session=pqs_new; Path=/; Secure",
+            "other=1; Path=/"
+        ]
+    );
+}
+
+#[test]
+fn adp_1_a_failure_of_the_resolve_gives_the_problem_of_a_route_and_does_not_call_the_route() {
+    async fn not_called() -> actix_web::HttpResponse {
+        panic!("the middleware called the route")
+    }
+    let world = World::new(ClientAddressSource::Socket);
+    world.session();
+    // A clock after the last valid timestamp: the kernel cannot resolve the session.
+    world.advance(Duration::from_hours(400 * 365 * 24 * 1000));
+    let app = App::new()
+        .wrap(pqauth_actix::middleware(world.service.clone()))
+        .route("/api/me", web::get().to(not_called));
+    let (status, headers, body) = send!(app, with_cookie("/api/me"));
+    assert_eq!(status, 500);
+    assert_eq!(code(&body), "internal");
+    assert!(headers.contains(&(
+        "content-type".to_owned(),
+        "application/problem+json".to_owned()
+    )));
+}
+
+#[test]
+fn adp_4_the_scope_stops_at_a_payload_that_is_larger_than_the_body_limit_of_the_service() {
+    let world = World::new(ClientAddressSource::Socket);
+    let limit = world.service.body_limit();
+    let post = |size: usize| {
+        request("/auth/v1/devices")
+            .method(actix_web::http::Method::POST)
+            .insert_header(("content-type", "application/json"))
+            .set_payload(vec![b' '; size])
+    };
+    let scope = || App::new().service(pqauth_actix::scope("/auth", world.service.clone()));
+    let (status, headers, body) = send!(scope(), post(limit + 1));
+    assert_eq!(status, 413);
+    assert_eq!(code(&body), "malformed_request");
+    assert!(headers.contains(&(
+        "content-type".to_owned(),
+        "application/problem+json".to_owned()
+    )));
+    let (status, _, _) = send!(scope(), post(limit));
+    assert_ne!(status, 413);
+}
+
+#[test]
+fn adp_4_the_scope_gives_the_raw_path_and_the_raw_query_to_the_service() {
+    let world = World::new(ClientAddressSource::Socket);
+    let scope = || App::new().service(pqauth_actix::scope("/auth", world.service.clone()));
+    for path in [
+        "/v1/devices%3Fextra",
+        "/v1/devices%23extra",
+        "/v1/%64evices",
+        "/v1/devices?extra=%3F",
+    ] {
+        let expected = route(&world, path);
+        assert_eq!(
+            send!(scope(), request(&format!("/auth{path}"))),
+            expected,
+            "{path}"
+        );
+    }
+    assert_eq!(code(&route(&world, "/v1/%64evices").2), "not_found");
+}
+
+#[test]
+fn adp_4_a_nested_scope_and_a_scope_at_the_root_give_the_raw_path_to_the_service() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/v1/%64evices");
+    assert_eq!(code(&expected.2), "not_found");
+    let nested = App::new()
+        .service(web::scope("/api").service(pqauth_actix::scope("/auth", world.service.clone())));
+    assert_eq!(send!(nested, request("/api/auth/v1/%64evices")), expected);
+    let root = App::new().service(pqauth_actix::scope("", world.service.clone()));
+    assert_eq!(send!(root, request("/v1/%64evices")), expected);
+    let root = App::new().service(pqauth_actix::scope("", world.service.clone()));
+    assert_eq!(
+        send!(root, request("/v1/devices")),
+        route(&world, "/v1/devices")
+    );
+}
+
+#[test]
+fn adp_4_a_scope_prefix_with_an_escape_gives_the_response_of_a_route_that_does_not_exist() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/no-such-route");
+    assert_eq!(code(&expected.2), "not_found");
+    let scope = App::new().service(pqauth_actix::scope("/auth", world.service.clone()));
+    assert_eq!(send!(scope, request("/%61uth/v1/devices")), expected);
+}
+
+/// Gives the routes `POST /session`, `POST /optional` and `POST /fresh` with the session extractors.
+fn post_routes(world: &World) -> impl FnOnce(&mut web::ServiceConfig) + use<> {
+    async fn session(session: pqauth_actix::Session) -> String {
+        session.0.user.id.to_string()
+    }
+    async fn optional(session: pqauth_actix::OptionalSession) -> String {
+        session
+            .0
+            .map_or_else(String::new, |s| s.user.id.to_string())
+    }
+    async fn fresh(_: pqauth_actix::Fresh) -> &'static str {
+        "fresh"
+    }
+    let service = world.service.clone();
+    move |config| {
+        config
+            .app_data(web::Data::new(service))
+            .route("/session", web::post().to(session))
+            .route("/optional", web::post().to(optional))
+            .route("/fresh", web::post().to(fresh));
+    }
+}
+
+#[test]
+fn adp_1_the_middleware_removes_a_session_that_an_outer_middleware_stored() {
+    let world = World::new(ClientAddressSource::Socket);
+    let session = world.session();
+    // The outer middleware of the application stores a session before the session middleware.
+    let app = || {
+        let session = session.clone();
+        App::new()
+            .wrap(pqauth_actix::middleware(world.service.clone()))
+            .wrap_fn(move |request, service| {
+                request.extensions_mut().insert(session.clone());
+                service.call(request)
+            })
+            .configure(post_routes(&world))
+    };
+    let (status, _, body) = send!(app(), cross_site_post("/session"));
+    assert_eq!(
+        (status, code(&body)),
+        (403, "origin_not_allowed".to_owned())
+    );
+    let (status, _, body) = send!(app(), cross_site_post("/fresh"));
+    assert_eq!(
+        (status, code(&body)),
+        (403, "origin_not_allowed".to_owned())
+    );
+    let (status, _, body) = send!(app(), cross_site_post("/optional"));
+    assert_eq!((status, body), (200, Vec::new()));
+}
+
+#[test]
+fn adp_1_the_middleware_removes_an_origin_refusal_that_an_outer_middleware_stored() {
+    let world = World::new(ClientAddressSource::Socket);
+    world.session();
+    // The outer session middleware refuses the cross-site request. Then the
+    // application removes the credential and the headers of the cross-site check.
+    let app = App::new()
+        .wrap(pqauth_actix::middleware(world.service.clone()))
+        .wrap_fn(|mut request, service| {
+            for name in ["cookie", "origin", "sec-fetch-site"] {
+                request.headers_mut().remove(name);
+            }
+            service.call(request)
+        })
+        .wrap(pqauth_actix::middleware(world.service.clone()))
+        .configure(post_routes(&world));
+    let (status, _, body) = send!(app, cross_site_post("/session"));
+    assert_eq!((status, code(&body)), (401, "unauthenticated".to_owned()));
+}
+
+#[test]
+fn adp_1_a_request_that_the_middleware_cannot_convert_gets_a_problem_and_does_not_reach_the_route()
+{
+    async fn not_called() -> actix_web::HttpResponse {
+        panic!("the middleware called the route")
+    }
+    let world = World::new(ClientAddressSource::Socket);
+    let app = App::new()
+        .wrap(pqauth_actix::middleware(world.service.clone()))
+        .route("/api/me", web::get().to(not_called));
+    // The `http` types permit at most 32768 header names. actix-web has no such limit.
+    let mut request = request("/api/me");
+    for index in 0..40_000 {
+        request = request.append_header((format!("x-many-{index}"), "1"));
+    }
+    let (status, headers, body) = send!(app, request);
+    assert_eq!((status, code(&body)), (400, "malformed_request".to_owned()));
+    assert!(headers.contains(&(
+        "content-type".to_owned(),
+        "application/problem+json".to_owned()
+    )));
+}
+
+/// A request that is ready, for the macro [`send!`].
+struct Built<R>(R);
+
+impl<R> Built<R> {
+    #[expect(
+        clippy::wrong_self_convention,
+        reason = "the name of `TestRequest::to_request`, which the macro `send!` calls"
+    )]
+    fn to_request(self) -> R {
+        self.0
+    }
+}
+
+/// Gives an HTTP/1 payload with one chunk for each item of `chunks`.
+fn chunked(chunks: &[web::Bytes]) -> actix_web::dev::Payload {
+    let empty: actix_web::dev::Payload = web::Bytes::new().into();
+    let actix_web::dev::Payload::H1 { mut payload } = empty else {
+        panic!("an HTTP/1 payload is necessary")
+    };
+    // The payload reads the last chunk that it got back first.
+    for chunk in chunks.iter().rev() {
+        payload.unread_data(chunk.clone());
+    }
+    payload.into()
+}
+
+#[test]
+fn adp_4_the_scope_stops_at_a_payload_of_many_chunks_that_is_larger_than_the_body_limit() {
+    let world = World::new(ClientAddressSource::Socket);
+    let limit = world.service.body_limit();
+    let post = |chunks: &[web::Bytes]| {
+        let request = request("/auth/v1/devices")
+            .method(actix_web::http::Method::POST)
+            .insert_header(("content-type", "application/json"))
+            .to_request();
+        Built(request.replace_payload(chunked(chunks)).0)
+    };
+    let scope = || App::new().service(pqauth_actix::scope("/auth", world.service.clone()));
+    // Each chunk is smaller than the limit. All the chunks together are larger.
+    let quarter = web::Bytes::from(vec![b' '; limit / 4 + 1]);
+    let (status, headers, body) = send!(
+        scope(),
+        post(&[quarter.clone(), quarter.clone(), quarter.clone(), quarter])
+    );
+    assert_eq!(status, 413);
+    assert_eq!(code(&body), "malformed_request");
+    assert!(headers.contains(&(
+        "content-type".to_owned(),
+        "application/problem+json".to_owned()
+    )));
+    let half = web::Bytes::from(vec![b' '; limit / 2]);
+    let rest = web::Bytes::from(vec![b' '; limit - limit / 2]);
+    let (status, _, _) = send!(scope(), post(&[half, rest]));
+    assert_ne!(status, 413);
+}
+
+#[test]
+fn adp_8_a_header_with_more_than_one_value_reaches_the_service_with_all_values_in_sequence() {
+    let proxies = TrustedProxies::new(["10.0.0.0/8"]).unwrap();
+    let world = World::new(ClientAddressSource::Proxies(proxies));
+    let forwarded = |values: [&str; 2]| {
+        let mut request = request("/address").peer_addr(peer("10.0.0.1"));
+        for value in values {
+            request = request.append_header(("x-forwarded-for", value));
+        }
+        address_of(&world, request)
+    };
+    // The service reads the chain from the right and skips the trusted hops.
+    // A lost first value gives 10.0.0.2.
+    assert_eq!(forwarded(["203.0.113.9", "10.0.0.2"]), "203.0.113.9");
+    // A lost second value, or values in the opposite sequence, give 198.51.100.1.
+    assert_eq!(forwarded(["198.51.100.1", "203.0.113.9"]), "203.0.113.9");
+}
+
+#[test]
+fn adp_4_with_no_auth_service_in_the_app_data_each_extractor_fails_closed() {
+    async fn session(_: pqauth_actix::Session) -> &'static str {
+        "session"
+    }
+    async fn fresh(_: pqauth_actix::Fresh) -> &'static str {
+        "fresh"
+    }
+    async fn address(_: pqauth_actix::ClientAddress) -> &'static str {
+        "address"
+    }
+    let world = World::new(ClientAddressSource::Socket);
+    let stored = world.session();
+    // The application has no `web::Data<AuthService>`.
+    let routes = |config: &mut web::ServiceConfig| {
+        config
+            .route("/session", web::get().to(session))
+            .route("/fresh", web::get().to(fresh))
+            .route("/address", web::get().to(address));
+    };
+    let (status, _, body) = send!(App::new().configure(routes), request("/session"));
+    assert_eq!((status, body), (500, Vec::new()));
+    let (status, _, body) = send!(storing!(stored).configure(routes), request("/fresh"));
+    assert_eq!((status, body), (500, Vec::new()));
+    let (status, _, body) = send!(App::new().configure(routes), request("/address"));
+    assert_eq!((status, body), (500, Vec::new()));
+}
+
+#[test]
+fn adp_1_the_middleware_gives_the_error_of_the_inner_service_after_the_session_check() {
+    let world = World::new(ClientAddressSource::Socket);
+    let app = App::new()
+        .wrap_fn(|_, _| {
+            core::future::ready(Err::<actix_web::dev::ServiceResponse, _>(
+                actix_web::error::ErrorServiceUnavailable("inner"),
+            ))
+        })
+        .wrap(pqauth_actix::middleware(world.service.clone()));
+    let app = now_or_never(test::init_service(app)).unwrap();
+    // The cookie gives no session: the session check clears it in a response of the route.
+    let result = now_or_never(test::try_call_service(
+        &app,
+        with_cookie("/optional").to_request(),
+    ))
+    .unwrap();
+    let Err(error) = result else {
+        panic!("the middleware changed the error of the inner service")
+    };
+    assert_eq!(error.as_response_error().status_code().as_u16(), 503);
+}
+
+/// Gives the status, the headers (sorted) and the body of an `Err` that reaches the top level of actix-web.
+///
+/// The HTTP/1 dispatcher of actix-web makes the response with the same conversion.
+fn top_level(error: actix_web::Error) -> Reply {
+    let response: actix_web::HttpResponse =
+        actix_web::dev::Response::<actix_web::body::BoxBody>::from(error).into();
+    let mut headers: Vec<(String, String)> = response
+        .headers()
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_owned()))
+        .collect();
+    headers.sort();
+    let status = response.status().as_u16();
+    let body = now_or_never(actix_web::body::to_bytes(response.into_body()))
+        .unwrap()
+        .unwrap();
+    (status, headers, body.to_vec())
+}
+
+/// Sends `request` through the session middleware to an inner service that gives `Err(error())`.
+fn inner_error(
+    world: &World,
+    request: TestRequest,
+    error: impl Fn() -> actix_web::Error + Clone + 'static,
+) -> Reply {
+    let app = App::new()
+        .wrap_fn(move |_, _| {
+            core::future::ready(Err::<actix_web::dev::ServiceResponse, _>(error()))
+        })
+        .wrap(pqauth_actix::middleware(world.service.clone()));
+    let app = now_or_never(test::init_service(app)).unwrap();
+    let result = now_or_never(test::try_call_service(&app, request.to_request())).unwrap();
+    match result {
+        Ok(_) => panic!("the inner service gives an error"),
+        Err(error) => top_level(error),
+    }
+}
+
+/// Removes the `Set-Cookie` headers of `reply`.
+fn without_set_cookies(mut reply: Reply) -> Reply {
+    reply.1.retain(|(name, _)| name != "set-cookie");
+    reply
+}
+
+/// The error of the inner service in the tests of [`inner_error`].
+fn unavailable() -> actix_web::Error {
+    actix_web::error::ErrorServiceUnavailable("inner")
+}
+
+#[test]
+fn ses_1_the_middleware_clears_a_stale_session_cookie_also_when_the_inner_service_gives_an_error() {
+    let world = World::new(ClientAddressSource::Socket);
+    // The cookie gives no session.
+    let reply = inner_error(&world, with_cookie("/optional"), unavailable);
+    assert_eq!((reply.0, reply.2.as_slice()), (503, b"inner".as_slice()));
+    let cookies = set_cookies(&reply);
+    assert_eq!(cookies.len(), 1, "{reply:?}");
+    assert!(cookies[0].starts_with("__Host-pqauth.session=;"));
+    assert!(cookies[0].contains("Max-Age=0"));
+    assert_eq!(without_set_cookies(reply), top_level(unavailable()));
+}
+
+#[test]
+fn ses_2_the_middleware_sets_the_cookie_of_an_extended_session_also_when_the_inner_service_gives_an_error()
+ {
+    // The touch interval is 5 minutes: after 6 minutes, a request extends the session.
+    let extended = || {
+        let world = World::new(ClientAddressSource::Socket);
+        world.session_with(true);
+        world.advance(Duration::from_mins(6));
+        world
+    };
+    let normal = send!(with_middleware(&extended()), with_cookie("/optional"));
+    let expected = set_cookies(&normal);
+    assert_eq!((normal.0, expected.len()), (200, 1));
+    assert!(expected[0].starts_with(&format!("__Host-pqauth.session={TOKEN};")));
+    let reply = inner_error(&extended(), with_cookie("/optional"), unavailable);
+    assert_eq!((reply.0, reply.2.as_slice()), (503, b"inner".as_slice()));
+    assert_eq!(set_cookies(&reply), expected);
+    assert_eq!(without_set_cookies(reply), top_level(unavailable()));
+}
+
+#[test]
+fn ses_2_the_middleware_does_not_change_the_session_cookie_that_an_error_of_the_inner_service_sets()
+{
+    let error = || {
+        let response = actix_web::HttpResponse::ServiceUnavailable()
+            .append_header((
+                "set-cookie",
+                "__Host-pqauth.session=pqs_new; Path=/; Secure",
+            ))
+            .body("inner");
+        actix_web::error::InternalError::from_response("inner", response).into()
+    };
+    let world = World::new(ClientAddressSource::Socket);
+    let reply = inner_error(&world, with_cookie("/optional"), error);
+    assert_eq!((reply.0, reply.2.as_slice()), (503, b"inner".as_slice()));
+    assert_eq!(
+        set_cookies(&reply),
+        vec!["__Host-pqauth.session=pqs_new; Path=/; Secure"]
+    );
+}
+
+#[test]
+fn adp_1_with_no_cookie_of_the_layer_an_error_of_the_inner_service_gives_the_response_of_actix() {
+    let world = World::new(ClientAddressSource::Socket);
+    // The request has no session cookie: the layer gives no `Set-Cookie`.
+    let reply = inner_error(&world, request("/optional"), unavailable);
+    assert_eq!((reply.0, reply.2.as_slice()), (503, b"inner".as_slice()));
+    assert_eq!(set_cookies(&reply), Vec::<&str>::new());
+    assert_eq!(reply, top_level(unavailable()));
+}

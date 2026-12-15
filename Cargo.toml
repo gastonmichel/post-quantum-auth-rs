@@ -20,6 +20,7 @@ members = [
     "crates/mail/core",
     "crates/adapters/workers",
     "crates/adapters/axum",
+    "crates/adapters/actix",
     "crates/pqauth",
     "crates/tools/cli",
     "crates/tools/testkit",
