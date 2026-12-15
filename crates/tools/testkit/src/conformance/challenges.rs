@@ -11,7 +11,7 @@ use pqauth_core::challenge::{Challenge, ChallengePurpose, PendingSignIn};
 use pqauth_core::contracts::FactorKind;
 use pqauth_core::session::{AuthMethod, MethodRecord, Strength};
 use pqauth_core::store::StoreError;
-use pqauth_types::{Timestamp, UserId};
+use pqauth_types::{IdentityId, Timestamp, UserId};
 
 use super::ConformanceStore;
 use super::fixtures::{
@@ -280,6 +280,28 @@ pub async fn tfa_1_the_factor_kinds_of_a_pending_sign_in_come_back_as_stored<
         store.create_pending_sign_in(&row, &flow).await.unwrap();
         let (_, found) = store.find_pending_sign_in(row.id).await.unwrap().unwrap();
         assert_eq!(found.factors, factors);
+    }
+}
+
+/// SES-12, STO-12: the identity of a pending sign-in comes back as the store wrote it. The
+/// row keeps it also when no identity has this identifier.
+pub async fn ses_12_the_identity_of_a_pending_sign_in_comes_back_as_stored<S: ConformanceStore>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let identity = IdentityId::new(at(0), [7; 10]).unwrap();
+    for (n, identity) in [(1, Some(identity)), (2, None)] {
+        let row = challenge(n, Some(ada.id));
+        let flow = PendingSignIn {
+            first: provider_method(),
+            identity,
+            ..pending(None, 100 + n)
+        };
+        store.create_pending_sign_in(&row, &flow).await.unwrap();
+        let (_, found) = store.find_pending_sign_in(row.id).await.unwrap().unwrap();
+        assert_same_pending(&found, &flow);
+        assert_eq!(found.identity, identity);
     }
 }
 

@@ -147,6 +147,7 @@ pub const CASES: &[&str] = &[
     "ses_11_deny_sign_ins_marks_each_sign_in_challenge_of_the_user",
     "ses_11_deny_sign_ins_marks_a_claimed_challenge_after_its_expiry",
     "ses_12_a_provider_sign_in_challenge_comes_back_as_stored",
+    "ses_12_the_identity_of_a_pending_sign_in_comes_back_as_stored",
     "ses_12_deny_email_sign_ins_also_marks_the_provider_sign_ins_of_the_user",
     "ses_11_replace_challenge_leaves_one_open_challenge_of_the_user_and_purpose",
     "cry_7_concurrent_failures_never_count_too_low_and_stop_at_the_limit",

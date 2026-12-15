@@ -596,6 +596,7 @@ async fn start_challenge(
         known_device: pending.known_device,
         binding_digest: token::digest(&binding),
         factors: methods.clone(),
+        identity: None,
     };
     auth.store()
         .create_pending_sign_in(&challenge, &row)

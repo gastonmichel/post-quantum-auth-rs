@@ -4,7 +4,7 @@
 //! expiry and a consumed marker. The data of a flow is in a typed table of
 //! its owner (STO-12). The kernel owns the table `pqauth_pending_sign_ins`.
 
-use pqauth_types::{ChallengeId, DeviceId, Timestamp, UserId};
+use pqauth_types::{ChallengeId, DeviceId, IdentityId, Timestamp, UserId};
 
 use crate::contracts::FactorKind;
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
@@ -96,6 +96,9 @@ pub struct PendingSignIn {
     pub binding_digest: TokenDigest,
     /// The factor kinds that can answer the challenge (TFA-1). Never empty.
     pub factors: Vec<FactorKind>,
+    /// The identity at the provider that the sign-in used (SES-12). `None` for each other
+    /// first method. The identity can be gone, because its table belongs to a feature.
+    pub identity: Option<IdentityId>,
 }
 
 /// The repository trait of the challenge tables (ARC-6, STO-2).
