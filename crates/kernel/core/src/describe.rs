@@ -98,6 +98,7 @@ described_as_string!(
     pqauth_types::DeviceId,
     pqauth_types::IdentityId,
     pqauth_types::ApiKeyId,
+    pqauth_types::OrganizationId,
     pqauth_types::PrincipalId,
     pqauth_types::PrincipalKind,
     pqauth_types::Timestamp

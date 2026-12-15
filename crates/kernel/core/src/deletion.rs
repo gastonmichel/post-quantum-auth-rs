@@ -83,7 +83,8 @@ impl Users<'_> {
     /// # Errors
     ///
     /// Returns `not_found` for an unknown or a deleted user, the error of a hook that
-    /// refuses, `hook_unavailable`, or an internal error.
+    /// refuses, `hook_unavailable`, `conflict` if the user is the last owner of an active
+    /// organization (ORG-4), or an internal error.
     pub async fn delete(&self, user: UserId) -> Result<(), AuthError> {
         let cx = Cx::system(self.auth);
         let store = self.auth.store();

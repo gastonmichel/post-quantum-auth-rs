@@ -9,6 +9,7 @@ use core::time::Duration;
 use pqauth_types::{SessionId, Timestamp, UserId};
 use serde::{Deserialize, Serialize};
 
+use crate::contracts::SessionContext;
 use crate::describe::{Describe, Schema};
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
 use crate::store::{StoreError, TokenDigest};
@@ -197,6 +198,8 @@ pub struct ResolvedSession {
     /// and a bearer client get `None`. A `SessionEffect` other than `Keep`
     /// has priority.
     pub refresh_cookie_until: Option<Timestamp>,
+    /// The context of the features, for example the preferred organization (ARC-5, ORG-2).
+    pub context: SessionContext,
     /// The digest of the token of the request. A rotation is conditional on it (SES-3).
     pub(crate) digest: TokenDigest,
 }

@@ -7,7 +7,9 @@
 
 use std::sync::Arc;
 
-use pqauth_types::{ChallengeId, IdentityId, PrincipalKind, Secret, SessionId, UserId};
+use pqauth_types::{
+    ChallengeId, IdentityId, OrganizationId, PrincipalKind, Secret, SessionId, UserId,
+};
 
 pub use crate::bearer::{
     API_KEY_PREFIX, ActiveKeys, Bearer, KeyAction, KeyOwner, KeyOwnerPolicy, active_key_count,
@@ -113,13 +115,30 @@ pub trait CredentialResolver: MaybeSend + MaybeSync {
     ) -> BoxFuture<'a, Result<Option<Bearer>, AuthError>>;
 }
 
+/// The context that the features attach to a resolved session (ARC-5).
+///
+/// No permission check uses a value of this context (ORG-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct SessionContext {
+    /// The organization that the user prefers in this session (ORG-2). The organizations
+    /// feature gives it only while the user is a member.
+    pub preferred_organization: Option<OrganizationId>,
+}
+
 /// An enricher that attaches the context of a feature to a resolved session (ARC-5).
+///
+/// The kernel calls it each time that it finds the session of a request. An error refuses the
+/// request.
 pub trait SessionEnricher: MaybeSend + MaybeSync {
-    /// Attaches the context of the feature to the session.
+    /// Attaches the context of the feature to the session `session`.
+    ///
+    /// `cx` does not have the session at this time.
     fn enrich<'a>(
         &'a self,
         cx: &'a Cx<'a>,
         session: SessionId,
+        context: &'a mut SessionContext,
     ) -> BoxFuture<'a, Result<(), AuthError>>;
 }
 

@@ -5,7 +5,7 @@
 //! feature of the API keys parses the text to a permission.
 
 use pqauth_crypto::token::TokenKind;
-use pqauth_types::{ApiKeyId, PrincipalId, PrincipalKind, UserId};
+use pqauth_types::{ApiKeyId, OrganizationId, PrincipalId, PrincipalKind, UserId};
 use serde::Serialize;
 
 use crate::context::{Caller, Cx};
@@ -85,6 +85,15 @@ pub enum KeyAction {
     Update,
     /// Revoke a key.
     Delete,
+}
+
+impl From<OrganizationId> for Principal {
+    fn from(organization: OrganizationId) -> Self {
+        Self {
+            id: organization.into(),
+            kind: PrincipalKind::ORGANIZATION,
+        }
+    }
 }
 
 /// The rules for the API keys of one kind of principal (ARC-5, AKY-3).

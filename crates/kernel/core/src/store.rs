@@ -24,6 +24,9 @@ pub enum StoreError {
     InvalidRow,
     /// The user of the row is deleted. The store wrote no row (STO-19).
     Deleted,
+    /// The change leaves an active organization with no active owner. The store wrote
+    /// nothing (ORG-4).
+    LastOwner,
 }
 
 impl fmt::Display for StoreError {
@@ -33,6 +36,7 @@ impl fmt::Display for StoreError {
             Self::Constraint => "a constraint of the database aborted the batch",
             Self::InvalidRow => "a row of the database is not valid",
             Self::Deleted => "the user of the row is deleted",
+            Self::LastOwner => "the user is the last owner of an active organization",
         })
     }
 }
@@ -41,6 +45,30 @@ impl std::error::Error for StoreError {}
 
 impl From<StoreError> for AuthError {
     fn from(error: StoreError) -> Self {
-        AuthError::new(ErrorCode::Internal).with_source(error)
+        let code = match error {
+            // ORG-4: the deletion of the last owner of an active organization.
+            StoreError::LastOwner => ErrorCode::Conflict,
+            _ => ErrorCode::Internal,
+        };
+        AuthError::new(code).with_source(error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn org_4_the_last_owner_gives_conflict_and_each_other_error_gives_internal() {
+        let code = |error: StoreError| AuthError::from(error).code();
+        assert_eq!(code(StoreError::LastOwner), ErrorCode::Conflict);
+        for error in [
+            StoreError::Unavailable,
+            StoreError::Constraint,
+            StoreError::InvalidRow,
+            StoreError::Deleted,
+        ] {
+            assert_eq!(code(error), ErrorCode::Internal, "{error}");
+        }
     }
 }
