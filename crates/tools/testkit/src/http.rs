@@ -72,7 +72,7 @@ impl HttpClient for FakeHttpClient {
 mod tests {
     use super::*;
     use crate::now_or_never;
-    use pqauth_core::ports::HttpClient;
+    use pqauth_core::ports::{HttpClient, UrlSource};
 
     fn request(url: &str) -> OutboundRequest {
         OutboundRequest {
@@ -80,6 +80,7 @@ mod tests {
             url: url.to_owned(),
             headers: Vec::new(),
             body: Vec::new(),
+            url_source: UrlSource::default(),
         }
     }
 

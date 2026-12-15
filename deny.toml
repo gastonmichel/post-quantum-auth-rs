@@ -21,6 +21,10 @@ confidence-threshold = 0.93
 # matchit, in the tree of axum, has the license "MIT AND BSD-3-Clause". BSD-3-Clause is permissive (DEP-3).
 exceptions = [
     { allow = ["BSD-3-Clause"], crate = "matchit" },
+    # The tree of the hyper client (ADP-7, DEP-1). Each exception is for one crate name only.
+    { allow = ["ISC"], crate = "rustls-webpki" },
+    { allow = ["ISC"], crate = "untrusted" },
+    { allow = ["BSD-3-Clause"], crate = "subtle" },
 ]
 
 [sources]

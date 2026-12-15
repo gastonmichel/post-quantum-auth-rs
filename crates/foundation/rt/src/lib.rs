@@ -119,6 +119,24 @@ pub struct OutboundRequest {
     pub headers: Vec<(String, String)>,
     /// The body.
     pub body: Vec<u8>,
+    /// The source of the URL. The default is [`UrlSource::Outside`].
+    pub url_source: UrlSource,
+}
+
+/// The source of the URL of an outbound request (ADP-7).
+///
+/// The client does the address check for each value other than
+/// [`UrlSource::Configuration`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum UrlSource {
+    /// The URL came from outside the configuration, for example from a client
+    /// metadata document. The client refuses an address that is not public.
+    #[default]
+    Outside,
+    /// The URL came from the configuration of the operator, for example a
+    /// provider endpoint. The client does not do the address check.
+    Configuration,
 }
 
 /// The response to an outbound request.
@@ -282,6 +300,7 @@ mod tests {
             url: url.to_owned(),
             headers: Vec::new(),
             body: b"grant_type=authorization_code".to_vec(),
+            url_source: UrlSource::default(),
         }
     }
 
@@ -298,6 +317,15 @@ mod tests {
         let client: &dyn HttpClient = &RecordedHttpClient;
         let result = ready(client.send(token_request("http://idp.example/token")));
         assert_eq!(result, Err(HttpClientError::NotHttps));
+    }
+
+    #[test]
+    fn adp_7_a_request_that_sets_no_source_gets_the_source_from_outside() {
+        let request = OutboundRequest {
+            url_source: UrlSource::default(),
+            ..token_request("https://idp.example/token")
+        };
+        assert_eq!(request.url_source, UrlSource::Outside);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
