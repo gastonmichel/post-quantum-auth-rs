@@ -67,6 +67,8 @@ impl UserStore for SqliteStore {
                 .execute(&mut *transaction)
                 .await
                 .map_err(|e| store_error(&e))?;
+            // SES-11, PWL-1: a restore does not open a sign-in again.
+            deny_user_sign_ins(&mut *transaction, user, at).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(true)
         })
@@ -97,6 +99,11 @@ impl UserStore for SqliteStore {
                 Some(_) => crate::credentials::count_purge_passwords(self, user).await?,
                 None => 0,
             };
+            #[cfg(feature = "passwordless")]
+            let email_sign_ins = match row {
+                Some(_) => crate::passwordless::count_purge_email_sign_ins(self, user).await?,
+                None => 0,
+            };
             #[cfg(feature = "credentials")]
             let email_changes = match row {
                 Some(_) => crate::credentials::count_purge_email_changes(self, user).await?,
@@ -113,6 +120,8 @@ impl UserStore for SqliteStore {
                     ("pqauth_devices", row.devices),
                     #[cfg(feature = "credentials")]
                     ("pqauth_passwords", passwords),
+                    #[cfg(feature = "passwordless")]
+                    ("pqauth_pending_email_sign_ins", email_sign_ins),
                     #[cfg(feature = "credentials")]
                     ("pqauth_pending_email_changes", email_changes),
                 ];

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Ends the newest mark of the email sign-in of an address. The batch of\n-- replace_email_sign_in runs it after the lock (PWL-1, STO-3).\n-- Parameters: $1 the lowercase form of the address.\nUPDATE pqauth_pending_email_sign_ins\nSET newest_for = NULL\nWHERE newest_for = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d724b79d4cc78546c808dff6395ef751dd59646cbdcd00abf9d42f0b36817679"
+}

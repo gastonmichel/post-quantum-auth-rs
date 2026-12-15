@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Ends the newest mark of the email sign-in of an address. The batch of\n-- replace_email_sign_in runs it first (PWL-1, STO-3).\n-- Parameters: ? the lowercase form of the address.\nUPDATE pqauth_pending_email_sign_ins\nSET newest_for = NULL\nWHERE newest_for = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "6a3b2ac864b590dc6b71b92fdca5d80b4d48a3d247b543ebee48e638d6ce3e9f"
+}

@@ -179,6 +179,15 @@ pub fn device_confirmation(m: &DeviceConfirmation) -> RenderedEmail {
 /// The default text of a [`SignInLink`] message.
 #[must_use]
 pub fn sign_in_link(m: &SignInLink) -> RenderedEmail {
+    // PWL-2: by default the message has no code. Then `code` is empty.
+    if m.code.is_empty() {
+        let mut text = format!(
+            "Use this link to sign in:\n\n{}\n\nThe link expires at {} (UTC).\n",
+            m.link, m.expires_at
+        );
+        text.push_str("\nIf you did not ask to sign in, you can ignore this message.\n");
+        return plain("Your sign-in link", text);
+    }
     let mut text = format!(
         "Use this link to sign in:\n\n{}\n\nOr enter this code:\n\n{}\n\n\
          The link and the code expire at {} (UTC).\n",
