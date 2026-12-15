@@ -2,6 +2,7 @@
 
 use http::HeaderValue;
 use pqauth_codec::cookie::{SameSite, SetCookie};
+use pqauth_core::sign_in::{OAUTH_FLOW_COOKIE, OAUTH_FLOW_POST_COOKIE};
 
 /// Gives the name of the cookie `name` for the base URL: on plain-HTTP localhost, the name has no `__Host-` prefix (API-4).
 pub(crate) fn name(name: &str, local: bool) -> &str {
@@ -16,6 +17,8 @@ pub(crate) fn name(name: &str, local: bool) -> &str {
 ///
 /// A value of `None` clears the cookie. Each cookie is `HttpOnly`,
 /// `SameSite=Strict` and `Path=/`, and `Secure` except on plain-HTTP localhost (API-4).
+/// Only the two flow cookies of a provider have a different `SameSite` value, because the
+/// provider sends the browser back from a different site (OAC-1).
 pub(crate) fn set(
     full_name: &str,
     value: Option<&str>,
@@ -30,7 +33,11 @@ pub(crate) fn set(
         max_age: if value.is_some() { max_age } else { Some(0) },
         secure: !local,
         http_only: true,
-        same_site: Some(SameSite::Strict),
+        same_site: Some(match full_name {
+            OAUTH_FLOW_COOKIE => SameSite::Lax,
+            OAUTH_FLOW_POST_COOKIE => SameSite::None,
+            _ => SameSite::Strict,
+        }),
     };
     HeaderValue::from_str(&cookie.encode().ok()?).ok()
 }

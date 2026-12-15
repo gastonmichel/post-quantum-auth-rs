@@ -7,7 +7,7 @@ use pqauth_codec::cookie::CookieHeader;
 use pqauth_codec::origin::Origin;
 use pqauth_core::device::DEVICE_COOKIE;
 use pqauth_core::session::SESSION_COOKIE;
-use pqauth_core::sign_in::CHALLENGE_COOKIE;
+use pqauth_core::sign_in::{CHALLENGE_COOKIE, OAUTH_FLOW_COOKIE, OAUTH_FLOW_POST_COOKIE};
 use pqauth_core::{AuthError, Caller, ErrorCode};
 use pqauth_types::Secret;
 
@@ -119,6 +119,8 @@ pub(crate) fn read(
     let caller = Caller {
         challenge_binding: binding.map_or_else(|| cookie(CHALLENGE_COOKIE), |b| Ok(Some(b)))?,
         known_device: cookie(DEVICE_COOKIE)?,
+        oauth_flow: cookie(OAUTH_FLOW_COOKIE)?,
+        oauth_flow_post: cookie(OAUTH_FLOW_POST_COOKIE)?,
         client_address: client_address(&settings.client_address, parts),
         user_agent: headers
             .get(USER_AGENT)

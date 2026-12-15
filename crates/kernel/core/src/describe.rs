@@ -96,6 +96,7 @@ described_as_string!(
     pqauth_types::SessionId,
     pqauth_types::ChallengeId,
     pqauth_types::DeviceId,
+    pqauth_types::IdentityId,
     pqauth_types::Timestamp
 );
 

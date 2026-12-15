@@ -100,6 +100,10 @@ pub enum EventKind {
     SignUpForDeletedAccount,
     /// The email address of a user changed (CRD-6).
     EmailChanged,
+    /// An identity of a provider was linked to the user (OAC-5).
+    IdentityLinked,
+    /// An identity of a provider was unlinked from the user (OAC-5).
+    IdentityUnlinked,
     /// An alert: the maintenance call did not purge a deleted user, because a row of the
     /// application references it with `ON DELETE RESTRICT` (STO-9, STO-19). The user stays.
     PurgeBlocked,

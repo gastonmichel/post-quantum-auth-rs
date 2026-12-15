@@ -85,6 +85,8 @@ codes! {
     PermissionDenied = "permission_denied", Forbidden;
     /// The sign-up mode does not let this person create an account (ARC-13).
     SignUpNotPermitted = "sign_up_not_permitted", Forbidden;
+    /// The provider gave no email address, and the application asks for one (OAC-8).
+    EmailRequired = "email_required", Forbidden;
     /// The link token is correct, but the browser is not the browser that started the sign-in (API-7).
     WrongBrowser = "wrong_browser", Forbidden;
     /// A client with bearer transport must sign in through the system browser and session handoff (SES-12).
@@ -93,6 +95,9 @@ codes! {
     NotFound = "not_found", NotFound;
     /// The item exists already.
     AlreadyExists = "already_exists", Conflict;
+    /// The address of the provider belongs to an account that exists. The user must sign in
+    /// and then link the provider (OAC-5).
+    AccountLinkRequired = "account_link_required", Conflict;
     /// The operation removes the last sign-in method of the user.
     LastSignInMethod = "last_sign_in_method", Conflict;
     /// The operation conflicts with the state of the item (STO-19).
@@ -178,10 +183,12 @@ mod tests {
             (ErrorCode::OriginNotAllowed, ErrorCategory::Forbidden),
             (ErrorCode::PermissionDenied, ErrorCategory::Forbidden),
             (ErrorCode::SignUpNotPermitted, ErrorCategory::Forbidden),
+            (ErrorCode::EmailRequired, ErrorCategory::Forbidden),
             (ErrorCode::WrongBrowser, ErrorCategory::Forbidden),
             (ErrorCode::HandoffRequired, ErrorCategory::Forbidden),
             (ErrorCode::NotFound, ErrorCategory::NotFound),
             (ErrorCode::AlreadyExists, ErrorCategory::Conflict),
+            (ErrorCode::AccountLinkRequired, ErrorCategory::Conflict),
             (ErrorCode::LastSignInMethod, ErrorCategory::Conflict),
             (ErrorCode::Conflict, ErrorCategory::Conflict),
             (ErrorCode::ChallengeExpired, ErrorCategory::Gone),

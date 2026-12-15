@@ -6,6 +6,8 @@
 
 use core::fmt;
 
+use pqauth_codec::origin::Origin;
+
 use crate::auth::{ConfigProblem, ConfigWarning};
 use crate::context::Cx;
 use crate::contracts::Contracts;
@@ -33,6 +35,21 @@ pub trait Feature: MaybeSend + MaybeSync + 'static {
         op: OperationId,
         input: RawInput<'a>,
     ) -> BoxFuture<'a, Result<RawReply, AuthError>>;
+
+    /// Gives `true` if the operation `op` accepts a cross-site request from `origin` (API-5).
+    /// `params` has the path parameters of the route.
+    ///
+    /// Only the callback of a provider that answers with a form uses this exception: it accepts
+    /// the origin of that provider (OAC-1). The trusted origins of the configuration do not change.
+    fn trusts_origin(
+        &self,
+        op: OperationId,
+        params: &[(&'static str, String)],
+        origin: &Origin,
+    ) -> bool {
+        let _ = (op, params, origin);
+        false
+    }
 
     /// Gives the optional ports that the feature must have. `build` fails if one of them is not configured (ARC-10).
     fn required_ports(&self) -> &'static [RequiredPort] {
@@ -70,6 +87,8 @@ pub trait Feature: MaybeSend + MaybeSync + 'static {
 pub enum RequiredPort {
     /// The [`Mailer`](crate::mail::Mailer) port.
     Mailer,
+    /// The [`HttpClient`](crate::ports::HttpClient) port.
+    HttpClient,
 }
 
 /// The raw input of an operation, before the feature decodes it.

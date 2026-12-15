@@ -97,6 +97,10 @@ pub struct Caller {
     pub challenge_binding: Option<Secret<String>>,
     /// The known-device token: the cookie `__Host-pqauth.device` (SES-10).
     pub known_device: Option<Secret<String>>,
+    /// The flow secret of a provider that answers with a redirect: the cookie `__Host-pqauth.oauth` (OAC-1).
+    pub oauth_flow: Option<Secret<String>>,
+    /// The flow secret of a provider that answers with a form: the cookie `__Host-pqauth.oauth-post` (OAC-1).
+    pub oauth_flow_post: Option<Secret<String>>,
     /// The address of the client, if the kernel knows it.
     pub client_address: Option<IpAddr>,
     /// The raw text of the `User-Agent` header, if the request had one.

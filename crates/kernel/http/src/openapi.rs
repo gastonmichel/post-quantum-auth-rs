@@ -135,7 +135,14 @@ fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Result<Value, O
         operation.insert("requestBody".into(), body);
     }
     let mut responses = Map::new();
-    if doc.output == Schema::Empty {
+    if doc.redirects {
+        // ARC-2: a browser flow answers with a redirect, also for an error.
+        let redirect = json!({
+            "description": "A redirect to a validated target. An error code goes in the parameter `error`.",
+            "headers": { "Location": { "schema": { "type": "string" } } },
+        });
+        responses.insert("303".into(), redirect);
+    } else if doc.output == Schema::Empty {
         responses.insert("204".into(), json!({ "description": "No content." }));
         // API-4: a client with the body transport gets the token of the new session.
         if doc.issues_session {
