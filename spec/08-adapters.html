@@ -193,7 +193,9 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
     <li>Only code of pqauth that sends to a URL from the configuration sets the other value. Examples are a provider endpoint, a KMS endpoint and a mail service that the operator configured.</li>
     <li>A client does the address check for each request with the value "from outside". It does not do the check for the other value.</li>
     <li>The client refuses a host name when one of its addresses is not permitted. It connects only to an address that it examined.</li>
-    <li>The client refuses a request that gives a <code>Host</code>, <code>Content-Length</code> or <code>Transfer-Encoding</code> header. The client makes these headers from the URL and the body.</li>
+    <li>The client refuses a request that gives a <code>Content-Length</code> or <code>Transfer-Encoding</code> header. The client makes these headers from the body.</li>
+    <li>A request can give one <code>Host</code> header, because a signed request has it (<a href="#ADP-18">ADP-18</a>). Its value must be equal to the authority of the URL, and the client sends the header one time. The client refuses a different value and a second <code>Host</code> header.</li>
+    <li>One address that does not answer must not use all the time of the request. The client gives each address a part of the time that remains, and then it tries the subsequent address.</li>
     <li>The client refuses a URL with a port that is not valid. It does not replace such a port with 443.</li>
     <li>The total timeout always returns to the caller in time. But a DNS lookup of the operating system can continue after the timeout, and its result is discarded. The documentation of the client says this.</li>
   </ul>
