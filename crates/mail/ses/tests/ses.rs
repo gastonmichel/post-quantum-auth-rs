@@ -317,6 +317,65 @@ fn adp_18_a_throttling_error_of_ses_with_the_status_400_is_temporary() {
     }
 }
 
+#[test]
+fn adp_18_an_expired_session_token_of_ses_is_temporary() {
+    const NAMESPACE: &str = "com.amazonaws.sesv2#ExpiredTokenException:http://internal.example/";
+    for http in [
+        answer(403, &[("x-amzn-errortype", "ExpiredTokenException")], ""),
+        answer(403, &[("X-Amzn-ErrorType", "ExpiredToken")], "{}"),
+        answer(403, &[("x-amzn-errortype", NAMESPACE)], "{}"),
+        answer(403, &[], r#"{"__type":"ExpiredTokenException"}"#),
+        answer(403, &[], r#"{"__type":"ExpiredToken"}"#),
+        answer(403, &[], r#"{"code":"ExpiredTokenException"}"#),
+        answer(400, &[], r#"{"__type":"ExpiredTokenException"}"#),
+    ] {
+        assert_eq!(result_of(&http), Err(DeliveryError::Temporary), "{http:?}");
+    }
+}
+
+#[test]
+fn adp_18_an_other_403_error_of_ses_is_permanent() {
+    for name in [
+        "AccessDeniedException",
+        "InvalidClientTokenId",
+        "InvalidSignatureException",
+        "NotAuthorized",
+        "UnrecognizedClientException",
+    ] {
+        for http in [
+            answer(403, &[("x-amzn-errortype", name)], ""),
+            answer(403, &[], &json!({"__type": name}).to_string()),
+            // The message is text for a person. It is not the name of the error.
+            answer(
+                403,
+                &[],
+                &json!({"__type": name, "message": "ExpiredTokenException"}).to_string(),
+            ),
+        ] {
+            assert_eq!(result_of(&http), Err(DeliveryError::Permanent), "{name}");
+        }
+    }
+}
+
+#[test]
+fn adp_18_a_retry_after_an_expired_token_gets_new_credentials_for_ses() {
+    let http = answer(403, &[("x-amzn-errortype", "ExpiredTokenException")], "");
+    let source = ListedCredentials::new(&[Some("token-1"), Some("token-2")]);
+    let transport = transport(http.clone(), source);
+    for token in ["token-1", "token-2"] {
+        let error = now_or_never(transport.send(&envelope(), &text_email()))
+            .unwrap()
+            .unwrap_err();
+        assert!(error.can_retry());
+        let request = http.requests().pop().unwrap();
+        assert!(
+            request
+                .headers
+                .contains(&header("x-amz-security-token", token))
+        );
+    }
+}
+
 /// An HTTP client that fails with the given error.
 struct FailingClient(HttpClientError);
 

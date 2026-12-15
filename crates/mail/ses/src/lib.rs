@@ -243,10 +243,18 @@ fn now(clock: &dyn Clock) -> Option<Timestamp> {
     Timestamp::from_unix_micros(i64::try_from(clock.now().as_micros()).ok()?).ok()
 }
 
-/// Examines the response of SES. SES gives the status 400 for a rate limit of the type
-/// `ThrottlingException`, and a retry can help after it.
+/// Examines the response of SES. A retry can help after two errors that have a permanent
+/// status:
+///
+/// - `ThrottlingException` with the status 400 is a rate limit.
+/// - `ExpiredTokenException` or `ExpiredToken`, usually with the status 403, is a session
+///   token at the end of its life. A retry gets new credentials from the source.
 fn check_response(response: &OutboundResponse) -> Result<(), DeliveryError> {
-    if response.status == 400 && error_type(response).as_deref() == Some("ThrottlingException") {
+    if matches!(
+        (response.status, error_type(response).as_deref()),
+        (400, Some("ThrottlingException"))
+            | (400 | 403, Some("ExpiredTokenException" | "ExpiredToken"))
+    ) {
         return Err(DeliveryError::Temporary);
     }
     check_status(response.status)
