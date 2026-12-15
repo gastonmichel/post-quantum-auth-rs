@@ -531,3 +531,35 @@ impl tower_service::Service<http::Request<()>> for Probe {
         ready(Ok(response))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adp_4_an_auth_response_with_more_than_one_set_cookie_gives_each_as_a_separate_header() {
+        let mut response = http::Response::new(AuthBody::empty());
+        for cookie in [
+            "__Host-pqauth.session=a; Path=/; Secure",
+            "challenge=; Max-Age=0",
+        ] {
+            response.headers_mut().append(
+                http::header::SET_COOKIE,
+                http::HeaderValue::from_static(cookie),
+            );
+        }
+        let converted = respond(response);
+        let cookies: Vec<&[u8]> = converted
+            .headers()
+            .get_all(SET_COOKIE)
+            .map(HeaderValue::as_bytes)
+            .collect();
+        assert_eq!(
+            cookies,
+            [
+                b"__Host-pqauth.session=a; Path=/; Secure".as_slice(),
+                b"challenge=; Max-Age=0".as_slice()
+            ]
+        );
+    }
+}

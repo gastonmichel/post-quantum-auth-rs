@@ -726,3 +726,72 @@ fn adp_4_the_scope_stops_at_a_payload_of_many_chunks_that_is_larger_than_the_bod
     let (status, _, _) = send!(scope(), post(&[half, rest]));
     assert_ne!(status, 413);
 }
+
+#[test]
+fn adp_8_a_header_with_more_than_one_value_reaches_the_service_with_all_values_in_sequence() {
+    let proxies = TrustedProxies::new(["10.0.0.0/8"]).unwrap();
+    let world = World::new(ClientAddressSource::Proxies(proxies));
+    let forwarded = |values: [&str; 2]| {
+        let mut request = request("/address").peer_addr(peer("10.0.0.1"));
+        for value in values {
+            request = request.append_header(("x-forwarded-for", value));
+        }
+        address_of(&world, request)
+    };
+    // The service reads the chain from the right and skips the trusted hops.
+    // A lost first value gives 10.0.0.2.
+    assert_eq!(forwarded(["203.0.113.9", "10.0.0.2"]), "203.0.113.9");
+    // A lost second value, or values in the opposite sequence, give 198.51.100.1.
+    assert_eq!(forwarded(["198.51.100.1", "203.0.113.9"]), "203.0.113.9");
+}
+
+#[test]
+fn adp_4_with_no_auth_service_in_the_app_data_each_extractor_fails_closed() {
+    async fn session(_: pqauth_actix::Session) -> &'static str {
+        "session"
+    }
+    async fn fresh(_: pqauth_actix::Fresh) -> &'static str {
+        "fresh"
+    }
+    async fn address(_: pqauth_actix::ClientAddress) -> &'static str {
+        "address"
+    }
+    let world = World::new(ClientAddressSource::Socket);
+    let stored = world.session();
+    // The application has no `web::Data<AuthService>`.
+    let routes = |config: &mut web::ServiceConfig| {
+        config
+            .route("/session", web::get().to(session))
+            .route("/fresh", web::get().to(fresh))
+            .route("/address", web::get().to(address));
+    };
+    let (status, _, body) = send!(App::new().configure(routes), request("/session"));
+    assert_eq!((status, body), (500, Vec::new()));
+    let (status, _, body) = send!(storing!(stored).configure(routes), request("/fresh"));
+    assert_eq!((status, body), (500, Vec::new()));
+    let (status, _, body) = send!(App::new().configure(routes), request("/address"));
+    assert_eq!((status, body), (500, Vec::new()));
+}
+
+#[test]
+fn adp_1_the_middleware_gives_the_error_of_the_inner_service_after_the_session_check() {
+    let world = World::new(ClientAddressSource::Socket);
+    let app = App::new()
+        .wrap_fn(|_, _| {
+            core::future::ready(Err::<actix_web::dev::ServiceResponse, _>(
+                actix_web::error::ErrorServiceUnavailable("inner"),
+            ))
+        })
+        .wrap(pqauth_actix::middleware(world.service.clone()));
+    let app = now_or_never(test::init_service(app)).unwrap();
+    // The cookie gives no session: the session check clears it in a response of the route.
+    let result = now_or_never(test::try_call_service(
+        &app,
+        with_cookie("/optional").to_request(),
+    ))
+    .unwrap();
+    let Err(error) = result else {
+        panic!("the middleware changed the error of the inner service")
+    };
+    assert_eq!(error.as_response_error().status_code().as_u16(), 503);
+}
