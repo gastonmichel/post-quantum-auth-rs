@@ -66,7 +66,7 @@ impl Browser {
 impl<S: Store + PasswordlessStore + Clone> World<S> {
     fn new(store: S, config: PasswordlessConfig) -> Self {
         let ports = TestPorts::new();
-        let auth = Auth::builder()
+        let auth = Auth::builder_unchecked()
             .base_url(fixtures::BASE_URL)
             .unwrap()
             .store(store.clone())

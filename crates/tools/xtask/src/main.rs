@@ -132,6 +132,7 @@ fn check_graph() -> ExitCode {
     };
     let mut violations = xtask::graph::check(&metadata);
     violations.extend(xtask::graph::store_features(&metadata));
+    violations.extend(xtask::graph::facade_features(&metadata));
     violations.extend(xtask::graph::password_code(&metadata));
     violations.extend(xtask::graph::testkit_dependencies(&metadata));
     if violations.is_empty() {

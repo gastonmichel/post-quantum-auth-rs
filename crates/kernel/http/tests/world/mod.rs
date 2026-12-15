@@ -75,7 +75,7 @@ impl World {
     /// A world with the base URL `http://localhost:3000` (API-4).
     pub fn local() -> Self {
         let ports = TestPorts::new();
-        let auth = Auth::builder()
+        let auth = Auth::builder_unchecked()
             .base_url("http://localhost:3000")
             .unwrap()
             .store(ports.store.clone())

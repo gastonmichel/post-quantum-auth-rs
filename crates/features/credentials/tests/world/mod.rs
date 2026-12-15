@@ -54,9 +54,14 @@ impl World {
     pub fn with(
         configure: impl FnOnce(CredentialsConfig) -> CredentialsConfig,
         auth: impl FnOnce(
-            pqauth_core::AuthBuilder<pqauth_core::BaseUrl, pqauth_core::WithStore>,
-        )
-            -> pqauth_core::AuthBuilder<pqauth_core::BaseUrl, pqauth_core::WithStore>,
+            pqauth_core::AuthBuilder<
+                pqauth_core::BaseUrl,
+                pqauth_core::WithStore<pqauth_testkit::MemoryStore>,
+            >,
+        ) -> pqauth_core::AuthBuilder<
+            pqauth_core::BaseUrl,
+            pqauth_core::WithStore<pqauth_testkit::MemoryStore>,
+        >,
     ) -> Self {
         let ports = TestPorts::new();
         let mut config = CredentialsConfig::default();
