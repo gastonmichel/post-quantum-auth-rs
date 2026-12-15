@@ -175,6 +175,24 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
     <li>A user must have a fresh session to create a key. A revocation has an immediate effect.</li>
   </ul>
   <p><strong>Email.</strong> This record sends the message type <code>ApiKeyExpiring</code> (<a href="../08-adapters.html#ADP-20">ADP-20</a>).</p>
+  <p><strong>A password reset keeps the keys</strong> (you decided this on 2026-12-15). A password reset, a password change and a deny do not revoke an API key. Thus a forgotten password does not stop the scripts of the user. The server sends the message <code>ApiKeyCreated</code> when a person creates a key. The message <code>PasswordChanged</code> gives the count of the active keys of the user.</p>
+  <p>Cost to know: an attacker can create a key before the reset. The user must then revoke this key.</p>
+  <p><strong>Details</strong> (decided on 2026-12-15):</p>
+  <ul>
+    <li>The application gives the permissions of a user with the <code>UserPermissions</code> callback. A fixed set for all users is a second form. Without one of the two, the feature cannot start.</li>
+    <li>At each request with a user key, the scopes are the scopes of the key that the user also has at this time. If the callback fails, the server refuses the request with <code>unavailable</code>.</li>
+    <li>A key must have a minimum of one scope. The name has 1 to 100 characters.</li>
+    <li>The default maximum life is 365 days. The minimum life is 5 minutes. The option "no expiry" is off by default.</li>
+    <li>An owner can have a maximum of 50 keys. The application can change this number. The store examines the number in the same statement that writes the key.</li>
+    <li>The optional limit of a key is the maximum count of requests in one minute. Over the limit, the answer is <code>rate_limited</code>. The counter is in the key-value port.</li>
+    <li>A change of the name, the scopes, the limit or the expiry must have a fresh session, because it can give a key more power. An expired key cannot change.</li>
+    <li>A revocation deletes the row. An expired key stays in the list for 30 days. Then the maintenance call deletes it.</li>
+    <li>The server sends the expiry notice one time for each expiry time. A key with a life of 7 days or less gets no notice. A new expiry time makes a new notice possible.</li>
+    <li>A key that is unknown, expired or revoked, and a key of a deleted owner, give the same <code>unauthenticated</code> answer.</li>
+    <li>A request with a key in the header <code>Authorization</code> has no session, also if the browser sends a session cookie. A route that must have a session refuses the key with <code>permission_denied</code>.</li>
+    <li>The display prefix is the eight characters after <code>pqk_</code>.</li>
+    <li>The server emits an event when a key is created, changed or revoked. An event never has the secret.</li>
+  </ul>
   <p class="alt"><b>Rejected</b> No expiry by default (the earlier draft). A mandatory expiry with a maximum of 1 year that the application cannot remove.</p>
 </article>
 
@@ -203,6 +221,7 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
   <p class="why"><b>Why</b> The table has one owner column that is never null, with a foreign key and a cascade. A table of the library or of the application references one principal, and it does not have one column for each kind of owner.</p>
   <p><strong>What this decision costs.</strong> A route that must have a user refused an organization key when the code compiled. It now refuses the key when the request runs. The rules for each kind are in a contract and not in separate crates.</p>
   <p class="alt"><b>Rejected</b> (2026-12-12) One table with a variant for each kind of owner, which keeps the check of the compiler (the recommendation). Two features with two tables (the decision of 2026-12-08). A prefix for each kind of owner. A small crate with the routes of each kind.</p>
+  <p>Decided on 2026-12-15: the two groups of routes use the same code. For the group <code>/v1/api-keys</code>, the owner is the user of the session. The other group asks the <code>KeyOwnerPolicy</code> of the kind. If the policy refuses the caller, or if the principal does not exist, the answer is the same <code>not_found</code>. The policy of the kind <code>user</code> permits only the user.</p>
   <p class="alt"><b>Rejected</b> (2026-12-08) One table with two nullable owner columns. A link table in the organizations feature. A dependency from api-keys to organizations. No organization keys in milestone 1.</p>
 </article>
 
@@ -219,9 +238,9 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
 <tr><td><code>GET /v1/jwks</code>, <code>GET /.well-known/jwks.json</code></td><td>none</td><td>The public key set</td></tr>
 <tr><td><code>POST /v1/api-keys</code></td><td>fresh session</td><td>The key record and, one time only, the secret</td></tr>
 <tr><td><code>GET /v1/api-keys</code></td><td>session</td><td>A list without secrets</td></tr>
-<tr><td><code>GET /v1/api-keys/{id}</code>, <code>PATCH</code>, <code>DELETE</code></td><td>session. Delete must have a fresh session.</td><td>Read, rename or change scopes and expiry, revoke</td></tr>
+<tr><td><code>GET /v1/api-keys/{id}</code>, <code>PATCH</code>, <code>DELETE</code></td><td>session. Change and delete must have a fresh session.</td><td>Read, rename or change scopes and expiry, revoke</td></tr>
 <tr><td><code>POST /v1/principals/{id}/api-keys</code></td><td>fresh session, and the <code>KeyOwnerPolicy</code> of the kind permits the caller</td><td>The key record of the principal and, one time only, the secret (<a href="#AKY-3">AKY-3</a>)</td></tr>
-<tr><td><code>GET /v1/principals/{id}/api-keys</code>, <code>GET …/{key}</code>, <code>PATCH</code>, <code>DELETE</code></td><td>session, and the policy permits the caller. Delete must have a fresh session.</td><td>List, read, change, revoke</td></tr>
+<tr><td><code>GET /v1/principals/{id}/api-keys</code>, <code>GET …/{key}</code>, <code>PATCH</code>, <code>DELETE</code></td><td>session, and the policy permits the caller. Change and delete must have a fresh session.</td><td>List, read, change, revoke</td></tr>
 <tr><td><code>GET /v1/identity</code></td><td>any credential</td><td>The identity of this credential. A service can use this route to validate a key that it got from a different party.</td></tr>
 </tbody></table></div>
 
@@ -230,7 +249,7 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
 <thead><tr><th>Table</th><th>Columns</th></tr></thead>
 <tbody>
 <tr><td><code>pqauth_signing_keys</code></td><td><code>kid</code> (primary key), <code>suite</code>, <code>algorithm</code>, <code>public_key</code>, <code>seed_sealed</code> (null with an external signer, and after the key stops signing), <code>sealed_key_version</code> (null when <code>seed_sealed</code> is null), <code>external_key_ref</code> (the identifier of the KMS key, null with a sealed seed), <code>state</code>, <code>created_at</code>, <code>activate_at</code>, <code>retire_at</code>, <code>remove_at</code></td></tr>
-<tr><td><code>pqauth_api_keys</code></td><td><code>id</code>, <code>owner_id</code> (a principal, cascade), <code>created_by</code> (a user, set null), <code>name</code>, <code>display_prefix</code>, <code>key_digest</code> (unique), <code>rate_limit</code>, <code>expires_at</code>, <code>last_used_at</code>, <code>created_at</code></td></tr>
+<tr><td><code>pqauth_api_keys</code></td><td><code>id</code>, <code>owner_id</code> (a principal, cascade), <code>created_by</code> (a user, set null), <code>name</code>, <code>display_prefix</code>, <code>key_digest</code> (unique), <code>rate_limit</code>, <code>expires_at</code>, <code>expiry_notice_at</code>, <code>last_used_at</code>, <code>created_at</code></td></tr>
 <tr><td><code>pqauth_api_key_scopes</code></td><td><code>api_key_id</code> (cascade), <code>scope</code>. One row for each scope of the key (<a href="../07-storage.html#STO-11">STO-11</a>).</td></tr>
 </tbody></table></div>
 
