@@ -16,6 +16,7 @@ use pqauth_core::ports::{BoxFuture, MaybeSend};
 use pqauth_core::route::{InputSource, Method, Requirement, Route};
 use pqauth_core::session::ResolvedSession;
 use pqauth_core::sessions::require;
+use pqauth_core::step_up::with_step_up_methods;
 use pqauth_core::{Auth, AuthError, BoxError, Caller, Cx, ErrorCode, FieldError, Transport};
 use pqauth_types::Secret;
 use serde::Deserialize;
@@ -146,6 +147,25 @@ impl AuthService {
     ) -> Result<(), AuthError> {
         let cx = Cx::with_session(&self.settings.auth, Caller::default(), session.cloned());
         require(&cx, requirement)
+    }
+
+    /// Does the work of [`AuthService::require`], and adds the methods of the step-up to a
+    /// `reauthentication_required` error, as a route does (SES-5).
+    ///
+    /// # Errors
+    ///
+    /// Returns the same error as [`AuthService::require`]. If the list of the methods cannot
+    /// be read, the error has no list.
+    pub async fn require_with_methods(
+        &self,
+        session: Option<ResolvedSession>,
+        requirement: Requirement,
+    ) -> Result<(), AuthError> {
+        let cx = Cx::with_session(&self.settings.auth, Caller::default(), session);
+        match require(&cx, requirement) {
+            Ok(()) => Ok(()),
+            Err(error) => Err(with_step_up_methods(&cx, error, requirement).await),
+        }
     }
 }
 
@@ -395,6 +415,7 @@ where
         .session()
         .and_then(|session| session.refresh_cookie_until);
     if let Err(error) = require(&cx, matched.route.requires) {
+        let error = with_step_up_methods(&cx, error, matched.route.requires).await;
         return reply.problem(&error);
     }
     match dispatch::call(&cx, &matched, &body, parts.uri.query()).await {
@@ -402,6 +423,8 @@ where
             reply.problem(&AuthError::new(ErrorCode::Internal))
         }
         Ok((body, effects)) => reply.success(body, &effects),
-        Err(error) => reply.problem(&error),
+        Err(error) => {
+            reply.problem(&with_step_up_methods(&cx, error, matched.route.requires).await)
+        }
     }
 }

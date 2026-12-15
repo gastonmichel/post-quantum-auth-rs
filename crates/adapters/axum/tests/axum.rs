@@ -382,6 +382,31 @@ fn adp_8_connect_info_wins_over_a_peer_address_that_the_application_set() {
 }
 
 /// Gives a cross-site `POST` request for `path` with the session cookie of [`TOKEN`] (API-5).
+#[test]
+fn ses_5_adp_3_the_problem_of_the_fresh_extractor_is_the_problem_of_a_fresh_route() {
+    async fn fresh(_: pqauth_axum::Fresh) -> &'static str {
+        "fresh"
+    }
+    let world = World::new(ClientAddressSource::Socket);
+    world.session();
+    world
+        .ports
+        .clock
+        .advance(core::time::Duration::from_mins(16));
+    let app = Router::new()
+        .route("/fresh", get(fresh))
+        .with_state(world.service.clone())
+        .layer(pqauth_axum::layer(world.service.clone()));
+    let response = now_or_never(world.service.handle(with_cookie("/v1/sessions"))).unwrap();
+    let expected = response.into_body().bytes().to_vec();
+    let (status, _, body) = bytes(send(&app, with_cookie("/fresh")));
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(code(&body), "reauthentication_required");
+    let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(problem["methods"], serde_json::json!([]));
+    assert_eq!(body, expected);
+}
+
 fn cross_site_post(path: &str) -> Request<Body> {
     let mut request = with_cookie(path);
     *request.method_mut() = Method::POST;

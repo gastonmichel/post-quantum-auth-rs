@@ -399,6 +399,28 @@ fn cross_site_post(path: &str) -> TestRequest {
 }
 
 #[test]
+fn ses_5_adp_4_the_problem_of_the_fresh_extractor_has_the_methods_of_the_step_up() {
+    async fn fresh(_: pqauth_actix::Fresh) -> &'static str {
+        "fresh"
+    }
+    let world = World::new(ClientAddressSource::Socket);
+    world.session();
+    world
+        .ports
+        .clock
+        .advance(core::time::Duration::from_mins(16));
+    let app = App::new()
+        .wrap(pqauth_actix::middleware(world.service.clone()))
+        .app_data(web::Data::new(world.service.clone()))
+        .route("/fresh", web::get().to(fresh));
+    let (status, _, body) = send!(app, with_cookie("/fresh"));
+    assert_eq!(status, 403);
+    assert_eq!(code(&body), "reauthentication_required");
+    let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(problem["methods"], serde_json::json!([]));
+}
+
+#[test]
 fn adp_1_after_a_failed_cross_site_check_the_session_extractors_give_origin_not_allowed() {
     async fn session(session: pqauth_actix::Session) -> String {
         session.0.user.id.to_string()

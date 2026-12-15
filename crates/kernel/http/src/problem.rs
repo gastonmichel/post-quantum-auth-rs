@@ -76,6 +76,8 @@ struct Problem<'a> {
     detail: Option<&'a str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     errors: Vec<FieldProblem<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    methods: Option<Vec<&'static str>>,
     request_id: &'a str,
 }
 
@@ -110,6 +112,10 @@ pub(crate) fn with_status(
                 code: field.code(),
             })
             .collect(),
+        // SES-5: the methods that complete the step-up.
+        methods: error
+            .methods()
+            .map(|methods| methods.iter().map(|method| method.as_str()).collect()),
         request_id,
     };
     let body = serde_json::to_vec(&problem).unwrap_or_default();
