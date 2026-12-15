@@ -149,8 +149,14 @@ impl OAuthClientStore for Double {
             .finish_refresh(id, refresh, tokens, scopes, now)
     }
 
-    fn release_refresh<'a>(&'a self, id: IdentityId, refresh: &'a Sealed) -> Reply<'a, ()> {
-        self.enter("release_refresh").release_refresh(id, refresh)
+    fn release_refresh<'a>(
+        &'a self,
+        id: IdentityId,
+        refresh: &'a Sealed,
+        until: Timestamp,
+    ) -> Reply<'a, ()> {
+        self.enter("release_refresh")
+            .release_refresh(id, refresh, until)
     }
 
     fn count_sealed_with_key_version(&self, version: u32) -> Reply<'_, u64> {

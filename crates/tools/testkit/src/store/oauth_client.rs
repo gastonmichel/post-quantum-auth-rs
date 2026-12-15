@@ -302,12 +302,13 @@ impl OAuthClientStore for MemoryStore {
         &'a self,
         id: IdentityId,
         refresh: &'a Sealed,
+        until: Timestamp,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         let mut state = self.lock();
         if let Some(row) = state
             .identities
             .get_mut(&id)
-            .filter(|row| row.has_refresh(refresh))
+            .filter(|row| row.has_refresh(refresh) && row.refresh_until == Some(until))
         {
             row.refresh_until = None;
         }

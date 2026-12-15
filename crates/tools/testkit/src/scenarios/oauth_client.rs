@@ -1,6 +1,7 @@
 //! The flows of the sign-in with a provider: a first sign-in, a link, an unlink and the
 //! refresh of the tokens (OAC-1, OAC-5, OAC-6).
 
+use core::cell::Cell;
 use core::pin::pin;
 use core::time::Duration;
 use std::sync::Arc;
@@ -310,17 +311,23 @@ where
     assert_eq!(world.sign_in(&mut client, "github").await, DONE);
     let user = world.user(&client).await.unwrap();
     world.ports.clock.advance(Duration::from_hours(1));
+    let complete = Cell::new(0);
+    let call = async || {
+        let token = world.auth.provider_token(user, "github").await;
+        complete.set(complete.get() + 1);
+        token
+    };
     let ticking = async {
-        // The caller that waits sleeps on the fake clock.
-        for _ in 0..1_000 {
+        // The caller that waits sleeps on the fake clock. It can start to sleep late. Thus the
+        // clock moves in small steps from the end of the refresh until the caller is complete.
+        while complete.get() < 2 {
+            if complete.get() == 1 {
+                world.ports.clock.advance(Duration::from_micros(100));
+            }
             super::credentials::YieldNow(false).await;
         }
-        world.ports.clock.advance(Duration::from_secs(1));
     };
-    let calls = both(
-        world.auth.provider_token(user, "github"),
-        world.auth.provider_token(user, "github"),
-    );
+    let calls = both(call(), call());
     let mut tokens = None;
     both(async { tokens = Some(calls.await) }, ticking).await;
     let (first, second) = tokens.unwrap();

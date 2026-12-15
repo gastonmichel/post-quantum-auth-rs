@@ -224,6 +224,36 @@ fn oac_6_a_failed_refresh_keeps_the_tokens_and_ends_the_claim() {
 }
 
 #[test]
+fn oac_6_a_failed_refresh_after_its_claim_does_not_end_the_claim_of_a_later_caller() {
+    let world = World::new();
+    let user = signed_in(&world, &tokens(1));
+    world.ports.clock.advance(HOUR);
+    let mut slow = pin!(world.auth.provider_token(user, "github"));
+    let mut later = pin!(world.auth.provider_token(user, "github"));
+    let mut third = pin!(world.auth.provider_token(user, "github"));
+    let mut cx = Context::from_waker(Waker::noop());
+    world
+        .idp
+        .next(GITHUB_TOKEN, Err(HttpClientError::Transport));
+    assert!(slow.as_mut().poll(&mut cx).is_pending());
+    // The claim of the first caller is at its end, and the second caller claims the token.
+    world.ports.clock.advance(Duration::from_secs(30));
+    world.idp.next(GITHUB_TOKEN, Ok(answer(200, &tokens(2))));
+    assert!(later.as_mut().poll(&mut cx).is_pending());
+    assert_eq!(refreshes(&world), ["r1", "r1"]);
+    let Poll::Ready(result) = slow.as_mut().poll(&mut cx) else {
+        panic!("the first refresh does not complete");
+    };
+    assert_eq!(access(result), Err(ErrorCode::Unavailable));
+    // The third caller waits for the second caller. It sends no request.
+    assert!(third.as_mut().poll(&mut cx).is_pending());
+    assert_eq!(refreshes(&world).len(), 0);
+    assert_eq!(access(run(later)), Ok("a2".into()));
+    world.ports.clock.advance(Duration::from_millis(250));
+    assert_eq!(access(run(third)), Ok("a2".into()));
+}
+
+#[test]
 fn oac_6_an_expired_token_with_no_refresh_token_is_not_valid() {
     let world = World::new();
     let answer = json!({ "access_token": "a1", "token_type": "bearer", "expires_in": 3600 });

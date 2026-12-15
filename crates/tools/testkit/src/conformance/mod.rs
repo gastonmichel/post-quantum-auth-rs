@@ -283,6 +283,7 @@ pub const OAUTH_CLIENT_CASES: &[&str] = &[
     "oac_5_delete_identity_needs_the_other_identity",
     "oac_5_two_concurrent_deletes_leave_one_identity",
     "oac_6_claim_refresh_gives_one_claim_until_its_end",
+    "oac_6_release_refresh_ends_only_the_claim_of_its_caller",
     "oac_6_finish_refresh_never_replaces_newer_tokens",
     "oac_6_a_sign_in_during_a_refresh_keeps_its_tokens",
     "cry_3_count_sealed_with_key_version_counts_the_identities_and_the_flows",

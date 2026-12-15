@@ -564,10 +564,43 @@ where
     assert_eq!(claim(&sealed(7, 99), 40, 70).await, Ok(false));
     assert_eq!(claim(&refresh, 40, 70).await, Ok(true));
     // A release ends the claim only for the same refresh token.
-    store.release_refresh(row.id, &sealed(7, 99)).await.unwrap();
+    store
+        .release_refresh(row.id, &sealed(7, 99), at(70))
+        .await
+        .unwrap();
     assert_eq!(claim(&refresh, 41, 70).await, Ok(false));
-    store.release_refresh(row.id, &refresh).await.unwrap();
+    store
+        .release_refresh(row.id, &refresh, at(70))
+        .await
+        .unwrap();
     assert_eq!(claim(&refresh, 41, 70).await, Ok(true));
+}
+
+/// OAC-6: a caller can be longer than its claim. Its late release does not end the claim of the
+/// caller that came after it.
+pub async fn oac_6_release_refresh_ends_only_the_claim_of_its_caller<S: ConformanceStore>(case: S)
+where
+    S::Store: OAuthClientStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let row = identity(1, ada.id);
+    given_identity(store, &row, &ada).await;
+    let refresh = sealed(7, 2);
+    let claim = async |now, until| {
+        let claimed = store.claim_refresh(row.id, &refresh, at(now), at(until));
+        claimed.await.unwrap()
+    };
+    let release = async |until| {
+        let released = store.release_refresh(row.id, &refresh, at(until));
+        released.await.unwrap();
+    };
+    assert!(claim(10, 40).await);
+    assert!(claim(40, 70).await);
+    release(40).await;
+    assert!(!claim(41, 71).await, "the claim of the second caller ended");
+    release(70).await;
+    assert!(claim(41, 71).await);
 }
 
 /// OAC-6: the result of a refresh replaces the tokens only if the refresh token is still the

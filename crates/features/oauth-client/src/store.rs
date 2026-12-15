@@ -214,12 +214,16 @@ pub trait OAuthClientStore: MaybeSend + MaybeSync {
         now: Timestamp,
     ) -> BoxFuture<'a, Result<bool, StoreError>>;
 
-    /// Ends the claim of a refresh that failed (OAC-6). One conditional statement. It changes
-    /// the row only if the stored sealed refresh token is still `refresh`.
+    /// Ends the claim of a refresh that failed (OAC-6). One conditional statement.
+    ///
+    /// `until` is the end of the claim of the caller. The statement changes the row only if the
+    /// stored sealed refresh token is still `refresh`, and the stored claim ends at `until`.
+    /// Thus a caller that was longer than its claim does not end the claim of a later caller.
     fn release_refresh<'a>(
         &'a self,
         id: IdentityId,
         refresh: &'a Sealed,
+        until: Timestamp,
     ) -> BoxFuture<'a, Result<(), StoreError>>;
 
     /// Counts the identities and the flows with a blob under the root key `version` (CRY-3).

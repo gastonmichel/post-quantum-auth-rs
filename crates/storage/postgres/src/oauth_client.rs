@@ -447,12 +447,14 @@ impl OAuthClientStore for PgStore {
         &'a self,
         identity: IdentityId,
         refresh: &'a Sealed,
+        until: Timestamp,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(async move {
             sqlx::query_file!(
                 "sql/oauth_client/refresh_release.sql",
                 uuid(identity)?,
                 refresh.as_bytes(),
+                time(until)?,
             )
             .execute(&self.pool)
             .await

@@ -203,7 +203,7 @@ pub(crate) async fn provider_token(
         };
         let until = after(now, CLAIM_FOR)?;
         if store.claim_refresh(row.id, sealed, now, until).await? {
-            if let Some(answer) = refresh_now(auth, provider, store, &row, sealed).await? {
+            if let Some(answer) = refresh_now(auth, provider, store, &row, sealed, until).await? {
                 return Ok(Reply::new(TokenOutput {
                     scopes: answer.scopes.unwrap_or(scopes),
                     ..answer.token
@@ -222,7 +222,8 @@ struct Refreshed {
     scopes: Option<Vec<String>>,
 }
 
-/// Refreshes the tokens of `row` with the refresh token `sealed`, under a claim (OAC-6).
+/// Refreshes the tokens of `row` with the refresh token `sealed`, under the claim that ends
+/// at `until` (OAC-6).
 ///
 /// Gives `None` when a newer row replaced the tokens during the request.
 async fn refresh_now(
@@ -231,12 +232,13 @@ async fn refresh_now(
     store: &dyn OAuthClientStore,
     row: &Identity,
     sealed: &Sealed,
+    until: Timestamp,
 ) -> Result<Option<Refreshed>, AuthError> {
     let earlier = open_one(auth, row.id, sealed)?;
     let answer = match refresh(auth, provider, earlier.expose_secret()).await {
         Ok(answer) => answer,
         Err(error) => {
-            store.release_refresh(row.id, sealed).await?;
+            store.release_refresh(row.id, sealed, until).await?;
             return Err(error);
         }
     };
