@@ -56,10 +56,22 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 1,
         sql: include_str!("../migrations/oauth_client/0001_init.sql"),
     },
+    #[cfg(feature = "tokens")]
+    Migration {
+        namespace: "tokens",
+        version: 1,
+        sql: include_str!("../migrations/tokens/0001_init.sql"),
+    },
 ];
 
 /// The namespace of each feature of this crate, also when its cargo feature is off (STO-2, STO-7).
-const FEATURE_NAMESPACES: &[&str] = &["credentials", "passwordless", "two_factor", "oauth_client"];
+const FEATURE_NAMESPACES: &[&str] = &[
+    "credentials",
+    "passwordless",
+    "two_factor",
+    "oauth_client",
+    "tokens",
+];
 
 /// Gives `true` if this crate knows `namespace` but its cargo feature is off. The runner
 /// ignores the recorded migrations of such a namespace (STO-2, STO-7).
@@ -307,6 +319,8 @@ mod tests {
         "two_factor",
         #[cfg(feature = "oauth-client")]
         "oauth_client",
+        #[cfg(feature = "tokens")]
+        "tokens",
     ];
 
     #[test]
@@ -348,6 +362,7 @@ mod tests {
         assert_eq!(disabled("passwordless"), !cfg!(feature = "passwordless"));
         assert_eq!(disabled("two_factor"), !cfg!(feature = "two-factor"));
         assert_eq!(disabled("oauth_client"), !cfg!(feature = "oauth-client"));
+        assert_eq!(disabled("tokens"), !cfg!(feature = "tokens"));
     }
 
     #[test]

@@ -1,0 +1,122 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Gives each signing key that is not retired, from the oldest to the newest (CRY-4, TOK-2).\nSELECT kid, public_key, seed_sealed, external_key_ref, state, created_at, activate_at, retire_at,\n    remove_at\nFROM pqauth_signing_keys\nWHERE state <> 'retired'\nORDER BY created_at, kid COLLATE \"C\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kid",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_signing_keys",
+            "name": "kid"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "public_key",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "pqauth_signing_keys",
+            "name": "public_key"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "seed_sealed",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "pqauth_signing_keys",
+            "name": "seed_sealed"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "external_key_ref",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_signing_keys",
+            "name": "external_key_ref"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_signing_keys",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_signing_keys",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "activate_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_signing_keys",
+            "name": "activate_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "retire_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_signing_keys",
+            "name": "retire_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "remove_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_signing_keys",
+            "name": "remove_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "38805e312a96c0deb4e2f3e96189d8d31b0ba9705b0d754e4958062a3f5f9753"
+}

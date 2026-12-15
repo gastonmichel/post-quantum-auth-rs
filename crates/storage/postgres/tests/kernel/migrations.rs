@@ -90,12 +90,14 @@ fn sto_7_a_new_database_and_a_database_that_got_each_migration_in_sequence_have_
         let schema = describe(&at_once.pool().await, "public").await;
         assert_eq!(schema, describe(&in_sequence.pool().await, "public").await);
         // Each set of the cargo features `credentials` and `passwordless` compares its own
-        // committed file (STO-2). The file is the schema with the features two-factor and
-        // oauth-client on. A build with one of them off has the same schema with no table of
-        // that feature.
+        // committed file (STO-2). The file is the schema with the features two-factor,
+        // oauth-client and tokens on. A build with one of them off has the same schema with
+        // no table of that feature.
         let two_factor = cfg!(feature = "two-factor");
         let oauth_client = cfg!(feature = "oauth-client");
-        if two_factor && oauth_client && std::env::var_os("PQAUTH_WRITE_SCHEMA").is_some() {
+        let tokens = cfg!(feature = "tokens");
+        let each = two_factor && oauth_client && tokens;
+        if each && std::env::var_os("PQAUTH_WRITE_SCHEMA").is_some() {
             std::fs::write(SCHEMA_FILE, &schema).unwrap();
         }
         let mut committed = std::fs::read_to_string(SCHEMA_FILE).unwrap_or_default();
@@ -104,6 +106,9 @@ fn sto_7_a_new_database_and_a_database_that_got_each_migration_in_sequence_have_
         }
         if !oauth_client {
             committed = without_tables(&committed, &tables_of("oauth_client"));
+        }
+        if !tokens {
+            committed = without_tables(&committed, &tables_of("tokens"));
         }
         assert_eq!(
             schema, committed,
@@ -544,6 +549,45 @@ fn sto_2_a_database_with_the_disabled_oauth_client_namespace_passes_the_migratio
             sql: include_str!("../../migrations/oauth_client/0001_init.sql"),
         };
         record(&pool, "oauth_client", &oauth_client.checksum()).await;
+        assert_eq!(store.check().await, Ok(()));
+        assert_eq!(store.migrate(now()).await, Ok(0));
+        assert_eq!(store.check().await, Ok(()));
+    });
+}
+
+#[cfg(not(feature = "tokens"))]
+#[test]
+fn sto_2_a_store_without_the_tokens_feature_creates_no_tokens_table() {
+    let database = TestDatabase::empty("sto_2_no_tokens");
+    run(async {
+        let store = PgStore::new(database.pool().await);
+        store.migrate(now()).await.unwrap();
+        let schema = describe(&database.pool().await, "public").await;
+        assert!(schema.contains("column pqauth_users.id "));
+        let tables = tables_of("tokens");
+        assert!(tables.contains(&"pqauth_signing_keys".to_owned()));
+        for table in tables {
+            assert!(!schema.contains(&format!("{table}.")), "{table}");
+        }
+        assert!(MIGRATIONS.iter().all(|m| m.namespace != "tokens"));
+    });
+}
+
+#[cfg(not(feature = "tokens"))]
+#[test]
+fn sto_2_a_database_with_the_disabled_tokens_namespace_passes_the_migration_check() {
+    let database = TestDatabase::empty("sto_2_disabled_tokens");
+    run(async {
+        let pool = database.pool().await;
+        let store = PgStore::new(pool.clone());
+        store.migrate(now()).await.unwrap();
+        // A build with the tokens feature on applied this file earlier.
+        let tokens = Migration {
+            namespace: "tokens",
+            version: 1,
+            sql: include_str!("../../migrations/tokens/0001_init.sql"),
+        };
+        record(&pool, "tokens", &tokens.checksum()).await;
         assert_eq!(store.check().await, Ok(()));
         assert_eq!(store.migrate(now()).await, Ok(0));
         assert_eq!(store.check().await, Ok(()));

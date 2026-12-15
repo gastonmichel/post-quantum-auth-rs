@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the sealed seeds with one key version, for auth keys status (CRY-3, PLT-3).\n-- Parameters: $1 the root key version of the seal.\nSELECT count(*) AS \"seeds!\" FROM pqauth_signing_keys WHERE sealed_key_version = $1\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "seeds!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "b17e177d155224de891945c0c2b5749fc49112ed2f254113abc9dfb6bfeafe03"
+}

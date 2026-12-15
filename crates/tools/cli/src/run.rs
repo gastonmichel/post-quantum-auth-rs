@@ -3,8 +3,10 @@
 use core::fmt;
 use std::io::{self, Write};
 
-use pqauth_core::Auth;
+use pqauth_core::contracts::SigningKeys;
+use pqauth_core::keys::{SigningKeyInfo, SigningKeyState};
 use pqauth_core::ports::Entropy;
+use pqauth_core::{Auth, Cx};
 use pqauth_store_sql::{Migration, MigrationDriver, MigrationError};
 use pqauth_types::Timestamp;
 
@@ -20,6 +22,8 @@ pub enum CliError {
     Entropy,
     /// The command `migrate` has no migrations: the application gave no [`Migrations`].
     NoMigrations,
+    /// The command needs signing keys, but the application has no tokens feature (TOK-2).
+    NoSigningKeys,
     /// The kernel failed.
     Auth(pqauth_core::AuthError),
     /// The migration runner failed (STO-7).
@@ -35,6 +39,9 @@ impl fmt::Display for CliError {
             Self::Entropy => f.write_str("the entropy source failed"),
             Self::NoMigrations => f.write_str(
                 "the application gave no migrations: give the store and its migrations to run_with",
+            ),
+            Self::NoSigningKeys => f.write_str(
+                "the auth command is not available: the application has no tokens feature",
             ),
             Self::Auth(error) => write!(f, "the auth command failed: {error}"),
             Self::Migration(error) => fmt::Display::fmt(error, f),
@@ -155,9 +162,24 @@ pub async fn run_with(
         }
         Command::GenerateRootKey => generate_root_key_to(auth.entropy(), out),
         Command::ListKeys => {
+            let cx = Cx::system(auth);
+            // The command reads all the values first. Thus an error prints no part of a list.
+            let signing = match auth.contracts().signing_keys() {
+                Some(keys) => Some((
+                    keys.list(&cx).await.map_err(CliError::Auth)?,
+                    keys.sample_token_len(&cx).await.map_err(CliError::Auth)?,
+                )),
+                None => None,
+            };
             let current = auth.keyring().current_version();
             for version in auth.keyring().versions() {
                 writeln!(out, "version {version}{}", marker(version == current))?;
+            }
+            if let Some((keys, size)) = signing {
+                for key in &keys {
+                    print_signing_key(key, out)?;
+                }
+                writeln!(out, "sample access token: {size} bytes")?;
             }
             Ok(())
         }
@@ -175,7 +197,42 @@ pub async fn run_with(
             }
             Ok(())
         }
+        Command::RotateSigningKey => {
+            let cx = Cx::system(auth);
+            let key = signing_keys(auth)?
+                .rotate(&cx)
+                .await
+                .map_err(CliError::Auth)?;
+            print_signing_key(&key, out)
+        }
+        Command::RevokeSigningKey(kid) => {
+            let cx = Cx::system(auth);
+            signing_keys(auth)?
+                .revoke(&cx, kid.as_str())
+                .await
+                .map_err(CliError::Auth)?;
+            writeln!(out, "revoked signing key {}", kid.as_str())?;
+            Ok(())
+        }
     }
+}
+
+/// Gives the management of the signing keys of the tokens feature (TOK-2).
+fn signing_keys(auth: &Auth) -> Result<&dyn SigningKeys, CliError> {
+    auth.contracts()
+        .signing_keys()
+        .ok_or(CliError::NoSigningKeys)
+}
+
+/// Prints the identifier, the state and the time of one signing key. The line has no secret.
+fn print_signing_key(key: &SigningKeyInfo, out: &mut dyn Write) -> Result<(), CliError> {
+    let (text, at) = match (key.state, key.retire_at) {
+        (SigningKeyState::Retiring | SigningKeyState::Retired, Some(at)) => ("stopped at", at),
+        _ => ("signs from", key.activate_at),
+    };
+    let (kid, state) = (&key.kid, key.state.as_str());
+    writeln!(out, "signing key {kid}: {state}, {text} {at}")?;
+    Ok(())
 }
 
 /// Prints all the statements that `migrate` runs for the migrations that the database did

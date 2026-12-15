@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Makes a published signing key active (TOK-2). It is the second statement of the\n-- activation batch.\n-- Parameters: $1 the time of the start, $2 the kid.\nUPDATE pqauth_signing_keys\nSET state = 'active', activate_at = $1\nWHERE kid = $2 AND state = 'published'\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0d450af75281ffeaf67efd16c02b74834acfba64cc60192a4802eadd39e03981"
+}

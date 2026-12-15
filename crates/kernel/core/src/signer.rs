@@ -8,7 +8,9 @@ use core::fmt;
 
 use pqauth_crypto::Keyring;
 use pqauth_crypto::seal::Sealed;
-use pqauth_crypto::sig::{self, SigContext, Signature, SigningKey, VerifyingKey};
+use pqauth_crypto::sig::{self, SigningKey};
+// An application that implements the port uses these types.
+pub use pqauth_crypto::sig::{SigContext, Signature, VerifyingKey};
 
 use crate::ports::{BoxFuture, Entropy, MaybeSend, MaybeSync};
 

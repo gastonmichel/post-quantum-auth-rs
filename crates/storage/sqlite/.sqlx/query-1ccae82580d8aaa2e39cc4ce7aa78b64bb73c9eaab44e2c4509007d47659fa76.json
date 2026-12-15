@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Stops the active signing key, if the next key is published (TOK-2). The statement erases\n-- the seed, because the key does not sign again. It is the first statement of the\n-- activation batch.\n-- Parameters: ? retire_at, ? remove_at, ? the kid of the next key.\nUPDATE pqauth_signing_keys\nSET state = 'retiring', retire_at = ?, remove_at = ?, seed_sealed = NULL,\n    sealed_key_version = NULL\nWHERE state = 'active' AND EXISTS (\n    SELECT 1 FROM pqauth_signing_keys AS k WHERE k.kid = ? AND k.state = 'published'\n)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "1ccae82580d8aaa2e39cc4ce7aa78b64bb73c9eaab44e2c4509007d47659fa76"
+}

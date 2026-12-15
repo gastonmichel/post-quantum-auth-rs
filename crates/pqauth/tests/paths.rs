@@ -86,6 +86,16 @@ fn oauth_client_methods<
 >() {
 }
 
+/// Names the trait of the method `tokens` on the builder and the trait of `auth.tokens()`,
+/// in the crate and in the prelude (ARC-4, TOK-2).
+#[cfg(feature = "tokens")]
+#[allow(dead_code, reason = "the function only names the traits")]
+fn tokens_methods<
+    B: pqauth::TokensExt + pqauth::prelude::TokensExt,
+    A: pqauth::tokens::AuthTokens + pqauth::prelude::AuthTokens,
+>() {
+}
+
 #[test]
 fn ws_3_the_facade_gives_the_kernel_store_items_in_pqauth_store() {
     let error: AuthError = StoreError::Unavailable.into();
@@ -121,6 +131,21 @@ fn ws_3_the_facade_gives_the_passwordless_feature_in_pqauth_passwordless() {
 fn ws_3_the_facade_gives_the_two_factor_feature_in_pqauth_two_factor() {
     let config = pqauth::two_factor::TwoFactorConfig::default();
     assert_ne!(config.issuer, "");
+}
+
+#[cfg(feature = "tokens")]
+#[test]
+fn ws_3_cry_13_the_facade_gives_the_tokens_feature_and_the_signer_port() {
+    use pqauth::signer::{Signer, SignerError, VerifyingKey};
+    use pqauth::tokens::{Audience, TokensConfig};
+    let audience = Audience::new("https://api.example.com").lifetime(Duration::from_secs(60));
+    let config = TokensConfig::new([audience]);
+    assert_eq!(config.audiences.len(), 1);
+    let signer: Option<std::sync::Arc<dyn Signer>> = None;
+    assert!(signer.is_none());
+    assert!(VerifyingKey::from_bytes(&[1; 1952]).is_ok());
+    assert!(VerifyingKey::from_bytes(&[1; 1951]).is_err());
+    assert_ne!(SignerError::Unavailable, SignerError::Refused);
 }
 
 #[cfg(feature = "postgres")]

@@ -1,0 +1,122 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Gives each signing key that is not retired, from the oldest to the newest (CRY-4, TOK-2).\nSELECT kid, public_key, seed_sealed, external_key_ref, state, created_at, activate_at, retire_at,\n    remove_at\nFROM pqauth_signing_keys\nWHERE state <> 'retired'\nORDER BY created_at, kid\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "kid",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_signing_keys",
+            "name": "kid"
+          }
+        }
+      },
+      {
+        "name": "public_key",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "pqauth_signing_keys",
+            "name": "public_key"
+          }
+        }
+      },
+      {
+        "name": "seed_sealed",
+        "ordinal": 2,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "pqauth_signing_keys",
+            "name": "seed_sealed"
+          }
+        }
+      },
+      {
+        "name": "external_key_ref",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_signing_keys",
+            "name": "external_key_ref"
+          }
+        }
+      },
+      {
+        "name": "state",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_signing_keys",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_signing_keys",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "activate_at",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_signing_keys",
+            "name": "activate_at"
+          }
+        }
+      },
+      {
+        "name": "retire_at",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_signing_keys",
+            "name": "retire_at"
+          }
+        }
+      },
+      {
+        "name": "remove_at",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_signing_keys",
+            "name": "remove_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "4d35855a8f3848600b1df9ababe1ffa981bcf1c75edda4e1cc7a001eca795d03"
+}

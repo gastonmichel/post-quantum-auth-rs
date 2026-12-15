@@ -29,6 +29,8 @@ mod purge;
 #[cfg(feature = "credentials")]
 mod scenarios;
 mod support;
+#[cfg(feature = "tokens")]
+mod tokens;
 #[cfg(all(feature = "credentials", feature = "two-factor"))]
 mod two_factor;
 mod user_lock;

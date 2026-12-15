@@ -15,7 +15,13 @@ use std::path::Path;
 use std::process::Command;
 
 /// The facade features that enable one feature crate.
-const FEATURES: [&str; 4] = ["credentials", "passwordless", "two-factor", "oauth-client"];
+const FEATURES: [&str; 5] = [
+    "credentials",
+    "passwordless",
+    "two-factor",
+    "oauth-client",
+    "tokens",
+];
 
 /// Gives the cargo features of `pqauth-store-{store}` when the facade has `features`. The
 /// command uses only the local files (`--offline`).
