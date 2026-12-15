@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes one scope of an API key (AKY-1, STO-11). The batch writes the key row first, in the\n-- same transaction.\n-- Parameters: ? the key, ? the scope.\nINSERT INTO pqauth_api_key_scopes (api_key_id, scope) VALUES (?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "4f2c83a6a7335c3fd7bdecbec37dcdaec87f17b8a807453501baa004f00ca717"
+}

@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Lists the API keys that must get the expiry notice, after an identifier (AKY-1, STO-9). A\n-- key with a life that is not longer than the interval gets no notice. A key of a deleted\n-- owner does not come back (STO-19).\n-- Parameters: ? the time now, ? the end of the interval, ? the length of the interval,\n-- ? the last identifier of the batch before or the empty text, ? the maximum count of rows.\nSELECT\n    k.id, k.owner_id, pr.kind, k.created_by, k.name, k.display_prefix,\n    k.expires_at AS \"expires_at!\"\nFROM pqauth_api_keys AS k\nJOIN pqauth_principals AS pr ON pr.id = k.owner_id\nWHERE k.expiry_notice_at IS NULL\n    AND k.expires_at > ? AND k.expires_at <= ?\n    AND k.expires_at - k.created_at > ?\n    AND k.id > ?\n    AND pr.deleted_at IS NULL\nORDER BY k.id\nLIMIT ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_api_keys",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "owner_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_api_keys",
+            "name": "owner_id"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_principals",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "created_by",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_api_keys",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_api_keys",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "display_prefix",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_api_keys",
+            "name": "display_prefix"
+          }
+        }
+      },
+      {
+        "name": "expires_at!",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_api_keys",
+            "name": "expires_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "350c53d077d4db9cded4b182e0d819d3380489891f862e94cc38aecc5ad63666"
+}

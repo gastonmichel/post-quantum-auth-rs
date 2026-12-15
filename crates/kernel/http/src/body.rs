@@ -12,8 +12,17 @@ use http_body::{Body, Frame, SizeHint};
 ///
 /// The service gives each response with this body. An adapter that does not
 /// use tower can also put a request body in it (ADP-4).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+///
+/// The body can contain a secret, for example a new API key, a session token or a password.
+/// Thus the `Debug` form shows only its length (CRY-5).
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Buffered(Option<Bytes>);
+
+impl core::fmt::Debug for Buffered {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "Buffered([REDACTED] ({} bytes))", self.bytes().len())
+    }
+}
 
 impl Buffered {
     /// Makes an empty body.
@@ -117,6 +126,21 @@ pub(crate) async fn read<B: Body>(body: B, limit: usize) -> Result<Bytes, ReadEr
 mod tests {
     use super::*;
     use pqauth_testkit::now_or_never;
+
+    /// CRY-5: a log line can contain a `Debug` form, and a body can contain a secret.
+    #[test]
+    fn cry_5_the_debug_form_of_a_body_shows_its_length_and_not_its_content() {
+        let body = Buffered::from(r#"{"password":"correct horse"}"#);
+        assert_eq!(format!("{body:?}"), "Buffered([REDACTED] (28 bytes))");
+        let request = http::Request::new(body.clone());
+        let response = http::Response::<AuthBody>::new(body);
+        for text in [format!("{request:?}"), format!("{response:?}")] {
+            assert!(!text.contains("password"), "{text}");
+            assert!(!text.contains("correct horse"), "{text}");
+        }
+        let empty = Buffered::empty();
+        assert_eq!(format!("{empty:?}"), "Buffered([REDACTED] (0 bytes))");
+    }
 
     #[test]
     fn adp_1_the_service_reads_a_body_up_to_the_limit() {

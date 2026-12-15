@@ -11,19 +11,26 @@
 
 use core::net::SocketAddr;
 use core::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use actix_web::dev::Service as _;
 use actix_web::test::{self, TestRequest};
 use actix_web::{App, HttpMessage as _, web};
+use pqauth_core::contracts::{Bearer, Contracts, CredentialResolver, KeyOwner};
+use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
+use pqauth_core::operation::OperationId;
+use pqauth_core::ports::BoxFuture;
+use pqauth_core::route::Route;
 use pqauth_core::session::{
     ResolvedSession, Session as SessionRow, SessionRows, SessionStore as _,
 };
 use pqauth_core::user::User;
-use pqauth_core::{Auth, Caller, Cx};
+use pqauth_core::{Auth, AuthError, Caller, Cx, ErrorCode};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
 use pqauth_http::{AuthService, ClientAddressSource, PeerAddress, TrustedProxies};
 use pqauth_testkit::{TestPorts, fixtures, now_or_never};
-use pqauth_types::{Email, Secret, SessionId, Timestamp};
+use pqauth_types::{ApiKeyId, Email, Secret, SessionId, Timestamp};
 
 const CLIENT: &str = "192.0.2.10";
 const TOKEN: &str = "pqs_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -934,4 +941,107 @@ fn adp_1_with_no_cookie_of_the_layer_an_error_of_the_inner_service_gives_the_res
     assert_eq!((reply.0, reply.2.as_slice()), (503, b"inner".as_slice()));
     assert_eq!(set_cookies(&reply), Vec::<&str>::new());
     assert_eq!(reply, top_level(unavailable()));
+}
+
+/// A feature that knows the key [`KEY`]. It counts the calls (AKY-1).
+#[derive(Clone, Default)]
+struct Keys(Arc<AtomicUsize>);
+
+const KEY: &str = "pqk_known";
+
+impl CredentialResolver for Keys {
+    fn resolve<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        credential: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Bearer>, AuthError>> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        let bearer = (credential == KEY).then(|| Bearer::ApiKey {
+            key_id: ApiKeyId::new(World::start(), [9; 10]).unwrap(),
+            owner: KeyOwner::from(fixtures::user_id(1)),
+            scopes: Vec::new(),
+        });
+        Box::pin(async { Ok(bearer) })
+    }
+}
+
+impl Feature for Keys {
+    fn id(&self) -> FeatureId {
+        FeatureId::ApiKeys
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.credential_resolver(Arc::new(self.clone()));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+/// A world with the feature of the keys.
+fn world_with_keys() -> (World, Keys) {
+    let keys = Keys::default();
+    let ports = TestPorts::new();
+    let builder = pqauth_testkit::builder(&ports).unwrap();
+    let auth = builder.feature(keys.clone()).build().unwrap();
+    let service = AuthService::builder(auth.clone())
+        .client_address(ClientAddressSource::Socket)
+        .build()
+        .unwrap();
+    let world = World {
+        ports,
+        auth,
+        service,
+    };
+    (world, keys)
+}
+
+#[test]
+fn aky_1_adp_4_a_key_gives_its_bearer_and_the_session_extractors_refuse_it() {
+    async fn bearer(bearer: web::ReqData<Bearer>) -> String {
+        let Bearer::ApiKey { owner, .. } = bearer.into_inner() else {
+            return String::new();
+        };
+        owner.id.to_string()
+    }
+    let (world, keys) = world_with_keys();
+    world.session();
+    // The request also has the session cookie.
+    let with_key = |path: &str| {
+        request(path)
+            .insert_header(("cookie", format!("__Host-pqauth.session={TOKEN}")))
+            .insert_header(("authorization", format!("Bearer {KEY}")))
+    };
+    let app = || {
+        App::new()
+            .wrap(pqauth_actix::middleware(world.service.clone()))
+            .configure(app(&world))
+            .route("/bearer", web::get().to(bearer))
+            .service(pqauth_actix::scope("/auth", world.service.clone()))
+    };
+    for path in ["/session", "/fresh"] {
+        let (status, _, body) = send!(app(), with_key(path));
+        assert_eq!(status, 403, "{path}");
+        assert_eq!(code(&body), "permission_denied");
+    }
+    let (_, _, body) = send!(app(), with_key("/optional"));
+    assert_eq!(body, b"");
+    let (_, _, body) = send!(app(), with_key("/bearer"));
+    assert_eq!(body, fixtures::user_id(1).to_string().into_bytes());
+    assert_eq!(keys.0.load(Ordering::Relaxed), 4);
+    // An auth route under the middleware resolves the key one time.
+    let (status, _, body) = send!(app(), with_key("/auth/v1/devices"));
+    assert_eq!(status, 403);
+    assert_eq!(code(&body), "permission_denied");
+    assert_eq!(keys.0.load(Ordering::Relaxed), 5);
 }

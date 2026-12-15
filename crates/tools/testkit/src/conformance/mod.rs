@@ -17,6 +17,7 @@
     clippy::indexing_slicing
 )]
 
+mod api_keys;
 mod challenges;
 mod counters;
 mod credentials;
@@ -33,6 +34,7 @@ mod tokens;
 mod two_factor;
 mod users;
 
+pub use api_keys::*;
 pub use challenges::*;
 pub use counters::*;
 pub use credentials::*;

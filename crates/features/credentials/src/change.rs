@@ -124,7 +124,7 @@ pub async fn change_password(
     }
     let mut reply = Reply::new(());
     reply.effects.session = SessionEffect::Issue(rotate_token(cx).await?);
-    notify_change(cx, &user, PasswordChangeCause::Change, row.updated_at)?;
+    notify_change(cx, &user, PasswordChangeCause::Change, row.updated_at).await?;
     Ok(reply)
 }
 
@@ -166,7 +166,7 @@ pub async fn set_password(
     }
     emit(cx, &KernelEvent::PasswordChanged(user.id)).await;
     // CRD-6: the owner gets a notice, also when a different person has the session.
-    notify_change(cx, &user, PasswordChangeCause::Change, row.updated_at)?;
+    notify_change(cx, &user, PasswordChangeCause::Change, row.updated_at).await?;
     Ok(Reply::new(()))
 }
 

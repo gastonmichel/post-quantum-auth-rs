@@ -10,9 +10,10 @@ use core::net::IpAddr;
 use core::task::Poll;
 use core::time::Duration;
 
-use pqauth_types::{ChallengeId, SessionId, Timestamp, UserId};
+use pqauth_types::{ApiKeyId, ChallengeId, PrincipalId, SessionId, Timestamp, UserId};
 use serde::Serialize;
 
+use crate::bearer::Bearer;
 use crate::context::Cx;
 use crate::hooks::HookName;
 use crate::kernel::now;
@@ -135,6 +136,21 @@ pub enum EventKind {
     /// An emergency revocation removed a signing key from the key set (TOK-2).
     /// The value is the `kid`, which is public.
     SigningKeyRevoked(String),
+    /// A user created an API key (AKY-1). The value never has the secret.
+    ApiKeyCreated(KeyChange),
+    /// A user changed the name, the scopes, the limit or the expiry of an API key (AKY-1).
+    ApiKeyChanged(KeyChange),
+    /// A user revoked an API key (AKY-1).
+    ApiKeyRevoked(KeyChange),
+}
+
+/// The API key of an event, and its owner (AKY-1, AKY-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct KeyChange {
+    /// The identifier of the key.
+    pub key_id: ApiKeyId,
+    /// The principal that owns the key.
+    pub owner_id: PrincipalId,
 }
 
 /// The outcome of the action of an event.
@@ -158,6 +174,8 @@ pub enum Actor {
     User(UserId),
     /// An administrator.
     Administrator(UserId),
+    /// An API key (AKY-1). The kernel sets it for each request with a key.
+    ApiKey(ApiKeyId),
     /// pqauth itself.
     System,
 }
@@ -176,7 +194,8 @@ impl Event {
     /// Makes an event of `kind` with `outcome`.
     ///
     /// The default actor is [`Actor::System`] for a server-side call (PLT-2). Else it is
-    /// the user of the session of the request, or [`Actor::Anonymous`] with no session.
+    /// the user of the session of the request or its API key, or [`Actor::Anonymous`] with
+    /// no credential.
     #[must_use]
     pub fn new(kind: EventKind, outcome: Outcome) -> Self {
         Self {
@@ -226,6 +245,9 @@ pub async fn record(cx: &Cx<'_>, event: Event) {
     let actor = event.actor.unwrap_or_else(|| {
         if cx.is_system() {
             return Actor::System;
+        }
+        if let Some(Bearer::ApiKey { key_id, .. }) = cx.bearer() {
+            return Actor::ApiKey(*key_id);
         }
         cx.session()
             .map_or(Actor::Anonymous, |resolved| Actor::User(resolved.user.id))

@@ -7,8 +7,11 @@
 
 use std::sync::Arc;
 
-use pqauth_types::{ChallengeId, IdentityId, Secret, SessionId, UserId};
+use pqauth_types::{ChallengeId, IdentityId, PrincipalKind, Secret, SessionId, UserId};
 
+pub use crate::bearer::{
+    API_KEY_PREFIX, ActiveKeys, Bearer, KeyOwner, KeyOwnerPolicy, active_key_count,
+};
 use crate::context::Cx;
 use crate::describe::{Describe, Schema};
 use crate::error::AuthError;
@@ -100,6 +103,9 @@ pub trait PasswordVerifier: MaybeSend + MaybeSync {
 /// A resolver for a credential that is not a session, for example an API key (ARC-5).
 pub trait CredentialResolver: MaybeSend + MaybeSync {
     /// Gives the bearer of `credential`, or `None` if this resolver does not know the credential.
+    ///
+    /// An error refuses the request, for example `rate_limited` or `unavailable`. With `None`
+    /// from each resolver, the request is anonymous.
     fn resolve<'a>(
         &'a self,
         cx: &'a Cx<'a>,
@@ -369,22 +375,6 @@ impl Authenticated {
     }
 }
 
-/// The bearer of a credential that is not a session. This type is a placeholder (ARC-5, ARC-7).
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Bearer {
-    /// The user of the credential.
-    pub user_id: UserId,
-}
-
-impl Bearer {
-    /// Makes the value for `user_id`.
-    #[must_use]
-    pub fn new(user_id: UserId) -> Self {
-        Self { user_id }
-    }
-}
-
 /// A kind of factor that answers a challenge (ARC-5, API-7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -499,6 +489,8 @@ pub struct Contracts {
     password_verifiers: Vec<Arc<dyn PasswordVerifier>>,
     maintenance_tasks: Vec<Arc<dyn MaintenanceTask>>,
     signing_keys: Option<Arc<dyn SigningKeys>>,
+    key_owner_policies: Vec<Arc<dyn KeyOwnerPolicy>>,
+    active_keys: Option<Arc<dyn ActiveKeys>>,
 }
 
 impl Contracts {
@@ -649,6 +641,53 @@ impl Contracts {
     #[must_use]
     pub fn signing_keys(&self) -> Option<&dyn SigningKeys> {
         self.signing_keys.as_deref()
+    }
+
+    /// Registers the rules for the API keys of one kind of principal (AKY-3).
+    ///
+    /// Each kind has one policy. `build` refuses a second policy for the same kind (ARC-10).
+    pub fn key_owner_policy(&mut self, policy: Arc<dyn KeyOwnerPolicy>) {
+        self.key_owner_policies.push(policy);
+    }
+
+    /// Gives the rules for the API keys of the kind `kind`. Gives `None` if no feature
+    /// registered a policy for the kind (AKY-3). An `Auth` value never has two policies for one
+    /// kind, because `build` refuses them (ARC-10).
+    #[must_use]
+    pub fn policy_of(&self, kind: &PrincipalKind) -> Option<&dyn KeyOwnerPolicy> {
+        self.key_owner_policies
+            .iter()
+            .find(|policy| policy.kind() == *kind)
+            .map(|policy| &**policy)
+    }
+
+    /// Gives each kind that has more than one policy, one time for each kind (ARC-10).
+    pub(crate) fn duplicate_policy_kinds(&self) -> Vec<PrincipalKind> {
+        let (mut known, mut duplicates) = (Vec::new(), Vec::new());
+        for policy in &self.key_owner_policies {
+            let kind = policy.kind();
+            let list = if known.contains(&kind) {
+                &mut duplicates
+            } else {
+                &mut known
+            };
+            if !list.contains(&kind) {
+                list.push(kind);
+            }
+        }
+        duplicates
+    }
+
+    /// Registers the count of the active API keys of a user (AKY-1). Only the feature of the
+    /// API keys has this count.
+    pub fn count_keys_with(&mut self, keys: Arc<dyn ActiveKeys>) {
+        self.active_keys = Some(keys);
+    }
+
+    /// Gives the count of the active API keys, or `None` if no feature has API keys.
+    #[must_use]
+    pub fn active_keys(&self) -> Option<&dyn ActiveKeys> {
+        self.active_keys.as_deref()
     }
 
     /// Gives the key uses, in the sequence of registration.

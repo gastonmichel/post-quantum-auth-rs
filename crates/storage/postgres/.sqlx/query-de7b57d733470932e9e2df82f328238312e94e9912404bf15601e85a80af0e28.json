@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes each scope of an API key (AKY-1). The batch of update_api_key changes the key row\n-- first, and then it writes the new scopes.\n-- Parameters: $1 the key.\nDELETE FROM pqauth_api_key_scopes WHERE api_key_id = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "de7b57d733470932e9e2df82f328238312e94e9912404bf15601e85a80af0e28"
+}

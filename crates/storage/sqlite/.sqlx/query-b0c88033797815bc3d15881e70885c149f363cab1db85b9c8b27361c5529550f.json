@@ -1,0 +1,146 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Lists the API keys of one owner with their scopes, from the oldest to the newest (AKY-1,\n-- STO-15). Each row has one scope. The rows of one key are together. The list of a deleted\n-- owner is empty (STO-19).\n-- Parameters: ? the owner.\nSELECT\n    k.id, k.owner_id, pr.kind, k.created_by, k.name, k.display_prefix, k.rate_limit,\n    k.expires_at, k.last_used_at, k.created_at, s.scope AS \"scope?\"\nFROM pqauth_api_keys AS k\nJOIN pqauth_principals AS pr ON pr.id = k.owner_id\nLEFT JOIN pqauth_api_key_scopes AS s ON s.api_key_id = k.id\nWHERE k.owner_id = ? AND pr.deleted_at IS NULL\nORDER BY k.created_at, k.id, s.scope\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_api_keys",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "owner_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_api_keys",
+            "name": "owner_id"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_principals",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "created_by",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_api_keys",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_api_keys",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "display_prefix",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_api_keys",
+            "name": "display_prefix"
+          }
+        }
+      },
+      {
+        "name": "rate_limit",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_api_keys",
+            "name": "rate_limit"
+          }
+        }
+      },
+      {
+        "name": "expires_at",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_api_keys",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "name": "last_used_at",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_api_keys",
+            "name": "last_used_at"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_api_keys",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "scope?",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_api_key_scopes",
+            "name": "scope"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "b0c88033797815bc3d15881e70885c149f363cab1db85b9c8b27361c5529550f"
+}

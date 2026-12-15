@@ -429,3 +429,30 @@ pqauth_testkit::tokens_conformance! { harness;
     #[test] fn tok_2_concurrent_activations_give_one_success;
     #[test] fn tok_2_an_activation_and_a_revocation_at_the_same_time_leave_no_revoked_key;
 }
+
+#[cfg(feature = "api-keys")]
+pqauth_testkit::api_keys_conformance! { harness;
+    #[test] fn aky_1_create_api_key_then_each_find_gives_the_same_key;
+    #[test] fn sto_18_a_key_with_null_columns_reads_back_with_none;
+    #[test] fn aky_1_create_api_key_refuses_a_duplicate_and_writes_nothing;
+    #[test] fn aky_1_create_api_key_stops_at_the_maximum_count_of_the_owner;
+    #[test] fn aky_1_concurrent_creations_do_not_pass_the_maximum_count;
+    #[test] fn sto_19_create_api_key_refuses_a_deleted_and_an_unknown_owner;
+    #[test] fn aky_3_find_key_owner_gives_the_kind_of_a_live_principal;
+    #[test] fn aky_3_a_principal_that_is_not_a_user_can_own_a_key;
+    #[test] fn sto_19_no_function_gives_a_key_of_a_deleted_owner;
+    #[test] fn aky_1_list_api_keys_gives_the_keys_of_the_owner_from_the_oldest;
+    #[test] fn aky_1_touch_api_key_writes_only_when_the_last_use_is_old;
+    #[test] fn aky_1_update_api_key_writes_only_the_given_fields;
+    #[test] fn aky_1_update_api_key_refuses_an_expired_key_and_a_different_owner;
+    #[test] fn aky_1_delete_api_key_deletes_the_key_of_the_owner_one_time;
+    #[test] fn aky_1_count_active_api_keys_has_no_expired_key;
+    #[test] fn aky_1_list_expiring_api_keys_gives_the_keys_that_must_get_a_notice;
+    #[test] fn aky_1_list_expiring_api_keys_gives_batches_in_sequence;
+    #[test] fn arc_6_exactly_one_of_n_concurrent_claims_of_a_notice_wins;
+    #[test] fn aky_1_a_new_expiry_time_clears_the_mark_of_the_notice;
+    #[test] fn sto_9_delete_expired_api_keys_deletes_the_old_keys_in_batches;
+    #[test] fn sto_14_deleting_the_owner_deletes_the_keys;
+    #[test] fn aky_3_deleting_the_creator_keeps_the_key_of_a_different_owner;
+    #[test] fn sto_19_count_purge_counts_the_api_keys_and_their_scopes;
+}

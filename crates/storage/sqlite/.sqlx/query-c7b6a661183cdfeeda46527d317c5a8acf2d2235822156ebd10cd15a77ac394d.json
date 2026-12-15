@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes each scope of an API key (AKY-1). The batch of update_api_key changes the key row\n-- first, and then it writes the new scopes.\n-- Parameters: ? the key.\nDELETE FROM pqauth_api_key_scopes WHERE api_key_id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "c7b6a661183cdfeeda46527d317c5a8acf2d2235822156ebd10cd15a77ac394d"
+}

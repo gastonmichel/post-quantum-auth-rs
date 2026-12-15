@@ -9,6 +9,7 @@ use pqauth_types::{DeviceId, Secret, SessionId, Timestamp, UserId};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::auth::Auth;
+use crate::bearer::resolve_bearer;
 use crate::context::{Caller, Cx, Transport};
 use crate::contracts::{FactorKind, KernelEvent};
 use crate::describe::{Describe, Schema};
@@ -40,10 +41,17 @@ impl<'a> Cx<'a> {
     /// When `last_seen_at` is older than the touch interval, the kernel
     /// writes the use with a conditional write (SES-2).
     ///
+    /// A caller with an API key gets no session (AKY-1). The kernel gives the key to the
+    /// credential resolvers of the features, and [`Cx::bearer`] gives the result.
+    ///
     /// # Errors
     ///
-    /// Returns an internal error if the store or the clock fails.
+    /// Returns an internal error if the store or the clock fails, and the error of a
+    /// credential resolver.
     pub async fn resolve(auth: &'a Auth, caller: Caller) -> Result<Cx<'a>, AuthError> {
+        if caller.api_key.is_some() {
+            return resolve_bearer(auth, caller).await;
+        }
         let session = resolve_session(auth, &caller).await?;
         Ok(Cx::with_session(auth, caller, session))
     }
@@ -386,11 +394,15 @@ fn assurance(methods: &[MethodRecord]) -> u8 {
 ///
 /// # Errors
 ///
-/// Returns `unauthenticated` with no session, `reauthentication_required`
+/// Returns `unauthenticated` with no session, `permission_denied` for an API key on a route
+/// that must have a session (AKY-1), `reauthentication_required`
 /// for a session that is not fresh, or that is fresh at assurance 1 when the
 /// route must have a second factor, and `permission_denied` for a permission.
 pub fn require(cx: &Cx<'_>, requirement: Requirement) -> Result<(), AuthError> {
     if requirement == Requirement::Anonymous {
+        return Ok(());
+    }
+    if requirement == Requirement::Credential && cx.bearer().is_some() {
         return Ok(());
     }
     session_for(cx, requirement).map(|_| ())
@@ -402,7 +414,11 @@ pub(crate) fn session_for<'c>(
     requirement: Requirement,
 ) -> Result<&'c ResolvedSession, AuthError> {
     let Some(resolved) = cx.session() else {
-        return Err(AuthError::new(ErrorCode::Unauthenticated));
+        // AKY-1: a key is never a session.
+        return Err(AuthError::new(match cx.bearer() {
+            Some(_) => ErrorCode::PermissionDenied,
+            None => ErrorCode::Unauthenticated,
+        }));
     };
     let session = &resolved.session;
     let fresh = || -> Result<bool, AuthError> {
@@ -416,7 +432,7 @@ pub(crate) fn session_for<'c>(
         Ok(now(cx.auth())? < until)
     };
     match requirement {
-        Requirement::Anonymous | Requirement::Session => Ok(resolved),
+        Requirement::Anonymous | Requirement::Session | Requirement::Credential => Ok(resolved),
         Requirement::FreshSession if fresh()? => Ok(resolved),
         Requirement::FreshSecondFactor if fresh()? && session.fresh_assurance >= 2 => Ok(resolved),
         Requirement::FreshSession | Requirement::FreshSecondFactor => {

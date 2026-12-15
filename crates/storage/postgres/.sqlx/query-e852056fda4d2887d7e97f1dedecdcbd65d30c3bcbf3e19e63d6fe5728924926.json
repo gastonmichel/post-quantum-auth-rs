@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes the scopes of an API key, one row for each scope of the array (AKY-1, STO-11). The\n-- batch writes the key row first, in the same transaction.\n-- Parameters: $1 the key, $2 the scopes.\nINSERT INTO pqauth_api_key_scopes (api_key_id, scope)\nSELECT $1, scope FROM unnest($2::text[]) AS given (scope)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e852056fda4d2887d7e97f1dedecdcbd65d30c3bcbf3e19e63d6fe5728924926"
+}

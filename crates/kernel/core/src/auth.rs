@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use pqauth_codec::origin::Origin;
 use pqauth_crypto::Keyring;
+use pqauth_types::PrincipalKind;
 
 use crate::breach::BreachChecker;
 use crate::challenge::ChallengeStore;
@@ -644,6 +645,10 @@ impl<T: Store> AuthBuilder<BaseUrl, WithStore<T>> {
         );
         let routes = self.features.iter().flat_map(|feature| feature.routes());
         problems.extend(check_routes(routes).into_iter().map(ConfigProblem::Route));
+        let contracts = registered(&self.features);
+        // ARC-5, AKY-3: a second policy must not replace the rules of a kind with no message.
+        let duplicates = contracts.duplicate_policy_kinds().into_iter();
+        problems.extend(duplicates.map(|kind| ConfigProblem::DuplicateKeyOwnerPolicy { kind }));
         let (Some(runtime), Some(entropy), Some(keyring), true) =
             (self.runtime, entropy, self.keyring, problems.is_empty())
         else {
@@ -663,10 +668,6 @@ impl<T: Store> AuthBuilder<BaseUrl, WithStore<T>> {
                 .map(|sql| sql.into_key_value(Arc::clone(&runtime.clock), Arc::clone(&entropy)))
         });
         let counters = Counters::new(key_value.clone(), Arc::clone(&runtime.clock));
-        let mut contracts = Contracts::default();
-        for feature in &self.features {
-            feature.contracts(&mut contracts);
-        }
         // ARC-5, SES-11: a deny must be able to lock each first factor.
         let first_factor = self.features.iter().any(|f| f.holds_first_factor());
         if first_factor && contracts.credential_locks().is_empty() {
@@ -698,6 +699,15 @@ impl<T: Store> AuthBuilder<BaseUrl, WithStore<T>> {
             retention_time: self.retention_time,
         })))
     }
+}
+
+/// Gives the contracts that `features` register (ARC-5).
+fn registered(features: &[Arc<dyn Feature>]) -> Contracts {
+    let mut contracts = Contracts::default();
+    for feature in features {
+        feature.contracts(&mut contracts);
+    }
+    contracts
 }
 
 /// Returns `true` for an HTTP base URL that is not localhost (ARC-10, API-4).
@@ -757,6 +767,11 @@ pub enum ConfigProblem {
         /// The name of the limit.
         limit: &'static str,
     },
+    /// Two features register a `KeyOwnerPolicy` for the same kind of principal (ARC-5, AKY-3).
+    DuplicateKeyOwnerPolicy {
+        /// The kind of principal.
+        kind: PrincipalKind,
+    },
 }
 
 impl fmt::Display for ConfigProblem {
@@ -788,6 +803,10 @@ impl fmt::Display for ConfigProblem {
                     "the limit {limit} has a maximum of 0, a window of 0 or a lock duration of 0"
                 )
             }
+            Self::DuplicateKeyOwnerPolicy { kind } => write!(
+                f,
+                "two policies have the rules for the API keys of the kind {kind}"
+            ),
             Self::NoCredentialLock => f.write_str(
                 "a feature holds a first factor, but no feature registers a credential lock",
             ),

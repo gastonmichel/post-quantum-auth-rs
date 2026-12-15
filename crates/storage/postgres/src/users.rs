@@ -139,6 +139,11 @@ impl UserStore for PgStore {
                 Some(_) => crate::oauth_client::count_purge(self, user).await?,
                 None => (0, 0, 0, 0),
             };
+            #[cfg(feature = "api-keys")]
+            let (api_keys, api_key_scopes) = match row {
+                Some(_) => crate::api_keys::count_purge(self, user).await?,
+                None => (0, 0),
+            };
             row.map(|row| {
                 let rows = [
                     ("pqauth_principals", 1),
@@ -172,6 +177,10 @@ impl UserStore for PgStore {
                     ("pqauth_oauth_states", oauth_states),
                     #[cfg(feature = "oauth-client")]
                     ("pqauth_oauth_state_scopes", oauth_state_scopes),
+                    #[cfg(feature = "api-keys")]
+                    ("pqauth_api_keys", api_keys),
+                    #[cfg(feature = "api-keys")]
+                    ("pqauth_api_key_scopes", api_key_scopes),
                 ];
                 rows.into_iter()
                     .map(|(table, rows)| {

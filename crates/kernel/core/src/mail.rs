@@ -231,6 +231,9 @@ messages! {
         display_name: Option<String>,
         /// The cause of the change.
         cause: PasswordChangeCause,
+        /// The count of the active API keys of the user, if the server knows it (AKY-1). The
+        /// change of the password keeps these keys.
+        active_api_keys: Option<u64>,
         /// The time of the change.
         occurred_at: Timestamp,
         /// The data of the request.
@@ -391,6 +394,21 @@ messages! {
         /// The expiry time of the key.
         expires_at: Timestamp,
     }
+    /// The notice that a person created an API key (AKY-1). The message never has the secret.
+    ApiKeyCreated {
+        /// The display name of the user, if the user has one.
+        display_name: Option<String>,
+        /// The name of the key.
+        key_name: String,
+        /// The display prefix of the key.
+        key_prefix: String,
+        /// The expiry time of the key, or `None` for a key with no expiry.
+        expires_at: Option<Timestamp>,
+        /// The time of the creation.
+        occurred_at: Timestamp,
+        /// The data of the request.
+        request: RequestData,
+    }
     /// The notice that a provider was linked or unlinked (OAC-5).
     LinkedProviderChanged {
         /// The display name of the user, if the user has one.
@@ -487,6 +505,7 @@ mod tests {
                 message_id: id(6),
                 display_name: name.clone(),
                 cause: PasswordChangeCause::Reset,
+                active_api_keys: Some(2),
                 occurred_at,
                 request: request(),
             }),
@@ -597,6 +616,17 @@ mod tests {
                 key_prefix: String::from("pqk_ab12"),
                 expires_at,
             }),
+            OutboundEmail::ApiKeyCreated(ApiKeyCreated {
+                to: to(),
+                locale: None,
+                message_id: id(21),
+                display_name: name.clone(),
+                key_name: String::from("ci"),
+                key_prefix: String::from("ab12cd34"),
+                expires_at: Some(expires_at),
+                occurred_at,
+                request: request(),
+            }),
             OutboundEmail::LinkedProviderChanged(LinkedProviderChanged {
                 to: to(),
                 locale: None,
@@ -619,7 +649,7 @@ mod tests {
             OutboundEmail::SecondFactorCode(SecondFactorCode {
                 to: to(),
                 locale: None,
-                message_id: id(21),
+                message_id: id(22),
                 display_name: name,
                 code: String::from("482913"),
                 expires_at,
@@ -629,15 +659,16 @@ mod tests {
     }
 
     #[test]
-    fn adp_20_the_list_has_21_message_types_with_different_names() {
+    fn adp_20_the_list_has_22_message_types_with_different_names() {
         let mut names: Vec<&str> = one_of_each().iter().map(OutboundEmail::type_name).collect();
-        assert_eq!(names.len(), 21);
+        assert_eq!(names.len(), 22);
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 21);
+        assert_eq!(names.len(), 22);
         assert!(names.contains(&"SignInLocked"));
         assert!(names.contains(&"VerifyEmail"));
         assert!(names.contains(&"ApiKeyExpiring"));
+        assert!(names.contains(&"ApiKeyCreated"));
         assert!(names.contains(&"LinkedProviderChanged"));
         assert!(names.contains(&"SecondFactorCode"));
     }

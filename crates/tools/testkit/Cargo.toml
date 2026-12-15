@@ -16,6 +16,7 @@ pqauth-mail.workspace = true
 pqauth-oauth-client.workspace = true
 pqauth-passwordless.workspace = true
 pqauth-tokens.workspace = true
+pqauth-api-keys.workspace = true
 pqauth-types.workspace = true
 pqauth-two-factor.workspace = true
 serde_json.workspace = true

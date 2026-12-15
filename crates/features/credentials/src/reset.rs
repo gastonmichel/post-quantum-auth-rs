@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
-use pqauth_core::contracts::KernelEvent;
+use pqauth_core::contracts::{KernelEvent, active_key_count};
 use pqauth_core::describe::{Describe, Schema};
 use pqauth_core::limits;
 use pqauth_core::mail::{
@@ -288,7 +288,7 @@ pub async fn reset_password(
     if let Some(device) = remember_browser(cx, user.id).await? {
         reply.effects.client_state.push(device);
     }
-    notify_change(cx, &user, PasswordChangeCause::Reset, now)?;
+    notify_change(cx, &user, PasswordChangeCause::Reset, now).await?;
     Ok(reply)
 }
 
@@ -317,7 +317,10 @@ async fn open_reset(
 }
 
 /// Sends the `PasswordChanged` notice to the address of `user` (CRD-5, CRD-6, ADP-20).
-pub(crate) fn notify_change(
+///
+/// The notice has the count of the active API keys of the user, if the server has API keys
+/// and the count does not fail (AKY-1).
+pub(crate) async fn notify_change(
     cx: &Cx<'_>,
     user: &User,
     cause: PasswordChangeCause,
@@ -332,6 +335,8 @@ pub(crate) fn notify_change(
         message_id: new_id(cx.auth(), at, MessageId::new)?,
         display_name: user.name.clone(),
         cause,
+        // AKY-1: the new password keeps the API keys.
+        active_api_keys: active_key_count(cx, user.id).await,
         occurred_at: at,
         request: request_data(cx),
     };

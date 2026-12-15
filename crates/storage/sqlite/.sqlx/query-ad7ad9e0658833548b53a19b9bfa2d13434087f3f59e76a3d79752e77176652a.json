@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds the kind of a principal that is not deleted (AKY-3, STO-19, STO-20).\n-- Parameters: ? the principal.\nSELECT kind FROM pqauth_principals WHERE id = ? AND deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "kind",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_principals",
+            "name": "kind"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ad7ad9e0658833548b53a19b9bfa2d13434087f3f59e76a3d79752e77176652a"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes API keys that expired a long time ago, at most a limit of rows (AKY-1, STO-9). The\n-- cascade deletes their scopes (STO-14). The outer condition examines each row again, as the\n-- Postgres statement does.\n-- Parameters: ? the latest expiry time two times, ? the maximum count of rows.\nDELETE FROM pqauth_api_keys\nWHERE expires_at <= ?\n    AND id IN (SELECT id FROM pqauth_api_keys WHERE expires_at <= ? LIMIT ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "2a5ebccffa79bedcca2c3957798f4aa7beeedf08e09d7ba9047e4b6d28095a56"
+}

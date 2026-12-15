@@ -14,6 +14,7 @@ serde_json.workspace = true
 pqauth-credentials.workspace = true
 pqauth-oauth-client.workspace = true
 pqauth-tokens.workspace = true
+pqauth-api-keys.workspace = true
 pqauth-two-factor.workspace = true
 pqauth-http = { path = "../../kernel/http" }
 pqauth-passwordless.workspace = true
@@ -22,8 +23,8 @@ pqauth-testkit.workspace = true
 # The workspace tests run the store crates with the cargo features of the feature crates
 # on (STO-2).
 [dev-dependencies]
-pqauth-store-postgres = { path = "../../storage/postgres", features = ["credentials", "oauth-client", "passwordless", "tokens", "two-factor"] }
-pqauth-store-sqlite = { path = "../../storage/sqlite", features = ["credentials", "oauth-client", "passwordless", "tokens", "two-factor"] }
+pqauth-store-postgres = { path = "../../storage/postgres", features = ["api-keys", "credentials", "oauth-client", "passwordless", "tokens", "two-factor"] }
+pqauth-store-sqlite = { path = "../../storage/sqlite", features = ["api-keys", "credentials", "oauth-client", "passwordless", "tokens", "two-factor"] }
 
 [lints]
 workspace = true

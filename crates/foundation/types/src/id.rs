@@ -110,6 +110,8 @@ identifiers! {
     EnrollmentId;
     /// The identifier of a provider identity that is linked to a user (OAC-5).
     IdentityId;
+    /// The identifier of an API key (AKY-1).
+    ApiKeyId;
 }
 
 /// The identifier of a user is the identifier of its principal (STO-20).
@@ -263,5 +265,11 @@ mod tests {
     fn oac_5_an_identity_identifier_is_an_identifier_with_a_text_form() {
         assert_text_round_trip(0x5EED_3001, IdentityId::new);
         assert_json_round_trip(0x5EED_3002, IdentityId::new);
+    }
+
+    #[test]
+    fn aky_1_an_api_key_identifier_is_an_identifier_with_a_text_form() {
+        assert_text_round_trip(0x5EED_4001, ApiKeyId::new);
+        assert_json_round_trip(0x5EED_4002, ApiKeyId::new);
     }
 }

@@ -96,6 +96,16 @@ fn tokens_methods<
 >() {
 }
 
+/// Names the trait of the method `api_keys` on the builder and the trait that gives the
+/// permissions of a bearer, in the crate and in the prelude (ARC-4, AKY-1).
+#[cfg(feature = "api-keys")]
+#[allow(dead_code, reason = "the function only names the traits")]
+fn api_keys_methods<
+    B: pqauth::ApiKeysExt + pqauth::prelude::ApiKeysExt,
+    P: pqauth::api_keys::BearerPermissions + pqauth::prelude::BearerPermissions,
+>() {
+}
+
 #[test]
 fn ws_3_the_facade_gives_the_kernel_store_items_in_pqauth_store() {
     let error: AuthError = StoreError::Unavailable.into();
@@ -146,6 +156,16 @@ fn ws_3_cry_13_the_facade_gives_the_tokens_feature_and_the_signer_port() {
     assert!(VerifyingKey::from_bytes(&[1; 1952]).is_ok());
     assert!(VerifyingKey::from_bytes(&[1; 1951]).is_err());
     assert_ne!(SignerError::Unavailable, SignerError::Refused);
+}
+
+#[cfg(feature = "api-keys")]
+#[test]
+fn ws_3_aky_1_the_facade_gives_the_api_keys_and_the_types_of_their_configuration() {
+    use pqauth::api_keys::{ApiKeysConfig, Bearer, KeyOwner, PermissionSet};
+    let config = ApiKeysConfig::with_fixed_permissions(PermissionSet::default());
+    assert_eq!(config.max_keys, 50);
+    let bearer: Option<(Bearer, KeyOwner)> = None;
+    assert!(bearer.is_none());
 }
 
 #[cfg(feature = "postgres")]

@@ -1,0 +1,24 @@
+[package]
+name = "pqauth-api-keys"
+description = "API keys for users and other principals of pqauth."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+pqauth-access.workspace = true
+pqauth-core.workspace = true
+pqauth-crypto.workspace = true
+pqauth-types.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+http.workspace = true
+pqauth-http = { path = "../../kernel/http" }
+pqauth-testkit.workspace = true
+
+[lints]
+workspace = true

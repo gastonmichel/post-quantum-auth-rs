@@ -1353,8 +1353,10 @@ name = "pqauth"
 version = "0.0.0"
 dependencies = [
  "http 1.6.0",
+ "pqauth-api-keys",
  "pqauth-core",
  "pqauth-credentials",
+ "pqauth-crypto",
  "pqauth-http",
  "pqauth-oauth-client",
  "pqauth-passwordless",
@@ -1363,6 +1365,7 @@ dependencies = [
  "pqauth-testkit",
  "pqauth-tokens",
  "pqauth-two-factor",
+ "pqauth-types",
  "serde_json",
 ]
 
@@ -1388,6 +1391,21 @@ dependencies = [
  "serde_json",
  "tower-layer",
  "tower-service",
+]
+
+[[package]]
+name = "pqauth-api-keys"
+version = "0.0.0"
+dependencies = [
+ "http 1.6.0",
+ "pqauth-access",
+ "pqauth-core",
+ "pqauth-crypto",
+ "pqauth-http",
+ "pqauth-testkit",
+ "pqauth-types",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1634,6 +1652,7 @@ version = "0.0.0"
 name = "pqauth-store-postgres"
 version = "0.0.0"
 dependencies = [
+ "pqauth-api-keys",
  "pqauth-core",
  "pqauth-credentials",
  "pqauth-crypto",
@@ -1665,6 +1684,7 @@ dependencies = [
 name = "pqauth-store-sqlite"
 version = "0.0.0"
 dependencies = [
+ "pqauth-api-keys",
  "pqauth-core",
  "pqauth-credentials",
  "pqauth-crypto",
@@ -1683,6 +1703,7 @@ dependencies = [
 name = "pqauth-testkit"
 version = "0.0.0"
 dependencies = [
+ "pqauth-api-keys",
  "pqauth-core",
  "pqauth-credentials",
  "pqauth-crypto",
@@ -2852,6 +2873,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 name = "xtask"
 version = "0.0.0"
 dependencies = [
+ "pqauth-api-keys",
  "pqauth-credentials",
  "pqauth-http",
  "pqauth-oauth-client",

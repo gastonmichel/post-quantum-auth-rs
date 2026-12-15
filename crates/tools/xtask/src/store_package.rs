@@ -42,7 +42,7 @@ pub const STORES: [Store; 2] = [
 /// The workspace crates that the store crate depends on. They are not on crates.io yet.
 /// Thus the check packs them with the store crate, and the sample application
 /// patches each one to its packed files.
-pub const INTERNAL_DEPENDENCIES: [&str; 12] = [
+pub const INTERNAL_DEPENDENCIES: [&str; 14] = [
     "pqauth-store-sql",
     "pqauth-credentials",
     "pqauth-core",
@@ -55,6 +55,8 @@ pub const INTERNAL_DEPENDENCIES: [&str; 12] = [
     "pqauth-oauth-client",
     "pqauth-tokens",
     "pqauth-jose",
+    "pqauth-access",
+    "pqauth-api-keys",
 ];
 
 /// A database URL that points to a closed port.
@@ -200,8 +202,8 @@ pub fn sample_manifest(version: &str) -> String {
 }
 
 /// Gives the manifest of the sample application of the store crate `package`.
-/// The application enables the features credentials, passwordless, two-factor, oauth-client
-/// and tokens of the store. Thus the build also examines the `.sqlx` data of their
+/// The application enables the features credentials, passwordless, two-factor, oauth-client,
+/// tokens and api-keys of the store. Thus the build also examines the `.sqlx` data of their
 /// statements (STO-2, STO-18).
 #[must_use]
 pub fn sample_manifest_for(package: &str, version: &str) -> String {
@@ -220,7 +222,7 @@ pub fn sample_manifest_for(package: &str, version: &str) -> String {
          [workspace]\n\
          \n\
          [features]\n\
-         default = [\"{package}/credentials\", \"{package}/passwordless\", \"{package}/two-factor\", \"{package}/oauth-client\", \"{package}/tokens\"]\n\
+         default = [\"{package}/credentials\", \"{package}/passwordless\", \"{package}/two-factor\", \"{package}/oauth-client\", \"{package}/tokens\", \"{package}/api-keys\"]\n\
          \n\
          [dependencies]\n\
          {package} = {{ path = \"../{package}-{version}\" }}\n\
@@ -466,11 +468,12 @@ mod tests {
         assert!(INTERNAL_DEPENDENCIES.contains(&"pqauth-two-factor"));
         assert!(INTERNAL_DEPENDENCIES.contains(&"pqauth-oauth-client"));
         assert!(INTERNAL_DEPENDENCIES.contains(&"pqauth-tokens"));
+        assert!(INTERNAL_DEPENDENCIES.contains(&"pqauth-api-keys"));
         for package in [PACKAGE, SQLITE_PACKAGE] {
             let manifest = sample_manifest_for(package, "0.0.0");
             assert!(
                 manifest.contains(&format!(
-                    "\n[features]\ndefault = [\"{package}/credentials\", \"{package}/passwordless\", \"{package}/two-factor\", \"{package}/oauth-client\", \"{package}/tokens\"]\n"
+                    "\n[features]\ndefault = [\"{package}/credentials\", \"{package}/passwordless\", \"{package}/two-factor\", \"{package}/oauth-client\", \"{package}/tokens\", \"{package}/api-keys\"]\n"
                 )),
                 "{package}"
             );

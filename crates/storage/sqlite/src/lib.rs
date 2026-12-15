@@ -35,6 +35,9 @@
 //!
 //! The cargo feature `tokens` adds the SQL of the signing keys in the same way: the
 //! `TokenStore` implementation and the migration namespace `tokens`.
+//!
+//! The cargo feature `api-keys` adds the SQL of the API keys in the same way: the
+//! `ApiKeyStore` implementation and the migration namespace `api_keys`.
 #![cfg_attr(
     test,
     allow(
@@ -45,6 +48,8 @@
     )
 )]
 
+#[cfg(feature = "api-keys")]
+mod api_keys;
 mod challenges;
 mod convert;
 mod counters;
