@@ -13,12 +13,14 @@ serde_json.workspace = true
 # `cargo xtask openapi` makes the document from the route table of each feature (API-10).
 pqauth-credentials.workspace = true
 pqauth-http = { path = "../../kernel/http" }
+pqauth-passwordless.workspace = true
 pqauth-testkit.workspace = true
 
-# The workspace tests run the store crates with the credentials feature on (STO-2).
+# The workspace tests run the store crates with the cargo features of the feature crates
+# on (STO-2).
 [dev-dependencies]
-pqauth-store-postgres = { path = "../../storage/postgres", features = ["credentials"] }
-pqauth-store-sqlite = { path = "../../storage/sqlite", features = ["credentials"] }
+pqauth-store-postgres = { path = "../../storage/postgres", features = ["credentials", "passwordless"] }
+pqauth-store-sqlite = { path = "../../storage/sqlite", features = ["credentials", "passwordless"] }
 
 [lints]
 workspace = true

@@ -590,6 +590,7 @@ impl AuthBuilder<BaseUrl, WithStore> {
                     feature: feature.id(),
                 });
             }
+            problems.extend(feature.config_problems());
         }
         problems.extend(
             self.rate_limits
@@ -611,6 +612,7 @@ impl AuthBuilder<BaseUrl, WithStore> {
         if sets_passwords && self.breach_checker.is_none() && !self.no_breach_check {
             warnings.push(ConfigWarning::NoBreachChecker);
         }
+        warnings.extend(self.features.iter().flat_map(|f| f.config_warnings()));
         let key_value = self.key_value.or_else(|| {
             self.counters_sql
                 .map(|sql| sql.into_key_value(Arc::clone(&runtime.clock), Arc::clone(&entropy)))
@@ -687,6 +689,14 @@ pub enum ConfigProblem {
     Route(RouteProblem),
     /// A feature holds a first factor, but no feature registers a `CredentialLock` (ARC-5, SES-11).
     NoCredentialLock,
+    /// A setting of a feature is out of its permitted range. For example, the lifetime of
+    /// an email sign-in must be from 5 minutes to 30 minutes (PWL-1).
+    SettingOutOfRange {
+        /// The feature of the setting.
+        feature: FeatureId,
+        /// The name of the setting in the configuration of the feature.
+        setting: &'static str,
+    },
     /// A limit has a maximum of 0 or a window of 0, or the lock has a duration of 0 (ARC-7).
     ZeroLimit {
         /// The name of the limit.
@@ -721,6 +731,11 @@ impl fmt::Display for ConfigProblem {
             Self::NoCredentialLock => f.write_str(
                 "a feature holds a first factor, but no feature registers a credential lock",
             ),
+            Self::SettingOutOfRange { feature, setting } => write!(
+                f,
+                "the setting {setting} of the feature {} is out of its range",
+                feature.as_str()
+            ),
             Self::Route(RouteProblem::NoDescription { method, path }) => {
                 write!(f, "the route {method:?} {path} has no description")
             }
@@ -745,6 +760,12 @@ pub enum ConfigWarning {
     /// checker. Thus the deployment does not compare passwords against a
     /// blocklist (CRD-7).
     NoBreachChecker,
+    /// A feature accepts a code that the user types. A phishing page can relay a typed
+    /// code (SES-10, PWL-2, PWL-4).
+    RelayableCode {
+        /// The feature that accepts the code.
+        feature: FeatureId,
+    },
 }
 
 impl fmt::Display for ConfigWarning {
@@ -755,6 +776,11 @@ impl fmt::Display for ConfigWarning {
             }
             Self::NoBreachChecker => f.write_str(
                 "the configuration has no breach checker, thus the deployment does not compare passwords against a blocklist",
+            ),
+            Self::RelayableCode { feature } => write!(
+                f,
+                "the feature {} accepts a typed code, and a phishing page can relay a typed code",
+                feature.as_str()
             ),
         }
     }

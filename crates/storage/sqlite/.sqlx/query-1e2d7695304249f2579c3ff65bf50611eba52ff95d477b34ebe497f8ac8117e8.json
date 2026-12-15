@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Ends each challenge of an email sign-in for an address (PWL-1). The new expiry is the\n-- time of creation of the challenge. Thus no claim time after its creation can claim it.\n-- The statement changes only a challenge that does not expire before now.\n-- Parameters: ? the time now, ? the lowercase form of the address.\nUPDATE pqauth_challenges\nSET expires_at = created_at\nWHERE expires_at > ?\n    AND id IN (\n        SELECT challenge_id FROM pqauth_pending_email_sign_ins WHERE email_normalized = ?\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "1e2d7695304249f2579c3ff65bf50611eba52ff95d477b34ebe497f8ac8117e8"
+}

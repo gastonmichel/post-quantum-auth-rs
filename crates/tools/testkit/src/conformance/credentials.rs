@@ -1409,6 +1409,59 @@ pub async fn crd_6_answer_email_change_marks_each_sign_in_challenge_of_the_user<
     );
 }
 
+/// PWL-1, SES-11, CRD-6: the batch that applies an email change also ends each open email
+/// sign-in of the user. A claimed email sign-in gets the mark of a completed sign-in. Thus
+/// a completion that is in progress gives no session. An email sign-in of a different
+/// user stays open.
+pub async fn pwl_1_answer_email_change_ends_each_email_sign_in_of_the_user<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let bob = fixtures::given_user(store, 2).await;
+    fixtures::given_session(store, 1, ada.id).await;
+    let sign_in = ChallengePurpose::EmailSignIn;
+    for (n, owner) in [(1, ada.id), (2, ada.id), (3, bob.id)] {
+        store
+            .create_challenge(&user_challenge(n, owner, sign_in, 0))
+            .await
+            .unwrap();
+    }
+    assert!(store.claim_challenge(challenge_id(2), at(5)).await.unwrap());
+    let (pending, links) = email_change(ada.id, "ada.new@example.com", false);
+    store
+        .create_email_change(&pending, &links[0], links.get(1))
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.answer_email_change(ada.id, links[0].id, at(10)).await,
+        Ok(EmailChangeStep::Applied { .. })
+    ));
+    assert!(
+        !store
+            .claim_challenge(challenge_id(1), at(11))
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        store.deny_challenge(challenge_id(1), at(11)).await,
+        Ok(Some(false))
+    );
+    assert_eq!(
+        store.deny_challenge(challenge_id(2), at(11)).await,
+        Ok(Some(true))
+    );
+    assert!(
+        store
+            .claim_challenge(challenge_id(3), at(11))
+            .await
+            .unwrap()
+    );
+}
+
 /// SES-11, CRD-4: `mark_email_verified` gives `true` only when it writes the row. An
 /// address that is already verified, an unknown user and a deleted user give `false`.
 pub async fn ses_11_mark_email_verified_gives_false_when_it_changes_no_row<S: ConformanceStore>(
