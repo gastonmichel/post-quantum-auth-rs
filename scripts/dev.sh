@@ -20,8 +20,13 @@ if [ "$#" -eq 0 ]; then
   exit 2
 fi
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-flake=$(mktemp -d)
-trap 'rm -rf "$flake"' EXIT
-cp "$root/flake.nix" "$root/flake.lock" "$root/Cargo.toml" "$flake/"
-nix develop "path:$flake#$shell" -c "$@"
+root=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# The folder is in target/, thus Git ignores it.
+flake=$root/target/nix-flake
+mkdir -p "$flake"
+for file in flake.nix flake.lock Cargo.toml; do
+  # A move is atomic. Thus a run at the same time never reads a part of a file.
+  cmp -s "$root/$file" "$flake/$file" || { cp "$root/$file" "$flake/$file.$$" && mv -f "$flake/$file.$$" "$flake/$file"; }
+done
+# The command replaces this process. Thus it gets each signal, and its exit code stays.
+exec nix develop "path:$flake#$shell" -c "$@"
