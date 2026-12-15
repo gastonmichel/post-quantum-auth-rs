@@ -211,11 +211,11 @@
     <li>The confirmation counts the code, examines it, claims the challenge, activates the factor, and then issues the session. Two confirmations at the same time give one session.</li>
     <li>A failure before the activation leaves no active factor. After a failure that follows the activation, the factor stays. The user then signs in with it and makes new recovery codes (<a href="#TFA-4">TFA-4</a>).</li>
     <li>A confirmation with no secret, or with a secret that is older than 10 minutes, gives <code>validation_failed</code>. If the user has an active factor, the answer is <code>already_exists</code>. If a different request ended the challenge, the answer is <code>challenge_consumed</code>.</li>
-    <li>A deny of a sign-in (<a href="sessions.html#SES-11">SES-11</a>) also ends each open enrollment of the user. If the deny occurs during the confirmation, the server removes the session and the new factor.</li>
+    <li>A deny of a sign-in (<a href="sessions.html#SES-11">SES-11</a>) also ends each open enrollment of the user. If the deny occurs during the confirmation, the server removes the session and the new factor. This also applies if the confirmation fails after the activation. The server removes only the factor of this enrollment, not a factor that a different enrollment activated.</li>
     <li>A deny after a completed enrollment does not remove the factor. Such a removal lets a person who controls the mailbox remove TOTP. Only the application removes it (<a href="#TFA-4">TFA-4</a>). The message <code>SecondFactorChanged</code> tells the user about the enrollment.</li>
     <li>A skip (<a href="#TFA-5">TFA-5</a>) satisfies the rule only for a factor that the rule accepts. With the strict value, the user must have TOTP. An email code counts only after a password or a provider.</li>
     <li>The enrollment gives no option to trust the device.</li>
-    <li>The rule also applies to a handoff (<a href="passwordless.html#PWL-7">PWL-7</a>). A user who must enroll gets <code>permission_denied</code>.</li>
+    <li>The rule also applies to a handoff (<a href="passwordless.html#PWL-7">PWL-7</a>). A user who must enroll gets <code>permission_denied</code>. The source session can be older than the rule or than the factor. If the user has a factor that the rule accepts, the handoff is correct.</li>
     <li>If the rule applies, <code>DELETE</code> of TOTP gives <code>conflict</code>, also when the user has no factor.</li>
     <li>The kernel does not examine that a feature has the enrollment routes. A feature that gives the rule must examine this and report a problem to the builder.</li>
   </ul>
