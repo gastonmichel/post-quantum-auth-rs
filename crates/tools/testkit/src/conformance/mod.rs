@@ -268,6 +268,8 @@ pub const TWO_FACTOR_CASES: &[&str] = &[
     "sto_19_the_two_factor_rows_of_a_deleted_user_do_not_operate",
     "sto_14_deleting_the_principal_deletes_the_two_factor_rows",
     "sto_19_count_purge_counts_the_two_factor_rows",
+    "tfa_5_each_change_of_a_factor_ends_the_skips_of_the_user",
+    "tfa_5_a_call_that_changes_no_factor_keeps_the_skips",
 ];
 
 /// The name of each case of the OAuth client feature (STO-2): the cases of

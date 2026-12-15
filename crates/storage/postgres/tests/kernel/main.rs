@@ -27,3 +27,5 @@ mod purge;
 #[cfg(feature = "credentials")]
 mod scenarios;
 mod support;
+#[cfg(all(feature = "credentials", feature = "two-factor"))]
+mod two_factor;

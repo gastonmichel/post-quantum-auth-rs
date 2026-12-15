@@ -318,6 +318,8 @@ pqauth_testkit::two_factor_conformance! { harness;
     #[test] fn sto_19_the_two_factor_rows_of_a_deleted_user_do_not_operate;
     #[test] fn sto_14_deleting_the_principal_deletes_the_two_factor_rows;
     #[test] fn sto_19_count_purge_counts_the_two_factor_rows;
+    #[test] fn tfa_5_each_change_of_a_factor_ends_the_skips_of_the_user;
+    #[test] fn tfa_5_a_call_that_changes_no_factor_keeps_the_skips;
 }
 
 // The cases of `OAuthClientStore` run only with the oauth-client feature (STO-2).

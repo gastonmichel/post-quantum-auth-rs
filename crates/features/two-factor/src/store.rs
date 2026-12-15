@@ -116,6 +116,10 @@ pub struct NewRecoveryCode {
 }
 
 /// The repository trait of the two-factor feature (STO-2).
+///
+/// Each batch that changes a factor also ends the skips of the user (TFA-5). The last steps
+/// of the batch clear the "skip second factor until" time of each known device, and refuse
+/// the skip of each second-factor sign-in that started before the change.
 pub trait TwoFactorStore: MaybeSend + MaybeSync {
     /// Finds the TOTP factor of the user `user`. One statement. Gives `None` for a user with
     /// no factor and for a deleted user (STO-19).

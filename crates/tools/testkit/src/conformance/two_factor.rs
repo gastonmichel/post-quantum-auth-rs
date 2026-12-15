@@ -1,16 +1,18 @@
 //! The cases of `TwoFactorStore`: the TOTP factor and the recovery codes (TFA-3, TFA-4,
 //! TFA-8, STO-14, STO-19).
 
+use pqauth_core::challenge::ChallengeStore as _;
+use pqauth_core::device::{DeviceStore as _, KnownDevice};
 use pqauth_core::user::{TableRows, UserStore as _};
 use pqauth_crypto::mac::Tag;
 use pqauth_crypto::seal::Sealed;
 use pqauth_two_factor::store::{
     NewRecoveryCode, StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore,
 };
-use pqauth_types::{EnrollmentId, PrincipalId, RecoveryCodeId, UserId};
+use pqauth_types::{ChallengeId, EnrollmentId, PrincipalId, RecoveryCodeId, Timestamp, UserId};
 
 use super::ConformanceStore;
-use super::fixtures::{at, given_user, user_id};
+use super::fixtures::{at, challenge_id, device, device_id, given_pending, given_user, user_id};
 use super::join::join_all;
 
 /// A pending factor of `user`, created at `at(seconds)`, with a sealed blob of the bytes `n`.
@@ -606,4 +608,108 @@ pub async fn cry_3_count_recovery_codes_with_key_version_counts_the_unused_codes
     assert_eq!(store.count_recovery_codes_with_key_version(3).await, Ok(2));
     case.mark_user_deleted(ada.id, at(25)).await;
     assert_eq!(store.count_recovery_codes_with_key_version(3).await, Ok(2));
+}
+
+/// Writes the device `n` of `user` with a skip, and gives two sign-ins of the user that did
+/// not set a skip: the first is completed, and the second is open (TFA-5).
+async fn given_skip<S: pqauth_core::Store>(store: &S, user: UserId, n: u8) -> [ChallengeId; 2] {
+    store.create_device(&device(n, user)).await.unwrap();
+    let completed = given_pending(store, n, user).await.id;
+    assert_eq!(store.claim_challenge(completed, at(1)).await, Ok(true));
+    [completed, given_pending(store, n + 1, user).await.id]
+}
+
+async fn skip_of<S: pqauth_core::Store>(store: &S, user: UserId) -> Option<Timestamp> {
+    let listed: Vec<KnownDevice> = store.list_devices(user, at(1)).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    listed[0].skip_second_factor_until
+}
+
+/// After a change of a factor of `user`, no device has a skip, and no sign-in that started
+/// before the change can set one. A sign-in that starts later can (TFA-5).
+async fn assert_skips_ended<S: pqauth_core::Store>(
+    store: &S,
+    user: UserId,
+    n: u8,
+    before: [ChallengeId; 2],
+) {
+    assert_eq!(skip_of(store, user).await, None);
+    store.claim_challenge(before[1], at(30)).await.unwrap();
+    let set = |sign_in| store.set_device_skip(user, device_id(n), sign_in, at(400));
+    assert_eq!(set(before[0]).await, Ok(false));
+    assert_eq!(set(before[1]).await, Ok(false));
+    assert_eq!(skip_of(store, user).await, None);
+    let later = given_pending(store, n + 2, user).await.id;
+    store.claim_challenge(later, at(30)).await.unwrap();
+    assert_eq!(set(later).await, Ok(true));
+}
+
+/// TFA-5: each change of a factor clears the skips of the user in its batch. A sign-in that
+/// started before the change cannot set a skip after it. The other users keep their skips.
+pub async fn tfa_5_each_change_of_a_factor_ends_the_skips_of_the_user<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let bob = given_user(store, 9).await;
+    given_active(store, bob.id, 90).await;
+    let other = given_skip(store, bob.id, 40).await;
+
+    // A new factor.
+    let ada = given_user(store, 1).await;
+    let before = given_skip(store, ada.id, 1).await;
+    given_active(store, ada.id, 1).await;
+    assert_skips_ended(store, ada.id, 1, before).await;
+
+    // A new set of recovery codes.
+    let eve = given_user(store, 2).await;
+    given_active(store, eve.id, 10).await;
+    let before = given_skip(store, eve.id, 11).await;
+    let replaced = store.replace_recovery_codes(eve.id, &codes(20, 2)).await;
+    assert_eq!(replaced, Ok(true));
+    assert_skips_ended(store, eve.id, 11, before).await;
+
+    // The removal of the factor.
+    let kim = given_user(store, 3).await;
+    given_active(store, kim.id, 30).await;
+    let before = given_skip(store, kim.id, 21).await;
+    assert_eq!(store.delete_totp(kim.id).await, Ok(true));
+    assert_skips_ended(store, kim.id, 21, before).await;
+
+    assert_eq!(skip_of(store, bob.id).await, Some(at(300)));
+    assert_eq!(
+        store
+            .set_device_skip(bob.id, device_id(40), other[0], at(400))
+            .await,
+        Ok(true)
+    );
+    assert_eq!(challenge_id(40), other[0]);
+}
+
+/// TFA-5: a call that changes no factor keeps the skips of the user.
+pub async fn tfa_5_a_call_that_changes_no_factor_keeps_the_skips<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let [completed, _] = given_skip(store, ada.id, 1).await;
+    let row = pending(ada.id, 1, 0);
+    assert_eq!(store.write_pending_totp(&row).await, Ok(true));
+    assert_eq!(
+        store.activate_totp(&row, 100, at(600), at(0), &[]).await,
+        Ok(false)
+    );
+    assert_eq!(
+        store.replace_recovery_codes(ada.id, &codes(1, 2)).await,
+        Ok(false)
+    );
+    assert_eq!(store.delete_totp(ada.id).await, Ok(false));
+    assert_eq!(skip_of(store, ada.id).await, Some(at(300)));
+    assert_eq!(
+        store
+            .set_device_skip(ada.id, device_id(1), completed, at(400))
+            .await,
+        Ok(true)
+    );
 }

@@ -90,6 +90,7 @@ impl TwoFactorStore for SqliteStore {
                 return Ok(false);
             }
             write_codes(&mut transaction, user, codes).await?;
+            end_skips(&mut transaction, user).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(true)
         })
@@ -129,8 +130,12 @@ impl TwoFactorStore for SqliteStore {
                 .await
                 .map_err(|e| store_error(&e))?;
             delete_codes(&mut transaction, user).await?;
+            let active = status.as_deref() == Some(TotpStatus::Active.as_str());
+            if active {
+                end_skips(&mut transaction, user).await?;
+            }
             transaction.commit().await.map_err(|e| store_error(&e))?;
-            Ok(status.as_deref() == Some(TotpStatus::Active.as_str()))
+            Ok(active)
         })
     }
 
@@ -152,6 +157,7 @@ impl TwoFactorStore for SqliteStore {
                 return Ok(false);
             }
             write_codes(&mut transaction, user, codes).await?;
+            end_skips(&mut transaction, user).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(true)
         })
@@ -239,6 +245,24 @@ async fn write_codes(
         .await
         .map_err(|e| store_error(&e))?;
     }
+    Ok(())
+}
+
+/// Clears the skips of `user`, and refuses the skip of each sign-in that started (TFA-5).
+/// The batch of each change of a factor calls it last. The transaction
+/// holds the write lock of the database.
+async fn end_skips(
+    transaction: &mut sqlx::Transaction<'static, sqlx::Sqlite>,
+    user: UserId,
+) -> Result<(), StoreError> {
+    sqlx::query_file!("sql/two_factor/sign_ins_refuse_skip.sql", text(user))
+        .execute(&mut **transaction)
+        .await
+        .map_err(|e| store_error(&e))?;
+    sqlx::query_file!("sql/two_factor/device_skips_clear.sql", text(user))
+        .execute(&mut **transaction)
+        .await
+        .map_err(|e| store_error(&e))?;
     Ok(())
 }
 

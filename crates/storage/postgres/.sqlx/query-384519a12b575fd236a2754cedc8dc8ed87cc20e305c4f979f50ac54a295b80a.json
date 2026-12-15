@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Marks each second-factor challenge of a user, so that its sign-in can set no skip (TFA-5).\n-- The batch of each change of a factor runs it after the change, and before\n-- device_skips_clear.sql. Thus a sign-in with the old factor cannot set a skip after the\n-- change (STO-3).\n-- Parameters: $1 the user.\nUPDATE pqauth_challenges SET skip_refused = true\nWHERE user_id = $1 AND purpose = 'sign_in_pending' AND NOT skip_refused\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "384519a12b575fd236a2754cedc8dc8ed87cc20e305c4f979f50ac54a295b80a"
+}
