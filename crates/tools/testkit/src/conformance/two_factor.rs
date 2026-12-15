@@ -2,6 +2,7 @@
 //! TFA-8, STO-14, STO-19).
 
 use pqauth_core::device::{DeviceStore as _, KnownDevice};
+use pqauth_core::store::StoreError;
 use pqauth_core::user::{TableRows, UserStore as _};
 use pqauth_crypto::mac::Tag;
 use pqauth_crypto::seal::Sealed;
@@ -711,4 +712,86 @@ where
             .await,
         Ok(true)
     );
+}
+
+/// Gives the deny mark of the challenge `id`, and if a caller or a deny consumed it.
+async fn mark_of<S: pqauth_core::Store>(store: &S, id: ChallengeId) -> (Option<bool>, bool) {
+    let found = store.find_pending_sign_in(id).await.unwrap();
+    let (challenge, _) = found.unwrap();
+    (
+        challenge.denied_after_sign_in,
+        challenge.consumed_at.is_some(),
+    )
+}
+
+/// TFA-4, TFA-5, SES-11: the removal by the application deletes the factor and the recovery
+/// codes. It ends each second-factor sign-in of the user, also one that is in progress, and
+/// each skip. The other users keep their rows.
+pub async fn tfa_4_remove_factors_deletes_the_factors_and_ends_the_sign_ins_and_the_skips<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    given_active(store, ada.id, 1).await;
+    given_active(store, bob.id, 20).await;
+    let of_ada = given_skip(store, ada.id, 1).await;
+    let of_bob = given_skip(store, bob.id, 11).await;
+
+    assert_eq!(store.remove_factors(ada.id, at(30)).await, Ok(true));
+    assert_eq!(store.find_totp(ada.id).await, Ok(None));
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(0));
+    assert_eq!(mark_of(store, of_ada[0]).await, (Some(true), true));
+    assert_eq!(mark_of(store, of_ada[1]).await, (Some(false), true));
+    assert_skips_ended(store, ada.id, 1, of_ada).await;
+
+    assert!(store.find_totp(bob.id).await.unwrap().is_some());
+    assert_eq!(store.count_recovery_codes(bob.id).await, Ok(3));
+    assert_eq!(mark_of(store, of_bob[0]).await, (None, true));
+    assert_eq!(mark_of(store, of_bob[1]).await, (None, false));
+    assert_eq!(skip_of(store, bob.id).await, Some(at(300)));
+    assert_eq!(store.remove_factors(ada.id, at(31)).await, Ok(false));
+}
+
+/// TFA-4: for a user with no active factor, the removal deletes only a pending enrollment.
+pub async fn tfa_4_remove_factors_with_no_active_factor_ends_no_sign_in<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let [_, open] = given_skip(store, ada.id, 1).await;
+    let row = pending(ada.id, 1, 0);
+    assert_eq!(store.write_pending_totp(&row).await, Ok(true));
+    assert_eq!(store.remove_factors(ada.id, at(30)).await, Ok(false));
+    assert_eq!(store.find_totp(ada.id).await, Ok(None));
+    assert_eq!(mark_of(store, open).await, (None, false));
+    assert_eq!(skip_of(store, ada.id).await, Some(at(300)));
+}
+
+/// TFA-4, STO-19: the removal does not change the rows of a deleted user. An unknown user
+/// gives the same error.
+pub async fn sto_19_remove_factors_refuses_a_deleted_and_an_unknown_user<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    given_active(store, ada.id, 1).await;
+    case.mark_user_deleted(ada.id, at(20)).await;
+    for user in [ada.id, user_id(2)] {
+        assert_eq!(
+            store.remove_factors(user, at(30)).await,
+            Err(StoreError::Deleted)
+        );
+    }
+    assert_eq!(store.restore_user(ada.id).await, Ok(true));
+    assert!(store.find_totp(ada.id).await.unwrap().is_some());
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(3));
 }

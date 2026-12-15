@@ -127,6 +127,14 @@ impl TwoFactorStore for Hooked {
         call!(self, "delete_totp", self.inner.delete_totp(user))
     }
 
+    fn remove_factors(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        call!(self, "remove_factors", self.inner.remove_factors(user, now))
+    }
+
     fn replace_recovery_codes<'a>(
         &'a self,
         user: UserId,

@@ -178,6 +178,9 @@ pqauth_testkit::two_factor_conformance! { harness;
     #[test] fn sto_19_count_purge_counts_the_two_factor_rows;
     #[test] fn tfa_5_each_change_of_a_factor_ends_the_skips_of_the_user;
     #[test] fn tfa_5_a_call_that_changes_no_factor_keeps_the_skips;
+    #[test] fn tfa_4_remove_factors_deletes_the_factors_and_ends_the_sign_ins_and_the_skips;
+    #[test] fn tfa_4_remove_factors_with_no_active_factor_ends_no_sign_in;
+    #[test] fn sto_19_remove_factors_refuses_a_deleted_and_an_unknown_user;
 }
 
 pqauth_testkit::oauth_client_conformance! { harness;

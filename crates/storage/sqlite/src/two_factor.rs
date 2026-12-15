@@ -125,13 +125,42 @@ impl TwoFactorStore for SqliteStore {
         Box::pin(async move {
             // One batch (TFA-8, STO-3): delete the factor, then the recovery codes.
             let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-            let status = sqlx::query_file_scalar!("sql/two_factor/totp_delete.sql", text(user))
+            let active = delete_factors(&mut transaction, user).await?;
+            if active {
+                end_skips(&mut transaction, user).await?;
+            }
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(active)
+        })
+    }
+
+    fn remove_factors(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            // One batch (TFA-4, STO-3): find the user, delete the factors, then end the
+            // sign-ins and the skips. An error drops the transaction.
+            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
+            let found = sqlx::query_file_scalar!("sql/two_factor/user_find.sql", text(user))
                 .fetch_optional(&mut *transaction)
                 .await
                 .map_err(|e| store_error(&e))?;
-            delete_codes(&mut transaction, user).await?;
-            let active = status.as_deref() == Some(TotpStatus::Active.as_str());
+            if found.is_none() {
+                return Err(StoreError::Deleted);
+            }
+            let active = delete_factors(&mut transaction, user).await?;
             if active {
+                sqlx::query_file!(
+                    "sql/two_factor/sign_ins_deny.sql",
+                    now.unix_micros(),
+                    text(user),
+                    now.unix_micros()
+                )
+                .execute(&mut *transaction)
+                .await
+                .map_err(|e| store_error(&e))?;
                 end_skips(&mut transaction, user).await?;
             }
             transaction.commit().await.map_err(|e| store_error(&e))?;
@@ -264,6 +293,20 @@ async fn end_skips(
         .await
         .map_err(|e| store_error(&e))?;
     Ok(())
+}
+
+/// Deletes the TOTP factor and the recovery codes of `user` (TFA-4, TFA-8). Gives `true` if
+/// the factor was active.
+async fn delete_factors(
+    transaction: &mut sqlx::Transaction<'static, sqlx::Sqlite>,
+    user: UserId,
+) -> Result<bool, StoreError> {
+    let status = sqlx::query_file_scalar!("sql/two_factor/totp_delete.sql", text(user))
+        .fetch_optional(&mut **transaction)
+        .await
+        .map_err(|e| store_error(&e))?;
+    delete_codes(transaction, user).await?;
+    Ok(status.as_deref() == Some(TotpStatus::Active.as_str()))
 }
 
 async fn delete_codes(

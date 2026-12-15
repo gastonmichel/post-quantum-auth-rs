@@ -7,7 +7,7 @@ use pqauth_crypto::mac::Tag;
 use pqauth_two_factor::store::{NewRecoveryCode, StoredTotp, TotpStatus, TwoFactorStore};
 use pqauth_types::{Timestamp, UserId};
 
-use super::{MemoryStore, State, ready};
+use super::{MemoryStore, State, deniable, deny, ready};
 
 /// A row of the table `pqauth_recovery_codes`.
 #[derive(Debug)]
@@ -170,6 +170,31 @@ impl TwoFactorStore for MemoryStore {
         state.totp.remove(&user);
         state.recovery_codes.retain(|_, row| row.user_id != user);
         if was_active {
+            end_skips(&mut state, user);
+        }
+        ready(Ok(was_active))
+    }
+
+    fn remove_factors(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        if state.live_user(user).is_none() {
+            return ready(Err(StoreError::Deleted));
+        }
+        let was_active = active(&state, user);
+        state.totp.remove(&user);
+        state.recovery_codes.retain(|_, row| row.user_id != user);
+        if was_active {
+            for challenge in state.challenges.values_mut().filter(|c| {
+                c.user_id == Some(user)
+                    && c.purpose == ChallengePurpose::SignInPending
+                    && deniable(c, now)
+            }) {
+                deny(challenge, now);
+            }
             end_skips(&mut state, user);
         }
         ready(Ok(was_active))

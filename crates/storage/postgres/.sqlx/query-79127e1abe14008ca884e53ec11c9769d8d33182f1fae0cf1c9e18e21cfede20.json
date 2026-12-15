@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Marks each second-factor challenge of a user as denied (TFA-4, SES-11). The batch of\n-- remove_factors runs it after the deletion of the factor. Thus no sign-in with the old\n-- factor completes after the removal.\n-- The rules are the rules of challenge_deny.sql, with one difference: a claimed challenge\n-- also gets the mark after its expiry. Its sign-in can still be in progress.\n-- Parameters: $1 the user, $2 the time now.\nUPDATE pqauth_challenges\nSET denied_after_sign_in = COALESCE(denied_after_sign_in, consumed_at IS NOT NULL),\n    consumed_at = COALESCE(consumed_at, $2)\nWHERE user_id = $1\n    AND purpose = 'sign_in_pending'\n    AND (expires_at > $2 OR consumed_at IS NOT NULL)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "79127e1abe14008ca884e53ec11c9769d8d33182f1fae0cf1c9e18e21cfede20"
+}

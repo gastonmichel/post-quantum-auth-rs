@@ -171,6 +171,20 @@ pub trait TwoFactorStore: MaybeSend + MaybeSync {
     /// One batch (STO-3). Gives `true` if the batch deleted an active factor.
     fn delete_totp(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>>;
 
+    /// Removes the second factors of the user `user` for the application (TFA-4): the TOTP
+    /// factor and each recovery code. One batch (STO-3).
+    ///
+    /// The batch locks the user first. If it deleted an active factor, it also writes the
+    /// deny mark on each second-factor sign-in of the user at `now`, also on a sign-in that
+    /// is in progress (SES-11). Gives `true` if the batch deleted an active factor. Gives
+    /// [`StoreError::Deleted`], and writes nothing, for an unknown user and for a deleted
+    /// user (STO-19).
+    fn remove_factors(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
+
     /// Replaces the recovery codes of the user `user` with `codes` (TFA-4). One batch (STO-3).
     ///
     /// The batch locks the active factor of the user first. Thus two batches of one user run
