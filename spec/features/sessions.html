@@ -119,6 +119,17 @@
     <li>The comparison of <code>auth_time</code> with <code>max_age</code> comes with the OIDC engine in milestone 2.</li>
   </ul>
   <p>The two methods examine the account two times: at the start and at the end. If the user has a password or a second factor, the error is <code>reauthentication_required</code> with the correct list. The two methods give a step-up at assurance 1. They do not make the browser a known device.</p>
+  <p><strong>The step-up with a password</strong> (decided on 2026-12-15) has assurance 1. <code>POST /v1/reauthenticate</code> takes <code>{"method": "password", "password": "…"}</code>. A wrong password gives <code>invalid_credentials</code>. It counts on the limits of a password sign-in and not on the lock of the second factor (<a href="../05-architecture.html#ARC-7">ARC-7</a>). A password that waits for a reset gives the same error, and it is not in the list of methods. But it still stops the email link and the provider.</p>
+  <p><strong>Small rules</strong> (decided on 2026-12-15):</p>
+  <ul>
+    <li>The purpose of the challenge is <code>step_up</code>. The default page of the link is <code>/reauthenticate/email</code>.</li>
+    <li>The request of a link gives <code>202</code> with <code>status</code> and <code>expires_at</code>. Over the limit of the recipient, the answer is the same, the server sends nothing, and the earlier link stays open.</li>
+    <li><code>recovery_code</code> is in the list only if the user has an unused code. The list can be empty. If the server cannot read the list, the response has no <code>methods</code>.</li>
+    <li>The start through a provider does not say if the user linked that provider. The callback examines this.</li>
+    <li>At the callback, <code>reauthentication_required</code> is only a code in the redirect.</li>
+    <li>A step-up through a provider marks the session as classical, as a sign-in does.</li>
+    <li>A deny of a pending sign-in also ends the step-up links of the user.</li>
+  </ul>
   <p class="alt"><b>Rejected</b> The email link as a fallback for all users. No step-up without a password or a second factor. One factor that makes the session fresh for all routes (the earlier draft). A second factor for each step-up of a user who has one.</p>
 </article>
 
