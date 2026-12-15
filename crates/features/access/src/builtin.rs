@@ -14,6 +14,15 @@ pub const ORGANIZATION_RESOURCES: &[(&str, &[&str])] = &[
 /// The resources of the admin feature, with their actions (ACC-1, ADM-1).
 ///
 /// Give this value to [`AccessControlBuilder::resources`](crate::AccessControlBuilder::resources).
+///
+/// Use two different [`AccessControl`](crate::AccessControl) values: one for the global roles
+/// and one for the roles of an organization. Give this list only to the value for the global
+/// roles. Thus `all()` for the owner of an organization gives no permission on the users of
+/// the deployment.
+///
+/// Do not put this list and [`ORGANIZATION_RESOURCES`] in one builder. The two lists define
+/// the resource `organization`, and `build` then gives the problem
+/// [`DuplicateResource`](crate::AccessProblem::DuplicateResource).
 pub const ADMIN_RESOURCES: &[(&str, &[&str])] = &[
     (
         "user",
@@ -32,12 +41,13 @@ pub const ADMIN_RESOURCES: &[(&str, &[&str])] = &[
         ],
     ),
     ("session", &["list", "revoke"]),
+    ("organization", &["restore", "purge"]),
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AccessControl, RoleBuilder};
+    use crate::{AccessControl, AccessProblem, RoleBuilder};
 
     /// Gives the permissions of a role that has each permission of `resources`.
     fn all(resources: &[(&str, &[&str])]) -> serde_json::Value {
@@ -77,6 +87,8 @@ mod tests {
         assert_eq!(
             all(ADMIN_RESOURCES),
             serde_json::json!([
+                "organization:purge",
+                "organization:restore",
                 "session:list",
                 "session:revoke",
                 "user:ban",
@@ -95,14 +107,18 @@ mod tests {
     }
 
     #[test]
-    fn acc_1_one_builder_can_have_the_two_lists_of_resources() {
-        let ac = AccessControl::builder()
+    fn acc_1_one_builder_cannot_have_the_two_lists_of_resources() {
+        let error = AccessControl::builder()
             .resources(ORGANIZATION_RESOURCES)
             .resources(ADMIN_RESOURCES)
             .role("owner", RoleBuilder::all)
             .build()
-            .unwrap();
-        assert!(ac.allows(["owner"], &"member:update".parse().unwrap()));
-        assert!(ac.allows(["owner"], &"user:ban".parse().unwrap()));
+            .unwrap_err();
+        assert_eq!(
+            error.problems(),
+            [AccessProblem::DuplicateResource {
+                resource: "organization".into()
+            }]
+        );
     }
 }
