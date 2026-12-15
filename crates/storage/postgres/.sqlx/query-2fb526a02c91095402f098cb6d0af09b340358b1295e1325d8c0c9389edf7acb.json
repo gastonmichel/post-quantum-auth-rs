@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the step-up rows that a purge of a user removes (SES-5, STO-2, STO-19). A row\n-- belongs to the user of its challenge. The kernel statement user_count_purge.sql first\n-- finds the deleted user.\n-- Parameters: $1 the identifier of the user.\nSELECT count(*) AS \"step_ups!\"\nFROM pqauth_pending_step_ups AS p\nJOIN pqauth_challenges AS c ON c.id = p.challenge_id\nWHERE c.user_id = $1\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "step_ups!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "2fb526a02c91095402f098cb6d0af09b340358b1295e1325d8c0c9389edf7acb"
+}

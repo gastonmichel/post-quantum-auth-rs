@@ -449,6 +449,12 @@
             },
             "type": "array"
           },
+          "methods": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "request_id": {
             "type": "string"
           },

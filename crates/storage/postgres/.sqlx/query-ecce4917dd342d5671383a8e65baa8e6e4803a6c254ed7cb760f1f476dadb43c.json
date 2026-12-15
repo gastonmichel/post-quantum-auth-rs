@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks the session of a new step-up link, only if it is valid and if its user still has the\n-- verified address (SES-5, SES-2, STO-19, STO-20). The batch of replace_step_up runs it first.\n-- The locks and their sequence are the locks of handoff_source_lock.sql. Thus a change of the\n-- address and this batch run one after the other.\n-- Parameters: $1 the session, $2 the user, $3 the time now, $4 the lowercase address.\nSELECT s.id\nFROM pqauth_principals AS pr\nJOIN pqauth_users AS u ON u.id = pr.id\nJOIN pqauth_sessions AS s ON s.user_id = u.id\nWHERE pr.id = $2\n    AND pr.deleted_at IS NULL\n    AND u.email_normalized = $4\n    AND u.email_verified_at IS NOT NULL\n    AND s.id = $1\n    AND s.idle_expires_at > $3\n    AND s.absolute_expires_at > $3\nFOR SHARE OF pr, u FOR NO KEY UPDATE OF s\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_sessions",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ecce4917dd342d5671383a8e65baa8e6e4803a6c254ed7cb760f1f476dadb43c"
+}

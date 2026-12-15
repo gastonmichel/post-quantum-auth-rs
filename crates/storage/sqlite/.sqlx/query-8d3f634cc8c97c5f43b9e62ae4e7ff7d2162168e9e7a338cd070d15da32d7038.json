@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the flow row of a step-up link, after its challenge row (SES-5, STO-12).\n-- Parameters: ? the challenge, ? the session.\nINSERT INTO pqauth_pending_step_ups (challenge_id, session_id)\nVALUES (?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "8d3f634cc8c97c5f43b9e62ae4e7ff7d2162168e9e7a338cd070d15da32d7038"
+}

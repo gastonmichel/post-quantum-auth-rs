@@ -1,7 +1,8 @@
 -- The tables of the passwordless feature: the flow row of an email sign-in that waits for
--- its link or its code (PWL-1, PWL-2, PWL-3, CRY-7, STO-12), and the flow row of a handoff
--- code (PWL-7). Each foreign key names its delete action (STO-14). The primary key or the
--- unique constraint is also the index of the foreign key.
+-- its link or its code (PWL-1, PWL-2, PWL-3, CRY-7, STO-12), the flow row of a handoff
+-- code (PWL-7), and the flow row of a step-up link (SES-5). Each foreign key names its
+-- delete action (STO-14). The primary key or the unique constraint is also the index of the
+-- foreign key.
 
 -- The flow row of an email sign-in (STO-12). The challenge row holds the digest of the
 -- link token and the MAC of the code (CRY-7). code_key_version is the root key version of
@@ -33,4 +34,12 @@ CREATE TABLE pqauth_handoffs (
     challenge_id uuid PRIMARY KEY REFERENCES pqauth_challenges (id) ON DELETE CASCADE,
     session_id uuid NOT NULL UNIQUE REFERENCES pqauth_sessions (id) ON DELETE CASCADE,
     code_challenge bytea NOT NULL CHECK (octet_length(code_challenge) = 32)
+);
+
+-- The flow row of a step-up link (SES-5, STO-12). The challenge row holds the digest of the
+-- link token. session_id is the session that asked for the link. Its unique constraint lets
+-- one session have one link.
+CREATE TABLE pqauth_pending_step_ups (
+    challenge_id uuid PRIMARY KEY REFERENCES pqauth_challenges (id) ON DELETE CASCADE,
+    session_id uuid NOT NULL UNIQUE REFERENCES pqauth_sessions (id) ON DELETE CASCADE
 );

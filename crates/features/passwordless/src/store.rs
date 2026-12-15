@@ -5,7 +5,7 @@
 
 use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
-use pqauth_core::session::{MethodRecord, Session, SessionRows};
+use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows};
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
 use pqauth_crypto::mac::Tag;
@@ -155,6 +155,46 @@ pub trait PasswordlessStore: MaybeSend + MaybeSync {
         challenge: ChallengeId,
         source: SessionId,
         rows: &'a SessionRows,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
+    /// Writes the challenge and the flow row of a step-up link of the session `session`, and
+    /// deletes the earlier link of the session (SES-5, the table `pqauth_pending_step_ups`).
+    /// One batch (STO-2, STO-3).
+    ///
+    /// Two batches of one session run one after the other. Thus one link of the session
+    /// stays. Gives `false`, and writes nothing, when the session is not a valid session of
+    /// `challenge.user_id` at `challenge.created_at` (SES-2, STO-19), or when `email` is not
+    /// the verified address of the user. The store compares the lowercase form.
+    fn replace_step_up<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        session: SessionId,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
+    /// Finds the step-up link with the secret digest `digest`, and the session that asked for
+    /// it. One statement with a join (STO-15).
+    ///
+    /// Gives the row also if it expired or a caller consumed it. Gives `None` for the
+    /// challenge of a deleted user (STO-19).
+    fn find_step_up<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, SessionId)>, StoreError>>;
+
+    /// Claims the step-up link `challenge` at `now`, and applies `rotation` to its session
+    /// `session`, only if the session has the token digest `old` (SES-3, SES-5). One batch
+    /// (STO-3).
+    ///
+    /// Gives `true` for exactly one caller. Gives `false`, and writes nothing, when the link
+    /// is not open, when the session is not valid at `now`, or when its token changed.
+    fn complete_step_up<'a>(
+        &'a self,
+        challenge: ChallengeId,
+        session: &'a Session,
+        old: &'a TokenDigest,
+        rotation: &'a Rotation,
         now: Timestamp,
     ) -> BoxFuture<'a, Result<bool, StoreError>>;
 }

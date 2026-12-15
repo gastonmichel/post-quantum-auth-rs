@@ -33,6 +33,8 @@ pub enum ChallengePurpose {
     OAuthState,
     /// A handoff code that waits for its exchange (PWL-7).
     Handoff,
+    /// A step-up that waits for its email link (SES-5).
+    StepUp,
 }
 
 impl ChallengePurpose {
@@ -49,6 +51,7 @@ impl ChallengePurpose {
             Self::EmailChangeApprove => "email_change_approve",
             Self::OAuthState => "oauth_state",
             Self::Handoff => "handoff",
+            Self::StepUp => "step_up",
         }
     }
 }
@@ -170,17 +173,19 @@ pub trait ChallengeStore: MaybeSend + MaybeSync {
     ///
     /// The statement applies the rules of `deny_challenge` to each challenge
     /// of `user` with the purpose `sign_in_pending`, `device_confirmation`,
-    /// `email_sign_in` (PWL-1) or `handoff` (PWL-7).
+    /// `email_sign_in` (PWL-1), `handoff` (PWL-7) or `step_up` (SES-5).
     ///
     /// There is one difference: the statement also marks a claimed challenge
     /// after its expiry, because its sign-in can still be in progress. An
     /// expired challenge that no caller claimed stays.
     fn deny_sign_ins(&self, user: UserId, now: Timestamp) -> BoxFuture<'_, Result<(), StoreError>>;
 
-    /// Marks each email sign-in challenge of `user` as denied: one statement (PWL-1, SES-11).
+    /// Marks each email sign-in challenge and each step-up link of `user` as denied: one
+    /// statement (PWL-1, SES-5, SES-11).
     ///
     /// The statement applies the rules of `deny_challenge` to each challenge of `user` with
-    /// the purpose `email_sign_in`. It keeps each other challenge of `user` (TFA-7).
+    /// the purpose `email_sign_in` or `step_up`. It keeps each other challenge of `user`
+    /// (TFA-7).
     /// As `deny_sign_ins`, it also marks a claimed challenge after its expiry.
     fn deny_email_sign_ins(
         &self,

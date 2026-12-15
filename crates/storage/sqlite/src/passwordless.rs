@@ -2,7 +2,7 @@
 
 use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::BoxFuture;
-use pqauth_core::session::{MethodRecord, SessionRows};
+use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows};
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
 use pqauth_crypto::mac::Tag;
@@ -17,7 +17,7 @@ use crate::convert::{
     count, digest, flag, id, optional_micros, optional_timestamp, text, timestamp,
 };
 use crate::error::store_error;
-use crate::sessions::{insert_session, session_columns};
+use crate::sessions::{insert_session, rotate_session_row, session_columns};
 use crate::store::SqliteStore;
 
 /// Makes the challenge and the flow row from a row of `email_sign_in_find.sql` or of
@@ -325,6 +325,105 @@ impl PasswordlessStore for SqliteStore {
             Ok(true)
         })
     }
+
+    fn replace_step_up<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        session: SessionId,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        Box::pin(async move {
+            // One batch (SES-5, STO-3): examine the session and the address of its user, delete
+            // the earlier link, then write the challenge and the flow row.
+            let Some(user) = challenge.user_id else {
+                return Err(StoreError::Constraint);
+            };
+            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
+            let now = challenge.created_at.unix_micros();
+            let row = sqlx::query_file!(
+                "sql/passwordless/step_up_source_find.sql",
+                text(session),
+                text(user),
+                normalized_email(email),
+                now,
+                now,
+            )
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            if row.is_none() {
+                return Ok(false);
+            }
+            sqlx::query_file!("sql/passwordless/step_up_delete_earlier.sql", text(session))
+                .execute(&mut *transaction)
+                .await
+                .map_err(|e| store_error(&e))?;
+            insert_challenge(&mut *transaction, challenge).await?;
+            sqlx::query_file!(
+                "sql/passwordless/step_up_create.sql",
+                text(challenge.id),
+                text(session),
+            )
+            .execute(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(true)
+        })
+    }
+
+    fn find_step_up<'a>(
+        &'a self,
+        secret: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, SessionId)>, StoreError>> {
+        Box::pin(async move {
+            let secret = secret.as_bytes().as_slice();
+            let row = sqlx::query_file!("sql/passwordless/step_up_find.sql", secret)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| store_error(&e))?;
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            let challenge = Challenge {
+                id: id(&row.id)?,
+                purpose: purpose_from_text(&row.purpose)?,
+                user_id: row.user_id.as_deref().map(id).transpose()?,
+                secret_digest: row.secret_digest.as_deref().map(digest).transpose()?,
+                attempts: count(row.attempts)?,
+                max_attempts: count(row.max_attempts)?,
+                created_at: timestamp(row.created_at)?,
+                expires_at: timestamp(row.expires_at)?,
+                consumed_at: optional_timestamp(row.consumed_at)?,
+                denied_after_sign_in: row.denied_after_sign_in.map(flag).transpose()?,
+            };
+            Ok(Some((challenge, id(&row.session_id)?)))
+        })
+    }
+
+    fn complete_step_up<'a>(
+        &'a self,
+        challenge: ChallengeId,
+        session: &'a Session,
+        old: &'a TokenDigest,
+        rotation: &'a Rotation,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        Box::pin(async move {
+            // One batch (SES-5, STO-3): examine the session, claim the link, then rotate the
+            // token. A step that does not apply drops the transaction.
+            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
+            let (id, user) = (session.id, session.user_id);
+            if !source_is_valid(&mut transaction, id, user, now).await?
+                || !claim(&mut *transaction, challenge, now).await?
+                || !rotate_session_row(&mut transaction, id, old, rotation).await?
+            {
+                return Ok(false);
+            }
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(true)
+        })
+    }
 }
 
 /// Gives `true` if `source` is a valid session of `user` at `now` (PWL-7, SES-2, STO-19).
@@ -366,6 +465,17 @@ pub(crate) async fn count_purge_handoffs(
     user: UserId,
 ) -> Result<i64, StoreError> {
     sqlx::query_file_scalar!("sql/passwordless/handoff_count_purge.sql", text(user))
+        .fetch_one(&store.pool)
+        .await
+        .map_err(|e| store_error(&e))
+}
+
+/// Counts the step-up rows of `user` for the plan of a purge (SES-5, STO-2, STO-19).
+pub(crate) async fn count_purge_step_ups(
+    store: &SqliteStore,
+    user: UserId,
+) -> Result<i64, StoreError> {
+    sqlx::query_file_scalar!("sql/passwordless/step_up_count_purge.sql", text(user))
         .fetch_one(&store.pool)
         .await
         .map_err(|e| store_error(&e))

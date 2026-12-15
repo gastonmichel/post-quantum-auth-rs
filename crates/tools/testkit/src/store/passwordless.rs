@@ -2,7 +2,7 @@
 
 use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::BoxFuture;
-use pqauth_core::session::SessionRows;
+use pqauth_core::session::{Rotation, Session, SessionRows};
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
 use pqauth_passwordless::store::{Handoff, OpenHandoff, PasswordlessStore, PendingEmailSignIn};
@@ -27,6 +27,15 @@ impl State {
         self.handoffs
             .values()
             .filter_map(|row| self.sessions.get(&row.session_id))
+            .filter(|row| row.session.user_id == user)
+            .count()
+    }
+
+    /// Counts the step-up rows of `user` for the plan of a purge (SES-5, STO-19).
+    pub(super) fn step_up_count(&self, user: UserId) -> usize {
+        self.step_ups
+            .values()
+            .filter_map(|session| self.sessions.get(session))
             .filter(|row| row.session.user_id == user)
             .count()
     }
@@ -214,6 +223,89 @@ impl PasswordlessStore for MemoryStore {
         // STO-3: each check comes before the first write.
         if let Err(error) = state.insert_session(rows) {
             return ready(Err(error));
+        }
+        if let Some(row) = state.challenges.get_mut(&challenge) {
+            row.consumed_at = Some(now);
+        }
+        ready(Ok(true))
+    }
+
+    fn replace_step_up<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        session: SessionId,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let Some(user) = challenge.user_id else {
+            return ready(Err(StoreError::Constraint));
+        };
+        let verified = state.live_user(user).is_some_and(|row| {
+            row.email_verified_at.is_some()
+                && normalized(row.email.as_ref()) == normalized(Some(email))
+        });
+        if !verified || !state.source_is_valid(session, user, challenge.created_at) {
+            return ready(Ok(false));
+        }
+        if !state.challenge_is_valid(challenge) {
+            return ready(Err(StoreError::Constraint));
+        }
+        let earlier: Vec<ChallengeId> = state
+            .step_ups
+            .iter()
+            .filter(|(_, row)| **row == session)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in earlier {
+            state.challenges.remove(&id);
+            state.step_ups.remove(&id);
+        }
+        state.challenges.insert(challenge.id, challenge.clone());
+        state.step_ups.insert(challenge.id, session);
+        ready(Ok(true))
+    }
+
+    fn find_step_up<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, SessionId)>, StoreError>> {
+        let state = self.lock();
+        let find = || {
+            let challenge = state
+                .challenges
+                .values()
+                .find(|c| c.secret_digest.map(|d| *d.as_bytes()) == Some(*digest.as_bytes()))
+                .filter(|c| state.challenge_user_is_live(c))?;
+            let session = state
+                .step_ups
+                .get(&challenge.id)
+                .filter(|session| state.sessions.contains_key(session))?;
+            Some((challenge.clone(), *session))
+        };
+        ready(Ok(find()))
+    }
+
+    fn complete_step_up<'a>(
+        &'a self,
+        challenge: ChallengeId,
+        session: &'a Session,
+        old: &'a TokenDigest,
+        rotation: &'a Rotation,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let claimable = state.source_is_valid(session.id, session.user_id, now)
+            && state
+                .challenges
+                .get(&challenge)
+                .is_some_and(|c| open(c, now) && state.challenge_user_is_live(c));
+        if !claimable {
+            return ready(Ok(false));
+        }
+        // STO-3: the rotation does not apply, or it applies and the claim applies too.
+        match state.rotate(session.id, old, rotation) {
+            Ok(true) => {}
+            other => return ready(other),
         }
         if let Some(row) = state.challenges.get_mut(&challenge) {
             row.consumed_at = Some(now);

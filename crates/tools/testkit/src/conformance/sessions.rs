@@ -470,3 +470,62 @@ pub async fn sto_11_a_repeated_method_updates_its_row_and_adds_no_row<S: Conform
     let listed = store.list_sessions(ada.id, at(31)).await.unwrap();
     assert_eq!(listed[0].1, vec![repeat]);
 }
+
+/// SES-5: the identifier finds the live session of a live user with its user and the digest of
+/// its token at this time.
+pub async fn ses_5_find_session_by_id_gives_the_live_session_and_its_digest<S: ConformanceStore>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+    let (found, user, token) = store
+        .find_session_by_id(source.id, at(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((found, user), (source.clone(), ada.clone()));
+    assert_eq!(token.as_bytes(), digest(1).as_bytes());
+
+    let rotation = Rotation {
+        new_digest: digest(2),
+        authenticated_at: at(1),
+        assurance: 1,
+        fresh_assurance: 1,
+        classical: false,
+        method: None,
+    };
+    let rotated = store.rotate_session(source.id, &digest(1), &rotation).await;
+    assert_eq!(rotated, Ok(true));
+    let found = store.find_session_by_id(source.id, at(1)).await.unwrap();
+    let (_, _, token) = found.unwrap();
+    assert_eq!(token.as_bytes(), digest(2).as_bytes());
+}
+
+/// SES-2, SES-5, STO-19: the identifier finds no session past one of its limits, no unknown
+/// session and no session of a deleted user.
+pub async fn ses_5_find_session_by_id_gives_none_for_a_session_that_ended<S: ConformanceStore>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let idle = given_session(store, 1, ada.id).await;
+    let absolute = Session {
+        idle_expires_at: at(7200),
+        absolute_expires_at: at(100),
+        ..session(2, ada.id)
+    };
+    let written = rows(absolute.clone(), 2, Vec::new());
+    store.create_session(&written).await.unwrap();
+    let exists = async |id, seconds| {
+        let found = store.find_session_by_id(id, at(seconds)).await.unwrap();
+        found.is_some()
+    };
+    assert!(exists(idle.id, 599).await);
+    assert!(!exists(idle.id, 600).await);
+    assert!(exists(absolute.id, 99).await);
+    assert!(!exists(absolute.id, 100).await);
+    assert!(!exists(session_id(9), 1).await);
+    case.mark_user_deleted(ada.id, at(1)).await;
+    assert!(!exists(idle.id, 1).await);
+}

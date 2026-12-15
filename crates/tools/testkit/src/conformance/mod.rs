@@ -118,6 +118,8 @@ pub const CASES: &[&str] = &[
     "ses_3_rotate_session_replaces_the_digest_and_applies_the_rotation",
     "ses_3_rotate_session_with_a_wrong_digest_writes_nothing",
     "ses_3_rotate_session_without_a_method_keeps_the_methods",
+    "ses_5_find_session_by_id_gives_the_live_session_and_its_digest",
+    "ses_5_find_session_by_id_gives_none_for_a_session_that_ended",
     "sto_3_rotate_session_to_a_digest_that_exists_is_refused",
     "arc_6_rotate_session_with_a_wrong_digest_to_a_digest_that_exists_gives_false",
     "sto_11_a_repeated_method_updates_its_row_and_adds_no_row",
@@ -255,6 +257,17 @@ pub const PASSWORDLESS_CASES: &[&str] = &[
     "sto_3_an_exchange_with_a_duplicate_token_digest_keeps_the_code",
     "pwl_7_ses_11_a_deny_closes_the_code_and_keeps_the_session",
     "sto_19_count_purge_counts_the_handoffs_of_a_deleted_user",
+    "ses_5_replace_step_up_then_find_gives_the_challenge_and_the_session",
+    "ses_5_a_sign_in_link_and_a_handoff_code_are_not_step_up_links",
+    "ses_5_a_new_step_up_link_ends_the_earlier_link_of_the_session",
+    "ses_5_concurrent_step_up_requests_of_one_session_leave_one_link",
+    "ses_5_a_step_up_link_needs_a_valid_session_and_the_verified_address",
+    "ses_5_a_step_up_completion_rotates_the_token_one_time",
+    "ses_5_concurrent_step_up_completions_rotate_one_time",
+    "ses_5_a_step_up_completion_that_does_not_apply_writes_nothing",
+    "ses_5_ses_11_a_deny_ends_the_step_up_link_and_keeps_the_session",
+    "ses_5_a_change_of_the_address_and_a_deletion_end_the_step_up_link",
+    "sto_19_count_purge_counts_the_step_up_links_of_a_deleted_user",
 ];
 
 /// The name of each case that uses `PasswordlessStore` and `CredentialStore` together
@@ -264,6 +277,7 @@ pub const HANDOFF_PASSWORD_CASES: &[&str] = &[
     "pwl_7_a_password_change_closes_the_code_of_the_kept_session",
     "pwl_7_a_first_password_closes_the_code_of_the_kept_session",
     "pwl_7_a_password_reset_closes_the_code_of_the_user",
+    "ses_5_each_password_batch_ends_the_step_up_link",
 ];
 
 /// The name of each case of `TwoFactorStore` (TFA-3, TFA-4, TFA-8). A store crate with the

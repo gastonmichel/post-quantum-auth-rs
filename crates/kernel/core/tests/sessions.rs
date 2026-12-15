@@ -373,6 +373,14 @@ mod touch_fails {
             self.0.find_session(digest, now)
         }
 
+        fn find_session_by_id(
+            &self,
+            id: SessionId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<Option<(Session, User, TokenDigest)>, StoreError>> {
+            self.0.find_session_by_id(id, now)
+        }
+
         fn create_session<'a>(
             &'a self,
             rows: &'a SessionRows,

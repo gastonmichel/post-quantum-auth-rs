@@ -209,6 +209,54 @@ fn pwl_1_an_email_sign_in_and_a_change_of_the_address_do_not_block_each_other() 
     });
 }
 
+/// The request of a step-up link locks the user row and the session, and then it writes the
+/// link. The completion does the same before it claims the link. The change of the address
+/// comes first, and it ends the session. Thus neither of the two applies.
+#[cfg(feature = "passwordless")]
+#[test]
+fn ses_5_a_step_up_link_and_a_change_of_the_address_do_not_block_each_other() {
+    use pqauth_core::session::Rotation;
+    use pqauth_passwordless::store::PasswordlessStore as _;
+
+    for complete in [false, true] {
+        let database = TestDatabase::migrated(&format!("ses_5_step_up_lock_{complete}"));
+        run(async {
+            let world = World::new(&database).await;
+            world.given(1, ChallengePurpose::EmailVerification).await;
+            let email = Email::new("ada@example.com");
+            let link = challenge(2, world.user, ChallengePurpose::StepUp);
+            let written = world.store.replace_step_up(&link, session_id(), &email);
+            assert_eq!(written.await, Ok(true));
+            let digest = TokenDigest::from_bytes([1; 32]);
+            let found = world.store.find_session(&digest, at(5)).await.unwrap();
+            let (session, _) = found.unwrap();
+            let rotation = Rotation {
+                new_digest: TokenDigest::from_bytes([50; 32]),
+                authenticated_at: at(5),
+                assurance: 1,
+                fresh_assurance: 1,
+                classical: false,
+                method: None,
+            };
+            let store = world.store.clone();
+            let next = challenge(3, world.user, ChallengePurpose::StepUp);
+            let step_up = async move {
+                if complete {
+                    store
+                        .complete_step_up(link.id, &session, &digest, &rotation, at(5))
+                        .await
+                } else {
+                    store.replace_step_up(&next, session.id, &email).await
+                }
+            };
+
+            let (changed, applied) = world.race(world.set_email(), step_up).await;
+            assert_eq!(changed, Ok(Some(1)));
+            assert_eq!(applied, Ok(false));
+        });
+    }
+}
+
 /// An explicit link of an identity locks the session, and then the insert of the identity
 /// locks the user row. The change of the address deletes the session. Thus no link occurs.
 #[cfg(feature = "oauth-client")]

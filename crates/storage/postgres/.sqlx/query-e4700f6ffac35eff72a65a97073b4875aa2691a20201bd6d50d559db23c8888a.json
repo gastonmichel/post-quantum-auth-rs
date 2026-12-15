@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes the flow row of a step-up link, after its challenge row (SES-5, STO-12).\n-- Parameters: $1 the challenge, $2 the session.\nINSERT INTO pqauth_pending_step_ups (challenge_id, session_id)\nVALUES ($1, $2)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e4700f6ffac35eff72a65a97073b4875aa2691a20201bd6d50d559db23c8888a"
+}

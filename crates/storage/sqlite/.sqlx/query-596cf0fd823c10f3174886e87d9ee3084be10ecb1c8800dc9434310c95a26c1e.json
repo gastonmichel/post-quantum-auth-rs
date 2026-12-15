@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the step-up rows that a purge of a user removes (SES-5, STO-2, STO-19). A row\n-- belongs to the user of its challenge. The kernel statement user_count_purge.sql first\n-- finds the deleted user.\n-- Parameters: ? the identifier of the user.\nSELECT count(*) AS \"step_ups!: i64\"\nFROM pqauth_pending_step_ups AS p\nJOIN pqauth_challenges AS c ON c.id = p.challenge_id\nWHERE c.user_id = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "step_ups!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "596cf0fd823c10f3174886e87d9ee3084be10ecb1c8800dc9434310c95a26c1e"
+}

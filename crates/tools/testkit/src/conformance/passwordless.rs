@@ -7,7 +7,7 @@ use pqauth_core::{
 };
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
-use pqauth_core::session::{AuthMethod, Session, SessionRows, Strength};
+use pqauth_core::session::{AuthMethod, Rotation, Session, SessionRows, Strength};
 use pqauth_core::store::StoreError;
 use pqauth_core::user::User;
 use pqauth_credentials::store::{CredentialStore, StoredPassword};
@@ -1244,4 +1244,401 @@ where
         .await;
     assert_eq!(reset, Ok(Some(vec![source.id])));
     assert_eq!(store.claim_challenge(row.id, at(5)).await, Ok(false));
+}
+
+/// The challenge `n` of a step-up link of `user`, open from `at(0)` to `at(600)`.
+fn step_up_challenge(n: u8, user: UserId) -> Challenge {
+    Challenge {
+        purpose: ChallengePurpose::StepUp,
+        max_attempts: 1,
+        ..challenge(n, Some(user))
+    }
+}
+
+/// Writes the step-up link `n` of `source`, whose user is `user{owner}@example.com`.
+async fn given_step_up<S>(store: &S, n: u8, source: &Session, owner: u8) -> Challenge
+where
+    S: PasswordlessStore,
+{
+    let row = step_up_challenge(n, source.user_id);
+    let email = Email::new(format!("USER{owner}@example.com"));
+    let written = store.replace_step_up(&row, source.id, &email).await;
+    assert_eq!(written, Ok(true));
+    row
+}
+
+/// The rotation of a step-up with an email link at `at(5)`, with the new token digest `n`.
+fn link_rotation(n: u8) -> Rotation {
+    Rotation {
+        new_digest: digest(n),
+        authenticated_at: at(5),
+        assurance: 1,
+        fresh_assurance: 1,
+        classical: false,
+        method: Some(method(AuthMethod::EmailLink, Strength::Symmetric, 5)),
+    }
+}
+
+/// Completes the step-up link of `row` at `at(seconds)`: the digest `old` becomes `new`.
+async fn complete_step_up<S>(
+    store: &S,
+    row: &Challenge,
+    source: &Session,
+    (old, new): (u8, u8),
+    seconds: i64,
+) -> Result<bool, StoreError>
+where
+    S: PasswordlessStore,
+{
+    store
+        .complete_step_up(
+            row.id,
+            source,
+            &digest(old),
+            &link_rotation(new),
+            at(seconds),
+        )
+        .await
+}
+
+/// SES-5, STO-12, STO-15: one batch writes the link and its flow row. One join reads them, also
+/// after a claim.
+pub async fn ses_5_replace_step_up_then_find_gives_the_challenge_and_the_session<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+    let row = given_step_up(store, 1, &source, 1).await;
+
+    let (found, session) = store.find_step_up(&digest(1)).await.unwrap().unwrap();
+    assert_same_challenge(&found, &row);
+    assert_eq!(session, source.id);
+    assert!(store.find_step_up(&digest(2)).await.unwrap().is_none());
+    assert_eq!(store.claim_challenge(row.id, at(1)).await, Ok(true));
+    let (found, _) = store.find_step_up(&digest(1)).await.unwrap().unwrap();
+    assert_eq!(found.consumed_at, Some(at(1)));
+}
+
+/// SES-5, PWL-1, PWL-7: the three kinds of links do not find each other.
+pub async fn ses_5_a_sign_in_link_and_a_handoff_code_are_not_step_up_links<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+    store
+        .replace_email_sign_in(
+            &sign_in_challenge(1, Some(ada.id)),
+            &sign_in("user1@example.com", 7),
+        )
+        .await
+        .unwrap();
+    given_handoff(store, 2, &source).await;
+    given_step_up(store, 3, &source, 1).await;
+
+    assert!(store.find_step_up(&digest(1)).await.unwrap().is_none());
+    assert!(store.find_step_up(&digest(2)).await.unwrap().is_none());
+    let sign_in = store.find_email_sign_in_by_token(&digest(3)).await;
+    assert!(sign_in.unwrap().is_none());
+    let handoff = store.find_handoff(&digest(3), at(1)).await;
+    assert!(handoff.unwrap().is_none());
+}
+
+/// SES-5: a new link ends the earlier link of the session, and it does not change the link of
+/// a different session.
+pub async fn ses_5_a_new_step_up_link_ends_the_earlier_link_of_the_session<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+    let other = given_session(store, 2, ada.id).await;
+    let first = given_step_up(store, 1, &source, 1).await;
+    given_step_up(store, 2, &other, 1).await;
+    given_step_up(store, 3, &source, 1).await;
+
+    assert!(store.find_step_up(&digest(1)).await.unwrap().is_none());
+    assert_eq!(store.claim_challenge(first.id, at(1)).await, Ok(false));
+    assert!(store.find_step_up(&digest(2)).await.unwrap().is_some());
+    assert!(store.find_step_up(&digest(3)).await.unwrap().is_some());
+}
+
+/// SES-5, STO-3: of concurrent requests of one session, exactly one link stays.
+pub async fn ses_5_concurrent_step_up_requests_of_one_session_leave_one_link<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+    let calls = (1..=8)
+        .map(|n| given_step_up(store, n, &source, 1))
+        .collect();
+    join_all(calls).await;
+
+    let mut open = 0;
+    for n in 1..=8 {
+        open += usize::from(store.find_step_up(&digest(n)).await.unwrap().is_some());
+    }
+    assert_eq!(open, 1);
+}
+
+/// SES-5, SES-2, STO-19: a link must have a valid session of the user and the verified address
+/// of the user at this time. Else the batch writes nothing, and the earlier link stays.
+pub async fn ses_5_a_step_up_link_needs_a_valid_session_and_the_verified_address<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let eve = User {
+        email_verified_at: None,
+        ..user(3, Some("user3@example.com"))
+    };
+    store.create_user(&eve, at(0)).await.unwrap();
+    let source = given_session(store, 1, ada.id).await;
+    given_session(store, 3, eve.id).await;
+    given_step_up(store, 1, &source, 1).await;
+    for (n, ended) in (11..).zip(ended_sessions(ada.id)) {
+        let ended = rows(ended, n, vec![password(0)]);
+        store.create_session(&ended).await.unwrap();
+    }
+    let refused = async |n: u8, user: UserId, session: u8, email: &str| {
+        let row = Challenge {
+            created_at: at(5),
+            ..step_up_challenge(n, user)
+        };
+        let session = super::fixtures::session_id(session);
+        let email = Email::new(email);
+        let written = store.replace_step_up(&row, session, &email).await;
+        assert_eq!(written, Ok(false), "{n}");
+        assert_eq!(case.challenge_attempts(row.id).await, None);
+    };
+    // A session past its idle limit, past its absolute limit, unknown, and of a different user.
+    refused(2, ada.id, 11, "user1@example.com").await;
+    refused(3, ada.id, 12, "user1@example.com").await;
+    refused(4, ada.id, 9, "user1@example.com").await;
+    refused(5, bob.id, 1, "user2@example.com").await;
+    // An address that the user does not have, and an address that is not verified.
+    refused(6, ada.id, 1, "user2@example.com").await;
+    refused(7, eve.id, 3, "user3@example.com").await;
+    assert!(store.find_step_up(&digest(1)).await.unwrap().is_some());
+    case.mark_user_deleted(ada.id, at(1)).await;
+    refused(8, ada.id, 1, "user1@example.com").await;
+    assert!(store.find_step_up(&digest(1)).await.unwrap().is_none());
+}
+
+/// SES-3, SES-5, STO-3: the completion claims the link, rotates the token and writes the method,
+/// in one batch. The second completion writes nothing.
+pub async fn ses_5_a_step_up_completion_rotates_the_token_one_time<S: ConformanceStore>(case: S)
+where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+    let row = given_step_up(store, 1, &source, 1).await;
+
+    let complete = complete_step_up(store, &row, &source, (1, 50), 5).await;
+    assert_eq!(complete, Ok(true));
+    let again = complete_step_up(store, &row, &source, (50, 51), 5).await;
+    assert_eq!(again, Ok(false));
+
+    assert_eq!(store.find_session(&digest(1), at(5)).await, Ok(None));
+    assert_eq!(store.find_session(&digest(51), at(5)).await, Ok(None));
+    let (found, _) = store
+        .find_session(&digest(50), at(5))
+        .await
+        .unwrap()
+        .unwrap();
+    let expected = Session {
+        authenticated_at: at(5),
+        ..source
+    };
+    assert_eq!(found, expected);
+    let sessions = store.list_sessions(ada.id, at(5)).await.unwrap();
+    assert_eq!(
+        sorted(sessions[0].1.clone()),
+        sorted(vec![
+            password(0),
+            method(AuthMethod::EmailLink, Strength::Symmetric, 5)
+        ])
+    );
+}
+
+/// SES-5, STO-3: of concurrent completions of one link, exactly one rotates the token.
+pub async fn ses_5_concurrent_step_up_completions_rotate_one_time<S: ConformanceStore>(case: S)
+where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+    let row = given_step_up(store, 1, &source, 1).await;
+    let old = digest(1);
+    let rotations: Vec<Rotation> = (50..58).map(link_rotation).collect();
+    let calls = rotations
+        .iter()
+        .map(|new| store.complete_step_up(row.id, &source, &old, new, at(5)))
+        .collect();
+    let results = join_all(calls).await;
+    let count = |value| {
+        results
+            .iter()
+            .filter(|result| **result == Ok(value))
+            .count()
+    };
+    assert_eq!((count(true), count(false)), (1, 7), "{results:?}");
+}
+
+/// SES-3, SES-5, STO-3: a completion with an earlier token digest, after the expiry or with no
+/// valid session writes nothing. The link stays open.
+pub async fn ses_5_a_step_up_completion_that_does_not_apply_writes_nothing<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+    let row = given_step_up(store, 1, &source, 1).await;
+    let wrong = complete_step_up(store, &row, &source, (9, 50), 5).await;
+    assert_eq!(wrong, Ok(false));
+    let late = complete_step_up(store, &row, &source, (1, 50), 600).await;
+    assert_eq!(late, Ok(false));
+    let (link, _) = store.find_step_up(&digest(1)).await.unwrap().unwrap();
+    assert_eq!(link.consumed_at, None);
+    let found = store.find_session(&digest(1), at(5)).await.unwrap();
+    assert_eq!(found.map(|(session, _)| session), Some(source.clone()));
+
+    assert_eq!(store.delete_session(ada.id, source.id).await, Ok(true));
+    let revoked = complete_step_up(store, &row, &source, (1, 50), 5).await;
+    assert_eq!(revoked, Ok(false));
+}
+
+/// SES-5, SES-11, PWL-1: each of the two deny statements ends the step-up link, and the session
+/// stays.
+pub async fn ses_5_ses_11_a_deny_ends_the_step_up_link_and_keeps_the_session<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+    for (n, email_only) in [(1, false), (2, true)] {
+        let row = given_step_up(store, n, &source, 1).await;
+        if email_only {
+            store.deny_email_sign_ins(ada.id, at(1)).await.unwrap();
+        } else {
+            store.deny_sign_ins(ada.id, at(1)).await.unwrap();
+        }
+        let (link, _) = store.find_step_up(&digest(n)).await.unwrap().unwrap();
+        assert_eq!(link.consumed_at, Some(at(1)));
+        let complete = complete_step_up(store, &row, &source, (1, 50), 5).await;
+        assert_eq!(complete, Ok(false));
+    }
+    let found = store.find_session(&digest(1), at(5)).await.unwrap();
+    assert_eq!(found.map(|(session, _)| session), Some(source));
+}
+
+/// SES-5, CRD-6, STO-19: a change of the address and a deletion of the user end the link.
+pub async fn ses_5_a_change_of_the_address_and_a_deletion_end_the_step_up_link<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let first = given_session(store, 1, ada.id).await;
+    let second = given_session(store, 2, bob.id).await;
+    let changed = given_step_up(store, 1, &first, 1).await;
+    let deleted = given_step_up(store, 2, &second, 2).await;
+
+    let email = Email::new("new@example.com");
+    store
+        .set_user_email(ada.id, &email, at(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(store.delete_user(bob.id, at(1)).await, Ok(true));
+    // A restore does not open the link again.
+    assert_eq!(store.restore_user(bob.id).await, Ok(true));
+    for row in [changed, deleted] {
+        assert_eq!(store.claim_challenge(row.id, at(2)).await, Ok(false));
+    }
+}
+
+/// STO-2, STO-14, STO-19: the plan of a purge counts the step-up rows of the deleted user. A
+/// delete of the session deletes its row.
+pub async fn sto_19_count_purge_counts_the_step_up_links_of_a_deleted_user<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    for (n, owner, address) in [(1, ada.id, 1), (2, ada.id, 1), (3, bob.id, 2)] {
+        let source = given_session(store, n, owner).await;
+        given_step_up(store, n, &source, address).await;
+    }
+    let revoked = super::fixtures::session_id(2);
+    assert_eq!(store.delete_session(ada.id, revoked).await, Ok(true));
+    case.mark_user_deleted(ada.id, at(1)).await;
+
+    let plan = store.count_purge(ada.id).await.unwrap().unwrap();
+    let counted = plan
+        .iter()
+        .find(|rows| rows.table == "pqauth_pending_step_ups");
+    assert_eq!(counted.map(|rows| rows.rows), Some(1), "{plan:?}");
+}
+
+/// SES-5, CRD-5, CRD-6: a password change and a first password end the link of the session that
+/// the batch keeps. A reset ends the link too.
+pub async fn ses_5_each_password_batch_ends_the_step_up_link<S: ConformanceStore>(case: S)
+where
+    S::Store: PasswordlessStore + CredentialStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+
+    let row = given_step_up(store, 1, &source, 1).await;
+    let (old, new) = (old_password(), new_password());
+    let first = store.complete_first_password(ada.id, &old, Some(source.id));
+    assert_eq!(first.await, Ok(Vec::new()));
+    assert_eq!(store.claim_challenge(row.id, at(2)).await, Ok(false));
+
+    let row = given_step_up(store, 2, &source, 1).await;
+    let changed = store.complete_password_change(ada.id, &old.hash, &new, Some(source.id));
+    assert_eq!(changed.await, Ok(Some(Vec::new())));
+    assert_eq!(store.claim_challenge(row.id, at(2)).await, Ok(false));
+
+    let row = given_step_up(store, 3, &source, 1).await;
+    let link = Challenge {
+        purpose: ChallengePurpose::PasswordReset,
+        ..challenge(4, Some(ada.id))
+    };
+    store.create_challenge(&link).await.unwrap();
+    let reset = store.complete_password_reset(link.id, ada.id, &new, at(1));
+    assert_eq!(reset.await, Ok(Some(vec![source.id])));
+    assert_eq!(store.claim_challenge(row.id, at(2)).await, Ok(false));
 }

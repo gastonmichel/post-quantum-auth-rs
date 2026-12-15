@@ -233,6 +233,17 @@ pub trait SessionStore: MaybeSend + MaybeSync {
         now: Timestamp,
     ) -> BoxFuture<'a, Result<Option<(Session, User)>, StoreError>>;
 
+    /// Finds the session `id`, its user and the digest of its token at this time (SES-5). One
+    /// statement with a join (STO-15).
+    ///
+    /// A callback of a provider has no session cookie, and it finds the session with this
+    /// method. Gives `None` in the same conditions as [`SessionStore::find_session`].
+    fn find_session_by_id(
+        &self,
+        id: SessionId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Option<(Session, User, TokenDigest)>, StoreError>>;
+
     /// Writes the session and its methods. One batch.
     fn create_session<'a>(&'a self, rows: &'a SessionRows)
     -> BoxFuture<'a, Result<(), StoreError>>;

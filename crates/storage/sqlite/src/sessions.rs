@@ -9,7 +9,7 @@ use pqauth_types::{Email, SessionId, Timestamp, UserId};
 
 use sqlx::SqliteExecutor;
 
-use crate::convert::{flag, id, ip, ip_text, optional_timestamp, small, text, timestamp};
+use crate::convert::{digest, flag, id, ip, ip_text, optional_timestamp, small, text, timestamp};
 use crate::error::store_error;
 use crate::store::SqliteStore;
 
@@ -104,36 +104,9 @@ impl SqliteStore {
         old: &TokenDigest,
         rotation: &Rotation,
     ) -> Result<bool, StoreError> {
-        let session_id = text(session);
-        // One batch: the conditional update, then the method only if the update found
-        // the session (SES-3, ARC-6). The transaction holds the write lock from its start.
+        // The transaction holds the write lock from its start.
         let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-        let result = sqlx::query_file!(
-            "sql/kernel/session_rotate.sql",
-            rotation.new_digest.as_bytes().as_slice(),
-            rotation.authenticated_at.unix_micros(),
-            i64::from(rotation.assurance),
-            i64::from(rotation.fresh_assurance),
-            rotation.classical,
-            session_id,
-            old.as_bytes().as_slice(),
-        )
-        .execute(&mut *transaction)
-        .await
-        .map_err(|e| store_error(&e))?;
-        let rotated = result.rows_affected() == 1;
-        if let (true, Some(record)) = (rotated, rotation.method) {
-            sqlx::query_file!(
-                "sql/kernel/session_method_upsert.sql",
-                session_id,
-                method_text(record.method)?,
-                strength_text(record.strength)?,
-                record.at.unix_micros(),
-            )
-            .execute(&mut *transaction)
-            .await
-            .map_err(|e| store_error(&e))?;
-        }
+        let rotated = rotate_session_row(&mut transaction, session, old, rotation).await?;
         transaction.commit().await.map_err(|e| store_error(&e))?;
         Ok(rotated)
     }
@@ -195,6 +168,33 @@ impl SessionStore for SqliteStore {
             };
             let session = session_columns!(row).session()?;
             Ok(Some((session, user)))
+        })
+    }
+
+    fn find_session_by_id(
+        &self,
+        session: SessionId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Option<(Session, User, TokenDigest)>, StoreError>> {
+        Box::pin(async move {
+            let now = now.unix_micros();
+            let row =
+                sqlx::query_file!("sql/kernel/session_find_by_id.sql", text(session), now, now,)
+                    .fetch_optional(&self.pool)
+                    .await
+                    .map_err(|e| store_error(&e))?;
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            let user = User {
+                id: id(&row.user_id)?,
+                email: row.email.clone().map(Email::new),
+                email_verified_at: optional_timestamp(row.email_verified_at)?,
+                name: row.name.clone(),
+            };
+            let token = digest(&row.token_digest)?;
+            let session = session_columns!(row).session()?;
+            Ok(Some((session, user, token)))
         })
     }
 
@@ -328,4 +328,44 @@ pub(crate) async fn insert_session(
         .map_err(|e| store_error(&e))?;
     }
     Ok(())
+}
+
+/// Replaces the token digest of a session and applies `rotation`, in the transaction of the
+/// caller (SES-3, SES-5). Gives `false` if the session has a digest that is not `old`.
+pub(crate) async fn rotate_session_row(
+    connection: &mut sqlx::SqliteConnection,
+    session: SessionId,
+    old: &TokenDigest,
+    rotation: &Rotation,
+) -> Result<bool, StoreError> {
+    let session_id = text(session);
+    // The conditional update, then the method only if the update found the session
+    // (SES-3, ARC-6).
+    let result = sqlx::query_file!(
+        "sql/kernel/session_rotate.sql",
+        rotation.new_digest.as_bytes().as_slice(),
+        rotation.authenticated_at.unix_micros(),
+        i64::from(rotation.assurance),
+        i64::from(rotation.fresh_assurance),
+        rotation.classical,
+        session_id,
+        old.as_bytes().as_slice(),
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(|e| store_error(&e))?;
+    let rotated = result.rows_affected() == 1;
+    if let (true, Some(record)) = (rotated, rotation.method) {
+        sqlx::query_file!(
+            "sql/kernel/session_method_upsert.sql",
+            session_id,
+            method_text(record.method)?,
+            strength_text(record.strength)?,
+            record.at.unix_micros(),
+        )
+        .execute(&mut *connection)
+        .await
+        .map_err(|e| store_error(&e))?;
+    }
+    Ok(rotated)
 }

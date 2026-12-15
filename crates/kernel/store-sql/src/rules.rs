@@ -96,6 +96,7 @@ pub fn purpose_from_text(text: &str) -> Result<ChallengePurpose, StoreError> {
         ChallengePurpose::EmailChangeApprove,
         ChallengePurpose::OAuthState,
         ChallengePurpose::Handoff,
+        ChallengePurpose::StepUp,
     ]
     .into_iter()
     .find(|purpose| purpose.as_str() == text)
@@ -282,6 +283,13 @@ mod tests {
         let purpose = ChallengePurpose::OAuthState;
         assert_eq!(purpose.as_str(), "oauth_state");
         assert_eq!(purpose_from_text("oauth_state"), Ok(purpose));
+    }
+
+    #[test]
+    fn ses_5_the_step_up_purpose_reads_back_from_its_text() {
+        let purpose = ChallengePurpose::StepUp;
+        assert_eq!(purpose.as_str(), "step_up");
+        assert_eq!(purpose_from_text("step_up"), Ok(purpose));
     }
 
     #[test]
