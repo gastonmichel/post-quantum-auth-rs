@@ -546,8 +546,8 @@ mod tests {
     fn pol_8_each_hash_error_has_its_display_text() {
         let entropy = HashError::Entropy(EntropyError).to_string();
         let params = HashError::Params.to_string();
-        assert!(!entropy.trim().is_empty());
-        assert!(!params.trim().is_empty());
+        assert_ne!(entropy.trim(), "");
+        assert_ne!(params.trim(), "");
         assert_ne!(entropy, params);
     }
 
