@@ -18,7 +18,7 @@ use pqauth_core::device::{DeviceStore, KnownDevice};
 use pqauth_core::events::{Actor, EventKind, Outcome};
 use pqauth_core::limits::{
     Limit, LimitScope, LockPolicy, RateLimits, check_password_lock, count_password_failure,
-    limit_address, limit_identifier, limit_recipient,
+    forget_token, limit_address, limit_identifier, limit_recipient, limit_token,
 };
 use pqauth_core::mail::{OutboundEmail, SignInLocked};
 use pqauth_core::maintenance::MaintenanceStore;
@@ -1270,4 +1270,36 @@ fn sto_9_a_failed_read_in_the_plan_of_a_purge_stops_the_maintenance_call() {
         error.code(),
         AuthError::from(StoreError::Unavailable).code()
     );
+}
+
+// The limit of new tokens (TOK-1)
+
+#[test]
+fn tok_1_the_token_limit_permits_one_token_in_the_window_for_each_name() {
+    let world = World::new();
+    let cx = world.cx(Caller::default());
+    let window = Duration::from_secs(150);
+    let count = |name| now_or_never(limit_token(&cx, name, window)).unwrap();
+    count("a").unwrap();
+    count("b").unwrap();
+    world.advance(Duration::from_secs(50));
+    let error = count("a").unwrap_err();
+    assert_eq!(error.code(), ErrorCode::RateLimited);
+    assert_eq!(error.retry_after(), Some(Duration::from_secs(100)));
+    world.advance(Duration::from_secs(100));
+    count("a").unwrap();
+}
+
+#[test]
+fn tok_1_a_token_that_the_server_did_not_issue_does_not_count() {
+    let world = World::new();
+    let cx = world.cx(Caller::default());
+    let window = Duration::from_secs(150);
+    now_or_never(limit_token(&cx, "a", window))
+        .unwrap()
+        .unwrap();
+    now_or_never(forget_token(&cx, "a")).unwrap();
+    now_or_never(limit_token(&cx, "a", window))
+        .unwrap()
+        .unwrap();
 }

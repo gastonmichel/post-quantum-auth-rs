@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Retires a signing key at once, in each state (TOK-2). The statement erases the seed. The\n-- first stop time of a key that is retiring stays. A retired key does not change.\n-- Parameters: ? the time, ? the time, ? the kid.\nUPDATE pqauth_signing_keys\nSET state = 'retired', retire_at = coalesce(retire_at, ?), remove_at = ?,\n    seed_sealed = NULL, sealed_key_version = NULL\nWHERE kid = ? AND state <> 'retired'\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "d735217bf53d9b9169303c9c0f7da67e8a74f6eac799b9d8fed76fbf76f5ef5b"
+}

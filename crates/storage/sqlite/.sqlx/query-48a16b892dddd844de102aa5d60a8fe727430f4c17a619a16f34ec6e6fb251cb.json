@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the sealed seeds with one key version, for auth keys status (CRY-3, PLT-3).\n-- Parameters: ? the root key version of the seal.\nSELECT count(*) AS \"seeds!: i64\" FROM pqauth_signing_keys WHERE sealed_key_version = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "seeds!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "48a16b892dddd844de102aa5d60a8fe727430f4c17a619a16f34ec6e6fb251cb"
+}

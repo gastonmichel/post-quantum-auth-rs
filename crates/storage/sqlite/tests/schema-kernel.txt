@@ -11,6 +11,12 @@ index pqauth_pending_sign_ins_known_device_id CREATE INDEX pqauth_pending_sign_i
 index pqauth_principals_deleted CREATE INDEX pqauth_principals_deleted ON pqauth_principals (id) WHERE deleted_at IS NOT NULL
 index pqauth_recovery_codes_user_id CREATE INDEX pqauth_recovery_codes_user_id ON pqauth_recovery_codes (user_id)
 index pqauth_sessions_user_id CREATE INDEX pqauth_sessions_user_id ON pqauth_sessions (user_id)
+index pqauth_signing_keys_active CREATE UNIQUE INDEX pqauth_signing_keys_active
+    ON pqauth_signing_keys (state) WHERE state = 'active'
+index pqauth_signing_keys_published CREATE UNIQUE INDEX pqauth_signing_keys_published
+    ON pqauth_signing_keys (state) WHERE state = 'published'
+index pqauth_signing_keys_sealed_key_version CREATE INDEX pqauth_signing_keys_sealed_key_version
+    ON pqauth_signing_keys (sealed_key_version)
 index pqauth_totp_sealed_key_version CREATE INDEX pqauth_totp_sealed_key_version ON pqauth_totp (sealed_key_version)
 index pqauth_users_id_kind CREATE INDEX pqauth_users_id_kind ON pqauth_users (id, kind)
 index sqlite_autoindex_pqauth_challenges_1 automatic
@@ -32,6 +38,7 @@ index sqlite_autoindex_pqauth_recovery_codes_2 automatic
 index sqlite_autoindex_pqauth_session_methods_1 automatic
 index sqlite_autoindex_pqauth_sessions_1 automatic
 index sqlite_autoindex_pqauth_sessions_2 automatic
+index sqlite_autoindex_pqauth_signing_keys_1 automatic
 index sqlite_autoindex_pqauth_totp_1 automatic
 index sqlite_autoindex_pqauth_users_1 automatic
 index sqlite_autoindex_pqauth_users_2 automatic
@@ -182,6 +189,28 @@ table pqauth_sessions CREATE TABLE pqauth_sessions (
     persistent INTEGER NOT NULL CHECK (persistent IN (0, 1)),
     ip TEXT,
     user_agent TEXT
+) STRICT
+table pqauth_signing_keys CREATE TABLE pqauth_signing_keys (
+    kid TEXT PRIMARY KEY NOT NULL,
+    suite INTEGER NOT NULL CHECK (suite = 1),
+    algorithm TEXT NOT NULL CHECK (algorithm IN ('ML-DSA-65')),
+    public_key BLOB NOT NULL CHECK (length(public_key) = 1952),
+    seed_sealed BLOB,
+    sealed_key_version INTEGER CHECK (sealed_key_version >= 0),
+    external_key_ref TEXT,
+    state TEXT NOT NULL CHECK (state IN ('published', 'active', 'retiring', 'retired')),
+    created_at INTEGER NOT NULL,
+    activate_at INTEGER NOT NULL,
+    retire_at INTEGER,
+    remove_at INTEGER,
+    CHECK ((seed_sealed IS NULL) = (sealed_key_version IS NULL)),
+    CHECK (seed_sealed IS NULL OR external_key_ref IS NULL),
+    CHECK (
+        (state IN ('published', 'active'))
+        = (seed_sealed IS NOT NULL OR (external_key_ref IS NOT NULL AND retire_at IS NULL))
+    ),
+    CHECK ((state IN ('retiring', 'retired')) = (retire_at IS NOT NULL)),
+    CHECK ((retire_at IS NULL) = (remove_at IS NULL))
 ) STRICT
 table pqauth_totp CREATE TABLE pqauth_totp (
     user_id TEXT PRIMARY KEY REFERENCES pqauth_users (id) ON DELETE CASCADE,

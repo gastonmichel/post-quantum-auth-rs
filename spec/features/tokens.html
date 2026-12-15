@@ -62,6 +62,18 @@ payload  { "iss": "https://app.example.com/auth", "sub": "0193a5e2-7c3b-7d4e-8f1
     <li>The JWT access tokens of the OAuth provider use the same default and the same limits (<a href="oauth-provider.html#OAP-2">OAP-2</a>).</li>
     <li>A limit on requests (decided on 2026-12-08). One session gets a new token for the same audience only after half of the life of the last token. Before that time, the server sends <code>429</code> with <code>Retry-After</code>. This stops a client that asks for a token on each request. The counter for each session and audience is in the key-value port (<a href="../07-storage.html#STO-8">STO-8</a>).</li>
   </ul>
+  <p>Decided on 2026-12-15, with the first version of <code>pqauth-tokens</code>:</p>
+  <ul>
+    <li>The <code>iss</code> claim is the base URL and the mount point of the routes. The setting <code>mount</code> gives the mount point. The default is no mount point.</li>
+    <li>The <code>amr</code> claim has <code>pwd</code> for a password, and <code>otp</code> for a TOTP code or an email code (RFC 8176). For each other method, the value is the name of the method in pqauth. The claim has no duplicate value.</li>
+    <li>If a <code>ClaimsProvider</code> gives a registered claim, the server issues no token and gives <code>internal</code>. If it fails, or is slower than the time limit of the hooks, the server gives <code>hook_unavailable</code>.</li>
+    <li>The counter of the request limit also has the <code>kid</code> in its name. Thus a client gets a token of the new key immediately after an emergency revocation.</li>
+    <li>If the server issues no token because of an error, the request does not count in the limit.</li>
+    <li><code>mint</code> uses the same list of audiences and the same limits of the life. It has no request limit. The subject has a maximum of 255 bytes. The token has no <code>sid</code>, <code>amr</code> or <code>acr</code>.</li>
+    <li>The OAuth provider signs its tokens through a hidden interface of this crate. This interface is not part of the supported API.</li>
+  </ul>
+  <p>The session and the signing key can change while the <code>ClaimsProvider</code> operates (decided on 2026-12-15). Thus the server reads the session and the active key after the callback. If the session ended, the server issues no token. A revocation after this read has the same effect as a revocation immediately after the issue of the token.</p>
+  <p>The request limit protects the cost of the signer. It is not a security limit. Thus one more token after a rotation, or after an error that occurs very late, is permitted.</p>
   <p class="alt"><b>Rejected</b> One minute by default and five minutes at maximum (your first answer, before the cost calculation). 15 minutes by default with a minimum of five minutes. A default that is different for each signer. No maximum.</p>
 </article>
 
@@ -80,6 +92,16 @@ payload  { "iss": "https://app.example.com/auth", "sub": "0193a5e2-7c3b-7d4e-8f1
     <li>If there are several instances, the signing key is in the shared database (sealed). Thus all instances sign with the same active key.</li>
   </ul>
   <p>You decided the cache time of five minutes on 2026-12-09. After an emergency revocation, a verifier trusts the removed key for a maximum of five minutes. This is equal to the default life of a JWT access token.</p>
+  <p>Decided on 2026-12-15, with the first version of <code>pqauth-tokens</code>:</p>
+  <ul>
+    <li>The database permits one <code>active</code> key and one <code>published</code> key. Two unique indexes make sure of it. If a rotation is in progress, <code>keys rotate</code> gives the key of that rotation.</li>
+    <li>If no key is active, a new key signs immediately. If the operator revokes the active key during a rotation, the published key signs immediately. A verifier that has the old key set must fetch the set again (<a href="#TOK-3">TOK-3</a>).</li>
+    <li>The server makes the first key for the first token. Before that, the key set is empty, and a client can cache it. We recommend that the operator runs <code>auth keys rotate</code> before the first token.</li>
+    <li>A revoked key has the state <code>retired</code>. There is no different state for a revocation. The row of a retired key stays. Thus a revoked key cannot come back.</li>
+    <li>The minimum interval between two automatic rotations is 1 day.</li>
+    <li>The response with the key set sets no cookie, because a public cache can keep it.</li>
+  </ul>
+  <p>The server uses a key before the end of its publication time only if no key is active. The alternative is an interruption of 5 minutes in each emergency revocation. The times of this record use the clock of each instance, and a small difference between two clocks is permitted. A verifier that does not know a <code>kid</code> fetches the key set again (<a href="#TOK-3">TOK-3</a>).</p>
   <p class="alt"><b>Rejected</b> (2026-12-09) A cache time of one minute. It gives five times more requests for a rare event. A cache time of one hour. A stolen signing key then makes valid tokens for one hour after its revocation.</p>
 </article>
 
@@ -130,7 +152,8 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
     <li>For first-party calls from the browser to the server, the recommended credential is the session cookie. JWTs are for service boundaries where offline verification is necessary.</li>
   </ul>
   <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
-</article>
+<p>Decided on 2026-12-15: <code>auth keys list</code> prints the size of the sample token. The sample has the longest audience of the configuration and two factors. It does not have the claims of a <code>ClaimsProvider</code>, because this callback must have a user.</p>
+  </article>
 
 <h2>API keys</h2>
 
@@ -206,7 +229,7 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
 <div class="scroll"><table>
 <thead><tr><th>Table</th><th>Columns</th></tr></thead>
 <tbody>
-<tr><td><code>pqauth_signing_keys</code></td><td><code>kid</code> (primary key), <code>suite</code>, <code>algorithm</code>, <code>public_key</code>, <code>seed_sealed</code> (null with an external signer), <code>sealed_key_version</code> (null with an external signer), <code>external_key_ref</code> (the identifier of the KMS key, null with a sealed seed), <code>state</code>, <code>created_at</code>, <code>activate_at</code>, <code>retire_at</code>, <code>remove_at</code></td></tr>
+<tr><td><code>pqauth_signing_keys</code></td><td><code>kid</code> (primary key), <code>suite</code>, <code>algorithm</code>, <code>public_key</code>, <code>seed_sealed</code> (null with an external signer, and after the key stops signing), <code>sealed_key_version</code> (null when <code>seed_sealed</code> is null), <code>external_key_ref</code> (the identifier of the KMS key, null with a sealed seed), <code>state</code>, <code>created_at</code>, <code>activate_at</code>, <code>retire_at</code>, <code>remove_at</code></td></tr>
 <tr><td><code>pqauth_api_keys</code></td><td><code>id</code>, <code>owner_id</code> (a principal, cascade), <code>created_by</code> (a user, set null), <code>name</code>, <code>display_prefix</code>, <code>key_digest</code> (unique), <code>rate_limit</code>, <code>expires_at</code>, <code>last_used_at</code>, <code>created_at</code></td></tr>
 <tr><td><code>pqauth_api_key_scopes</code></td><td><code>api_key_id</code> (cascade), <code>scope</code>. One row for each scope of the key (<a href="../07-storage.html#STO-11">STO-11</a>).</td></tr>
 </tbody></table></div>

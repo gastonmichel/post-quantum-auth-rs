@@ -22,6 +22,9 @@
 //!
 //! The cargo feature `oauth-client` adds the SQL of the sign-in with a provider in the same
 //! way: the `OAuthClientStore` implementation and the migration namespace `oauth_client`.
+//!
+//! The cargo feature `tokens` adds the SQL of the signing keys in the same way: the
+//! `TokenStore` implementation and the migration namespace `tokens`.
 #![cfg_attr(
     test,
     allow(
@@ -47,6 +50,8 @@ mod oauth_client;
 mod passwordless;
 mod sessions;
 mod store;
+#[cfg(feature = "tokens")]
+mod tokens;
 #[cfg(feature = "two-factor")]
 mod two_factor;
 mod users;

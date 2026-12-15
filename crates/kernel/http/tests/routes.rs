@@ -13,6 +13,7 @@ mod world;
 use core::time::Duration;
 
 use http::Method;
+use pqauth_testkit::now_or_never;
 use world::{Browser, GOOD_CODE, World, json, problem, set_cookie, sign_in_body, text};
 
 const SESSION: &str = "__Host-pqauth.session";
@@ -601,4 +602,34 @@ fn ses_11_a_second_deny_is_challenge_expired() {
     Browser::default().send(&world, Method::POST, &path, &body);
     let response = Browser::default().send(&world, Method::POST, &path, &body);
     expect_problem(&response, 410, "challenge_expired");
+}
+
+// The cacheable response (TOK-2)
+
+#[test]
+fn tok_2_only_the_cache_effect_gives_a_cacheable_response_and_it_sets_no_cookie() {
+    let world = World::new();
+    let mut browser = world.signed_in(world.user(1));
+    // SES-2: after this time, the request extends the session, and other responses set the cookie.
+    world.advance(Duration::from_hours(1));
+    let response = browser.send(&world, Method::GET, "/v1/test/cached", "");
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["cache-control"], "public, max-age=300");
+    assert!(!response.headers().contains_key("set-cookie"));
+
+    let other = browser.send(&world, Method::GET, "/v1/test/none", "");
+    assert_eq!(other.headers()["cache-control"], "no-store");
+}
+
+#[test]
+fn tok_2_a_cacheable_response_does_not_clear_a_stale_session_cookie() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut browser = world.signed_in(user);
+    now_or_never(world.auth.store().delete_sessions(user, None))
+        .unwrap()
+        .unwrap();
+    let response = browser.send(&world, Method::GET, "/v1/test/cached", "");
+    assert_eq!(response.headers()["cache-control"], "public, max-age=300");
+    assert!(!response.headers().contains_key("set-cookie"));
 }

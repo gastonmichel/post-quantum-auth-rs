@@ -61,6 +61,24 @@ impl Backend for RustCrypto {
             Err(Invalid)
         }
     }
+
+    fn ml_dsa_65_external_mu(
+        public_key: &[u8],
+        ctx: &[u8],
+        msg: &[u8],
+    ) -> Result<[u8; 64], Invalid> {
+        let encoded = EncodedVerifyingKey::<MlDsa65>::try_from(public_key).map_err(|_| Invalid)?;
+        VerifyingKey::<MlDsa65>::decode(&encoded)
+            .compute_mu(
+                |state| {
+                    hmac::digest::Update::update(state, msg);
+                    Ok(())
+                },
+                ctx,
+            )
+            .map(Into::into)
+            .map_err(|_| Invalid)
+    }
 }
 
 /// Signs with ML-DSA.Sign of FIPS 204 (algorithm 2): pure ML-DSA, with the

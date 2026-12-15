@@ -129,6 +129,12 @@ pub enum EventKind {
     /// Wrong answers to second factors stopped second-factor verification for a user
     /// (TFA-7). The kernel also sends the notice `SecondFactorAttempts`.
     SecondFactorLocked,
+    /// pqauth created a signing key: the first key, or the new key of a rotation (TOK-2).
+    /// The value is the `kid`, which is public.
+    SigningKeyCreated(String),
+    /// An emergency revocation removed a signing key from the key set (TOK-2).
+    /// The value is the `kid`, which is public.
+    SigningKeyRevoked(String),
 }
 
 /// The outcome of the action of an event.

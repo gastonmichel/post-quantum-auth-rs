@@ -120,7 +120,20 @@ impl ReplyContext<'_> {
     /// - A persistent session that the request extended gets its cookie again (SES-2).
     /// - Each client state value becomes a cookie (ARC-2).
     /// - A redirect target gives `303 See Other`. An empty output gives `204 No Content`.
+    /// - An output that a public cache can keep gets its `Cache-Control` and no cookie (TOK-2).
     pub(crate) fn success(&self, body: Vec<u8>, effects: &Effects) -> Response<Buffered> {
+        let mut response = self.with_effects(body, effects);
+        if let (Some(time), StatusCode::OK) = (effects.cache_for, response.status()) {
+            let value = format!("public, max-age={}", time.as_secs());
+            if let Ok(value) = HeaderValue::from_str(&value) {
+                response.headers_mut().remove(SET_COOKIE);
+                response.headers_mut().insert(CACHE_CONTROL, value);
+            }
+        }
+        response
+    }
+
+    fn with_effects(&self, body: Vec<u8>, effects: &Effects) -> Response<Buffered> {
         let mut headers = HeaderMap::new();
         let mut body = body;
         match &effects.session {

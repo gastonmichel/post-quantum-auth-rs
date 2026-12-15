@@ -13,6 +13,7 @@ use crate::context::Cx;
 use crate::describe::{Describe, Schema};
 use crate::error::AuthError;
 use crate::feature::{FeatureId, RawInput};
+use crate::keys::SigningKeyInfo;
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
 use crate::session::{AuthMethod, Strength};
 use crate::user::User;
@@ -270,6 +271,36 @@ pub enum KernelEvent {
     SignInDenied(UserId),
 }
 
+/// Work of a feature that the maintenance call does (STO-9).
+pub trait MaintenanceTask: MaybeSend + MaybeSync {
+    /// Does the work that is due. The call can stop at each step, and two instances can run
+    /// the task at the same time. Thus each step must be safe to do again.
+    fn run<'a>(&'a self, cx: &'a Cx<'a>) -> BoxFuture<'a, Result<(), AuthError>>;
+}
+
+/// The management of the signing keys, for the command line tool and the application
+/// (TOK-2, TOK-5, PLT-3).
+///
+/// No value of this trait contains a private key or a seed.
+pub trait SigningKeys: MaybeSend + MaybeSync {
+    /// Gives each signing key, from the oldest to the newest. The list includes the keys
+    /// that are retired.
+    fn list<'a>(&'a self, cx: &'a Cx<'a>) -> BoxFuture<'a, Result<Vec<SigningKeyInfo>, AuthError>>;
+
+    /// Starts a rotation, and gives the new key.
+    ///
+    /// If a rotation is in progress, the function gives the key that is published already.
+    fn rotate<'a>(&'a self, cx: &'a Cx<'a>) -> BoxFuture<'a, Result<SigningKeyInfo, AuthError>>;
+
+    /// Revokes the key `kid` in an emergency. The key leaves the key set immediately.
+    fn revoke<'a>(&'a self, cx: &'a Cx<'a>, kid: &'a str) -> BoxFuture<'a, Result<(), AuthError>>;
+
+    /// Gives the size in bytes of a sample token for the active configuration (TOK-5).
+    ///
+    /// The function makes no token that is valid, and it writes nothing.
+    fn sample_token_len<'a>(&'a self, cx: &'a Cx<'a>) -> BoxFuture<'a, Result<usize, AuthError>>;
+}
+
 /// The contracts that the features register (ARC-5).
 #[derive(Default)]
 pub struct Contracts {
@@ -284,6 +315,8 @@ pub struct Contracts {
     first_factor_statuses: Vec<Arc<dyn FirstFactorStatus>>,
     second_factor_skip_policies: Vec<Arc<dyn SecondFactorSkipPolicy>>,
     second_factor_removals: Vec<Arc<dyn SecondFactorRemoval>>,
+    maintenance_tasks: Vec<Arc<dyn MaintenanceTask>>,
+    signing_keys: Option<Arc<dyn SigningKeys>>,
 }
 
 impl Contracts {
@@ -389,6 +422,29 @@ impl Contracts {
     #[must_use]
     pub fn second_factor_removals(&self) -> &[Arc<dyn SecondFactorRemoval>] {
         &self.second_factor_removals
+    }
+
+    /// Registers a task of the maintenance call (STO-9).
+    pub fn maintenance_task(&mut self, task: Arc<dyn MaintenanceTask>) {
+        self.maintenance_tasks.push(task);
+    }
+
+    /// Gives the tasks of the maintenance call, in the sequence of registration.
+    #[must_use]
+    pub fn maintenance_tasks(&self) -> &[Arc<dyn MaintenanceTask>] {
+        &self.maintenance_tasks
+    }
+
+    /// Registers the management of the signing keys (TOK-2, PLT-3). Only the tokens feature
+    /// has signing keys.
+    pub fn manage_signing_keys(&mut self, keys: Arc<dyn SigningKeys>) {
+        self.signing_keys = Some(keys);
+    }
+
+    /// Gives the management of the signing keys, or `None` if no feature has signing keys.
+    #[must_use]
+    pub fn signing_keys(&self) -> Option<&dyn SigningKeys> {
+        self.signing_keys.as_deref()
     }
 
     /// Gives the key uses, in the sequence of registration.

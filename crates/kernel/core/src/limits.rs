@@ -110,6 +110,8 @@ pub enum LimitScope {
     PasswordLock,
     /// The lock of second-factor verification for a user (TFA-7).
     SecondFactorLock,
+    /// The limit of new tokens for a session and an audience (TOK-1).
+    TokenAudience,
 }
 
 impl RateLimits {
@@ -216,6 +218,29 @@ async fn refuse(cx: &Cx<'_>, scope: LimitScope, retry_after: Duration) -> AuthEr
 /// Gives the identifier in the form that the keys of the counters use.
 fn normalized(identifier: &str) -> String {
     identifier.trim().to_lowercase()
+}
+
+/// Counts one new token in the limit `name`, and permits one token in each `window` (TOK-1).
+///
+/// The tokens feature gives a name for the session and the audience. The count is one atomic
+/// operation. Thus two requests at the same time get one token.
+///
+/// # Errors
+///
+/// Returns `rate_limited` with the time for `Retry-After` for each request after the first
+/// one in the window.
+pub async fn limit_token(cx: &Cx<'_>, name: &str, window: Duration) -> Result<(), AuthError> {
+    let key = format!("pqauth:token:{name}");
+    count(cx, &key, Limit::new(1, window), LimitScope::TokenAudience).await
+}
+
+/// Removes the count of [`limit_token`] when the server issued no token (TOK-1).
+///
+/// Without this function, a signer that is not available for a short time stops the client
+/// until the window ends.
+pub async fn forget_token(cx: &Cx<'_>, name: &str) {
+    let key = format!("pqauth:token:{name}");
+    alert(cx, cx.auth().counters().delete(&key).await).await;
 }
 
 /// Counts one request for the target identifier `identifier` (ARC-7).

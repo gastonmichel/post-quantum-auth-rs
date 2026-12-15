@@ -9,8 +9,9 @@ use pqauth_types::Secret;
 
 use zeroize::Zeroizing;
 
-use crate::Invalid;
 use crate::backend::{Active, Backend};
+use crate::seal::{self, SealPurpose, Sealed};
+use crate::{Invalid, Keyring};
 
 /// The length of an encoded ML-DSA-65 public key.
 const VERIFYING_KEY_LEN: usize = 1952;
@@ -27,6 +28,40 @@ impl SigningKey {
     #[must_use]
     pub fn verifying_key(&self) -> VerifyingKey {
         VerifyingKey(Active::ml_dsa_65_public_key(self.0.expose_secret()))
+    }
+
+    /// Seals the seed under `seal/signing-key` and the current root key (CRY-3, CRY-4).
+    ///
+    /// `row` is the identifier of the row that owns the key. Give the same bytes to
+    /// [`SigningKey::open`]. The seed itself never leaves this crate.
+    ///
+    /// # Errors
+    ///
+    /// Returns `EntropyError` if the entropy source fails. Then no blob is made.
+    pub fn seal(
+        &self,
+        ring: &Keyring,
+        row: &[u8],
+        entropy: &dyn Entropy,
+    ) -> Result<Sealed, EntropyError> {
+        let seed = self.0.expose_secret();
+        seal::seal(ring, SealPurpose::SigningKey, row, seed, entropy)
+    }
+
+    /// Opens a key that [`SigningKey::seal`] sealed (CRY-4).
+    ///
+    /// # Errors
+    ///
+    /// Returns `Invalid` if the blob does not open for `row`, or if it is not a seed.
+    pub fn open(ring: &Keyring, row: &[u8], sealed: &Sealed) -> Result<Self, Invalid> {
+        let seed = seal::open(ring, SealPurpose::SigningKey, row, sealed)?;
+        let seed: Zeroizing<[u8; 32]> = Zeroizing::new(
+            seed.expose_secret()
+                .as_slice()
+                .try_into()
+                .map_err(|_| Invalid)?,
+        );
+        Ok(Self(Secret::new(*seed)))
     }
 }
 
@@ -52,6 +87,18 @@ impl VerifyingKey {
     #[must_use]
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
+    }
+
+    /// Calculates the 64-byte external mu of `msg` for this key and the context string of
+    /// `ctx` (FIPS 204, CRY-13).
+    ///
+    /// A signer that is not in this process can sign this value in place of a long message.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Invalid` if the public key does not have the correct length.
+    pub fn external_mu(&self, ctx: SigContext, msg: &[u8]) -> Result<[u8; 64], Invalid> {
+        Active::ml_dsa_65_external_mu(&self.0, ctx.bytes(), msg)
     }
 }
 

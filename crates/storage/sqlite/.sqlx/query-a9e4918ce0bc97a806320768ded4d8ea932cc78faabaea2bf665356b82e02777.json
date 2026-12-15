@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the seed of a signing key again, sealed under the current root key (CRY-3). The\n-- statement changes the row only if it has the expected key version.\n-- Parameters: ? the sealed seed, ? its key version, ? the kid, ? the expected key version.\nUPDATE pqauth_signing_keys\nSET seed_sealed = ?, sealed_key_version = ?\nWHERE kid = ? AND sealed_key_version = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "a9e4918ce0bc97a806320768ded4d8ea932cc78faabaea2bf665356b82e02777"
+}

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Stops the active signing key, if the next key is published (TOK-2). The statement erases\n-- the seed, because the key does not sign again. It is the first statement of the\n-- activation batch.\n-- Parameters: $1 retire_at, $2 remove_at, $3 the kid of the next key.\nUPDATE pqauth_signing_keys\nSET state = 'retiring', retire_at = $1, remove_at = $2, seed_sealed = NULL,\n    sealed_key_version = NULL\nWHERE state = 'active' AND EXISTS (\n    SELECT 1 FROM pqauth_signing_keys AS k WHERE k.kid = $3 AND k.state = 'published'\n)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1fb73979ca575e0dc4fa7560ec995526d5d95691babf3d71aeeebd08ef66a0a2"
+}

@@ -19,7 +19,8 @@ use std::sync::Arc;
     feature = "credentials",
     feature = "passwordless",
     feature = "two-factor",
-    feature = "oauth-client"
+    feature = "oauth-client",
+    feature = "tokens"
 ))]
 use pqauth::prelude::*;
 use pqauth::{AuthBuilder, BaseUrl, ConfigProblem, WithStore};
@@ -312,4 +313,68 @@ fn ws_3_the_oauth_client_feature_adds_the_oauth_client_sql_to_the_postgres_store
 fn ws_3_the_oauth_client_feature_adds_the_oauth_client_sql_to_the_sqlite_store() {
     let migrations = pqauth::store::sqlite::MIGRATIONS;
     assert!(migrations.iter().any(|m| m.namespace == "oauth_client"));
+}
+
+/// Adds the tokens feature to `builder`. The function compiles only if the store `T`
+/// implements the repository trait of the feature (STO-2).
+#[cfg(feature = "tokens")]
+fn with_tokens<T>(
+    builder: AuthBuilder<BaseUrl, WithStore<T>>,
+) -> Result<pqauth::Auth, pqauth::ConfigError>
+where
+    T: pqauth::Store + pqauth::tokens::store::TokenStore + Clone,
+{
+    use pqauth::tokens::{Audience, TokensConfig};
+    let config = TokensConfig::new([Audience::new("https://api.example.com")]);
+    builder.tokens(config).build()
+}
+
+#[cfg(feature = "tokens")]
+#[test]
+fn ws_3_arc_5_an_application_with_only_the_tokens_feature_has_no_sign_in_method() {
+    let ports = TestPorts::new();
+    let error = with_tokens(configured!(pqauth::Auth::builder(), ports))
+        .err()
+        .unwrap();
+    assert_eq!(
+        error.problems(),
+        [ConfigProblem::NoSignInMethod {
+            features: &["credentials", "passwordless", "oauth-client"]
+        }]
+    );
+    // Compile tests: the SQL of the feature is in each enabled store crate (WS-3).
+    #[cfg(feature = "postgres")]
+    let _ = with_tokens::<pqauth::store::postgres::PgStore>;
+    #[cfg(feature = "sqlite")]
+    let _ = with_tokens::<pqauth::store::sqlite::SqliteStore>;
+}
+
+#[cfg(all(feature = "credentials", feature = "tokens"))]
+#[test]
+fn ws_3_tok_2_the_tokens_feature_builds_with_the_credentials_feature() {
+    let ports = TestPorts::new();
+    let builder = configured!(pqauth::Auth::builder(), ports)
+        .no_breach_check()
+        .credentials(pqauth::credentials::CredentialsConfig::default());
+    let auth = with_tokens(builder).unwrap();
+    for path in ["/v1/token", "/v1/jwks", "/.well-known/jwks.json"] {
+        assert!(auth.routes().any(|r| r.path == path), "{path}");
+    }
+    // The prelude gives the server-side functions.
+    let keys = pqauth_testkit::now_or_never(auth.tokens().keys()).unwrap();
+    assert_eq!(keys.unwrap(), []);
+}
+
+#[cfg(all(feature = "postgres", feature = "tokens"))]
+#[test]
+fn ws_3_the_tokens_feature_adds_the_tokens_sql_to_the_postgres_store() {
+    let migrations = pqauth::store::postgres::MIGRATIONS;
+    assert!(migrations.iter().any(|m| m.namespace == "tokens"));
+}
+
+#[cfg(all(feature = "sqlite", feature = "tokens"))]
+#[test]
+fn ws_3_the_tokens_feature_adds_the_tokens_sql_to_the_sqlite_store() {
+    let migrations = pqauth::store::sqlite::MIGRATIONS;
+    assert!(migrations.iter().any(|m| m.namespace == "tokens"));
 }

@@ -1,6 +1,7 @@
 //! Public AKP keys (RFC 9964) and key sets (RFC 7517).
 
 use pqauth_codec::base64url;
+use pqauth_crypto::digest;
 use pqauth_crypto::sig::VerifyingKey;
 use serde_json::{Map, Value};
 
@@ -34,6 +35,19 @@ impl PublicJwk {
             alg: Alg::MlDsa65,
             key,
         })
+    }
+
+    /// Makes the public JWK of an ML-DSA-65 key with its RFC 9964 thumbprint as the `kid`
+    /// (CRY-4).
+    #[must_use]
+    pub fn with_thumbprint(key: VerifyingKey) -> Self {
+        let mut jwk = Self {
+            kid: String::new(),
+            alg: Alg::MlDsa65,
+            key,
+        };
+        jwk.kid = base64url::encode(&digest::sha256(jwk.thumbprint_input().as_bytes()));
+        jwk
     }
 
     /// Gives the `kid` of the key.
