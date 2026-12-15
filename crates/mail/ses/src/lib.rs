@@ -45,6 +45,10 @@ const PATH: &str = "/v2/email/outbound-emails";
 /// The signing name of SES.
 const SERVICE: &str = "ses";
 
+/// The start of each region that has its endpoint in a domain other than `amazonaws.com`:
+/// China, the isolated partitions and the European Sovereign Cloud.
+const OTHER_DOMAINS: [&str; 4] = ["cn-", "us-iso", "eu-iso", "eusc-"];
+
 /// Supplies the AWS credentials (CRY-13). The application implements this trait.
 ///
 /// The connector calls it one time for each email, and it keeps no credentials. Thus the
@@ -115,9 +119,11 @@ impl SesTransport {
     ///
     /// # Errors
     ///
-    /// - [`ConnectorConfigError::Region`] if `region` is empty or has a character that is
-    ///   not a lowercase ASCII letter, a digit or a hyphen. The region goes into the host
-    ///   name.
+    /// - [`ConnectorConfigError::Region`] if `region` is not one DNS label of lowercase
+    ///   ASCII letters, digits and hyphens. The region goes into the host name.
+    /// - [`ConnectorConfigError::Region`] if the endpoint of the region is not in
+    ///   `amazonaws.com`. These are the regions of China, of the isolated partitions and of
+    ///   the European Sovereign Cloud.
     /// - [`ConnectorConfigError::SenderName`] if the sender name is not ASCII.
     pub fn new(
         http: Arc<dyn HttpClient>,
@@ -126,9 +132,7 @@ impl SesTransport {
         region: &str,
         sender: Sender,
     ) -> Result<Self, ConnectorConfigError> {
-        let is_valid =
-            |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
-        if region.is_empty() || !region.bytes().all(is_valid) {
+        if !is_dns_label(region) || OTHER_DOMAINS.iter().any(|start| region.starts_with(start)) {
             return Err(ConnectorConfigError::Region);
         }
         if !sender.name().is_none_or(str::is_ascii) {
@@ -236,6 +240,16 @@ impl EmailTransport for SesTransport {
             check_response(&response)
         })
     }
+}
+
+/// Gives `true` for a label of 1 to 63 lowercase ASCII letters, digits and hyphens, with no
+/// hyphen at its start or its end.
+fn is_dns_label(text: &str) -> bool {
+    let is_valid = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
+    (1..=63).contains(&text.len())
+        && text.bytes().all(is_valid)
+        && !text.starts_with('-')
+        && !text.ends_with('-')
 }
 
 /// Reads the time of a signature from the clock port.

@@ -477,6 +477,66 @@ fn adp_18_a_region_cannot_change_the_host() {
 }
 
 #[test]
+fn adp_18_a_region_of_ses_is_one_dns_label() {
+    let longest = "a".repeat(63);
+    let too_long = "a".repeat(64);
+    for region in ["-", "-eu-west-1", "eu-west-1-", too_long.as_str()] {
+        assert_eq!(
+            config_error(region, sender()),
+            Some(ConnectorConfigError::Region),
+            "{region:?}"
+        );
+    }
+    for region in ["a", "eu-west-1", longest.as_str()] {
+        assert_eq!(config_error(region, sender()), None, "{region:?}");
+    }
+}
+
+#[test]
+fn adp_18_ses_refuses_a_region_with_an_endpoint_in_a_different_domain() {
+    for region in [
+        "cn-north-1",
+        "cn-northwest-1",
+        "us-iso-east-1",
+        "us-isob-east-1",
+        "eu-isoe-west-1",
+        "us-isof-south-1",
+        "eusc-de-east-1",
+    ] {
+        assert_eq!(
+            config_error(region, sender()),
+            Some(ConnectorConfigError::Region),
+            "{region:?}"
+        );
+    }
+}
+
+#[test]
+fn adp_18_ses_sends_to_the_endpoint_of_a_govcloud_region() {
+    let url = "https://email.us-gov-west-1.amazonaws.com/v2/email/outbound-emails";
+    let http = FakeHttpClient::new().answer(
+        OutboundMethod::Post,
+        url,
+        OutboundResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: Vec::new(),
+        },
+    );
+    let transport = SesTransport::new(
+        Arc::new(http.clone()),
+        Arc::new(clock()),
+        ListedCredentials::new(&[None]),
+        "us-gov-west-1",
+        sender(),
+    )
+    .unwrap();
+    let result = now_or_never(transport.send(&envelope(), &text_email())).unwrap();
+    assert_eq!(result, Ok(()));
+    assert_eq!(http.requests()[0].url, url);
+}
+
+#[test]
 fn adp_18_ses_refuses_a_sender_name_that_is_not_ascii() {
     let named = |name| {
         Sender::new("auth@example.com")
