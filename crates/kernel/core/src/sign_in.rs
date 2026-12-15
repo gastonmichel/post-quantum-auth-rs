@@ -227,6 +227,11 @@ pub async fn complete_sign_in(
     attempt: Authenticated,
 ) -> Result<SignInOutcome, AuthError> {
     let now = now(cx.auth())?;
+    // TFA-6: only the kernel says that a link confirmed the sign-in.
+    let attempt = Authenticated {
+        confirmed_by_link: false,
+        ..attempt
+    };
     let Some(user) = cx.auth().store().find_user(attempt.user_id).await? else {
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     };
@@ -498,9 +503,21 @@ async fn after_first_factor(
     now: Timestamp,
 ) -> Result<SignInOutcome, AuthError> {
     let mut methods = Vec::new();
+    let mut records = vec![first];
     for gate in cx.auth().contracts().sign_in_gates() {
         match gate.check(cx, attempt).await? {
             GateDecision::Permit => {}
+            // TFA-6: the link is a second factor only if the kernel examined it.
+            GateDecision::ConfirmedByLink if attempt.confirmed_by_link => {
+                if records.len() == 1 {
+                    records.push(MethodRecord {
+                        method: AuthMethod::EmailLink,
+                        strength: Strength::Symmetric,
+                        at: now,
+                    });
+                }
+            }
+            GateDecision::ConfirmedByLink => return Err(AuthError::new(ErrorCode::Internal)),
             GateDecision::Refuse(error) => {
                 let failed = Event::new(EventKind::SignIn, Outcome::Failure)
                     .subject(user.id)
@@ -529,7 +546,7 @@ async fn after_first_factor(
     if methods.is_empty() {
         let user_id = user.id;
         let issued =
-            issue_session(cx, user, vec![first], attempt.persistent, known_device, now).await?;
+            issue_session(cx, user, records, attempt.persistent, known_device, now).await?;
         // SES-11: a password reset or a revocation can delete the device during the sign-in.
         // The read comes after the write of the session. Thus no session stays.
         if known_device.is_some() && self::known_device(cx, user_id, now).await? != known_device {
@@ -945,6 +962,11 @@ async fn confirm_device(
         new_account: false,
         cross_site: false,
         identity: pending.identity,
+        // TFA-6: the link went to the address of the user at the start of the challenge. After
+        // a change of the address, it proves nothing about the current mailbox.
+        confirmed_by_link: user
+            .email_verified_at
+            .is_some_and(|verified| verified <= challenge.created_at),
     };
     let outcome = after_first_factor(cx, &attempt, user, pending.first, None, now).await?;
     undo_if_denied(cx, challenge.id, user_id, &outcome, now).await?;
