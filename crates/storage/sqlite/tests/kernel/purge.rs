@@ -176,3 +176,30 @@ fn sto_19_count_purge_counts_the_two_factor_tables_only_with_the_feature() {
         }
     });
 }
+
+#[test]
+fn sto_19_count_purge_counts_the_oauth_client_tables_only_with_the_feature() {
+    run(async {
+        let pool = memory_pool().await;
+        let store = SqliteStore::new(pool.clone());
+        store.migrate(at(0)).await.unwrap();
+        let ada = user(1);
+        store.create_user(&ada, at(0)).await.unwrap();
+        store.delete_user(ada.id, at(1)).await.unwrap();
+
+        let plan = store.count_purge(ada.id).await.unwrap().unwrap();
+        let tables: Vec<&str> = plan.iter().map(|rows| rows.table).collect();
+        for table in [
+            "pqauth_identities",
+            "pqauth_identity_scopes",
+            "pqauth_oauth_states",
+            "pqauth_oauth_state_scopes",
+        ] {
+            assert_eq!(
+                tables.contains(&table),
+                cfg!(feature = "oauth-client"),
+                "{table}"
+            );
+        }
+    });
+}

@@ -71,11 +71,24 @@ fn passwordless_method<B: pqauth::PasswordlessExt + pqauth::prelude::Passwordles
 #[allow(dead_code, reason = "the function only names the trait")]
 fn two_factor_method<B: pqauth::TwoFactorExt + pqauth::prelude::TwoFactorExt>() {}
 
+/// Names the trait of the method `oauth_client` and the trait of `provider_token`, in the
+/// crate and in the prelude (ARC-4, OAC-6).
+#[cfg(feature = "oauth-client")]
+#[allow(dead_code, reason = "the function only names the traits")]
+fn oauth_client_methods<
+    B: pqauth::OAuthClientExt + pqauth::prelude::OAuthClientExt,
+    A: pqauth::oauth_client::ProviderTokens + pqauth::prelude::ProviderTokens,
+>() {
+}
+
 #[test]
 fn ws_3_the_facade_gives_the_kernel_store_items_in_pqauth_store() {
     let error: AuthError = StoreError::Unavailable.into();
     assert_eq!(error.code(), ErrorCode::Internal);
-    assert_eq!(SIGN_IN_FEATURES, ["credentials", "passwordless"]);
+    assert_eq!(
+        SIGN_IN_FEATURES,
+        ["credentials", "passwordless", "oauth-client"]
+    );
     assert_ne!(
         ConfigProblem::NoSignInMethod {
             features: SIGN_IN_FEATURES

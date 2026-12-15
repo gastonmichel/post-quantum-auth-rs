@@ -54,14 +54,7 @@ ADP-13 not yet implemented: issue 44
 ADP-14 not yet implemented: issue 44
 QA-5 not yet implemented: issue 43
 ENT-4 not yet implemented: issue 45
-OAC-1 not yet implemented: issue 40
-OAC-2 not yet implemented: issue 40
 OAC-3 not yet implemented: issue 44
-OAC-4 not yet implemented: issue 40
-OAC-5 not yet implemented: issue 40
-OAC-6 not yet implemented: issue 40
-OAC-7 not yet implemented: issue 40
-OAC-8 not yet implemented: issue 40
 OAP-1 not yet implemented: issue 43
 OAP-2 not yet implemented: issue 43
 OAP-3 not yet implemented: issue 43

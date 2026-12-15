@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes the scopes of an identity (OAC-6, STO-11). The same batch then writes the new\n-- scopes.\n-- Parameters: $1 the identity.\nDELETE FROM pqauth_identity_scopes WHERE identity_id = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f8d08015b5e9f235e731ca9d65076cf1fba9221dfc717fae31b1323cb71ebf23"
+}

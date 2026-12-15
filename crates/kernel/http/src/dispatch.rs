@@ -1,5 +1,6 @@
 //! The route table and the call of the operation of a route (API-1, API-10).
 
+use pqauth_codec::origin::Origin;
 use pqauth_core::devices::{DenySignInInput, deny_sign_in, list_devices, revoke_device};
 use pqauth_core::feature::{Feature, RawInput};
 use pqauth_core::kernel_routes::{
@@ -31,6 +32,13 @@ impl Matched<'_> {
             .iter()
             .find(|(key, _)| *key == name)
             .map(|(_, value)| value.as_str())
+    }
+
+    /// Returns `true` if the feature of the route trusts `origin` for this operation (API-5).
+    pub(crate) fn trusts(&self, origin: &Origin) -> bool {
+        self.feature.is_some_and(|feature| {
+            feature.trusts_origin(self.route.operation, &self.params, origin)
+        })
     }
 }
 
@@ -148,25 +156,46 @@ fn id<T: core::str::FromStr>(matched: &Matched<'_>) -> Result<T, AuthError> {
         .ok_or_else(|| AuthError::new(ErrorCode::MalformedRequest))
 }
 
+/// Makes the object of a form or of a query.
+///
+/// A name that the client sends two times becomes a list. Thus a feature that reads a text
+/// refuses it, and the last value does not replace the first value (OAC-1).
+fn pairs(text: &[u8]) -> serde_json::Map<String, serde_json::Value> {
+    use serde_json::Value;
+    let mut object = serde_json::Map::new();
+    for (key, value) in form_urlencoded::parse(text) {
+        let value = Value::from(value.into_owned());
+        match object.get_mut(key.as_ref()) {
+            None => {
+                object.insert(key.into_owned(), value);
+            }
+            Some(Value::Array(list)) => list.push(value),
+            Some(first) => *first = Value::Array(vec![first.take(), value]),
+        }
+    }
+    object
+}
+
 /// Makes the raw input of a feature operation from the part of the request that the route names.
+///
+/// The path parameters are always in the input, and they replace a client value with the same name.
 fn raw_input(matched: &Matched<'_>, body: &[u8], query: Option<&str>) -> Vec<u8> {
-    let pairs = |text: &[u8]| -> serde_json::Map<String, serde_json::Value> {
-        form_urlencoded::parse(text)
-            .map(|(key, value)| (key.into_owned(), value.into_owned().into()))
-            .collect()
-    };
-    let object = match matched.route.input {
+    let mut object = match matched.route.input {
         InputSource::Json if body.is_empty() => return b"{}".to_vec(),
-        InputSource::Json => return body.to_vec(),
+        InputSource::Json if matched.params.is_empty() => return body.to_vec(),
+        // The feature gives the error of a body that is not an object.
+        InputSource::Json => match serde_json::from_slice(body) {
+            Ok(object) => object,
+            Err(_) => return body.to_vec(),
+        },
         InputSource::Form => pairs(body),
         InputSource::Query => pairs(query.unwrap_or_default().as_bytes()),
-        InputSource::Path => matched
-            .params
-            .iter()
-            .map(|(key, value)| ((*key).to_owned(), value.clone().into()))
-            .collect(),
+        InputSource::Path => serde_json::Map::new(),
         _ => return b"null".to_vec(),
     };
+    for (key, value) in &matched.params {
+        object.insert((*key).to_owned(), value.clone().into());
+    }
     serde_json::Value::Object(object).to_string().into_bytes()
 }
 

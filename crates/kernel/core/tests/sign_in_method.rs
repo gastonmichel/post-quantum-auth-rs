@@ -35,7 +35,10 @@ fn build(
 
 #[test]
 fn ws_3_the_sign_in_features_are_the_sign_in_features_of_the_facade() {
-    assert_eq!(SIGN_IN_FEATURES, ["credentials", "passwordless"]);
+    assert_eq!(
+        SIGN_IN_FEATURES,
+        ["credentials", "passwordless", "oauth-client"]
+    );
 }
 
 #[test]
@@ -49,7 +52,10 @@ fn ws_3_auth_builder_names_the_sign_in_features_when_no_feature_gives_a_sign_in_
         }]
     );
     let text = error.to_string();
-    assert!(text.contains("credentials, passwordless"), "{text}");
+    assert!(
+        text.contains("credentials, passwordless, oauth-client"),
+        "{text}"
+    );
 }
 
 #[test]

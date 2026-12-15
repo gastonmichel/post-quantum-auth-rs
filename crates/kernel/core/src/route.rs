@@ -108,6 +108,8 @@ pub struct OperationDoc {
     /// the field `session_token`. The binding refuses to do this for an
     /// operation that does not declare it.
     pub issues_session: bool,
+    /// `true` when each answer of the operation is a redirect of a browser flow (ARC-2).
+    pub redirects: bool,
 }
 
 impl OperationDoc {
@@ -120,6 +122,7 @@ impl OperationDoc {
             output: O::Output::describe(),
             errors,
             issues_session: false,
+            redirects: false,
         }
     }
 
@@ -127,6 +130,13 @@ impl OperationDoc {
     #[must_use]
     pub fn issues_session(mut self) -> Self {
         self.issues_session = true;
+        self
+    }
+
+    /// Declares that each answer of the operation is a redirect of a browser flow (ARC-2).
+    #[must_use]
+    pub fn redirects(mut self) -> Self {
+        self.redirects = true;
         self
     }
 }

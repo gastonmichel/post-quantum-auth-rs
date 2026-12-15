@@ -108,6 +108,8 @@ identifiers! {
     RecoveryCodeId;
     /// The identifier of one TOTP enrollment (TFA-3).
     EnrollmentId;
+    /// The identifier of a provider identity that is linked to a user (OAC-5).
+    IdentityId;
 }
 
 /// The identifier of a user is the identifier of its principal (STO-20).
@@ -255,5 +257,11 @@ mod tests {
     fn adp_20_a_message_identifier_is_an_identifier_with_a_text_form() {
         assert_text_round_trip(0x5EED_2001, MessageId::new);
         assert_json_round_trip(0x5EED_2002, MessageId::new);
+    }
+
+    #[test]
+    fn oac_5_an_identity_identifier_is_an_identifier_with_a_text_form() {
+        assert_text_round_trip(0x5EED_3001, IdentityId::new);
+        assert_json_round_trip(0x5EED_3002, IdentityId::new);
     }
 }

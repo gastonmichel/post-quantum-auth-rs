@@ -13,6 +13,7 @@ pqauth-credentials.workspace = true
 # The fixtures of the credentials feature use the password hash (WS-3).
 pqauth-crypto = { workspace = true, features = ["password"] }
 pqauth-mail.workspace = true
+pqauth-oauth-client.workspace = true
 pqauth-passwordless.workspace = true
 pqauth-types.workspace = true
 pqauth-two-factor.workspace = true

@@ -99,6 +99,16 @@ pub enum SecondFactorChange {
     RecoveryCodesReplaced,
 }
 
+/// The change to the linked providers of a user (OAC-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LinkedProviderChange {
+    /// A provider was linked to the account.
+    Linked,
+    /// A provider was unlinked from the account.
+    Unlinked,
+}
+
 /// The text that a `Debug` form shows in place of a secret.
 const REDACTED: &str = "[REDACTED]";
 
@@ -358,6 +368,19 @@ messages! {
         /// The expiry time of the key.
         expires_at: Timestamp,
     }
+    /// The notice that a provider was linked or unlinked (OAC-5).
+    LinkedProviderChanged {
+        /// The display name of the user, if the user has one.
+        display_name: Option<String>,
+        /// The change.
+        change: LinkedProviderChange,
+        /// The display name of the provider, for example `GitHub`.
+        provider_name: String,
+        /// The time of the change.
+        occurred_at: Timestamp,
+        /// The data of the request.
+        request: RequestData,
+    }
 }
 
 #[cfg(test)]
@@ -389,7 +412,7 @@ mod tests {
         String::from("https://app.example/verify#token")
     }
 
-    /// One message of each of the 18 types of ADP-20, with the fields of its row.
+    /// One message of each of the 19 types of ADP-20, with the fields of its row.
     #[allow(clippy::too_many_lines)]
     fn one_of_each() -> Vec<OutboundEmail> {
         let expires_at = at(1_796_480_000_000_000);
@@ -546,24 +569,35 @@ mod tests {
                 to: to(),
                 locale: None,
                 message_id: id(17),
-                display_name: name,
+                display_name: name.clone(),
                 key_name: String::from("ci"),
                 key_prefix: String::from("pqk_ab12"),
                 expires_at,
+            }),
+            OutboundEmail::LinkedProviderChanged(LinkedProviderChanged {
+                to: to(),
+                locale: None,
+                message_id: id(19),
+                display_name: name,
+                change: LinkedProviderChange::Linked,
+                provider_name: String::from("GitHub"),
+                occurred_at,
+                request: request(),
             }),
         ]
     }
 
     #[test]
-    fn adp_20_the_list_has_18_message_types_with_different_names() {
+    fn adp_20_the_list_has_19_message_types_with_different_names() {
         let mut names: Vec<&str> = one_of_each().iter().map(OutboundEmail::type_name).collect();
-        assert_eq!(names.len(), 18);
+        assert_eq!(names.len(), 19);
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 18);
+        assert_eq!(names.len(), 19);
         assert!(names.contains(&"SignInLocked"));
         assert!(names.contains(&"VerifyEmail"));
         assert!(names.contains(&"ApiKeyExpiring"));
+        assert!(names.contains(&"LinkedProviderChanged"));
     }
 
     fn ready<T>(mut future: BoxFuture<'_, T>) -> T {

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes an identity of a user (OAC-5). The scopes go with it (STO-14). With the\n-- identifier of a different identity, the statement deletes the row only if that identity\n-- of the same user exists. The same batch locks the user row first.\n-- Parameters: $1 the identity, $2 the user, $3 the other identity, or null.\nDELETE FROM pqauth_identities\nWHERE id = $1 AND user_id = $2\n    AND (\n        $3::uuid IS NULL\n        OR EXISTS (\n            SELECT 1 FROM pqauth_identities AS other\n            WHERE other.id = $3 AND other.user_id = $2 AND other.id <> $1\n        )\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c9ad53a5c4046ab7c4b10d3fad102a9813c229c6337d3c02fb01f7cc3346019e"
+}

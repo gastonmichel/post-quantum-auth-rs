@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the identities and the flow rows with a value sealed under a root key version\n-- (CRY-3, OAC-6).\n-- Parameters: ? the root key version, ? the same version.\nSELECT\n    (SELECT count(*) FROM pqauth_identities WHERE sealed_key_version = ?)\n    + (SELECT count(*) FROM pqauth_oauth_states WHERE sealed_key_version = ?) AS \"rows!: i64\"\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "rows!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "faea40fbc9881f4bb3efb24ae0c15b4b5fa5be19788b84582196fdb3b8a0cffb"
+}

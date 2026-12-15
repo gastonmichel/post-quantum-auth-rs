@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use pqauth_core::contracts::{Contracts, CredentialLock};
+use pqauth_core::contracts::{Contracts, CredentialLock, FirstFactorStatus};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
@@ -90,6 +90,8 @@ impl Feature for Passwordless {
 
     fn contracts(&self, reg: &mut Contracts) {
         reg.credential_lock(Arc::new(EmailLock));
+        // OAC-5: a user with a verified address can unlink each provider.
+        reg.first_factor_status(Arc::new(VerifiedAddress));
     }
 
     fn call<'a>(
@@ -158,6 +160,26 @@ struct EmailLock;
 impl CredentialLock for EmailLock {
     fn lock<'a>(&'a self, _cx: &'a Cx<'a>, _user: UserId) -> BoxFuture<'a, Result<(), AuthError>> {
         Box::pin(async { Ok(()) })
+    }
+}
+
+/// The value "the user can sign in with an email link" (OAC-5).
+struct VerifiedAddress;
+
+impl FirstFactorStatus for VerifiedAddress {
+    fn feature(&self) -> FeatureId {
+        FeatureId::Passwordless
+    }
+
+    fn has_first_factor<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async move {
+            let user = cx.auth().store().find_user(user).await?;
+            Ok(user.is_some_and(|user| user.email.is_some() && user.email_verified_at.is_some()))
+        })
     }
 }
 

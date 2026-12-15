@@ -21,6 +21,7 @@
 //! | `credentials` | `pqauth-credentials` | `pqauth::credentials` |
 //! | `passwordless` | `pqauth-passwordless` | `pqauth::passwordless` |
 //! | `two-factor` | `pqauth-two-factor` | `pqauth::two_factor` |
+//! | `oauth-client` | `pqauth-oauth-client` | `pqauth::oauth_client` |
 //! | `postgres` | `pqauth-store-postgres`, with the SQL of each enabled feature | `pqauth::store::postgres` |
 //! | `sqlite` | `pqauth-store-sqlite`, with the SQL of each enabled feature | `pqauth::store::sqlite` |
 //!
@@ -103,6 +104,10 @@ pub use pqauth_passwordless as passwordless;
 /// The two-factor feature (cargo feature `two-factor`).
 #[cfg(feature = "two-factor")]
 pub use pqauth_two_factor as two_factor;
+
+/// The sign-in with an OAuth 2 provider (cargo feature `oauth-client`).
+#[cfg(feature = "oauth-client")]
+pub use pqauth_oauth_client as oauth_client;
 
 /// The error of the repository traits, and the store crates (STO-2, WS-3).
 ///
@@ -205,6 +210,33 @@ where
     }
 }
 
+/// The method of the oauth-client feature on the builder (cargo feature `oauth-client`, ARC-4).
+///
+/// Rust does not let the facade add a method to the builder of the kernel. Thus the
+/// facade gives the method with this trait. [`prelude`] exports it.
+#[cfg(feature = "oauth-client")]
+pub trait OAuthClientExt: Sized {
+    /// Adds the sign-in with the providers of `config` (OAC-4).
+    ///
+    /// The feature uses the store of the builder. Thus the store must also implement
+    /// the repository trait of the feature (STO-2). The facade enables the SQL of the
+    /// feature in the selected store crate (WS-3). The builder must also have an HTTP
+    /// client (ADP-7) and a mailer (OAC-5).
+    #[must_use]
+    fn oauth_client(self, config: oauth_client::OAuthClientConfig) -> Self;
+}
+
+#[cfg(feature = "oauth-client")]
+impl<U, T> OAuthClientExt for AuthBuilder<U, WithStore<T>>
+where
+    T: oauth_client::store::OAuthClientStore + Clone + 'static,
+{
+    fn oauth_client(self, config: oauth_client::OAuthClientConfig) -> Self {
+        let feature = oauth_client::OAuthClient::new(config, self.store_value().clone());
+        self.feature(feature)
+    }
+}
+
 /// The traits that give the method of each feature on the builder (ARC-4).
 ///
 /// Add `use pqauth::prelude::*;` to call the method of a feature, for example
@@ -212,8 +244,12 @@ where
 pub mod prelude {
     #[cfg(feature = "credentials")]
     pub use crate::CredentialsExt;
+    #[cfg(feature = "oauth-client")]
+    pub use crate::OAuthClientExt;
     #[cfg(feature = "passwordless")]
     pub use crate::PasswordlessExt;
     #[cfg(feature = "two-factor")]
     pub use crate::TwoFactorExt;
+    #[cfg(feature = "oauth-client")]
+    pub use crate::oauth_client::ProviderTokens;
 }

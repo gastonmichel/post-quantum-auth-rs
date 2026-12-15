@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds the deleted user with an address, by its lowercase form (CRD-1, OAC-5, STO-19,\n-- STO-20). A deleted account keeps its address until the purge.\n-- Parameters: ? the lowercase form of the address.\nSELECT u.id\nFROM pqauth_users AS u\nJOIN pqauth_principals AS pr ON pr.id = u.id\nWHERE u.email_normalized = ? AND pr.deleted_at IS NOT NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d4fbb00fd3d222b1fde55a756019042d8904507db903cdb131c7e5d122f93555"
+}

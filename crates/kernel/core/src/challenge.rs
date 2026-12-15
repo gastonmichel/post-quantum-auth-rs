@@ -29,6 +29,8 @@ pub enum ChallengePurpose {
     EmailChangeVerify,
     /// The link to the old address of an email change (CRD-6).
     EmailChangeApprove,
+    /// An authorization request at an OAuth provider that waits for its callback (OAC-1).
+    OAuthState,
 }
 
 impl ChallengePurpose {
@@ -43,6 +45,7 @@ impl ChallengePurpose {
             Self::EmailSignIn => "email_sign_in",
             Self::EmailChangeVerify => "email_change_verify",
             Self::EmailChangeApprove => "email_change_approve",
+            Self::OAuthState => "oauth_state",
         }
     }
 }

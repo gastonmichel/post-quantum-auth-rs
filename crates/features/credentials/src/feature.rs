@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use pqauth_core::contracts::{Contracts, CredentialLock, KeyUse};
+use pqauth_core::contracts::{Contracts, CredentialLock, FirstFactorStatus, KeyUse};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
@@ -267,6 +267,10 @@ impl Feature for Credentials {
         reg.key_use(Arc::new(PepperUse {
             store: Arc::clone(&self.store),
         }));
+        // OAC-5: a user with a usable password can unlink each provider.
+        reg.first_factor_status(Arc::new(UsablePassword {
+            store: Arc::clone(&self.store),
+        }));
     }
 
     fn call<'a>(
@@ -342,6 +346,33 @@ impl CredentialLock for PasswordLock {
             self.store.require_password_reset(user, at).await?;
             // CRD-5: the kernel sends a new reset link after the lock. The earlier links end.
             Ok(self.store.end_reset_links(user, at).await?)
+        })
+    }
+}
+
+/// The value "the user can sign in with a password" (OAC-5).
+struct UsablePassword {
+    store: Arc<dyn CredentialStore>,
+}
+
+impl FirstFactorStatus for UsablePassword {
+    fn feature(&self) -> FeatureId {
+        FeatureId::Credentials
+    }
+
+    fn has_first_factor<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async move {
+            // SES-11: a sign-in on an unknown browser must have a verified address.
+            let verified = cx.auth().store().find_user(user).await?;
+            if verified.is_none_or(|user| user.email_verified_at.is_none()) {
+                return Ok(false);
+            }
+            let password = self.store.find_password(user).await?;
+            Ok(password.is_some_and(|password| password.reset_required_at.is_none()))
         })
     }
 }

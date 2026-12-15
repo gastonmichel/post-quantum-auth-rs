@@ -14,10 +14,10 @@ pub mod default_text;
 
 use pqauth_core::mail::{
     AccountExists, AdminPasswordReset, ApiKeyExpiring, DeliveryError, DeviceConfirmation, Email,
-    EmailChangeApprove, EmailChangeVerify, EmailChanged, ForcedPasswordReset, Mailer, MessageId,
-    OrganizationInvitation, OutboundEmail, PasswordChanged, PasswordReset, RecoveryCodeUsed,
-    SecondFactorAttempts, SecondFactorChanged, SetPasswordInvitation, SignInLink, SignInLocked,
-    VerifyEmail,
+    EmailChangeApprove, EmailChangeVerify, EmailChanged, ForcedPasswordReset,
+    LinkedProviderChanged, Mailer, MessageId, OrganizationInvitation, OutboundEmail,
+    PasswordChanged, PasswordReset, RecoveryCodeUsed, SecondFactorAttempts, SecondFactorChanged,
+    SetPasswordInvitation, SignInLink, SignInLocked, VerifyEmail,
 };
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
 
@@ -213,6 +213,10 @@ pub trait EmailRenderer: MaybeSend + MaybeSync {
     fn api_key_expiring(&self, m: &ApiKeyExpiring) -> RenderedEmail {
         default_text::api_key_expiring(m)
     }
+    /// Renders a [`LinkedProviderChanged`] message.
+    fn linked_provider_changed(&self, m: &LinkedProviderChanged) -> RenderedEmail {
+        default_text::linked_provider_changed(m)
+    }
 }
 
 /// Renders `message` with the function of its type.
@@ -242,6 +246,7 @@ pub fn render<R: EmailRenderer + ?Sized>(
         OutboundEmail::OrganizationInvitation(m) => renderer.organization_invitation(m),
         OutboundEmail::SetPasswordInvitation(m) => renderer.set_password_invitation(m),
         OutboundEmail::ApiKeyExpiring(m) => renderer.api_key_expiring(m),
+        OutboundEmail::LinkedProviderChanged(m) => renderer.linked_provider_changed(m),
         _ => return None,
     })
 }
@@ -290,7 +295,8 @@ impl Envelope {
             SignInLocked,
             OrganizationInvitation,
             SetPasswordInvitation,
-            ApiKeyExpiring
+            ApiKeyExpiring,
+            LinkedProviderChanged
         );
         Some(Self {
             to: to.clone(),
@@ -399,7 +405,7 @@ mod tests {
         }
         subjects.sort_unstable();
         subjects.dedup();
-        assert_eq!(subjects.len(), 18);
+        assert_eq!(subjects.len(), 19);
     }
 
     #[test]
@@ -415,6 +421,7 @@ mod tests {
                     | OutboundEmail::SecondFactorAttempts(_)
                     | OutboundEmail::SignInLocked(_)
                     | OutboundEmail::ApiKeyExpiring(_)
+                    | OutboundEmail::LinkedProviderChanged(_)
             );
             assert_eq!(
                 text.contains(&sample::link(n)),
@@ -473,6 +480,37 @@ mod tests {
         assert!(text.contains("email link"));
         assert!(text.contains("Password reset"));
         assert!(text.contains("2026-12-05T14:13:20Z"));
+    }
+
+    #[test]
+    fn oac_5_the_text_of_a_linked_provider_says_what_to_do_about_a_false_change() {
+        use pqauth_core::mail::LinkedProviderChange::{Linked, Unlinked};
+        let changed = one_message_of_each_type()
+            .into_iter()
+            .find_map(|message| match message {
+                OutboundEmail::LinkedProviderChanged(message) => Some(message),
+                _ => None,
+            })
+            .unwrap();
+        for (change, what) in [
+            (Linked, "linked to your account"),
+            (Unlinked, "unlinked from your account"),
+        ] {
+            let message = LinkedProviderChanged {
+                change,
+                ..changed.clone()
+            };
+            let text = DefaultRenderer.linked_provider_changed(&message).text;
+            assert!(text.contains(sample::PROVIDER), "{text}");
+            assert!(text.contains(what), "{text}");
+            assert!(text.contains(&changed.occurred_at.to_string()), "{text}");
+            let advice = text
+                .split("If you did not make this change")
+                .nth(1)
+                .unwrap();
+            assert!(advice.contains("unlink"), "{text}");
+            assert!(advice.contains("reset your password"), "{text}");
+        }
     }
 
     #[test]

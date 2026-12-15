@@ -70,3 +70,40 @@ fn pwl_2_the_default_configuration_gives_no_warning_about_a_code() {
             .any(|warning| matches!(warning, ConfigWarning::RelayableCode { .. }))
     );
 }
+
+#[test]
+fn oac_5_a_verified_address_is_a_first_factor_of_the_feature() {
+    use pqauth_core::contracts::has_first_factor_outside;
+    use pqauth_core::user::User;
+    use pqauth_core::{Caller, Cx};
+    use pqauth_testkit::{fixtures, now_or_never};
+    use pqauth_types::{Email, Timestamp};
+
+    let ports = TestPorts::new();
+    let feature = Passwordless::new(PasswordlessConfig::default(), ports.store.clone());
+    let auth = pqauth_testkit::builder(&ports)
+        .unwrap()
+        .feature(feature)
+        .build()
+        .unwrap();
+    let ask = |n: u8, email: Option<&str>, verified: bool| {
+        let id = fixtures::user_id(n);
+        ports.store.insert_user(User {
+            id,
+            email: email.map(Email::new),
+            email_verified_at: verified.then(|| Timestamp::from_unix_micros(1).unwrap()),
+            name: None,
+        });
+        let cx = Cx::new(&auth, Caller::default());
+        now_or_never(has_first_factor_outside(&cx, id, FeatureId::OAuthClient))
+            .unwrap()
+            .unwrap()
+    };
+    assert!(ask(1, Some("user1@example.com"), true));
+    assert!(!ask(2, Some("user2@example.com"), false));
+    assert!(!ask(3, None, false));
+    // An unknown user, or a deleted user, has no first factor.
+    let cx = Cx::new(&auth, Caller::default());
+    let unknown = has_first_factor_outside(&cx, fixtures::user_id(9), FeatureId::OAuthClient);
+    assert!(!now_or_never(unknown).unwrap().unwrap());
+}

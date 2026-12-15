@@ -1,0 +1,232 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Finds the challenge with a secret digest and its flow row, one row for each scope of the\n-- request, with joins (OAC-1, STO-12, STO-15). A flow with no scope gives one row with a null\n-- scope. The row comes back also if it expired or a caller consumed it.\n-- Parameters: $1 the digest of the state.\nSELECT\n    c.id, c.purpose, c.user_id, c.secret_digest, c.attempts, c.max_attempts,\n    c.created_at, c.expires_at, c.consumed_at, c.denied_after_sign_in,\n    s.provider, s.verifier_sealed, s.binding_digest, s.redirect_to, s.error_redirect_to,\n    s.user_id AS link_user_id, s.session_id AS link_session_id, o.scope AS \"scope?\"\nFROM pqauth_challenges AS c\nJOIN pqauth_oauth_states AS s ON s.challenge_id = c.id\nLEFT JOIN pqauth_oauth_state_scopes AS o ON o.challenge_id = s.challenge_id\nWHERE c.secret_digest = $1\nORDER BY o.scope COLLATE \"C\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "purpose",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "purpose"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "secret_digest",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "secret_digest"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "attempts",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "max_attempts",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "max_attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "consumed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "consumed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "denied_after_sign_in",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "denied_after_sign_in"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "provider",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_states",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "verifier_sealed",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_states",
+            "name": "verifier_sealed"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "binding_digest",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_states",
+            "name": "binding_digest"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "redirect_to",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_states",
+            "name": "redirect_to"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "error_redirect_to",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_states",
+            "name": "error_redirect_to"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "link_user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_states",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "link_session_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_states",
+            "name": "session_id"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "scope?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_state_scopes",
+            "name": "scope"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "29453d87482a91e31f3b7bfd48e0b6730f7851124cf094856b31c267c629a0a9"
+}

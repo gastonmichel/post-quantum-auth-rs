@@ -21,3 +21,11 @@ fn sto_2_the_workspace_tests_run_the_store_crates_with_the_passwordless_and_two_
         assert!(sqlite.iter().any(|m| m.namespace == namespace));
     }
 }
+
+#[test]
+fn sto_2_the_workspace_tests_run_the_store_crates_with_the_oauth_client_feature() {
+    let postgres = pqauth_store_postgres::MIGRATIONS;
+    let sqlite = pqauth_store_sqlite::MIGRATIONS;
+    assert!(postgres.iter().any(|m| m.namespace == "oauth_client"));
+    assert!(sqlite.iter().any(|m| m.namespace == "oauth_client"));
+}

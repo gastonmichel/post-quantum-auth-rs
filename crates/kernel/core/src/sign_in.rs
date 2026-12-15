@@ -32,6 +32,17 @@ use crate::user::User;
 /// The name of the cookie that binds a pending challenge to the browser (API-4, API-7).
 pub const CHALLENGE_COOKIE: &str = "__Host-pqauth.challenge";
 
+/// The name of the cookie that binds an OAuth flow to the browser (API-4, OAC-1).
+///
+/// The provider sends the browser back from a different site. Thus the binding makes this
+/// cookie `SameSite=Lax`.
+pub const OAUTH_FLOW_COOKIE: &str = "__Host-pqauth.oauth";
+
+/// The name of the flow cookie for a provider that answers with `form_post` (API-4, OAC-1).
+///
+/// Such a provider sends a cross-site `POST`. Thus the binding makes this cookie `SameSite=None`.
+pub const OAUTH_FLOW_POST_COOKIE: &str = "__Host-pqauth.oauth-post";
+
 /// The name of the header that carries the binding secret of a bearer client (API-7).
 pub const CHALLENGE_HEADER: &str = "X-Pqauth-Challenge";
 

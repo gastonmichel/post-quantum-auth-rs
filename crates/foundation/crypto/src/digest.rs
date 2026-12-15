@@ -11,6 +11,16 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     Active::sha256(data)
 }
 
+/// Calculates the 32 bytes of the PKCE `S256` challenge of `verifier` (RFC 7636, OAC-1).
+///
+/// The input is the ASCII text of the verifier. RFC 7636 makes SHA-256 of that text
+/// necessary. The verifier is a secret with 256 random bits. Its digest is not a secret:
+/// the browser carries it to the provider.
+#[must_use]
+pub fn pkce_s256(verifier: &str) -> [u8; 32] {
+    Active::sha256(verifier.as_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -23,5 +33,15 @@ mod tests {
             0xf2, 0x00, 0x15, 0xad,
         ];
         assert_eq!(sha256(b"abc"), expected);
+    }
+
+    #[test]
+    fn oac_1_the_s256_challenge_is_the_value_of_rfc_7636_appendix_b() {
+        let digest = pkce_s256("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk");
+        let expected = [
+            19, 211, 30, 150, 26, 26, 216, 236, 47, 22, 177, 12, 76, 152, 46, 8, 118, 168, 120,
+            173, 109, 241, 68, 86, 110, 225, 137, 74, 203, 112, 249, 195,
+        ];
+        assert_eq!(digest, expected);
     }
 }

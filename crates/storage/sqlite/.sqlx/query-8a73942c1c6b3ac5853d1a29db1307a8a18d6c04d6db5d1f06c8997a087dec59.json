@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the flow rows of the links that a purge of a user removes (STO-2, STO-19).\n-- The kernel statement user_count_purge.sql first finds the deleted user.\n-- Parameters: ? the identifier of the user.\nSELECT count(*) AS \"states!: i64\" FROM pqauth_oauth_states WHERE user_id = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "states!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8a73942c1c6b3ac5853d1a29db1307a8a18d6c04d6db5d1f06c8997a087dec59"
+}

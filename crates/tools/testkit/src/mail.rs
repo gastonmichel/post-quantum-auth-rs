@@ -5,9 +5,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use pqauth_core::mail::{
     AccountExists, AdminPasswordReset, ApiKeyExpiring, DeliveryError, DeviceConfirmation,
     EmailChangeApprove, EmailChangeCause, EmailChangeVerify, EmailChanged, ForcedPasswordReset,
-    Mailer, OrganizationInvitation, OutboundEmail, PasswordChangeCause, PasswordChanged,
-    PasswordReset, RecoveryCodeUsed, RequestData, SecondFactorAttempts, SecondFactorChange,
-    SecondFactorChanged, SetPasswordInvitation, SignInLink, SignInLocked, VerifyEmail,
+    LinkedProviderChange, LinkedProviderChanged, Mailer, OrganizationInvitation, OutboundEmail,
+    PasswordChangeCause, PasswordChanged, PasswordReset, RecoveryCodeUsed, RequestData,
+    SecondFactorAttempts, SecondFactorChange, SecondFactorChanged, SetPasswordInvitation,
+    SignInLink, SignInLocked, VerifyEmail,
 };
 use pqauth_core::ports::BoxFuture;
 use pqauth_mail::{DefaultRenderer, EmailRenderer, render};
@@ -59,6 +60,8 @@ pub mod sample {
     pub const CODE: &str = "482913";
     /// The name of the organization in the invitation.
     pub const ORGANIZATION: &str = "Example Org";
+    /// The display name of the provider in the notice of a linked provider.
+    pub const PROVIDER: &str = "Example Provider";
 
     /// The link of the message with the fixture number `n`.
     #[must_use]
@@ -67,7 +70,7 @@ pub mod sample {
     }
 }
 
-/// One message of each of the 18 types of ADP-20, with deterministic values.
+/// One message of each of the 19 types of ADP-20, with deterministic values.
 ///
 /// Message number `n` (from 1) has the link [`sample::link`]`(n)`, if its type has a link.
 ///
@@ -245,6 +248,16 @@ pub fn one_message_of_each_type() -> Vec<OutboundEmail> {
             key_prefix: String::from("pqk_ab12"),
             expires_at,
         }),
+        OutboundEmail::LinkedProviderChanged(LinkedProviderChanged {
+            to: to(),
+            locale: None,
+            message_id: id(19),
+            display_name: name(),
+            change: LinkedProviderChange::Linked,
+            provider_name: String::from(sample::PROVIDER),
+            occurred_at,
+            request: request(),
+        }),
     ]
 }
 
@@ -273,14 +286,14 @@ mod fixture_tests {
     use pqauth_mail::RenderedEmail;
 
     #[test]
-    fn adp_20_the_fixture_has_one_message_of_each_of_the_18_types() {
+    fn adp_20_the_fixture_has_one_message_of_each_of_the_19_types() {
         let mut names: Vec<&str> = one_message_of_each_type()
             .iter()
             .map(OutboundEmail::type_name)
             .collect();
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 18);
+        assert_eq!(names.len(), 19);
     }
 
     struct OneStyledType;
@@ -298,10 +311,10 @@ mod fixture_tests {
     #[test]
     fn adp_20_the_check_lists_each_message_type_that_still_uses_the_default_text() {
         let unstyled = types_with_default_text(&OneStyledType);
-        assert_eq!(unstyled.len(), 17);
+        assert_eq!(unstyled.len(), 18);
         assert!(!unstyled.contains(&"SignInLocked"));
         assert!(unstyled.contains(&"VerifyEmail"));
-        assert_eq!(types_with_default_text(&DefaultRenderer).len(), 18);
+        assert_eq!(types_with_default_text(&DefaultRenderer).len(), 19);
     }
 }
 

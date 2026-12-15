@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the tokens of a refresh and ends its claim (OAC-6). The statement changes the row\n-- only if the stored refresh token is still the token of the refresh. Thus the tokens of a\n-- later sign-in stay.\n-- Parameters: ? the new sealed access token, ? the new sealed refresh token, ? their key\n-- version, ? the expiry of the access token, ? updated_at, ? the identity, ? the sealed\n-- refresh token of the refresh.\nUPDATE pqauth_identities\nSET access_token_sealed = ?, refresh_token_sealed = ?, sealed_key_version = ?,\n    access_expires_at = ?, updated_at = ?, refresh_lease_until = NULL\nWHERE id = ? AND refresh_token_sealed = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "7fee7b2ec229781fec45159858f0d74566ea969e44529dec714bad0f0e7501cc"
+}

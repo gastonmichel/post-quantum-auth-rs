@@ -12,7 +12,7 @@ use pqauth_types::{ChallengeId, SessionId, UserId};
 use crate::context::Cx;
 use crate::describe::{Describe, Schema};
 use crate::error::AuthError;
-use crate::feature::RawInput;
+use crate::feature::{FeatureId, RawInput};
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
 use crate::session::{AuthMethod, Strength};
 use serde::{Deserialize, Serialize};
@@ -92,6 +92,22 @@ pub trait CredentialLock: MaybeSend + MaybeSync {
 pub trait SecondFactorStatus: MaybeSend + MaybeSync {
     /// Gives `true` if `user` has an active second factor of this feature.
     fn has_second_factor<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>>;
+}
+
+/// The value "the user has a first factor of this feature" that a feature gives to the kernel (OAC-5).
+///
+/// A feature asks for this value through [`has_first_factor_outside`] before it removes a
+/// sign-in method. Thus it never removes the last one.
+pub trait FirstFactorStatus: MaybeSend + MaybeSync {
+    /// Gives the feature that holds the first factor.
+    fn feature(&self) -> FeatureId;
+
+    /// Gives `true` if `user` can sign in with a first factor of this feature at this time.
+    fn has_first_factor<'a>(
         &'a self,
         cx: &'a Cx<'a>,
         user: UserId,
@@ -233,6 +249,7 @@ pub struct Contracts {
     listeners: Vec<Arc<dyn Listener>>,
     second_factor_statuses: Vec<Arc<dyn SecondFactorStatus>>,
     key_uses: Vec<Arc<dyn KeyUse>>,
+    first_factor_statuses: Vec<Arc<dyn FirstFactorStatus>>,
 }
 
 impl Contracts {
@@ -312,6 +329,11 @@ impl Contracts {
         self.second_factor_statuses.push(status);
     }
 
+    /// Registers the value "the user has a first factor of this feature" (OAC-5).
+    pub fn first_factor_status(&mut self, status: Arc<dyn FirstFactorStatus>) {
+        self.first_factor_statuses.push(status);
+    }
+
     /// Gives the key uses, in the sequence of registration.
     #[must_use]
     pub fn key_uses(&self) -> &[Arc<dyn KeyUse>] {
@@ -329,6 +351,27 @@ impl Contracts {
 pub async fn has_second_factor(cx: &Cx<'_>, user: UserId) -> Result<bool, AuthError> {
     for status in &cx.auth().contracts().second_factor_statuses {
         if status.has_second_factor(cx, user).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Gives `true` if `user` has a first factor of a feature that is not `except` (OAC-5).
+///
+/// With no feature that gives the value, the user has no such factor. This is the safe
+/// direction: the caller then keeps the last sign-in method.
+///
+/// # Errors
+///
+/// Returns the error of a feature, for example an internal error of its store.
+pub async fn has_first_factor_outside(
+    cx: &Cx<'_>,
+    user: UserId,
+    except: FeatureId,
+) -> Result<bool, AuthError> {
+    for status in &cx.auth().contracts().first_factor_statuses {
+        if status.feature() != except && status.has_first_factor(cx, user).await? {
             return Ok(true);
         }
     }

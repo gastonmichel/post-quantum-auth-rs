@@ -17,10 +17,12 @@
 )]
 
 mod credentials;
+mod oauth_client;
 mod passwordless;
 mod two_factor;
 
 pub use credentials::*;
+pub use oauth_client::*;
 pub use passwordless::*;
 pub use two_factor::*;
 
@@ -53,4 +55,13 @@ pub const TWO_FACTOR_SCENARIOS: &[&str] = &[
     "tfa_7_scenario_a_deny_of_a_pending_confirmation_keeps_a_different_challenge",
     "tfa_1_scenario_a_deletion_ends_the_pending_challenge",
     "tfa_1_scenario_an_email_change_ends_the_pending_challenge",
+];
+
+/// The name of each case of the sign-in with a provider. A store crate with the cargo
+/// feature `oauth-client` must run each one.
+pub const OAUTH_CLIENT_SCENARIOS: &[&str] = &[
+    "oac_1_scenario_a_provider_signs_up_and_signs_in",
+    "oac_5_scenario_link_and_two_unlinks_at_the_same_time",
+    "oac_5_scenario_two_first_sign_ins_at_the_same_time",
+    "oac_6_scenario_two_refreshes_at_the_same_time",
 ];

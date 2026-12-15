@@ -345,7 +345,7 @@ where
             incoming.sec_fetch_site.as_deref(),
             &incoming.origin,
             incoming.has_cookie,
-            |origin| settings.trusts(origin),
+            |origin| settings.trusts(origin) || matched.trusts(origin),
         );
         if let Err(error) = checked {
             return reply.problem(&error);

@@ -69,6 +69,9 @@ impl UserStore for SqliteStore {
                 .map_err(|e| store_error(&e))?;
             // SES-11, PWL-1: a restore does not open a sign-in again.
             deny_user_sign_ins(&mut *transaction, user, at).await?;
+            // OAC-6: the delete erases the tokens of each provider.
+            #[cfg(feature = "oauth-client")]
+            crate::oauth_client::erase_tokens(&mut transaction, user).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(true)
         })
@@ -117,6 +120,11 @@ impl UserStore for SqliteStore {
                 ),
                 None => (0, 0),
             };
+            #[cfg(feature = "oauth-client")]
+            let (identities, identity_scopes, oauth_states, oauth_state_scopes) = match row {
+                Some(_) => crate::oauth_client::count_purge(self, user).await?,
+                None => (0, 0, 0, 0),
+            };
             row.map(|row| {
                 let rows = [
                     ("pqauth_principals", 1),
@@ -136,6 +144,14 @@ impl UserStore for SqliteStore {
                     ("pqauth_totp", totp),
                     #[cfg(feature = "two-factor")]
                     ("pqauth_recovery_codes", recovery_codes),
+                    #[cfg(feature = "oauth-client")]
+                    ("pqauth_identities", identities),
+                    #[cfg(feature = "oauth-client")]
+                    ("pqauth_identity_scopes", identity_scopes),
+                    #[cfg(feature = "oauth-client")]
+                    ("pqauth_oauth_states", oauth_states),
+                    #[cfg(feature = "oauth-client")]
+                    ("pqauth_oauth_state_scopes", oauth_state_scopes),
                 ];
                 rows.into_iter()
                     .map(|(table, rows)| {

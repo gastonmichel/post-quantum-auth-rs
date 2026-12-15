@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the identity of an explicit link, only if the session of the user exists and the\n-- user is not deleted (OAC-5, STO-19, STO-20). A duplicate pair of provider and subject is\n-- a constraint error.\n-- Parameters: ? the identifier, ? the user, ? the provider, ? the subject,\n-- ? the address, ? email_verified, ? the sealed access token, ? the sealed refresh token,\n-- ? their key version, ? the expiry of the access token, ? created_at, ? updated_at,\n-- ? the session, ? the user.\nINSERT INTO pqauth_identities (\n    id, user_id, provider, subject, email, email_verified, access_token_sealed,\n    refresh_token_sealed, sealed_key_version, access_expires_at, created_at, updated_at\n)\nSELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?\nWHERE EXISTS (\n    SELECT 1\n    FROM pqauth_sessions AS s\n    JOIN pqauth_principals AS pr ON pr.id = s.user_id\n    WHERE s.id = ? AND s.user_id = ? AND pr.deleted_at IS NULL\n)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 14
+    },
+    "nullable": []
+  },
+  "hash": "c663ef617a50a0badd8c315508da5db56909516f605b734c59bb79f9304e6cba"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the identity of an implicit link, only if the user has the address, the address is\n-- verified, and the user is not deleted (OAC-5, STO-19, STO-20). A duplicate pair of\n-- provider and subject is a constraint error.\n-- Parameters: ? the identifier, ? the user, ? the provider, ? the subject,\n-- ? the address, ? email_verified, ? the sealed access token, ? the sealed refresh token,\n-- ? their key version, ? the expiry of the access token, ? created_at, ? updated_at,\n-- ? the user, ? the lowercase form of the address.\nINSERT INTO pqauth_identities (\n    id, user_id, provider, subject, email, email_verified, access_token_sealed,\n    refresh_token_sealed, sealed_key_version, access_expires_at, created_at, updated_at\n)\nSELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?\nWHERE EXISTS (\n    SELECT 1\n    FROM pqauth_users AS u\n    JOIN pqauth_principals AS pr ON pr.id = u.id\n    WHERE u.id = ? AND u.email_normalized = ? AND u.email_verified_at IS NOT NULL\n        AND pr.deleted_at IS NULL\n)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 14
+    },
+    "nullable": []
+  },
+  "hash": "dcdb0fbaed7e164b338eab8cd397b4a8a87a2d71a54294d315b93c20e2c4c777"
+}

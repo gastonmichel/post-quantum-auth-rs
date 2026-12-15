@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Ends the claim of a refresh that failed (OAC-6). The statement changes the row only if\n-- the stored refresh token is still the token of the refresh, and the stored claim is the\n-- claim of the caller. Thus a late caller does not end the claim of a different caller.\n-- Parameters: ? the identity, ? the sealed refresh token, ? the end of the claim of the\n-- caller.\nUPDATE pqauth_identities\nSET refresh_lease_until = NULL\nWHERE id = ? AND refresh_token_sealed = ? AND refresh_lease_until = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "696037121bbc95109d223484ed7897d336a55b0b825e49f9a6ec9150c2040731"
+}

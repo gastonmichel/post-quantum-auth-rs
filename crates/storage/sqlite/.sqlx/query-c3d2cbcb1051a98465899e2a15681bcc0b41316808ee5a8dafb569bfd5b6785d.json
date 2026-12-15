@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Claims the refresh of the tokens of an identity (OAC-6). The claim succeeds only if the\n-- stored refresh token is the token that the caller read, and no different claim is valid.\n-- Parameters: ? the end of the claim, ? the identity, ? the sealed refresh token,\n-- ? the time now.\nUPDATE pqauth_identities\nSET refresh_lease_until = ?\nWHERE id = ? AND refresh_token_sealed = ?\n    AND (refresh_lease_until IS NULL OR refresh_lease_until <= ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "c3d2cbcb1051a98465899e2a15681bcc0b41316808ee5a8dafb569bfd5b6785d"
+}

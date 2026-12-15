@@ -338,7 +338,7 @@ pub struct NoBaseUrl;
 pub struct BaseUrl(Origin);
 
 /// The names of the facade features that give a sign-in method (WS-3).
-pub const SIGN_IN_FEATURES: &[&str] = &["credentials", "passwordless"];
+pub const SIGN_IN_FEATURES: &[&str] = &["credentials", "passwordless", "oauth-client"];
 
 /// The typestate of a builder with no store.
 #[derive(Debug)]
@@ -624,6 +624,12 @@ impl<T: Store> AuthBuilder<BaseUrl, WithStore<T>> {
                     feature: feature.id(),
                 });
             }
+            let needs_client = feature.required_ports().contains(&RequiredPort::HttpClient);
+            if needs_client && self.http_client.is_none() {
+                problems.push(ConfigProblem::MissingHttpClient {
+                    feature: feature.id(),
+                });
+            }
             problems.extend(feature.config_problems());
         }
         if let Some(features) = self.sign_in_features
@@ -724,6 +730,11 @@ pub enum ConfigProblem {
         /// The feature that must have a mailer.
         feature: FeatureId,
     },
+    /// The feature sends HTTP requests, but the application configured no HTTP client.
+    MissingHttpClient {
+        /// The feature that must have an HTTP client.
+        feature: FeatureId,
+    },
     /// The route table has a problem (API-10).
     Route(RouteProblem),
     /// A feature holds a first factor, but no feature registers a `CredentialLock` (ARC-5, SES-11).
@@ -764,6 +775,11 @@ impl fmt::Display for ConfigProblem {
             Self::MissingMailer { feature } => write!(
                 f,
                 "the feature {} sends mail, but the configuration has no mailer",
+                feature.as_str()
+            ),
+            Self::MissingHttpClient { feature } => write!(
+                f,
+                "the feature {} sends HTTP requests, but the configuration has no HTTP client",
                 feature.as_str()
             ),
             Self::ZeroLimit { limit } => {

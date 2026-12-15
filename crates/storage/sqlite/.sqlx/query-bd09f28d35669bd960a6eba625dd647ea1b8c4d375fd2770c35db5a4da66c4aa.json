@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes the scopes of an identity (OAC-6, STO-11). The same batch then writes the new\n-- scopes.\n-- Parameters: ? the identity.\nDELETE FROM pqauth_identity_scopes WHERE identity_id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "bd09f28d35669bd960a6eba625dd647ea1b8c4d375fd2770c35db5a4da66c4aa"
+}
