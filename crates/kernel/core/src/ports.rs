@@ -10,7 +10,7 @@ pub use core::time::Duration;
 
 pub use pqauth_rt::{
     BoxFuture, Clock, Entropy, EntropyError, HttpClient, HttpClientError, MaybeSend, MaybeSync,
-    OutboundMethod, OutboundRequest, OutboundResponse,
+    OutboundMethod, OutboundRequest, OutboundResponse, UrlSource,
 };
 
 /// The port that waits for a duration.
