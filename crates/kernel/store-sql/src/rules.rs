@@ -89,6 +89,7 @@ pub fn purpose_from_text(text: &str) -> Result<ChallengePurpose, StoreError> {
         ChallengePurpose::DeviceConfirmation,
         ChallengePurpose::PasswordReset,
         ChallengePurpose::EmailVerification,
+        ChallengePurpose::EmailSignIn,
         ChallengePurpose::EmailChangeVerify,
         ChallengePurpose::EmailChangeApprove,
     ]
@@ -253,6 +254,13 @@ mod tests {
         let purpose = ChallengePurpose::EmailVerification;
         assert_eq!(purpose.as_str(), "email_verification");
         assert_eq!(purpose_from_text("email_verification"), Ok(purpose));
+    }
+
+    #[test]
+    fn pwl_1_the_email_sign_in_purpose_reads_back_from_its_text() {
+        let purpose = ChallengePurpose::EmailSignIn;
+        assert_eq!(purpose.as_str(), "email_sign_in");
+        assert_eq!(purpose_from_text("email_sign_in"), Ok(purpose));
     }
 
     #[test]

@@ -1166,6 +1166,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqauth-passwordless"
+version = "0.0.0"
+dependencies = [
+ "http",
+ "pqauth-codec",
+ "pqauth-core",
+ "pqauth-credentials",
+ "pqauth-crypto",
+ "pqauth-http",
+ "pqauth-testkit",
+ "pqauth-types",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pqauth-rt"
 version = "0.0.0"
 
@@ -1190,6 +1206,7 @@ dependencies = [
  "pqauth-core",
  "pqauth-credentials",
  "pqauth-crypto",
+ "pqauth-passwordless",
  "pqauth-store-sql",
  "pqauth-testkit",
  "pqauth-types",
@@ -1216,6 +1233,7 @@ dependencies = [
  "pqauth-core",
  "pqauth-credentials",
  "pqauth-crypto",
+ "pqauth-passwordless",
  "pqauth-store-sql",
  "pqauth-testkit",
  "pqauth-types",
@@ -1231,7 +1249,9 @@ dependencies = [
  "pqauth-credentials",
  "pqauth-crypto",
  "pqauth-mail",
+ "pqauth-passwordless",
  "pqauth-types",
+ "serde_json",
 ]
 
 [[package]]
@@ -2120,6 +2140,7 @@ version = "0.0.0"
 dependencies = [
  "pqauth-credentials",
  "pqauth-http",
+ "pqauth-passwordless",
  "pqauth-store-postgres",
  "pqauth-store-sqlite",
  "pqauth-testkit",

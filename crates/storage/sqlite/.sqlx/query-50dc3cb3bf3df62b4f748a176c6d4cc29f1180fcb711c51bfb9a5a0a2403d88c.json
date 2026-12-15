@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the flow row of an email sign-in as the newest sign-in of the address (PWL-1,\n-- STO-12). The batch of replace_email_sign_in writes the challenge row first, in the same\n-- transaction. If a concurrent batch wrote the newest row of the address first, the unique\n-- constraint of newest_for aborts the batch, and no row stays (STO-3).\n-- Parameters: ? the challenge, ? the address, ? its lowercase form, ? the name,\n-- ? persistent, ? the binding digest, ? the root key version of the code MAC,\n-- ? the lowercase form of the address.\nINSERT INTO pqauth_pending_email_sign_ins (\n    challenge_id, email, email_normalized, name, persistent, binding_digest,\n    code_key_version, newest_for\n)\nVALUES (?, ?, ?, ?, ?, ?, ?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "50dc3cb3bf3df62b4f748a176c6d4cc29f1180fcb711c51bfb9a5a0a2403d88c"
+}

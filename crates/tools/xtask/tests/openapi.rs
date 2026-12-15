@@ -1,4 +1,5 @@
 //! The committed `openapi.json` is the document that the route table gives (API-10, QA-6).
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 #[test]
 fn api_10_the_committed_openapi_json_is_the_generated_document() {
@@ -12,4 +13,13 @@ fn api_10_the_committed_openapi_json_is_the_generated_document() {
         "{} is not the generated document. Run `cargo xtask openapi` to write it again.",
         xtask::openapi::FILE
     );
+}
+
+#[test]
+fn api_10_the_openapi_document_has_the_routes_of_the_passwordless_feature() {
+    let generated = xtask::openapi::generate().unwrap();
+    let document: serde_json::Value = serde_json::from_str(&generated).unwrap();
+    for path in ["/v1/sign-in/email", "/v1/sign-in/email/complete"] {
+        assert!(document["paths"][path].is_object(), "{path}");
+    }
 }
