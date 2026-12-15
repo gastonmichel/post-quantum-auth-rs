@@ -86,8 +86,8 @@ pub async fn deny_sign_in(
     let Some(after_sign_in) = auth.store().deny_challenge(id, now).await? else {
         return Err(AuthError::new(ErrorCode::ChallengeExpired));
     };
-    // PWL-1: each deny ends the open email sign-ins of the user. A pending challenge of a
-    // different sign-in stays (TFA-7).
+    // PWL-1, SES-12: each deny ends the open email sign-ins and the pending provider sign-ins
+    // of the user. A second-factor challenge of a different sign-in stays (TFA-7).
     auth.store().deny_email_sign_ins(user_id, now).await?;
     for lock in auth.contracts().credential_locks() {
         lock.lock(cx, user_id).await?;

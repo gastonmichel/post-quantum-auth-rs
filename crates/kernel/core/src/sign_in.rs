@@ -891,6 +891,8 @@ async fn confirm_device(
         method: pending.first.method,
         strength: pending.first.strength,
         persistent: pending.persistent,
+        new_account: false,
+        cross_site: false,
     };
     let outcome = after_first_factor(cx, &attempt, user, pending.first, None, now).await?;
     undo_if_denied(cx, challenge.id, user_id, &outcome, now).await?;

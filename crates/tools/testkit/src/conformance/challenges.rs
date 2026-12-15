@@ -6,9 +6,12 @@ use pqauth_core::{
     user::UserStore as _,
 };
 
+use pqauth_core::Store;
 use pqauth_core::challenge::{Challenge, ChallengePurpose, PendingSignIn};
 use pqauth_core::contracts::FactorKind;
+use pqauth_core::session::{AuthMethod, MethodRecord, Strength};
 use pqauth_core::store::StoreError;
+use pqauth_types::{Timestamp, UserId};
 
 use super::ConformanceStore;
 use super::fixtures::{
@@ -466,6 +469,85 @@ pub async fn ses_11_deny_sign_ins_marks_a_claimed_challenge_after_its_expiry<
             "{id}"
         );
     }
+}
+
+/// SES-12: the challenge of a provider that answers with a form comes back as the store wrote
+/// it.
+pub async fn ses_12_a_provider_sign_in_challenge_comes_back_as_stored<S: ConformanceStore>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let row = given_provider_sign_in(store, 1, ada.id, at(600)).await;
+    let (_, found) = store.find_pending_sign_in(row.id).await.unwrap().unwrap();
+    assert_eq!(found.factors, [FactorKind::ProviderSignIn]);
+    assert_eq!(found.first, provider_method());
+}
+
+/// SES-11, SES-12, TFA-7: each deny ends the pending provider sign-ins of the user, as it ends
+/// the email sign-ins. A claimed challenge gets the mark of a deny after the sign-in, also
+/// after its expiry. A second-factor challenge of a different sign-in, a challenge that
+/// expired, and the challenge of a different user stay.
+pub async fn ses_12_deny_email_sign_ins_also_marks_the_provider_sign_ins_of_the_user<
+    S: ConformanceStore,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let open = given_provider_sign_in(store, 1, ada.id, at(600)).await;
+    let claimed = given_provider_sign_in(store, 2, ada.id, at(8)).await;
+    assert_eq!(store.claim_challenge(claimed.id, at(7)).await, Ok(true));
+    let expired = given_provider_sign_in(store, 3, ada.id, at(8)).await;
+    let other = given_provider_sign_in(store, 4, bob.id, at(600)).await;
+    let second_factor = given_pending(store, 5, ada.id).await;
+    assert_eq!(store.deny_email_sign_ins(ada.id, at(10)).await, Ok(()));
+    let marks = [
+        (open.id, Some(false), Some(at(10))),
+        (claimed.id, Some(true), Some(at(7))),
+        (expired.id, None, None),
+        (other.id, None, None),
+        (second_factor.id, None, None),
+    ];
+    for (id, mark, consumed) in marks {
+        let stored = read_challenge(store, id).await;
+        assert_eq!(
+            (stored.denied_after_sign_in, stored.consumed_at),
+            (mark, consumed),
+            "{id}"
+        );
+    }
+    assert_eq!(store.claim_challenge(open.id, at(11)).await, Ok(false));
+}
+
+fn provider_method() -> MethodRecord {
+    MethodRecord {
+        method: AuthMethod::Provider,
+        strength: Strength::Classical,
+        at: at(0),
+    }
+}
+
+/// Creates the challenge `n` of a provider sign-in of `user` that waits for its same-site
+/// request (SES-12).
+async fn given_provider_sign_in<S: Store>(
+    store: &S,
+    n: u8,
+    user: UserId,
+    expires_at: Timestamp,
+) -> Challenge {
+    let row = Challenge {
+        expires_at,
+        ..challenge(n, Some(user))
+    };
+    let flow = PendingSignIn {
+        first: provider_method(),
+        factors: vec![FactorKind::ProviderSignIn],
+        ..pending(None, 100 + n)
+    };
+    store.create_pending_sign_in(&row, &flow).await.unwrap();
+    row
 }
 
 /// SES-11, CRD-5, STO-3: one batch ends the earlier challenges of the user with the same

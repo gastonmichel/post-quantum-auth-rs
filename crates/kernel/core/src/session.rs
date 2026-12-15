@@ -99,6 +99,12 @@ pub struct SessionConfig {
     /// The path of the page of the application that opens a reset link (API-6).
     /// The default is `/reset-password`.
     pub password_reset_page: String,
+    /// `true` if an unknown browser must confirm a sign-in through a provider, as it confirms
+    /// a password sign-in (SES-12). The default is `false`.
+    ///
+    /// With `true`, the known-device cookie is `SameSite=Lax`, because the callback of the
+    /// provider must read it (API-4).
+    pub confirm_provider_sign_in: bool,
 }
 
 const MINUTE: u64 = 60;
@@ -120,6 +126,7 @@ impl Default for SessionConfig {
             password_reset_lifetime: Duration::from_secs(30 * MINUTE),
             device_confirmation_page: String::from("/device-confirmation"),
             password_reset_page: String::from("/reset-password"),
+            confirm_provider_sign_in: false,
         }
     }
 }

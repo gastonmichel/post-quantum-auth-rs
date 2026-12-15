@@ -263,6 +263,12 @@ pub struct Authenticated {
     pub strength: Strength,
     /// `false` for "do not remember me" (SES-2).
     pub persistent: bool,
+    /// `true` if this sign-in through a provider created the account (SES-12). The default is
+    /// `false`.
+    pub new_account: bool,
+    /// `true` if the answer of the provider came in a cross-site form, which has no
+    /// known-device cookie (SES-12). The default is `false`.
+    pub cross_site: bool,
 }
 
 impl Authenticated {
@@ -274,6 +280,8 @@ impl Authenticated {
             method: AuthMethod::Password,
             strength: Strength::Symmetric,
             persistent: true,
+            new_account: false,
+            cross_site: false,
         }
     }
 
@@ -289,6 +297,23 @@ impl Authenticated {
     #[must_use]
     pub fn persistent(mut self, persistent: bool) -> Self {
         self.persistent = persistent;
+        self
+    }
+
+    /// Tells the kernel if this sign-in through a provider created the account (SES-12).
+    ///
+    /// Such a sign-in is exempt from the device confirmation. Set `true` only if this same
+    /// request wrote the user. A link to an account that exists is not a new account.
+    #[must_use]
+    pub fn new_account(mut self, new_account: bool) -> Self {
+        self.new_account = new_account;
+        self
+    }
+
+    /// Tells the kernel if the answer of the provider came in a cross-site form (SES-12).
+    #[must_use]
+    pub fn cross_site(mut self, cross_site: bool) -> Self {
+        self.cross_site = cross_site;
         self
     }
 }
@@ -324,6 +349,10 @@ pub enum FactorKind {
     Passkey,
     /// The token of the link that confirms an unknown browser (SES-10). The kernel verifies it.
     DeviceConfirmation,
+    /// The same-site request that completes a sign-in through a provider that answers with a
+    /// cross-site form (SES-12). It is not a second factor, and a gate cannot ask for it. The
+    /// kernel completes it, with no verifier.
+    ProviderSignIn,
 }
 
 impl FactorKind {
@@ -336,6 +365,7 @@ impl FactorKind {
             Self::EmailCode => "email_code",
             Self::Passkey => "passkey",
             Self::DeviceConfirmation => "device_confirmation",
+            Self::ProviderSignIn => "provider_sign_in",
         }
     }
 }
