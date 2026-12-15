@@ -799,6 +799,14 @@ mod middle_write {
         ) -> BoxFuture<'_, Result<(), StoreError>> {
             self.0.deny_sign_ins(user, now)
         }
+
+        fn deny_email_sign_ins(
+            &self,
+            user: UserId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<(), StoreError>> {
+            self.0.deny_email_sign_ins(user, now)
+        }
     }
 
     impl DeviceStore for MiddleWrite {

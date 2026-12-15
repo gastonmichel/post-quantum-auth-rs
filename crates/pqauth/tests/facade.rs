@@ -15,7 +15,11 @@
 
 use std::sync::Arc;
 
-#[cfg(feature = "credentials")]
+#[cfg(any(
+    feature = "credentials",
+    feature = "passwordless",
+    feature = "two-factor"
+))]
 use pqauth::prelude::*;
 use pqauth::{AuthBuilder, BaseUrl, ConfigProblem, WithStore};
 use pqauth_testkit::{MemoryKeyValue, MemoryStore, TestPorts, fixtures};
@@ -64,7 +68,7 @@ fn ws_3_auth_builder_of_the_facade_names_the_sign_in_features_without_a_sign_in_
     assert_eq!(
         error.problems(),
         [ConfigProblem::NoSignInMethod {
-            features: &["credentials"]
+            features: &["credentials", "passwordless"]
         }]
     );
 }
@@ -76,7 +80,7 @@ fn ws_3_build_without_a_sign_in_method_names_the_sign_in_features() {
     assert_eq!(
         error.problems(),
         [ConfigProblem::NoSignInMethod {
-            features: &["credentials"]
+            features: &["credentials", "passwordless"]
         }]
     );
 }
@@ -124,4 +128,110 @@ fn ws_3_the_credentials_feature_adds_the_credentials_sql_to_the_postgres_store()
 fn ws_3_the_credentials_feature_adds_the_credentials_sql_to_the_sqlite_store() {
     let migrations = pqauth::store::sqlite::MIGRATIONS;
     assert!(migrations.iter().any(|m| m.namespace == "credentials"));
+}
+
+#[cfg(feature = "passwordless")]
+#[test]
+fn ws_3_pwl_1_an_application_with_only_the_passwordless_feature_builds() {
+    use pqauth::passwordless::PasswordlessConfig;
+    let ports = TestPorts::new();
+    let auth = configured!(pqauth::Auth::builder(), ports)
+        .passwordless(PasswordlessConfig::default())
+        .build()
+        .unwrap();
+    assert!(auth.routes().any(|r| r.path == "/v1/sign-in/email"));
+}
+
+#[cfg(feature = "two-factor")]
+#[test]
+fn ws_3_arc_5_an_application_with_only_the_two_factor_feature_has_no_sign_in_method() {
+    // A second factor is not a first factor.
+    use pqauth::two_factor::TwoFactorConfig;
+    let ports = TestPorts::new();
+    let error = configured!(pqauth::Auth::builder(), ports)
+        .two_factor(TwoFactorConfig::default())
+        .build()
+        .err()
+        .unwrap();
+    assert_eq!(
+        error.problems(),
+        [ConfigProblem::NoSignInMethod {
+            features: &["credentials", "passwordless"]
+        }]
+    );
+}
+
+/// Adds the three features to `builder`. The function compiles only if the store `T`
+/// implements the repository trait of each feature (STO-2).
+#[cfg(all(
+    feature = "credentials",
+    feature = "passwordless",
+    feature = "two-factor"
+))]
+fn with_all_features<T>(
+    builder: AuthBuilder<BaseUrl, WithStore<T>>,
+) -> Result<pqauth::Auth, pqauth::ConfigError>
+where
+    T: pqauth::Store
+        + pqauth::credentials::store::CredentialStore
+        + pqauth::passwordless::store::PasswordlessStore
+        + pqauth::two_factor::store::TwoFactorStore
+        + Clone,
+{
+    builder
+        .no_breach_check()
+        .credentials(pqauth::credentials::CredentialsConfig::default())
+        .passwordless(pqauth::passwordless::PasswordlessConfig::default())
+        .two_factor(pqauth::two_factor::TwoFactorConfig::default())
+        .build()
+}
+
+#[cfg(all(
+    feature = "credentials",
+    feature = "passwordless",
+    feature = "two-factor"
+))]
+#[test]
+fn ws_3_arc_4_the_three_features_build_together() {
+    let auth = with_all_features(builder(&TestPorts::new())).unwrap();
+    for path in [
+        "/v1/sign-in/password",
+        "/v1/sign-in/email",
+        "/v1/two-factor",
+    ] {
+        assert!(auth.routes().any(|r| r.path == path), "{path}");
+    }
+    // Compile tests: the SQL of the three features is in each enabled store crate (WS-3).
+    #[cfg(feature = "postgres")]
+    let _ = with_all_features::<pqauth::store::postgres::PgStore>;
+    #[cfg(feature = "sqlite")]
+    let _ = with_all_features::<pqauth::store::sqlite::SqliteStore>;
+}
+
+#[cfg(all(feature = "postgres", feature = "passwordless"))]
+#[test]
+fn ws_3_the_passwordless_feature_adds_the_passwordless_sql_to_the_postgres_store() {
+    let migrations = pqauth::store::postgres::MIGRATIONS;
+    assert!(migrations.iter().any(|m| m.namespace == "passwordless"));
+}
+
+#[cfg(all(feature = "sqlite", feature = "passwordless"))]
+#[test]
+fn ws_3_the_passwordless_feature_adds_the_passwordless_sql_to_the_sqlite_store() {
+    let migrations = pqauth::store::sqlite::MIGRATIONS;
+    assert!(migrations.iter().any(|m| m.namespace == "passwordless"));
+}
+
+#[cfg(all(feature = "postgres", feature = "two-factor"))]
+#[test]
+fn ws_3_the_two_factor_feature_adds_the_two_factor_sql_to_the_postgres_store() {
+    let migrations = pqauth::store::postgres::MIGRATIONS;
+    assert!(migrations.iter().any(|m| m.namespace == "two_factor"));
+}
+
+#[cfg(all(feature = "sqlite", feature = "two-factor"))]
+#[test]
+fn ws_3_the_two_factor_feature_adds_the_two_factor_sql_to_the_sqlite_store() {
+    let migrations = pqauth::store::sqlite::MIGRATIONS;
+    assert!(migrations.iter().any(|m| m.namespace == "two_factor"));
 }
