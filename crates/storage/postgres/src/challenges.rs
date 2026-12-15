@@ -51,6 +51,7 @@ impl PgStore {
             known_device: row.known_device_id.map(id).transpose()?,
             binding_digest: digest(&row.binding_digest)?,
             factors: factors_from_text(&row.factors)?,
+            identity: row.identity_id.map(id).transpose()?,
         };
         Ok(Some((challenge, pending)))
     }
@@ -98,6 +99,7 @@ impl ChallengeStore for PgStore {
                 pending.known_device.map(uuid).transpose()?,
                 pending.binding_digest.as_bytes().as_slice(),
                 factors_text(&pending.factors)?,
+                pending.identity.map(uuid).transpose()?,
             )
             .execute(&self.pool)
             .await

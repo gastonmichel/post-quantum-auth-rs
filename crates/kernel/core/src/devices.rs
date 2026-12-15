@@ -16,6 +16,7 @@ use crate::kernel::{after, new_id, new_token, now};
 use crate::mail::{ForcedPasswordReset, OutboundEmail};
 use crate::operation::{ClientState, Reply};
 use crate::route::Requirement;
+use crate::session::AuthMethod;
 use crate::sessions::{emit, session_for};
 use crate::sign_in::{CHALLENGE_COOKIE, digest_matches, link_digest, send_mail, skip_period};
 use crate::user::User;
@@ -37,27 +38,29 @@ impl fmt::Debug for DenySignInInput {
     }
 }
 
-/// The "this was not me" option of a confirmation link (SES-11).
+/// The "this was not me" option of a confirmation link (SES-11, SES-12).
 ///
 /// Only the holder of the link token can use it, until the link expires.
 /// First, the kernel writes a deny mark on the challenge and consumes it.
 /// A sign-in that completes after the mark deletes its own session. The
 /// kernel also marks each email sign-in challenge of the user (PWL-1). Then
 /// the kernel calls each `CredentialLock` (ARC-5), and each feature makes the
-/// first factors of the user unusable until a reset. If a confirmation
-/// already completed the sign-in, the kernel also marks each sign-in
-/// challenge of the user, revokes all sessions of the user and deletes all
-/// known devices of the user. Then the kernel emits `SignInDenied` for the
+/// first factors of the user unusable until a reset. For a sign-in through a
+/// provider, the kernel calls each `IdentityUnlink` in place of the locks, and
+/// the feature unlinks the identity of the sign-in (SES-12). The password stays
+/// usable. If a confirmation already completed the sign-in, the kernel also
+/// marks each sign-in challenge of the user, revokes all sessions of the user
+/// and deletes all known devices of the user. Then the kernel emits `SignInDenied` for the
 /// audit record and sends a reset link in a `ForcedPasswordReset` message.
-/// Last, the link expires. For a pending sign-in, the current sessions of
-/// the user stay.
+/// It sends no reset link for a sign-in through a provider. Last, the link
+/// expires. For a pending sign-in, the current sessions of the user stay.
 ///
 /// # Errors
 ///
 /// Returns `not_found` for an unknown challenge or a wrong link token,
 /// `challenge_expired` for an expired link or a link that a deny already
-/// used, the error of a credential lock, `unavailable` with
-/// no mailer, or an internal error. If a step fails, the link does not
+/// used, the error of a credential lock or of an unlink, `unavailable` with
+/// no mailer for the reset link, or an internal error. If a step fails, the link does not
 /// expire, and the client can send the deny again. The retry does each step
 /// again.
 pub async fn deny_sign_in(
@@ -72,7 +75,7 @@ pub async fn deny_sign_in(
         .as_ref()
         .and_then(|(challenge, _)| link_digest(challenge));
     let correct = digest_matches(Some(&input.token), link);
-    let Some(challenge) = found.filter(|_| correct).map(|(challenge, _)| challenge) else {
+    let Some((challenge, pending)) = found.filter(|_| correct) else {
         return Err(AuthError::new(ErrorCode::NotFound));
     };
     let Some(user_id) = challenge.user_id else {
@@ -86,15 +89,26 @@ pub async fn deny_sign_in(
     let Some(after_sign_in) = auth.store().deny_challenge(id, now).await? else {
         return Err(AuthError::new(ErrorCode::ChallengeExpired));
     };
-    // PWL-1: each deny ends the open email sign-ins of the user. A pending challenge of a
-    // different sign-in stays (TFA-7).
+    // PWL-1, SES-12: each deny ends the open email sign-ins and the pending provider sign-ins
+    // of the user. A second-factor challenge of a different sign-in stays (TFA-7).
     auth.store().deny_email_sign_ins(user_id, now).await?;
-    for lock in auth.contracts().credential_locks() {
-        lock.lock(cx, user_id).await?;
+    // SES-12: a different person controls the account at the provider, and this person did not
+    // show the password. Thus the password stays usable.
+    let provider = pending.first.method == AuthMethod::Provider;
+    if provider {
+        if let Some(identity) = pending.identity {
+            for unlink in auth.contracts().identity_unlinks() {
+                unlink.unlink(cx, user_id, identity).await?;
+            }
+        }
+    } else {
+        for lock in auth.contracts().credential_locks() {
+            lock.lock(cx, user_id).await?;
+        }
     }
     if after_sign_in {
         // SES-11: a confirmation completed the sign-in. Thus a different
-        // person has the password and can read the mailbox.
+        // person has the first factor and can read the mailbox.
         auth.store().deny_sign_ins(user_id, now).await?;
         // The devices go first. A sign-in on a known device reads the device again after it
         // writes its session. Thus the sign-in or this deny deletes that session.
@@ -104,7 +118,7 @@ pub async fn deny_sign_in(
         }
     }
     emit(cx, &KernelEvent::SignInDenied(user_id)).await;
-    if let Some(user) = auth.store().find_user(user_id).await? {
+    if !provider && let Some(user) = auth.store().find_user(user_id).await? {
         send_forced_reset(cx, &user, now).await?;
     }
     // SES-11: this step comes last. Then a later deny sends no second message.

@@ -4,7 +4,7 @@
 //! expiry and a consumed marker. The data of a flow is in a typed table of
 //! its owner (STO-12). The kernel owns the table `pqauth_pending_sign_ins`.
 
-use pqauth_types::{ChallengeId, DeviceId, Timestamp, UserId};
+use pqauth_types::{ChallengeId, DeviceId, IdentityId, Timestamp, UserId};
 
 use crate::contracts::FactorKind;
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
@@ -96,6 +96,9 @@ pub struct PendingSignIn {
     pub binding_digest: TokenDigest,
     /// The factor kinds that can answer the challenge (TFA-1). Never empty.
     pub factors: Vec<FactorKind>,
+    /// The identity at the provider that the sign-in used (SES-12). `None` for each other
+    /// first method. The identity can be gone, because its table belongs to a feature.
+    pub identity: Option<IdentityId>,
 }
 
 /// The repository trait of the challenge tables (ARC-6, STO-2).
@@ -180,12 +183,13 @@ pub trait ChallengeStore: MaybeSend + MaybeSync {
     /// expired challenge that no caller claimed stays.
     fn deny_sign_ins(&self, user: UserId, now: Timestamp) -> BoxFuture<'_, Result<(), StoreError>>;
 
-    /// Marks each email sign-in challenge and each step-up link of `user` as denied: one
-    /// statement (PWL-1, SES-5, SES-11).
+    /// Marks each email sign-in challenge, each step-up link and each pending provider sign-in
+    /// of `user` as denied: one statement (PWL-1, SES-5, SES-11, SES-12).
     ///
     /// The statement applies the rules of `deny_challenge` to each challenge of `user` with
-    /// the purpose `email_sign_in` or `step_up`. It keeps each other challenge of `user`
-    /// (TFA-7).
+    /// the purpose `email_sign_in` or `step_up`, and to each challenge with the purpose
+    /// `sign_in_pending` whose one factor is `provider_sign_in`. It keeps each other challenge
+    /// of `user` (TFA-7).
     /// As `deny_sign_ins`, it also marks a claimed challenge after its expiry.
     fn deny_email_sign_ins(
         &self,

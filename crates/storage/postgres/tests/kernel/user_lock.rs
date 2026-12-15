@@ -350,6 +350,7 @@ fn tfa_5_sto_19_a_deletion_of_the_user_and_a_skip_do_not_block_each_other() {
             known_device: None,
             binding_digest: TokenDigest::from_bytes([3; 32]),
             factors: vec![FactorKind::Totp],
+            identity: None,
         };
         let created = world.store.create_pending_sign_in(&sign_in, &pending);
         created.await.unwrap();

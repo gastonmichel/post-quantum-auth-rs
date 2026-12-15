@@ -85,6 +85,8 @@ struct Progress {
     error_target: Option<String>,
     /// `true` after the claim of the flow. Then the cookie has no more use.
     claimed: bool,
+    /// `true` only after this callback wrote the user (SES-12).
+    created: bool,
 }
 
 /// Completes a flow with the provider `provider` (OAC-1). `input` is `None` for an answer
@@ -229,8 +231,8 @@ impl Flow<'_> {
         if let Some(session) = flow.step_up {
             return self.step_up(provider, session, &person, target).await;
         }
-        let user = self.user(provider, &person).await?;
-        self.sign_in(user, target).await
+        let account = self.user(provider, &person, progress).await?;
+        self.sign_in(account, target, mode, progress.created).await
     }
 
     /// Finds the flow of `state`, examines the flow cookie, and claims the flow (OAC-1).
@@ -379,23 +381,28 @@ impl Flow<'_> {
         }
     }
 
-    /// Gives the user of the identity of the person, and writes the new answer of the provider
-    /// on the identity. Gives `None` if the identity does not exist.
+    /// Gives the user of the identity of the person and the identity (SES-12), and writes the new
+    /// answer of the provider on the identity. Gives `None` if the identity does not exist.
     async fn returning(
         &self,
         provider: &ProviderConfig,
         person: &Person,
-    ) -> Result<Option<UserId>, AuthError> {
+    ) -> Result<Option<(UserId, IdentityId)>, AuthError> {
         let Some(found) = self.find(provider, person).await? else {
             return Ok(None);
         };
         self.refresh_identity(provider, person, &found).await?;
-        Ok(Some(found.user_id))
+        Ok(Some((found.user_id, found.id)))
     }
 
     /// Gives the user of the person: the user of the identity, a user with the same verified
-    /// address, or a new user (OAC-5, OAC-8).
-    async fn user(&self, provider: &ProviderConfig, person: &Person) -> Result<UserId, AuthError> {
+    /// address, or a new user (OAC-5, OAC-8). Gives also the identity of the person (SES-12).
+    async fn user(
+        &self,
+        provider: &ProviderConfig,
+        person: &Person,
+        progress: &mut Progress,
+    ) -> Result<(UserId, IdentityId), AuthError> {
         if let Some(user) = self.returning(provider, person).await? {
             return Ok(user);
         }
@@ -428,7 +435,7 @@ impl Flow<'_> {
                 return Err(AuthError::new(ErrorCode::AccountLinkRequired));
             }
         }
-        self.sign_up(provider, person).await
+        self.sign_up(provider, person, progress).await
     }
 
     /// Links the identity to the user with the same verified address (OAC-5).
@@ -438,7 +445,7 @@ impl Flow<'_> {
         person: &Person,
         email: &Email,
         user: UserId,
-    ) -> Result<UserId, AuthError> {
+    ) -> Result<(UserId, IdentityId), AuthError> {
         let auth = self.cx.auth();
         let at = now(auth)?;
         let row = self.identity(
@@ -453,7 +460,7 @@ impl Flow<'_> {
         match self.store.link_identity(&row, &person.scopes, guard).await {
             Ok(true) => {
                 self.linked(provider, user).await;
-                Ok(user)
+                Ok((user, row.id))
             }
             // The user changed the address at the same time, or an identity exists now.
             Ok(false) | Err(StoreError::Constraint) => {
@@ -469,7 +476,8 @@ impl Flow<'_> {
         &self,
         provider: &ProviderConfig,
         person: &Person,
-    ) -> Result<UserId, AuthError> {
+        progress: &mut Progress,
+    ) -> Result<(UserId, IdentityId), AuthError> {
         if provider.require_email && !person.verified {
             let code = if person.email.is_none() {
                 ErrorCode::EmailRequired
@@ -503,10 +511,11 @@ impl Flow<'_> {
         .await;
         match created {
             Ok(user) => {
+                progress.created = true;
                 if user.email_verified_at.is_some() {
                     emit(self.cx, &KernelEvent::EmailVerified(user.id)).await;
                 }
-                Ok(user.id)
+                Ok((user.id, id))
             }
             Err(error) if error.code() == ErrorCode::AlreadyExists => {
                 let code = ErrorCode::AccountLinkRequired;
@@ -525,7 +534,7 @@ impl Flow<'_> {
         person: &Person,
         code: ErrorCode,
         user: Option<UserId>,
-    ) -> Result<UserId, AuthError> {
+    ) -> Result<(UserId, IdentityId), AuthError> {
         match self.returning(provider, person).await? {
             Some(found) => Ok(found),
             None => Err(self.refuse(code, user).await),
@@ -626,16 +635,33 @@ impl Flow<'_> {
         AuthError::new(code)
     }
 
-    /// Ends the sign-in through the kernel, with the strength `classical` (SES-4). A second
-    /// factor gives a redirect to the challenge page with the challenge identifier (API-7).
-    async fn sign_in(&self, user: UserId, target: RedirectTarget) -> Result<Reply<()>, AuthError> {
-        let attempt = Authenticated::new(user).method(AuthMethod::Provider, Strength::Classical);
+    /// Ends the sign-in through the kernel, with the strength `classical` (SES-4). A challenge
+    /// gives a redirect to the challenge page with the challenge identifier and the methods of
+    /// the challenge (API-7, OAC-1).
+    async fn sign_in(
+        &self,
+        (user, identity): (UserId, IdentityId),
+        target: RedirectTarget,
+        mode: ResponseMode,
+        created: bool,
+    ) -> Result<Reply<()>, AuthError> {
+        let attempt = Authenticated::new(user)
+            .method(AuthMethod::Provider, Strength::Classical)
+            .new_account(created)
+            // SES-12: a deny of this sign-in unlinks the identity.
+            .identity(identity)
+            // SES-12: a cross-site `POST` has no known-device cookie.
+            .cross_site(mode == ResponseMode::FormPost);
         let outcome = complete_sign_in(self.cx, attempt).await?;
         let target = match &outcome {
-            SignInOutcome::ChallengeRequired { challenge, .. } => {
+            SignInOutcome::ChallengeRequired {
+                challenge, methods, ..
+            } => {
                 let page = &self.config.challenge_page;
+                let page = with_query(page, "challenge", &challenge.to_string());
+                let methods: Vec<&str> = methods.iter().map(|method| method.as_str()).collect();
                 self.policy
-                    .validate(&with_query(page, "challenge", &challenge.to_string()))
+                    .validate(&with_query(&page, "methods", &methods.join(",")))
                     .map_err(|_| internal())?
             }
             _ => target,

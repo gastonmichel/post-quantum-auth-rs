@@ -150,6 +150,7 @@ pub(crate) fn pending(known_device: Option<DeviceId>, binding: u8) -> PendingSig
         known_device,
         binding_digest: digest(binding),
         factors: vec![FactorKind::Totp, FactorKind::RecoveryCode],
+        identity: None,
     }
 }
 
@@ -192,6 +193,7 @@ pub(crate) fn assert_same_pending(found: &PendingSignIn, expected: &PendingSignI
         expected.binding_digest.as_bytes()
     );
     assert_eq!(found.factors, expected.factors);
+    assert_eq!(found.identity, expected.identity);
 }
 
 pub(crate) fn device(n: u8, user: UserId) -> KnownDevice {

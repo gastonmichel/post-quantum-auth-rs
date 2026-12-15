@@ -64,6 +64,7 @@ impl SqliteStore {
             pending.known_device.map(text),
             pending.binding_digest.as_bytes().as_slice(),
             factors_text(&pending.factors)?,
+            pending.identity.map(text),
         )
         .execute(&mut *transaction)
         .await
@@ -104,6 +105,7 @@ impl SqliteStore {
             known_device: row.known_device_id.as_deref().map(id).transpose()?,
             binding_digest: digest(&row.binding_digest)?,
             factors: factors_from_text(&row.factors)?,
+            identity: row.identity_id.as_deref().map(id).transpose()?,
         };
         Ok(Some((challenge, pending)))
     }
