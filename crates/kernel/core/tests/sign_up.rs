@@ -13,7 +13,7 @@ use std::sync::Arc;
 use pqauth_core::contracts::KernelEvent;
 use pqauth_core::user::User;
 use pqauth_core::users::{NewUser, SignUpMode, SignUpSource, create_user, create_user_with};
-use pqauth_core::{AuthError, Caller, ErrorCode};
+use pqauth_core::{AuthError, Caller, ErrorCode, FieldError};
 use pqauth_testkit::now_or_never;
 use pqauth_types::Email;
 use world::{EventLog, Listening, World};
@@ -140,4 +140,94 @@ fn arc_13_create_user_with_gives_already_exists_for_a_constraint_of_the_batch() 
     .unwrap()
     .unwrap_err();
     assert_eq!(error.code(), ErrorCode::AlreadyExists);
+}
+
+fn with_address(address: &str) -> NewUser {
+    NewUser {
+        email: Some(Email::new(address)),
+        ..ada()
+    }
+}
+
+#[test]
+fn crd_1_create_user_refuses_an_address_that_is_not_permitted() {
+    let log = Arc::new(EventLog::default());
+    let world = World::with(|builder| builder.feature(Listening(log.clone())));
+    for address in ["eve,ada@example.com", "ada@127.0.0.1", "ada@example.com."] {
+        let error = now_or_never(create_user(
+            &world.cx(Caller::default()),
+            with_address(address),
+            SignUpSource::ServerApi,
+        ))
+        .unwrap()
+        .unwrap_err();
+        assert_eq!(error.code(), ErrorCode::ValidationFailed, "{address}");
+        assert_eq!(error.fields(), [FieldError::new("email", "invalid")]);
+    }
+    assert_eq!(log.events(), []);
+}
+
+#[test]
+fn crd_1_create_user_stores_the_ascii_form_of_an_international_domain() {
+    let world = World::new();
+    let user = now_or_never(create_user(
+        &world.cx(Caller::default()),
+        with_address("Ada@b\u{fc}cher.example"),
+        SignUpSource::ServerApi,
+    ))
+    .unwrap()
+    .unwrap();
+    assert_eq!(user.email, Some(Email::new("Ada@xn--bcher-kva.example")));
+    let stored = now_or_never(world.auth.store().find_user(user.id)).unwrap();
+    assert_eq!(stored, Ok(Some(user)));
+}
+
+#[test]
+fn crd_1_create_user_with_refuses_the_address_and_does_not_call_the_writer() {
+    let world = World::new();
+    let error = now_or_never(create_user_with(
+        &world.cx(Caller::default()),
+        with_address("eve,ada@example.com"),
+        SignUpSource::ServerApi,
+        |_, _| async { panic!("the writer must not run") },
+    ))
+    .unwrap()
+    .unwrap_err();
+    assert_eq!(error.code(), ErrorCode::ValidationFailed);
+}
+
+#[test]
+fn crd_1_create_user_with_gives_the_ascii_form_to_the_writer() {
+    let world = World::new();
+    let written = std::sync::Mutex::new(None);
+    now_or_never(create_user_with(
+        &world.cx(Caller::default()),
+        with_address("ada@b\u{fc}cher.example"),
+        SignUpSource::ServerApi,
+        |user, _| {
+            *written.lock().unwrap() = user.email;
+            async { Ok(()) }
+        },
+    ))
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        *written.lock().unwrap(),
+        Some(Email::new("ada@xn--bcher-kva.example"))
+    );
+}
+
+#[test]
+fn crd_1_create_user_accepts_a_user_with_no_address() {
+    let world = World::new();
+    let new = NewUser {
+        email: None,
+        email_verified: false,
+        name: None,
+    };
+    let cx = world.cx(Caller::default());
+    let user = now_or_never(create_user(&cx, new, SignUpSource::ServerApi))
+        .unwrap()
+        .unwrap();
+    assert_eq!(user.email, None);
 }

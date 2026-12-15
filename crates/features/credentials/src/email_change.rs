@@ -15,6 +15,7 @@ use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::sessions::emit;
 use pqauth_core::store::StoreError;
 use pqauth_core::user::User;
+use pqauth_core::users::parse_email;
 use pqauth_core::{AuthError, Cx, ErrorCode, FieldError};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
 use pqauth_types::{ChallengeId, Email, MessageId, Timestamp, UserId};
@@ -22,7 +23,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::CredentialsConfig;
 use crate::reset::request_data;
-use crate::sign_up::parse_email;
 use crate::store::{CredentialStore, EmailChangeStep, PendingEmailChange};
 use crate::support::{SecretText, after, new_id, new_token, now, send_mail};
 
