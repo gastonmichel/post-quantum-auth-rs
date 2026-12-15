@@ -8,6 +8,7 @@ use pqauth_credentials::{Credentials, CredentialsConfig};
 use pqauth_oauth_client::{
     DISCORD, GITHUB, OAuthClient, OAuthClientConfig, ProviderConfig, Secret,
 };
+use pqauth_organizations::{OrganizationsConfig, OrganizationsFeature};
 use pqauth_passwordless::{Passwordless, PasswordlessConfig};
 use pqauth_testkit::{FakeHttpClient, TestPorts, builder};
 use pqauth_tokens::{Audience, TokensConfig, TokensFeature};
@@ -46,6 +47,10 @@ pub fn generate() -> Result<String, String> {
                 ))
                 .feature(ApiKeysFeature::new(
                     ApiKeysConfig::with_fixed_permissions(PermissionSet::default()),
+                    ports.store.clone(),
+                ))
+                .feature(OrganizationsFeature::new(
+                    OrganizationsConfig::default(),
                     ports.store.clone(),
                 ))
                 .build()

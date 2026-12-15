@@ -21,7 +21,8 @@ use std::sync::Arc;
     feature = "two-factor",
     feature = "oauth-client",
     feature = "tokens",
-    feature = "api-keys"
+    feature = "api-keys",
+    feature = "organizations"
 ))]
 use pqauth::prelude::*;
 use pqauth::{AuthBuilder, BaseUrl, ConfigProblem, WithStore};
@@ -448,4 +449,68 @@ fn ws_3_the_api_keys_feature_adds_its_sql_to_the_postgres_store() {
 fn ws_3_the_api_keys_feature_adds_its_sql_to_the_sqlite_store() {
     let migrations = pqauth::store::sqlite::MIGRATIONS;
     assert!(migrations.iter().any(|m| m.namespace == "api_keys"));
+}
+
+/// Adds the organizations to `builder`. The function compiles only if the store `T` implements
+/// the repository trait of the feature (STO-2).
+#[cfg(feature = "organizations")]
+fn with_organizations<T>(
+    builder: AuthBuilder<BaseUrl, WithStore<T>>,
+) -> Result<pqauth::Auth, pqauth::ConfigError>
+where
+    T: pqauth::Store + pqauth::organizations::store::OrganizationStore + Clone,
+{
+    let config = pqauth::organizations::OrganizationsConfig::default();
+    builder.organizations(config).build()
+}
+
+#[cfg(feature = "organizations")]
+#[test]
+fn ws_3_arc_5_an_application_with_only_the_organizations_feature_has_no_sign_in_method() {
+    let ports = TestPorts::new();
+    let error = with_organizations(configured!(pqauth::Auth::builder(), ports))
+        .err()
+        .unwrap();
+    assert_eq!(
+        error.problems(),
+        [ConfigProblem::NoSignInMethod {
+            features: &["credentials", "passwordless", "oauth-client"]
+        }]
+    );
+    // Compile tests: the SQL of the feature is in each enabled store crate (WS-3).
+    #[cfg(feature = "postgres")]
+    let _ = with_organizations::<pqauth::store::postgres::PgStore>;
+    #[cfg(feature = "sqlite")]
+    let _ = with_organizations::<pqauth::store::sqlite::SqliteStore>;
+}
+
+#[cfg(all(feature = "credentials", feature = "organizations"))]
+#[test]
+fn ws_3_org_1_the_organizations_feature_builds_with_the_credentials_feature() {
+    let ports = TestPorts::new();
+    let builder = configured!(pqauth::Auth::builder(), ports)
+        .no_breach_check()
+        .credentials(pqauth::credentials::CredentialsConfig::default());
+    let auth = with_organizations(builder).unwrap();
+    for path in [
+        "/v1/organizations",
+        "/v1/organizations/{org}/members",
+        "/v1/session/organization",
+    ] {
+        assert!(auth.routes().any(|r| r.path == path), "{path}");
+    }
+}
+
+#[cfg(all(feature = "postgres", feature = "organizations"))]
+#[test]
+fn ws_3_the_organizations_feature_adds_its_sql_to_the_postgres_store() {
+    let migrations = pqauth::store::postgres::MIGRATIONS;
+    assert!(migrations.iter().any(|m| m.namespace == "organizations"));
+}
+
+#[cfg(all(feature = "sqlite", feature = "organizations"))]
+#[test]
+fn ws_3_the_organizations_feature_adds_its_sql_to_the_sqlite_store() {
+    let migrations = pqauth::store::sqlite::MIGRATIONS;
+    assert!(migrations.iter().any(|m| m.namespace == "organizations"));
 }
