@@ -1,0 +1,29 @@
+[package]
+name = "pqauth-http-hyper"
+description = "The outbound HTTPS client of pqauth, with hyper and rustls (ADP-7)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+pqauth-rt.workspace = true
+bytes.workspace = true
+http.workspace = true
+http-body.workspace = true
+hyper = { workspace = true, features = ["client", "http1", "http2"] }
+hyper-util = { workspace = true, features = ["client-legacy", "tokio"] }
+# All default features are off: no TLS provider and no root certificates (ADP-7).
+hyper-rustls = { workspace = true, features = ["http1", "http2"] }
+rustls.workspace = true
+# The net feature for the TCP connection and the DNS lookup, and time for the timeout.
+tokio = { workspace = true, features = ["net", "time", "rt"] }
+tower-service.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["net", "time", "rt", "macros", "test-util", "io-util"] }
+hyper = { workspace = true, features = ["client", "server", "http1", "http2"] }
+
+[lints]
+workspace = true

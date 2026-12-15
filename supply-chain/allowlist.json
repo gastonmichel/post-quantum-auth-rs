@@ -32,9 +32,10 @@
     { "crate": "axum", "version": "0.8.9", "table": "Runtime, storage and adapters" },
     { "crate": "actix-web", "version": "4.20", "table": "Runtime, storage and adapters" },
     { "crate": "tower-http", "version": "0.7", "table": "Runtime, storage and adapters" },
-    { "crate": "hyper", "version": "not selected", "table": "Runtime, storage and adapters" },
-    { "crate": "hyper-util", "version": "not selected", "table": "Runtime, storage and adapters" },
-    { "crate": "hyper-rustls", "version": "not selected", "table": "Runtime, storage and adapters" },
+    { "crate": "hyper", "version": "as locked", "table": "Runtime, storage and adapters" },
+    { "crate": "hyper-util", "version": "as locked", "table": "Runtime, storage and adapters" },
+    { "crate": "hyper-rustls", "version": "as locked", "table": "Runtime, storage and adapters" },
+    { "crate": "rustls", "version": "0.23.46", "table": "Runtime, storage and adapters", "note": "All default features are off: no TLS provider (ADP-7)." },
     { "crate": "rsa", "version": "not selected", "table": "Quarantined (only in interop crates)", "note": "deny.toml permits it only in an interop crate." },
     { "crate": "p256", "version": "not selected", "table": "Quarantined (only in interop crates)", "note": "deny.toml permits it only in an interop crate." },
     { "crate": "ed25519-dalek", "version": "not selected", "table": "Quarantined (only in interop crates)", "note": "deny.toml permits it only in an interop crate." }

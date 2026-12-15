@@ -16,6 +16,7 @@ members = [
     "crates/storage/sqlite",
     "crates/storage/d1",
     "crates/runtime/tokio",
+    "crates/runtime/http-hyper",
     "crates/mail/core",
     "crates/adapters/workers",
     "crates/adapters/axum",
@@ -58,6 +59,11 @@ http-body = { version = "1.1", default-features = false }
 bytes = { version = "1.12", default-features = false, features = ["std"] }
 tower-service = { version = "0.3", default-features = false }
 tower-layer = { version = "0.3", default-features = false }
+# The outbound HTTP client (ADP-7). All default features are off: no TLS provider.
+hyper = { version = "1.13.1", default-features = false }
+hyper-util = { version = "0.1.22", default-features = false }
+hyper-rustls = { version = "0.27.10", default-features = false }
+rustls = { version = "0.23.46", default-features = false, features = ["std"] }
 # NFC for passwords (CRD-3). Only pqauth-credentials links it.
 unicode-normalization = { version = "0.1", default-features = false }
 # The internal crates (WS-1). A crate that can be published must give a version.
