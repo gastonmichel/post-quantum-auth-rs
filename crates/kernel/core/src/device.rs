@@ -2,7 +2,7 @@
 
 use core::net::IpAddr;
 
-use pqauth_types::{DeviceId, Timestamp, UserId};
+use pqauth_types::{ChallengeId, DeviceId, Timestamp, UserId};
 
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
 use crate::store::{StoreError, TokenDigest};
@@ -72,4 +72,27 @@ pub trait DeviceStore: MaybeSend + MaybeSync {
 
     /// Deletes each device of `user` (SES-11).
     fn delete_devices(&self, user: UserId) -> BoxFuture<'_, Result<(), StoreError>>;
+
+    /// Writes `until` as the "skip second factor until" time of the device `device` of `user`,
+    /// for the sign-in that completed the challenge `sign_in` (TFA-5).
+    ///
+    /// The statement writes the time only if `sign_in` is a consumed second-factor challenge
+    /// of `user`, with no deny mark and with no change of a factor after it started. It locks
+    /// the challenge against a password reset and against a change of a factor. Thus a skip
+    /// never stays after one of them. Gives `true` if the statement wrote the time.
+    fn set_device_skip(
+        &self,
+        user: UserId,
+        device: DeviceId,
+        sign_in: ChallengeId,
+        until: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
+
+    /// Clears the "skip second factor until" time of the device `device` of `user` (TFA-5).
+    /// The device stays known. Gives `true` if the device had the time.
+    fn clear_device_skip(
+        &self,
+        user: UserId,
+        device: DeviceId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
 }

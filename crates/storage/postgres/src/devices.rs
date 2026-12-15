@@ -5,7 +5,7 @@ use core::net::IpAddr;
 use pqauth_core::device::{DeviceStore, KnownDevice};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{StoreError, TokenDigest};
-use pqauth_types::{DeviceId, Timestamp, UserId};
+use pqauth_types::{ChallengeId, DeviceId, Timestamp, UserId};
 use sqlx::types::Uuid;
 use time::OffsetDateTime;
 
@@ -164,6 +164,46 @@ impl DeviceStore for PgStore {
 
     fn delete_devices(&self, user: UserId) -> BoxFuture<'_, Result<(), StoreError>> {
         Box::pin(delete_user_devices(&self.pool, user))
+    }
+
+    fn set_device_skip(
+        &self,
+        user: UserId,
+        device: DeviceId,
+        sign_in: ChallengeId,
+        until: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            let result = sqlx::query_file!(
+                "sql/kernel/device_skip_set.sql",
+                uuid(user)?,
+                uuid(device)?,
+                uuid(sign_in)?,
+                time(until)?,
+            )
+            .execute(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            Ok(result.rows_affected() == 1)
+        })
+    }
+
+    fn clear_device_skip(
+        &self,
+        user: UserId,
+        device: DeviceId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            let result = sqlx::query_file!(
+                "sql/kernel/device_skip_clear.sql",
+                uuid(user)?,
+                uuid(device)?,
+            )
+            .execute(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            Ok(result.rows_affected() == 1)
+        })
     }
 }
 

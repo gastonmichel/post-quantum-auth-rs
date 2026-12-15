@@ -83,6 +83,9 @@ CREATE TABLE pqauth_challenges (
     expires_at INTEGER NOT NULL,
     consumed_at INTEGER,
     denied_after_sign_in INTEGER CHECK (denied_after_sign_in IN (0, 1)),
+    -- 1 when a factor of the user changed after the sign-in started (TFA-5). The sign-in
+    -- can then set no "skip second factor until" time.
+    skip_refused INTEGER NOT NULL DEFAULT 0 CHECK (skip_refused IN (0, 1)),
     created_at INTEGER NOT NULL
 ) STRICT;
 

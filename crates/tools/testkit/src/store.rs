@@ -5,7 +5,7 @@
 //! reads no clock and no entropy.
 
 use core::net::IpAddr;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore, PendingSignIn};
@@ -57,6 +57,9 @@ struct State {
     challenges: BTreeMap<ChallengeId, Challenge>,
     pending: BTreeMap<ChallengeId, PendingSignIn>,
     devices: BTreeMap<DeviceId, KnownDevice>,
+    /// The challenges with the mark `skip_refused`: a factor of the user changed after the
+    /// sign-in started (TFA-5).
+    skip_refused: BTreeSet<ChallengeId>,
     sign_ups: BTreeMap<ChallengeId, PendingSignUp>,
     passwords: BTreeMap<UserId, StoredPassword>,
     /// The flow rows of the passwordless feature (PWL-1). A delete of the challenge removes
@@ -1620,6 +1623,47 @@ impl DeviceStore for MemoryStore {
         } = &mut *state;
         pending.retain(|_, row| row.known_device.is_none_or(|id| devices.contains_key(&id)));
         ready(Ok(()))
+    }
+
+    fn set_device_skip(
+        &self,
+        user: UserId,
+        device: DeviceId,
+        sign_in: ChallengeId,
+        until: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let completed = state.pending.contains_key(&sign_in)
+            && !state.skip_refused.contains(&sign_in)
+            && state.challenges.get(&sign_in).is_some_and(|c| {
+                c.user_id == Some(user)
+                    && c.purpose == ChallengePurpose::SignInPending
+                    && c.consumed_at.is_some()
+                    && c.denied_after_sign_in.is_none()
+            });
+        let Some(row) = state
+            .devices
+            .get_mut(&device)
+            .filter(|row| completed && row.user_id == user)
+        else {
+            return ready(Ok(false));
+        };
+        row.skip_second_factor_until = Some(until);
+        ready(Ok(true))
+    }
+
+    fn clear_device_skip(
+        &self,
+        user: UserId,
+        device: DeviceId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let cleared = self
+            .lock()
+            .devices
+            .get_mut(&device)
+            .filter(|row| row.user_id == user)
+            .and_then(|row| row.skip_second_factor_until.take());
+        ready(Ok(cleared.is_some()))
     }
 }
 

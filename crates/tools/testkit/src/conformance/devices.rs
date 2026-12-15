@@ -252,3 +252,103 @@ pub async fn ses_10_deleting_a_device_deletes_its_pending_sign_ins<S: Conformanc
             .is_some()
     );
 }
+
+/// TFA-5: the skip of a device needs the completed second-factor challenge of the same user.
+/// A device of a different user never gets it. A later use does not extend it.
+pub async fn tfa_5_set_device_skip_needs_the_completed_sign_in_of_the_user<S: ConformanceStore>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    for (n, user) in [(1, ada.id), (2, bob.id)] {
+        let known = KnownDevice {
+            skip_second_factor_until: None,
+            ..device(n, user)
+        };
+        store.create_device(&known).await.unwrap();
+    }
+    let sign_in = given_pending(store, 1, ada.id).await.id;
+    let set = |user, n, sign_in| store.set_device_skip(user, device_id(n), sign_in, at(400));
+    // The user did not complete the challenge.
+    assert_eq!(set(ada.id, 1, sign_in).await, Ok(false));
+    assert_eq!(store.claim_challenge(sign_in, at(1)).await, Ok(true));
+    // A device or a challenge of a different user, and a challenge that does not exist.
+    assert_eq!(set(ada.id, 2, sign_in).await, Ok(false));
+    assert_eq!(set(bob.id, 2, sign_in).await, Ok(false));
+    assert_eq!(set(ada.id, 1, challenge(9, None).id).await, Ok(false));
+    let skips = async |user| {
+        let listed = store.list_devices(user, at(1)).await.unwrap();
+        listed[0].skip_second_factor_until
+    };
+    assert_eq!((skips(ada.id).await, skips(bob.id).await), (None, None));
+    assert_eq!(set(ada.id, 1, sign_in).await, Ok(true));
+    assert_eq!(skips(ada.id).await, Some(at(400)));
+    assert_eq!(skips(bob.id).await, None);
+    store
+        .touch_device(device_id(1), at(2), at(900), None)
+        .await
+        .unwrap();
+    assert_eq!(skips(ada.id).await, Some(at(400)));
+}
+
+/// TFA-5, SES-11: a denied sign-in and a different kind of challenge give no skip.
+pub async fn tfa_5_set_device_skip_refuses_a_denied_sign_in<S: ConformanceStore>(case: S) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let known = KnownDevice {
+        skip_second_factor_until: None,
+        ..device(1, ada.id)
+    };
+    store.create_device(&known).await.unwrap();
+    let denied = given_pending(store, 1, ada.id).await.id;
+    store.claim_challenge(denied, at(1)).await.unwrap();
+    store.deny_sign_ins(ada.id, at(2)).await.unwrap();
+    let confirmation = pqauth_core::challenge::Challenge {
+        purpose: pqauth_core::challenge::ChallengePurpose::DeviceConfirmation,
+        ..challenge(2, Some(ada.id))
+    };
+    store
+        .create_pending_sign_in(&confirmation, &pending(None, 7))
+        .await
+        .unwrap();
+    store.claim_challenge(confirmation.id, at(1)).await.unwrap();
+    for sign_in in [denied, confirmation.id] {
+        assert_eq!(
+            store
+                .set_device_skip(ada.id, known.id, sign_in, at(400))
+                .await,
+            Ok(false)
+        );
+    }
+    let listed = store.list_devices(ada.id, at(1)).await.unwrap();
+    assert_eq!(listed[0].skip_second_factor_until, None);
+}
+
+/// TFA-5: a user clears the skip of one device of that user. The device stays known.
+pub async fn tfa_5_clear_device_skip_clears_only_the_skip_of_a_device_of_the_user<
+    S: ConformanceStore,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    store.create_device(&device(1, ada.id)).await.unwrap();
+    store.create_device(&device(2, ada.id)).await.unwrap();
+    assert_eq!(
+        store.clear_device_skip(bob.id, device_id(1)).await,
+        Ok(false)
+    );
+    assert_eq!(
+        store.clear_device_skip(ada.id, device_id(1)).await,
+        Ok(true)
+    );
+    assert_eq!(
+        store.clear_device_skip(ada.id, device_id(1)).await,
+        Ok(false)
+    );
+    let listed = store.list_devices(ada.id, at(1)).await.unwrap();
+    let skips: Vec<_> = listed.iter().map(|d| d.skip_second_factor_until).collect();
+    assert_eq!(skips, [None, Some(at(300))]);
+}
