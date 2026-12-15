@@ -14,11 +14,13 @@
 //! ```
 //!
 //! At this time, the facade has these features. The other features of WS-3, for example
-//! `two-factor` and `tokens`, come in a later change.
+//! `oauth-client` and `tokens`, come in a later change.
 //!
 //! | Feature | Adds | Path |
 //! |---|---|---|
 //! | `credentials` | `pqauth-credentials` | `pqauth::credentials` |
+//! | `passwordless` | `pqauth-passwordless` | `pqauth::passwordless` |
+//! | `two-factor` | `pqauth-two-factor` | `pqauth::two_factor` |
 //! | `oauth-client` | `pqauth-oauth-client` | `pqauth::oauth_client` |
 //! | `postgres` | `pqauth-store-postgres`, with the SQL of each enabled feature | `pqauth::store::postgres` |
 //! | `sqlite` | `pqauth-store-sqlite`, with the SQL of each enabled feature | `pqauth::store::sqlite` |
@@ -95,6 +97,14 @@ pub use pqauth_core::{
 #[cfg(feature = "credentials")]
 pub use pqauth_credentials as credentials;
 
+/// The passwordless feature (cargo feature `passwordless`).
+#[cfg(feature = "passwordless")]
+pub use pqauth_passwordless as passwordless;
+
+/// The two-factor feature (cargo feature `two-factor`).
+#[cfg(feature = "two-factor")]
+pub use pqauth_two_factor as two_factor;
+
 /// The sign-in with an OAuth 2 provider (cargo feature `oauth-client`).
 #[cfg(feature = "oauth-client")]
 pub use pqauth_oauth_client as oauth_client;
@@ -145,6 +155,61 @@ where
     }
 }
 
+/// The method of the passwordless feature on the builder (cargo feature `passwordless`, ARC-4).
+///
+/// Rust does not let the facade add a method to the builder of the kernel. Thus the
+/// facade gives the method with this trait. [`prelude`] exports it.
+#[cfg(feature = "passwordless")]
+pub trait PasswordlessExt: Sized {
+    /// Adds the passwordless feature.
+    ///
+    /// The feature uses the store of the builder. Thus the store must also implement
+    /// the repository trait of the feature (STO-2). The facade enables the SQL of the
+    /// feature in the selected store crate (WS-3).
+    #[must_use]
+    fn passwordless(self, config: passwordless::PasswordlessConfig) -> Self;
+}
+
+#[cfg(feature = "passwordless")]
+impl<U, T> PasswordlessExt for AuthBuilder<U, WithStore<T>>
+where
+    T: passwordless::store::PasswordlessStore + Clone + 'static,
+{
+    fn passwordless(self, config: passwordless::PasswordlessConfig) -> Self {
+        let feature = passwordless::Passwordless::new(config, self.store_value().clone());
+        self.feature(feature)
+    }
+}
+
+/// The method of the two-factor feature on the builder (cargo feature `two-factor`, ARC-4).
+///
+/// Rust does not let the facade add a method to the builder of the kernel. Thus the
+/// facade gives the method with this trait. [`prelude`] exports it.
+#[cfg(feature = "two-factor")]
+pub trait TwoFactorExt: Sized {
+    /// Adds the two-factor feature.
+    ///
+    /// The feature uses the store of the builder. Thus the store must also implement
+    /// the repository trait of the feature (STO-2). The facade enables the SQL of the
+    /// feature in the selected store crate (WS-3).
+    ///
+    /// A second factor is not a sign-in method. Thus the application must also add a
+    /// feature of [`SIGN_IN_FEATURES`].
+    #[must_use]
+    fn two_factor(self, config: two_factor::TwoFactorConfig) -> Self;
+}
+
+#[cfg(feature = "two-factor")]
+impl<U, T> TwoFactorExt for AuthBuilder<U, WithStore<T>>
+where
+    T: two_factor::store::TwoFactorStore + Clone + 'static,
+{
+    fn two_factor(self, config: two_factor::TwoFactorConfig) -> Self {
+        let feature = two_factor::TwoFactor::new(config, self.store_value().clone());
+        self.feature(feature)
+    }
+}
+
 /// The method of the oauth-client feature on the builder (cargo feature `oauth-client`, ARC-4).
 ///
 /// Rust does not let the facade add a method to the builder of the kernel. Thus the
@@ -181,6 +246,10 @@ pub mod prelude {
     pub use crate::CredentialsExt;
     #[cfg(feature = "oauth-client")]
     pub use crate::OAuthClientExt;
+    #[cfg(feature = "passwordless")]
+    pub use crate::PasswordlessExt;
+    #[cfg(feature = "two-factor")]
+    pub use crate::TwoFactorExt;
     #[cfg(feature = "oauth-client")]
     pub use crate::oauth_client::ProviderTokens;
 }

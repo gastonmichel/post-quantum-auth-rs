@@ -42,7 +42,7 @@ pub const STORES: [Store; 2] = [
 /// The workspace crates that the store crate depends on. They are not on crates.io yet.
 /// Thus the check packs them with the store crate, and the sample application
 /// patches each one to its packed files.
-pub const INTERNAL_DEPENDENCIES: [&str; 9] = [
+pub const INTERNAL_DEPENDENCIES: [&str; 10] = [
     "pqauth-store-sql",
     "pqauth-credentials",
     "pqauth-core",
@@ -51,6 +51,7 @@ pub const INTERNAL_DEPENDENCIES: [&str; 9] = [
     "pqauth-codec",
     "pqauth-crypto",
     "pqauth-two-factor",
+    "pqauth-passwordless",
     "pqauth-oauth-client",
 ];
 
@@ -197,8 +198,9 @@ pub fn sample_manifest(version: &str) -> String {
 }
 
 /// Gives the manifest of the sample application of the store crate `package`.
-/// The application enables the features credentials, two-factor and oauth-client of the
-/// store. Thus the build also examines the `.sqlx` data of their statements (STO-2, STO-18).
+/// The application enables the features credentials, passwordless, two-factor and
+/// oauth-client of the store. Thus the build also examines the `.sqlx` data of their
+/// statements (STO-2, STO-18).
 #[must_use]
 pub fn sample_manifest_for(package: &str, version: &str) -> String {
     let patches: Vec<String> = INTERNAL_DEPENDENCIES
@@ -216,7 +218,7 @@ pub fn sample_manifest_for(package: &str, version: &str) -> String {
          [workspace]\n\
          \n\
          [features]\n\
-         default = [\"{package}/credentials\", \"{package}/two-factor\", \"{package}/oauth-client\"]\n\
+         default = [\"{package}/credentials\", \"{package}/passwordless\", \"{package}/two-factor\", \"{package}/oauth-client\"]\n\
          \n\
          [dependencies]\n\
          {package} = {{ path = \"../{package}-{version}\" }}\n\
@@ -465,11 +467,16 @@ mod tests {
             let manifest = sample_manifest_for(package, "0.0.0");
             assert!(
                 manifest.contains(&format!(
-                    "\n[features]\ndefault = [\"{package}/credentials\", \"{package}/two-factor\", \"{package}/oauth-client\"]\n"
+                    "\n[features]\ndefault = [\"{package}/credentials\", \"{package}/passwordless\", \"{package}/two-factor\", \"{package}/oauth-client\"]\n"
                 )),
                 "{package}"
             );
         }
+    }
+
+    #[test]
+    fn qa_12_the_check_packs_the_passwordless_feature_that_the_stores_use() {
+        assert!(INTERNAL_DEPENDENCIES.contains(&"pqauth-passwordless"));
     }
 
     #[test]

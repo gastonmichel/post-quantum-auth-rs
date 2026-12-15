@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use pqauth_core::contracts::{Contracts, FirstFactorStatus};
+use pqauth_core::contracts::{Contracts, CredentialLock, FirstFactorStatus};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
@@ -89,6 +89,7 @@ impl Feature for Passwordless {
     }
 
     fn contracts(&self, reg: &mut Contracts) {
+        reg.credential_lock(Arc::new(EmailLock));
         // OAC-5: a user with a verified address can unlink each provider.
         reg.first_factor_status(Arc::new(VerifiedAddress));
     }
@@ -121,6 +122,10 @@ impl Feature for Passwordless {
         &[RequiredPort::Mailer]
     }
 
+    fn holds_first_factor(&self) -> bool {
+        true
+    }
+
     fn config_problems(&self) -> Vec<ConfigProblem> {
         let range = MIN_LIFETIME..=MAX_LIFETIME;
         if range.contains(&self.config.lifetime) {
@@ -143,6 +148,18 @@ impl Feature for Passwordless {
                 feature: FeatureId::Passwordless,
             }]
         }
+    }
+}
+
+/// The `CredentialLock` contract of the email sign-in (ARC-5, SES-11).
+///
+/// The lock changes no row (PWL-1). The deny already ended each open email sign-in of the
+/// user, and the feature keeps no password.
+struct EmailLock;
+
+impl CredentialLock for EmailLock {
+    fn lock<'a>(&'a self, _cx: &'a Cx<'a>, _user: UserId) -> BoxFuture<'a, Result<(), AuthError>> {
+        Box::pin(async { Ok(()) })
     }
 }
 

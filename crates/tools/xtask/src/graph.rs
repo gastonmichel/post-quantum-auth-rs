@@ -1358,7 +1358,7 @@ mod tests {
         assert_eq!(store_features(&metadata), vec![]);
     }
 
-    /// Makes a fixture of `cargo metadata` with the facade, the credentials crate and
+    /// Makes a fixture of `cargo metadata` with the facade, its feature crates and
     /// two store crates. `features` is the feature table of the facade manifest.
     fn facade_metadata(features: &Value) -> Value {
         let package = |name: &str, folder: &str, dependencies: Value, features: Value| {
@@ -1380,16 +1380,22 @@ mod tests {
                         optional("pqauth-credentials"),
                         optional("pqauth-store-postgres"),
                         optional("pqauth-store-sqlite"),
+                        optional("pqauth-passwordless"),
+                        optional("pqauth-two-factor"),
                     ]),
                     features.clone(),
                 ),
                 package("pqauth-credentials", "crates/features/credentials", json!([]), json!({})),
+                package("pqauth-passwordless", "crates/features/passwordless", json!([]), json!({})),
+                package("pqauth-two-factor", "crates/features/two-factor", json!([]), json!({})),
                 package("pqauth-store-postgres", "crates/storage/postgres", json!([]), json!({})),
                 package("pqauth-store-sqlite", "crates/storage/sqlite", json!([]), json!({})),
             ],
             "workspace_members": [
                 "pqauth 0.0.0",
                 "pqauth-credentials 0.0.0",
+                "pqauth-passwordless 0.0.0",
+                "pqauth-two-factor 0.0.0",
                 "pqauth-store-postgres 0.0.0",
                 "pqauth-store-sqlite 0.0.0",
             ],
@@ -1405,6 +1411,16 @@ mod tests {
                 "dep:pqauth-credentials",
                 "pqauth-store-postgres?/credentials",
                 "pqauth-store-sqlite?/credentials",
+            ],
+            "passwordless": [
+                "dep:pqauth-passwordless",
+                "pqauth-store-postgres?/passwordless",
+                "pqauth-store-sqlite?/passwordless",
+            ],
+            "two-factor": [
+                "dep:pqauth-two-factor",
+                "pqauth-store-postgres?/two-factor",
+                "pqauth-store-sqlite?/two-factor",
             ],
             "postgres": ["dep:pqauth-store-postgres"],
             "sqlite": ["dep:pqauth-store-sqlite"],

@@ -403,7 +403,7 @@ impl UserStore for MemoryStore {
         // SES-11, PWL-1: the batch writes the deny mark, as `deny_sign_ins` does.
         for challenge in state.challenges.values_mut().filter(|c| {
             c.user_id == Some(id)
-                && c.expires_at > at
+                && deniable(c, at)
                 && matches!(
                     c.purpose,
                     ChallengePurpose::SignInPending
@@ -886,7 +886,7 @@ impl CredentialStore for MemoryStore {
         state.passwords.insert(user, password.clone());
         for sign_in in state.challenges.values_mut().filter(|c| {
             c.user_id == Some(user)
-                && c.expires_at > now
+                && deniable(c, now)
                 && matches!(
                     c.purpose,
                     ChallengePurpose::SignInPending
@@ -951,13 +951,15 @@ impl CredentialStore for MemoryStore {
         for challenge in state
             .challenges
             .values_mut()
-            .filter(|c| c.user_id == Some(user) && c.expires_at > now)
+            .filter(|c| c.user_id == Some(user) && deniable(c, now))
         {
             match challenge.purpose {
                 ChallengePurpose::SignInPending | ChallengePurpose::DeviceConfirmation => {
                     deny(challenge, now);
                 }
-                ChallengePurpose::PasswordReset => challenge.expires_at = now,
+                ChallengePurpose::PasswordReset if challenge.expires_at > now => {
+                    challenge.expires_at = now;
+                }
                 _ => {}
             }
         }
@@ -1161,7 +1163,7 @@ impl CredentialStore for MemoryStore {
 fn deny_user_sign_ins(state: &mut State, user: UserId, now: Timestamp) {
     for challenge in state.challenges.values_mut().filter(|c| {
         c.user_id == Some(user)
-            && c.expires_at > now
+            && deniable(c, now)
             && matches!(
                 c.purpose,
                 ChallengePurpose::SignInPending
@@ -1451,13 +1453,29 @@ impl ChallengeStore for MemoryStore {
         let mut state = self.lock();
         for challenge in state.challenges.values_mut().filter(|c| {
             c.user_id == Some(user)
-                && c.expires_at > now
+                && deniable(c, now)
                 && matches!(
                     c.purpose,
                     ChallengePurpose::SignInPending
                         | ChallengePurpose::DeviceConfirmation
                         | ChallengePurpose::EmailSignIn
                 )
+        }) {
+            deny(challenge, now);
+        }
+        ready(Ok(()))
+    }
+
+    fn deny_email_sign_ins(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        let mut state = self.lock();
+        for challenge in state.challenges.values_mut().filter(|c| {
+            c.user_id == Some(user)
+                && deniable(c, now)
+                && c.purpose == ChallengePurpose::EmailSignIn
         }) {
             deny(challenge, now);
         }
@@ -1488,6 +1506,13 @@ impl ChallengeStore for MemoryStore {
         }
         ready(Ok(true))
     }
+}
+
+/// Gives `true` if a deny of the sign-ins of a user marks `challenge` at `now` (SES-11). A
+/// claimed challenge also gets the mark after its expiry, because its sign-in can still be
+/// in progress.
+fn deniable(challenge: &Challenge, now: Timestamp) -> bool {
+    challenge.expires_at > now || challenge.consumed_at.is_some()
 }
 
 /// Writes the deny mark of SES-11 on `challenge`, and gives the mark.

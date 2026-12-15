@@ -12,7 +12,12 @@ mod world;
 use core::time::Duration;
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
+use pqauth_core::contracts::Authenticated;
+use pqauth_core::mail::OutboundEmail;
+use pqauth_core::session::{AuthMethod, Strength};
+use pqauth_core::sign_in::complete_sign_in;
 use pqauth_core::user::UserStore as _;
+use pqauth_core::{Caller, Cx};
 use pqauth_credentials::store::{
     CredentialStore as _, EmailChangeStep, PendingEmailChange, StoredPassword,
 };
@@ -367,6 +372,72 @@ fn pwl_1_ses_11_an_applied_email_change_after_the_claim_removes_the_session_of_t
     let (store, now) = (world.ports.store.clone(), world.now());
     *steps.after_verify.lock().unwrap() = Some(Box::new(move || {
         apply_email_change(&store, user, "other@example.com", now);
+    }));
+    let response = browser.open_link(&world, &world.link_token());
+    assert_eq!(
+        problem(&response),
+        (410, String::from("challenge_consumed")),
+        "{}",
+        json(&response)
+    );
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+/// Starts a password sign-in of `user` in an unknown browser, and denies it with the link
+/// "this was not me". The sign-in is still pending, thus no confirmation completed it.
+fn deny_a_pending_sign_in(world: &World, user: UserId) {
+    let cx = Cx::new(&world.auth, Caller::default());
+    let attempt = Authenticated::new(user).method(AuthMethod::Password, Strength::Symmetric);
+    now_or_never(complete_sign_in(&cx, attempt))
+        .unwrap()
+        .unwrap();
+    let messages = world.messages();
+    let Some(OutboundEmail::DeviceConfirmation(message)) = messages.last() else {
+        panic!("the outbox has no DeviceConfirmation message: {messages:?}");
+    };
+    let query = message.link.split_once('?').unwrap().1;
+    let value = |name: &str| {
+        query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(name))
+            .unwrap()
+            .to_owned()
+    };
+    let path = format!("/v1/challenges/{}/deny", value("challenge="));
+    let body = serde_json::json!({ "token": value("token=") }).to_string();
+    let response = Browser::default().post(world, &path, &body);
+    assert!(response.status().is_success(), "{}", json(&response));
+}
+
+#[test]
+fn pwl_1_ses_11_a_deny_of_a_pending_sign_in_ends_an_open_email_link() {
+    let world = World::new();
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    browser.ask(&world, "user1@example.com");
+    let token = world.link_token();
+    deny_a_pending_sign_in(&world, user);
+    let response = browser.open_link(&world, &token);
+    assert_eq!(problem(&response).0, 410, "{}", json(&response));
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+#[test]
+fn pwl_1_ses_11_a_deny_after_the_expiry_of_a_claimed_link_removes_the_session_of_the_link() {
+    let steps = Steps::default();
+    let world = hooked(true, &steps);
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    browser.ask(&world, "user1@example.com");
+    // The completion claims the link in its lifetime. The link expires, and then the deny
+    // comes before the completion writes its session.
+    let (clock, store) = (world.ports.clock.clone(), world.ports.store.clone());
+    let denied_at = at(world.now().unix_micros() + 600_000_000);
+    *steps.after_verify.lock().unwrap() = Some(Box::new(move || {
+        clock.advance(Duration::from_mins(10));
+        now_or_never(store.deny_email_sign_ins(user, denied_at))
+            .unwrap()
+            .unwrap();
     }));
     let response = browser.open_link(&world, &world.link_token());
     assert_eq!(
