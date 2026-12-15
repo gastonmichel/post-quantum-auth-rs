@@ -13,7 +13,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::config::TwoFactorConfig;
-use crate::factors::{Gate, RecoveryCodeVerifier, Status, TotpVerifier};
+use crate::factors::{Gate, RecoveryCodeVerifier, Removal, Status, TotpVerifier};
 use crate::manage::{
     ClearTrustedDevice, ConfirmTotp, DeleteTotp, EnrollTotp, GetTwoFactor, ReplaceRecoveryCodes,
     clear_trusted_device, confirm_totp, delete_totp, enroll_totp, get_status,
@@ -177,6 +177,10 @@ impl Feature for TwoFactor {
         }));
         // TFA-8: the value "the user has a second factor".
         reg.second_factor_status(Arc::new(Status {
+            store: Arc::clone(&self.store),
+        }));
+        // TFA-4: the removal by the application.
+        reg.second_factor_removal(Arc::new(Removal {
             store: Arc::clone(&self.store),
         }));
         // CRY-3, PLT-3: a TOTP row uses the version of its seal, and a recovery code uses the

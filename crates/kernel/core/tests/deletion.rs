@@ -967,3 +967,19 @@ mod middle_write {
         }
     }
 }
+
+#[test]
+fn tfa_4_remove_factors_with_no_feature_for_the_factors_is_not_a_success() {
+    let sink = MemoryEventSink::new();
+    let world = World::with(|builder| builder.event_sink(sink.clone()));
+    let user = world.user(1);
+    let error = now_or_never(world.auth.users().remove_factors(user))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.code(), ErrorCode::Unavailable);
+    assert_eq!(successes(&sink), []);
+    let error = now_or_never(world.auth.users().remove_factors(fixtures::user_id(9)))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.code(), ErrorCode::NotFound);
+}

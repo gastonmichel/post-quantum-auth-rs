@@ -5,12 +5,15 @@
 use std::sync::Arc;
 
 use pqauth_core::contracts::{
-    Authenticated, FactorKind, FactorVerifier, GateDecision, SecondFactorStatus, SignInGate,
+    Authenticated, FactorKind, FactorVerifier, GateDecision, SecondFactorRemoval,
+    SecondFactorStatus, SignInGate,
 };
 use pqauth_core::feature::RawInput;
-use pqauth_core::mail::{OutboundEmail, RecoveryCodeUsed};
+use pqauth_core::mail::{OutboundEmail, RecoveryCodeUsed, SecondFactorChange};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::sign_in::skips_second_factor;
+use pqauth_core::store::StoreError;
+use pqauth_core::user::User;
 use pqauth_core::{Auth, AuthError, Cx, ErrorCode};
 use pqauth_crypto::mac::{self, MacPurpose, Tag};
 use pqauth_crypto::seal::{self, SealPurpose};
@@ -18,6 +21,7 @@ use pqauth_types::{ChallengeId, MessageId, RecoveryCodeId, Secret, Timestamp, Us
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
+use crate::manage::notice_after_change;
 use crate::store::{NewRecoveryCode, StoredTotp, TotpStatus, TwoFactorStore};
 use crate::support::{SecretText, internal, new_id, now, request_data, send_mail};
 use crate::{recovery, totp};
@@ -143,6 +147,33 @@ impl SecondFactorStatus for Status {
         user: UserId,
     ) -> BoxFuture<'a, Result<bool, AuthError>> {
         Box::pin(async move { active(self.store.as_ref(), user).await })
+    }
+}
+
+/// The removal of the factors by the application (TFA-4).
+pub(crate) struct Removal {
+    pub(crate) store: Arc<dyn TwoFactorStore>,
+}
+
+impl SecondFactorRemoval for Removal {
+    fn remove_factors<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: &'a User,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async move {
+            let at = now(cx.auth())?;
+            match self.store.remove_factors(user.id, at).await {
+                Ok(true) => {
+                    notice_after_change(cx, user, SecondFactorChange::Removed);
+                    Ok(true)
+                }
+                Ok(false) => Ok(false),
+                // STO-19: a deletion of the user won the race.
+                Err(StoreError::Deleted) => Err(AuthError::new(ErrorCode::NotFound)),
+                Err(error) => Err(error.into()),
+            }
+        })
     }
 }
 

@@ -346,7 +346,7 @@ fn percent_encode(text: &str) -> String {
 
 /// Sends the notice of a change that the store already made (TFA-3, TFA-8). A failed
 /// notice does not fail the change (ARC-11: a notice has no delivery guarantee).
-fn notice_after_change(cx: &Cx<'_>, user: &User, change: SecondFactorChange) {
+pub(crate) fn notice_after_change(cx: &Cx<'_>, user: &User, change: SecondFactorChange) {
     if let Ok(at) = now(cx.auth()) {
         let _ = notify_change(cx, user, change, at);
     }
