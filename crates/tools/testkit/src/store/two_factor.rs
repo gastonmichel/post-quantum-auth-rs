@@ -197,4 +197,27 @@ impl TwoFactorStore for MemoryStore {
         };
         ready(Ok(count))
     }
+
+    fn count_totp_with_key_version(&self, version: u32) -> BoxFuture<'_, Result<u64, StoreError>> {
+        let state = self.lock();
+        let count = state
+            .totp
+            .values()
+            .filter(|totp| totp.secret.key_version() == Some(version))
+            .count();
+        ready(Ok(u64::try_from(count).unwrap_or(u64::MAX)))
+    }
+
+    fn count_recovery_codes_with_key_version(
+        &self,
+        version: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        let state = self.lock();
+        let count = state
+            .recovery_codes
+            .values()
+            .filter(|row| row.mac_version == version && row.used_at.is_none())
+            .count();
+        ready(Ok(u64::try_from(count).unwrap_or(u64::MAX)))
+    }
 }

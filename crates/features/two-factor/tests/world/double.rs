@@ -159,6 +159,17 @@ impl TwoFactorStore for Hooked {
             self.inner.count_recovery_codes(user)
         )
     }
+
+    fn count_totp_with_key_version(&self, version: u32) -> BoxFuture<'_, Result<u64, StoreError>> {
+        self.inner.count_totp_with_key_version(version)
+    }
+
+    fn count_recovery_codes_with_key_version(
+        &self,
+        version: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        self.inner.count_recovery_codes_with_key_version(version)
+    }
 }
 
 /// An entropy double: the fake entropy, but the `n`-th fill of 10 bytes after

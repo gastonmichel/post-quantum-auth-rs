@@ -246,6 +246,8 @@ pub const TWO_FACTOR_CASES: &[&str] = &[
     "tfa_3_accept_totp_step_refuses_a_used_or_earlier_step",
     "tfa_3_activate_and_accept_need_the_examined_enrollment",
     "cry_3_activate_and_accept_write_the_sealed_secret_of_the_row",
+    "cry_3_count_totp_with_key_version_counts_the_rows_of_the_version",
+    "cry_3_count_recovery_codes_with_key_version_counts_the_unused_codes_of_the_version",
     "tfa_3_concurrent_accepts_of_one_step_give_one_success",
     "tfa_4_use_recovery_code_uses_a_code_one_time",
     "tfa_4_concurrent_uses_of_one_code_give_one_success",

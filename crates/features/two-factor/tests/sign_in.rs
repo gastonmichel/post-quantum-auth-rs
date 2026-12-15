@@ -528,3 +528,43 @@ fn tfa_3_tfa_4_a_failed_notice_does_not_fail_the_use_of_a_recovery_code() {
         .count();
     assert_eq!(notices, 0);
 }
+
+/// Gives the version and the count of rows of each root key, as `keys status` prints them.
+fn key_rows(world: &World) -> Vec<(u32, u64)> {
+    now_or_never(world.auth.key_status())
+        .unwrap()
+        .unwrap()
+        .into_iter()
+        .map(|status| (status.version, status.rows))
+        .collect()
+}
+
+#[test]
+fn cry_3_plt_3_key_status_counts_one_totp_row_under_an_old_key_version() {
+    use pqauth_two_factor::store::TwoFactorStore as _;
+
+    let (world, double) = rotated_world();
+    let user = world.user(1);
+    assert_eq!(key_rows(&world), [(1, 0), (2, 0)]);
+    let mut browser = world.session_browser(user, 1);
+    let response = browser.post(&world, "/v1/two-factor/totp/enroll", "{}");
+    let secret = json(&response)["secret"].as_str().unwrap().to_owned();
+    assert_eq!(key_rows(&world), [(1, 0), (2, 1)]);
+    // The only row is a pending TOTP row under the version 1.
+    let row = sealed_under_version_1(&double, user, &secret);
+    let written = double.inner.write_pending_totp(&row);
+    assert!(now_or_never(written).unwrap().unwrap());
+    assert_eq!(key_rows(&world), [(1, 1), (2, 0)]);
+}
+
+#[test]
+fn cry_3_plt_3_key_status_counts_an_active_factor_and_its_unused_recovery_codes() {
+    let (world, _) = rotated_world();
+    let user = world.user(1);
+    let (_, codes) = world.enrolled(user);
+    assert_eq!(key_rows(&world), [(1, 0), (2, 11)]);
+    let (id, mut browser) = world.pending(user);
+    let response = world.verify(&mut browser, id, &recovery_answer(&codes[0]));
+    assert_eq!(response.status(), 200, "{}", text(&response));
+    assert_eq!(key_rows(&world), [(1, 0), (2, 10)]);
+}

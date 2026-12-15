@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the unused recovery codes with one key version, for auth keys status (CRY-3, PLT-3).\n-- The server never examines the MAC of a used code again. Thus a used code does not count.\n-- The code of a deleted user counts until the purge.\n-- Parameters: $1 the root key version of the MAC.\nSELECT count(*) AS \"codes!\"\nFROM pqauth_recovery_codes\nWHERE mac_key_version = $1 AND used_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "codes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "bf22c76c8c372ce71c9fe81ad3a860cc715e218d644fee564803133532dc4488"
+}

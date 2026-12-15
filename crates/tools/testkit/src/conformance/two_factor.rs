@@ -527,3 +527,60 @@ where
         })
     );
 }
+
+/// CRY-3, PLT-3: the count of the TOTP rows under a key version. A pending row, an active
+/// row and the row of a deleted user count.
+pub async fn cry_3_count_totp_with_key_version_counts_the_rows_of_the_version<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let eve = given_user(store, 3).await;
+    assert_eq!(store.count_totp_with_key_version(7).await, Ok(0));
+    given_active(store, ada.id, 1).await;
+    let row = pending(bob.id, 2, 0);
+    store.write_pending_totp(&row).await.unwrap();
+    let mut newer = pending(eve.id, 3, 0);
+    newer.secret = sealed(8, 3);
+    store.write_pending_totp(&newer).await.unwrap();
+    assert_eq!(store.count_totp_with_key_version(7).await, Ok(2));
+    assert_eq!(store.count_totp_with_key_version(8).await, Ok(1));
+    assert_eq!(store.count_totp_with_key_version(9).await, Ok(0));
+    case.mark_user_deleted(ada.id, at(15)).await;
+    assert_eq!(store.count_totp_with_key_version(7).await, Ok(2));
+}
+
+/// CRY-3, PLT-3: the count of the recovery codes under a key version. A code of a deleted
+/// user counts. A used code does not count, because the server never examines its MAC again.
+pub async fn cry_3_count_recovery_codes_with_key_version_counts_the_unused_codes_of_the_version<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    assert_eq!(store.count_recovery_codes_with_key_version(3).await, Ok(0));
+    given_active(store, ada.id, 1).await;
+    given_active(store, bob.id, 20).await;
+    let mut set = codes(40, 2);
+    for code in &mut set {
+        code.mac = Tag::new(4, *code.mac.as_bytes());
+    }
+    assert_eq!(store.replace_recovery_codes(bob.id, &set).await, Ok(true));
+    assert_eq!(store.count_recovery_codes_with_key_version(3).await, Ok(3));
+    assert_eq!(store.count_recovery_codes_with_key_version(4).await, Ok(2));
+    assert_eq!(store.count_recovery_codes_with_key_version(5).await, Ok(0));
+    store
+        .use_recovery_code(ada.id, &tag(1), at(20))
+        .await
+        .unwrap();
+    assert_eq!(store.count_recovery_codes_with_key_version(3).await, Ok(2));
+    case.mark_user_deleted(ada.id, at(25)).await;
+    assert_eq!(store.count_recovery_codes_with_key_version(3).await, Ok(2));
+}

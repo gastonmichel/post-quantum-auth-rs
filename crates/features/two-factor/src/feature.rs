@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use pqauth_core::contracts::Contracts;
+use pqauth_core::contracts::{Contracts, KeyUse};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
@@ -152,6 +152,11 @@ impl Feature for TwoFactor {
         reg.second_factor_status(Arc::new(Status {
             store: Arc::clone(&self.store),
         }));
+        // CRY-3, PLT-3: a TOTP row uses the version of its seal, and a recovery code uses the
+        // version of its MAC.
+        reg.key_use(Arc::new(FactorKeyUse {
+            store: Arc::clone(&self.store),
+        }));
     }
 
     fn call<'a>(
@@ -176,6 +181,25 @@ impl Feature for TwoFactor {
     fn required_ports(&self) -> &'static [RequiredPort] {
         // TFA-4, TFA-8: each change of a factor sends a notice.
         &[RequiredPort::Mailer]
+    }
+}
+
+/// The count of the TOTP rows and of the unused recovery codes for each root key version, for
+/// `auth keys status` (CRY-3, PLT-3).
+struct FactorKeyUse {
+    store: Arc<dyn TwoFactorStore>,
+}
+
+impl KeyUse for FactorKeyUse {
+    fn count<'a>(&'a self, _cx: &'a Cx<'a>, version: u32) -> BoxFuture<'a, Result<u64, AuthError>> {
+        Box::pin(async move {
+            let totp = self.store.count_totp_with_key_version(version).await?;
+            let codes = self
+                .store
+                .count_recovery_codes_with_key_version(version)
+                .await?;
+            Ok(totp.saturating_add(codes))
+        })
     }
 }
 

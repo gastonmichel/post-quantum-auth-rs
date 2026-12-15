@@ -194,4 +194,17 @@ pub trait TwoFactorStore: MaybeSend + MaybeSync {
     /// Gives the count of the unused recovery codes of the user `user`. One statement.
     /// Gives 0 for a deleted user (STO-19).
     fn count_recovery_codes(&self, user: UserId) -> BoxFuture<'_, Result<u32, StoreError>>;
+
+    /// Counts the TOTP rows whose secret is sealed under the root key `version` (CRY-3,
+    /// PLT-3). One statement. A pending row counts. The row of a deleted user counts,
+    /// because it uses the version until the purge (STO-19).
+    fn count_totp_with_key_version(&self, version: u32) -> BoxFuture<'_, Result<u64, StoreError>>;
+
+    /// Counts the unused recovery codes with a MAC under the root key `version` (CRY-3,
+    /// PLT-3, TFA-4). One statement. A used code does not count, because the server never
+    /// examines its MAC again. The code of a deleted user counts until the purge (STO-19).
+    fn count_recovery_codes_with_key_version(
+        &self,
+        version: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>>;
 }

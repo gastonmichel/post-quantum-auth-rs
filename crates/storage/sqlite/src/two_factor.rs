@@ -186,6 +186,35 @@ impl TwoFactorStore for SqliteStore {
     fn count_recovery_codes(&self, user: UserId) -> BoxFuture<'_, Result<u32, StoreError>> {
         Box::pin(async move { count_codes(&self.pool, user).await })
     }
+
+    fn count_totp_with_key_version(&self, version: u32) -> BoxFuture<'_, Result<u64, StoreError>> {
+        Box::pin(async move {
+            let rows = sqlx::query_file_scalar!(
+                "sql/two_factor/totp_count_key_version.sql",
+                i64::from(version)
+            )
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            u64::try_from(rows).map_err(|_| StoreError::InvalidRow)
+        })
+    }
+
+    fn count_recovery_codes_with_key_version(
+        &self,
+        version: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        Box::pin(async move {
+            let rows = sqlx::query_file_scalar!(
+                "sql/two_factor/recovery_codes_count_key_version.sql",
+                i64::from(version)
+            )
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            u64::try_from(rows).map_err(|_| StoreError::InvalidRow)
+        })
+    }
 }
 
 /// Deletes the recovery codes of `user`, then writes `codes` (TFA-4).
