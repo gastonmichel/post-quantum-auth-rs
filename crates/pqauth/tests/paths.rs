@@ -61,11 +61,21 @@ type Configuration = (
 #[allow(dead_code, reason = "the function only names the trait")]
 fn credentials_method<B: pqauth::CredentialsExt + pqauth::prelude::CredentialsExt>() {}
 
+/// Names the trait of the method `passwordless`, in the crate root and in the prelude (ARC-4).
+#[cfg(feature = "passwordless")]
+#[allow(dead_code, reason = "the function only names the trait")]
+fn passwordless_method<B: pqauth::PasswordlessExt + pqauth::prelude::PasswordlessExt>() {}
+
+/// Names the trait of the method `two_factor`, in the crate root and in the prelude (ARC-4).
+#[cfg(feature = "two-factor")]
+#[allow(dead_code, reason = "the function only names the trait")]
+fn two_factor_method<B: pqauth::TwoFactorExt + pqauth::prelude::TwoFactorExt>() {}
+
 #[test]
 fn ws_3_the_facade_gives_the_kernel_store_items_in_pqauth_store() {
     let error: AuthError = StoreError::Unavailable.into();
     assert_eq!(error.code(), ErrorCode::Internal);
-    assert_eq!(SIGN_IN_FEATURES, ["credentials"]);
+    assert_eq!(SIGN_IN_FEATURES, ["credentials", "passwordless"]);
     assert_ne!(
         ConfigProblem::NoSignInMethod {
             features: SIGN_IN_FEATURES
@@ -79,6 +89,20 @@ fn ws_3_the_facade_gives_the_kernel_store_items_in_pqauth_store() {
 fn ws_3_the_facade_gives_the_credentials_feature_in_pqauth_credentials() {
     let config = pqauth::credentials::CredentialsConfig::default();
     assert!(config.argon2.memory_kib > 0);
+}
+
+#[cfg(feature = "passwordless")]
+#[test]
+fn ws_3_the_facade_gives_the_passwordless_feature_in_pqauth_passwordless() {
+    let config = pqauth::passwordless::PasswordlessConfig::default();
+    assert!(config.lifetime > Duration::ZERO);
+}
+
+#[cfg(feature = "two-factor")]
+#[test]
+fn ws_3_the_facade_gives_the_two_factor_feature_in_pqauth_two_factor() {
+    let config = pqauth::two_factor::TwoFactorConfig::default();
+    assert_ne!(config.issuer, "");
 }
 
 #[cfg(feature = "postgres")]

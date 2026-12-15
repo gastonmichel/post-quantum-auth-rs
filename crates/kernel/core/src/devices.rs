@@ -41,7 +41,8 @@ impl fmt::Debug for DenySignInInput {
 ///
 /// Only the holder of the link token can use it, until the link expires.
 /// First, the kernel writes a deny mark on the challenge and consumes it.
-/// A sign-in that completes after the mark deletes its own session. Then
+/// A sign-in that completes after the mark deletes its own session. The
+/// kernel also marks each email sign-in challenge of the user (PWL-1). Then
 /// the kernel calls each `CredentialLock` (ARC-5), and each feature makes the
 /// first factors of the user unusable until a reset. If a confirmation
 /// already completed the sign-in, the kernel also marks each sign-in
@@ -85,6 +86,9 @@ pub async fn deny_sign_in(
     let Some(after_sign_in) = auth.store().deny_challenge(id, now).await? else {
         return Err(AuthError::new(ErrorCode::ChallengeExpired));
     };
+    // PWL-1: each deny ends the open email sign-ins of the user. A pending challenge of a
+    // different sign-in stays (TFA-7).
+    auth.store().deny_email_sign_ins(user_id, now).await?;
     for lock in auth.contracts().credential_locks() {
         lock.lock(cx, user_id).await?;
     }

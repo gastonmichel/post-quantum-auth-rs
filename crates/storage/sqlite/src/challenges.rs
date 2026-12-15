@@ -187,6 +187,21 @@ impl ChallengeStore for SqliteStore {
         Box::pin(deny_user_sign_ins(&self.pool, user, now))
     }
 
+    fn deny_email_sign_ins(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        Box::pin(async move {
+            let now = now.unix_micros();
+            sqlx::query_file!("sql/kernel/challenges_deny_email.sql", now, text(user), now)
+                .execute(&self.pool)
+                .await
+                .map_err(|e| store_error(&e))?;
+            Ok(())
+        })
+    }
+
     fn count_failure(
         &self,
         challenge: ChallengeId,
