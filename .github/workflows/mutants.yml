@@ -35,6 +35,11 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
+      # cargo-mutants tests only the crate that has the mutation. The features os-entropy and
+      # password of pqauth-crypto are not default. Without them, the code of OsEntropy and of the
+      # password hash does not compile, and each mutation there is missed. cargo-mutants gives the
+      # features to the test command of each crate in the list. Thus each crate in the list must
+      # have a direct dependency on pqauth-crypto, and each one has it now.
       # The exit code 2 means a missed mutation, and 3 means a timeout. The next step reads
       # the missed mutations. Each other code that is not 0 stops the job.
       - name: Run cargo-mutants
@@ -45,7 +50,8 @@ jobs:
             --package pqauth-jose \
             --package pqauth-core \
             --package pqauth-credentials \
-            --package pqauth-aws-sigv4 || status=$?
+            --package pqauth-aws-sigv4 \
+            --features pqauth-crypto/os-entropy,pqauth-crypto/password || status=$?
           if [ "$status" -ne 0 ] && [ "$status" -ne 2 ] && [ "$status" -ne 3 ]; then
             exit "$status"
           fi

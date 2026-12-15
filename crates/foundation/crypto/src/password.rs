@@ -540,6 +540,17 @@ mod tests {
         );
     }
 
+    /// POL-8 gives no wording. Thus the test examines only that each text is not empty and that
+    /// the two texts are different.
+    #[test]
+    fn pol_8_each_hash_error_has_its_display_text() {
+        let entropy = HashError::Entropy(EntropyError).to_string();
+        let params = HashError::Params.to_string();
+        assert!(!entropy.trim().is_empty());
+        assert!(!params.trim().is_empty());
+        assert_ne!(entropy, params);
+    }
+
     #[test]
     fn cry_12_hash_makes_argon2id_of_version_19() {
         let made = hash(&SMALL, &password(), None, &Salt).unwrap();
