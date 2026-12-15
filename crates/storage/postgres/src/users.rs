@@ -45,7 +45,8 @@ impl UserStore for PgStore {
         Box::pin(async move {
             // One batch: the mark on the principal, then the deletes (STO-3, STO-19). Each
             // delete is a new statement. Thus it sees a session or a device that a write
-            // committed while the update waited for the lock of the principal row.
+            // committed while the update waited for the lock of the principal row. The first
+            // statement also locks the user row, before a session or a challenge.
             let user_id = user;
             let user = uuid(user)?;
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;

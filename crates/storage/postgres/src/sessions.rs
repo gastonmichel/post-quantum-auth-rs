@@ -268,10 +268,13 @@ impl SessionStore for PgStore {
     }
 }
 
-/// Locks the user row before a batch that deletes the sessions of `user` (PWL-7, SES-6).
+/// Locks the user row before a batch that changes the sessions or the challenges of `user`
+/// (PWL-7, SES-6, STO-3).
 ///
-/// A batch calls it before it locks a challenge or a session of the user. Thus it waits for
-/// an exchange of a handoff code, and then it also deletes the new session.
+/// A batch calls it before it locks a challenge, a pending email change or a session of the
+/// user. Thus it waits for an exchange of a handoff code, and then it also deletes the new
+/// session. Two batches of one user then run one after the other, and they do not wait for
+/// each other in a cycle.
 pub(crate) async fn lock_user_sessions<'e>(
     executor: impl PgExecutor<'e>,
     user: UserId,

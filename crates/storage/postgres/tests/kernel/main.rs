@@ -29,3 +29,4 @@ mod purge;
 #[cfg(feature = "credentials")]
 mod scenarios;
 mod support;
+mod user_lock;

@@ -371,10 +371,10 @@ impl CredentialStore for PgStore {
             // mark the sign-ins, then delete the sessions and the devices. An error drops
             // the transaction. Then no row changes, and the link stays valid.
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            lock_user_sessions(&mut *transaction, user).await?;
             if !claim(&mut *transaction, challenge, now).await? {
                 return Ok(None);
             }
-            lock_user_sessions(&mut *transaction, user).await?;
             if !write_password(&mut *transaction, user, password).await? {
                 add_password(&mut *transaction, user, password).await?;
             }
@@ -488,6 +488,7 @@ impl CredentialStore for PgStore {
             .fetch_one(&mut *transaction)
             .await
             .map_err(|e| store_error(&e))?;
+            lock_user_sessions(&mut *transaction, pending.user_id).await?;
             delete_email_change(&mut *transaction, pending.user_id).await?;
             insert_challenge(&mut *transaction, verify).await?;
             if let Some(approve) = approve {
@@ -554,10 +555,12 @@ impl CredentialStore for PgStore {
         now: Timestamp,
     ) -> BoxFuture<'_, Result<EmailChangeStep, StoreError>> {
         Box::pin(async move {
-            // One batch (CRD-6, SES-6, STO-3): lock the pending change, claim the link, then
-            // apply the change if no link stays open. An error or a step that does not apply
-            // drops the transaction. Then no row changes, and the link stays open.
+            // One batch (CRD-6, SES-6, STO-3): lock the user row and the pending change, claim
+            // the link, then apply the change if no link stays open. An error or a step that
+            // does not apply drops the transaction. Then no row changes, and the link stays
+            // open.
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            lock_user_sessions(&mut *transaction, user).await?;
             let row = sqlx::query_file!("sql/credentials/email_change_lock.sql", uuid(user)?)
                 .fetch_optional(&mut *transaction)
                 .await

@@ -15,7 +15,7 @@ use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
 use crate::challenges::{claim, insert_challenge};
 use crate::convert::{count, digest, id, optional_time, optional_timestamp, time, timestamp, uuid};
 use crate::error::store_error;
-use crate::sessions::{insert_session, session_columns};
+use crate::sessions::{insert_session, lock_user_sessions, session_columns};
 use crate::store::PgStore;
 
 /// Makes the challenge and the flow row from a row of `email_sign_in_find.sql` or of
@@ -119,6 +119,9 @@ impl PasswordlessStore for PgStore {
                 .fetch_one(&mut *transaction)
                 .await
                 .map_err(|e| store_error(&e))?;
+            if let Some(user) = challenge.user_id {
+                lock_user_sessions(&mut *transaction, user).await?;
+            }
             sqlx::query_file!("sql/passwordless/email_sign_in_unmark.sql", normalized)
                 .execute(&mut *transaction)
                 .await
