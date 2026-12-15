@@ -183,6 +183,10 @@ pub(crate) async fn issue_session(
     })
 }
 
+/// The `authenticated_at` of a session with no proof of its own, in Unix microseconds (PWL-7).
+/// No value of `fresh_for` makes such a session fresh (SES-5).
+const NO_PROOF_MICROS: i64 = 0;
+
 /// A new session that copies a session of the same user, before a store wrote it (PWL-7).
 pub struct CopiedSession {
     /// The rows of the new session. The feature writes them in its batch (STO-2).
@@ -257,7 +261,7 @@ pub async fn copy_session(
         last_seen_at: now,
         idle_expires_at: idle.min(source.absolute_expires_at),
         absolute_expires_at: source.absolute_expires_at,
-        authenticated_at: Timestamp::from_unix_micros(0).map_err(|_| internal())?,
+        authenticated_at: Timestamp::from_unix_micros(NO_PROOF_MICROS).map_err(|_| internal())?,
         assurance: source.assurance,
         fresh_assurance: 1,
         classical: source.classical,
@@ -402,6 +406,9 @@ pub(crate) fn session_for<'c>(
     };
     let session = &resolved.session;
     let fresh = || -> Result<bool, AuthError> {
+        if session.authenticated_at.unix_micros() == NO_PROOF_MICROS {
+            return Ok(false);
+        }
         let until = after(
             session.authenticated_at,
             cx.auth().session_config().fresh_for,

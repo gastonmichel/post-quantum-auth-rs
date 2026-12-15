@@ -333,6 +333,31 @@ fn pwl_7_ses_5_the_new_session_is_not_fresh_also_after_a_step_up_of_the_source()
     );
 }
 
+/// The fake clock is in 2026. Thus 100 years after the Unix epoch is in the future.
+#[test]
+fn pwl_7_ses_5_the_new_session_is_not_fresh_with_a_fresh_for_of_100_years() {
+    let world = World::with(
+        |config| config,
+        |builder| {
+            let mut config = pqauth_core::session::SessionConfig::default();
+            config.fresh_for = Duration::from_secs(100 * 365 * DAY);
+            builder.sessions(config)
+        },
+    );
+    let (_, mut browser) = signed_in(&world);
+    let code = code(&world, &mut browser);
+    let (_, token) = exchanged(&world, &exchange(&world, &code, VERIFIER));
+    let list = client(&world, Method::GET, "/v1/sessions", Some(&token), "");
+    assert_eq!(
+        problem(&list),
+        (403, String::from("reauthentication_required"))
+    );
+    // The source session has a proof. Thus the setting makes it fresh.
+    let source = browser.cookie(SESSION).unwrap();
+    let list = client(&world, Method::GET, "/v1/sessions", Some(source), "");
+    assert_eq!(list.status(), 200, "{}", json(&list));
+}
+
 #[test]
 fn pwl_7_a_handoff_of_a_handed_off_session_keeps_one_handoff_method() {
     let world = World::new();
