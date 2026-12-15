@@ -60,6 +60,7 @@ impl<R: Resolve, T: Transport> Engine<R, T> {
         req: OutboundRequest,
     ) -> Result<OutboundResponse, HttpClientError> {
         let uri = https_uri(&req.url)?;
+        validate_authority(&uri)?;
         // One timeout over the lookup, the connection, TLS, the request and the body.
         tokio::time::timeout(self.timeout, self.exchange(uri, req))
             .await
@@ -232,4 +233,39 @@ fn https_uri(url: &str) -> Result<Uri, HttpClientError> {
         return Err(HttpClientError::NotHttps);
     }
     Ok(uri)
+}
+
+/// Refuses an authority with user information or with a port that is not
+/// valid (ADP-7). An absent port is valid, and the client then uses 443.
+fn validate_authority(uri: &Uri) -> Result<(), HttpClientError> {
+    let authority = uri.authority().ok_or(HttpClientError::Transport)?.as_str();
+    if authority.contains('@') {
+        return Err(HttpClientError::Transport);
+    }
+    // The port is the text after the colon that follows the host.
+    let port = match authority.strip_prefix('[') {
+        Some(rest) => {
+            let (_, after_host) = rest.split_once(']').ok_or(HttpClientError::Transport)?;
+            if after_host.is_empty() {
+                None
+            } else {
+                Some(
+                    after_host
+                        .strip_prefix(':')
+                        .ok_or(HttpClientError::Transport)?,
+                )
+            }
+        }
+        None => authority.split_once(':').map(|(_, port)| port),
+    };
+    let Some(port) = port else {
+        return Ok(());
+    };
+    if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(HttpClientError::Transport);
+    }
+    match port.parse::<u16>() {
+        Ok(0) | Err(_) => Err(HttpClientError::Transport),
+        Ok(_) => Ok(()),
+    }
 }
