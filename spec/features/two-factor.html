@@ -111,8 +111,11 @@
   <p>Decided on 2026-12-14, with the first version of the feature:</p>
   <ul>
     <li>The values of this record are fixed. The configuration of the password lock (<a href="../05-architecture.html#ARC-7">ARC-7</a>) does not change them.</li>
-    <li>The server reserves one attempt before it examines an answer. Thus requests at the same time cannot examine more answers than the two limits permit.</li>
-    <li>Only a wrong answer counts. An error of the server, of the store or of a notice does not count.</li>
+    <li>The server counts each answer that it examines (you decided this on 2026-12-14, and it replaces an earlier rule). It increments the counter of the challenge and the counter of the user before it examines the answer, and each increment is atomic. If a counter is then larger than its limit, the server refuses the request and does not examine the answer.</li>
+    <li>The server does not give a counted attempt back. Thus a correct answer and an error of the server also use the limits. Requests at the same time cannot examine more answers than the limits permit.</li>
+    <li>The limits are five examined answers for each challenge, and ten examined answers for each user in 15 minutes. Cost that you accepted: a user who completes more than ten second-factor checks in 15 minutes must wait until the window ends.</li>
+    <li>A second counter for each user counts only the wrong answers. It only increments. When it gets to ten in 15 minutes, the lock of 15 minutes starts, and the server sends the notification one time. An error of the server, of the store or of a notice is not a wrong answer.</li>
+    <li>The lock has its own end time. It does not end when the window of the counters ends.</li>
     <li>The confirmation of an enrollment does not use the counter for each user, because a pending factor cannot complete a sign-in. It has the rate limit of its route.</li>
     <li>A deny of a pending device confirmation (<a href="sessions.html#SES-11">SES-11</a>) does not end a pending challenge of a different sign-in of the user. The browser binding and a valid second factor are still necessary for that challenge.</li>
   </ul>
