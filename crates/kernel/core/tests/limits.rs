@@ -1170,17 +1170,18 @@ fn arc_7_a_lock_ends_at_its_end_also_when_the_store_writes_the_lock_late() {
             ..RateLimits::default()
         })
     });
+    let rest = (15 * MINUTE).checked_sub(delay).unwrap();
     let user = world.user(1);
     fail_for(&world, "user1@example.com", Some(user), 10);
     assert!(lock(&world, from("192.0.2.7"), "user1@example.com", Some(user)).is_err());
     // Now is the end of the lock. The store keeps the value until `delay` after the end.
-    world.advance(15 * MINUTE - delay);
+    world.advance(rest);
     assert!(lock(&world, from("192.0.2.7"), "user1@example.com", Some(user)).is_ok());
     // The count is still over the limit in its window. Thus this failure starts a new lock.
     fail_for(&world, "user1@example.com", Some(user), 1);
     assert_eq!(sign_in_locked(&world).len(), 2);
     let error = lock(&world, from("192.0.2.7"), "user1@example.com", Some(user)).unwrap_err();
-    assert_eq!(error.retry_after(), Some(15 * MINUTE - delay));
+    assert_eq!(error.retry_after(), Some(rest));
 }
 
 /// A `user_purging` hook that restores the other user of `users`, as a different instance does.
