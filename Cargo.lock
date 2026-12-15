@@ -1635,6 +1635,7 @@ dependencies = [
  "pqauth-tokens",
  "pqauth-two-factor",
  "pqauth-types",
+ "serde_json",
  "sqlx",
  "time",
  "tokio",

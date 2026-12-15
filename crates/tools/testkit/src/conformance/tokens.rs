@@ -102,7 +102,7 @@ where
     };
     assert_eq!(store.insert_active_signing_key(&external).await, Ok(true));
     let rows = store.list_live_signing_keys().await.unwrap();
-    assert_eq!(rows, [external.clone()]);
+    assert_eq!(rows, core::slice::from_ref(&external));
     assert_eq!(store.revoke_signing_key("kid-1", at(9)).await, Ok(true));
     let rows = store.list_signing_keys().await.unwrap();
     assert_eq!(rows[0].private_key, external.private_key);

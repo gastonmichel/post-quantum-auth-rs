@@ -325,8 +325,8 @@ impl SigningKeys for Keys {
     fn revoke<'a>(&'a self, cx: &'a Cx<'a>, kid: &'a str) -> BoxFuture<'a, Result<(), AuthError>> {
         Box::pin(async move {
             if self.store.revoke_signing_key(kid, now(cx.auth())?).await? {
-                let kind = EventKind::SigningKeyRevoked(kid.to_owned());
-                record(cx, Event::new(kind, Outcome::Success)).await;
+                let event = EventKind::SigningKeyRevoked(kid.to_owned());
+                record(cx, Event::new(event, Outcome::Success)).await;
                 return Ok(());
             }
             let keys = self.store.list_signing_keys().await?;

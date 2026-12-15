@@ -182,10 +182,7 @@ mod tests {
     fn tok_1_the_default_life_is_5_minutes_and_the_rotation_is_each_90_days() {
         let config = TokensConfig::new([Audience::new("https://api.example.com")]);
         assert_eq!(config.audiences[0].lifetime, Duration::from_secs(300));
-        assert_eq!(
-            config.rotation_interval,
-            Duration::from_secs(90 * 24 * 60 * 60)
-        );
+        assert_eq!(config.rotation_interval, Duration::from_hours(90 * 24));
         assert_eq!(settings(&config), [""; 0]);
     }
 
@@ -229,7 +226,7 @@ mod tests {
         let mut config = with_lifetime(300);
         config.rotation_interval = Duration::from_secs(24 * 60 * 60 - 1);
         assert_eq!(settings(&config), ["rotation_interval"]);
-        config.rotation_interval = Duration::from_secs(24 * 60 * 60);
+        config.rotation_interval = Duration::from_hours(24);
         assert_eq!(settings(&config), [""; 0]);
     }
 }

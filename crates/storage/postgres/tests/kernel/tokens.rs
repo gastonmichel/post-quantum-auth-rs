@@ -155,7 +155,7 @@ async fn mint_on_each(instances: &[pqauth_core::Auth]) {
             tokio::task::spawn(async move {
                 let life = core::time::Duration::from_mins(5);
                 let tokens = auth.tokens();
-                let token = tokens.mint("svc", API, Default::default(), life).await;
+                let token = tokens.mint("svc", API, serde_json::Map::new(), life).await;
                 token.map(drop)
             })
         })

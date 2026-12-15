@@ -36,6 +36,7 @@ two-factor = ["dep:pqauth-two-factor"]
 pqauth-testkit.workspace = true
 pqauth-store-sql.workspace = true
 pqauth-types.workspace = true
+serde_json.workspace = true
 tokio = { version = "1.54", default-features = false, features = ["rt"] }
 
 [lints]

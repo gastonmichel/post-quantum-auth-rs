@@ -334,7 +334,7 @@ fn tok_2_after_the_revocation_of_the_active_key_a_published_key_signs_at_once() 
     now_or_never(world.tokens().revoke_key(&old))
         .unwrap()
         .unwrap();
-    assert_eq!(world.kids(), [next.kid.clone()]);
+    assert_eq!(world.kids(), core::slice::from_ref(&next.kid));
     assert_eq!(kid_of(&world.mint()), next.kid);
     assert_eq!(states(&world), [Retired, Active]);
 }

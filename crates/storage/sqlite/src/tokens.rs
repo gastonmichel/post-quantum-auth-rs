@@ -46,10 +46,11 @@ fn signing_key(row: Row) -> Result<StoredSigningKey, StoreError> {
     })
 }
 
-/// Gives the columns `seed_sealed`, `sealed_key_version` and `external_key_ref` of a key.
-fn private_columns(
-    key: &StoredSigningKey,
-) -> Result<(Option<&[u8]>, Option<i64>, Option<&str>), StoreError> {
+/// The columns `seed_sealed`, `sealed_key_version` and `external_key_ref`.
+type PrivateColumns<'a> = (Option<&'a [u8]>, Option<i64>, Option<&'a str>);
+
+/// Gives the columns of the private key of `key`.
+fn private_columns(key: &StoredSigningKey) -> Result<PrivateColumns<'_>, StoreError> {
     match &key.private_key {
         PrivateKey::Sealed(seed) => Ok((Some(seed.as_bytes()), Some(key_version(seed)?), None)),
         PrivateKey::External(name) => Ok((None, None, Some(name))),
