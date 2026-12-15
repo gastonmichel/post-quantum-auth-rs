@@ -21,6 +21,8 @@ confidence-threshold = 0.93
 # matchit, in the tree of axum, has the license "MIT AND BSD-3-Clause". BSD-3-Clause is permissive (DEP-3).
 exceptions = [
     { allow = ["BSD-3-Clause"], crate = "matchit" },
+    # encoding_rs, in the tree of actix-web, has the license "(Apache-2.0 OR MIT) AND BSD-3-Clause" (DEP-1).
+    { allow = ["BSD-3-Clause"], crate = "encoding_rs" },
     # The tree of the hyper client (ADP-7, DEP-1). Each exception is for one crate name only.
     { allow = ["ISC"], crate = "rustls-webpki" },
     { allow = ["ISC"], crate = "untrusted" },
@@ -35,10 +37,20 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 allow-git = []
 
 [bans]
-# Two major versions of one crate give a warning, because a transitive tree can cause them (DEP-3).
-multiple-versions = "warn"
+# Two major versions of one crate are an error. Each permitted duplicate has a skip entry (DEP-1).
+multiple-versions = "deny"
 allow-workspace = true
 wildcards = "deny"
+# The permitted duplicates of DEP-1. A different duplicate stops CI until we make a decision.
+skip = [
+    # actix-web 4 uses http 0.2. The other pqauth crates use http 1.
+    { crate = "http@0.2.12", reason = "The HTTP types of actix-web 4 (DEP-1)" },
+    # sqlx 0.9 and its macros use syn 2. Most other macros use syn 3. tracing-attributes and
+    # derive_more-impl (below actix-web) also use syn 2.
+    { crate = "syn@2.0.119", reason = "The macros of sqlx 0.9 use syn 2 (DEP-1)" },
+    # sqlx-core and hashlink use hashbrown 0.16. indexmap uses hashbrown 0.17.
+    { crate = "hashbrown@0.16.1", reason = "sqlx-core 0.9 uses hashbrown 0.16 (DEP-1)" },
+]
 allow-wildcard-paths = true
 # A deny entry with wrappers permits the crate only when each parent is a wrapper.
 deny = [
@@ -52,8 +64,8 @@ deny = [
     { crate = "ecdsa", wrappers = ["pqauth-interop-classical-jose", "pqauth-interop-classical-webauthn", "p256", "p384", "k256"] },
     # SHA-1 isolation (CRD-7).
     { crate = "sha1", wrappers = ["pqauth-breach-hibp"] },
-    # The time crate only in the store crates and below sqlx (DEP-2, STO-4).
-    { crate = "time", wrappers = ["pqauth-store-postgres", "sqlx-core", "sqlx-postgres", "sqlx-sqlite"] },
+    # The time crate only in the store crates, below sqlx and below actix-web (DEP-2, STO-4).
+    { crate = "time", wrappers = ["pqauth-store-postgres", "sqlx-core", "sqlx-postgres", "sqlx-sqlite", "actix-web"] },
     # The banned crates of spec/03-dependencies.html.
     { crate = "openssl", reason = "C library and system dependency" },
     { crate = "native-tls", reason = "C library and system dependency" },
