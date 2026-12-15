@@ -18,12 +18,40 @@ pub(crate) fn name(name: &str, local: bool) -> &str {
 /// A value of `None` clears the cookie. Each cookie is `HttpOnly`,
 /// `SameSite=Strict` and `Path=/`, and `Secure` except on plain-HTTP localhost (API-4).
 /// Only the two flow cookies of a provider have a different `SameSite` value, because the
-/// provider sends the browser back from a different site (OAC-1).
+/// provider sends the browser back from a different site (OAC-1). For the known-device cookie,
+/// refer also to [`set_lax`].
 pub(crate) fn set(
     full_name: &str,
     value: Option<&str>,
     max_age: Option<u64>,
     local: bool,
+) -> Option<HeaderValue> {
+    let same_site = match full_name {
+        OAUTH_FLOW_COOKIE => SameSite::Lax,
+        OAUTH_FLOW_POST_COOKIE => SameSite::None,
+        _ => SameSite::Strict,
+    };
+    encode(full_name, value, max_age, local, same_site)
+}
+
+/// Makes the `Set-Cookie` header of the known-device cookie with the setting
+/// `confirm_provider_sign_in`: the callback of a provider must read this cookie, thus it is
+/// `SameSite=Lax` (SES-12, API-4). Each other attribute is as in [`set`].
+pub(crate) fn set_lax(
+    full_name: &str,
+    value: Option<&str>,
+    max_age: Option<u64>,
+    local: bool,
+) -> Option<HeaderValue> {
+    encode(full_name, value, max_age, local, SameSite::Lax)
+}
+
+fn encode(
+    full_name: &str,
+    value: Option<&str>,
+    max_age: Option<u64>,
+    local: bool,
+    same_site: SameSite,
 ) -> Option<HeaderValue> {
     let cookie = SetCookie {
         name: name(full_name, local).to_owned(),
@@ -33,11 +61,7 @@ pub(crate) fn set(
         max_age: if value.is_some() { max_age } else { Some(0) },
         secure: !local,
         http_only: true,
-        same_site: Some(match full_name {
-            OAUTH_FLOW_COOKIE => SameSite::Lax,
-            OAUTH_FLOW_POST_COOKIE => SameSite::None,
-            _ => SameSite::Strict,
-        }),
+        same_site: Some(same_site),
     };
     HeaderValue::from_str(&cookie.encode().ok()?).ok()
 }
@@ -62,6 +86,23 @@ mod tests {
             header,
             "pqauth.session=pqs_a; Path=/; HttpOnly; SameSite=Strict"
         );
+    }
+
+    #[test]
+    fn ses_12_api_4_the_lax_form_changes_only_the_same_site_value() {
+        let name = "__Host-pqauth.device";
+        let header = set_lax(name, Some("pqd_a"), Some(60), false).unwrap();
+        assert_eq!(
+            header,
+            "__Host-pqauth.device=pqd_a; Path=/; Max-Age=60; Secure; HttpOnly; SameSite=Lax"
+        );
+        let header = set_lax(name, None, Some(60), false).unwrap();
+        assert_eq!(
+            header,
+            "__Host-pqauth.device=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax"
+        );
+        let header = set(name, None, None, false).unwrap();
+        assert!(header.to_str().unwrap().ends_with("SameSite=Strict"));
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 use http::header::{CACHE_CONTROL, CONTENT_TYPE, LOCATION, SET_COOKIE};
 use http::{HeaderMap, HeaderValue, Response, StatusCode};
+use pqauth_core::device::DEVICE_COOKIE;
 use pqauth_core::operation::{Effects, SessionEffect};
 use pqauth_core::session::SESSION_COOKIE;
 use pqauth_core::{AuthError, ErrorCode, Transport};
@@ -47,7 +48,14 @@ impl ReplyContext<'_> {
         value: Option<&str>,
         max_age: Option<u64>,
     ) {
-        if let Some(header) = cookies::set(name, value, max_age, self.settings.local) {
+        let local = self.settings.local;
+        let sessions = self.settings.auth.session_config();
+        let header = if name == DEVICE_COOKIE && sessions.confirm_provider_sign_in {
+            cookies::set_lax(name, value, max_age, local)
+        } else {
+            cookies::set(name, value, max_age, local)
+        };
+        if let Some(header) = header {
             headers.append(SET_COOKIE, header);
         }
     }
