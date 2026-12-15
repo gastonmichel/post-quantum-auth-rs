@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Marks an organization as deleted (ORG-4, STO-19). The mark is on the principal (STO-20). The\n-- members, the roles and the API keys stay.\n-- Parameters: ? the time of the deletion, ? the organization.\nUPDATE pqauth_principals SET deleted_at = ?\nWHERE id = ? AND kind = 'organization' AND deleted_at IS NULL\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "755dec9ab21a845ad7ab0fdba0ca1ecde7a49f05eb6f9a6c0a233b43dc2f317f"
+}

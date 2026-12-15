@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds the preferred organization of a session, if the organization is active and the user is\n-- a member at this time (ORG-2). The row can stay after the membership ends.\n-- Parameters: ? the session.\nSELECT so.organization_id\nFROM pqauth_session_organizations AS so\nJOIN pqauth_sessions AS s ON s.id = so.session_id\nJOIN pqauth_memberships AS m\n    ON m.organization_id = so.organization_id AND m.user_id = s.user_id\nJOIN pqauth_principals AS op ON op.id = m.organization_id\nJOIN pqauth_principals AS up ON up.id = m.user_id\nWHERE so.session_id = ? AND op.deleted_at IS NULL AND up.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "organization_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_session_organizations",
+            "name": "organization_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7e7a878c28f07d0cfb534dc6a23b63aeefbaede73cc7d0e634786d555c61121a"
+}

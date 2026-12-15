@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Removes the preferred organization of a session (ORG-2).\n-- Parameters: ? the session.\nDELETE FROM pqauth_session_organizations WHERE session_id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "c6d982d6f9c60747b27aaba16fb3cb87f4efd424231e91bba0dd533b74dc8f85"
+}

@@ -38,6 +38,10 @@
 //!
 //! The cargo feature `api-keys` adds the SQL of the API keys in the same way: the
 //! `ApiKeyStore` implementation and the migration namespace `api_keys`.
+//!
+//! The cargo feature `organizations` adds the SQL of the organizations in the same way: the
+//! `OrganizationStore` implementation and the migration namespace `organizations`. The
+//! deletion and the restore of a user then also change the count of the owners (ORG-4).
 #![cfg_attr(
     test,
     allow(
@@ -61,6 +65,8 @@ mod maintenance;
 mod migrate;
 #[cfg(feature = "oauth-client")]
 mod oauth_client;
+#[cfg(feature = "organizations")]
+mod organizations;
 #[cfg(feature = "passwordless")]
 mod passwordless;
 mod sessions;

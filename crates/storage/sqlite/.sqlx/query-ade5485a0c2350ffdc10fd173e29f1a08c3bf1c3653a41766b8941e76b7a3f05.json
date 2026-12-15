@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds one member of an active organization with the roles (ORG-1, STO-15). Each row has the\n-- same member and one role. A deleted user does not come back.\n-- Parameters: ? the organization, ? the user.\nSELECT u.id, u.name, u.email, m.created_at, r.role AS \"role?\"\nFROM pqauth_memberships AS m\nJOIN pqauth_users AS u ON u.id = m.user_id\nJOIN pqauth_principals AS op ON op.id = m.organization_id\nJOIN pqauth_principals AS up ON up.id = m.user_id\nLEFT JOIN pqauth_membership_roles AS r\n    ON r.organization_id = m.organization_id AND r.user_id = m.user_id\nWHERE m.organization_id = ? AND m.user_id = ?\n    AND op.deleted_at IS NULL AND up.deleted_at IS NULL\nORDER BY r.role\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "email",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_memberships",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "role?",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_membership_roles",
+            "name": "role"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "ade5485a0c2350ffdc10fd173e29f1a08c3bf1c3653a41766b8941e76b7a3f05"
+}

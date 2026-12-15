@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Tells if an organization has a slug, also a deleted organization (ORG-4).\n-- Parameters: $1 the slug.\nSELECT EXISTS (SELECT 1 FROM pqauth_organizations WHERE slug = $1) AS \"exists!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "066590349313c155014d595e2e6d83478bb3f1e0e662b3f9d68cae22c58be0a8"
+}

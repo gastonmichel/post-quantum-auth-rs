@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Reads the roles of the caller and of the member after the locks of the batch (ORG-4). The\n-- store compares them with the roles that the feature examined. Each row has one role. A user\n-- who is not a member has no row.\n-- Parameters: $1 the organization, $2 the users.\nSELECT m.user_id, r.role AS \"role?\"\nFROM pqauth_memberships AS m\nLEFT JOIN pqauth_membership_roles AS r\n    ON r.organization_id = m.organization_id AND r.user_id = m.user_id\nWHERE m.organization_id = $1 AND m.user_id = ANY($2)\nORDER BY m.user_id, r.role COLLATE \"C\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_memberships",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "role?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_membership_roles",
+            "name": "role"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "1accdd7e1ed1995b243c1630a9adb20f24317bceb38e45322360debedf8f370e"
+}

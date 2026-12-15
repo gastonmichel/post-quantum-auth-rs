@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Adds one owner to the count of an organization (ORG-4).\n-- Parameters: $1 the organization.\nUPDATE pqauth_organizations SET owner_count = owner_count + 1 WHERE id = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1617b4a2c05c5ec41c1c6577a5b6aef2a1c733eb42f9ec917a7f92dc6fcbd171"
+}

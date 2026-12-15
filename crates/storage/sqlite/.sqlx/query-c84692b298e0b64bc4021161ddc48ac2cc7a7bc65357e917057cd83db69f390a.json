@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Tells if an organization has a slug, also a deleted organization (ORG-4).\n-- Parameters: ? the slug.\nSELECT EXISTS (SELECT 1 FROM pqauth_organizations WHERE slug = ?) AS \"exists!: i64\"\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "exists!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c84692b298e0b64bc4021161ddc48ac2cc7a7bc65357e917057cd83db69f390a"
+}

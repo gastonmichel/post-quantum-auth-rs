@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Tells if a user is the last owner of an active organization (ORG-4). The batch of\n-- delete_user runs it after user_owned_lock.sql. Thus it sees each change that committed\n-- before the locks.\n-- Parameters: $1 the user.\nSELECT EXISTS (\n    SELECT 1\n    FROM pqauth_membership_roles AS r\n    JOIN pqauth_organizations AS o ON o.id = r.organization_id\n    JOIN pqauth_principals AS op ON op.id = o.id\n    WHERE r.user_id = $1 AND r.role = 'owner' AND o.owner_count <= 1\n        AND op.deleted_at IS NULL\n) AS \"last!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "last!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "76e926b1fb5c7eecaba0a8e1b9450367bad5d19fa82db40af925c0872088f51f"
+}

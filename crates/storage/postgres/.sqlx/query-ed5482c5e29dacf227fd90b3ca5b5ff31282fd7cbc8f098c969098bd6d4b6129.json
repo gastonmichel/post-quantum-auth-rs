@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks the principal of a user who is not deleted (ORG-4, STO-19). The batch of\n-- create_organization runs it first. Thus two creations of one user run one after the other,\n-- and the second one counts the organization of the first one.\n-- Parameters: $1 the user.\nSELECT id FROM pqauth_principals\nWHERE id = $1 AND kind = 'user' AND deleted_at IS NULL\nFOR NO KEY UPDATE\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_principals",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ed5482c5e29dacf227fd90b3ca5b5ff31282fd7cbc8f098c969098bd6d4b6129"
+}

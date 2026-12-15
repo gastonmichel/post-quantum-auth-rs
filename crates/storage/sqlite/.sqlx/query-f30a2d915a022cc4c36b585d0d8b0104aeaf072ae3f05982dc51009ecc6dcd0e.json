@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes each role of a member (ORG-4). The batch then writes the new roles.\n-- Parameters: ? the organization, ? the user.\nDELETE FROM pqauth_membership_roles WHERE organization_id = ? AND user_id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "f30a2d915a022cc4c36b585d0d8b0104aeaf072ae3f05982dc51009ecc6dcd0e"
+}

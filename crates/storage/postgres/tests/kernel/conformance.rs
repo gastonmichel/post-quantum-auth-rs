@@ -11,9 +11,9 @@ use sqlx::PgPool;
 use crate::support::{TestDatabase, run};
 
 /// The store under test and a pool for the fixture.
-struct Case {
+pub struct Case {
     store: PgStore,
-    pool: PgPool,
+    pub pool: PgPool,
 }
 
 impl ConformanceStore for Case {
@@ -148,7 +148,7 @@ fn accepted<T>(result: Result<T, sqlx::Error>) -> bool {
 }
 
 /// Runs a case on a new copy of the migrated template (QA-16).
-fn harness<F: Future<Output = ()>>(case: impl FnOnce(Case) -> F) {
+pub fn harness<F: Future<Output = ()>>(case: impl FnOnce(Case) -> F) {
     let database = TestDatabase::migrated("qa_3");
     run(async {
         let pool = database.pool().await;

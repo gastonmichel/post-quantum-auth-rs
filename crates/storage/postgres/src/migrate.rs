@@ -62,6 +62,12 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 1,
         sql: include_str!("../migrations/api_keys/0001_init.sql"),
     },
+    #[cfg(feature = "organizations")]
+    Migration {
+        namespace: "organizations",
+        version: 1,
+        sql: include_str!("../migrations/organizations/0001_init.sql"),
+    },
 ];
 
 /// The namespace of each feature of this crate, also when its cargo feature is off (STO-2, STO-7).
@@ -72,6 +78,7 @@ const FEATURE_NAMESPACES: &[&str] = &[
     "oauth_client",
     "tokens",
     "api_keys",
+    "organizations",
 ];
 
 /// Gives `true` if this crate knows `namespace` but its cargo feature is off. The runner
@@ -424,6 +431,8 @@ mod tests {
         "tokens",
         #[cfg(feature = "api-keys")]
         "api_keys",
+        #[cfg(feature = "organizations")]
+        "organizations",
     ];
 
     #[test]
@@ -467,6 +476,7 @@ mod tests {
         assert_eq!(disabled("oauth_client"), !cfg!(feature = "oauth-client"));
         assert_eq!(disabled("tokens"), !cfg!(feature = "tokens"));
         assert_eq!(disabled("api_keys"), !cfg!(feature = "api-keys"));
+        assert_eq!(disabled("organizations"), !cfg!(feature = "organizations"));
     }
 
     #[test]

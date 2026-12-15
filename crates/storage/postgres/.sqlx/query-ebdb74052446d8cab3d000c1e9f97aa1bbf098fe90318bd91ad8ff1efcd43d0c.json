@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the scope rows of the API keys that a purge of a user or an organization removes\n-- (STO-2, STO-19).\n-- The statement of the owner first finds the deleted owner.\n-- Parameters: $1 the identifier of the owner.\nSELECT count(*) AS \"scopes!\"\nFROM pqauth_api_key_scopes AS s\nJOIN pqauth_api_keys AS k ON k.id = s.api_key_id\nWHERE k.owner_id = $1\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "scopes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ebdb74052446d8cab3d000c1e9f97aa1bbf098fe90318bd91ad8ff1efcd43d0c"
+}

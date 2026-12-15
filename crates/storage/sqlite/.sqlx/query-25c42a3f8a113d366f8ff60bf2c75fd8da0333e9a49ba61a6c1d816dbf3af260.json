@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Removes a deleted user from the count of the owners in each organization, also in the\n-- deleted ones (ORG-4).\n-- Parameters: ? the user.\nUPDATE pqauth_organizations SET owner_count = owner_count - 1\nWHERE id IN (\n    SELECT organization_id FROM pqauth_membership_roles WHERE user_id = ? AND role = 'owner'\n)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "25c42a3f8a113d366f8ff60bf2c75fd8da0333e9a49ba61a6c1d816dbf3af260"
+}

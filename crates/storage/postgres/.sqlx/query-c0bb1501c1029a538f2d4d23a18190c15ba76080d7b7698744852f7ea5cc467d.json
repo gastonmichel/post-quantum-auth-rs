@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Clears the soft delete of an organization (STO-19). The batch then examines the count of the\n-- owners (ORG-4).\n-- This statement reads a deleted organization. Thus it is in the list of exceptions.\n-- Parameters: $1 the organization.\nUPDATE pqauth_principals SET deleted_at = NULL\nWHERE id = $1 AND kind = 'organization' AND deleted_at IS NOT NULL\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c0bb1501c1029a538f2d4d23a18190c15ba76080d7b7698744852f7ea5cc467d"
+}

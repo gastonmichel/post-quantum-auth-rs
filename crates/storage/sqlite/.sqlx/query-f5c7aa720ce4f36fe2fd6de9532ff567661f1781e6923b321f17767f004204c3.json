@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes one role of a member (ORG-4, STO-11). The batch writes the membership first.\n-- Parameters: ? the organization, ? the user, ? the role.\nINSERT INTO pqauth_membership_roles (organization_id, user_id, role) VALUES (?, ?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "f5c7aa720ce4f36fe2fd6de9532ff567661f1781e6923b321f17767f004204c3"
+}

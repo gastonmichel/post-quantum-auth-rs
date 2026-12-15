@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Adds one owner to the count of an organization (ORG-4).\n-- Parameters: ? the organization.\nUPDATE pqauth_organizations SET owner_count = owner_count + 1 WHERE id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "d27ff9b73549a29aa11660f8c66f016271eeb46a899b96563b022b626060ca39"
+}

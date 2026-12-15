@@ -1,0 +1,3 @@
+-- Removes the preferred organization of a session (ORG-2).
+-- Parameters: ? the session.
+DELETE FROM pqauth_session_organizations WHERE session_id = ?

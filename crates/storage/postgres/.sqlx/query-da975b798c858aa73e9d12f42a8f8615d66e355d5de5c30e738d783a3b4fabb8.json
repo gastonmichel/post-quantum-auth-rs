@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Finds the preferred organization of a session, if the organization is active and the user is\n-- a member at this time (ORG-2). The row can stay after the membership ends.\n-- Parameters: $1 the session.\nSELECT so.organization_id\nFROM pqauth_session_organizations AS so\nJOIN pqauth_sessions AS s ON s.id = so.session_id\nJOIN pqauth_memberships AS m\n    ON m.organization_id = so.organization_id AND m.user_id = s.user_id\nJOIN pqauth_principals AS op ON op.id = m.organization_id\nJOIN pqauth_principals AS up ON up.id = m.user_id\nWHERE so.session_id = $1 AND op.deleted_at IS NULL AND up.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "organization_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_session_organizations",
+            "name": "organization_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "da975b798c858aa73e9d12f42a8f8615d66e355d5de5c30e738d783a3b4fabb8"
+}

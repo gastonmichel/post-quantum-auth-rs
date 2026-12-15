@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes the preferred organization of a session, if the user of the session is a member of\n-- the active organization (ORG-2).\n-- Parameters: $1 the session, $2 the organization.\nINSERT INTO pqauth_session_organizations (session_id, organization_id)\nSELECT s.id, m.organization_id\nFROM pqauth_sessions AS s\nJOIN pqauth_memberships AS m ON m.user_id = s.user_id\nJOIN pqauth_principals AS op ON op.id = m.organization_id\nJOIN pqauth_principals AS up ON up.id = m.user_id\nWHERE s.id = $1 AND m.organization_id = $2\n    AND op.deleted_at IS NULL AND up.deleted_at IS NULL\nON CONFLICT (session_id) DO UPDATE SET organization_id = excluded.organization_id\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cca202442ce7ec91eebb912391e773c2d447e3e7a848fd578f9ad726e3c8b204"
+}

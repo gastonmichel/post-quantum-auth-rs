@@ -11,9 +11,9 @@ use sqlx::SqlitePool;
 use crate::support::{memory_pool, run};
 
 /// The store under test and a pool for the fixture.
-struct Case {
+pub struct Case {
     store: SqliteStore,
-    pool: SqlitePool,
+    pub pool: SqlitePool,
 }
 
 impl ConformanceStore for Case {
@@ -136,7 +136,7 @@ fn accepted<T>(result: Result<T, sqlx::Error>) -> bool {
 }
 
 /// Runs a case on a new migrated database in memory (QA-3).
-fn harness<F: Future<Output = ()>>(case: impl FnOnce(Case) -> F) {
+pub fn harness<F: Future<Output = ()>>(case: impl FnOnce(Case) -> F) {
     run(async {
         let pool = memory_pool().await;
         let store = SqliteStore::new(pool.clone());

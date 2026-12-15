@@ -1,0 +1,18 @@
+-- Counts the rows that a purge of a deleted organization removes, in each table of this
+-- feature (STO-14, STO-19). The feature of the API keys counts its own tables (STO-2).
+-- This statement reads a deleted organization. Thus it is in the list of exceptions.
+-- Parameters: $1 the organization.
+-- Returns one row, or no row if no deleted organization exists.
+SELECT
+    (SELECT count(*) FROM pqauth_organizations AS o WHERE o.id = pr.id) AS "organizations!",
+    (
+        SELECT count(*) FROM pqauth_memberships AS m WHERE m.organization_id = pr.id
+    ) AS "memberships!",
+    (
+        SELECT count(*) FROM pqauth_membership_roles AS r WHERE r.organization_id = pr.id
+    ) AS "membership_roles!",
+    (
+        SELECT count(*) FROM pqauth_session_organizations AS s WHERE s.organization_id = pr.id
+    ) AS "session_organizations!"
+FROM pqauth_principals AS pr
+WHERE pr.id = $1 AND pr.kind = 'organization' AND pr.deleted_at IS NOT NULL

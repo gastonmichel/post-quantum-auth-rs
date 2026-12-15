@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes a new organization with one owner (ORG-1, ORG-4). It writes no row if an organization\n-- has the slug, also a deleted one. The batch writes the principal first.\n-- Parameters: ? the organization, ? the name, ? the slug, ? the address of the logo or null,\n-- ? the time of creation, ? the same time.\nINSERT INTO pqauth_organizations (\n    id, kind, name, slug, logo_url, owner_count, created_at, updated_at\n)\nVALUES (?, 'organization', ?, ?, ?, 1, ?, ?)\nON CONFLICT (slug) DO NOTHING\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "0aeeab3d62a2a78c88e4debd250d6a4e262ffeddeae605b525c43574f8375a59"
+}

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the API keys that a purge of a user or an organization removes (AKY-3, STO-2,\n-- STO-19). The purge keeps a key that the user made for a different owner.\n-- The statement of the owner first finds the deleted owner.\n-- Parameters: ? the identifier of the owner.\nSELECT count(*) AS \"keys!: i64\" FROM pqauth_api_keys WHERE owner_id = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "keys!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d8e16c3aa3d9e6e465a5943ec75e693a48d0135e58363b71041d3083aa831eee"
+}

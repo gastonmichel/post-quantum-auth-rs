@@ -1,0 +1,35 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the rows of this feature that a purge of a user removes (STO-2, STO-19).\n-- The kernel statement user_count_purge.sql first finds the deleted user.\n-- Parameters: ? the user, ? the user, ? the user.\nSELECT\n    (SELECT count(*) FROM pqauth_memberships WHERE user_id = ?) AS \"memberships!: i64\",\n    (SELECT count(*) FROM pqauth_membership_roles WHERE user_id = ?) AS \"membership_roles!: i64\",\n    (\n        SELECT count(*) FROM pqauth_session_organizations AS so\n        JOIN pqauth_sessions AS s ON s.id = so.session_id\n        WHERE s.user_id = ?\n    ) AS \"session_organizations!: i64\"\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "memberships!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "membership_roles!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "session_organizations!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7cceba30b356ee47979018715faffff91cb255c4dee6d35379c6479e1d60a786"
+}

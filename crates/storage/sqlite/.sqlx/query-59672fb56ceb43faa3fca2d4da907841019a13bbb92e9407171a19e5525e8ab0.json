@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Removes one owner from the count of an organization, but not the last one (ORG-4). The batch\n-- stops if this statement changes no row.\n-- Parameters: ? the organization.\nUPDATE pqauth_organizations SET owner_count = owner_count - 1\nWHERE id = ? AND owner_count > 1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "59672fb56ceb43faa3fca2d4da907841019a13bbb92e9407171a19e5525e8ab0"
+}

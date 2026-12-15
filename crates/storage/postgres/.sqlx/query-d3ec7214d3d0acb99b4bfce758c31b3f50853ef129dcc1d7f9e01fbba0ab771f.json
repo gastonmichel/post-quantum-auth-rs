@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes the membership of a user (ORG-4). The cascade deletes the roles (STO-14).\n-- Parameters: $1 the organization, $2 the user.\nDELETE FROM pqauth_memberships WHERE organization_id = $1 AND user_id = $2\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d3ec7214d3d0acb99b4bfce758c31b3f50853ef129dcc1d7f9e01fbba0ab771f"
+}

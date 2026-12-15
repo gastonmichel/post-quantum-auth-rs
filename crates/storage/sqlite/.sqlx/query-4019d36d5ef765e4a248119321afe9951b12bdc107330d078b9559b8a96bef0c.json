@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Lists the owners of an active organization who are not deleted (AKY-3, STO-19).\n-- Parameters: ? the organization.\nSELECT u.id, u.name, u.email, u.email_verified_at\nFROM pqauth_membership_roles AS r\nJOIN pqauth_users AS u ON u.id = r.user_id\nJOIN pqauth_principals AS op ON op.id = r.organization_id\nJOIN pqauth_principals AS up ON up.id = r.user_id\nWHERE r.organization_id = ? AND r.role = 'owner'\n    AND op.deleted_at IS NULL AND up.deleted_at IS NULL\nORDER BY u.id\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "email",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "name": "email_verified_at",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "email_verified_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "4019d36d5ef765e4a248119321afe9951b12bdc107330d078b9559b8a96bef0c"
+}

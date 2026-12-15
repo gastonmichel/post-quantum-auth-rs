@@ -10,3 +10,8 @@ kernel/user_purge_deleted_before.sql the purge of the maintenance call reads onl
 passwordless/user_find_deleted_by_email.sql an email sign-in reads only a deleted user (CRD-1, PWL-3)
 credentials/user_find_deleted_by_email.sql a sign-up reads only a deleted user (CRD-1)
 oauth_client/user_find_deleted_by_email.sql a sign-in with a provider reads only a deleted user (CRD-1, OAC-5)
+organizations/principal_create.sql an insert reads no principal
+organizations/organization_restore.sql a restore reads only a deleted organization (STO-19)
+organizations/organization_count_purge.sql the plan of a purge reads only a deleted organization (STO-19)
+organizations/organization_purge.sql a purge reads only a deleted organization (STO-9, STO-19)
+organizations/organizations_list_deleted.sql the maintenance call lists only deleted organizations (STO-9, STO-19)
