@@ -81,6 +81,8 @@ fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Result<Value, O
     // API-4: a route that needs a session accepts the session cookie or the bearer token.
     let (requires, security) = match route.requires {
         Requirement::Anonymous => ("anonymous", json!([])),
+        // AKY-1: a session or an API key. The scheme `bearer` is the header of each of them.
+        Requirement::Credential => ("credential", session()),
         Requirement::Session => ("session", session()),
         Requirement::FreshSession => ("fresh_session", session()),
         Requirement::FreshSecondFactor => ("fresh_second_factor", session()),
@@ -287,12 +289,18 @@ fn layer_errors(route: &Route, body: bool) -> Vec<(u16, ErrorCode)> {
     // SES-5: the requirement of the route.
     match route.requires {
         Requirement::Anonymous => {}
-        Requirement::Session => errors.push((401, ErrorCode::Unauthenticated)),
+        Requirement::Credential => {
+            errors.push((401, ErrorCode::Unauthenticated));
+            // AKY-1: the callback for the permissions of the user of a key failed.
+            errors.push((503, ErrorCode::Unavailable));
+        }
         Requirement::FreshSession | Requirement::FreshSecondFactor => {
             errors.push((401, ErrorCode::Unauthenticated));
+            errors.push((403, ErrorCode::PermissionDenied));
             errors.push((403, ErrorCode::ReauthenticationRequired));
         }
-        // A permission, or a requirement that this version does not know.
+        // A session, because the route refuses an API key (AKY-1). Also a permission, or a
+        // requirement that this version does not know.
         _ => {
             errors.push((401, ErrorCode::Unauthenticated));
             errors.push((403, ErrorCode::PermissionDenied));
@@ -721,7 +729,11 @@ mod tests {
         assert_eq!(codes(&delete["401"]), json!(["unauthenticated"]));
         assert_eq!(
             codes(&delete["403"]),
-            json!(["reauthentication_required", "origin_not_allowed"])
+            json!([
+                "permission_denied",
+                "reauthentication_required",
+                "origin_not_allowed"
+            ])
         );
         for absent in ["413", "415", "422"] {
             assert_eq!(delete[absent], Value::Null, "{absent}");

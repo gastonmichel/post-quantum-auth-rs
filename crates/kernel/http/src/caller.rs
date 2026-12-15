@@ -1,10 +1,13 @@
 //! The data of the caller, from the headers and the cookies of a request (API-4, API-7, SES-10).
 
+use std::sync::Arc;
+
 use http::header::{AUTHORIZATION, COOKIE, ORIGIN, USER_AGENT};
 use http::request::Parts;
 use http::{HeaderMap, HeaderName};
 use pqauth_codec::cookie::CookieHeader;
 use pqauth_codec::origin::Origin;
+use pqauth_core::contracts::{API_KEY_PREFIX, Bearer};
 use pqauth_core::device::DEVICE_COOKIE;
 use pqauth_core::session::SESSION_COOKIE;
 use pqauth_core::sign_in::{CHALLENGE_COOKIE, OAUTH_FLOW_COOKIE, OAUTH_FLOW_POST_COOKIE};
@@ -46,6 +49,35 @@ impl Incoming {
     }
 }
 
+/// The bearer that the session layer found for the API key of the request (ADP-1, AKY-1).
+///
+/// An auth route under the layer uses it again. Thus the limit of the key counts the request
+/// one time. Only this crate can make the value. The actix-web adapter copies it between the
+/// extensions of the two request types.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct LayerBearer {
+    /// The settings of the layer. A service with other settings does not use the bearer.
+    pub(crate) settings: Arc<Settings>,
+    pub(crate) bearer: Bearer,
+}
+
+impl core::fmt::Debug for LayerBearer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("LayerBearer")
+            .field("bearer", &self.bearer)
+            .finish_non_exhaustive()
+    }
+}
+
+impl LayerBearer {
+    /// Gives the bearer that the layer of the service with `settings` found.
+    pub(crate) fn find(parts: &Parts, settings: &Settings) -> Option<Bearer> {
+        let found = parts.extensions.get::<Self>()?;
+        core::ptr::eq(Arc::as_ptr(&found.settings), settings).then(|| found.bearer.clone())
+    }
+}
+
 /// Gives the text of the header `name`.
 fn header_text<'a>(
     headers: &'a HeaderMap,
@@ -66,7 +98,7 @@ fn malformed() -> AuthError {
 /// The service reads the bearer header first, then the session cookie
 /// (SES-1). It reads the header `X-Pqauth-Challenge` first, then the
 /// challenge cookie (API-7). It reads the bearer header only when the bearer
-/// transport is enabled (API-4).
+/// transport is enabled (API-4). An API key in the same header has no such setting (AKY-1).
 ///
 /// # Errors
 ///
@@ -98,14 +130,20 @@ pub(crate) fn read(
             .map(|value| Secret::new(value.to_owned())))
     };
     let text = |name: &HeaderName| header_text(headers, name);
-    let bearer = match text(&AUTHORIZATION)? {
-        Some(value) if settings.bearer_origins.is_some() => value
-            .split_once(' ')
-            .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
-            .map(|(_, token)| Secret::new(token.trim().to_owned())),
-        _ => None,
-    };
-    let session_cookie = cookie(SESSION_COOKIE)?;
+    let token = text(&AUTHORIZATION)?
+        .and_then(|value| value.split_once(' '))
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+        .map(|(_, token)| token.trim());
+    let secret = |token: &str| Secret::new(token.to_owned());
+    // AKY-1: the prefix sends the credential to the resolver of the API keys. The setting of
+    // the body transport is only for session tokens (API-4).
+    let is_key = |token: &&str| token.starts_with(API_KEY_PREFIX);
+    let api_key = token.filter(is_key).map(secret);
+    let bearer = token
+        .filter(|token| !is_key(token) && settings.bearer_origins.is_some())
+        .map(secret);
+    // A request with a key has no session, also if the browser sends a session cookie.
+    let session_cookie = cookie(SESSION_COOKIE)?.filter(|_| api_key.is_none());
     let cookie_credential = bearer.is_none() && session_cookie.is_some();
     let origin = match headers.get(ORIGIN) {
         None => OriginHeader::Absent,
@@ -133,6 +171,7 @@ pub(crate) fn read(
     Ok(Incoming {
         bearer: bearer.is_some(),
         caller: Caller {
+            api_key,
             credential: bearer.or(session_cookie),
             ..caller
         },

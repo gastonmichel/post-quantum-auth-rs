@@ -8,10 +8,10 @@
 use core::fmt::Write as _;
 
 use pqauth_core::mail::{
-    AccountExists, AdminPasswordReset, ApiKeyExpiring, DeviceConfirmation, EmailChangeApprove,
-    EmailChangeCause, EmailChangeVerify, EmailChanged, ForcedPasswordReset, LinkedProviderChange,
-    LinkedProviderChanged, OrganizationInvitation, PasswordChangeCause, PasswordChanged,
-    PasswordReset, ReauthenticationLink, RecoveryCodeUsed, SecondFactorAttempts,
+    AccountExists, AdminPasswordReset, ApiKeyCreated, ApiKeyExpiring, DeviceConfirmation,
+    EmailChangeApprove, EmailChangeCause, EmailChangeVerify, EmailChanged, ForcedPasswordReset,
+    LinkedProviderChange, LinkedProviderChanged, OrganizationInvitation, PasswordChangeCause,
+    PasswordChanged, PasswordReset, ReauthenticationLink, RecoveryCodeUsed, SecondFactorAttempts,
     SecondFactorChange, SecondFactorChanged, SetPasswordInvitation, SignInLink, SignInLocked,
     Timestamp, VerifyEmail,
 };
@@ -111,6 +111,15 @@ pub fn password_changed(m: &PasswordChanged) -> RenderedEmail {
         m.occurred_at
     );
     text.push_str("\nIf you did not change your password, reset it immediately.\n");
+    // AKY-1: a new password keeps the API keys. Thus the user must examine them.
+    if let Some(count) = m.active_api_keys.filter(|count| *count > 0) {
+        let keys = if count == 1 { "key" } else { "keys" };
+        let _ = write!(
+            text,
+            "\nYour account has {count} active API {keys}. A new password does not stop an API \
+             key. Revoke each key that you do not know.\n"
+        );
+    }
     plain("Your password changed", text)
 }
 
@@ -312,6 +321,22 @@ pub fn api_key_expiring(m: &ApiKeyExpiring) -> RenderedEmail {
         m.key_name, m.key_prefix, m.expires_at
     );
     plain("Your API key expires soon", text)
+}
+
+/// The default text of an [`ApiKeyCreated`] message.
+#[must_use]
+pub fn api_key_created(m: &ApiKeyCreated) -> RenderedEmail {
+    let expiry = m.expires_at.map_or_else(
+        || String::from("The key does not expire."),
+        |at| format!("The key expires at {at} (UTC)."),
+    );
+    let text = format!(
+        "A person created the API key {} ({}) in your account at {} (UTC).\n\n{expiry}\n\n\
+         If you did not create this key, revoke it immediately and reset your password. \
+         A new password does not stop an API key.\n",
+        m.key_name, m.key_prefix, m.occurred_at
+    );
+    plain("An API key was created in your account", text)
 }
 
 /// The default text of a [`LinkedProviderChanged`] message.

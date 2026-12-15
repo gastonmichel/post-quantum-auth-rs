@@ -9,7 +9,9 @@ use std::sync::Arc;
 
 use pqauth_types::{ChallengeId, PrincipalKind, Secret, SessionId, UserId};
 
-pub use crate::bearer::{ActiveKeys, Bearer, KeyOwner, KeyOwnerPolicy, active_key_count};
+pub use crate::bearer::{
+    API_KEY_PREFIX, ActiveKeys, Bearer, KeyOwner, KeyOwnerPolicy, active_key_count,
+};
 use crate::context::Cx;
 use crate::describe::{Describe, Schema};
 use crate::error::AuthError;

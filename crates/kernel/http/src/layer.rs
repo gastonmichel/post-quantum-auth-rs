@@ -11,7 +11,7 @@ use pqauth_core::session::SESSION_COOKIE;
 use pqauth_core::{Cx, Transport};
 use pqauth_types::Secret;
 
-use crate::caller::{self, Incoming};
+use crate::caller::{self, Incoming, LayerBearer};
 use crate::config::Settings;
 use crate::cookies;
 use crate::cross_site;
@@ -35,6 +35,9 @@ pub struct OriginRefused;
 /// the [`ResolvedSession`](pqauth_core::session::ResolvedSession) in the
 /// request extensions. It reads the credential and resolves the session with
 /// the same functions as the auth routes.
+///
+/// For a request with an API key, the layer stores the
+/// [`Bearer`](pqauth_core::contracts::Bearer) and no session (AKY-1).
 #[derive(Clone)]
 pub struct AuthLayer {
     settings: Arc<Settings>,
@@ -152,6 +155,13 @@ where
                         if let Some(session) = cx.session() {
                             refresh_until = session.refresh_cookie_until;
                             parts.extensions.insert(session.clone());
+                        }
+                        if let Some(bearer) = cx.bearer() {
+                            parts.extensions.insert(LayerBearer {
+                                settings: Arc::clone(&settings),
+                                bearer: bearer.clone(),
+                            });
+                            parts.extensions.insert(bearer.clone());
                         }
                     }
                     // The same problem as an auth route: the request fails closed.

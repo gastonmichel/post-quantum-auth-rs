@@ -4,12 +4,17 @@
 //! The kernel does not depend on the access engine (WS-2). Thus it holds a scope as text. The
 //! feature of the API keys parses the text to a permission.
 
+use pqauth_crypto::token::TokenKind;
 use pqauth_types::{ApiKeyId, PrincipalId, PrincipalKind, UserId};
 
 use crate::context::{Caller, Cx};
 use crate::error::AuthError;
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
 use crate::user::User;
+
+/// The prefix of each API key (AKY-1, CRY-5). A binding uses it to find a key in the header
+/// `Authorization`.
+pub const API_KEY_PREFIX: &str = TokenKind::ApiKey.prefix();
 
 /// The bearer of a credential that is not a session (ARC-5, AKY-1).
 ///

@@ -13,11 +13,12 @@ pub mod connector;
 pub mod default_text;
 
 use pqauth_core::mail::{
-    AccountExists, AdminPasswordReset, ApiKeyExpiring, DeliveryError, DeviceConfirmation, Email,
-    EmailChangeApprove, EmailChangeVerify, EmailChanged, ForcedPasswordReset,
-    LinkedProviderChanged, Mailer, MessageId, OrganizationInvitation, OutboundEmail,
-    PasswordChanged, PasswordReset, ReauthenticationLink, RecoveryCodeUsed, SecondFactorAttempts,
-    SecondFactorChanged, SetPasswordInvitation, SignInLink, SignInLocked, VerifyEmail,
+    AccountExists, AdminPasswordReset, ApiKeyCreated, ApiKeyExpiring, DeliveryError,
+    DeviceConfirmation, Email, EmailChangeApprove, EmailChangeVerify, EmailChanged,
+    ForcedPasswordReset, LinkedProviderChanged, Mailer, MessageId, OrganizationInvitation,
+    OutboundEmail, PasswordChanged, PasswordReset, ReauthenticationLink, RecoveryCodeUsed,
+    SecondFactorAttempts, SecondFactorChanged, SetPasswordInvitation, SignInLink, SignInLocked,
+    VerifyEmail,
 };
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
 
@@ -217,6 +218,10 @@ pub trait EmailRenderer: MaybeSend + MaybeSync {
     fn api_key_expiring(&self, m: &ApiKeyExpiring) -> RenderedEmail {
         default_text::api_key_expiring(m)
     }
+    /// Renders an [`ApiKeyCreated`] message.
+    fn api_key_created(&self, m: &ApiKeyCreated) -> RenderedEmail {
+        default_text::api_key_created(m)
+    }
     /// Renders a [`LinkedProviderChanged`] message.
     fn linked_provider_changed(&self, m: &LinkedProviderChanged) -> RenderedEmail {
         default_text::linked_provider_changed(m)
@@ -251,6 +256,7 @@ pub fn render<R: EmailRenderer + ?Sized>(
         OutboundEmail::OrganizationInvitation(m) => renderer.organization_invitation(m),
         OutboundEmail::SetPasswordInvitation(m) => renderer.set_password_invitation(m),
         OutboundEmail::ApiKeyExpiring(m) => renderer.api_key_expiring(m),
+        OutboundEmail::ApiKeyCreated(m) => renderer.api_key_created(m),
         OutboundEmail::LinkedProviderChanged(m) => renderer.linked_provider_changed(m),
         _ => return None,
     })
@@ -302,6 +308,7 @@ impl Envelope {
             OrganizationInvitation,
             SetPasswordInvitation,
             ApiKeyExpiring,
+            ApiKeyCreated,
             LinkedProviderChanged
         );
         Some(Self {
@@ -411,7 +418,7 @@ mod tests {
         }
         subjects.sort_unstable();
         subjects.dedup();
-        assert_eq!(subjects.len(), 20);
+        assert_eq!(subjects.len(), 21);
     }
 
     #[test]
@@ -427,6 +434,7 @@ mod tests {
                     | OutboundEmail::SecondFactorAttempts(_)
                     | OutboundEmail::SignInLocked(_)
                     | OutboundEmail::ApiKeyExpiring(_)
+                    | OutboundEmail::ApiKeyCreated(_)
                     | OutboundEmail::LinkedProviderChanged(_)
             );
             assert_eq!(
@@ -443,6 +451,42 @@ mod tests {
                 message.type_name()
             );
         }
+    }
+
+    #[test]
+    fn aky_1_the_text_of_a_new_password_gives_the_count_of_the_active_keys() {
+        let mut message = one_message_of_each_type()
+            .into_iter()
+            .find_map(|message| match message {
+                OutboundEmail::PasswordChanged(m) => Some(m),
+                _ => None,
+            })
+            .unwrap();
+        let text = |m: &PasswordChanged| DefaultRenderer.password_changed(m).text;
+        assert!(text(&message).contains("2 active API keys"));
+        message.active_api_keys = Some(1);
+        assert!(text(&message).contains("1 active API key."));
+        for none in [None, Some(0)] {
+            message.active_api_keys = none;
+            assert!(!text(&message).contains("API key"));
+        }
+    }
+
+    #[test]
+    fn aky_1_the_text_of_a_new_key_gives_its_name_its_prefix_and_its_expiry() {
+        let mut message = one_message_of_each_type()
+            .into_iter()
+            .find_map(|message| match message {
+                OutboundEmail::ApiKeyCreated(m) => Some(m),
+                _ => None,
+            })
+            .unwrap();
+        let text = DefaultRenderer.api_key_created(&message).text;
+        assert!(text.contains("ci (ab12cd34)"), "{text}");
+        assert!(text.contains("The key expires at 2026-12-"), "{text}");
+        message.expires_at = None;
+        let text = DefaultRenderer.api_key_created(&message).text;
+        assert!(text.contains("The key does not expire."), "{text}");
     }
 
     #[test]

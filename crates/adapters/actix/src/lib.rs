@@ -63,10 +63,13 @@ use actix_web::http::StatusCode;
 use actix_web::http::header::{HeaderMap, HeaderName, HeaderValue, SET_COOKIE};
 use actix_web::web::{self, Bytes};
 use actix_web::{FromRequest, HttpMessage as _, HttpRequest, HttpResponse, ResponseError, Scope};
+use pqauth_core::contracts::Bearer;
 use pqauth_core::route::Requirement;
 use pqauth_core::session::ResolvedSession;
 use pqauth_core::{AuthError, ErrorCode};
-use pqauth_http::{AuthBody, AuthLayer, AuthService, Buffered, OriginRefused, PeerAddress};
+use pqauth_http::{
+    AuthBody, AuthLayer, AuthService, Buffered, LayerBearer, OriginRefused, PeerAddress,
+};
 
 /// Gives the scope that mounts the auth routes under `path` (ADP-4).
 ///
@@ -154,6 +157,10 @@ fn parts(request: &HttpRequest, path: &str) -> Option<http::request::Parts> {
         .or_else(|| request.extensions().get::<PeerAddress>().copied());
     if let Some(peer) = peer {
         parts.extensions.insert(peer);
+    }
+    // AKY-1: an auth route under the middleware uses the bearer of the middleware again.
+    if let Some(found) = request.extensions().get::<LayerBearer>() {
+        parts.extensions.insert(found.clone());
     }
     Some(parts)
 }
@@ -279,10 +286,13 @@ impl FromRequest for Session {
 /// Gives the error of a request with no session (ADP-1, ADP-4).
 ///
 /// A request that failed the cross-site check of the middleware gets
-/// `origin_not_allowed`. Each other request gets `unauthenticated`.
+/// `origin_not_allowed`. A request with an API key gets `permission_denied`, as on an auth
+/// route (AKY-1). Each other request gets `unauthenticated`.
 fn no_session(request: &HttpRequest) -> AuthError {
     let code = if request.extensions().get::<OriginRefused>().is_some() {
         ErrorCode::OriginNotAllowed
+    } else if request.extensions().get::<Bearer>().is_some() {
+        ErrorCode::PermissionDenied
     } else {
         ErrorCode::Unauthenticated
     };
@@ -458,6 +468,14 @@ where
             // Only the result of this probe stays in the extensions (ADP-1).
             request.extensions_mut().remove::<ResolvedSession>();
             request.extensions_mut().remove::<OriginRefused>();
+            request.extensions_mut().remove::<Bearer>();
+            request.extensions_mut().remove::<LayerBearer>();
+            if let Some(found) = head.extensions.get::<LayerBearer>() {
+                request.extensions_mut().insert(found.clone());
+            }
+            if let Some(bearer) = head.extensions.get::<Bearer>() {
+                request.extensions_mut().insert(bearer.clone());
+            }
             if let Some(session) = head.extensions.get::<ResolvedSession>() {
                 request.extensions_mut().insert(session.clone());
             }
