@@ -1,0 +1,182 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds the email code of a step-up by its session, with its challenge, in one statement with\n-- joins (TFA-6, SES-5, STO-15). It also gives a code that a caller consumed and a code that\n-- expired. No row if the user is deleted (STO-19, STO-20).\n-- Parameters: ? the session.\nSELECT\n    c.id, c.purpose, c.user_id, c.secret_digest, c.attempts, c.max_attempts, c.created_at,\n    c.expires_at, c.consumed_at, c.denied_after_sign_in, f.email_normalized, f.code_mac,\n    f.code_key_version, f.expires_at AS code_expires_at\nFROM pqauth_second_factor_codes AS f\nJOIN pqauth_challenges AS c ON c.id = f.challenge_id\nJOIN pqauth_principals AS pr ON pr.id = c.user_id\nWHERE f.session_id = ?\n    AND pr.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "purpose",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "purpose"
+          }
+        }
+      },
+      {
+        "name": "user_id",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "name": "secret_digest",
+        "ordinal": 3,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "secret_digest"
+          }
+        }
+      },
+      {
+        "name": "attempts",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "name": "max_attempts",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "max_attempts"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "expires_at",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "name": "consumed_at",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "consumed_at"
+          }
+        }
+      },
+      {
+        "name": "denied_after_sign_in",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "denied_after_sign_in"
+          }
+        }
+      },
+      {
+        "name": "email_normalized",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_second_factor_codes",
+            "name": "email_normalized"
+          }
+        }
+      },
+      {
+        "name": "code_mac",
+        "ordinal": 11,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "pqauth_second_factor_codes",
+            "name": "code_mac"
+          }
+        }
+      },
+      {
+        "name": "code_key_version",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_second_factor_codes",
+            "name": "code_key_version"
+          }
+        }
+      },
+      {
+        "name": "code_expires_at",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_second_factor_codes",
+            "name": "expires_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "cbefa670b91ae09ccb1510ff51ff57a8746fd7d4156b2f8b9a87caf20a11b0e3"
+}

@@ -286,6 +286,8 @@ pub trait KeyUse: MaybeSend + MaybeSync {
 /// A user who passed a first factor (ARC-5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
+// Each flag is an independent fact of the sign-in.
+#[allow(clippy::struct_excessive_bools)]
 pub struct Authenticated {
     /// The user.
     pub user_id: UserId,

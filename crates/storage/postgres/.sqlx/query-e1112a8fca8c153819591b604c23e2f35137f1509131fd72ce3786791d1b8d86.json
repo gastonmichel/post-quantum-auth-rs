@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes the email code of a challenge, or replaces its earlier code (TFA-6, STO-12).\n-- The batch of replace_sign_in_code and the batch of replace_step_up_code run it last.\n-- Parameters: $1 the challenge, $2 the session of a step-up or null, $3 the lowercase\n-- address, $4 the MAC of the code, $5 its root key version, $6 the expiry.\nINSERT INTO pqauth_second_factor_codes (\n    challenge_id, session_id, email_normalized, code_mac, code_key_version, expires_at\n)\nVALUES ($1, $2, $3, $4, $5, $6)\nON CONFLICT (challenge_id) DO UPDATE\nSET email_normalized = excluded.email_normalized,\n    code_mac = excluded.code_mac,\n    code_key_version = excluded.code_key_version,\n    expires_at = excluded.expires_at\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Bytea",
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e1112a8fca8c153819591b604c23e2f35137f1509131fd72ce3786791d1b8d86"
+}

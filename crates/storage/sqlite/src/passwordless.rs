@@ -6,7 +6,9 @@ use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows};
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
 use pqauth_crypto::mac::Tag;
-use pqauth_passwordless::store::{Handoff, OpenHandoff, PasswordlessStore, PendingEmailSignIn};
+use pqauth_passwordless::store::{
+    Handoff, OpenHandoff, PasswordlessStore, PendingEmailSignIn, StoredCode,
+};
 use pqauth_store_sql::rules::{
     method_from_text, normalized_email, purpose_from_text, strength_from_text,
 };
@@ -339,19 +341,8 @@ impl PasswordlessStore for SqliteStore {
                 return Err(StoreError::Constraint);
             };
             let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-            let now = challenge.created_at.unix_micros();
-            let row = sqlx::query_file!(
-                "sql/passwordless/step_up_source_find.sql",
-                text(session),
-                text(user),
-                normalized_email(email),
-                now,
-                now,
-            )
-            .fetch_optional(&mut *transaction)
-            .await
-            .map_err(|e| store_error(&e))?;
-            if row.is_none() {
+            let now = challenge.created_at;
+            if !step_up_is_valid(&mut transaction, session, user, email, now).await? {
                 return Ok(false);
             }
             sqlx::query_file!("sql/passwordless/step_up_delete_earlier.sql", text(session))
@@ -424,6 +415,176 @@ impl PasswordlessStore for SqliteStore {
             Ok(true)
         })
     }
+
+    fn replace_sign_in_code<'a>(
+        &'a self,
+        challenge: ChallengeId,
+        user: UserId,
+        code: &'a StoredCode,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        Box::pin(async move {
+            // One batch (TFA-6, STO-3): examine the challenge and the address of its user, then
+            // write the code.
+            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
+            let row = sqlx::query_file!(
+                "sql/passwordless/second_factor_code_source_find.sql",
+                text(challenge),
+                text(user),
+                normalized_email(&code.email),
+                now.unix_micros(),
+            )
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            if row.is_none() {
+                return Ok(false);
+            }
+            write_code(&mut transaction, challenge, None, code).await?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(true)
+        })
+    }
+
+    fn find_sign_in_code(
+        &self,
+        challenge: ChallengeId,
+    ) -> BoxFuture<'_, Result<Option<StoredCode>, StoreError>> {
+        Box::pin(async move {
+            let row = sqlx::query_file!(
+                "sql/passwordless/second_factor_code_find.sql",
+                text(challenge)
+            )
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            row.map(|row| {
+                Ok(StoredCode {
+                    email: Email::new(row.email_normalized),
+                    code: tag(&row.code_mac, row.code_key_version)?,
+                    expires_at: timestamp(row.expires_at)?,
+                })
+            })
+            .transpose()
+        })
+    }
+
+    fn replace_step_up_code<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        session: SessionId,
+        code: &'a StoredCode,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        Box::pin(async move {
+            // One batch (TFA-6, SES-5, STO-3): examine the session and the address of its user,
+            // delete the earlier code, then write the challenge and the flow row.
+            let Some(user) = challenge.user_id else {
+                return Err(StoreError::Constraint);
+            };
+            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
+            let now = challenge.created_at;
+            if !step_up_is_valid(&mut transaction, session, user, &code.email, now).await? {
+                return Ok(false);
+            }
+            sqlx::query_file!(
+                "sql/passwordless/step_up_code_delete_earlier.sql",
+                text(session)
+            )
+            .execute(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            insert_challenge(&mut *transaction, challenge).await?;
+            write_code(&mut transaction, challenge.id, Some(session), code).await?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(true)
+        })
+    }
+
+    fn find_step_up_code(
+        &self,
+        session: SessionId,
+    ) -> BoxFuture<'_, Result<Option<(Challenge, StoredCode)>, StoreError>> {
+        Box::pin(async move {
+            let row = sqlx::query_file!("sql/passwordless/step_up_code_find.sql", text(session))
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| store_error(&e))?;
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            let code = StoredCode {
+                email: Email::new(row.email_normalized),
+                code: tag(&row.code_mac, row.code_key_version)?,
+                expires_at: timestamp(row.code_expires_at)?,
+            };
+            let challenge = Challenge {
+                id: id(&row.id)?,
+                purpose: purpose_from_text(&row.purpose)?,
+                user_id: row.user_id.as_deref().map(id).transpose()?,
+                secret_digest: row.secret_digest.as_deref().map(digest).transpose()?,
+                attempts: count(row.attempts)?,
+                max_attempts: count(row.max_attempts)?,
+                created_at: timestamp(row.created_at)?,
+                expires_at: timestamp(row.expires_at)?,
+                consumed_at: optional_timestamp(row.consumed_at)?,
+                denied_after_sign_in: row.denied_after_sign_in.map(flag).transpose()?,
+            };
+            Ok(Some((challenge, code)))
+        })
+    }
+}
+
+/// Gives `true` if `session` is a valid session of `user` at `now`, and if `email` is the
+/// verified address of the user (SES-5, TFA-6). The transaction of the caller holds the
+/// write lock.
+async fn step_up_is_valid(
+    connection: &mut sqlx::SqliteConnection,
+    session: SessionId,
+    user: UserId,
+    email: &Email,
+    now: Timestamp,
+) -> Result<bool, StoreError> {
+    let now = now.unix_micros();
+    let row = sqlx::query_file!(
+        "sql/passwordless/step_up_source_find.sql",
+        text(session),
+        text(user),
+        normalized_email(email),
+        now,
+        now,
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(|e| store_error(&e))?;
+    Ok(row.is_some())
+}
+
+/// Writes the email code of `challenge`, in the transaction of the caller (TFA-6).
+async fn write_code(
+    connection: &mut sqlx::SqliteConnection,
+    challenge: ChallengeId,
+    session: Option<SessionId>,
+    code: &StoredCode,
+) -> Result<(), StoreError> {
+    sqlx::query_file!(
+        "sql/passwordless/second_factor_code_write.sql",
+        text(challenge),
+        session.map(text),
+        normalized_email(&code.email),
+        code.code.as_bytes().as_slice(),
+        i64::from(code.code.version()),
+        code.expires_at.unix_micros(),
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(|e| store_error(&e))?;
+    Ok(())
+}
+
+/// Reads the MAC of a code with its root key version (CRY-7).
+fn tag(mac: &[u8], version: i64) -> Result<Tag, StoreError> {
+    let bytes = <[u8; 32]>::try_from(mac).map_err(|_| StoreError::InvalidRow)?;
+    Ok(Tag::new(count(version)?, bytes))
 }
 
 /// Gives `true` if `source` is a valid session of `user` at `now` (PWL-7, SES-2, STO-19).
@@ -479,4 +640,18 @@ pub(crate) async fn count_purge_step_ups(
         .fetch_one(&store.pool)
         .await
         .map_err(|e| store_error(&e))
+}
+
+/// Counts the email code rows of `user` for the plan of a purge (TFA-6, STO-2, STO-19).
+pub(crate) async fn count_purge_codes(
+    store: &SqliteStore,
+    user: UserId,
+) -> Result<i64, StoreError> {
+    sqlx::query_file_scalar!(
+        "sql/passwordless/second_factor_code_count_purge.sql",
+        text(user)
+    )
+    .fetch_one(&store.pool)
+    .await
+    .map_err(|e| store_error(&e))
 }

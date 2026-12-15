@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the email code rows that a purge of a user removes (TFA-6, STO-2, STO-19). A row\n-- belongs to the user of its challenge. The kernel statement user_count_purge.sql first\n-- finds the deleted user.\n-- Parameters: $1 the identifier of the user.\nSELECT count(*) AS \"codes!\"\nFROM pqauth_second_factor_codes AS f\nJOIN pqauth_challenges AS c ON c.id = f.challenge_id\nWHERE c.user_id = $1\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "codes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c74c74a20e246c0d50a851619de6b682284b82d5a50d6e0a7025cb5e11904e64"
+}

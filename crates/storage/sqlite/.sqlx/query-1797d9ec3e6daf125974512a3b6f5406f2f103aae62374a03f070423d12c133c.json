@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the email code rows that a purge of a user removes (TFA-6, STO-2, STO-19). A row\n-- belongs to the user of its challenge. The kernel statement user_count_purge.sql first\n-- finds the deleted user.\n-- Parameters: ? the identifier of the user.\nSELECT count(*) AS \"codes!: i64\"\nFROM pqauth_second_factor_codes AS f\nJOIN pqauth_challenges AS c ON c.id = f.challenge_id\nWHERE c.user_id = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "codes!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1797d9ec3e6daf125974512a3b6f5406f2f103aae62374a03f070423d12c133c"
+}
