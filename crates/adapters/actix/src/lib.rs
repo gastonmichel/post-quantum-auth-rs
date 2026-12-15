@@ -89,7 +89,16 @@ async fn forward(
     request: &HttpRequest,
     payload: web::Payload,
 ) -> HttpResponse {
-    let Some(parts) = parts(request, request.match_info().unprocessed()) else {
+    let Some(path) = unprefixed(request) else {
+        // The prefix of the raw path is not the prefix of the scope (ADP-4).
+        let parts = parts(request, request.path());
+        let error = AuthError::new(ErrorCode::NotFound);
+        return parts.map_or_else(
+            || HttpResponse::BadRequest().finish(),
+            |parts| respond(service.problem(&parts, &error)),
+        );
+    };
+    let Some(parts) = parts(request, path) else {
         return HttpResponse::BadRequest().finish();
     };
     let body = match payload.to_bytes_limited(service.body_limit()).await {
@@ -103,6 +112,20 @@ async fn forward(
     };
     let request = http::Request::from_parts(parts, Buffered::from(body));
     respond(service.handle(request).await)
+}
+
+/// Gives the raw path of `request` after the prefix of the scope (ADP-4).
+///
+/// actix-web matches the scope on a path with decoded escapes. The kernel
+/// matches its routes on the raw path, as with the axum adapter. Thus the
+/// function removes the decoded prefix from the raw path. If the raw path does
+/// not start with this literal prefix, the function gives `None`.
+fn unprefixed(request: &HttpRequest) -> Option<&str> {
+    let info = request.match_info();
+    let decoded = info.as_str();
+    let prefix = decoded.get(..decoded.len().checked_sub(info.unprocessed().len())?)?;
+    let rest = request.path().strip_prefix(prefix)?;
+    (rest.is_empty() || rest.starts_with('/')).then_some(rest)
 }
 
 /// Converts the head of `request` to the `http` types, with the path `path` (ADP-4).

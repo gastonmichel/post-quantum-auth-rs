@@ -523,3 +523,49 @@ fn adp_4_the_scope_stops_at_a_payload_that_is_larger_than_the_body_limit_of_the_
     let (status, _, _) = send!(scope(), post(limit));
     assert_ne!(status, 413);
 }
+
+#[test]
+fn adp_4_the_scope_gives_the_raw_path_and_the_raw_query_to_the_service() {
+    let world = World::new(ClientAddressSource::Socket);
+    let scope = || App::new().service(pqauth_actix::scope("/auth", world.service.clone()));
+    for path in [
+        "/v1/devices%3Fextra",
+        "/v1/devices%23extra",
+        "/v1/%64evices",
+        "/v1/devices?extra=%3F",
+    ] {
+        let expected = route(&world, path);
+        assert_eq!(
+            send!(scope(), request(&format!("/auth{path}"))),
+            expected,
+            "{path}"
+        );
+    }
+    assert_eq!(code(&route(&world, "/v1/%64evices").2), "not_found");
+}
+
+#[test]
+fn adp_4_a_nested_scope_and_a_scope_at_the_root_give_the_raw_path_to_the_service() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/v1/%64evices");
+    assert_eq!(code(&expected.2), "not_found");
+    let nested = App::new()
+        .service(web::scope("/api").service(pqauth_actix::scope("/auth", world.service.clone())));
+    assert_eq!(send!(nested, request("/api/auth/v1/%64evices")), expected);
+    let root = App::new().service(pqauth_actix::scope("", world.service.clone()));
+    assert_eq!(send!(root, request("/v1/%64evices")), expected);
+    let root = App::new().service(pqauth_actix::scope("", world.service.clone()));
+    assert_eq!(
+        send!(root, request("/v1/devices")),
+        route(&world, "/v1/devices")
+    );
+}
+
+#[test]
+fn adp_4_a_scope_prefix_with_an_escape_gives_the_response_of_a_route_that_does_not_exist() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/no-such-route");
+    assert_eq!(code(&expected.2), "not_found");
+    let scope = App::new().service(pqauth_actix::scope("/auth", world.service.clone()));
+    assert_eq!(send!(scope, request("/%61uth/v1/devices")), expected);
+}
