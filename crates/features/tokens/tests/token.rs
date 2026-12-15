@@ -16,11 +16,15 @@ use http::Method;
 use pqauth_core::events::EventKind;
 use pqauth_core::limits::LimitScope;
 use pqauth_core::ports::{BoxFuture, Counted, KeyValue, KvError};
-use pqauth_core::session::{AuthMethod, SessionStore as _};
+use pqauth_core::session::{
+    AuthMethod, MethodRecord, Session, SessionRows, SessionStore as _, Strength,
+};
 use pqauth_core::user::UserStore as _;
 use pqauth_core::{Cx, ErrorCode};
+use pqauth_crypto::token::{self, TokenKind};
 use pqauth_jose::JoseError;
-use pqauth_testkit::{MemoryKeyValue, TestPorts, now_or_never};
+use pqauth_testkit::{FakeEntropy, MemoryKeyValue, TestPorts, now_or_never};
+use pqauth_tokens::store::TokenStore as _;
 use pqauth_tokens::{ClaimsError, ClaimsProvider, ClaimsRequest, REGISTERED_CLAIMS};
 use serde_json::{Map, Value, json};
 use world::{
@@ -401,6 +405,94 @@ fn tok_1_a_claims_callback_that_fails_gives_no_token() {
         let response = client.ask(&world, API);
         assert_eq!(problem(&response), (503, "hook_unavailable".into()));
     }
+}
+
+/// A change that occurs while the callback operates.
+type Change = fn(&TestPorts, &ClaimsRequest<'_>);
+
+/// A callback that does a change in the store or in the clock, and then gives no claim.
+struct Changing(TestPorts, Change);
+
+impl ClaimsProvider for Changing {
+    fn claims<'a>(
+        &'a self,
+        request: &'a ClaimsRequest<'a>,
+    ) -> BoxFuture<'a, Result<Map<String, Value>, ClaimsError>> {
+        Box::pin(async move {
+            (self.1)(&self.0, request);
+            Ok(Map::new())
+        })
+    }
+}
+
+fn with_change(change: Change) -> World {
+    let ports = TestPorts::new();
+    let mut config = config();
+    config.claims = Some(Arc::new(Changing(ports.clone(), change)));
+    World::instance(ports, 1, config, |builder| builder)
+}
+
+#[test]
+fn tok_1_a_session_that_is_revoked_during_the_claims_callback_gives_no_token() {
+    let world = with_change(|ports, request| {
+        let deleted = now_or_never(ports.store.delete_sessions(request.user.id, None));
+        assert_eq!(deleted.unwrap().unwrap(), [request.session.id]);
+    });
+    let response = world.client(1).ask(&world, API);
+    assert_eq!(problem(&response), (401, "unauthenticated".into()));
+}
+
+#[test]
+fn tok_1_a_session_that_expires_during_the_claims_callback_gives_no_token() {
+    let world = with_change(|ports, _| ports.clock.advance(Duration::from_hours(100 * 24)));
+    let response = world.client(1).ask(&world, API);
+    assert_eq!(problem(&response), (401, "unauthenticated".into()));
+}
+
+#[test]
+fn tok_1_a_key_that_is_revoked_during_the_claims_callback_does_not_sign() {
+    let world = with_change(|ports, request| {
+        let store = &ports.store;
+        let keys = now_or_never(store.list_live_signing_keys());
+        let kid = &keys.unwrap().unwrap()[0].kid;
+        let revoked = now_or_never(store.revoke_signing_key(kid, request.session.created_at));
+        assert!(revoked.unwrap().unwrap());
+    });
+    let token = world.client(1).token(&world);
+    world.verify(&token).unwrap();
+    assert_eq!(world.kids(), [kid_of(&token)]);
+    let keys = now_or_never(world.tokens().keys()).unwrap().unwrap();
+    assert_eq!(keys.len(), 2);
+}
+
+#[test]
+fn tok_1_amr_and_acr_come_from_the_session_after_the_claims_callback() {
+    let world = with_change(|ports, request| {
+        let method = |method| MethodRecord {
+            method,
+            strength: Strength::Symmetric,
+            at: request.session.created_at,
+        };
+        let secret = token::generate(TokenKind::Session, &FakeEntropy::with_seed(77)).unwrap();
+        let rows = SessionRows {
+            session: Session {
+                assurance: 2,
+                ..request.session.clone()
+            },
+            token_digest: token::digest(&secret),
+            methods: vec![method(AuthMethod::Password), method(AuthMethod::Totp)],
+        };
+        now_or_never(ports.store.delete_sessions(request.user.id, None))
+            .unwrap()
+            .unwrap();
+        now_or_never(ports.store.create_session(&rows))
+            .unwrap()
+            .unwrap();
+    });
+    let client = world.client_with(1, &[AuthMethod::Password], 1);
+    let claims = world.verify(&client.token(&world)).unwrap();
+    assert_eq!(claims["acr"], "2");
+    assert_eq!(claims["amr"], json!(["pwd", "otp"]));
 }
 
 /// A callback that never answers.

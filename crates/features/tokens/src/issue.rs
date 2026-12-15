@@ -10,6 +10,7 @@ use pqauth_core::feature::RawReply;
 use pqauth_core::limits::{forget_token, limit_token};
 use pqauth_core::operation::{Effects, Operation, OperationId, Reply};
 use pqauth_core::route::Requirement;
+use pqauth_core::session::SessionWithMethods;
 use pqauth_core::sessions::require;
 use pqauth_core::{Auth, AuthError, Cx, ErrorCode};
 use pqauth_jose::jws::{MAX_TOKEN_LEN, Unsigned};
@@ -136,8 +137,9 @@ pub(crate) async fn create_token(
     input: TokenInput,
 ) -> Result<Reply<TokenOutput>, AuthError> {
     require(cx, Requirement::Session)?;
-    let unauthenticated = || AuthError::new(ErrorCode::Unauthenticated);
-    let resolved = cx.session().ok_or_else(unauthenticated)?;
+    let resolved = cx
+        .session()
+        .ok_or_else(|| AuthError::new(ErrorCode::Unauthenticated))?;
     // The error does not contain the value of the client.
     let audience = keys
         .config
@@ -146,12 +148,7 @@ pub(crate) async fn create_token(
     let (user, session) = (&resolved.user, &resolved.session);
     // This read also makes sure that no one revoked the session or deleted the user after the
     // start of the request.
-    let at = now(cx.auth())?;
-    let sessions = cx.auth().store().list_sessions(user.id, at).await?;
-    let (session, methods) = sessions
-        .into_iter()
-        .find(|(other, _)| other.id == session.id)
-        .ok_or_else(unauthenticated)?;
+    let first = live_session(cx, user.id, session.id).await?;
 
     let key = keys.active(cx).await?;
     // The name contains the key. Thus a client gets a token of the new key at once after an
@@ -161,11 +158,22 @@ pub(crate) async fn create_token(
 
     let request = ClaimsRequest {
         user,
-        session: &session,
+        session: &first.0,
         audience: &audience.id,
     };
     let result = async {
         let mut claims = application_claims(cx, &keys.config, &request).await?;
+        // The session and the key can change while the callback operates (TOK-1).
+        let last = if keys.config.claims.is_some() {
+            let session = live_session(cx, user.id, session.id).await?;
+            Some((session, keys.active(cx).await?))
+        } else {
+            None
+        };
+        let ((session, methods), key) = match &last {
+            Some((session, key)) => (session, key),
+            None => (&first, &key),
+        };
         claims.extend(session_claims(
             user.id,
             session.id,
@@ -173,7 +181,7 @@ pub(crate) async fn create_token(
             amr(methods.iter().map(|record| record.method)),
             session.assurance,
         ));
-        sign(cx, keys, &key, ACCESS_TOKEN_TYPE, audience.lifetime, claims).await
+        sign(cx, keys, key, ACCESS_TOKEN_TYPE, audience.lifetime, claims).await
     }
     .await;
     match result {
@@ -186,6 +194,20 @@ pub(crate) async fn create_token(
             Err(error)
         }
     }
+}
+
+/// Reads the session `id` of `user` and its methods. Gives `unauthenticated` if it ended.
+async fn live_session(
+    cx: &Cx<'_>,
+    user: UserId,
+    id: SessionId,
+) -> Result<SessionWithMethods, AuthError> {
+    let at = now(cx.auth())?;
+    let sessions = cx.auth().store().list_sessions(user, at).await?;
+    sessions
+        .into_iter()
+        .find(|(session, _)| session.id == id)
+        .ok_or_else(|| AuthError::new(ErrorCode::Unauthenticated))
 }
 
 /// Calls the callback of the application, with the time limit of the hooks (TOK-1, ARC-8).
