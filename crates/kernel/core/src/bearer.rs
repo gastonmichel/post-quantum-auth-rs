@@ -1,0 +1,158 @@
+//! The bearer of a credential that is not a session, and the contracts of the API keys
+//! (ARC-5, AKY-1, AKY-3).
+//!
+//! The kernel does not depend on the access engine (WS-2). Thus it holds a scope as text. The
+//! feature of the API keys parses the text to a permission.
+
+use pqauth_types::{ApiKeyId, PrincipalId, PrincipalKind, UserId};
+
+use crate::context::{Caller, Cx};
+use crate::error::AuthError;
+use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
+use crate::user::User;
+
+/// The bearer of a credential that is not a session (ARC-5, AKY-1).
+///
+/// A request with a bearer has no session, and a bearer never becomes a session. Thus a route
+/// that must have a session refuses it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Bearer {
+    /// An API key (AKY-1). Each kind of owner has this variant (AKY-3).
+    ApiKey {
+        /// The identifier of the key. It is not a secret.
+        key_id: ApiKeyId,
+        /// The owner of the key. A route that must have a user examines the kind.
+        owner: KeyOwner,
+        /// What the key can do in this request: `resource:action` text.
+        ///
+        /// For a key of a user, the list has only the scopes that the user also has at the
+        /// time of the request.
+        scopes: Vec<String>,
+    },
+}
+
+/// The principal that owns an API key (AKY-3, STO-20).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyOwner {
+    /// The identifier of the principal.
+    pub id: PrincipalId,
+    /// The kind of the principal.
+    pub kind: PrincipalKind,
+}
+
+impl KeyOwner {
+    /// Gives the user of an owner of the kind `user`, or `None` for each other kind.
+    #[must_use]
+    pub fn user(&self) -> Option<UserId> {
+        if self.kind != PrincipalKind::USER {
+            return None;
+        }
+        // The identifier of a user is the identifier of its principal (STO-20).
+        self.id.to_string().parse().ok()
+    }
+}
+
+impl From<UserId> for KeyOwner {
+    fn from(user: UserId) -> Self {
+        Self {
+            id: user.into(),
+            kind: PrincipalKind::USER,
+        }
+    }
+}
+
+/// The rules for the API keys of one kind of principal (ARC-5, AKY-3).
+///
+/// The feature that owns the kind registers this contract. If no feature registers a policy
+/// for a kind, a principal of that kind cannot have a key.
+pub trait KeyOwnerPolicy: MaybeSend + MaybeSync {
+    /// Gives the kind of principal that this policy is for.
+    fn kind(&self) -> PrincipalKind;
+
+    /// Gives `true` if the user `caller`, who has a session, can manage the keys of `owner`.
+    ///
+    /// For `false`, the caller gets the same `not_found` as for an unknown principal.
+    fn can_manage<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        caller: UserId,
+        owner: &'a KeyOwner,
+    ) -> BoxFuture<'a, Result<bool, AuthError>>;
+
+    /// Gives the scopes of `scopes` that `caller` can give to a key of `owner`.
+    fn grantable<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        caller: UserId,
+        owner: &'a KeyOwner,
+        scopes: &'a [String],
+    ) -> BoxFuture<'a, Result<Vec<String>, AuthError>>;
+
+    /// Gives the scopes of `scopes` that a key of `owner` has at the time of a request.
+    ///
+    /// The feature calls this function for each request with a key. A policy whose scopes are
+    /// fixed at the creation of the key gives `scopes` back.
+    fn effective<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        owner: &'a KeyOwner,
+        scopes: &'a [String],
+    ) -> BoxFuture<'a, Result<Vec<String>, AuthError>>;
+
+    /// Gives the users who get the notice that a key of `owner` expires soon.
+    ///
+    /// `created_by` is the user who made the key, if that user is not purged.
+    fn notice_recipients<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        owner: &'a KeyOwner,
+        created_by: Option<UserId>,
+    ) -> BoxFuture<'a, Result<Vec<User>, AuthError>>;
+}
+
+/// The count of the active API keys of a user (AKY-1, ADP-20).
+///
+/// The feature of the API keys registers this contract. The notice `PasswordChanged` gives
+/// the count, because a new password keeps the keys.
+pub trait ActiveKeys: MaybeSend + MaybeSync {
+    /// Gives the count of the keys of `user` that are not expired.
+    fn count_active_keys<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<u64, AuthError>>;
+}
+
+/// Gives the count of the active API keys of `user` for the notice `PasswordChanged` (AKY-1).
+///
+/// Gives `None` with no feature of the API keys, and also if the count fails. Then the notice
+/// goes out with no count.
+pub async fn active_key_count(cx: &Cx<'_>, user: UserId) -> Option<u64> {
+    let keys = cx.auth().contracts().active_keys()?;
+    keys.count_active_keys(cx, user).await.ok()
+}
+
+/// Finds the bearer of the API key of `caller`, and makes the context of the call (AKY-1).
+///
+/// The context has no session, also if the caller sends a session cookie. With no resolver
+/// that knows the key, the request is anonymous.
+pub(crate) async fn resolve_bearer(
+    auth: &crate::auth::Auth,
+    mut caller: Caller,
+) -> Result<Cx<'_>, AuthError> {
+    // A key and a session never come together. Thus no later code can read the session
+    // credential of a request with a key.
+    caller.credential = None;
+    let cx = Cx::new(auth, caller);
+    let mut bearer = None;
+    if let Some(key) = &cx.caller().api_key {
+        for resolver in auth.contracts().credential_resolvers() {
+            bearer = resolver.resolve(&cx, key.expose_secret()).await?;
+            if bearer.is_some() {
+                break;
+            }
+        }
+    }
+    Ok(cx.and_bearer(bearer))
+}

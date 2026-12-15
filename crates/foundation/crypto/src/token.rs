@@ -32,10 +32,8 @@ pub enum TokenKind {
     /// A one-time link or code token (email verification, password reset,
     /// magic link): `pqc_`.
     OneTime,
-    /// An API key of a user: `pqk_`.
-    UserApiKey,
-    /// An API key of an organization (AKY-3): `pqo_`.
-    OrganizationApiKey,
+    /// An API key. Each kind of owner has this kind (AKY-1, AKY-3): `pqk_`.
+    ApiKey,
     /// A known-device token (SES-10): `pqd_`.
     KnownDevice,
     /// An opaque OAuth access token: `pqa_`.
@@ -46,11 +44,10 @@ pub enum TokenKind {
 
 impl TokenKind {
     /// All kinds, in the sequence of the table of CRY-5.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::Session,
         Self::OneTime,
-        Self::UserApiKey,
-        Self::OrganizationApiKey,
+        Self::ApiKey,
         Self::KnownDevice,
         Self::OAuthAccess,
         Self::OAuthRefresh,
@@ -62,8 +59,7 @@ impl TokenKind {
         match self {
             Self::Session => "pqs_",
             Self::OneTime => "pqc_",
-            Self::UserApiKey => "pqk_",
-            Self::OrganizationApiKey => "pqo_",
+            Self::ApiKey => "pqk_",
             Self::KnownDevice => "pqd_",
             Self::OAuthAccess => "pqa_",
             Self::OAuthRefresh => "pqr_",
@@ -198,10 +194,7 @@ mod tests {
     #[test]
     fn cry_5_each_kind_has_the_prefix_of_the_table() {
         let prefixes: Vec<_> = TokenKind::ALL.iter().map(|kind| kind.prefix()).collect();
-        assert_eq!(
-            prefixes,
-            ["pqs_", "pqc_", "pqk_", "pqo_", "pqd_", "pqa_", "pqr_"]
-        );
+        assert_eq!(prefixes, ["pqs_", "pqc_", "pqk_", "pqd_", "pqa_", "pqr_"]);
     }
 
     #[test]
@@ -234,7 +227,7 @@ mod tests {
     /// text.
     #[test]
     fn cry_5_the_digest_is_sha_256_of_the_32_decoded_bytes() {
-        let token = generate(TokenKind::UserApiKey, &Fixed(0xfb)).unwrap();
+        let token = generate(TokenKind::ApiKey, &Fixed(0xfb)).unwrap();
         assert_eq!(
             digest(&token).as_bytes().to_vec(),
             hex("456a04986c2572de19b058ef2ef20b0077017bcdb15819af052eb9d5d9b8e504")

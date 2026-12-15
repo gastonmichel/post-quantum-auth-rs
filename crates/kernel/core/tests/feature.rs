@@ -11,7 +11,7 @@ mod support;
 use std::sync::Arc;
 
 use pqauth_core::contracts::{Authenticated, GateDecision, KernelEvent};
-use pqauth_core::feature::RawInput;
+use pqauth_core::feature::{FeatureId, RawInput};
 use pqauth_core::{Caller, Cx};
 use pqauth_testkit::{TestPorts, fixtures, now_or_never};
 use support::{EventLog, GateFeature, MailFeature, Ping};
@@ -49,8 +49,6 @@ fn arc_4_the_kernel_calls_the_operation_of_a_feature_with_a_context() {
 
 #[test]
 fn arc_4_each_feature_id_has_its_own_namespace() {
-    use pqauth_core::feature::FeatureId;
-
     let mut names: Vec<&str> = FeatureId::ALL.iter().map(|id| id.as_str()).collect();
     assert_eq!(FeatureId::Credentials.as_str(), "credentials");
     assert_eq!(FeatureId::TwoFactor.as_str(), "two_factor");
@@ -88,4 +86,11 @@ fn arc_5_the_builder_collects_the_contracts_that_each_feature_registers() {
         .unwrap()
         .unwrap();
     assert_eq!(log.0.lock().unwrap().as_slice(), [event]);
+}
+
+#[test]
+fn aky_3_the_keys_of_each_kind_of_owner_have_one_feature_identity() {
+    let names = FeatureId::ALL.iter().map(|id| id.as_str());
+    let keys: Vec<&str> = names.filter(|name| name.contains("api_keys")).collect();
+    assert_eq!(keys, ["api_keys"]);
 }

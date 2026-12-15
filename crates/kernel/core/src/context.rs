@@ -9,6 +9,7 @@ use pqauth_codec::origin::Origin;
 use pqauth_types::Secret;
 
 use crate::auth::Auth;
+use crate::bearer::Bearer;
 use crate::session::ResolvedSession;
 
 /// The context of an operation call: the caller, the resolved session, the ports and the configuration (ARC-1).
@@ -16,6 +17,7 @@ pub struct Cx<'a> {
     auth: &'a Auth,
     caller: Caller,
     session: Option<ResolvedSession>,
+    bearer: Option<Bearer>,
     system: bool,
 }
 
@@ -29,6 +31,7 @@ impl<'a> Cx<'a> {
             auth,
             caller,
             session: None,
+            bearer: None,
             system: false,
         }
     }
@@ -43,6 +46,7 @@ impl<'a> Cx<'a> {
             auth,
             caller: Caller::default(),
             session: None,
+            bearer: None,
             system: true,
         }
     }
@@ -57,14 +61,38 @@ impl<'a> Cx<'a> {
             auth,
             caller,
             session,
+            bearer: None,
             system: false,
         }
+    }
+
+    /// Makes the context of a call from `caller` on `auth`, with a bearer that [`Cx::resolve`]
+    /// found before (AKY-1). The context has no session.
+    ///
+    /// A binding uses this function when it resolved the API key one time for the request.
+    /// Thus the limit of the key counts the request one time.
+    #[must_use]
+    pub fn with_bearer(auth: &'a Auth, caller: Caller, bearer: Bearer) -> Self {
+        Self::new(auth, caller).and_bearer(Some(bearer))
+    }
+
+    /// Puts `bearer` in a context that has no session.
+    pub(crate) fn and_bearer(mut self, bearer: Option<Bearer>) -> Self {
+        self.bearer = bearer;
+        self
     }
 
     /// Gives the resolved session, or `None` for an anonymous request.
     #[must_use]
     pub fn session(&self) -> Option<&ResolvedSession> {
         self.session.as_ref()
+    }
+
+    /// Gives the bearer of the API key of the request, or `None` for each other request
+    /// (AKY-1). A request with a bearer has no session.
+    #[must_use]
+    pub fn bearer(&self) -> Option<&Bearer> {
+        self.bearer.as_ref()
     }
 
     /// Gives the `Auth` handle, with the ports and the configuration.
@@ -91,6 +119,10 @@ impl<'a> Cx<'a> {
 pub struct Caller {
     /// The credential that the caller sends, if there is one: the bearer token, or else the session cookie.
     pub credential: Option<Secret<String>>,
+    /// The API key of the header `Authorization: Bearer pqk_…` (AKY-1). A binding puts a key
+    /// here, and never in `credential`. With a key, the kernel ignores `credential`, and the
+    /// request has no session. A binding never reads a key from a cookie.
+    pub api_key: Option<Secret<String>>,
     /// The transport of the session token that the client requests (API-4).
     pub transport: Transport,
     /// The binding secret of a pending challenge (API-7): the header `X-Pqauth-Challenge`, or else the cookie `__Host-pqauth.challenge`.
