@@ -4,6 +4,7 @@
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use pqauth_rt::{BoxFuture, HttpClientError, OutboundRequest, OutboundResponse};
@@ -158,4 +159,45 @@ async fn adp_7_a_timeout_too_large_for_the_clock_does_not_panic() {
     engine.timeout = Duration::MAX;
     let result = engine.send(get("https://idp.example/")).await;
     assert_eq!(result.map(|response| response.status), Ok(204));
+}
+
+/// A resolver like the system lookup: a separate task does the lookup and
+/// continues when the request stops. It answers after `delay`.
+struct LateResolver {
+    delay: Duration,
+    answered: Arc<AtomicBool>,
+}
+
+impl Resolve for LateResolver {
+    fn resolve<'a>(&'a self, _host: &'a str, _port: u16) -> BoxFuture<'a, io::Result<Vec<IpAddr>>> {
+        let (delay, answered) = (self.delay, Arc::clone(&self.answered));
+        let lookup = tokio::spawn(async move {
+            tokio::time::sleep(delay).await;
+            answered.store(true, Ordering::SeqCst);
+            vec!["93.184.216.34".parse::<IpAddr>().unwrap()]
+        });
+        Box::pin(async move { lookup.await.map_err(io::Error::other) })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn adp_7_a_lookup_result_after_the_timeout_does_not_start_a_connection() {
+    let answered = Arc::new(AtomicBool::new(false));
+    let transport =
+        MemoryTransport::new(canned(b"HTTP/1.1 204 No Content\r\n\r\n", Arc::default()));
+    let resolver = LateResolver {
+        delay: TIMEOUT * 2,
+        answered: Arc::clone(&answered),
+    };
+    let (result, elapsed) = timed(
+        Engine::new(resolver, transport.clone()),
+        get("https://idp.example/"),
+    )
+    .await;
+    assert_eq!(result, Err(HttpClientError::Timeout));
+    assert_eq!(elapsed, TIMEOUT);
+    // The lookup continues and gives its result after the timeout.
+    tokio::time::sleep(TIMEOUT * 4).await;
+    assert!(answered.load(Ordering::SeqCst));
+    assert!(transport.connects.lock().unwrap().is_empty());
 }

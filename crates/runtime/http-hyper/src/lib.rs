@@ -29,6 +29,13 @@
 //! configuration to `h2` and `http/1.1`, and it speaks the protocol that the
 //! server selects. It has no cookies, no proxies and no automatic decompression.
 //!
+//! A limit of the DNS lookup: the client uses the lookup of the operating
+//! system through tokio. This lookup runs on a blocking thread, and it can
+//! continue after the timeout. The total timeout always returns to the caller
+//! in time. The client discards a result that comes after the timeout, and that
+//! result cannot start a connection. But each late lookup holds one blocking
+//! thread of tokio until the operating system answers.
+//!
 //! The client uses tokio for the connection and the timer. Call it only inside a
 //! tokio runtime.
 #![cfg_attr(

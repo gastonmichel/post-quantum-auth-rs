@@ -12,6 +12,9 @@ pub(crate) trait Resolve: Send + Sync {
 }
 
 /// The lookup of the operating system, through tokio.
+///
+/// The lookup runs on a blocking thread. It can continue after the timeout of
+/// the request, and the client then discards its result (ADP-7).
 pub(crate) struct SystemResolver;
 
 impl Resolve for SystemResolver {
