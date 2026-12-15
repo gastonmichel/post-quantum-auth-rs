@@ -229,6 +229,131 @@ fn adp_19_a_recipient_that_cloudflare_rejects_is_a_permanent_error() {
     assert_eq!(result_of(200, &body.to_string()), Ok(()));
 }
 
+/// A success response with the given `result` value.
+fn success_with(result: &Value) -> String {
+    json!({"success": true, "errors": [], "messages": [], "result": result}).to_string()
+}
+
+#[test]
+fn adp_19_a_success_with_no_recipient_list_is_a_temporary_error() {
+    for body in [
+        String::from(r#"{"success":true}"#),
+        success_with(&Value::Null),
+        success_with(&json!({})),
+        success_with(&json!({"message_id": "<a@example.com>"})),
+    ] {
+        assert_eq!(
+            result_of(200, &body),
+            Err(DeliveryError::Temporary),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn adp_19_a_success_with_four_empty_lists_is_a_temporary_error() {
+    let body = success_with(&json!({
+        "delivered": [], "permanent_bounces": [], "queued": [], "suppressed_recipients": [],
+    }));
+    assert_eq!(result_of(200, &body), Err(DeliveryError::Temporary));
+}
+
+#[test]
+fn adp_19_a_success_with_a_list_of_the_wrong_type_is_a_temporary_error() {
+    for result in [
+        json!("ada@example.com"),
+        json!(["ada@example.com"]),
+        json!({"delivered": "ada@example.com"}),
+        json!({"delivered": 1}),
+        json!({"delivered": {"ada@example.com": true}}),
+        json!({"queued": [null, 1, ["ada@example.com"], {"email": "ada@example.com"}]}),
+        json!({"permanent_bounces": "ada@example.com"}),
+    ] {
+        let body = success_with(&result);
+        assert_eq!(
+            result_of(200, &body),
+            Err(DeliveryError::Temporary),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn adp_19_a_success_for_a_different_recipient_is_a_temporary_error() {
+    for list in [
+        "delivered",
+        "queued",
+        "permanent_bounces",
+        "suppressed_recipients",
+    ] {
+        for address in [
+            "eve@example.com",
+            "ada@example.org",
+            "ada@example.com.evil.example",
+            "Ada <ada@example.com>",
+            " ada@example.com",
+            "",
+        ] {
+            let body = success_with(&json!({list: [address]}));
+            assert_eq!(
+                result_of(200, &body),
+                Err(DeliveryError::Temporary),
+                "{body}"
+            );
+        }
+    }
+}
+
+#[test]
+fn adp_19_a_success_names_the_recipient_as_delivered_or_queued() {
+    for list in ["delivered", "queued"] {
+        for addresses in [
+            json!(["ada@example.com"]),
+            json!(["eve@example.com", "ada@example.com"]),
+        ] {
+            let body = success_with(&json!({list: addresses}));
+            assert_eq!(result_of(200, &body), Ok(()), "{body}");
+        }
+    }
+    // A bounce of a different address does not change the result of the recipient.
+    let body = success_with(&json!({
+        "delivered": ["ada@example.com"], "permanent_bounces": ["eve@example.com"],
+    }));
+    assert_eq!(result_of(200, &body), Ok(()));
+}
+
+#[test]
+fn adp_19_the_letter_case_does_not_change_the_recipient_of_cloudflare() {
+    let mut envelope = envelope();
+    envelope.to = Email::new("Ada@Example.com");
+    for (list, expected) in [
+        ("delivered", Ok(())),
+        ("queued", Ok(())),
+        ("permanent_bounces", Err(DeliveryError::Permanent)),
+        ("suppressed_recipients", Err(DeliveryError::Permanent)),
+    ] {
+        for address in ["Ada@Example.com", "Ada@example.com", "ada@example.com"] {
+            let http = answering(200, &success_with(&json!({list: [address]})));
+            let result = send(&http, &envelope, &text_email());
+            assert_eq!(result, expected, "{list}: {address}");
+        }
+    }
+}
+
+#[test]
+fn adp_19_a_rejection_of_the_recipient_has_priority_over_a_delivery() {
+    for list in ["permanent_bounces", "suppressed_recipients"] {
+        let body = success_with(&json!({
+            "delivered": ["ada@example.com"], list: ["ada@example.com"],
+        }));
+        assert_eq!(
+            result_of(200, &body),
+            Err(DeliveryError::Permanent),
+            "{body}"
+        );
+    }
+}
+
 /// An HTTP client that fails with the given error.
 struct FailingClient(HttpClientError);
 

@@ -12,6 +12,9 @@
 //! - On Workers, we recommend the binding and not this crate. The Worker then holds no
 //!   API token (ADP-19).
 //! - The API has no idempotency key. Thus a retry after a timeout can send a second email.
+//! - A success response must name the recipient as delivered or queued. If it does not, the
+//!   result is not known, and the error is temporary. A retry then can also send a second
+//!   email.
 //! - One email has exactly one recipient.
 //! - The host is fixed, and the request keeps the default source of a URL. Thus the HTTP
 //!   client does the address check (ADP-7).
@@ -37,6 +40,12 @@ use serde_json::{Value, json};
 /// limit, an authentication service that is not available, and a domain setup that is not
 /// complete.
 const TEMPORARY_CODES: [u64; 4] = [10002, 10004, 10100, 10206];
+
+/// The lists of a result that show that Cloudflare accepted the email for a recipient.
+const ACCEPTED: [&str; 2] = ["delivered", "queued"];
+
+/// The lists of a result that show that Cloudflare rejected a recipient.
+const REJECTED: [&str; 2] = ["permanent_bounces", "suppressed_recipients"];
 
 /// Sends each email through the REST API of Cloudflare Email Sending (ADP-19).
 ///
@@ -136,17 +145,18 @@ impl EmailTransport for CloudflareTransport {
         Box::pin(async move {
             let request = self.request(envelope, email)?;
             let response = self.http.send(request).await.map_err(http_error)?;
-            check_response(&response)
+            check_response(&response, recipient(envelope)?)
         })
     }
 }
 
 /// Examines the response of Cloudflare: the status, then the body.
 ///
-/// A 2xx response is a success only if its body says so, and if the recipient is not in a
-/// list of rejected addresses. A 2xx response with a body that has no `success` value is
-/// temporary, because the connector does not know the result.
-fn check_response(response: &OutboundResponse) -> Result<(), DeliveryError> {
+/// A 2xx response is a success only if its body says so, and if the recipient is in the
+/// list `delivered` or `queued`. A rejection of the recipient is permanent. Each other 2xx
+/// response that does not say a failure is temporary, because the connector does not know
+/// the result. The API has no idempotency key, thus a retry then can send a second email.
+fn check_response(response: &OutboundResponse, recipient: &str) -> Result<(), DeliveryError> {
     let body: Value = serde_json::from_slice(&response.body).unwrap_or_default();
     match check_status(response.status) {
         Ok(()) => {}
@@ -156,10 +166,11 @@ fn check_response(response: &OutboundResponse) -> Result<(), DeliveryError> {
         Err(error) => return Err(error),
     }
     match body.get("success").and_then(Value::as_bool) {
-        None => Err(DeliveryError::Temporary),
         Some(false) if has_temporary_code(&body) => Err(DeliveryError::Temporary),
-        Some(true) if !is_rejected(&body) => Ok(()),
-        Some(_) => Err(DeliveryError::Permanent),
+        Some(false) => Err(DeliveryError::Permanent),
+        Some(true) if names(&body, REJECTED, recipient) => Err(DeliveryError::Permanent),
+        Some(true) if names(&body, ACCEPTED, recipient) => Ok(()),
+        None | Some(true) => Err(DeliveryError::Temporary),
     }
 }
 
@@ -173,11 +184,16 @@ fn has_temporary_code(body: &Value) -> bool {
         .any(|code| TEMPORARY_CODES.contains(&code))
 }
 
-/// Gives `true` if Cloudflare rejected an address. An email has only one recipient, thus
-/// each address in these lists is the recipient.
-fn is_rejected(body: &Value) -> bool {
-    ["permanent_bounces", "suppressed_recipients"]
+/// Gives `true` if one of the two lists of the result has the recipient.
+///
+/// The comparison ignores the case of ASCII letters in the full address. pqauth also looks
+/// for an account with the lowercase form of an address, and each request has only one
+/// recipient. Thus a change of the case at the provider does not cause a second email.
+fn names(body: &Value, lists: [&str; 2], recipient: &str) -> bool {
+    lists
         .iter()
         .filter_map(|list| body.get("result")?.get(list)?.as_array())
-        .any(|addresses| !addresses.is_empty())
+        .flatten()
+        .filter_map(Value::as_str)
+        .any(|address| address.eq_ignore_ascii_case(recipient))
 }
