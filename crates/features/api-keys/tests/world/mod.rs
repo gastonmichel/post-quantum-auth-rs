@@ -420,6 +420,17 @@ impl Client {
 
     /// Sends a request with the session cookie, as a browser of the application does.
     pub fn send(&self, world: &World, method: Method, path: &str, body: &Value) -> Answer {
+        Answer::of(&self.response(world, method, path, body))
+    }
+
+    /// Sends the same request as [`Client::send`], and gives the full response.
+    pub fn response(
+        &self,
+        world: &World,
+        method: Method,
+        path: &str,
+        body: &Value,
+    ) -> Response<Buffered> {
         let request = Request::builder()
             .method(method)
             .uri(format!("/auth{path}"))
@@ -428,7 +439,7 @@ impl Client {
             .header("sec-fetch-site", "same-origin")
             .header(COOKIE, self.cookie());
         let body = Buffered::from(body.to_string().into_bytes());
-        Answer::of(&world.send(request.body(body).unwrap()))
+        world.send(request.body(body).unwrap())
     }
 
     pub fn get(&self, world: &World, path: &str) -> Answer {

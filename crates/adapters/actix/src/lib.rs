@@ -178,7 +178,8 @@ fn respond(response: http::Response<AuthBody>) -> HttpResponse {
 struct Reply {
     status: StatusCode,
     headers: Vec<(HeaderName, HeaderValue)>,
-    body: Bytes,
+    /// The body in the type of `pqauth-http`. Its `Debug` form shows no content.
+    body: AuthBody,
 }
 
 impl From<http::Response<AuthBody>> for Reply {
@@ -199,7 +200,7 @@ impl From<http::Response<AuthBody>> for Reply {
         Self {
             status,
             headers,
-            body: Bytes::copy_from_slice(body.bytes()),
+            body,
         }
     }
 }
@@ -210,7 +211,7 @@ impl Reply {
         for header in &self.headers {
             builder.append_header(header.clone());
         }
-        builder.body(self.body.clone())
+        builder.body(Bytes::copy_from_slice(self.body.bytes()))
     }
 }
 
@@ -231,7 +232,7 @@ impl Rejection {
             || Reply {
                 status: StatusCode::INTERNAL_SERVER_ERROR,
                 headers: Vec::new(),
-                body: Bytes::new(),
+                body: AuthBody::empty(),
             },
             Reply::from,
         ))
@@ -572,6 +573,16 @@ impl tower_service::Service<http::Request<()>> for Probe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CRY-5: a log line can contain the `Debug` form of a rejection.
+    #[test]
+    fn cry_5_the_debug_form_of_a_reply_shows_no_content_of_the_body() {
+        let body = AuthBody::from(r#"{"session_token":"pqs_secret"}"#);
+        let reply = Reply::from(http::Response::new(body));
+        let text = format!("{:?}", Rejection(reply));
+        assert!(text.contains("[REDACTED] (30 bytes)"), "{text}");
+        assert!(!text.contains("pqs_secret"), "{text}");
+    }
 
     #[test]
     fn adp_4_an_auth_response_with_more_than_one_set_cookie_gives_each_as_a_separate_header() {

@@ -534,6 +534,17 @@ fn aky_1_the_secret_is_only_in_the_response_of_the_creation() {
 }
 
 #[test]
+fn aky_1_the_debug_form_of_the_response_of_the_creation_shows_no_secret() {
+    let world = World::new();
+    let client = world.client(1);
+    let body = input(&["project:read"]);
+    let response = client.response(&world, Method::POST, "/v1/api-keys", &body);
+    let secret = Answer::of(&response).key().secret;
+    let text = format!("{response:?}");
+    assert!(!text.contains(&secret["pqk_".len()..]), "{text}");
+}
+
+#[test]
 fn aky_1_the_creator_gets_the_message_api_key_created() {
     let world = World::new();
     let client = world.client(1);
