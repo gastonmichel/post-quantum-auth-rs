@@ -43,6 +43,7 @@ pub const PASSWORDLESS_SCENARIOS: &[&str] = &[
     "pwl_1_scenario_the_link_signs_in_a_known_user",
     "pwl_1_scenario_a_new_request_closes_the_earlier_link",
     "pwl_3_scenario_the_code_signs_up_a_new_user",
+    "pwl_7_scenario_a_handoff_gives_a_session_to_a_second_client",
 ];
 
 /// The name of each case of the two-factor feature. A store crate with the two-factor

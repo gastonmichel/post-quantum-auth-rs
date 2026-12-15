@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the handoff rows that a purge of a user removes (PWL-7, STO-2, STO-19). A row\n-- belongs to the user of its challenge. The kernel statement user_count_purge.sql first\n-- finds the deleted user.\n-- Parameters: $1 the identifier of the user.\nSELECT count(*) AS \"handoffs!\"\nFROM pqauth_handoffs AS h\nJOIN pqauth_challenges AS c ON c.id = h.challenge_id\nWHERE c.user_id = $1\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "handoffs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "e14374298644031e939aeb5fdfd90e5e8bd2865e2deb8316713d288438943579"
+}

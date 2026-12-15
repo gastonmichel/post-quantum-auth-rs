@@ -14,6 +14,7 @@ use crate::convert::{count, digest, id, optional_time, optional_timestamp, time,
 use sqlx::PgExecutor;
 
 use crate::error::store_error;
+use crate::sessions::lock_user_sessions;
 use crate::store::PgStore;
 
 impl PgStore {
@@ -282,6 +283,7 @@ pub(crate) async fn replace_user_challenge(
     .fetch_one(&mut *transaction)
     .await
     .map_err(|e| store_error(&e))?;
+    lock_user_sessions(&mut *transaction, user).await?;
     expire_user_challenges(
         &mut *transaction,
         user,

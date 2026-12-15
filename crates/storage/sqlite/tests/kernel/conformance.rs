@@ -266,6 +266,7 @@ pqauth_testkit::credential_conformance! { harness;
     #[test] fn crd_6_answer_email_change_marks_each_sign_in_challenge_of_the_user;
     #[test] fn crd_6_answer_email_change_ends_each_open_verification_link_of_the_user;
     #[test] fn pwl_1_answer_email_change_ends_each_email_sign_in_of_the_user;
+    #[test] fn pwl_1_a_password_change_ends_each_email_sign_in_of_the_user;
     #[test] fn sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user_only;
 }
 
@@ -291,6 +292,27 @@ pqauth_testkit::passwordless_conformance! { harness;
     #[test] fn pwl_1_mark_email_verified_needs_the_address_of_the_challenge;
     #[test] fn pwl_3_find_deleted_user_by_email_gives_only_a_deleted_user;
     #[test] fn sto_19_count_purge_counts_the_email_sign_ins_of_a_deleted_user;
+    #[test] fn pwl_7_replace_handoff_then_find_gives_the_source_session;
+    #[test] fn pwl_7_a_new_code_replaces_the_earlier_code_of_the_session;
+    #[test] fn pwl_7_concurrent_requests_of_one_session_leave_one_open_code;
+    #[test] fn pwl_7_a_code_needs_a_valid_source_session;
+    #[test] fn pwl_7_find_handoff_gives_only_an_open_code;
+    #[test] fn pwl_7_find_handoff_gives_none_without_a_valid_source_session;
+    #[test] fn pwl_7_an_exchange_writes_the_session_one_time;
+    #[test] fn pwl_7_concurrent_exchanges_give_one_session;
+    #[test] fn pwl_7_an_exchange_without_a_valid_source_session_writes_nothing;
+    #[test] fn pwl_7_an_exchange_after_the_expiry_of_the_code_writes_nothing;
+    #[test] fn sto_3_an_exchange_with_a_duplicate_token_digest_keeps_the_code;
+    #[test] fn pwl_7_ses_11_a_deny_closes_the_code_and_keeps_the_session;
+    #[test] fn sto_19_count_purge_counts_the_handoffs_of_a_deleted_user;
+}
+
+// These cases must have the passwordless feature and the credentials feature (STO-2).
+#[cfg(all(feature = "credentials", feature = "passwordless"))]
+pqauth_testkit::handoff_password_conformance! { harness;
+    #[test] fn pwl_7_a_password_change_closes_the_code_of_the_kept_session;
+    #[test] fn pwl_7_a_first_password_closes_the_code_of_the_kept_session;
+    #[test] fn pwl_7_a_password_reset_closes_the_code_of_the_user;
 }
 
 // The cases of `TwoFactorStore` run only with the two-factor feature (STO-2).

@@ -17,7 +17,7 @@ use crate::challenges::{
 use crate::convert::{count, digest, id, optional_time, optional_timestamp, time, timestamp, uuid};
 use crate::devices::delete_user_devices;
 use crate::error::store_error;
-use crate::sessions::delete_user_sessions;
+use crate::sessions::{delete_user_sessions, lock_user_sessions};
 use crate::store::PgStore;
 use crate::users::{insert_user, write_user_email};
 
@@ -371,6 +371,7 @@ impl CredentialStore for PgStore {
             // mark the sign-ins, then delete the sessions and the devices. An error drops
             // the transaction. Then no row changes, and the link stays valid.
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            lock_user_sessions(&mut *transaction, user).await?;
             if !claim(&mut *transaction, challenge, now).await? {
                 return Ok(None);
             }
@@ -421,6 +422,7 @@ impl CredentialStore for PgStore {
             // sessions. An error or a write that does not apply drops the transaction. Then
             // no row changes.
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            lock_user_sessions(&mut *transaction, user).await?;
             if !write_unchanged_password(&mut *transaction, user, old, new).await? {
                 return Ok(None);
             }
@@ -446,10 +448,13 @@ impl CredentialStore for PgStore {
         keep: Option<SessionId>,
     ) -> BoxFuture<'a, Result<Vec<SessionId>, StoreError>> {
         Box::pin(async move {
-            // One batch (CRD-6, SES-6, STO-3): write the first password, then delete the other
-            // sessions. A constraint violation drops the transaction, and no row changes.
+            // One batch (CRD-6, PWL-1, SES-6, SES-11, STO-3): write the first password, mark the
+            // sign-ins, then delete the other sessions. A constraint violation drops the
+            // transaction, and no row changes.
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            lock_user_sessions(&mut *transaction, user).await?;
             add_password(&mut *transaction, user, password).await?;
+            deny_user_sign_ins(&mut *transaction, user, password.updated_at).await?;
             let revoked = delete_user_sessions(&mut *transaction, user, keep).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(revoked)
@@ -483,6 +488,7 @@ impl CredentialStore for PgStore {
             .fetch_one(&mut *transaction)
             .await
             .map_err(|e| store_error(&e))?;
+            lock_user_sessions(&mut *transaction, pending.user_id).await?;
             delete_email_change(&mut *transaction, pending.user_id).await?;
             insert_challenge(&mut *transaction, verify).await?;
             if let Some(approve) = approve {
@@ -549,10 +555,12 @@ impl CredentialStore for PgStore {
         now: Timestamp,
     ) -> BoxFuture<'_, Result<EmailChangeStep, StoreError>> {
         Box::pin(async move {
-            // One batch (CRD-6, SES-6, STO-3): lock the pending change, claim the link, then
-            // apply the change if no link stays open. An error or a step that does not apply
-            // drops the transaction. Then no row changes, and the link stays open.
+            // One batch (CRD-6, SES-6, STO-3): lock the user row and the pending change, claim
+            // the link, then apply the change if no link stays open. An error or a step that
+            // does not apply drops the transaction. Then no row changes, and the link stays
+            // open.
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            lock_user_sessions(&mut *transaction, user).await?;
             let row = sqlx::query_file!("sql/credentials/email_change_lock.sql", uuid(user)?)
                 .fetch_optional(&mut *transaction)
                 .await

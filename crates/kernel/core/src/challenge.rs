@@ -31,6 +31,8 @@ pub enum ChallengePurpose {
     EmailChangeApprove,
     /// An authorization request at an OAuth provider that waits for its callback (OAC-1).
     OAuthState,
+    /// A handoff code that waits for its exchange (PWL-7).
+    Handoff,
 }
 
 impl ChallengePurpose {
@@ -46,6 +48,7 @@ impl ChallengePurpose {
             Self::EmailChangeVerify => "email_change_verify",
             Self::EmailChangeApprove => "email_change_approve",
             Self::OAuthState => "oauth_state",
+            Self::Handoff => "handoff",
         }
     }
 }
@@ -166,8 +169,8 @@ pub trait ChallengeStore: MaybeSend + MaybeSync {
     /// Marks each sign-in challenge of `user` as denied: one statement (SES-11).
     ///
     /// The statement applies the rules of `deny_challenge` to each challenge
-    /// of `user` with the purpose `sign_in_pending`, `device_confirmation` or
-    /// `email_sign_in` (PWL-1).
+    /// of `user` with the purpose `sign_in_pending`, `device_confirmation`,
+    /// `email_sign_in` (PWL-1) or `handoff` (PWL-7).
     ///
     /// There is one difference: the statement also marks a claimed challenge
     /// after its expiry, because its sign-in can still be in progress. An
