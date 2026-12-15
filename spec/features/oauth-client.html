@@ -76,6 +76,7 @@
   </tbody></table></div>
   <p><strong>Apple is not a built-in provider in milestone 1</strong> (decided on 2026-12-07). Apple accepts only a client secret that is an ES256 JWT, and pqauth never signs with a classical algorithm (<a href="../01-principles.html#POL-5">POL-5</a>). Apple comes back in milestone 2 with the classical interop work. The generic OIDC engine is also in milestone 2. Thus an application cannot configure Apple in milestone 1.</p>
   <p><strong>Milestone 1 has two built-in providers</strong> (decided on 2026-12-07). They are GitHub and Discord, because they return no ID token (<a href="#OAC-2">OAC-2</a>).</p>
+  <p>Decided on 2026-12-15: this feature holds a first factor. Thus <code>Auth::builder()</code> accepts an application that has only this feature, and the error for no sign-in method also names it (<a href="../02-workspace.html#WS-3">WS-3</a>). The builder refuses a configuration of this feature with no provider.</p>
   <p class="alt"><b>Rejected</b> Apple as a built-in provider in milestone 1, with a JWT that the application supplies (this was the recommendation). A callback that returns the JWT.</p>
 </article>
 
