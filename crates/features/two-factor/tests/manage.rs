@@ -554,3 +554,30 @@ fn tfa_3_a_failed_notice_does_not_fail_a_stored_change() {
     assert_eq!(status["totp"], serde_json::Value::Null);
     assert_eq!(notices(&world), 0);
 }
+
+#[test]
+fn tfa_7_wrong_confirmation_codes_do_not_use_the_attempt_counter_of_the_user() {
+    let world = World::without_limits();
+    let user = world.user(1);
+    let mut browser = world.session_browser(user, 1);
+    let enrollment = json(&browser.post(&world, "/v1/two-factor/totp/enroll", "{}"));
+    let secret = enrollment["secret"].as_str().unwrap().to_owned();
+    let good = world.code(&secret);
+    let wrong = if good == "000000" { "000001" } else { "000000" };
+    let body = serde_json::json!({"code": wrong}).to_string();
+    for _ in 0..12 {
+        let response = browser.post(&world, "/v1/two-factor/totp/confirm", &body);
+        assert_eq!(
+            problem(&response),
+            (401, String::from("invalid_credentials"))
+        );
+    }
+    let body = serde_json::json!({"code": good}).to_string();
+    let response = browser.post(&world, "/v1/two-factor/totp/confirm", &body);
+    assert_eq!(response.status(), 200, "{}", text(&response));
+    world.advance(Duration::from_secs(30));
+    let (challenge, mut pending) = world.pending(user);
+    let answer = serde_json::json!({"method": "totp", "code": world.code(&secret)});
+    let response = world.verify(&mut pending, challenge, &answer);
+    assert_eq!(response.status(), 200, "{}", text(&response));
+}
