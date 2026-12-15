@@ -32,6 +32,21 @@ impl AccessControl {
         AccessControlBuilder::default()
     }
 
+    /// Gives the resources of [`ORGANIZATION_RESOURCES`](crate::ORGANIZATION_RESOURCES) with
+    /// the [default roles](AccessControlBuilder::organization_roles) of an organization.
+    #[must_use]
+    pub fn for_organizations() -> Self {
+        let definitions = Self::builder()
+            .resources(crate::ORGANIZATION_RESOURCES)
+            .organization_roles()
+            .build();
+        // The definitions are constant, and a test examines them. With no role, each check
+        // gives deny.
+        definitions.unwrap_or_else(|_| Self {
+            roles: BTreeMap::new(),
+        })
+    }
+
     /// Gives `true` if one or more of the roles have the permission (ACC-1).
     ///
     /// A role name that the definitions do not have gives no permission, because the
@@ -162,6 +177,19 @@ impl AccessControlBuilder {
         self.roles
             .push((name.to_owned(), rules(RoleBuilder::default())));
         self
+    }
+
+    /// Adds the default roles of an organization (ACC-1).
+    ///
+    /// The builder must also have [`ORGANIZATION_RESOURCES`](crate::ORGANIZATION_RESOURCES).
+    ///
+    /// - `owner` has each permission, also of the resources of the application.
+    /// - `admin` has each permission except `organization:delete`.
+    /// - `member` has `member:read`. Thus each member can see the list of the members.
+    pub fn organization_roles(self) -> Self {
+        self.role("owner", RoleBuilder::all)
+            .role("admin", |r| r.all().except("organization", ["delete"]))
+            .role("member", |r| r.allow("member", ["read"]))
     }
 
     /// Validates the definitions.
