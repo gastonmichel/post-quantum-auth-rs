@@ -85,6 +85,8 @@ struct Progress {
     error_target: Option<String>,
     /// `true` after the claim of the flow. Then the cookie has no more use.
     claimed: bool,
+    /// `true` only after this callback wrote the user (SES-12).
+    created: bool,
 }
 
 /// Completes a flow with the provider `provider` (OAC-1). `input` is `None` for an answer
@@ -229,8 +231,8 @@ impl Flow<'_> {
         if let Some(session) = flow.step_up {
             return self.step_up(provider, session, &person, target).await;
         }
-        let user = self.user(provider, &person).await?;
-        self.sign_in(user, target).await
+        let user = self.user(provider, &person, progress).await?;
+        self.sign_in(user, target, mode, progress.created).await
     }
 
     /// Finds the flow of `state`, examines the flow cookie, and claims the flow (OAC-1).
@@ -395,7 +397,12 @@ impl Flow<'_> {
 
     /// Gives the user of the person: the user of the identity, a user with the same verified
     /// address, or a new user (OAC-5, OAC-8).
-    async fn user(&self, provider: &ProviderConfig, person: &Person) -> Result<UserId, AuthError> {
+    async fn user(
+        &self,
+        provider: &ProviderConfig,
+        person: &Person,
+        progress: &mut Progress,
+    ) -> Result<UserId, AuthError> {
         if let Some(user) = self.returning(provider, person).await? {
             return Ok(user);
         }
@@ -428,7 +435,7 @@ impl Flow<'_> {
                 return Err(AuthError::new(ErrorCode::AccountLinkRequired));
             }
         }
-        self.sign_up(provider, person).await
+        self.sign_up(provider, person, progress).await
     }
 
     /// Links the identity to the user with the same verified address (OAC-5).
@@ -469,6 +476,7 @@ impl Flow<'_> {
         &self,
         provider: &ProviderConfig,
         person: &Person,
+        progress: &mut Progress,
     ) -> Result<UserId, AuthError> {
         if provider.require_email && !person.verified {
             let code = if person.email.is_none() {
@@ -503,6 +511,7 @@ impl Flow<'_> {
         .await;
         match created {
             Ok(user) => {
+                progress.created = true;
                 if user.email_verified_at.is_some() {
                     emit(self.cx, &KernelEvent::EmailVerified(user.id)).await;
                 }
@@ -629,8 +638,18 @@ impl Flow<'_> {
     /// Ends the sign-in through the kernel, with the strength `classical` (SES-4). A challenge
     /// gives a redirect to the challenge page with the challenge identifier and the methods of
     /// the challenge (API-7, OAC-1).
-    async fn sign_in(&self, user: UserId, target: RedirectTarget) -> Result<Reply<()>, AuthError> {
-        let attempt = Authenticated::new(user).method(AuthMethod::Provider, Strength::Classical);
+    async fn sign_in(
+        &self,
+        user: UserId,
+        target: RedirectTarget,
+        mode: ResponseMode,
+        created: bool,
+    ) -> Result<Reply<()>, AuthError> {
+        let attempt = Authenticated::new(user)
+            .method(AuthMethod::Provider, Strength::Classical)
+            .new_account(created)
+            // SES-12: a cross-site `POST` has no known-device cookie.
+            .cross_site(mode == ResponseMode::FormPost);
         let outcome = complete_sign_in(self.cx, attempt).await?;
         let target = match &outcome {
             SignInOutcome::ChallengeRequired {

@@ -208,16 +208,19 @@ impl fmt::Debug for VerifyChallengeInput {
 ///
 /// On a browser with no known-device token for the user, a password gives a
 /// `device_confirmation` challenge and a link by email (SES-10). An email
-/// link, an email code and a provider are exempt (SES-11, SES-12). Then
+/// link and an email code are exempt (SES-11). A provider is also exempt, but not with the
+/// setting `confirm_provider_sign_in` (SES-12). Then
 /// the function runs the sign-in gates, and it issues a session or returns a
-/// challenge.
+/// challenge. With this setting, a provider that answers with a cross-site form gives a
+/// challenge with the method `provider_sign_in`, also on a known browser.
 ///
 /// # Errors
 ///
 /// Returns `invalid_credentials` if the user does not exist or is deleted,
 /// `handoff_required` for a bearer client that must confirm its device
 /// (SES-12), `email_not_verified` for an account that a link cannot confirm
-/// (SES-11), the error of a gate that refuses, and an internal error if a
+/// (SES-11), `rate_limited` for a provider sign-in that must have a confirmation over the limit
+/// of the account (ARC-7), the error of a gate that refuses, and an internal error if a
 /// port fails.
 pub async fn complete_sign_in(
     cx: &Cx<'_>,
@@ -232,8 +235,26 @@ pub async fn complete_sign_in(
         strength: attempt.strength,
         at: now,
     };
+    if attempt.cross_site && confirms_provider(cx, &attempt) {
+        // SES-12: a cross-site form has no known-device cookie. Thus a same-site request
+        // completes the sign-in, and no gate runs before it.
+        let pending = Pending {
+            user_id: user.id,
+            first,
+            persistent: attempt.persistent,
+            known_device: None,
+        };
+        let methods = vec![FactorKind::ProviderSignIn];
+        let purpose = ChallengePurpose::SignInPending;
+        return start_challenge(cx, &pending, purpose, methods, None, now).await;
+    }
     let device = known_device(cx, user.id, now).await?;
-    if device.is_none() && needs_confirmation(attempt.method) {
+    if device.is_none() && needs_confirmation(cx, &attempt) {
+        if attempt.method == AuthMethod::Provider {
+            // SES-11, ARC-7: the confirmation messages count on the limit of the account. A
+            // password sign-in already counts on the limit of its identifier.
+            limit_identifier(cx, &user.id.to_string()).await?;
+        }
         let pending = Pending {
             user_id: user.id,
             first,
@@ -249,8 +270,20 @@ pub async fn complete_sign_in(
 ///
 /// An email code is exempt: the challenge binding keeps it in the browser
 /// that asked for it, and a link to the same mailbox proves nothing new.
-fn needs_confirmation(method: AuthMethod) -> bool {
-    matches!(method, AuthMethod::Password)
+fn needs_confirmation(cx: &Cx<'_>, attempt: &Authenticated) -> bool {
+    match attempt.method {
+        AuthMethod::Password => true,
+        AuthMethod::Provider => confirms_provider(cx, attempt),
+        _ => false,
+    }
+}
+
+/// Gives `true` if the setting makes a confirmation necessary for this provider sign-in
+/// (SES-12). A sign-in that creates the account is exempt.
+fn confirms_provider(cx: &Cx<'_>, attempt: &Authenticated) -> bool {
+    cx.auth().session_config().confirm_provider_sign_in
+        && attempt.method == AuthMethod::Provider
+        && !attempt.new_account
 }
 
 /// Gives the known device of the browser for `user`, if the cookie holds a valid token (SES-10).
@@ -477,6 +510,11 @@ async fn after_first_factor(
             GateDecision::Challenge(kinds) if kinds.is_empty() => {
                 return Err(AuthError::new(ErrorCode::Internal));
             }
+            // SES-12: the method of a form provider is not a second factor. Only the kernel
+            // starts a challenge with it.
+            GateDecision::Challenge(kinds) if kinds.contains(&FactorKind::ProviderSignIn) => {
+                return Err(AuthError::new(ErrorCode::Internal));
+            }
             GateDecision::Challenge(kinds) => {
                 for kind in kinds {
                     if !methods.contains(&kind) {
@@ -535,6 +573,7 @@ async fn start_challenge(
     let auth = cx.auth();
     let config = auth.session_config();
     let trust_device_available = purpose == ChallengePurpose::SignInPending
+        && !waits_for_the_browser(&methods)
         && browser_skip_period(cx, pending.user_id).await?.is_some();
     let binding = new_token(auth, TokenKind::OneTime)?;
     let id = new_id(auth, now, ChallengeId::new)?;
@@ -671,13 +710,18 @@ pub fn sign_in_reply(
 /// attempt. Then the kernel counts the answer on the two limits of TFA-7, before
 /// the verifier examines it. A wrong answer counts one attempt on the row
 /// (CRY-7), and a correct answer claims the challenge with one conditional
-/// update (ARC-6).
+/// update (ARC-6). The method `provider_sign_in` has no verifier, and it does not count on the
+/// limits of TFA-7 (SES-12).
 ///
 /// # Errors
 ///
 /// Returns `not_found`, `challenge_expired`, `challenge_consumed`,
 /// `rate_limited`, `validation_failed` for a method that the challenge does not accept, the
 /// error of the verifier, or an internal error.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the sequence of the checks stays in one place (API-7)"
+)]
 pub async fn verify_challenge(
     cx: &Cx<'_>,
     id: ChallengeId,
@@ -721,13 +765,14 @@ pub async fn verify_challenge(
     }
     // ARC-7: the kernel calls the identifier limit, thus a feature cannot omit it.
     limit_identifier(cx, &user_id.to_string()).await?;
-    if (challenge.purpose, input.method)
-        == (
-            ChallengePurpose::DeviceConfirmation,
-            FactorKind::DeviceConfirmation,
-        )
-    {
-        return confirm_device(cx, &challenge, &pending, user_id, link_correct, now).await;
+    match (challenge.purpose, input.method) {
+        (ChallengePurpose::DeviceConfirmation, FactorKind::DeviceConfirmation) => {
+            return confirm_device(cx, &challenge, &pending, user_id, link_correct, now).await;
+        }
+        (ChallengePurpose::SignInPending, FactorKind::ProviderSignIn) => {
+            return complete_provider_sign_in(cx, id, &pending, user_id, now).await;
+        }
+        _ => {}
     }
     let (ChallengePurpose::SignInPending, Some(second)) =
         (challenge.purpose, second_factor(input.method))
@@ -896,6 +941,62 @@ async fn confirm_device(
     };
     let outcome = after_first_factor(cx, &attempt, user, pending.first, None, now).await?;
     undo_if_denied(cx, challenge.id, user_id, &outcome, now).await?;
+    sign_in_reply(cx, outcome)
+}
+
+/// Gives `true` for the methods of a challenge that waits for the same-site request of a
+/// provider sign-in (SES-12). Such a challenge has exactly one method.
+fn waits_for_the_browser(methods: &[FactorKind]) -> bool {
+    methods == [FactorKind::ProviderSignIn]
+}
+
+/// Completes the sign-in of a provider that answers with a form, in the browser that did the
+/// round trip (SES-12).
+///
+/// The binding secret of the challenge is the proof. The function claims the challenge. Then
+/// it reads the known device, which the callback could not read. An unknown browser gets a
+/// `device_confirmation` challenge. On a known browser the gates run, and a second factor can
+/// follow.
+async fn complete_provider_sign_in(
+    cx: &Cx<'_>,
+    challenge: ChallengeId,
+    pending: &PendingSignIn,
+    user_id: UserId,
+    now: Timestamp,
+) -> Result<Reply<SignInOutput>, AuthError> {
+    // TFA-1: a challenge of a gate never accepts this method, also if its list has it.
+    if !waits_for_the_browser(&pending.factors) {
+        return Err(AuthError::new(ErrorCode::ValidationFailed));
+    }
+    // Only a browser does the round trip, and only a browser has a known device.
+    if cx.caller().transport != Transport::Cookie {
+        return Err(AuthError::new(ErrorCode::HandoffRequired));
+    }
+    let store = cx.auth().store();
+    if !store.claim_challenge(challenge, now).await? {
+        return Err(AuthError::new(ErrorCode::ChallengeConsumed));
+    }
+    let Some(user) = store.find_user(user_id).await? else {
+        return Err(AuthError::new(ErrorCode::NotFound));
+    };
+    let device = known_device(cx, user_id, now).await?;
+    // The setting was on when the callback started the challenge. Thus an unknown browser must
+    // confirm, also if the setting changed after that.
+    let outcome = if device.is_none() {
+        let next = Pending {
+            user_id,
+            first: pending.first,
+            persistent: pending.persistent,
+            known_device: None,
+        };
+        start_device_confirmation(cx, &user, &next, now).await?
+    } else {
+        let attempt = Authenticated::new(user_id)
+            .method(pending.first.method, pending.first.strength)
+            .persistent(pending.persistent);
+        after_first_factor(cx, &attempt, user, pending.first, device, now).await?
+    };
+    undo_if_denied(cx, challenge, user_id, &outcome, now).await?;
     sign_in_reply(cx, outcome)
 }
 
