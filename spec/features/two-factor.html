@@ -136,7 +136,9 @@
   <p><strong>More details</strong> (2026-12-15, with the first version of the code):</p>
   <ul>
     <li>The session rows do not keep the sequence of the methods. Thus the rule for a step-up is: the session has a password or a provider as one of its methods.</li>
-    <li>Five wrong answers end a step-up code. The limits of <a href="#TFA-7">TFA-7</a> for each user also apply.</li>
+    <li>The server examines a maximum of five answers for one step-up code, also with requests at the same time. It counts each answer before it examines the answer. The limits of <a href="#TFA-7">TFA-7</a> for each user also apply.</li>
+    <li>An answer that is not six digits uses one of the five answers.</li>
+    <li>For a step-up, an answer over the limit gives <code>invalid_credentials</code>. It also counts as a wrong answer for the lock of the user.</li>
     <li>The confirmation link counts as the second factor only if the address of the user did not change after the challenge started. If it changed, the server asks for a code.</li>
     <li>If the user has TOTP, the request of a sign-in code gives <code>validation_failed</code>. The request of a step-up code gives <code>reauthentication_required</code> with the list of methods.</li>
     <li>A new account from a provider also gets the email code at its first sign-in, if its address is verified.</li>
