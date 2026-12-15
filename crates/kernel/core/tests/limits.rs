@@ -517,7 +517,7 @@ fn arc_7_each_lock_emits_one_event_for_the_notice_to_the_user() {
         .filter(|event| event.kind == EventKind::SignInLocked)
         .collect();
     assert_eq!(locks.len(), 1);
-    assert_eq!(locks[0].subject, Some(user));
+    assert_eq!(locks[0].subject, Some(user.into()));
     assert_eq!(locks[0].actor, Actor::System);
 }
 
@@ -922,7 +922,7 @@ fn arc_7_a_failed_user_lookup_does_not_stop_the_sign_in_locked_event_of_a_new_lo
         .filter(|event| event.kind == EventKind::SignInLocked)
         .collect();
     assert_eq!(locks.len(), 1);
-    assert_eq!(locks[0].subject, Some(user));
+    assert_eq!(locks[0].subject, Some(user.into()));
     assert!(results.iter().all(Result::is_ok));
     assert!(lock(&world, from("192.0.2.7"), "user1@example.com", Some(user)).is_err());
 }

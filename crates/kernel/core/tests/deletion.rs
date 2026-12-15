@@ -30,7 +30,7 @@ fn successes(sink: &MemoryEventSink) -> Vec<(EventKind, Option<UserId>)> {
     sink.events()
         .into_iter()
         .filter(|event| event.outcome == Outcome::Success)
-        .map(|event| (event.kind, event.subject))
+        .map(|event| (event.kind, event.subject.and_then(|subject| subject.user())))
         .collect()
 }
 
@@ -318,8 +318,8 @@ struct DeleteAfterTheSession(MemoryStore);
 
 impl EventSink for DeleteAfterTheSession {
     fn record<'a>(&'a self, event: &'a AuditEvent) -> BoxFuture<'a, Result<(), SinkError>> {
-        if let (EventKind::SessionCreated(_), Some(user)) = (&event.kind, event.subject) {
-            delete_in_the_store(&self.0, user);
+        if let (EventKind::SessionCreated(_), Some(subject)) = (&event.kind, &event.subject) {
+            delete_in_the_store(&self.0, subject.user().unwrap());
         }
         Box::pin(async { Ok(()) })
     }

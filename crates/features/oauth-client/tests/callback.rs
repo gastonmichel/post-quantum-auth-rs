@@ -537,7 +537,7 @@ fn oac_5_a_sign_in_links_to_an_account_only_with_the_three_conditions() {
         assert_eq!(world.identities(user), []);
         let events = world.event_list();
         let failed = events.iter().find(|e| e.kind == EventKind::SignIn).unwrap();
-        assert_eq!(failed.subject, Some(user));
+        assert_eq!(failed.subject, Some(user.into()));
         assert_eq!(failed.outcome, Outcome::Failure);
     }
     // The third condition: the provider states that the address is verified.
@@ -559,7 +559,7 @@ fn oac_5_a_sign_in_links_to_an_account_only_with_the_three_conditions() {
         .iter()
         .find(|event| event.kind == EventKind::IdentityLinked)
         .unwrap();
-    assert_eq!(linked.subject, Some(user));
+    assert_eq!(linked.subject, Some(user.into()));
     assert_eq!(linked.actor, Actor::User(user));
     assert_eq!(linked.outcome, Outcome::Success);
 }
@@ -832,7 +832,7 @@ fn crd_1_the_address_or_the_identity_of_a_deleted_user_gives_no_new_user() {
         .filter(|event| event.kind == EventKind::SignUpForDeletedAccount)
         .collect();
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].subject, Some(user));
+    assert_eq!(found[0].subject, Some(user.into()));
 }
 
 #[test]
@@ -1012,7 +1012,7 @@ fn oac_5_a_link_flow_links_the_provider_to_the_user_who_started_it() {
         .collect();
     assert_eq!(linked.len(), 1);
     assert_eq!(linked[0].actor, Actor::User(user));
-    assert_eq!(linked[0].subject, Some(user));
+    assert_eq!(linked[0].subject, Some(user.into()));
     // A second link of the same person writes the same row again.
     world.github_with(5, "new@example.com", true);
     let sent = browser.start_link(&world, "github");

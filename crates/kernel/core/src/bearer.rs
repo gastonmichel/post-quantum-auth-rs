@@ -6,6 +6,7 @@
 
 use pqauth_crypto::token::TokenKind;
 use pqauth_types::{ApiKeyId, PrincipalId, PrincipalKind, UserId};
+use serde::Serialize;
 
 use crate::context::{Caller, Cx};
 use crate::error::AuthError;
@@ -37,17 +38,22 @@ pub enum Bearer {
     },
 }
 
-/// The principal that owns an API key (AKY-3, STO-20).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeyOwner {
+/// A principal: its identifier and its kind (STO-20).
+///
+/// It is the owner of an API key (AKY-3) and the subject of an audit event (PLT-2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Principal {
     /// The identifier of the principal.
     pub id: PrincipalId,
     /// The kind of the principal.
     pub kind: PrincipalKind,
 }
 
-impl KeyOwner {
-    /// Gives the user of an owner of the kind `user`, or `None` for each other kind.
+/// The principal that owns an API key (AKY-3).
+pub type KeyOwner = Principal;
+
+impl Principal {
+    /// Gives the user of a principal of the kind `user`, or `None` for each other kind.
     #[must_use]
     pub fn user(&self) -> Option<UserId> {
         if self.kind != PrincipalKind::USER {
@@ -58,7 +64,7 @@ impl KeyOwner {
     }
 }
 
-impl From<UserId> for KeyOwner {
+impl From<UserId> for Principal {
     fn from(user: UserId) -> Self {
         Self {
             id: user.into(),

@@ -525,7 +525,7 @@ fn crd_1_a_sign_up_for_the_address_of_a_deleted_account_sends_no_message_and_emi
         panic!("the sink does not have one sign_up_for_deleted_account event: {events:?}");
     };
     assert_eq!(
-        (event.subject, event.outcome),
-        (Some(user), Outcome::Failure)
+        (event.subject.clone(), event.outcome),
+        (Some(user.into()), Outcome::Failure)
     );
 }

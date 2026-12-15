@@ -10,10 +10,11 @@ use core::net::IpAddr;
 use core::task::Poll;
 use core::time::Duration;
 
-use pqauth_types::{ApiKeyId, ChallengeId, PrincipalId, SessionId, Timestamp, UserId};
+use pqauth_types::{ApiKeyId, ChallengeId, SessionId, Timestamp, UserId};
 use serde::Serialize;
 
 use crate::bearer::Bearer;
+pub use crate::bearer::Principal;
 use crate::context::Cx;
 use crate::hooks::HookName;
 use crate::kernel::now;
@@ -58,8 +59,9 @@ pub struct AuditEvent {
     pub outcome: Outcome,
     /// Who did the action.
     pub actor: Actor,
-    /// The user that the action is about, if there is one.
-    pub subject: Option<UserId>,
+    /// The principal that the action is about, if there is one. For an event about owned
+    /// data, it is the owner.
+    pub subject: Option<Principal>,
     /// The method of a sign-in or of a challenge, if there is one.
     pub method: Option<AuthMethod>,
     /// The address of the client, if the kernel knows it.
@@ -144,13 +146,11 @@ pub enum EventKind {
     ApiKeyRevoked(KeyChange),
 }
 
-/// The API key of an event, and its owner (AKY-1, AKY-3).
+/// The API key of an event (AKY-1). The owner of the key is the subject of the event (PLT-2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct KeyChange {
     /// The identifier of the key.
     pub key_id: ApiKeyId,
-    /// The principal that owns the key.
-    pub owner_id: PrincipalId,
 }
 
 /// The outcome of the action of an event.
@@ -186,7 +186,7 @@ pub struct Event {
     kind: EventKind,
     outcome: Outcome,
     actor: Option<Actor>,
-    subject: Option<UserId>,
+    subject: Option<Principal>,
     method: Option<AuthMethod>,
 }
 
@@ -214,10 +214,10 @@ impl Event {
         self
     }
 
-    /// Sets the subject.
+    /// Sets the subject: a user, or a principal of a different kind.
     #[must_use]
-    pub fn subject(mut self, user: UserId) -> Self {
-        self.subject = Some(user);
+    pub fn subject(mut self, principal: impl Into<Principal>) -> Self {
+        self.subject = Some(principal.into());
         self
     }
 

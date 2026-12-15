@@ -35,7 +35,7 @@ fn recorded() -> (World, MemoryEventSink) {
 fn removals(sink: &MemoryEventSink, user: UserId) -> Vec<(Actor, Outcome)> {
     sink.events()
         .into_iter()
-        .filter(|e| e.kind == EventKind::SecondFactorRemoved && e.subject == Some(user))
+        .filter(|e| e.kind == EventKind::SecondFactorRemoved && e.subject == Some(user.into()))
         .map(|e| (e.actor, e.outcome))
         .collect()
 }

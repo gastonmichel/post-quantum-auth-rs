@@ -174,7 +174,7 @@ fn sto_9_a_user_that_the_application_holds_stays_with_one_alert_and_the_purge_co
         .filter(|event| event.kind == EventKind::PurgeBlocked)
         .collect();
     assert_eq!(alerts.len(), 1);
-    assert_eq!(alerts[0].subject, Some(users[0]));
+    assert_eq!(alerts[0].subject, Some(users[0].into()));
     assert_eq!(alerts[0].outcome, Outcome::Failure);
 }
 
@@ -333,7 +333,7 @@ fn events_after(sink: &MemoryEventSink, earlier: usize) -> Vec<(EventKind, Optio
     sink.events()
         .split_off(earlier)
         .into_iter()
-        .map(|event| (event.kind, event.subject))
+        .map(|event| (event.kind, event.subject.and_then(|subject| subject.user())))
         .collect()
 }
 

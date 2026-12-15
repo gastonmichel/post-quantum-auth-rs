@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use pqauth_core::contracts::{
     ActiveKeys, Bearer, Contracts, CredentialResolver, KeyOwner, KeyOwnerPolicy, active_key_count,
 };
-use pqauth_core::events::{Actor, Event, EventKind, Outcome, record};
+use pqauth_core::events::{Actor, Event, EventKind, KeyChange, Outcome, Principal, record};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::limits::{Limit, LimitScope, RateLimits, limit_api_key};
 use pqauth_core::operation::{OperationId, SessionEffect};
@@ -26,6 +26,7 @@ use pqauth_core::user::User;
 use pqauth_core::{AuthError, Caller, ConfigProblem, Cx, ErrorCode};
 use pqauth_testkit::{MemoryEventSink, TestPorts, fixtures, now_or_never};
 use pqauth_types::{ApiKeyId, PrincipalKind, Secret, Timestamp, UserId};
+use serde_json::json;
 use world::{World, caller_with_token};
 
 const KEY: &str = "pqk_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -261,6 +262,37 @@ fn plt_2_aky_1_the_actor_of_an_event_of_a_request_with_a_key_is_the_key() {
     ))
     .unwrap();
     assert_eq!(log.events()[0].actor, Actor::ApiKey(key_id()));
+}
+
+#[test]
+fn plt_2_an_event_of_a_request_with_a_key_has_the_key_as_the_actor_and_each_kind_of_subject() {
+    let log = MemoryEventSink::default();
+    let world = World::with(|builder| {
+        let keys = Keys::new(Ok(Some(bearer())));
+        builder.feature(keys).event_sink(log.clone())
+    });
+    let cx = world.resolve(caller_with_key(KEY)).unwrap();
+    let organization = Principal {
+        id: fixtures::user_id(8).into(),
+        kind: "organization".parse().unwrap(),
+    };
+    let event = Event::new(
+        EventKind::ApiKeyRevoked(KeyChange { key_id: key_id() }),
+        Outcome::Success,
+    );
+    now_or_never(record(&cx, event.subject(organization.clone()))).unwrap();
+    let event = &log.events()[0];
+    assert_eq!(event.subject.as_ref(), Some(&organization));
+    let json = serde_json::to_value(event).unwrap();
+    assert_eq!(
+        json["subject"],
+        json!({ "kind": "organization", "id": organization.id })
+    );
+    assert_eq!(json["actor"], json!({ "type": "api_key", "id": key_id() }));
+    assert_eq!(
+        json["kind"],
+        json!({ "api_key_revoked": { "key_id": key_id() } })
+    );
 }
 
 struct NoPolicy(PrincipalKind);

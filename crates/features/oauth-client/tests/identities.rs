@@ -95,7 +95,7 @@ fn oac_5_oac_6_an_unlink_deletes_the_identity_and_its_tokens() {
         .iter()
         .find(|event| event.kind == EventKind::IdentityUnlinked)
         .unwrap();
-    assert_eq!(event.subject, Some(user));
+    assert_eq!(event.subject, Some(user.into()));
     assert_eq!(event.actor, Actor::User(user));
     assert_eq!(event.outcome, Outcome::Success);
 }
