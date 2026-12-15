@@ -96,11 +96,11 @@ impl Person {
             recovery_code: String::new(),
         };
         let enrolled = person.post("/v1/two-factor/totp/enroll", &json!({}));
-        person.totp_secret = enrolled["secret"].as_str().unwrap().to_owned();
+        person.totp_secret = enrolled["secret"].as_str().unwrap().into();
         let code = json!({ "code": person.code() });
         let confirmed = person.post("/v1/two-factor/totp/confirm", &code);
         let first = confirmed["recovery_codes"][0].as_str().unwrap();
-        person.recovery_code = first.to_owned();
+        person.recovery_code = first.into();
         person.world.ports.clock.advance(Duration::from_mins(20));
         person
     }

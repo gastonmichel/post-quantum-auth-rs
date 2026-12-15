@@ -569,6 +569,8 @@ fn ses_5_arc_7_an_account_with_no_address_counts_on_its_user_identifier() {
 
 #[test]
 fn pol_8_plt_2_ses_5_no_response_and_no_event_shows_the_password() {
+    use core::fmt::Write as _;
+
     let events = MemoryEventSink::new();
     let sink = events.clone();
     let world = World::with(|config| config, move |builder| builder.event_sink(sink));
@@ -577,13 +579,16 @@ fn pol_8_plt_2_ses_5_no_response_and_no_event_shows_the_password() {
     for (n, password) in [(1, WRONG), (2, GOOD)] {
         let response = step_up_from(&world, n, &mut browser, password);
         shown.push_str(&text(&response));
-        shown.push_str(&format!("{:?}", response.headers()));
+        write!(shown, "{:?}", response.headers()).unwrap();
     }
+    // ARC-7: in a new window of the identifier limit, the wrong passwords start the lock.
+    world.ports.clock.advance(Duration::from_mins(2));
     for n in 3..=12 {
         step_up_from(&world, n, &mut browser, WRONG);
     }
-    shown.push_str(&format!("{:?} {:?}", events.events(), world.messages()));
-    assert!(!events.events().is_empty());
+    write!(shown, "{:?} {:?}", events.events(), world.messages()).unwrap();
+    // The events are in the text: the lock has one (ARC-7).
+    assert!(shown.contains("SignInLocked"), "{shown}");
     for password in [WRONG, GOOD] {
         assert!(!shown.contains(password), "{shown}");
     }
