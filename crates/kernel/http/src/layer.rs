@@ -158,7 +158,7 @@ where
                         }
                         if let Some(bearer) = cx.bearer() {
                             parts.extensions.insert(LayerBearer {
-                                settings: Arc::clone(&settings),
+                                identity: Arc::clone(&settings.identity),
                                 bearer: bearer.clone(),
                             });
                             parts.extensions.insert(bearer.clone());

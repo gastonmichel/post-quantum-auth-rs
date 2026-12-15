@@ -57,8 +57,9 @@ impl Incoming {
 #[doc(hidden)]
 #[derive(Clone)]
 pub struct LayerBearer {
-    /// The settings of the layer. A service with other settings does not use the bearer.
-    pub(crate) settings: Arc<Settings>,
+    /// The identity of the service of the layer. A different service does not use the bearer.
+    /// The value does not hold the settings, because they are not `Send` on wasm32 (ARC-3).
+    pub(crate) identity: Arc<()>,
     pub(crate) bearer: Bearer,
 }
 
@@ -74,7 +75,7 @@ impl LayerBearer {
     /// Gives the bearer that the layer of the service with `settings` found.
     pub(crate) fn find(parts: &Parts, settings: &Settings) -> Option<Bearer> {
         let found = parts.extensions.get::<Self>()?;
-        core::ptr::eq(Arc::as_ptr(&found.settings), settings).then(|| found.bearer.clone())
+        Arc::ptr_eq(&found.identity, &settings.identity).then(|| found.bearer.clone())
     }
 }
 
