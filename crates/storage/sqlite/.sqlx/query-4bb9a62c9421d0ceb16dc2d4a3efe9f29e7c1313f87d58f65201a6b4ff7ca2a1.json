@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes an API key if its owner has fewer keys than the maximum (AKY-1). An expired key that\n-- is still in the table counts. The transaction has the write lock of the database.\n-- Parameters: ? the key, ? the owner, ? the creator or null, ? the name, ? the display prefix,\n-- ? the digest, ? the limit or null, ? the expiry time or null, ? the time of creation,\n-- ? the owner, ? the maximum count of keys.\nINSERT INTO pqauth_api_keys (\n    id, owner_id, created_by, name, display_prefix, key_digest, rate_limit, expires_at,\n    created_at\n)\nSELECT ?, ?, ?, ?, ?, ?, ?, ?, ?\nWHERE (SELECT count(*) FROM pqauth_api_keys WHERE owner_id = ?) < ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 11
+    },
+    "nullable": []
+  },
+  "hash": "4bb9a62c9421d0ceb16dc2d4a3efe9f29e7c1313f87d58f65201a6b4ff7ca2a1"
+}

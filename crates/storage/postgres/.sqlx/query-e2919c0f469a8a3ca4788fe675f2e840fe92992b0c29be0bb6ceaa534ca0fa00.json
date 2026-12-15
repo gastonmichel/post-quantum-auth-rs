@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the API keys of one owner that are not expired (AKY-1, STO-19).\n-- Parameters: $1 the owner, $2 the time now.\nSELECT count(*) AS \"keys!\"\nFROM pqauth_api_keys AS k\nJOIN pqauth_principals AS pr ON pr.id = k.owner_id\nWHERE k.owner_id = $1 AND (k.expires_at IS NULL OR k.expires_at > $2)\n    AND pr.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "keys!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "e2919c0f469a8a3ca4788fe675f2e840fe92992b0c29be0bb6ceaa534ca0fa00"
+}

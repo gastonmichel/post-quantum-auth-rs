@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the API keys that a purge of a user removes (AKY-3, STO-2, STO-19). The purge keeps\n-- a key that the user made for a different owner.\n-- The kernel statement user_count_purge.sql first finds the deleted user.\n-- Parameters: $1 the identifier of the user.\nSELECT count(*) AS \"keys!\" FROM pqauth_api_keys WHERE owner_id = $1\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "keys!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "b98b1ab7205133f1f3f5e3472b322a5941e7f9788ef84049cda2bdc8f3162103"
+}

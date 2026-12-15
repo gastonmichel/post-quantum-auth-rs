@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the last use of an API key, one time in an interval (AKY-1).\n-- Parameters: ? the time now, ? the key, ? the latest time of an old last use.\nUPDATE pqauth_api_keys\nSET last_used_at = ?\nWHERE id = ? AND (last_used_at IS NULL OR last_used_at <= ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "78d8865447d3487d374afa55502006869e9d1500a4f2ea00c0b457cff40c53a8"
+}

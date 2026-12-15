@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes an API key of one owner (AKY-1). The cascade deletes its scopes (STO-14). A key of\n-- a deleted owner stays (STO-19).\n-- Parameters: ? the owner, ? the key.\nDELETE FROM pqauth_api_keys\nWHERE owner_id = ? AND id = ?\n    AND owner_id IN (SELECT id FROM pqauth_principals WHERE deleted_at IS NULL)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "03224dd7470075744b3b025725aa39f61d496a97895b9c67047d3e0cd9176445"
+}

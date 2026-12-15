@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes the last use of an API key, one time in an interval (AKY-1).\n-- Parameters: $1 the key, $2 the time now, $3 the latest time of an old last use.\nUPDATE pqauth_api_keys\nSET last_used_at = $2\nWHERE id = $1 AND (last_used_at IS NULL OR last_used_at <= $3)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "800ffe804ea0b4e80a950ddba69f6e0d1e1ff7244a06d7734096e689f16459ea"
+}

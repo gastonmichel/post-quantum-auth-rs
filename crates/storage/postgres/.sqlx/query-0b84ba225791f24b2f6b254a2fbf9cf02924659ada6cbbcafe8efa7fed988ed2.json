@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Finds the kind of a principal that is not deleted (AKY-3, STO-19, STO-20).\n-- Parameters: $1 the principal.\nSELECT kind FROM pqauth_principals WHERE id = $1 AND deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_principals",
+            "name": "kind"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "0b84ba225791f24b2f6b254a2fbf9cf02924659ada6cbbcafe8efa7fed988ed2"
+}

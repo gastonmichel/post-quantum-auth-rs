@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Changes the given fields of an API key that is not expired (AKY-1, ARC-6). A different\n-- expiry time clears the mark of the notice. A key of a deleted owner does not change\n-- (STO-19).\n-- Parameters: ? the name or null to keep it, ? 1 to write the limit, ? the limit or null,\n-- ? 1 to write the expiry time, ? the expiry time or null, ? 1 to write the expiry time,\n-- ? the expiry time or null, ? the owner, ? the key, ? the time now.\nUPDATE pqauth_api_keys\nSET\n    name = coalesce(?, name),\n    rate_limit = CASE WHEN ? THEN ? ELSE rate_limit END,\n    expires_at = CASE WHEN ? THEN ? ELSE expires_at END,\n    expiry_notice_at = CASE WHEN ? AND expires_at IS NOT ? THEN NULL ELSE expiry_notice_at END\nWHERE owner_id = ? AND id = ? AND (expires_at IS NULL OR expires_at > ?)\n    AND owner_id IN (SELECT id FROM pqauth_principals WHERE deleted_at IS NULL)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "c4aa5609a3a55d246b3d8762619a793e1f0cbcb736e897f624ebefcfaf931e14"
+}
