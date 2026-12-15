@@ -446,10 +446,12 @@ impl CredentialStore for PgStore {
         keep: Option<SessionId>,
     ) -> BoxFuture<'a, Result<Vec<SessionId>, StoreError>> {
         Box::pin(async move {
-            // One batch (CRD-6, SES-6, STO-3): write the first password, then delete the other
-            // sessions. A constraint violation drops the transaction, and no row changes.
+            // One batch (CRD-6, PWL-1, SES-6, SES-11, STO-3): write the first password, mark the
+            // sign-ins, then delete the other sessions. A constraint violation drops the
+            // transaction, and no row changes.
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
             add_password(&mut *transaction, user, password).await?;
+            deny_user_sign_ins(&mut *transaction, user, password.updated_at).await?;
             let revoked = delete_user_sessions(&mut *transaction, user, keep).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(revoked)

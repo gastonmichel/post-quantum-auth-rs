@@ -954,7 +954,9 @@ impl CredentialStore for MemoryStore {
             .filter(|c| c.user_id == Some(user) && deniable(c, now))
         {
             match challenge.purpose {
-                ChallengePurpose::SignInPending | ChallengePurpose::DeviceConfirmation => {
+                ChallengePurpose::SignInPending
+                | ChallengePurpose::DeviceConfirmation
+                | ChallengePurpose::EmailSignIn => {
                     deny(challenge, now);
                 }
                 ChallengePurpose::PasswordReset if challenge.expires_at > now => {
@@ -988,6 +990,8 @@ impl CredentialStore for MemoryStore {
             return ready(Err(StoreError::Constraint));
         }
         state.passwords.insert(user, password.clone());
+        // PWL-1: an old message in the mailbox is of no use after the first password.
+        deny_user_sign_ins(&mut state, user, password.updated_at);
         let revoked: Vec<SessionId> = state
             .sessions
             .values()

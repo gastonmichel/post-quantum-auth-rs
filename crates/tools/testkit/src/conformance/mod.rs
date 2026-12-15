@@ -214,6 +214,7 @@ pub const CREDENTIAL_CASES: &[&str] = &[
     "crd_6_answer_email_change_marks_each_sign_in_challenge_of_the_user",
     "crd_6_answer_email_change_ends_each_open_verification_link_of_the_user",
     "pwl_1_answer_email_change_ends_each_email_sign_in_of_the_user",
+    "pwl_1_a_password_change_ends_each_email_sign_in_of_the_user",
     // The plan counts the password rows (STO-19).
     "sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user_only",
 ];

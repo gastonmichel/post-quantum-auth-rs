@@ -274,8 +274,9 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
     ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>>;
 
     /// Writes the first password of the user `user`, who has no password, and deletes each
-    /// session of the user but `keep` (CRD-6, SES-6). One batch (STO-3). The known devices
-    /// stay.
+    /// session of the user but `keep` (CRD-6, SES-6). The batch also marks each sign-in
+    /// challenge of the user as denied at the time of the password (PWL-1, SES-11). One batch
+    /// (STO-3). The known devices stay.
     ///
     /// Gives the identifiers of the deleted sessions. Gives [`StoreError::Constraint`] when
     /// the user has a password or does not exist. Then the batch writes no row.
