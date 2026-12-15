@@ -87,26 +87,53 @@ pub fn sign_compact(
     payload: &[u8],
     entropy: &dyn Entropy,
 ) -> Result<String, EntropyError> {
-    let mut header = format!(
-        r#"{{"alg":{},"kid":{}"#,
-        json_string(Alg::MlDsa65.name()),
-        json_string(kid)
-    );
-    if let Some(typ) = typ {
-        header.push_str(r#","typ":"#);
-        header.push_str(&json_string(typ));
+    let unsigned = Unsigned::new(kid, typ, payload);
+    let signature = sig::sign(key, SigContext::Jws, unsigned.signing_input(), entropy)?;
+    Ok(unsigned.finish(&signature))
+}
+
+/// A JWS before its signature, for a key that is not in this process (CRY-13).
+///
+/// The caller gets the signature of [`Unsigned::signing_input`] from its signer, for example
+/// from a KMS. [`Unsigned::finish`] then gives the compact JWS.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unsigned(String);
+
+impl Unsigned {
+    /// Makes the protected header `{"alg":"ML-DSA-65","kid":"…","typ":"…"}` and the signing
+    /// input (CRY-8). The header has no `typ` if `typ` is `None`.
+    #[must_use]
+    pub fn new(kid: &str, typ: Option<&str>, payload: &[u8]) -> Self {
+        let mut header = format!(
+            r#"{{"alg":{},"kid":{}"#,
+            json_string(Alg::MlDsa65.name()),
+            json_string(kid)
+        );
+        if let Some(typ) = typ {
+            header.push_str(r#","typ":"#);
+            header.push_str(&json_string(typ));
+        }
+        header.push('}');
+        Self(format!(
+            "{}.{}",
+            base64url::encode(header.as_bytes()),
+            base64url::encode(payload)
+        ))
     }
-    header.push('}');
-    let signing_input = format!(
-        "{}.{}",
-        base64url::encode(header.as_bytes()),
-        base64url::encode(payload)
-    );
-    let signature = sig::sign(key, SigContext::Jws, signing_input.as_bytes(), entropy)?;
-    Ok(format!(
-        "{signing_input}.{}",
-        base64url::encode(signature.as_bytes())
-    ))
+
+    /// Gives the bytes to sign: the header and the payload in base64url, with a dot between
+    /// them (RFC 7515 section 5.1). The signature is pure ML-DSA-65 with the context
+    /// [`SigContext::Jws`].
+    #[must_use]
+    pub fn signing_input(&self) -> &[u8] {
+        self.0.as_bytes()
+    }
+
+    /// Gives the compact JWS with `signature`. This function does not verify the signature.
+    #[must_use]
+    pub fn finish(self, signature: &Signature) -> String {
+        format!("{}.{}", self.0, base64url::encode(signature.as_bytes()))
+    }
 }
 
 /// Verifies a compact JWS with a key of `keys`.
@@ -242,6 +269,22 @@ mod tests {
         let verified = verify_compact(&token(Some("at+jwt"), b"payload"), &keys()).unwrap();
         assert_eq!(verified.header().alg(), Alg::MlDsa65);
         assert_eq!(verified.header().kid(), "k1");
+        assert_eq!(verified.header().typ(), Some("at+jwt"));
+        assert_eq!(verified.payload(), b"payload");
+    }
+
+    #[test]
+    fn cry_13_a_signature_of_a_different_signer_gives_a_token_that_verifies() {
+        let unsigned = Unsigned::new("k1", Some("at+jwt"), b"payload");
+        let entropy = FakeEntropy::new(9);
+        let signature = sig::sign(
+            &signing_key(1),
+            SigContext::Jws,
+            unsigned.signing_input(),
+            &entropy,
+        );
+        let token = unsigned.finish(&signature.unwrap());
+        let verified = verify_compact(&token, &keys()).unwrap();
         assert_eq!(verified.header().typ(), Some("at+jwt"));
         assert_eq!(verified.payload(), b"payload");
     }

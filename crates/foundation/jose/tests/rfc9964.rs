@@ -95,6 +95,16 @@ fn cry_8_rfc_9964_the_thumbprint_input_of_the_example_key() {
     assert_eq!(jwk.thumbprint_input(), expected);
 }
 
+/// CRY-4: the example of the RFC uses its thumbprint as its `kid`.
+#[test]
+fn cry_4_rfc_9964_the_kid_of_a_signing_key_is_the_thumbprint_of_its_jwk() {
+    let example = example("ML-DSA-65");
+    let jwk = PublicJwk::from_json(&public_jwk_text(&example)).unwrap();
+    let made = PublicJwk::with_thumbprint(jwk.key().clone());
+    assert_eq!(made.kid(), example["jwk"]["kid"].as_str().unwrap());
+    assert_eq!(made, jwk);
+}
+
 #[test]
 fn cry_8_rfc_9964_a_jwk_with_priv_is_not_a_public_key() {
     let example = example("ML-DSA-65");
