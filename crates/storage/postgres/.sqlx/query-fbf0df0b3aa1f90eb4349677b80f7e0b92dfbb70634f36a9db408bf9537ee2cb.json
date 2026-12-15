@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Marks a user as deleted (STO-3, STO-19, CRD-10). The soft delete is on the principal\n-- (STO-20). The batch of delete_user runs this update first, and then\n-- challenges_deny_user.sql, user_delete_sessions.sql and user_delete_devices.sql, in one\n-- transaction. The update waits for each session or device write that locked the principal\n-- row. Each later statement gets a new snapshot. Thus it also deletes the rows of these\n-- writes.\n-- The statement then locks the user row, as each other batch that changes a challenge or a\n-- session of the user does (user_sessions_lock.sql). Thus the deletion and such a batch do\n-- not wait for each other in a cycle. The principal row comes first, because an exchange of\n-- a handoff code locks the two rows in this sequence (handoff_source_lock.sql).\n-- Parameters: $1 the identifier of the user, $2 the time of the deletion.\n-- Returns the identifier of the user, or no row if no user that is not deleted exists.\nWITH marked AS (\n    UPDATE pqauth_principals SET deleted_at = $2\n    WHERE id = $1 AND kind = 'user' AND deleted_at IS NULL\n    RETURNING id\n)\nSELECT u.id\nFROM marked\nJOIN pqauth_users AS u ON u.id = marked.id\nFOR NO KEY UPDATE OF u\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "fbf0df0b3aa1f90eb4349677b80f7e0b92dfbb70634f36a9db408bf9537ee2cb"
+}

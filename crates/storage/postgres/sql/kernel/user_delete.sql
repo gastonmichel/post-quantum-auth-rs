@@ -1,8 +1,9 @@
 -- Marks a user as deleted (STO-3, STO-19, CRD-10). The soft delete is on the principal
 -- (STO-20). The batch of delete_user runs this update first, and then
--- user_delete_sessions.sql and user_delete_devices.sql, in one transaction. The update
--- waits for each session or device write that locked the principal row. Each later
--- statement gets a new snapshot. Thus it also deletes the rows of these writes.
+-- challenges_deny_user.sql, user_delete_sessions.sql and user_delete_devices.sql, in one
+-- transaction. The update waits for each session or device write that locked the principal
+-- row. Each later statement gets a new snapshot. Thus it also deletes the rows of these
+-- writes.
 -- The statement then locks the user row, as each other batch that changes a challenge or a
 -- session of the user does (user_sessions_lock.sql). Thus the deletion and such a batch do
 -- not wait for each other in a cycle. The principal row comes first, because an exchange of

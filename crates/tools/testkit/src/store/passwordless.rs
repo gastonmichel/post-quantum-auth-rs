@@ -171,6 +171,7 @@ impl PasswordlessStore for MemoryStore {
             .collect();
         for id in earlier {
             state.challenges.remove(&id);
+            state.skip_refused.remove(&id);
             state.handoffs.remove(&id);
         }
         state.challenges.insert(challenge.id, challenge.clone());

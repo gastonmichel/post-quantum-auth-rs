@@ -861,6 +861,24 @@ impl DeviceStore for NoUserLookup {
         self.0.delete_devices(user)
     }
 
+    fn set_device_skip(
+        &self,
+        user: UserId,
+        device: DeviceId,
+        sign_in: ChallengeId,
+        until: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.0.set_device_skip(user, device, sign_in, until)
+    }
+
+    fn clear_device_skip(
+        &self,
+        user: UserId,
+        device: DeviceId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.0.clear_device_skip(user, device)
+    }
+
     fn list_devices(
         &self,
         user: UserId,

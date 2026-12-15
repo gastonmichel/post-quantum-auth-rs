@@ -15,6 +15,7 @@ use crate::error::AuthError;
 use crate::feature::{FeatureId, RawInput};
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
 use crate::session::{AuthMethod, Strength};
+use crate::user::User;
 use serde::{Deserialize, Serialize};
 
 /// A check that runs after a first factor was successful (ARC-5).
@@ -107,6 +108,37 @@ pub trait SecondFactorStatus: MaybeSend + MaybeSync {
         &'a self,
         cx: &'a Cx<'a>,
         user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>>;
+}
+
+/// The rule "this user can never skip the second factor on a known device" (TFA-5, TFA-8).
+///
+/// A feature with such a rule registers this contract, for example for the users with a
+/// global admin role. For a user under the rule, the kernel does not give the option, and
+/// each skip that is on the devices of the user has no effect.
+pub trait SecondFactorSkipPolicy: MaybeSend + MaybeSync {
+    /// Gives `true` if `user` can never skip the second factor.
+    fn never_skips<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>>;
+}
+
+/// The removal of the second factors of a user by the application (TFA-4).
+///
+/// Each feature that holds a second factor registers this contract. The function
+/// `auth.users().remove_factors(user_id)` calls it.
+pub trait SecondFactorRemoval: MaybeSend + MaybeSync {
+    /// Removes each second factor of `user` that this feature holds, in one batch.
+    ///
+    /// The batch also ends the pending second-factor sign-ins and the skips of the user
+    /// (TFA-5). After the batch, the feature sends the notice `SecondFactorChanged`. Gives
+    /// `false` if the user had no active factor of this feature.
+    fn remove_factors<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: &'a User,
     ) -> BoxFuture<'a, Result<bool, AuthError>>;
 }
 
@@ -315,6 +347,8 @@ pub struct Contracts {
     second_factor_statuses: Vec<Arc<dyn SecondFactorStatus>>,
     key_uses: Vec<Arc<dyn KeyUse>>,
     first_factor_statuses: Vec<Arc<dyn FirstFactorStatus>>,
+    second_factor_skip_policies: Vec<Arc<dyn SecondFactorSkipPolicy>>,
+    second_factor_removals: Vec<Arc<dyn SecondFactorRemoval>>,
 }
 
 impl Contracts {
@@ -397,6 +431,29 @@ impl Contracts {
     /// Registers the value "the user has a first factor of this feature" (OAC-5).
     pub fn first_factor_status(&mut self, status: Arc<dyn FirstFactorStatus>) {
         self.first_factor_statuses.push(status);
+    }
+
+    /// Registers a rule "this user can never skip the second factor" (TFA-5, TFA-8).
+    pub fn second_factor_skip_policy(&mut self, policy: Arc<dyn SecondFactorSkipPolicy>) {
+        self.second_factor_skip_policies.push(policy);
+    }
+
+    /// Gives the rules "this user can never skip the second factor", in the sequence of
+    /// registration.
+    #[must_use]
+    pub fn second_factor_skip_policies(&self) -> &[Arc<dyn SecondFactorSkipPolicy>] {
+        &self.second_factor_skip_policies
+    }
+
+    /// Registers the removal of the second factors of a feature (TFA-4).
+    pub fn second_factor_removal(&mut self, removal: Arc<dyn SecondFactorRemoval>) {
+        self.second_factor_removals.push(removal);
+    }
+
+    /// Gives the removals of the second factors, in the sequence of registration.
+    #[must_use]
+    pub fn second_factor_removals(&self) -> &[Arc<dyn SecondFactorRemoval>] {
+        &self.second_factor_removals
     }
 
     /// Gives the key uses, in the sequence of registration.

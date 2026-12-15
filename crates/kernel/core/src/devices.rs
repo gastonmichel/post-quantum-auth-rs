@@ -17,7 +17,7 @@ use crate::mail::{ForcedPasswordReset, OutboundEmail};
 use crate::operation::{ClientState, Reply};
 use crate::route::Requirement;
 use crate::sessions::{emit, session_for};
-use crate::sign_in::{CHALLENGE_COOKIE, digest_matches, link_digest, send_mail};
+use crate::sign_in::{CHALLENGE_COOKIE, digest_matches, link_digest, send_mail, skip_period};
 use crate::user::User;
 
 crate::described! {
@@ -96,10 +96,12 @@ pub async fn deny_sign_in(
         // SES-11: a confirmation completed the sign-in. Thus a different
         // person has the password and can read the mailbox.
         auth.store().deny_sign_ins(user_id, now).await?;
+        // The devices go first. A sign-in on a known device reads the device again after it
+        // writes its session. Thus the sign-in or this deny deletes that session.
+        auth.store().delete_devices(user_id).await?;
         for session in auth.store().delete_sessions(user_id, None).await? {
             emit(cx, &KernelEvent::SessionRevoked(session)).await;
         }
-        auth.store().delete_devices(user_id).await?;
     }
     emit(cx, &KernelEvent::SignInDenied(user_id)).await;
     if let Some(user) = auth.store().find_user(user_id).await? {
@@ -174,6 +176,10 @@ crate::described! {
         pub last_used_at: Timestamp,
         /// The expiry.
         pub expires_at: Timestamp,
+        /// The end of "do not ask again on this device", while the device skips the second
+        /// factor (TFA-5).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub skip_second_factor_until: Option<Timestamp>,
     }
 }
 
@@ -199,6 +205,8 @@ pub async fn list_devices(cx: &Cx<'_>) -> Result<Reply<DeviceList>, AuthError> {
         .store()
         .list_devices(resolved.user.id, now)
         .await?;
+    // TFA-5: the list shows only a skip that has an effect.
+    let can_skip = skip_period(cx, resolved.user.id).await?.is_some();
     let current = cx
         .caller()
         .known_device
@@ -214,6 +222,9 @@ pub async fn list_devices(cx: &Cx<'_>) -> Result<Reply<DeviceList>, AuthError> {
             created_at: device.created_at,
             last_used_at: device.last_used_at,
             expires_at: device.expires_at,
+            skip_second_factor_until: device
+                .skip_second_factor_until
+                .filter(|until| can_skip && *until > now),
         })
         .collect();
     Ok(Reply::new(DeviceList { items }))

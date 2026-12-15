@@ -87,6 +87,10 @@ pub struct SessionConfig {
     pub max_attempts: u32,
     /// The life of a known device after its last use (SES-11). The default is 90 days.
     pub known_device_lifetime: Duration,
+    /// The life of "do not ask again on this device" from the time that the user sets it
+    /// (TFA-5). The default is 30 days. `None` or zero removes the option, and each skip that
+    /// exists has no effect.
+    pub second_factor_skip: Option<Duration>,
     /// The life of the reset link of the "this was not me" option (CRD-5). The default is 30 minutes.
     pub password_reset_lifetime: Duration,
     /// The path of the page of the application that opens a confirmation link (API-6).
@@ -112,6 +116,7 @@ impl Default for SessionConfig {
             challenge_lifetime: Duration::from_secs(15 * MINUTE),
             max_attempts: 5,
             known_device_lifetime: Duration::from_secs(90 * DAY),
+            second_factor_skip: Some(Duration::from_secs(30 * DAY)),
             password_reset_lifetime: Duration::from_secs(30 * MINUTE),
             device_confirmation_page: String::from("/device-confirmation"),
             password_reset_page: String::from("/reset-password"),

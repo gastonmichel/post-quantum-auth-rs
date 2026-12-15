@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Clears the \"skip second factor until\" time of one known device of a user (TFA-5).\n-- Parameters: ? the user, ? the identifier of the device.\nUPDATE pqauth_devices SET skip_second_factor_until = NULL\nWHERE user_id = ? AND id = ? AND skip_second_factor_until IS NOT NULL\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "f628488250e4941b70c7eaa837451ea15b9fb77211b80adcb3a170886b7a40d7"
+}

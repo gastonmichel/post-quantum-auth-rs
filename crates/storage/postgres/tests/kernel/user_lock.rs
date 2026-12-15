@@ -313,6 +313,212 @@ fn sto_19_a_deletion_of_the_user_applies_after_a_change_of_the_address() {
     });
 }
 
+/// The skip of a known device locks the challenge, and then the device. A deletion of the
+/// user must lock the challenges before it deletes the devices.
+#[test]
+fn tfa_5_sto_19_a_deletion_of_the_user_and_a_skip_do_not_block_each_other() {
+    use pqauth_core::challenge::PendingSignIn;
+    use pqauth_core::contracts::FactorKind;
+    use pqauth_core::device::{DeviceStore as _, KnownDevice};
+    use pqauth_types::DeviceId;
+
+    let database = TestDatabase::migrated("tfa_5_delete_lock");
+    run(async {
+        let world = World::new(&database).await;
+        let device = KnownDevice {
+            id: DeviceId::new(at(0), [1; 10]).unwrap(),
+            user_id: world.user,
+            token_digest: TokenDigest::from_bytes([1; 32]),
+            label: None,
+            ip: None,
+            created_at: at(0),
+            last_used_at: at(0),
+            expires_at: at(3600),
+            skip_second_factor_until: None,
+        };
+        world.store.create_device(&device).await.unwrap();
+        // The deletion waits for the challenge 1 before it marks the challenge 2.
+        world.given(1, ChallengePurpose::SignInPending).await;
+        let sign_in = challenge(2, world.user, ChallengePurpose::SignInPending);
+        let pending = PendingSignIn {
+            first: MethodRecord {
+                method: AuthMethod::Password,
+                strength: Strength::Symmetric,
+                at: at(0),
+            },
+            persistent: true,
+            known_device: None,
+            binding_digest: TokenDigest::from_bytes([3; 32]),
+            factors: vec![FactorKind::Totp],
+        };
+        let created = world.store.create_pending_sign_in(&sign_in, &pending);
+        created.await.unwrap();
+        let claimed = world.store.claim_challenge(sign_in.id, at(1)).await;
+        assert_eq!(claimed, Ok(true));
+        let (store, user) = (world.store.clone(), world.user);
+        let delete = async move { store.delete_user(user, at(5)).await };
+        let store = world.store.clone();
+        let skip = async move {
+            store
+                .set_device_skip(user, device.id, sign_in.id, at(400))
+                .await
+        };
+
+        let (deleted, skipped) = world.race(delete, skip).await;
+        assert_eq!(deleted, Ok(true));
+        assert_eq!(skipped, Ok(true));
+        assert_eq!(world.store.find_user(world.user).await, Ok(None));
+        let devices = world.store.list_devices(world.user, at(5)).await.unwrap();
+        assert!(devices.is_empty());
+    });
+}
+
+/// A sign-in on a known device writes its session while a batch deletes the sessions and the
+/// devices of the user (SES-11). The kernel reads the device again after the write.
+#[cfg(feature = "credentials")]
+mod session_write {
+    use pqauth_core::device::{DeviceStore as _, KnownDevice};
+    use pqauth_credentials::store::{CredentialStore as _, StoredPassword};
+    use pqauth_crypto::password::PasswordHash;
+    use pqauth_types::DeviceId;
+
+    use super::*;
+
+    const DEVICE: [u8; 32] = [7; 32];
+
+    /// A world with a known device and the open reset link 1.
+    async fn world(database: &TestDatabase) -> World {
+        let world = World::new(database).await;
+        let device = KnownDevice {
+            id: DeviceId::new(at(0), [1; 10]).unwrap(),
+            user_id: world.user,
+            token_digest: TokenDigest::from_bytes(DEVICE),
+            label: None,
+            ip: None,
+            created_at: at(0),
+            last_used_at: at(0),
+            expires_at: at(3600),
+            skip_second_factor_until: Some(at(400)),
+        };
+        world.store.create_device(&device).await.unwrap();
+        world.given(1, ChallengePurpose::PasswordReset).await;
+        world
+    }
+
+    /// The batch of a password reset. It gives the count of the deleted sessions.
+    fn reset(
+        world: &World,
+    ) -> impl Future<Output = Result<Option<usize>, StoreError>> + Send + 'static {
+        let (store, user) = (world.store.clone(), world.user);
+        async move {
+            let link = ChallengeId::new(at(0), [1; 10]).unwrap();
+            let password = StoredPassword {
+                hash: PasswordHash::from_phc("$argon2id$hash"),
+                pepper_version: None,
+                updated_at: at(5),
+                reset_required_at: None,
+            };
+            let done = store.complete_password_reset(link, user, &password, at(5));
+            Ok(done.await?.map(|revoked| revoked.len()))
+        }
+    }
+
+    fn rows(user: UserId) -> SessionRows {
+        SessionRows {
+            session: Session {
+                id: SessionId::new(at(0), [2; 10]).unwrap(),
+                user_id: user,
+                created_at: at(0),
+                last_seen_at: at(0),
+                idle_expires_at: at(600),
+                absolute_expires_at: at(3600),
+                authenticated_at: at(0),
+                assurance: 1,
+                fresh_assurance: 1,
+                classical: false,
+                persistent: true,
+                ip: None,
+                user_agent: None,
+            },
+            token_digest: TokenDigest::from_bytes([2; 32]),
+            methods: Vec::new(),
+        }
+    }
+
+    /// The reset comes first. The write of the session waits for its commit. Thus the next
+    /// read of the device finds no row, and the kernel deletes the session.
+    #[test]
+    fn ses_11_the_write_of_a_session_waits_for_a_password_reset() {
+        let database = TestDatabase::migrated("ses_11_reset_first");
+        run(async {
+            let world = world(&database).await;
+            let (store, user) = (world.store.clone(), world.user);
+            let sign_in = async move {
+                store.create_session(&rows(user)).await?;
+                let digest = TokenDigest::from_bytes(DEVICE);
+                let device = store.find_device(user, &digest, at(5)).await?;
+                Ok::<_, StoreError>(device.is_some())
+            };
+
+            let (reset, known) = world.race(reset(&world), sign_in).await;
+            assert_eq!(reset, Ok(Some(1)));
+            assert_eq!(known, Ok(false));
+        });
+    }
+
+    /// The write of the session comes first. The reset waits for its commit, and then it
+    /// also deletes the new session.
+    #[test]
+    fn ses_11_a_password_reset_waits_for_the_write_of_a_session() {
+        let database = TestDatabase::migrated("ses_11_session_first");
+        run(async {
+            let world = world(&database).await;
+            // An insert with the same token digest stops the write after it locked the user.
+            let mut held = world.pool.begin().await.unwrap();
+            let time = |seconds| {
+                let micros = i128::from(at(seconds).unix_micros());
+                time::OffsetDateTime::from_unix_timestamp_nanos(micros * 1000).unwrap()
+            };
+            let uuid = |id: String| Uuid::parse_str(&id).unwrap();
+            let other = SessionId::new(at(0), [3; 10]).unwrap();
+            sqlx::query(include_str!("../sql/session_insert.sql"))
+                .bind(uuid(other.to_string()))
+                .bind(uuid(world.user.to_string()))
+                .bind([2_u8; 32].as_slice())
+                .bind(time(0))
+                .bind(time(600))
+                .execute(&mut *held)
+                .await
+                .unwrap();
+            let (store, user) = (world.store.clone(), world.user);
+            let write = tokio::spawn(async move { store.create_session(&rows(user)).await });
+            wait_for_locks(&world.pool, 1, &write).await;
+            let reset = tokio::spawn(reset(&world));
+            wait_for_locks(&world.pool, 2, &reset).await;
+            held.rollback().await.unwrap();
+
+            assert_eq!(write.await.unwrap(), Ok(()));
+            assert_eq!(reset.await.unwrap(), Ok(Some(2)));
+            let sessions = world.store.list_sessions(world.user, at(5)).await.unwrap();
+            assert_eq!(sessions, []);
+        });
+    }
+
+    /// Waits until `count` connections wait for a lock, or until `task` ends.
+    async fn wait_for_locks<T>(pool: &PgPool, count: i64, task: &tokio::task::JoinHandle<T>) {
+        while !task.is_finished() {
+            let waits: i64 = sqlx::query_scalar(include_str!("../sql/lock_waits.sql"))
+                .fetch_one(pool)
+                .await
+                .unwrap();
+            if waits >= count {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    }
+}
+
 #[cfg(feature = "credentials")]
 mod credentials {
     use pqauth_credentials::store::{
@@ -485,6 +691,47 @@ mod credentials {
             assert_eq!(changed, Ok(Some(1)));
             assert_eq!(deleted, Ok(true));
             assert_eq!(world.store.find_user(world.user).await, Ok(None));
+        });
+    }
+
+    /// The cleanup deletes the challenge of an expired handoff code, and then its flow row
+    /// with a cascade. An answer to an email change also deletes the flow row, with the
+    /// session. Thus the answer must mark the challenge before it deletes the session.
+    #[cfg(feature = "passwordless")]
+    #[test]
+    fn crd_6_an_answer_and_a_cleanup_of_the_challenges_do_not_block_each_other() {
+        use pqauth_core::maintenance::MaintenanceStore as _;
+        use pqauth_passwordless::store::{Handoff, PasswordlessStore as _};
+
+        let database = TestDatabase::migrated("crd_6_cleanup_lock");
+        run(async {
+            let world = World::new(&database).await;
+            world.given(1, ChallengePurpose::PasswordReset).await;
+            request(&world.store, world.user, 2, None).await.unwrap();
+            let code = Challenge {
+                expires_at: at(60),
+                ..challenge(3, world.user, ChallengePurpose::Handoff)
+            };
+            let handoff = Handoff {
+                session_id: session_id(),
+                code_challenge: [7; 32],
+            };
+            let written = world.store.replace_handoff(&code, &handoff).await;
+            assert_eq!(written, Ok(true));
+            let claimed = world.store.claim_challenge(code.id, at(5)).await;
+            assert_eq!(claimed, Ok(true));
+            let (store, user) = (world.store.clone(), world.user);
+            let link = challenge(2, user, ChallengePurpose::EmailChangeVerify).id;
+            let answer = async move { store.answer_email_change(user, link, at(100)).await };
+            let store = world.store.clone();
+            let cleanup = async move { store.delete_expired_challenges(at(100), 10).await };
+
+            let (answered, deleted) = world.race(answer, cleanup).await;
+            assert!(
+                matches!(answered, Ok(EmailChangeStep::Applied { .. })),
+                "{answered:?}"
+            );
+            assert_eq!(deleted, Ok(1));
         });
     }
 }

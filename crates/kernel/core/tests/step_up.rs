@@ -114,6 +114,7 @@ fn ses_4_an_email_link_and_an_email_code_together_give_assurance_1() {
     let input = VerifyChallengeInput {
         method: FactorKind::EmailCode,
         token: None,
+        trust_device: false,
     };
     let reply = now_or_never(verify_challenge(
         &cx,

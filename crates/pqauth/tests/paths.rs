@@ -71,6 +71,11 @@ fn passwordless_method<B: pqauth::PasswordlessExt + pqauth::prelude::Passwordles
 #[allow(dead_code, reason = "the function only names the trait")]
 fn two_factor_method<B: pqauth::TwoFactorExt + pqauth::prelude::TwoFactorExt>() {}
 
+/// Names the trait of `import_totp`, in the crate and in the prelude (TFA-3).
+#[cfg(feature = "two-factor")]
+#[allow(dead_code, reason = "the function only names the trait")]
+fn totp_import<A: pqauth::two_factor::TotpImport + pqauth::prelude::TotpImport>() {}
+
 /// Names the trait of the method `oauth_client` and the trait of `provider_token`, in the
 /// crate and in the prelude (ARC-4, OAC-6).
 #[cfg(feature = "oauth-client")]

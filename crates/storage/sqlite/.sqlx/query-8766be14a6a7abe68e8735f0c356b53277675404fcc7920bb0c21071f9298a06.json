@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the active TOTP factor of an import (TFA-3). The statement replaces a pending factor\n-- of the user, and it changes no active factor. Thus no row changes when the factor is\n-- active. The factor has no accepted step.\n-- Parameters: ? the user, ? the enrollment, ? the sealed secret, ? its key version,\n-- ? the algorithm, ? created_at, ? confirmed_at.\nINSERT INTO pqauth_totp (\n    user_id, enrollment_id, secret, sealed_key_version, algorithm, status, last_step,\n    created_at, confirmed_at\n)\nVALUES (?, ?, ?, ?, ?, 'active', NULL, ?, ?)\nON CONFLICT (user_id) DO UPDATE SET\n    enrollment_id = excluded.enrollment_id,\n    secret = excluded.secret,\n    sealed_key_version = excluded.sealed_key_version,\n    algorithm = excluded.algorithm,\n    status = excluded.status,\n    last_step = NULL,\n    created_at = excluded.created_at,\n    confirmed_at = excluded.confirmed_at\nWHERE pqauth_totp.status = 'pending'\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "8766be14a6a7abe68e8735f0c356b53277675404fcc7920bb0c21071f9298a06"
+}

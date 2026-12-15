@@ -156,6 +156,11 @@ pub const CASES: &[&str] = &[
     "ses_10_delete_device_deletes_only_a_device_of_the_user",
     "ses_11_delete_devices_deletes_each_device_of_the_user_only",
     "ses_10_deleting_a_device_deletes_its_pending_sign_ins",
+    "tfa_5_set_device_skip_needs_the_completed_sign_in_of_the_user",
+    "tfa_5_set_device_skip_refuses_a_denied_sign_in",
+    "tfa_5_set_device_skip_refuses_a_sign_in_whose_pending_row_is_gone",
+    "tfa_5_set_device_skip_refuses_a_device_that_is_not_the_device_of_the_sign_in",
+    "tfa_5_clear_device_skip_clears_only_the_skip_of_a_device_of_the_user",
     "sto_20_create_user_writes_a_principal_of_the_kind_user_with_the_same_identifier",
     "sto_3_a_user_with_a_duplicate_address_writes_no_principal",
     "sto_20_the_store_refuses_a_user_row_whose_principal_has_a_different_kind",
@@ -302,6 +307,14 @@ pub const TWO_FACTOR_CASES: &[&str] = &[
     "sto_19_the_two_factor_rows_of_a_deleted_user_do_not_operate",
     "sto_14_deleting_the_principal_deletes_the_two_factor_rows",
     "sto_19_count_purge_counts_the_two_factor_rows",
+    "tfa_5_each_change_of_a_factor_ends_the_skips_of_the_user",
+    "tfa_5_a_call_that_changes_no_factor_keeps_the_skips",
+    "tfa_4_remove_factors_deletes_the_factors_and_ends_the_sign_ins_and_the_skips",
+    "tfa_4_remove_factors_with_no_active_factor_ends_no_sign_in",
+    "sto_19_remove_factors_refuses_a_deleted_and_an_unknown_user",
+    "tfa_3_import_totp_writes_an_active_factor_one_time",
+    "tfa_3_import_totp_that_fails_writes_nothing",
+    "tfa_3_concurrent_imports_give_one_success",
 ];
 
 /// The name of each case of the OAuth client feature (STO-2): the cases of

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks the principal of a user that is not deleted (TFA-4, STO-19, STO-20). The batches of\n-- remove_factors and of import_totp run it first. Thus a deletion of the user waits for the\n-- batch, and a deleted user keeps its rows.\n-- Parameters: $1 the user.\nSELECT 1 AS \"user!\"\nFROM pqauth_users AS u\nJOIN pqauth_principals AS pr ON pr.id = u.id\nWHERE u.id = $1 AND pr.deleted_at IS NULL\nFOR SHARE OF pr\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "0d3cc80e1352682a33828887001b6dbba34760cc7d30d23739d6853b7f03452b"
+}

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds a user that is not deleted (TFA-4, STO-19, STO-20). The batches of remove_factors\n-- and of import_totp run it first. SQLite has one writer, and the batch takes the write\n-- lock at its start. Thus a deletion of the user waits for the batch, and a deleted user\n-- keeps its rows.\n-- Parameters: ? the user.\nSELECT 1 AS \"user!: i64\"\nFROM pqauth_users AS u\nJOIN pqauth_principals AS pr ON pr.id = u.id\nWHERE u.id = ? AND pr.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "user!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e16a3a42b5ac26754d12c0aac4625d664b415e44b9f0a3693355dfb9fd9fa3a8"
+}

@@ -8,18 +8,21 @@ use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
 use pqauth_core::{AuthError, Cx, ErrorCode};
-use serde::Serialize;
+use pqauth_types::DeviceId;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use crate::config::TwoFactorConfig;
-use crate::factors::{Gate, RecoveryCodeVerifier, Status, TotpVerifier};
+use crate::factors::{Gate, RecoveryCodeVerifier, Removal, Status, TotpVerifier};
+use crate::import::{ImportTotp, import_totp};
 use crate::manage::{
-    ConfirmTotp, DeleteTotp, EnrollTotp, GetTwoFactor, ReplaceRecoveryCodes, confirm_totp,
-    delete_totp, enroll_totp, get_status, replace_recovery_codes,
+    ClearTrustedDevice, ConfirmTotp, DeleteTotp, EnrollTotp, GetTwoFactor, ReplaceRecoveryCodes,
+    clear_trusted_device, confirm_totp, delete_totp, enroll_totp, get_status,
+    replace_recovery_codes,
 };
 use crate::store::TwoFactorStore;
 
-/// The two-factor feature: TOTP and recovery codes (TFA-1 to TFA-4, TFA-7, TFA-8).
+/// The two-factor feature: TOTP and recovery codes (TFA-1 to TFA-5, TFA-7, TFA-8).
 pub struct TwoFactor {
     config: TwoFactorConfig,
     store: Arc<dyn TwoFactorStore>,
@@ -42,7 +45,7 @@ const FRESH: [ErrorCode; 3] = [
     ErrorCode::RateLimited,
 ];
 
-static ROUTES: [Route; 5] = [
+static ROUTES: [Route; 6] = [
     Route {
         method: Method::Get,
         path: "/v1/two-factor",
@@ -126,7 +129,32 @@ static ROUTES: [Route; 5] = [
             )
         },
     },
+    Route {
+        method: Method::Delete,
+        path: "/v1/two-factor/trusted-devices/{id}",
+        operation: ClearTrustedDevice::ID,
+        input: InputSource::Path,
+        requires: Requirement::Session,
+        rate_class: RateClass::Default,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<ClearTrustedDevice>(
+                "Clears \"do not ask again on this device\" of one known device. The device stays known.",
+                &[
+                    ErrorCode::Unauthenticated,
+                    ErrorCode::RateLimited,
+                    ErrorCode::NotFound,
+                ],
+            )
+        },
+    },
 ];
+
+/// The path parameter of the route of one trusted device.
+#[derive(Deserialize)]
+struct DevicePath {
+    id: String,
+}
 
 impl Feature for TwoFactor {
     fn id(&self) -> FeatureId {
@@ -152,6 +180,10 @@ impl Feature for TwoFactor {
         reg.second_factor_status(Arc::new(Status {
             store: Arc::clone(&self.store),
         }));
+        // TFA-4: the removal by the application.
+        reg.second_factor_removal(Arc::new(Removal {
+            store: Arc::clone(&self.store),
+        }));
         // CRY-3, PLT-3: a TOTP row uses the version of its seal, and a recovery code uses the
         // version of its MAC.
         reg.key_use(Arc::new(FactorKeyUse {
@@ -173,6 +205,18 @@ impl Feature for TwoFactor {
                 ConfirmTotp::ID => encode(confirm_totp(cx, store, decode(input)?).await?),
                 DeleteTotp::ID => encode(delete_totp(cx, store).await?),
                 ReplaceRecoveryCodes::ID => encode(replace_recovery_codes(cx, store).await?),
+                ClearTrustedDevice::ID => {
+                    let path: DevicePath = decode(input)?;
+                    let device: DeviceId = path
+                        .id
+                        .parse()
+                        .map_err(|_| AuthError::new(ErrorCode::MalformedRequest))?;
+                    encode(clear_trusted_device(cx, device).await?)
+                }
+                // TFA-3: no route has this operation. Only the server-side function calls it.
+                ImportTotp::ID if cx.is_system() => {
+                    encode(import_totp(cx, store, decode(input)?).await?)
+                }
                 _ => Err(AuthError::new(ErrorCode::NotFound)),
             }
         })

@@ -190,7 +190,10 @@ fn tfa_8_the_status_of_a_user_with_no_factor() {
     let user = world.user(1);
     let mut browser = world.session_browser(user, 1);
     let body = json(&browser.get(&world, "/v1/two-factor"));
-    assert_eq!(body, serde_json::json!({"totp": null, "recovery_codes": 0}));
+    assert_eq!(
+        body,
+        serde_json::json!({"totp": null, "recovery_codes": 0, "trusted_devices": []})
+    );
 }
 
 #[test]
@@ -202,7 +205,10 @@ fn tfa_8_delete_removes_the_factor_and_the_codes_and_sends_a_notice() {
     let response = browser.delete(&world, "/v1/two-factor/totp");
     assert_eq!(response.status(), 204, "{}", text(&response));
     let body = json(&browser.get(&world, "/v1/two-factor"));
-    assert_eq!(body, serde_json::json!({"totp": null, "recovery_codes": 0}));
+    assert_eq!(
+        body,
+        serde_json::json!({"totp": null, "recovery_codes": 0, "trusted_devices": []})
+    );
     assert!(matches!(
         world.first_factor(user),
         SignInOutcome::Complete(_)

@@ -76,7 +76,38 @@ impl World {
             pqauth_core::WithStore<pqauth_testkit::MemoryStore>,
         >,
     ) -> Self {
-        let ports = TestPorts::new();
+        Self::build(TestPorts::new(), store, auth)
+    }
+
+    /// A world with the fake ports `ports`, for example the ports of an earlier world.
+    pub fn with_ports(
+        ports: TestPorts,
+        auth: impl FnOnce(
+            pqauth_core::AuthBuilder<
+                pqauth_core::BaseUrl,
+                pqauth_core::WithStore<pqauth_testkit::MemoryStore>,
+            >,
+        ) -> pqauth_core::AuthBuilder<
+            pqauth_core::BaseUrl,
+            pqauth_core::WithStore<pqauth_testkit::MemoryStore>,
+        >,
+    ) -> Self {
+        Self::build(ports, |ports| ports.store.clone(), auth)
+    }
+
+    fn build<S: pqauth_two_factor::store::TwoFactorStore + 'static>(
+        ports: TestPorts,
+        store: impl FnOnce(&TestPorts) -> S,
+        auth: impl FnOnce(
+            pqauth_core::AuthBuilder<
+                pqauth_core::BaseUrl,
+                pqauth_core::WithStore<pqauth_testkit::MemoryStore>,
+            >,
+        ) -> pqauth_core::AuthBuilder<
+            pqauth_core::BaseUrl,
+            pqauth_core::WithStore<pqauth_testkit::MemoryStore>,
+        >,
+    ) -> Self {
         let feature = TwoFactor::new(TwoFactorConfig::default(), store(&ports));
         let auth = auth(pqauth_testkit::builder(&ports).unwrap().feature(feature))
             .build()

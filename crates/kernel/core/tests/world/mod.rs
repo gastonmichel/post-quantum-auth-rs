@@ -333,6 +333,7 @@ impl World {
         let input = VerifyChallengeInput {
             method: FactorKind::Totp,
             token: None,
+            trust_device: false,
         };
         let reply = now_or_never(verify_challenge(
             &cx,

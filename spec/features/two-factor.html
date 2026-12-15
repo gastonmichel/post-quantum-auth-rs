@@ -60,6 +60,12 @@
   <p>Thus a user with a SHA-1 enrollment must enroll again. The application imports no factor for this user and makes enrollment mandatory. The user then gets the <code>totp_enrollment</code> challenge at the next sign-in (<a href="#TFA-8">TFA-8</a>).</p>
   <p class="alt"><b>Rejected</b> (2026-12-09) No drift. A user with a slow clock fails frequently. A drift setting from zero to two steps.</p>
   <p>Decided on 2026-12-14: each enrollment has its own identifier. The confirmation and the acceptance of a time step change the row only if it is still the enrollment that the server examined. When the server opens a secret that an older key version sealed, it seals the secret again with the write (<a href="../04-cryptography.html#CRY-3">CRY-3</a>). A pending enrollment that is older than 10 minutes does not show in the status. A failure of a notice does not fail a change that the store already made.</p>
+  <p>Details of the import (decided on 2026-12-15):</p>
+  <ul>
+    <li>The secret has a minimum of 16 bytes and no maximum.</li>
+    <li>The factor is active immediately, and the call gives new recovery codes. An import replaces a pending enrollment. It fails with <code>already_exists</code> if the user has an active factor.</li>
+    <li>The import sends <code>SecondFactorChanged</code>, as each other change of a factor does. Thus a large migration sends one message to each user.</li>
+  </ul>
   <p class="alt"><b>Rejected</b> (2026-12-09) No import API. A system that already uses SHA-256 then loses its enrollments. SHA-1 for imported secrets only. This breaks the rule of no legacy algorithms.</p>
 </article>
 
@@ -78,6 +84,7 @@
   </ul>
   <p><strong>Email.</strong> This record sends the message types <code>RecoveryCodeUsed</code> and <code>SecondFactorChanged</code> (<a href="../08-adapters.html#ADP-20">ADP-20</a>).</p>
   <p class="why"><b>Why</b> If an email link can remove a second factor, the factor adds no protection against an attacker who controls the mailbox.</p>
+  <p>Details of <code>remove_factors</code> (decided on 2026-12-15): one batch removes the factors, denies each second-factor sign-in of the user and ends each skip (<a href="#TFA-5">TFA-5</a>). The current sessions stay. The call gives <code>not_found</code> for a user with no active factor. It gives <code>unavailable</code> if the builder has no feature with second factors. The audit event is <code>second_factor_removed</code>.</p>
   <p class="alt"><b>Rejected</b> Self-service removal after a wait of 7 days, with notices. No recovery at all.</p>
 </article>
 
@@ -91,6 +98,15 @@
     <li>A skip is never sufficient for a step-up. Reauthentication for a sensitive action still asks for a factor (<a href="sessions.html#SES-5">SES-5</a>).</li>
   </ul>
   <p class="why"><b>Why</b> Without this option, users with a second factor answer it at each sign-in, and many users remove the factor. We state the cost. While the skip is active, a stolen password and the device cookie of that browser are sufficient to sign in at assurance 1.</p>
+  <p>Details (decided on 2026-12-15):</p>
+  <ul>
+    <li>The answer sets <code>trust_device</code>. The challenge shows <code>trust_device_available</code>. The server ignores <code>trust_device</code> when the option is not available. A client that is not a browser never has the option.</li>
+    <li>A recovery code can also set the skip.</li>
+    <li>A new set of recovery codes is a change to a factor. Thus it clears all skips. A password change that is not a reset keeps them.</li>
+    <li>A sign-in that started before a change to a factor cannot set a skip. The column <code>skip_refused</code> of the challenge holds this mark.</li>
+    <li>If the application makes the period shorter, the skips that exist keep their end time. If the application removes the option, the skips have no effect.</li>
+    <li>The device list shows <code>skip_second_factor_until</code>, and the two-factor status shows <code>trusted_devices</code>. To clear a device with no skip gives <code>not_found</code>.</li>
+  </ul>
   <p class="alt"><b>Rejected</b> Off by default. Not available at all. The upstream cookie holds an HMAC and the id of a verification row, and upstream has no list that users can see.</p>
 </article>
 

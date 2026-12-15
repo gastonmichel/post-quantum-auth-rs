@@ -116,6 +116,7 @@ fn pol_8_the_debug_form_of_a_challenge_view_hides_the_binding() {
         id: ChallengeId::new(at, [7; 10]).unwrap(),
         methods: vec![FactorKind::Totp],
         expires_at: at,
+        trust_device_available: false,
         binding: Some(String::from(SECRET)),
     };
     assert_redacted(&format!("{view:?}"), "ChallengeView");
@@ -126,6 +127,7 @@ fn pol_8_the_debug_form_of_the_challenge_answer_hides_the_token() {
     let input = VerifyChallengeInput {
         method: FactorKind::DeviceConfirmation,
         token: Some(String::from(SECRET)),
+        trust_device: false,
     };
     assert_redacted(&format!("{input:?}"), "VerifyChallengeInput");
 }
