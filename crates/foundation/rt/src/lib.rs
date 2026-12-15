@@ -109,7 +109,11 @@ pub enum OutboundMethod {
 }
 
 /// An outbound request.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// The headers can contain a key, and the query and the body can contain a token or a
+/// link. Thus the `Debug` form shows only the method, the URL with no query and no
+/// fragment, the header names, the length of the body and the source of the URL (POL-8).
+#[derive(Clone, PartialEq, Eq)]
 pub struct OutboundRequest {
     /// The method.
     pub method: OutboundMethod,
@@ -121,6 +125,41 @@ pub struct OutboundRequest {
     pub body: Vec<u8>,
     /// The source of the URL. The default is [`UrlSource::Outside`].
     pub url_source: UrlSource,
+}
+
+impl core::fmt::Debug for OutboundRequest {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("OutboundRequest")
+            .field("method", &self.method)
+            .field(
+                "url",
+                &self.url.split(['?', '#']).next().unwrap_or_default(),
+            )
+            .field("headers", &HeaderNames(&self.headers))
+            .field("body", &Redacted(self.body.len()))
+            .field("url_source", &self.url_source)
+            .finish()
+    }
+}
+
+/// The `Debug` form of a header list: the names only.
+struct HeaderNames<'a>(&'a [(String, String)]);
+
+impl core::fmt::Debug for HeaderNames<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_list()
+            .entries(self.0.iter().map(|(name, _)| name))
+            .finish()
+    }
+}
+
+/// The `Debug` form of a body that can contain a secret: its length only.
+struct Redacted(usize);
+
+impl core::fmt::Debug for Redacted {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "[REDACTED] ({} bytes)", self.0)
+    }
 }
 
 /// The source of the URL of an outbound request (ADP-7).
@@ -140,7 +179,10 @@ pub enum UrlSource {
 }
 
 /// The response to an outbound request.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// The headers and the body can contain a token. Thus the `Debug` form shows only the
+/// status, the header names and the length of the body (POL-8).
+#[derive(Clone, PartialEq, Eq)]
 pub struct OutboundResponse {
     /// The status code.
     pub status: u16,
@@ -148,6 +190,16 @@ pub struct OutboundResponse {
     pub headers: Vec<(String, String)>,
     /// The body.
     pub body: Vec<u8>,
+}
+
+impl core::fmt::Debug for OutboundResponse {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("OutboundResponse")
+            .field("status", &self.status)
+            .field("headers", &HeaderNames(&self.headers))
+            .field("body", &Redacted(self.body.len()))
+            .finish()
+    }
 }
 
 /// The reason why an outbound request failed.
@@ -326,6 +378,53 @@ mod tests {
             ..token_request("https://idp.example/token")
         };
         assert_eq!(request.url_source, UrlSource::Outside);
+    }
+
+    #[test]
+    fn pol_8_the_debug_form_of_a_request_has_no_header_value_query_or_body() {
+        let request = OutboundRequest {
+            method: OutboundMethod::Post,
+            url: "https://idp.example/token?code=query-secret".to_owned(),
+            headers: vec![
+                ("authorization".to_owned(), "Bearer key-secret".to_owned()),
+                ("x-custom".to_owned(), "other-secret".to_owned()),
+            ],
+            body: b"body-secret".to_vec(),
+            url_source: UrlSource::Configuration,
+        };
+        assert_eq!(
+            format!("{request:?}"),
+            "OutboundRequest { method: Post, url: \"https://idp.example/token\", \
+             headers: [\"authorization\", \"x-custom\"], body: [REDACTED] (11 bytes), \
+             url_source: Configuration }"
+        );
+    }
+
+    #[test]
+    fn pol_8_the_debug_form_of_a_request_has_no_url_fragment() {
+        for url in [
+            "https://idp.example/cb#token=secret",
+            "https://idp.example/cb#token=secret?a=b",
+            "https://idp.example/cb?token=secret#end",
+        ] {
+            let text = format!("{:?}", token_request(url));
+            assert!(text.contains("\"https://idp.example/cb\""), "{text}");
+            assert!(!text.contains("secret"), "{text}");
+        }
+    }
+
+    #[test]
+    fn pol_8_the_debug_form_of_a_response_has_no_header_value_or_body() {
+        let response = OutboundResponse {
+            status: 200,
+            headers: vec![("set-cookie".to_owned(), "id=cookie-secret".to_owned())],
+            body: br#"{"access_token":"token-secret"}"#.to_vec(),
+        };
+        assert_eq!(
+            format!("{response:?}"),
+            "OutboundResponse { status: 200, headers: [\"set-cookie\"], \
+             body: [REDACTED] (31 bytes) }"
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]
