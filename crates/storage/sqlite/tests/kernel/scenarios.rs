@@ -34,6 +34,7 @@ pqauth_testkit::two_factor_scenarios! { harness;
     #[test] fn tfa_4_scenario_sign_in_with_a_password_and_a_recovery_code;
     #[test] fn tfa_1_scenario_a_password_reset_ends_the_pending_challenge;
     #[test] fn tfa_1_scenario_a_deny_ends_the_pending_challenge;
+    #[test] fn tfa_7_scenario_a_deny_of_a_pending_confirmation_keeps_a_different_challenge;
     #[test] fn tfa_1_scenario_a_deletion_ends_the_pending_challenge;
     #[test] fn tfa_1_scenario_an_email_change_ends_the_pending_challenge;
 }

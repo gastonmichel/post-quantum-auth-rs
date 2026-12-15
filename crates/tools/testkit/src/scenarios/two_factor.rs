@@ -392,6 +392,41 @@ pub async fn tfa_1_scenario_a_deny_ends_the_pending_challenge<
     );
 }
 
+/// TFA-7, SES-11: the user has a pending second-factor challenge on a known device. A
+/// different person with the password starts a sign-in in an unknown browser. The deny of
+/// that pending device confirmation does not end the challenge of the user. A valid code
+/// in the browser of the challenge gives a session.
+pub async fn tfa_7_scenario_a_deny_of_a_pending_confirmation_keeps_a_different_challenge<
+    S: Store + CredentialStore + TwoFactorStore + Clone,
+>(
+    store: S,
+) {
+    let world = World::new(store);
+    let mut enrolled = world.enrolled().await;
+    let id = world.pending(&mut enrolled.browser).await;
+    let mut attacker = Browser::default();
+    let body = format!(r#"{{"email":"ada@example.com","password":"{GOOD}"}}"#);
+    world
+        .credentials(&mut attacker, SignIn::ID, &body)
+        .await
+        .unwrap();
+    let link = last_link(&world.messages().await, "DeviceConfirmation");
+    let confirmation: ChallengeId = query(&link, "challenge").parse().unwrap();
+    let cx = Cx::resolve(&world.auth, Browser::default().caller())
+        .await
+        .unwrap();
+    let input = DenySignInInput {
+        token: query(&link, "token"),
+    };
+    deny_sign_in(&cx, confirmation, &input).await.unwrap();
+    let code = world.code(&enrolled.secret);
+    let result = world
+        .answer(&mut enrolled.browser, id, FactorKind::Totp, &code)
+        .await;
+    assert!(result.is_ok(), "{result:?}");
+    assert!(enrolled.browser.session.is_some());
+}
+
 /// TFA-1, STO-19: the deletion of the user ends the pending second-factor challenge.
 pub async fn tfa_1_scenario_a_deletion_ends_the_pending_challenge<
     S: Store + CredentialStore + TwoFactorStore + Clone,
