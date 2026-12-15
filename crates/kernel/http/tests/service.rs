@@ -603,3 +603,16 @@ fn arc_2_a_redirect_effect_gives_303_with_the_location() {
             .ends_with("/home")
     );
 }
+
+#[test]
+fn cry_5_the_debug_form_of_a_response_with_a_session_cookie_does_not_show_the_token() {
+    let world = World::new();
+    let mut browser = Browser::default();
+    let body = sign_in_body(world.user(1));
+    let response = browser.send(&world, Method::POST, "/v1/sign-in/test", &body);
+    let token = browser.cookie(SESSION).unwrap();
+    assert!(token.starts_with("pqs_"));
+    let text = format!("{response:?}");
+    assert!(text.contains("set-cookie"), "{text}");
+    assert!(!text.contains(token), "{text}");
+}

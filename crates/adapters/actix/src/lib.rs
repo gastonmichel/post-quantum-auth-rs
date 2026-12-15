@@ -165,6 +165,13 @@ fn parts(request: &HttpRequest, path: &str) -> Option<http::request::Parts> {
     Some(parts)
 }
 
+/// Converts a header value to the actix-web type. A sensitive value stays sensitive (CRY-5).
+fn header_value(value: &http::HeaderValue) -> Option<HeaderValue> {
+    let mut converted = HeaderValue::from_bytes(value.as_bytes()).ok()?;
+    converted.set_sensitive(value.is_sensitive());
+    Some(converted)
+}
+
 /// Converts a response of the service to the actix-web types (ADP-4).
 fn respond(response: http::Response<AuthBody>) -> HttpResponse {
     Reply::from(response).to_response()
@@ -193,7 +200,7 @@ impl From<http::Response<AuthBody>> for Reply {
             .filter_map(|(name, value)| {
                 Some((
                     HeaderName::from_bytes(name.as_str().as_bytes()).ok()?,
-                    HeaderValue::from_bytes(value.as_bytes()).ok()?,
+                    header_value(value)?,
                 ))
             })
             .collect();
@@ -534,7 +541,7 @@ fn add_cookies(route: &mut HeaderMap, layer: &http::HeaderMap) {
         let route_sets_it = route
             .get_all(SET_COOKIE)
             .any(|header| header.as_bytes().starts_with(name));
-        if !route_sets_it && let Ok(value) = HeaderValue::from_bytes(bytes) {
+        if !route_sets_it && let Some(value) = header_value(cookie) {
             route.append(SET_COOKIE, value);
         }
     }
@@ -609,5 +616,23 @@ mod tests {
                 b"challenge=; Max-Age=0".as_slice()
             ]
         );
+    }
+
+    #[test]
+    fn cry_5_the_set_cookie_header_of_a_route_is_sensitive_and_the_client_gets_its_value() {
+        let mut cookie = http::HeaderValue::from_static("__Host-pqauth.session=pqs_secret");
+        cookie.set_sensitive(true);
+        let mut response = http::Response::new(AuthBody::empty());
+        let headers = response.headers_mut();
+        headers.append(http::header::SET_COOKIE, cookie);
+        headers.append("x-request-id", http::HeaderValue::from_static("req-1"));
+        let reply = Reply::from(response);
+        let text = format!("{reply:?}");
+        assert!(!text.contains("pqs_secret"), "{text}");
+        assert!(text.contains("req-1"), "{text}");
+        let converted = reply.to_response();
+        let cookie = converted.headers().get(SET_COOKIE).unwrap();
+        assert!(cookie.is_sensitive());
+        assert_eq!(cookie, "__Host-pqauth.session=pqs_secret");
     }
 }

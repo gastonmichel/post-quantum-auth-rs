@@ -62,6 +62,11 @@ impl World {
 
     /// Writes a user with a session for [`TOKEN`], and gives the session that the kernel resolves.
     fn session(&self) -> ResolvedSession {
+        self.session_with(false)
+    }
+
+    /// Does the work of [`World::session`]. `persistent` tells if the session is persistent (SES-2).
+    fn session_with(&self, persistent: bool) -> ResolvedSession {
         let now = Self::start();
         let user = fixtures::user_id(1);
         self.ports.store.insert_user(User {
@@ -85,7 +90,7 @@ impl World {
                 assurance: 1,
                 fresh_assurance: 1,
                 classical: false,
-                persistent: false,
+                persistent,
                 ip: None,
                 user_agent: None,
             },
@@ -553,4 +558,19 @@ fn aky_1_adp_3_a_key_gives_its_bearer_and_the_session_extractors_refuse_it() {
     let (_, _, body) = bytes(send(&app, with_key("/bearer")));
     assert_eq!(body, fixtures::user_id(1).to_string().into_bytes());
     assert_eq!(keys.0.load(Ordering::Relaxed), 4);
+}
+
+#[test]
+fn cry_5_adp_3_the_client_gets_the_session_cookie_and_the_debug_form_does_not_show_it() {
+    let world = World::new(ClientAddressSource::Socket);
+    world.session_with(true);
+    // The touch interval is 5 minutes: after 6 minutes, a request extends the session.
+    world.advance(Duration::from_mins(6));
+    let response = send(&app_with_layer(&world), with_cookie("/session"));
+    let cookie = &response.headers()["set-cookie"];
+    let expected = format!("__Host-pqauth.session={TOKEN};");
+    assert!(cookie.to_str().unwrap().starts_with(&expected));
+    let text = format!("{response:?}");
+    assert!(text.contains("set-cookie"), "{text}");
+    assert!(!text.contains(TOKEN), "{text}");
 }

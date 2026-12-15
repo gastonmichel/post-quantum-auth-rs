@@ -1045,3 +1045,20 @@ fn aky_1_adp_4_a_key_gives_its_bearer_and_the_session_extractors_refuse_it() {
     assert_eq!(code(&body), "permission_denied");
     assert_eq!(keys.0.load(Ordering::Relaxed), 5);
 }
+
+#[test]
+fn cry_5_adp_4_the_client_gets_the_session_cookie_and_the_debug_form_does_not_show_it() {
+    let world = World::new(ClientAddressSource::Socket);
+    world.session_with(true);
+    // The touch interval is 5 minutes: after 6 minutes, a request extends the session.
+    world.advance(Duration::from_mins(6));
+    let app = now_or_never(test::init_service(with_middleware(&world))).unwrap();
+    let request = with_cookie("/session").to_request();
+    let response = now_or_never(test::call_service(&app, request)).unwrap();
+    let cookie = response.headers().get("set-cookie").unwrap();
+    let expected = format!("__Host-pqauth.session={TOKEN};");
+    assert!(cookie.to_str().unwrap().starts_with(&expected));
+    let text = format!("{:?}", response.headers());
+    assert!(text.contains("set-cookie"), "{text}");
+    assert!(!text.contains(TOKEN), "{text}");
+}

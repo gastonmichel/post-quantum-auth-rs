@@ -271,3 +271,30 @@ fn adp_1_a_safe_method_and_a_bearer_token_do_not_get_the_cross_site_check_of_the
     );
     assert_eq!(*app.refused.lock().unwrap(), vec![false, false]);
 }
+
+#[test]
+fn cry_5_the_debug_form_of_a_response_of_the_layer_does_not_show_the_token() {
+    let world = World::new();
+    let browser = world.signed_in(world.user(1));
+    let token = browser.cookie(SESSION).unwrap().to_owned();
+    world.advance(Duration::from_mins(6));
+    let request = browser.request(Method::GET, "/api/me", "");
+    let response = send(&world, &App::default(), request);
+    assert_eq!(set_cookie(&response, SESSION).unwrap().value, token);
+    let text = format!("{response:?}");
+    assert!(text.contains("set-cookie"), "{text}");
+    assert!(!text.contains(&token), "{text}");
+}
+
+#[test]
+fn cry_5_the_removal_of_a_stale_cookie_by_the_layer_is_a_sensitive_header() {
+    let world = World::new();
+    let mut browser = Browser::default();
+    browser
+        .cookies
+        .insert(SESSION.to_owned(), String::from("pqs_unknown"));
+    let request = browser.request(Method::GET, "/api/me", "");
+    let response = send(&world, &App::default(), request);
+    assert_eq!(set_cookie(&response, SESSION).unwrap().max_age, Some(0));
+    assert!(response.headers()["set-cookie"].is_sensitive());
+}
