@@ -173,10 +173,14 @@ async fn no_skip_stays(database: &TestDatabase, batch: Batch, batch_first: bool)
         wait_for(&pool, 1, &first).await;
         (
             first,
-            tokio::spawn(async move { drop(skip.await.unwrap()) }),
+            tokio::spawn(async move {
+                let _: bool = skip.await.unwrap();
+            }),
         )
     } else {
-        let first = tokio::spawn(async move { drop(skip.await.unwrap()) });
+        let first = tokio::spawn(async move {
+            let _: bool = skip.await.unwrap();
+        });
         wait_for(&pool, 1, &first).await;
         (first, tokio::spawn(batch.run(store.clone())))
     };

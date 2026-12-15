@@ -318,8 +318,8 @@ fn tfa_5_ses_5_a_skip_never_helps_a_step_up() {
     let body = serde_json::json!({"method": "totp", "code": world.code(&secret)});
     let response = browser.post(&world, path, &body.to_string());
     assert!(response.status().is_success(), "{}", text(&response));
-    assert_eq!(before.iter().filter(|a| **a == 1).count(), 2);
-    assert_eq!(assurance(&world).iter().filter(|a| **a == 1).count(), 1);
+    assert_eq!(before, [1, 1, 2]);
+    assert_eq!(assurance(&world), [1, 2, 2]);
 }
 
 #[test]

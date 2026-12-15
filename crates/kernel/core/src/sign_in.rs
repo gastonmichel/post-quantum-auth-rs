@@ -328,17 +328,36 @@ pub async fn skips_second_factor(cx: &Cx<'_>, user: UserId) -> Result<bool, Auth
     Ok(until.is_some_and(|until| until > now))
 }
 
+/// Gives the end of the skip that `input` asks for, or `None` if it asks for no skip or the
+/// option is not available (TFA-5).
+async fn skip_end(
+    cx: &Cx<'_>,
+    user: UserId,
+    input: &VerifyChallengeInput,
+    now: Timestamp,
+) -> Result<Option<Timestamp>, AuthError> {
+    if !input.trust_device {
+        return Ok(None);
+    }
+    let period = browser_skip_period(cx, user).await?;
+    period.map(|period| after(now, period)).transpose()
+}
+
 /// Writes the skip of the second factor on the known device that the sign-in of the
-/// challenge `sign_in` proved (TFA-5). The store refuses the skip after a password reset or
-/// a change of a factor, and the sign-in then completes with no skip.
+/// challenge `sign_in` proved, if the answer asked for it (TFA-5). The store refuses the
+/// skip after a password reset or a change of a factor, and the sign-in then completes with
+/// no skip.
 async fn set_skip(
     cx: &Cx<'_>,
     sign_in: ChallengeId,
     known_device: Option<DeviceId>,
     issued: &IssuedSession,
-    until: Timestamp,
+    until: Option<Timestamp>,
     now: Timestamp,
 ) -> Result<(), AuthError> {
+    let Some(until) = until else {
+        return Ok(());
+    };
     let store = cx.auth().store();
     let user = issued.user.id;
     let device = match (known_device, &issued.device) {
@@ -714,10 +733,7 @@ pub async fn verify_challenge(
         return Err(AuthError::new(ErrorCode::ValidationFailed));
     };
     // TFA-5: an error of a rule stops the request before it counts an attempt.
-    let skip_until = match browser_skip_period(cx, user_id).await? {
-        Some(period) if input.trust_device => Some(after(now, period)?),
-        _ => None,
-    };
+    let skip_until = skip_end(cx, user_id, input, now).await?;
     // TFA-7: the lock of the user stops the verification. It counts no attempt.
     check_second_factor_lock(cx, user_id).await?;
     // TFA-7: the kernel counts the answer on the challenge and on the user before the verifier
@@ -760,9 +776,7 @@ pub async fn verify_challenge(
         now,
     )
     .await?;
-    if let Some(until) = skip_until {
-        set_skip(cx, id, pending.known_device, &issued, until, now).await?;
-    }
+    set_skip(cx, id, pending.known_device, &issued, skip_until, now).await?;
     let outcome = SignInOutcome::Complete(issued);
     undo_if_denied(cx, id, user_id, &outcome, now).await?;
     sign_in_reply(cx, outcome)

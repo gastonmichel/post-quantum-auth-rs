@@ -174,7 +174,7 @@ impl TwoFactorStore for Hooked {
         if self.fails("use_recovery_code") {
             return Box::pin(async { Err(StoreError::Unavailable) });
         }
-        let used = pqauth_testkit::now_or_never(self.inner.use_recovery_code(user, mac, now));
+        let result = pqauth_testkit::now_or_never(self.inner.use_recovery_code(user, mac, now));
         let hook = self
             .after_use
             .lock()
@@ -183,8 +183,8 @@ impl TwoFactorStore for Hooked {
         if let Some(hook) = hook {
             hook(&self.inner);
         }
-        let used = used.unwrap_or(Err(StoreError::Unavailable));
-        Box::pin(async move { used })
+        let result = result.unwrap_or(Err(StoreError::Unavailable));
+        Box::pin(async move { result })
     }
 
     fn count_recovery_codes(&self, user: UserId) -> BoxFuture<'_, Result<u32, StoreError>> {
