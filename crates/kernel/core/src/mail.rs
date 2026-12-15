@@ -99,6 +99,14 @@ pub enum SecondFactorChange {
     RecoveryCodesReplaced,
 }
 
+/// The text that a `Debug` form shows in place of a secret.
+const REDACTED: &str = "[REDACTED]";
+
+/// Gives `true` for a field of a message that gives access to an account: a link or a code.
+fn is_secret(field: &str) -> bool {
+    matches!(field, "link" | "code")
+}
+
 macro_rules! messages {
     ($(
         $(#[$doc:meta])*
@@ -108,7 +116,9 @@ macro_rules! messages {
     )+) => {
         $(
             $(#[$doc])*
-            #[derive(Debug, Clone, PartialEq, Eq)]
+            ///
+            /// The `Debug` form does not show a link or a code (PWL-1).
+            #[derive(Clone, PartialEq, Eq)]
             pub struct $name {
                 /// The address of the recipient.
                 pub to: Email,
@@ -117,6 +127,24 @@ macro_rules! messages {
                 /// The identifier of the message. It does not change on a retry.
                 pub message_id: MessageId,
                 $($(#[$field_doc])* pub $field: $type,)*
+            }
+
+            impl fmt::Debug for $name {
+                fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    let mut debug = f.debug_struct(stringify!($name));
+                    debug
+                        .field("to", &self.to)
+                        .field("locale", &self.locale)
+                        .field("message_id", &self.message_id);
+                    $(
+                        if is_secret(stringify!($field)) {
+                            debug.field(stringify!($field), &REDACTED);
+                        } else {
+                            debug.field(stringify!($field), &self.$field);
+                        }
+                    )*
+                    debug.finish()
+                }
             }
         )+
 
@@ -247,7 +275,7 @@ messages! {
     SignInLink {
         /// The sign-in link.
         link: String,
-        /// The sign-in code.
+        /// The sign-in code. It is empty when the message has no code (PWL-2).
         code: String,
         /// The expiry time of the link and of the code.
         expires_at: Timestamp,

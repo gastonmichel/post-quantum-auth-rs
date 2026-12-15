@@ -1,0 +1,155 @@
+//! The passwordless feature: its routes and its operations (ARC-4).
+
+use std::sync::Arc;
+
+use pqauth_core::contracts::Contracts;
+use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
+use pqauth_core::operation::{Operation, OperationId, Reply};
+use pqauth_core::ports::BoxFuture;
+use pqauth_core::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
+use pqauth_core::{AuthError, ConfigProblem, ConfigWarning, Cx, ErrorCode};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+use crate::config::{MAX_LIFETIME, MIN_LIFETIME, PasswordlessConfig};
+use crate::email::{
+    CompleteEmailSignIn, RequestEmailSignIn, complete_email_sign_in, request_email_sign_in,
+};
+use crate::store::PasswordlessStore;
+
+/// The passwordless feature: sign-in with an email link or an email code (PWL-1).
+pub struct Passwordless {
+    config: PasswordlessConfig,
+    store: Arc<dyn PasswordlessStore>,
+}
+
+impl Passwordless {
+    /// Makes the feature with its configuration and its store (STO-2).
+    pub fn new(config: PasswordlessConfig, store: impl PasswordlessStore + 'static) -> Self {
+        Self {
+            config,
+            store: Arc::new(store),
+        }
+    }
+}
+
+static ROUTES: [Route; 2] = [
+    Route {
+        method: Method::Post,
+        path: "/v1/sign-in/email",
+        operation: RequestEmailSignIn::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Send,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<RequestEmailSignIn>(
+                "Asks for a sign-in link. The response does not show if the address has an account.",
+                &[ErrorCode::ValidationFailed, ErrorCode::RateLimited],
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/sign-in/email/complete",
+        operation: CompleteEmailSignIn::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Token,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<CompleteEmailSignIn>(
+                "Completes an email sign-in with the token of the link or with the code.",
+                &[
+                    ErrorCode::InvalidToken,
+                    ErrorCode::WrongBrowser,
+                    ErrorCode::NotFound,
+                    ErrorCode::ChallengeConsumed,
+                    ErrorCode::ChallengeExpired,
+                    ErrorCode::InvalidCredentials,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::SignUpNotPermitted,
+                    ErrorCode::AlreadyExists,
+                    ErrorCode::RateLimited,
+                ],
+            )
+            .issues_session()
+        },
+    },
+];
+
+impl Feature for Passwordless {
+    fn id(&self) -> FeatureId {
+        FeatureId::Passwordless
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &ROUTES
+    }
+
+    fn contracts(&self, _reg: &mut Contracts) {}
+
+    fn call<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        op: OperationId,
+        input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async move {
+            let store = self.store.as_ref();
+            match op {
+                RequestEmailSignIn::ID => {
+                    let reply =
+                        request_email_sign_in(cx, &self.config, store, decode(input)?).await?;
+                    encode(reply)
+                }
+                CompleteEmailSignIn::ID => {
+                    let reply =
+                        complete_email_sign_in(cx, &self.config, store, decode(input)?).await?;
+                    encode(reply)
+                }
+                _ => Err(AuthError::new(ErrorCode::NotFound)),
+            }
+        })
+    }
+
+    fn required_ports(&self) -> &'static [RequiredPort] {
+        &[RequiredPort::Mailer]
+    }
+
+    fn config_problems(&self) -> Vec<ConfigProblem> {
+        let range = MIN_LIFETIME..=MAX_LIFETIME;
+        if range.contains(&self.config.lifetime) {
+            Vec::new()
+        } else {
+            // PWL-1: the lifetime is from 5 minutes to 30 minutes.
+            vec![ConfigProblem::SettingOutOfRange {
+                feature: FeatureId::Passwordless,
+                setting: "lifetime",
+            }]
+        }
+    }
+
+    fn config_warnings(&self) -> Vec<ConfigWarning> {
+        if self.config.same_device {
+            Vec::new()
+        } else {
+            // PWL-2, SES-10: a phishing page can relay a typed code.
+            vec![ConfigWarning::RelayableCode {
+                feature: FeatureId::Passwordless,
+            }]
+        }
+    }
+}
+
+fn decode<T: DeserializeOwned>(input: RawInput<'_>) -> Result<T, AuthError> {
+    serde_json::from_slice(input.body).map_err(|_| AuthError::new(ErrorCode::ValidationFailed))
+}
+
+fn encode<T: Serialize>(reply: Reply<T>) -> Result<RawReply, AuthError> {
+    let body = serde_json::to_vec(&reply.body).map_err(|_| AuthError::new(ErrorCode::Internal))?;
+    Ok(RawReply {
+        body,
+        effects: reply.effects,
+    })
+}

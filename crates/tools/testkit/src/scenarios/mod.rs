@@ -16,8 +16,10 @@
 )]
 
 mod credentials;
+mod passwordless;
 
 pub use credentials::*;
+pub use passwordless::*;
 
 /// The name of each case. A store crate must run each one.
 pub const SCENARIOS: &[&str] = &[
@@ -28,4 +30,12 @@ pub const SCENARIOS: &[&str] = &[
     "crd_6_scenario_a_change_revokes_the_other_sessions",
     "crd_6_scenario_an_email_change_needs_both_links",
     "crd_6_scenario_set_email_revokes_the_sessions_and_the_devices",
+];
+
+/// The name of each case of the passwordless feature. A store crate with the cargo
+/// feature `passwordless` must run each one.
+pub const PASSWORDLESS_SCENARIOS: &[&str] = &[
+    "pwl_1_scenario_the_link_signs_in_a_known_user",
+    "pwl_1_scenario_a_new_request_closes_the_earlier_link",
+    "pwl_3_scenario_the_code_signs_up_a_new_user",
 ];

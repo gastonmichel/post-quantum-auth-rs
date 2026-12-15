@@ -101,6 +101,31 @@ macro_rules! credential_conformance {
     };
 }
 
+/// Runs each case of [`conformance::PASSWORDLESS_CASES`] with `$harness` (QA-3, STO-2).
+///
+/// The harness and the list are as for [`store_conformance!`]. A generated test fails if
+/// the list does not have each case that uses the passwordless feature.
+#[macro_export]
+macro_rules! passwordless_conformance {
+    ($harness:path; $(#[test] fn $name:ident;)+) => {
+        $(
+            #[test]
+            fn $name() {
+                $harness(|store| $crate::conformance::$name(store));
+            }
+        )+
+
+        #[test]
+        fn qa_3_the_store_runs_each_case_of_the_passwordless_suite() {
+            let mut listed = vec![$(stringify!($name)),+];
+            listed.sort_unstable();
+            let mut cases = $crate::conformance::PASSWORDLESS_CASES.to_vec();
+            cases.sort_unstable();
+            assert_eq!(listed, cases);
+        }
+    };
+}
+
 /// Runs each case of [`scenarios`] with `$harness`, and checks that the list names each
 /// case (QA-4).
 ///
@@ -120,6 +145,31 @@ macro_rules! credential_scenarios {
             let mut listed = vec![$(stringify!($name)),+];
             listed.sort_unstable();
             let mut cases = $crate::scenarios::SCENARIOS.to_vec();
+            cases.sort_unstable();
+            assert_eq!(listed, cases);
+        }
+    };
+}
+
+/// Runs each passwordless case of [`scenarios`] with `$harness`, and checks that the list
+/// names each case (QA-4).
+///
+/// `$harness` takes a function that gets the store and gives a future.
+#[macro_export]
+macro_rules! passwordless_scenarios {
+    ($harness:path; $(#[test] fn $name:ident;)+) => {
+        $(
+            #[test]
+            fn $name() {
+                $harness(|store| $crate::scenarios::$name(store));
+            }
+        )+
+
+        #[test]
+        fn qa_4_the_store_runs_each_scenario_of_the_passwordless_feature() {
+            let mut listed = vec![$(stringify!($name)),+];
+            listed.sort_unstable();
+            let mut cases = $crate::scenarios::PASSWORDLESS_SCENARIOS.to_vec();
             cases.sort_unstable();
             assert_eq!(listed, cases);
         }
