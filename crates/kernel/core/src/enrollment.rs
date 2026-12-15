@@ -17,7 +17,9 @@ use crate::limits::{
 };
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
 use crate::session::{AuthMethod, MethodRecord, Strength};
-use crate::sign_in::{Pending, SignInOutcome, digest_matches, end_sign_in, undo_if_denied};
+use crate::sign_in::{
+    Pending, SignInOutcome, digest_matches, end_sign_in, is_denied, undo_if_denied,
+};
 use crate::user::User;
 use pqauth_types::ChallengeId;
 
@@ -116,7 +118,8 @@ pub async fn pending_enrollment(
 /// - After a failure that follows the activation, the factor stays active. The user examined it
 ///   with a code. Thus the user signs in with it, and then makes new recovery codes (TFA-4).
 /// - If a deny or a password reset marked the challenge, the kernel removes the session (SES-11)
-///   and the factor, because a different person can have its secret.
+///   and the factor, because a different person can have its secret. This also applies after a
+///   failure that follows the activation.
 ///
 /// # Errors
 ///
@@ -165,7 +168,15 @@ pub async fn complete_enrollment<E: FactorEnrollment>(
         },
     ];
     let next = Pending::stored(user_id, &pending.row);
-    let outcome = end_sign_in(cx, pending.user.clone(), methods, &next, rule, now).await?;
+    let outcome = match end_sign_in(cx, pending.user.clone(), methods, &next, rule, now).await {
+        Ok(outcome) => outcome,
+        // SES-11: the mark is the final state of the challenge, also after a failure.
+        Err(_) if is_denied(cx, id).await? => {
+            enrollment.remove().await?;
+            return Err(AuthError::new(ErrorCode::ChallengeConsumed));
+        }
+        Err(error) => return Err(error),
+    };
     if let Err(error) = undo_if_denied(cx, id, user_id, &outcome, now).await {
         if error.code() == ErrorCode::ChallengeConsumed {
             enrollment.remove().await?;

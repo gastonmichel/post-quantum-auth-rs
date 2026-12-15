@@ -18,6 +18,7 @@ use pqauth_core::challenge::ChallengeStore as _;
 use pqauth_core::contracts::{
     Authenticated, Contracts, FactorKind, SecondFactorRequirement, SecondFactorRule,
 };
+use pqauth_core::device::{DEVICE_COOKIE, DeviceStore as _};
 use pqauth_core::events::EventKind;
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::hooks::{HookDecision, HookError, Hooks, SignInCompleting};
@@ -25,13 +26,14 @@ use pqauth_core::mail::{OutboundEmail, SecondFactorChange};
 use pqauth_core::operation::OperationId;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::Route;
+use pqauth_core::session::SessionStore as _;
 use pqauth_core::sign_in::{CHALLENGE_COOKIE, SignInOutcome, complete_sign_in};
 use pqauth_core::{AuthError, Caller, Cx, ErrorCode};
 use pqauth_http::{AuthService, Buffered, PeerAddress};
 use pqauth_testkit::{MemoryEventSink, TestPorts, now_or_never};
 use pqauth_two_factor::TwoFactorConfig;
 use pqauth_two_factor::store::{TotpStatus, TwoFactorStore as _};
-use pqauth_types::{ChallengeId, UserId};
+use pqauth_types::{ChallengeId, DeviceId, Secret, UserId};
 use serde_json::Value;
 use world::double::Hooked;
 use world::{Browser, CLIENT, SESSION_COOKIE, World, json, problem, text, without_limits};
@@ -659,6 +661,145 @@ fn tfa_8_ses_11_a_deny_during_the_enrollment_removes_the_session_and_the_new_fac
     assert_eq!(recovery_codes(&world, user), 0);
     assert_eq!(world.ports.store.session_count(user), 0);
     assert!(world.ports.store.devices(user).is_empty());
+}
+
+/// Gives the changes of the factor in the messages of the outbox.
+fn changes(world: &World) -> Vec<SecondFactorChange> {
+    let change = |message| match message {
+        OutboundEmail::SecondFactorChanged(message) => Some(message.change),
+        _ => None,
+    };
+    world.messages().into_iter().filter_map(change).collect()
+}
+
+/// As [`hooked`], with the hooks [`Stops`]. The flag is `false` at the start.
+fn hooked_with_stops() -> (World, Hooked, Arc<AtomicBool>) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let hooks = Stops(Arc::clone(&stop));
+    let double = OnceLock::new();
+    let world = World::with_store(
+        |ports| {
+            double
+                .get_or_init(|| Hooked::new(ports.store.clone()))
+                .clone()
+        },
+        |builder| without_limits(builder).feature(STRICT).hooks(hooks),
+    );
+    (world, double.into_inner().unwrap(), stop)
+}
+
+#[test]
+fn tfa_8_a_deny_during_a_failed_confirmation_removes_the_factor() {
+    let (world, double, stop) = hooked_with_stops();
+    let user = world.user(1);
+    let (id, mut browser) = world.pending(user);
+    let secret = secret(&world, &mut browser, id);
+    let now = world.now();
+    double.after_activate(move |store| {
+        now_or_never(store.deny_email_sign_ins(user, now))
+            .unwrap()
+            .unwrap();
+    });
+    // The hook refuses the session after the activation.
+    stop.store(true, Ordering::SeqCst);
+    let response = browser.post(&world, &confirm(id), &answer(&world.code(&secret)));
+    assert_problem(&response, 410, "challenge_consumed");
+    assert_eq!(factor(&world, user), None);
+    assert_eq!(recovery_codes(&world, user), 0);
+    assert_eq!(world.ports.store.session_count(user), 0);
+    let expected = [SecondFactorChange::Added, SecondFactorChange::Removed];
+    assert_eq!(changes(&world), expected);
+}
+
+/// Starts an enrollment of `user` on a known device. Gives the challenge, the device and the
+/// browser.
+fn pending_on_a_known_device(world: &World, user: UserId) -> (ChallengeId, DeviceId, Browser) {
+    // The first enrollment makes the browser known.
+    let (mut browser, ..) = enroll(world, user);
+    let removed = now_or_never(world.auth.users().remove_factors(user));
+    removed.unwrap().unwrap();
+    let sessions = world.ports.store.delete_sessions(user, None);
+    now_or_never(sessions).unwrap().unwrap();
+    let caller = Caller {
+        known_device: Some(Secret::new(browser.cookies[DEVICE_COOKIE].clone())),
+        ..Caller::default()
+    };
+    let cx = Cx::new(&world.auth, caller);
+    let outcome = now_or_never(complete_sign_in(&cx, Authenticated::new(user)));
+    let SignInOutcome::ChallengeRequired {
+        challenge,
+        binding,
+        methods,
+        ..
+    } = outcome.unwrap().unwrap()
+    else {
+        panic!("the sign-in did not ask for a challenge");
+    };
+    assert_eq!(methods, [FactorKind::TotpEnrollment]);
+    let binding = binding.expose_secret().to_owned();
+    browser
+        .cookies
+        .insert(String::from(CHALLENGE_COOKIE), binding);
+    let row = now_or_never(world.ports.store.find_pending_sign_in(challenge));
+    let device = row.unwrap().unwrap().unwrap().1.known_device.unwrap();
+    (challenge, device, browser)
+}
+
+#[test]
+fn tfa_8_ses_11_a_device_that_is_revoked_before_the_confirmation_stops_the_enrollment() {
+    let world = strict();
+    let user = world.user(1);
+    let (id, device, mut browser) = pending_on_a_known_device(&world, user);
+    let secret = secret(&world, &mut browser, id);
+    let revoked = now_or_never(world.ports.store.delete_device(user, device));
+    assert!(revoked.unwrap().unwrap());
+    let response = browser.post(&world, &confirm(id), &answer(&world.code(&secret)));
+    assert_problem(&response, 404, "not_found");
+    assert_eq!(factor(&world, user), Some(TotpStatus::Pending));
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+#[test]
+fn tfa_8_ses_11_a_device_that_is_revoked_during_the_confirmation_leaves_no_session_and_no_factor() {
+    // The revocation comes before the claim of the challenge, or after the activation.
+    for after_the_activation in [false, true] {
+        let (world, double) = hooked();
+        let user = world.user(1);
+        let (id, device, mut browser) = pending_on_a_known_device(&world, user);
+        let secret = secret(&world, &mut browser, id);
+        let revoke = move |store: &pqauth_testkit::MemoryStore| {
+            let revoked = now_or_never(store.delete_device(user, device));
+            assert!(revoked.unwrap().unwrap());
+        };
+        if after_the_activation {
+            double.after_activate(revoke);
+        } else {
+            double.after_find(revoke);
+        }
+        let response = browser.post(&world, &confirm(id), &answer(&world.code(&secret)));
+        assert_problem(&response, 410, "challenge_consumed");
+        assert_eq!(factor(&world, user), None, "{after_the_activation}");
+        assert_eq!(world.ports.store.session_count(user), 0);
+    }
+}
+
+#[test]
+fn tfa_8_ses_11_a_device_that_is_revoked_during_a_failed_confirmation_removes_the_factor() {
+    let (world, double, stop) = hooked_with_stops();
+    let user = world.user(1);
+    let (id, device, mut browser) = pending_on_a_known_device(&world, user);
+    let secret = secret(&world, &mut browser, id);
+    // The row of the challenge goes away with the device (SES-10).
+    double.after_activate(move |store| {
+        let revoked = now_or_never(store.delete_device(user, device));
+        assert!(revoked.unwrap().unwrap());
+    });
+    stop.store(true, Ordering::SeqCst);
+    let response = browser.post(&world, &confirm(id), &answer(&world.code(&secret)));
+    assert_problem(&response, 410, "challenge_consumed");
+    assert_eq!(factor(&world, user), None);
+    assert_eq!(recovery_codes(&world, user), 0);
+    assert_eq!(world.ports.store.session_count(user), 0);
 }
 
 #[test]

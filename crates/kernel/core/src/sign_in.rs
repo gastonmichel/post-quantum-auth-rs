@@ -935,12 +935,16 @@ pub(crate) async fn undo_if_denied(
     outcome: &SignInOutcome,
     now: Timestamp,
 ) -> Result<(), AuthError> {
-    let store = cx.auth().store();
-    let found = store.find_pending_sign_in(challenge).await?;
-    if found.is_some_and(|(row, _)| row.denied_after_sign_in.is_none()) {
+    if !is_denied(cx, challenge).await? {
         return Ok(());
     }
     undo_sign_in(cx, user_id, outcome, now).await
+}
+
+/// Gives `true` if a deny marked `challenge` or if its row is gone (SES-11).
+pub(crate) async fn is_denied(cx: &Cx<'_>, challenge: ChallengeId) -> Result<bool, AuthError> {
+    let found = cx.auth().store().find_pending_sign_in(challenge).await?;
+    Ok(found.is_none_or(|(row, _)| row.denied_after_sign_in.is_some()))
 }
 
 /// Removes the result of a sign-in whose challenge a deny or a password reset marked
