@@ -1443,7 +1443,7 @@ dependencies = [
 name = "pqauth-passwordless"
 version = "0.0.0"
 dependencies = [
- "http",
+ "http 1.6.0",
  "pqauth-codec",
  "pqauth-core",
  "pqauth-credentials",
