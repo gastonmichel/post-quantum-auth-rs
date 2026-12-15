@@ -910,6 +910,6 @@ fn adp_1_with_no_cookie_of_the_layer_an_error_of_the_inner_service_gives_the_res
     // The request has no session cookie: the layer gives no `Set-Cookie`.
     let reply = inner_error(&world, request("/optional"), unavailable);
     assert_eq!((reply.0, reply.2.as_slice()), (503, b"inner".as_slice()));
-    assert!(set_cookies(&reply).is_empty());
+    assert_eq!(set_cookies(&reply), Vec::<&str>::new());
     assert_eq!(reply, top_level(unavailable()));
 }
