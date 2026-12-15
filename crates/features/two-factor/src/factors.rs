@@ -10,6 +10,7 @@ use pqauth_core::contracts::{
 use pqauth_core::feature::RawInput;
 use pqauth_core::mail::{OutboundEmail, RecoveryCodeUsed};
 use pqauth_core::ports::BoxFuture;
+use pqauth_core::sign_in::skips_second_factor;
 use pqauth_core::{Auth, AuthError, Cx, ErrorCode};
 use pqauth_crypto::mac::{self, MacPurpose, Tag};
 use pqauth_crypto::seal::{self, SealPurpose};
@@ -21,7 +22,8 @@ use crate::store::{NewRecoveryCode, StoredTotp, TotpStatus, TwoFactorStore};
 use crate::support::{SecretText, internal, new_id, now, request_data, send_mail};
 use crate::{recovery, totp};
 
-/// The gate: a user with an active factor must answer a TOTP code or a recovery code (TFA-1).
+/// The gate: a user with an active factor must answer a TOTP code or a recovery code (TFA-1),
+/// but not on a known device that skips the second factor (TFA-5).
 pub(crate) struct Gate {
     pub(crate) store: Arc<dyn TwoFactorStore>,
 }
@@ -29,11 +31,14 @@ pub(crate) struct Gate {
 impl SignInGate for Gate {
     fn check<'a>(
         &'a self,
-        _cx: &'a Cx<'a>,
+        cx: &'a Cx<'a>,
         attempt: &'a Authenticated,
     ) -> BoxFuture<'a, Result<GateDecision, AuthError>> {
         Box::pin(async move {
-            if active(self.store.as_ref(), attempt.user_id).await? {
+            // TFA-5: a device with a valid skip signs in with the first factor only.
+            if active(self.store.as_ref(), attempt.user_id).await?
+                && !skips_second_factor(cx, attempt.user_id).await?
+            {
                 Ok(GateDecision::Challenge(vec![
                     FactorKind::Totp,
                     FactorKind::RecoveryCode,

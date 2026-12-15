@@ -278,6 +278,7 @@ pub async fn crd_4_scenario_sign_up_verify_and_sign_in<S: Store + CredentialStor
     let input = VerifyChallengeInput {
         method: FactorKind::DeviceConfirmation,
         token: Some(query(&link, "token")),
+        trust_device: false,
     };
     let answer = format!(
         r#"{{"method":"device_confirmation","token":"{}"}}"#,
@@ -379,6 +380,7 @@ pub async fn crd_5_scenario_a_reset_revokes_the_sessions_and_the_devices<
     let input = VerifyChallengeInput {
         method: FactorKind::DeviceConfirmation,
         token: Some(query(&link, "token")),
+        trust_device: false,
     };
     let cx = Cx::resolve(&world.auth, old.caller()).await.unwrap();
     let reply = verify_challenge(&cx, id, &input, RawInput { body: b"{}" })
@@ -447,6 +449,7 @@ async fn confirmed_sign_in<S: Store + CredentialStore + Clone>(
     let input = VerifyChallengeInput {
         method: FactorKind::DeviceConfirmation,
         token: Some(query(&link, "token")),
+        trust_device: false,
     };
     let cx = Cx::resolve(&world.auth, browser.caller()).await.unwrap();
     let reply = verify_challenge(&cx, id, &input, RawInput { body: b"{}" })

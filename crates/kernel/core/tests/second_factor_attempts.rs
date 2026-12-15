@@ -169,6 +169,7 @@ fn totp() -> VerifyChallengeInput {
     VerifyChallengeInput {
         method: FactorKind::Totp,
         token: None,
+        trust_device: false,
     }
 }
 

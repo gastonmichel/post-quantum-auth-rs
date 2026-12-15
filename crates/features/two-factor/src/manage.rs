@@ -5,6 +5,7 @@
 use core::fmt;
 use core::time::Duration;
 
+use pqauth_core::devices::{DeviceSummary, list_devices};
 use pqauth_core::mail::SecondFactorChange;
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::route::Requirement;
@@ -12,7 +13,7 @@ use pqauth_core::sessions::require;
 use pqauth_core::user::User;
 use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_crypto::seal::{self, SealPurpose};
-use pqauth_types::{EnrollmentId, Secret};
+use pqauth_types::{DeviceId, EnrollmentId, Secret};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -75,6 +76,16 @@ impl Operation for ReplaceRecoveryCodes {
     type Output = RecoveryCodes;
 }
 
+/// The operation that clears the skip of the second factor on one known device (TFA-5).
+#[derive(Debug)]
+pub struct ClearTrustedDevice;
+
+impl Operation for ClearTrustedDevice {
+    const ID: OperationId = OperationId::new("two_factor.clear_trusted_device");
+    type Input = ();
+    type Output = ();
+}
+
 pqauth_core::described! {
     /// The factors of the user (TFA-8).
     #[derive(Debug, Serialize)]
@@ -84,6 +95,8 @@ pqauth_core::described! {
         pub totp: Option<String>,
         /// The count of the recovery codes that remain.
         pub recovery_codes: u64,
+        /// The known devices that skip the second factor at this time (TFA-5).
+        pub trusted_devices: Vec<DeviceSummary>,
     }
 }
 
@@ -137,9 +150,12 @@ pub async fn get_status(
     // TFA-3: a pending factor older than 10 minutes does not show.
     let expired = before(now(cx.auth())?, PENDING_FOR)?;
     let totp = totp.filter(|row| row.status == TotpStatus::Active || row.created_at > expired);
+    let mut trusted_devices = list_devices(cx).await?.body.items;
+    trusted_devices.retain(|device| device.skip_second_factor_until.is_some());
     Ok(Reply::new(TwoFactorStatus {
         totp: totp.map(|row| row.status.as_str().to_owned()),
         recovery_codes: u64::from(recovery_codes),
+        trusted_devices,
     }))
 }
 
@@ -293,6 +309,21 @@ pub async fn replace_recovery_codes(
     Ok(Reply::new(RecoveryCodes {
         recovery_codes: codes,
     }))
+}
+
+/// Clears the skip of the second factor on the known device `device` of the user:
+/// `DELETE /v1/two-factor/trusted-devices/{id}` (TFA-5). The device stays known.
+///
+/// # Errors
+///
+/// Returns `unauthenticated` with no session, `not_found` for a device that the user does not
+/// have or that has no skip, or an internal error.
+pub async fn clear_trusted_device(cx: &Cx<'_>, device: DeviceId) -> Result<Reply<()>, AuthError> {
+    let user = session_user(cx)?;
+    if !cx.auth().store().clear_device_skip(user.id, device).await? {
+        return Err(AuthError::new(ErrorCode::NotFound));
+    }
+    Ok(Reply::new(()))
 }
 
 /// Encodes `text` for the label and the query of a URI (RFC 3986). Only the unreserved

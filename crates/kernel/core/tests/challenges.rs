@@ -33,6 +33,7 @@ fn totp() -> VerifyChallengeInput {
     VerifyChallengeInput {
         method: FactorKind::Totp,
         token: None,
+        trust_device: false,
     }
 }
 
@@ -75,6 +76,7 @@ fn arc_5_a_gate_that_asks_for_a_factor_gives_a_challenge_and_no_session() {
         binding,
         methods,
         expires_at,
+        ..
     } = outcome
     else {
         panic!("the sign-in did not ask for a challenge");
@@ -466,6 +468,7 @@ fn tfa_1_a_kind_that_the_gate_did_not_give_is_refused_before_the_limit_and_the_v
     let email = VerifyChallengeInput {
         method: FactorKind::EmailCode,
         token: None,
+        trust_device: false,
     };
     for _ in 0..3 {
         let cx = world.cx(caller_with_binding(&binding));

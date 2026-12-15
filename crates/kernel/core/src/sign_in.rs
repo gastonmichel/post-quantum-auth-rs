@@ -13,7 +13,7 @@ use crate::challenge::{Challenge, ChallengePurpose, PendingSignIn};
 use crate::context::{Cx, Transport};
 use crate::contracts::{Authenticated, FactorKind, GateDecision};
 use crate::describe::{Describe, Schema};
-use crate::device::DEVICE_COOKIE;
+use crate::device::{DEVICE_COOKIE, KnownDevice};
 use crate::error::{AuthError, ErrorCode};
 use crate::events::{Event, EventKind, Outcome, record};
 use crate::feature::RawInput;
@@ -62,6 +62,8 @@ pub enum SignInOutcome {
         methods: Vec<FactorKind>,
         /// The expiry of the challenge.
         expires_at: Timestamp,
+        /// `true` if the answer can ask for "do not ask again on this device" (TFA-5).
+        trust_device_available: bool,
     },
 }
 
@@ -153,6 +155,8 @@ crate::described! {
         pub methods: Vec<FactorKind>,
         /// The expiry.
         pub expires_at: Timestamp,
+        /// `true` if the answer can set `trust_device` (TFA-5).
+        pub trust_device_available: bool,
         /// The binding secret, only for a bearer client (`"token_transport": "body"`).
         #[serde(skip_serializing_if = "Option::is_none")]
         pub binding: Option<String>,
@@ -165,6 +169,7 @@ impl fmt::Debug for ChallengeView {
             .field("id", &self.id)
             .field("methods", &self.methods)
             .field("expires_at", &self.expires_at)
+            .field("trust_device_available", &self.trust_device_available)
             .field("binding", &self.binding.as_ref().map(|_| "[REDACTED]"))
             .finish()
     }
@@ -182,6 +187,10 @@ crate::described! {
         /// The link token, for the method `device_confirmation` (SES-10).
         #[serde(default)]
         pub token: Option<String>,
+        /// `true` for "do not ask again on this device" (TFA-5). The kernel ignores the value
+        /// when the challenge does not give the option.
+        #[serde(default)]
+        pub trust_device: bool,
     }
 }
 
@@ -190,6 +199,7 @@ impl fmt::Debug for VerifyChallengeInput {
         f.debug_struct("VerifyChallengeInput")
             .field("method", &self.method)
             .field("token", &self.token.as_ref().map(|_| "[REDACTED]"))
+            .field("trust_device", &self.trust_device)
             .finish()
     }
 }
@@ -249,6 +259,16 @@ pub(crate) async fn known_device(
     user: UserId,
     now: Timestamp,
 ) -> Result<Option<DeviceId>, AuthError> {
+    let device = known_device_row(cx, user, now).await?;
+    Ok(device.map(|device| device.id))
+}
+
+/// Gives the row of the known device of the browser for `user`, if the cookie holds a valid token.
+async fn known_device_row(
+    cx: &Cx<'_>,
+    user: UserId,
+    now: Timestamp,
+) -> Result<Option<KnownDevice>, AuthError> {
     let Some(text) = &cx.caller().known_device else {
         return Ok(None);
     };
@@ -256,8 +276,84 @@ pub(crate) async fn known_device(
         return Ok(None);
     };
     let digest = token::digest(&token);
-    let device = cx.auth().store().find_device(user, &digest, now).await?;
-    Ok(device.map(|device| device.id))
+    Ok(cx.auth().store().find_device(user, &digest, now).await?)
+}
+
+/// Gives the life of a new skip of the second factor for `user`, or `None` if the user
+/// cannot skip it (TFA-5): the configuration removed the option, or a feature has the rule
+/// "this user can never skip" (TFA-8).
+///
+/// # Errors
+///
+/// Returns the error of a rule. Thus the kernel never gives a skip when a rule fails.
+pub(crate) async fn skip_period(cx: &Cx<'_>, user: UserId) -> Result<Option<Duration>, AuthError> {
+    let period = cx.auth().session_config().second_factor_skip;
+    let Some(period) = period.filter(|period| !period.is_zero()) else {
+        return Ok(None);
+    };
+    for policy in cx.auth().contracts().second_factor_skip_policies() {
+        if policy.never_skips(cx, user).await? {
+            return Ok(None);
+        }
+    }
+    Ok(Some(period))
+}
+
+/// Gives the life of a skip that this request can set or use. Only a browser has a known
+/// device (SES-12), thus a native or a server client gets `None`.
+async fn browser_skip_period(cx: &Cx<'_>, user: UserId) -> Result<Option<Duration>, AuthError> {
+    if cx.caller().transport != Transport::Cookie {
+        return Ok(None);
+    }
+    skip_period(cx, user).await
+}
+
+/// Gives `true` if the known device of this browser skips the second factor of `user` at
+/// this time (TFA-5).
+///
+/// A sign-in gate calls this function before it asks for a second factor. A step-up never
+/// calls it, because a skip is not sufficient for a step-up (SES-5). The kernel reads the
+/// skip only from a device of `user`.
+///
+/// # Errors
+///
+/// Returns the error of a rule "this user can never skip", or an internal error.
+pub async fn skips_second_factor(cx: &Cx<'_>, user: UserId) -> Result<bool, AuthError> {
+    if browser_skip_period(cx, user).await?.is_none() {
+        return Ok(false);
+    }
+    let now = now(cx.auth())?;
+    let device = known_device_row(cx, user, now).await?;
+    let until = device.and_then(|device| device.skip_second_factor_until);
+    Ok(until.is_some_and(|until| until > now))
+}
+
+/// Writes the skip of the second factor on the known device that the sign-in of the
+/// challenge `sign_in` proved (TFA-5). The store refuses the skip after a password reset or
+/// a change of a factor, and the sign-in then completes with no skip.
+async fn set_skip(
+    cx: &Cx<'_>,
+    sign_in: ChallengeId,
+    known_device: Option<DeviceId>,
+    issued: &IssuedSession,
+    until: Timestamp,
+    now: Timestamp,
+) -> Result<(), AuthError> {
+    let store = cx.auth().store();
+    let user = issued.user.id;
+    let device = match (known_device, &issued.device) {
+        (Some(id), _) => Some(id),
+        (None, Some(token)) => {
+            let digest = token::digest(token);
+            let device = store.find_device(user, &digest, now).await?;
+            device.map(|device| device.id)
+        }
+        (None, None) => None,
+    };
+    if let Some(device) = device {
+        store.set_device_skip(user, device, sign_in, until).await?;
+    }
+    Ok(())
 }
 
 /// Starts a `device_confirmation` challenge and sends the link by email (SES-10, ADP-20).
@@ -409,6 +505,8 @@ async fn start_challenge(
 ) -> Result<SignInOutcome, AuthError> {
     let auth = cx.auth();
     let config = auth.session_config();
+    let trust_device_available = purpose == ChallengePurpose::SignInPending
+        && browser_skip_period(cx, pending.user_id).await?.is_some();
     let binding = new_token(auth, TokenKind::OneTime)?;
     let id = new_id(auth, now, ChallengeId::new)?;
     let expires_at = after(now, config.challenge_lifetime)?;
@@ -443,6 +541,7 @@ async fn start_challenge(
         binding,
         methods,
         expires_at,
+        trust_device_available,
     })
 }
 
@@ -506,6 +605,7 @@ pub fn sign_in_reply(
             binding,
             methods,
             expires_at,
+            trust_device_available,
         } => {
             let secret = binding.expose_secret().to_owned();
             let body = SignInOutput {
@@ -516,6 +616,7 @@ pub fn sign_in_reply(
                     id: challenge,
                     methods,
                     expires_at,
+                    trust_device_available,
                     binding: (!browser).then(|| secret.clone()),
                 }),
             };
@@ -612,6 +713,11 @@ pub async fn verify_challenge(
     else {
         return Err(AuthError::new(ErrorCode::ValidationFailed));
     };
+    // TFA-5: an error of a rule stops the request before it counts an attempt.
+    let skip_until = match browser_skip_period(cx, user_id).await? {
+        Some(period) if input.trust_device => Some(after(now, period)?),
+        _ => None,
+    };
     // TFA-7: the lock of the user stops the verification. It counts no attempt.
     check_second_factor_lock(cx, user_id).await?;
     // TFA-7: the kernel counts the answer on the challenge and on the user before the verifier
@@ -654,6 +760,9 @@ pub async fn verify_challenge(
         now,
     )
     .await?;
+    if let Some(until) = skip_until {
+        set_skip(cx, id, pending.known_device, &issued, until, now).await?;
+    }
     let outcome = SignInOutcome::Complete(issued);
     undo_if_denied(cx, id, user_id, &outcome, now).await?;
     sign_in_reply(cx, outcome)

@@ -1,7 +1,6 @@
 //! The cases of `TwoFactorStore`: the TOTP factor and the recovery codes (TFA-3, TFA-4,
 //! TFA-8, STO-14, STO-19).
 
-use pqauth_core::challenge::ChallengeStore as _;
 use pqauth_core::device::{DeviceStore as _, KnownDevice};
 use pqauth_core::user::{TableRows, UserStore as _};
 use pqauth_crypto::mac::Tag;

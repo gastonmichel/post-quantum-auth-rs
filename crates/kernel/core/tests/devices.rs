@@ -125,6 +125,7 @@ fn confirm(
     let input = VerifyChallengeInput {
         method: FactorKind::DeviceConfirmation,
         token: Some(token.to_owned()),
+        trust_device: false,
     };
     let reply =
         now_or_never(verify_challenge(&cx, id, &input, RawInput { body: b"{}" })).unwrap()?;
@@ -336,6 +337,7 @@ fn ses_10_a_second_factor_comes_after_the_confirmation_on_a_new_browser() {
     let input = VerifyChallengeInput {
         method: FactorKind::Totp,
         token: None,
+        trust_device: false,
     };
     let reply = now_or_never(verify_challenge(
         &cx,
@@ -411,6 +413,7 @@ fn api_4_the_known_device_cookie_has_its_name_and_a_life_of_90_days() {
     let input = VerifyChallengeInput {
         method: FactorKind::DeviceConfirmation,
         token: Some(token),
+        trust_device: false,
     };
     let reply = now_or_never(verify_challenge(&cx, id, &input, RawInput { body: b"{}" }))
         .unwrap()
@@ -888,6 +891,7 @@ fn ses_11_a_deny_during_the_second_factor_leaves_no_session_and_no_device() {
     let input = VerifyChallengeInput {
         method: FactorKind::Totp,
         token: None,
+        trust_device: false,
     };
     let result = now_or_never(verify_challenge(
         &cx,
@@ -935,6 +939,7 @@ fn second_factor(
     let input = VerifyChallengeInput {
         method: FactorKind::Totp,
         token: None,
+        trust_device: false,
     };
     let reply = now_or_never(verify_challenge(
         &cx,
