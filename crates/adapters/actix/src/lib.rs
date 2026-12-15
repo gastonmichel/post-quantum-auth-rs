@@ -366,14 +366,15 @@ impl FromRequest for ClientAddress {
 ///   document of a route, and it does not call the route.
 /// - It sets the session cookie of an extended session again, or it clears a
 ///   stale session cookie. A session cookie that the route sets stays.
+/// - It removes each session and each cross-site refusal that an outer
+///   middleware put in the request extensions before it stores its result.
+/// - If it cannot convert the request to the `http` types, it gives the
+///   problem `malformed_request`, and it does not call the route.
 #[must_use]
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "the same argument as `scope`, as ADP-4 shows it"
-)]
 pub fn middleware(service: AuthService) -> Middleware {
     Middleware {
         layer: AuthLayer::new(&service),
+        service,
     }
 }
 
@@ -381,6 +382,7 @@ pub fn middleware(service: AuthService) -> Middleware {
 #[derive(Debug, Clone)]
 pub struct Middleware {
     layer: AuthLayer,
+    service: AuthService,
 }
 
 impl<S, B> Transform<S, ServiceRequest> for Middleware
@@ -397,6 +399,7 @@ where
     fn new_transform(&self, service: S) -> Self::Future {
         ready(Ok(MiddlewareService {
             layer: self.layer.clone(),
+            service: self.service.clone(),
             inner: Rc::new(service),
         }))
     }
@@ -406,6 +409,7 @@ where
 #[derive(Debug)]
 pub struct MiddlewareService<S> {
     layer: AuthLayer,
+    service: AuthService,
     inner: Rc<S>,
 }
 
@@ -425,10 +429,13 @@ where
     fn call(&self, request: ServiceRequest) -> Self::Future {
         let mut probe = tower_layer::Layer::layer(&self.layer, Probe);
         let inner = Rc::clone(&self.inner);
+        let service = self.service.clone();
         Box::pin(async move {
             let Some(parts) = parts(request.request(), request.path()) else {
-                let response = inner.call(request).await?;
-                return Ok(response.map_into_left_body());
+                // The request fails closed: the middleware did not examine it (ADP-1).
+                let reply = unreadable(&service, &request);
+                let response = request.into_response(respond(reply));
+                return Ok(response.map_into_right_body());
             };
             let probed =
                 tower_service::Service::call(&mut probe, http::Request::from_parts(parts, ()));
@@ -442,6 +449,9 @@ where
                 return Ok(response.map_into_right_body());
             }
             let (head, _) = reply.into_parts();
+            // Only the result of this probe stays in the extensions (ADP-1).
+            request.extensions_mut().remove::<ResolvedSession>();
+            request.extensions_mut().remove::<OriginRefused>();
             if let Some(session) = head.extensions.get::<ResolvedSession>() {
                 request.extensions_mut().insert(session.clone());
             }
@@ -453,6 +463,21 @@ where
             Ok(response.map_into_left_body())
         })
     }
+}
+
+/// Gives the `400 malformed_request` problem of a request that the middleware cannot convert (ADP-1).
+///
+/// The problem has the request identifier of the request, if it has a valid one.
+fn unreadable(service: &AuthService, request: &ServiceRequest) -> http::Response<AuthBody> {
+    let mut builder = http::Request::builder();
+    if let Some(id) = request.headers().get("x-request-id") {
+        builder = builder.header("x-request-id", id.as_bytes());
+    }
+    let parts = builder.body(()).map_or_else(
+        |_| http::Request::new(()).into_parts().0,
+        |r| r.into_parts().0,
+    );
+    service.problem(&parts, &AuthError::new(ErrorCode::MalformedRequest))
 }
 
 /// Adds each `Set-Cookie` of the layer to the headers of the route (ADP-1).

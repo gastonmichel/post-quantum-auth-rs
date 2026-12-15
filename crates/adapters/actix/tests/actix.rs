@@ -569,3 +569,98 @@ fn adp_4_a_scope_prefix_with_an_escape_gives_the_response_of_a_route_that_does_n
     let scope = App::new().service(pqauth_actix::scope("/auth", world.service.clone()));
     assert_eq!(send!(scope, request("/%61uth/v1/devices")), expected);
 }
+
+/// Gives the routes `POST /session`, `POST /optional` and `POST /fresh` with the session extractors.
+fn post_routes(world: &World) -> impl FnOnce(&mut web::ServiceConfig) + use<> {
+    async fn session(session: pqauth_actix::Session) -> String {
+        session.0.user.id.to_string()
+    }
+    async fn optional(session: pqauth_actix::OptionalSession) -> String {
+        session
+            .0
+            .map_or_else(String::new, |s| s.user.id.to_string())
+    }
+    async fn fresh(_: pqauth_actix::Fresh) -> &'static str {
+        "fresh"
+    }
+    let service = world.service.clone();
+    move |config| {
+        config
+            .app_data(web::Data::new(service))
+            .route("/session", web::post().to(session))
+            .route("/optional", web::post().to(optional))
+            .route("/fresh", web::post().to(fresh));
+    }
+}
+
+#[test]
+fn adp_1_the_middleware_removes_a_session_that_an_outer_middleware_stored() {
+    let world = World::new(ClientAddressSource::Socket);
+    let session = world.session();
+    // The outer middleware of the application stores a session before the session middleware.
+    let app = || {
+        let session = session.clone();
+        App::new()
+            .wrap(pqauth_actix::middleware(world.service.clone()))
+            .wrap_fn(move |request, service| {
+                request.extensions_mut().insert(session.clone());
+                service.call(request)
+            })
+            .configure(post_routes(&world))
+    };
+    let (status, _, body) = send!(app(), cross_site_post("/session"));
+    assert_eq!(
+        (status, code(&body)),
+        (403, "origin_not_allowed".to_owned())
+    );
+    let (status, _, body) = send!(app(), cross_site_post("/fresh"));
+    assert_eq!(
+        (status, code(&body)),
+        (403, "origin_not_allowed".to_owned())
+    );
+    let (status, _, body) = send!(app(), cross_site_post("/optional"));
+    assert_eq!((status, body), (200, Vec::new()));
+}
+
+#[test]
+fn adp_1_the_middleware_removes_an_origin_refusal_that_an_outer_middleware_stored() {
+    let world = World::new(ClientAddressSource::Socket);
+    world.session();
+    // The outer session middleware refuses the cross-site request. Then the
+    // application removes the credential and the headers of the cross-site check.
+    let app = App::new()
+        .wrap(pqauth_actix::middleware(world.service.clone()))
+        .wrap_fn(|mut request, service| {
+            for name in ["cookie", "origin", "sec-fetch-site"] {
+                request.headers_mut().remove(name);
+            }
+            service.call(request)
+        })
+        .wrap(pqauth_actix::middleware(world.service.clone()))
+        .configure(post_routes(&world));
+    let (status, _, body) = send!(app, cross_site_post("/session"));
+    assert_eq!((status, code(&body)), (401, "unauthenticated".to_owned()));
+}
+
+#[test]
+fn adp_1_a_request_that_the_middleware_cannot_convert_gets_a_problem_and_does_not_reach_the_route()
+{
+    async fn not_called() -> actix_web::HttpResponse {
+        panic!("the middleware called the route")
+    }
+    let world = World::new(ClientAddressSource::Socket);
+    let app = App::new()
+        .wrap(pqauth_actix::middleware(world.service.clone()))
+        .route("/api/me", web::get().to(not_called));
+    // The `http` types permit at most 32768 header names. actix-web has no such limit.
+    let mut request = request("/api/me");
+    for index in 0..40_000 {
+        request = request.append_header((format!("x-many-{index}"), "1"));
+    }
+    let (status, headers, body) = send!(app, request);
+    assert_eq!((status, code(&body)), (400, "malformed_request".to_owned()));
+    assert!(headers.contains(&(
+        "content-type".to_owned(),
+        "application/problem+json".to_owned()
+    )));
+}
