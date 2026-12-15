@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::TwoFactorConfig;
 use crate::factors::{Gate, RecoveryCodeVerifier, Removal, Status, TotpVerifier};
+use crate::import::{ImportTotp, import_totp};
 use crate::manage::{
     ClearTrustedDevice, ConfirmTotp, DeleteTotp, EnrollTotp, GetTwoFactor, ReplaceRecoveryCodes,
     clear_trusted_device, confirm_totp, delete_totp, enroll_totp, get_status,
@@ -21,7 +22,7 @@ use crate::manage::{
 };
 use crate::store::TwoFactorStore;
 
-/// The two-factor feature: TOTP and recovery codes (TFA-1 to TFA-4, TFA-7, TFA-8).
+/// The two-factor feature: TOTP and recovery codes (TFA-1 to TFA-5, TFA-7, TFA-8).
 pub struct TwoFactor {
     config: TwoFactorConfig,
     store: Arc<dyn TwoFactorStore>,
@@ -211,6 +212,10 @@ impl Feature for TwoFactor {
                         .parse()
                         .map_err(|_| AuthError::new(ErrorCode::MalformedRequest))?;
                     encode(clear_trusted_device(cx, device).await?)
+                }
+                // TFA-3: no route has this operation. Only the server-side function calls it.
+                ImportTotp::ID if cx.is_system() => {
+                    encode(import_totp(cx, store, decode(input)?).await?)
                 }
                 _ => Err(AuthError::new(ErrorCode::NotFound)),
             }
