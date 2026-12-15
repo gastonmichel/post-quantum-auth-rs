@@ -18,6 +18,11 @@
 //!   configuration ([`pqauth_rt::UrlSource::Configuration`]), the client does
 //!   not do this check.
 //!
+//!   The check refuses each range of the IANA special-purpose address
+//!   registries, also a range that is globally reachable, and each IPv6 address
+//!   outside `2000::/3`. Limit: a NAT64 prefix that is specific to a network
+//!   (RFC 6052) is not in a registry. The check cannot find it.
+//!
 //! The client makes the `Content-Length`, `Transfer-Encoding` and `Host`
 //! headers. It refuses a request that gives `Content-Length` or
 //! `Transfer-Encoding`. A request can give one `Host` header, for example for a

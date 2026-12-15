@@ -229,3 +229,54 @@ async fn adp_7_an_ip_literal_from_the_configuration_connects_with_no_lookup() {
     );
     assert!(engine.resolver().lookups.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn adp_7_a_globally_reachable_special_purpose_address_is_refused() {
+    assert_refused(&[
+        // In 192.0.0.0/24, which is refused as a whole: PCP and TURN anycast.
+        "192.0.0.9",
+        "192.0.0.10",
+        "192.0.0.255",
+        // AS112-v4, AMT and the direct delegation of AS112.
+        "192.31.196.1",
+        "192.31.196.255",
+        "192.52.193.1",
+        "192.52.193.255",
+        "192.175.48.1",
+        "192.175.48.255",
+        // In 2001::/23, which is refused as a whole: PCP anycast, AMT, AS112-v6
+        // and ORCHIDv2.
+        "2001:1::1",
+        "2001:3::1",
+        "2001:4:112::1",
+        "2001:20::1",
+        "2001:1ff::1",
+        // The direct delegation of AS112 for IPv6.
+        "2620:4f:8000::1",
+        "2620:4f:8000:ffff::1",
+    ])
+    .await;
+}
+
+#[tokio::test]
+async fn adp_7_an_address_next_to_a_special_purpose_range_is_permitted() {
+    for address in [
+        "192.0.1.1",
+        "192.31.195.255",
+        "192.31.197.0",
+        "192.52.192.255",
+        "192.52.194.0",
+        "192.175.47.255",
+        "192.175.49.0",
+        "2001:200::1",
+        "2620:4f:7fff:ffff::1",
+        "2620:4f:8001::1",
+    ] {
+        assert_eq!(send_to(&[address]).await, (Ok(204), 1), "{address}");
+    }
+}
+
+#[tokio::test]
+async fn adp_7_a_dummy_or_srv6_address_outside_global_unicast_is_refused() {
+    assert_refused(&["100:0:0:1::1", "5f00::1", "5f00:ffff::1"]).await;
+}
