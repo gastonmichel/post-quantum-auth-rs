@@ -246,7 +246,9 @@ fn errors(route: &Route, doc: &OperationDoc, has_body: bool, responses: &mut Map
         let response = if let Some((name, ..)) = shared {
             json!({ "$ref": format!("#/components/responses/{name}") })
         } else {
-            let titles: Vec<&str> = codes.iter().map(|code| title(*code)).collect();
+            let mut titles: Vec<&str> = codes.iter().map(|code| title(*code)).collect();
+            // `unavailable` and `hook_unavailable` have the same title, and they come together.
+            titles.dedup();
             problem_response(status, &titles.join(" "), &codes)
         };
         responses.insert(status.to_string(), response);
@@ -254,7 +256,7 @@ fn errors(route: &Route, doc: &OperationDoc, has_body: bool, responses: &mut Map
 }
 
 /// The problem responses that the document shares: name, status, code and description (API-3).
-const SHARED_RESPONSES: [(&str, u16, ErrorCode, &str); 4] = [
+const SHARED_RESPONSES: [(&str, u16, ErrorCode, &str); 5] = [
     (
         "body_too_large",
         413,
@@ -279,6 +281,12 @@ const SHARED_RESPONSES: [(&str, u16, ErrorCode, &str); 4] = [
         ErrorCode::Internal,
         "An internal error occurred.",
     ),
+    (
+        "unavailable",
+        503,
+        ErrorCode::Unavailable,
+        "The server cannot do the operation at this time.",
+    ),
 ];
 
 /// Gives the problems that the HTTP layer can give for `route`, each with its status (API-3, ARC-7).
@@ -289,11 +297,7 @@ fn layer_errors(route: &Route, body: bool) -> Vec<(u16, ErrorCode)> {
     // SES-5: the requirement of the route.
     match route.requires {
         Requirement::Anonymous => {}
-        Requirement::Credential => {
-            errors.push((401, ErrorCode::Unauthenticated));
-            // AKY-1: the callback for the permissions of the user of a key failed.
-            errors.push((503, ErrorCode::Unavailable));
-        }
+        Requirement::Credential => errors.push((401, ErrorCode::Unauthenticated)),
         Requirement::FreshSession | Requirement::FreshSecondFactor => {
             errors.push((401, ErrorCode::Unauthenticated));
             errors.push((403, ErrorCode::PermissionDenied));
@@ -320,9 +324,12 @@ fn layer_errors(route: &Route, body: bool) -> Vec<(u16, ErrorCode)> {
     if route.input == InputSource::Json {
         errors.push((422, ErrorCode::ValidationFailed));
     }
-    // ARC-7: the rate limit by client address.
+    // ARC-7: the rate limit by client address. AKY-1: also the limit of an API key.
     errors.push((429, ErrorCode::RateLimited));
     errors.push((500, ErrorCode::Internal));
+    // AKY-1: the server resolves an API key before it examines the requirement of the route.
+    // Thus a failure of the callback for the permissions can occur on each route.
+    errors.push((503, ErrorCode::Unavailable));
     errors
 }
 
@@ -748,6 +755,54 @@ mod tests {
         assert_eq!(
             components["rate_limited"]["headers"]["Retry-After"]["schema"],
             json!({ "type": "integer" })
+        );
+    }
+
+    /// AKY-1: the server resolves an API key before it examines the requirement of the route.
+    #[test]
+    fn api_3_aky_1_each_route_lists_the_errors_of_the_resolution_of_a_key() {
+        let shared = |name: &str| json!({ "$ref": format!("#/components/responses/{name}") });
+        for requires in [
+            Requirement::Anonymous,
+            Requirement::Credential,
+            Requirement::Session,
+            Requirement::FreshSession,
+            Requirement::FreshSecondFactor,
+            Requirement::Permission("user:delete"),
+        ] {
+            // The second operation declares the two errors itself.
+            let declares = || {
+                let errors = &[ErrorCode::Unavailable, ErrorCode::RateLimited];
+                OperationDoc::of::<SignOut>("Signs out.", errors)
+            };
+            for describe in [sign_out_doc as fn() -> OperationDoc, declares] {
+                let route = Route {
+                    requires,
+                    describe,
+                    ..SIGN_OUT
+                };
+                let doc = parse(&document(&[route]).unwrap());
+                let responses = &doc["paths"]["/v1/session"]["delete"]["responses"];
+                assert_eq!(responses["503"], shared("unavailable"), "{requires:?}");
+                assert_eq!(responses["429"], shared("rate_limited"), "{requires:?}");
+                let components = &doc["components"]["responses"];
+                assert_eq!(codes(&components["unavailable"]), json!(["unavailable"]));
+            }
+        }
+    }
+
+    #[test]
+    fn api_3_two_codes_with_the_same_title_give_the_title_one_time() {
+        let route = Route {
+            describe: || OperationDoc::of::<SignOut>("Signs out.", &[ErrorCode::HookUnavailable]),
+            ..SIGN_OUT
+        };
+        let doc = parse(&document(&[route]).unwrap());
+        let response = &doc["paths"]["/v1/session"]["delete"]["responses"]["503"];
+        assert_eq!(codes(response), json!(["hook_unavailable", "unavailable"]));
+        assert_eq!(
+            response["description"],
+            "The server cannot do the operation at this time."
         );
     }
 

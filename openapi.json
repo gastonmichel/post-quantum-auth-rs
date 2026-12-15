@@ -100,6 +100,29 @@
             }
           }
         }
+      },
+      "unavailable": {
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                {
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "unavailable"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "description": "The server cannot do the operation at this time."
       }
     },
     "schemas": {
@@ -1628,6 +1651,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [],
@@ -1725,6 +1751,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -1892,27 +1921,7 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            "unavailable"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "The server cannot do the operation at this time."
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -2044,6 +2053,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -2179,6 +2191,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -2379,27 +2394,7 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            "unavailable"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "The server cannot do the operation at this time."
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -2568,6 +2563,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [],
@@ -2740,27 +2738,7 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            "unavailable"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "The server cannot do the operation at this time."
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [],
@@ -2996,7 +2974,8 @@
                       "properties": {
                         "code": {
                           "enum": [
-                            "hook_unavailable"
+                            "hook_unavailable",
+                            "unavailable"
                           ]
                         }
                       }
@@ -3103,6 +3082,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -3234,6 +3216,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -3378,6 +3363,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -3567,6 +3555,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [],
@@ -3752,27 +3743,7 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            "unavailable"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "The server cannot do the operation at this time."
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [],
@@ -3909,6 +3880,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -4091,7 +4065,8 @@
                       "properties": {
                         "code": {
                           "enum": [
-                            "hook_unavailable"
+                            "hook_unavailable",
+                            "unavailable"
                           ]
                         }
                       }
@@ -4199,27 +4174,7 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            "unavailable"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "The server cannot do the operation at this time."
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -4300,6 +4255,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [],
@@ -4443,6 +4401,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [],
@@ -4540,6 +4501,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [],
@@ -4707,27 +4671,7 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            "unavailable"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "The server cannot do the operation at this time."
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -4889,27 +4833,7 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            "unavailable"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "The server cannot do the operation at this time."
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [],
@@ -5069,6 +4993,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [],
@@ -5181,6 +5108,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [],
@@ -5336,27 +5266,7 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            "unavailable"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "The server cannot do the operation at this time."
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -5494,6 +5404,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -5694,27 +5607,7 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            "unavailable"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "The server cannot do the operation at this time."
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -5854,6 +5747,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -5997,6 +5893,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -6205,27 +6104,7 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            "unavailable"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "The server cannot do the operation at this time."
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -6397,6 +6276,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -6519,6 +6401,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -6643,27 +6528,7 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            "unavailable"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "The server cannot do the operation at this time."
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -6861,6 +6726,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -7039,6 +6907,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -7136,6 +7007,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -7214,6 +7088,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [],
@@ -7335,6 +7212,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -7495,6 +7375,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -7626,6 +7509,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -7745,6 +7631,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [],
@@ -7980,6 +7869,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [],
@@ -8126,6 +8018,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [],
@@ -8292,27 +8187,7 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            "unavailable"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "The server cannot do the operation at this time."
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [],
@@ -8425,6 +8300,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [],
@@ -8584,7 +8462,7 @@
                 }
               }
             },
-            "description": "The server cannot do the operation at this time. The server cannot do the operation at this time."
+            "description": "The server cannot do the operation at this time."
           }
         },
         "security": [
@@ -8689,6 +8567,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -8833,6 +8714,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -8954,6 +8838,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -9145,6 +9032,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -9289,6 +9179,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -9419,6 +9312,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -9523,6 +9419,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -9677,6 +9576,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
@@ -9855,6 +9757,9 @@
           },
           "500": {
             "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
           }
         },
         "security": [
