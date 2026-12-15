@@ -307,6 +307,14 @@ pqauth_testkit::passwordless_conformance! { harness;
     #[test] fn sto_19_count_purge_counts_the_handoffs_of_a_deleted_user;
 }
 
+// These cases must have the passwordless feature and the credentials feature (STO-2).
+#[cfg(all(feature = "credentials", feature = "passwordless"))]
+pqauth_testkit::handoff_password_conformance! { harness;
+    #[test] fn pwl_7_a_password_change_closes_the_code_of_the_kept_session;
+    #[test] fn pwl_7_a_first_password_closes_the_code_of_the_kept_session;
+    #[test] fn pwl_7_a_password_reset_closes_the_code_of_the_user;
+}
+
 // The cases of `TwoFactorStore` run only with the two-factor feature (STO-2).
 #[cfg(feature = "two-factor")]
 pqauth_testkit::two_factor_conformance! { harness;

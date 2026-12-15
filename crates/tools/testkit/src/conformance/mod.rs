@@ -257,6 +257,15 @@ pub const PASSWORDLESS_CASES: &[&str] = &[
     "sto_19_count_purge_counts_the_handoffs_of_a_deleted_user",
 ];
 
+/// The name of each case that uses `PasswordlessStore` and `CredentialStore` together
+/// (STO-2). A store crate with the two features must run each one, with the macro
+/// [`handoff_password_conformance!`](crate::handoff_password_conformance).
+pub const HANDOFF_PASSWORD_CASES: &[&str] = &[
+    "pwl_7_a_password_change_closes_the_code_of_the_kept_session",
+    "pwl_7_a_first_password_closes_the_code_of_the_kept_session",
+    "pwl_7_a_password_reset_closes_the_code_of_the_user",
+];
+
 /// The name of each case of `TwoFactorStore` (TFA-3, TFA-4, TFA-8). A store crate with the
 /// two-factor feature must run each one.
 pub const TWO_FACTOR_CASES: &[&str] = &[

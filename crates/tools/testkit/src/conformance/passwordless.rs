@@ -2,7 +2,7 @@
 
 #[allow(unused_imports)]
 use pqauth_core::{
-    challenge::ChallengeStore as _, maintenance::MaintenanceStore as _, session::SessionStore as _,
+    challenge::ChallengeStore as _, maintenance::MaintenanceStore as _, session::SessionStore,
     user::UserStore as _,
 };
 
@@ -10,7 +10,9 @@ use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::session::{AuthMethod, Session, SessionRows, Strength};
 use pqauth_core::store::StoreError;
 use pqauth_core::user::User;
+use pqauth_credentials::store::{CredentialStore, StoredPassword};
 use pqauth_crypto::mac::Tag;
+use pqauth_crypto::password::PasswordHash;
 use pqauth_passwordless::store::{Handoff, PasswordlessStore, PendingEmailSignIn};
 use pqauth_types::{Email, UserId};
 
@@ -1143,4 +1145,103 @@ where
     let plan = store.count_purge(ada.id).await.unwrap().unwrap();
     let counted = plan.iter().find(|rows| rows.table == "pqauth_handoffs");
     assert_eq!(counted.map(|rows| rows.rows), Some(1), "{plan:?}");
+}
+
+/// A password row of the time `at(seconds)`, with no reset mark.
+fn stored_password(hash: &str, seconds: i64) -> StoredPassword {
+    StoredPassword {
+        hash: PasswordHash::from_phc(hash),
+        pepper_version: None,
+        reset_required_at: None,
+        updated_at: at(seconds),
+    }
+}
+
+fn old_password() -> StoredPassword {
+    stored_password("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo", 0)
+}
+
+fn new_password() -> StoredPassword {
+    stored_password(
+        "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$bmV3aGFzaG5ld2hhc2g",
+        1,
+    )
+}
+
+/// Makes sure that the code 1 of `source` is closed, and that the session `source` stays.
+async fn assert_closed_code_of_a_kept_session<S>(store: &S, row: &Challenge, source: &Session)
+where
+    S: PasswordlessStore + SessionStore,
+{
+    let found = store.find_handoff(&digest(1), at(5)).await.unwrap();
+    assert!(found.is_none());
+    let new = handed_off(2, source.user_id);
+    let exchange = store.exchange_handoff(row.id, source.id, &new, at(5));
+    assert_eq!(exchange.await, Ok(false));
+    let sessions = store.list_sessions(source.user_id, at(5)).await.unwrap();
+    let sessions: Vec<_> = sessions.iter().map(|(session, _)| session.id).collect();
+    assert_eq!(sessions, [source.id]);
+}
+
+/// PWL-7, CRD-6: a password change closes the open code of the user, also when the change
+/// keeps the source session.
+pub async fn pwl_7_a_password_change_closes_the_code_of_the_kept_session<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasswordlessStore + CredentialStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let old = old_password();
+    store.create_password(ada.id, &old).await.unwrap();
+    let source = given_session(store, 1, ada.id).await;
+    let row = given_handoff(store, 1, &source).await;
+
+    let changed = store
+        .complete_password_change(ada.id, &old.hash, &new_password(), Some(source.id))
+        .await;
+    assert_eq!(changed, Ok(Some(Vec::new())));
+    assert_closed_code_of_a_kept_session(store, &row, &source).await;
+}
+
+/// PWL-7, CRD-6: a first password closes the open code of the user, also when the batch
+/// keeps the source session.
+pub async fn pwl_7_a_first_password_closes_the_code_of_the_kept_session<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasswordlessStore + CredentialStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+    let row = given_handoff(store, 1, &source).await;
+
+    let first = store
+        .complete_first_password(ada.id, &new_password(), Some(source.id))
+        .await;
+    assert_eq!(first, Ok(Vec::new()));
+    assert_closed_code_of_a_kept_session(store, &row, &source).await;
+}
+
+/// PWL-7, CRD-5: a password reset closes the open code of the user. The reset deletes the
+/// source session too. Thus the claim of the challenge shows the state of the code.
+pub async fn pwl_7_a_password_reset_closes_the_code_of_the_user<S: ConformanceStore>(case: S)
+where
+    S::Store: PasswordlessStore + CredentialStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+    let row = given_handoff(store, 1, &source).await;
+    let link = Challenge {
+        purpose: ChallengePurpose::PasswordReset,
+        ..challenge(2, Some(ada.id))
+    };
+    store.create_challenge(&link).await.unwrap();
+
+    let reset = store
+        .complete_password_reset(link.id, ada.id, &new_password(), at(1))
+        .await;
+    assert_eq!(reset, Ok(Some(vec![source.id])));
+    assert_eq!(store.claim_challenge(row.id, at(5)).await, Ok(false));
 }

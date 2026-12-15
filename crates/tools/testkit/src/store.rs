@@ -921,6 +921,7 @@ impl CredentialStore for MemoryStore {
                     ChallengePurpose::SignInPending
                         | ChallengePurpose::DeviceConfirmation
                         | ChallengePurpose::EmailSignIn
+                        | ChallengePurpose::Handoff
                 )
         }) {
             deny(sign_in, now);
@@ -985,7 +986,8 @@ impl CredentialStore for MemoryStore {
             match challenge.purpose {
                 ChallengePurpose::SignInPending
                 | ChallengePurpose::DeviceConfirmation
-                | ChallengePurpose::EmailSignIn => {
+                | ChallengePurpose::EmailSignIn
+                | ChallengePurpose::Handoff => {
                     deny(challenge, now);
                 }
                 ChallengePurpose::PasswordReset if challenge.expires_at > now => {

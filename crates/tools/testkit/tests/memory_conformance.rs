@@ -167,6 +167,12 @@ pqauth_testkit::passwordless_conformance! { harness;
     #[test] fn sto_19_count_purge_counts_the_handoffs_of_a_deleted_user;
 }
 
+pqauth_testkit::handoff_password_conformance! { harness;
+    #[test] fn pwl_7_a_password_change_closes_the_code_of_the_kept_session;
+    #[test] fn pwl_7_a_first_password_closes_the_code_of_the_kept_session;
+    #[test] fn pwl_7_a_password_reset_closes_the_code_of_the_user;
+}
+
 pqauth_testkit::two_factor_conformance! { harness;
     #[test] fn tfa_3_write_pending_totp_then_find_gives_the_same_row;
     #[test] fn tfa_3_write_pending_totp_replaces_only_a_pending_factor;
