@@ -36,6 +36,9 @@ pub struct OAuthFlow {
     pub error_redirect_to: String,
     /// The user and the session, for a link flow (OAC-5). `None` for a sign-in.
     pub link: Option<LinkStart>,
+    /// The session that asked for a step-up (SES-5). `None` for a sign-in and for a link. A
+    /// flow has a link or a step-up, and not the two together.
+    pub step_up: Option<SessionId>,
     /// The scopes of the request, one time each (STO-11, the table
     /// `pqauth_oauth_state_scopes`). They are the granted scopes when the provider gives no
     /// list (OAC-6).

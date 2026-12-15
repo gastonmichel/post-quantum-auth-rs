@@ -83,6 +83,8 @@ impl OAuthClientStore for SqliteStore {
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(async move {
             // One batch: the challenge row, its flow row, then its scopes (STO-3, STO-12).
+            // SES-5: the flow of a step-up has a session and no user.
+            let session = flow.link.map(|link| link.session_id).or(flow.step_up);
             let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
             insert_challenge(&mut *transaction, challenge).await?;
             sqlx::query_file!(
@@ -95,7 +97,7 @@ impl OAuthClientStore for SqliteStore {
                 flow.redirect_to,
                 flow.error_redirect_to,
                 flow.link.map(|link| text(link.user_id)),
-                flow.link.map(|link| text(link.session_id)),
+                session.map(text),
             )
             .execute(&mut *transaction)
             .await
@@ -143,13 +145,18 @@ impl OAuthClientStore for SqliteStore {
                 consumed_at: optional_timestamp(row.consumed_at)?,
                 denied_after_sign_in: row.denied_after_sign_in.map(flag).transpose()?,
             };
-            let link = match (row.link_user_id, row.link_session_id) {
-                (Some(user), Some(session)) => Some(LinkStart {
-                    user_id: id(&user)?,
-                    session_id: id(&session)?,
-                }),
-                (None, None) => None,
-                _ => return Err(StoreError::InvalidRow),
+            let (link, step_up) = match (row.link_user_id, row.link_session_id) {
+                (Some(user), Some(session)) => {
+                    let link = LinkStart {
+                        user_id: id(&user)?,
+                        session_id: id(&session)?,
+                    };
+                    (Some(link), None)
+                }
+                // SES-5: the flow of a step-up has only the session.
+                (None, Some(session)) => (None, Some(id(&session)?)),
+                (None, None) => (None, None),
+                (Some(_), None) => return Err(StoreError::InvalidRow),
             };
             let flow = OAuthFlow {
                 provider: row.provider,
@@ -158,6 +165,7 @@ impl OAuthClientStore for SqliteStore {
                 redirect_to: row.redirect_to,
                 error_redirect_to: row.error_redirect_to,
                 link,
+                step_up,
                 scopes,
             };
             Ok(Some((challenge, flow)))

@@ -359,6 +359,7 @@ pqauth_testkit::oauth_client_conformance! { harness;
     #[test] fn oac_1_create_flow_then_find_flow_gives_both_rows;
     #[test] fn sto_3_a_flow_that_breaks_a_constraint_writes_nothing;
     #[test] fn oac_5_a_link_flow_goes_away_with_its_session;
+    #[test] fn ses_5_a_step_up_flow_has_its_session_and_goes_away_with_it;
     #[test] fn oac_1_exactly_one_of_n_concurrent_callbacks_claims_a_flow;
     #[test] fn oac_5_create_user_with_identity_then_find_gives_the_same_rows;
     #[test] fn oac_5_an_identity_is_unique_on_provider_and_subject;

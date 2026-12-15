@@ -48,8 +48,10 @@ CREATE TABLE pqauth_identity_scopes (
 -- The flow row of an authorization request (OAC-1, STO-12). The digest of the state is
 -- secret_digest of the challenge. verifier_sealed is the PKCE verifier, sealed under
 -- seal/oauth-tokens. The associated data is the challenge and the name of the column
--- (CRY-6). binding_digest is the digest of the flow cookie. user_id and session_id are the user and the session that started a link
--- (OAC-5). They are null for a sign-in. A deleted session deletes its link flow.
+-- (CRY-6). binding_digest is the digest of the flow cookie. user_id and session_id are the
+-- user and the session that started a link (OAC-5). They are null for a sign-in. A step-up
+-- has only session_id, the session that asked for it (SES-5). A deleted session deletes its
+-- link flow and its step-up flow.
 CREATE TABLE pqauth_oauth_states (
     challenge_id TEXT PRIMARY KEY REFERENCES pqauth_challenges (id) ON DELETE CASCADE,
     provider TEXT NOT NULL CHECK (provider <> ''),
@@ -60,7 +62,7 @@ CREATE TABLE pqauth_oauth_states (
     error_redirect_to TEXT NOT NULL,
     user_id TEXT REFERENCES pqauth_users (id) ON DELETE CASCADE,
     session_id TEXT REFERENCES pqauth_sessions (id) ON DELETE CASCADE,
-    CHECK ((user_id IS NULL) = (session_id IS NULL))
+    CHECK (user_id IS NULL OR session_id IS NOT NULL)
 ) STRICT;
 
 CREATE INDEX pqauth_oauth_states_user_id ON pqauth_oauth_states (user_id);

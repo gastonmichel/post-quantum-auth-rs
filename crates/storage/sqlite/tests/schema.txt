@@ -143,7 +143,7 @@ table pqauth_oauth_states CREATE TABLE pqauth_oauth_states (
     error_redirect_to TEXT NOT NULL,
     user_id TEXT REFERENCES pqauth_users (id) ON DELETE CASCADE,
     session_id TEXT REFERENCES pqauth_sessions (id) ON DELETE CASCADE,
-    CHECK ((user_id IS NULL) = (session_id IS NULL))
+    CHECK (user_id IS NULL OR session_id IS NOT NULL)
 ) STRICT
 table pqauth_passwords CREATE TABLE pqauth_passwords (
     user_id TEXT PRIMARY KEY REFERENCES pqauth_users (id) ON DELETE CASCADE,

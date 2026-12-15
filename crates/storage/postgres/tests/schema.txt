@@ -172,7 +172,7 @@ constraint pqauth_oauth_state_scopes.pqauth_oauth_state_scopes_pkey PRIMARY KEY 
 constraint pqauth_oauth_state_scopes.pqauth_oauth_state_scopes_scope_check CHECK ((scope <> ''::text))
 constraint pqauth_oauth_states.pqauth_oauth_states_binding_digest_check CHECK ((octet_length(binding_digest) = 32))
 constraint pqauth_oauth_states.pqauth_oauth_states_challenge_id_fkey FOREIGN KEY (challenge_id) REFERENCES pqauth_challenges(id) ON DELETE CASCADE
-constraint pqauth_oauth_states.pqauth_oauth_states_check CHECK (((user_id IS NULL) = (session_id IS NULL)))
+constraint pqauth_oauth_states.pqauth_oauth_states_check CHECK (((user_id IS NULL) OR (session_id IS NOT NULL)))
 constraint pqauth_oauth_states.pqauth_oauth_states_pkey PRIMARY KEY (challenge_id)
 constraint pqauth_oauth_states.pqauth_oauth_states_provider_check CHECK ((provider <> ''::text))
 constraint pqauth_oauth_states.pqauth_oauth_states_sealed_key_version_check CHECK ((sealed_key_version >= 0))

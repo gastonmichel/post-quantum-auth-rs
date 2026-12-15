@@ -24,6 +24,8 @@ fn api_10_the_openapi_document_has_the_routes_of_the_passwordless_feature() {
         "/v1/sign-in/email/complete",
         "/v1/handoff",
         "/v1/handoff/exchange",
+        "/v1/reauthenticate/email",
+        "/v1/reauthenticate/email/complete",
     ] {
         assert!(document["paths"][path].is_object(), "{path}");
     }

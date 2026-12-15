@@ -1,4 +1,5 @@
-//! `GET` and `POST /v1/oauth/callback/{provider}`: the end of a flow (OAC-1, OAC-5, OAC-8).
+//! `GET` and `POST /v1/oauth/callback/{provider}`: the end of a flow (OAC-1, OAC-5, OAC-8,
+//! SES-5).
 //!
 //! The callback always answers with a redirect. An error goes to the error target of the
 //! flow only after the server knows that the browser started the flow. Before that, it goes
@@ -13,14 +14,15 @@ use pqauth_core::events::{Actor, Event, EventKind, Outcome, record};
 use pqauth_core::mail::LinkedProviderChange;
 use pqauth_core::operation::{ClientState, Operation, OperationId, Reply};
 use pqauth_core::session::{AuthMethod, Strength};
-use pqauth_core::sessions::emit;
+use pqauth_core::sessions::{emit, find_session, step_up_reply, step_up_session};
 use pqauth_core::sign_in::{SignInOutcome, complete_sign_in, sign_in_reply};
+use pqauth_core::step_up::check_weak_step_up;
 use pqauth_core::store::StoreError;
 use pqauth_core::users::{NewUser, SignUpSource, create_user_with, parse_email};
 use pqauth_core::{AuthError, Cx, ErrorCode, Transport};
 use pqauth_crypto::seal::{self, SealPurpose};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
-use pqauth_types::{ChallengeId, Email, IdentityId, Secret, Timestamp, UserId};
+use pqauth_types::{ChallengeId, Email, IdentityId, Secret, SessionId, Timestamp, UserId};
 use serde::Deserialize;
 
 use crate::client::{TokenAnswer, exchange_code, fetch_profile, unavailable};
@@ -223,6 +225,9 @@ impl Flow<'_> {
         if let Some(link) = flow.link {
             self.link(provider, link, &person).await?;
             return Ok(redirect(target));
+        }
+        if let Some(session) = flow.step_up {
+            return self.step_up(provider, session, &person, target).await;
         }
         let user = self.user(provider, &person).await?;
         self.sign_in(user, target).await
@@ -566,6 +571,34 @@ impl Flow<'_> {
             Some(found) => self.refresh_identity(provider, person, &found).await,
             None => Err(AuthError::new(ErrorCode::AlreadyExists)),
         }
+    }
+
+    /// Proves the presence of the user of `session`, and gives the session a new token (SES-3,
+    /// SES-5). The session of the browser at the callback has no effect.
+    ///
+    /// The function signs in no person and creates no user. It does not write the identity,
+    /// its address or its tokens.
+    async fn step_up(
+        &self,
+        provider: &ProviderConfig,
+        session: SessionId,
+        person: &Person,
+        target: RedirectTarget,
+    ) -> Result<Reply<()>, AuthError> {
+        let resolved = find_session(self.cx, session)
+            .await?
+            .ok_or_else(|| AuthError::new(ErrorCode::Unauthenticated))?;
+        // The user can add a password or a second factor between the start and the end.
+        check_weak_step_up(self.cx, resolved.user.id).await?;
+        let found = self.find(provider, person).await?;
+        if found.is_none_or(|found| found.user_id != resolved.user.id) {
+            return Err(AuthError::new(ErrorCode::InvalidCredentials));
+        }
+        let (method, strength) = (AuthMethod::Provider, Strength::Classical);
+        let issued = step_up_session(self.cx, &resolved, method, strength).await?;
+        let mut effects = step_up_reply(issued).effects;
+        effects.redirect = Some(target);
+        Ok(Reply { body: (), effects })
     }
 
     /// Records the link of `provider` to `user`, and sends the notice (OAC-5, ADP-20). The

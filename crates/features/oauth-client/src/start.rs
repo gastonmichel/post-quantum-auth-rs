@@ -1,5 +1,5 @@
-//! `POST /v1/sign-in/oauth/{provider}` and `POST /v1/user/identities/{provider}/link`: the
-//! start of a flow (OAC-1, OAC-5).
+//! `POST /v1/sign-in/oauth/{provider}`, `POST /v1/user/identities/{provider}/link` and
+//! `POST /v1/reauthenticate/oauth/{provider}`: the start of a flow (OAC-1, OAC-5, SES-5).
 
 use core::time::Duration;
 
@@ -8,11 +8,12 @@ use pqauth_codec::form::encode_form;
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::operation::{ClientState, Operation, OperationId, Reply};
 use pqauth_core::sign_in::{OAUTH_FLOW_COOKIE, OAUTH_FLOW_POST_COOKIE};
+use pqauth_core::step_up::check_weak_step_up;
 use pqauth_core::{AuthError, Cx, ErrorCode, Transport};
 use pqauth_crypto::digest::pkce_s256;
 use pqauth_crypto::seal::{self, SealPurpose};
 use pqauth_crypto::token;
-use pqauth_types::ChallengeId;
+use pqauth_types::{ChallengeId, SessionId};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{OAuthClientConfig, ProviderConfig};
@@ -67,8 +68,30 @@ pqauth_core::described! {
     }
 }
 
+/// The start of a step-up through a provider (SES-5).
+#[derive(Debug)]
+pub struct StartStepUp;
+
+impl Operation for StartStepUp {
+    const ID: OperationId = OperationId::new("oauth_client.start_step_up");
+    type Input = StartStepUpInput;
+    type Output = StartOutput;
+}
+
 pqauth_core::described! {
-    /// The output of the two start routes.
+    /// The input of the start of a step-up.
+    #[derive(Debug, Deserialize)]
+    pub struct StartStepUpInput {
+        /// The target after a successful flow: a path of the application, or a URL of a
+        /// trusted origin (API-5).
+        pub redirect_to: String,
+        /// The target after a failed flow. The server adds the query `error=`.
+        pub error_redirect_to: String,
+    }
+}
+
+pqauth_core::described! {
+    /// The output of the start routes.
     #[derive(Serialize)]
     pub struct StartOutput {
         /// The URL of the provider. Send the browser to it.
@@ -111,6 +134,48 @@ pub async fn start(
     provider: &str,
     input: StartInput,
     link: Option<LinkStart>,
+) -> Result<Reply<StartOutput>, AuthError> {
+    start_flow(cx, config, store, provider, input, link, None).await
+}
+
+/// Starts a step-up of the session of the request through the provider `provider` (SES-5).
+///
+/// The request to the provider has `max_age=0`. The callback examines the account again, and
+/// it accepts only an identity that the user linked before.
+///
+/// # Errors
+///
+/// Returns `unauthenticated` without a valid session, `reauthentication_required` for an
+/// account with a password or a second factor, and the errors of [`start`].
+pub async fn start_step_up(
+    cx: &Cx<'_>,
+    config: &OAuthClientConfig,
+    store: &dyn OAuthClientStore,
+    provider: &str,
+    input: StartStepUpInput,
+) -> Result<Reply<StartOutput>, AuthError> {
+    let resolved = cx
+        .session()
+        .ok_or_else(|| AuthError::new(ErrorCode::Unauthenticated))?;
+    check_weak_step_up(cx, resolved.user.id).await?;
+    let input = StartInput {
+        redirect_to: input.redirect_to,
+        error_redirect_to: input.error_redirect_to,
+        scopes: None,
+        login_hint: None,
+    };
+    let session = Some(resolved.session.id);
+    start_flow(cx, config, store, provider, input, None, session).await
+}
+
+async fn start_flow(
+    cx: &Cx<'_>,
+    config: &OAuthClientConfig,
+    store: &dyn OAuthClientStore,
+    provider: &str,
+    input: StartInput,
+    link: Option<LinkStart>,
+    step_up: Option<SessionId>,
 ) -> Result<Reply<StartOutput>, AuthError> {
     let auth = cx.auth();
     let Some(provider) = config.provider(provider) else {
@@ -171,6 +236,7 @@ pub async fn start(
         redirect_to,
         error_redirect_to,
         link,
+        step_up,
         scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
     };
     store.create_flow(&challenge, &flow).await?;
@@ -182,6 +248,7 @@ pub async fn start(
         state.expose_secret(),
         &base64url::encode(&pkce_s256(verifier.expose_secret())),
         input.login_hint.as_deref(),
+        step_up.is_some(),
     );
     let mut reply = Reply::new(StartOutput {
         authorization_url: url,
@@ -221,6 +288,7 @@ fn authorization_url(
     state: &str,
     code_challenge: &str,
     login_hint: Option<&str>,
+    authenticate_again: bool,
 ) -> String {
     let definition = &provider.definition;
     let mut fields = vec![
@@ -239,6 +307,10 @@ fn authorization_url(
     }
     if let (Some(name), Some(hint)) = (&definition.login_hint_parameter, login_hint) {
         fields.push((name, hint));
+    }
+    if authenticate_again {
+        // SES-5: the provider must ask the person again. Some providers ignore the parameter.
+        fields.push(("max_age", "0"));
     }
     let separator = if definition.authorization_url.contains('?') {
         '&'

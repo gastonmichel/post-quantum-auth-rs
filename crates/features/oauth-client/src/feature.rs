@@ -19,7 +19,7 @@ use crate::callback::{Callback, FormCallback, callback};
 use crate::config::OAuthClientConfig;
 use crate::identities::{ListIdentities, UnlinkIdentity, list_identities, unlink_identity};
 use crate::provider::ResponseMode;
-use crate::start::{LinkIdentity, StartInput, StartSignIn, start};
+use crate::start::{LinkIdentity, StartInput, StartSignIn, StartStepUp, start, start_step_up};
 use crate::store::{LinkStart, OAuthClientStore};
 use crate::tokens::{self, GetProviderToken};
 
@@ -45,7 +45,7 @@ const START_ERRORS: &[ErrorCode] = &[
     ErrorCode::HandoffRequired,
 ];
 
-static ROUTES: [Route; 6] = [
+static ROUTES: [Route; 7] = [
     Route {
         method: Method::Post,
         path: "/v1/sign-in/oauth/{provider}",
@@ -105,6 +105,27 @@ static ROUTES: [Route; 6] = [
             OperationDoc::of::<LinkIdentity>(
                 "Starts a link of a provider to the user and gives the URL of the provider.",
                 START_ERRORS,
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/reauthenticate/oauth/{provider}",
+        operation: StartStepUp::ID,
+        input: InputSource::Json,
+        requires: Requirement::Session,
+        rate_class: RateClass::Credential,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<StartStepUp>(
+                "Starts a step-up through a provider and gives the URL of the provider.",
+                &[
+                    ErrorCode::Unauthenticated,
+                    ErrorCode::ReauthenticationRequired,
+                    ErrorCode::NotFound,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::HandoffRequired,
+                ],
             )
         },
     },
@@ -191,6 +212,11 @@ impl Feature for OAuthClient {
                     let path: ProviderPath = decode(input)?;
                     let input: StartInput = decode(input)?;
                     encode(start(cx, config, store, &path.provider, input, link).await?)
+                }
+                StartStepUp::ID => {
+                    let path: ProviderPath = decode(input)?;
+                    let input = decode(input)?;
+                    encode(start_step_up(cx, config, store, &path.provider, input).await?)
                 }
                 Callback::ID | FormCallback::ID => {
                     let path: ProviderPath = decode(input)?;
