@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes the earlier step-up code of a session (TFA-6, SES-5). The foreign key deletes its\n-- flow row (STO-14). The batch of replace_step_up_code runs it before it writes the new code.\n-- Parameters: ? the session.\nDELETE FROM pqauth_challenges\nWHERE id IN (\n    SELECT f.challenge_id FROM pqauth_second_factor_codes AS f WHERE f.session_id = ?\n)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "f224bff061eab00fcfe608302aaf38e2535725d19f63cfb9f842ada06ee32a12"
+}

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds the sign-in challenge of a new email code, only if it is open and if its user still has\n-- the verified address (TFA-6, STO-19, STO-20). The batch of replace_sign_in_code runs it\n-- first. The transaction holds the write lock from its start. Thus no change of the address\n-- comes between this read and the write.\n-- Parameters: ? the challenge, ? the user, ? the lowercase address, ? the time now.\nSELECT c.id\nFROM pqauth_challenges AS c\nJOIN pqauth_users AS u ON u.id = c.user_id\nJOIN pqauth_principals AS pr ON pr.id = u.id\nWHERE c.id = ?\n    AND c.user_id = ?\n    AND pr.deleted_at IS NULL\n    AND u.email_normalized = ?\n    AND u.email_verified_at IS NOT NULL\n    AND c.purpose = 'sign_in_pending'\n    AND c.consumed_at IS NULL\n    AND c.expires_at > ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5652a9f5eef3f94efabb1506656b50c88493251dfc41ad0bfc85f6df0bff50d0"
+}

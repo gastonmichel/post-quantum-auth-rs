@@ -42,6 +42,12 @@ pub enum GateDecision {
     Refuse(AuthError),
     /// The user must answer one more challenge with one of these factors.
     Challenge(Vec<FactorKind>),
+    /// The confirmation link of this sign-in is the second factor (TFA-6).
+    ///
+    /// A gate gives this decision only when [`Authenticated::confirmed_by_link`] is `true`. Else
+    /// the kernel refuses the sign-in with an internal error. If no gate asks for a challenge,
+    /// the session has the method `email_link` after the first method.
+    ConfirmedByLink,
 }
 
 /// A verifier for the answer to a pending challenge (ARC-5).
@@ -59,10 +65,13 @@ pub trait FactorVerifier: MaybeSend + MaybeSync {
         answer: RawInput<'a>,
     ) -> BoxFuture<'a, Result<(), AuthError>>;
 
-    /// Gives `true` if `user`, who has a second factor, can answer with this verifier at this
-    /// time (SES-5). The default is `true`.
+    /// Gives `true` if `user` can answer with this verifier at this time (SES-5). The default
+    /// is `true`.
     ///
-    /// The kernel uses the value only for the list of the step-up methods.
+    /// The kernel uses the value only for the list of the step-up methods. It asks for the
+    /// value of an email code only for a user with no second factor, and only in a session with
+    /// a password or a provider (TFA-6). It asks for the value of each other verifier only for
+    /// a user who has a second factor.
     fn available<'a>(
         &'a self,
         _cx: &'a Cx<'a>,
@@ -226,6 +235,8 @@ pub enum StepUpMethod {
     Totp,
     /// A recovery code.
     RecoveryCode,
+    /// A code to the verified address of the user, as a second factor (TFA-6).
+    EmailCode,
     /// A link to the verified address of the user.
     EmailLink,
     /// A round trip to a provider that the user linked before.
@@ -240,6 +251,7 @@ impl StepUpMethod {
             Self::Password => "password",
             Self::Totp => "totp",
             Self::RecoveryCode => "recovery_code",
+            Self::EmailCode => "email_code",
             Self::EmailLink => "email_link",
             Self::Provider => "provider",
         }
@@ -280,6 +292,8 @@ pub trait KeyUse: MaybeSend + MaybeSync {
 /// A user who passed a first factor (ARC-5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
+// Each flag is an independent fact of the sign-in.
+#[allow(clippy::struct_excessive_bools)]
 pub struct Authenticated {
     /// The user.
     pub user_id: UserId,
@@ -298,6 +312,11 @@ pub struct Authenticated {
     /// The identity at the provider that the sign-in used (SES-12). The default is `None`. A
     /// deny of the sign-in unlinks it.
     pub identity: Option<IdentityId>,
+    /// `true` if the confirmation link of this sign-in proved control of the mailbox of the user
+    /// in this browser (SES-10, TFA-6). The default is `false`.
+    ///
+    /// Only the kernel sets it, for a gate. The kernel does not use the value of a feature.
+    pub confirmed_by_link: bool,
 }
 
 impl Authenticated {
@@ -312,6 +331,7 @@ impl Authenticated {
             new_account: false,
             cross_site: false,
             identity: None,
+            confirmed_by_link: false,
         }
     }
 

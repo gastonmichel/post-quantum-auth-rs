@@ -228,6 +228,7 @@ bytes 30..    ciphertext and tag</code></pre>
   <header><span class="id">CRY-7</span><span class="chip agreed">Agreed</span><h3>pqauth stores low-entropy secrets as keyed MACs, and an attempt counter limits each challenge</h3></header>
   <p>pqauth stores six-digit codes (email OTP, phone OTP) as <code>HMAC(mac/otp, challenge_id ‖ code)</code>. It never stores them in plaintext or as a bare hash. Each challenge has an attempt counter. A conditional database update applies the limit of this counter. Upstream stores OTPs in plaintext by default.</p>
   <p>You confirmed this record on 2026-12-09.</p>
+  <p>The message of a second-factor code starts with the label of its use (2026-12-15). The label is <code>second-factor:</code> for a sign-in and <code>step-up:</code> for a step-up. Thus a code for one use is never valid for a different use (<a href="features/two-factor.html#TFA-6">TFA-6</a>).</p>
 </article>
 
 <article class="decision" id="CRY-8">

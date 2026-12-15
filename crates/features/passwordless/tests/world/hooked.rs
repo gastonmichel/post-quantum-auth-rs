@@ -8,7 +8,9 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::{Rotation, Session, SessionRows};
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
-use pqauth_passwordless::store::{Handoff, OpenHandoff, PasswordlessStore, PendingEmailSignIn};
+use pqauth_passwordless::store::{
+    Handoff, OpenHandoff, PasswordlessStore, PendingEmailSignIn, StoredCode,
+};
 use pqauth_testkit::MemoryStore;
 use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
 
@@ -155,5 +157,46 @@ impl PasswordlessStore for Hooked {
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
         self.inner
             .complete_step_up(challenge, session, old, rotation, now)
+    }
+
+    fn replace_sign_in_code<'a>(
+        &'a self,
+        challenge: ChallengeId,
+        user: UserId,
+        code: &'a StoredCode,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        self.inner.replace_sign_in_code(challenge, user, code, now)
+    }
+
+    fn find_sign_in_code(
+        &self,
+        challenge: ChallengeId,
+    ) -> BoxFuture<'_, Result<Option<StoredCode>, StoreError>> {
+        Box::pin(async move {
+            let found = self.inner.find_sign_in_code(challenge).await;
+            run(&self.steps.after_find);
+            found
+        })
+    }
+
+    fn replace_step_up_code<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        session: SessionId,
+        code: &'a StoredCode,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        self.inner.replace_step_up_code(challenge, session, code)
+    }
+
+    fn find_step_up_code(
+        &self,
+        session: SessionId,
+    ) -> BoxFuture<'_, Result<Option<(Challenge, StoredCode)>, StoreError>> {
+        Box::pin(async move {
+            let found = self.inner.find_step_up_code(session).await;
+            run(&self.steps.after_find);
+            found
+        })
     }
 }

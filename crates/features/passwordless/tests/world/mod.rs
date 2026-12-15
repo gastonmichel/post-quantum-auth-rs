@@ -2,6 +2,7 @@
 //! feature, the HTTP service, and a browser.
 #![allow(dead_code, unreachable_pub)]
 
+pub mod held;
 pub mod hooked;
 
 use std::collections::BTreeMap;

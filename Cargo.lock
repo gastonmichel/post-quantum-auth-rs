@@ -1624,6 +1624,7 @@ dependencies = [
  "pqauth-crypto",
  "pqauth-http",
  "pqauth-testkit",
+ "pqauth-two-factor",
  "pqauth-types",
  "serde",
  "serde_json",

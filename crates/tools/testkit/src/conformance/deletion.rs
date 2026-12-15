@@ -155,6 +155,8 @@ pub async fn sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user
         .filter(|rows| rows.table != "pqauth_handoffs")
         // The case of the step-up link shows the count of its table (STO-2, SES-5).
         .filter(|rows| rows.table != "pqauth_pending_step_ups")
+        // The case of the email codes shows the count of its table (STO-2, TFA-6).
+        .filter(|rows| rows.table != "pqauth_second_factor_codes")
         // The case of the provider sign-in shows the counts of its tables (STO-2).
         .filter(|rows| {
             ![

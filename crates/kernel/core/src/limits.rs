@@ -465,6 +465,36 @@ const SECOND_FACTOR_LOCK: LockPolicy = LockPolicy {
     duration: Duration::from_mins(15),
 };
 
+/// Counts one answer to the challenge `id` before the caller examines the answer (TFA-7).
+///
+/// `window` is the time until the challenge expires. The increment is one atomic operation,
+/// and only the value that it gives decides. The kernel gives no counted answer back. Thus
+/// answers at the same time cannot pass the limit `max_attempts`.
+///
+/// The kernel calls this function for a pending sign-in. A verifier that has its own challenge
+/// for a step-up must call it (TFA-6). The function does not count on the user, because the
+/// kernel already counted the step-up on the user.
+///
+/// # Errors
+///
+/// Returns `challenge_consumed` when the count is over `max_attempts`. Then the caller must not
+/// examine the answer.
+pub async fn count_challenge_answer(
+    cx: &Cx<'_>,
+    id: ChallengeId,
+    max_attempts: u32,
+    window: Duration,
+) -> Result<(), AuthError> {
+    let key = format!("pqauth:challenge-answers:{id}");
+    let counted = cx.auth().counters().increment(&key, window).await;
+    // The answers before this one used each attempt. Thus the challenge ends after them,
+    // as for a winner of the claim (ARC-6).
+    if alert(cx, counted).await.count > u64::from(max_attempts) {
+        return Err(AuthError::new(ErrorCode::ChallengeConsumed));
+    }
+    Ok(())
+}
+
 /// Counts one answer of `user`, and of the challenge if one, before a verifier examines the
 /// answer (TFA-7).
 ///
@@ -484,13 +514,7 @@ pub(crate) async fn count_second_factor_answer(
     challenge: Option<(ChallengeId, u32, Duration)>,
 ) -> Result<(), AuthError> {
     if let Some((id, max_attempts, window)) = challenge {
-        let key = format!("pqauth:challenge-answers:{id}");
-        let counted = cx.auth().counters().increment(&key, window).await;
-        // The answers before this one used each attempt. Thus the challenge ends after them,
-        // as for a winner of the claim (ARC-6).
-        if alert(cx, counted).await.count > u64::from(max_attempts) {
-            return Err(AuthError::new(ErrorCode::ChallengeConsumed));
-        }
+        count_challenge_answer(cx, id, max_attempts, window).await?;
     }
     let key = format!("pqauth:second-factor-answers:{user}");
     let scope = LimitScope::SecondFactorLock;

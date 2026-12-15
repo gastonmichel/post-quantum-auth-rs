@@ -72,4 +72,3 @@ PKY-8 not yet implemented: issue 44
 PKY-5 not yet implemented: issue 44
 PWL-4 not yet implemented: issue 40
 TOK-4 not yet implemented: issue 10
-TFA-6 not yet implemented: issue 41

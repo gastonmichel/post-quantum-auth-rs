@@ -73,6 +73,9 @@ struct State {
     /// The session of each step-up link (SES-5). A row with a session that does not exist is
     /// not used, as a row of `handoffs`.
     step_ups: BTreeMap<ChallengeId, SessionId>,
+    /// The email codes as a second factor, with the session of a step-up (TFA-6).
+    second_factor_codes:
+        BTreeMap<ChallengeId, (Option<SessionId>, pqauth_passwordless::store::StoredCode)>,
     /// The pending email change of each user (CRD-6).
     email_changes: BTreeMap<UserId, PendingEmailChange>,
     /// The owners of the rows of an application table with `ON DELETE RESTRICT` (STO-19).
@@ -164,6 +167,8 @@ impl State {
         self.handoffs
             .retain(|challenge, _| challenges.contains_key(challenge));
         self.step_ups
+            .retain(|challenge, _| challenges.contains_key(challenge));
+        self.second_factor_codes
             .retain(|challenge, _| challenges.contains_key(challenge));
         let (challenges, devices) = (&self.challenges, &self.devices);
         self.pending.retain(|challenge, pending| {
@@ -534,7 +539,8 @@ impl UserStore for MemoryStore {
         ready(Ok(deleted))
     }
 
-    #[allow(clippy::too_many_lines, reason = "one entry for each table")]
+    // One entry for each table.
+    #[allow(clippy::too_many_lines)]
     fn count_purge(&self, id: UserId) -> BoxFuture<'_, Result<Option<Vec<TableRows>>, StoreError>> {
         let state = self.lock();
         let deleted = state.users.contains_key(&id)
@@ -604,6 +610,10 @@ impl UserStore for MemoryStore {
             ),
             ("pqauth_handoffs", count(state.handoff_count(id))),
             ("pqauth_pending_step_ups", count(state.step_up_count(id))),
+            (
+                "pqauth_second_factor_codes",
+                count(state.second_factor_code_count(id)),
+            ),
             (
                 "pqauth_pending_email_changes",
                 count(usize::from(state.email_changes.contains_key(&id))),
@@ -1818,6 +1828,7 @@ impl MaintenanceStore for MemoryStore {
             state.oauth_flows.remove(id);
             state.handoffs.remove(id);
             state.step_ups.remove(id);
+            state.second_factor_codes.remove(id);
             state
                 .email_changes
                 .retain(|_, row| row.verify != *id && row.approve != Some(*id));
