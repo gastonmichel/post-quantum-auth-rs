@@ -203,8 +203,11 @@ pub(crate) fn configured_get(url: &str) -> OutboundRequest {
 }
 
 /// A server that must not get a connection.
+///
+/// It panics in the call of the transport, not in the spawned task of the
+/// server. Thus the panic fails the test.
 pub(crate) fn no_server() -> Server {
-    server(|_stream| async move { panic!("the client must not connect") })
+    Arc::new(|_stream| panic!("the client must not connect"))
 }
 
 /// A resolver that never answers.
