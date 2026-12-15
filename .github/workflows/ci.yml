@@ -153,7 +153,7 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
-      - run: nix develop path:.#${{ matrix.shell }} -c cargo build --workspace --exclude xtask --exclude pqauth-store-postgres --exclude pqauth-store-sqlite --exclude pqauth-runtime-tokio --exclude pqauth-axum --target wasm32-unknown-unknown --locked
+      - run: nix develop path:.#${{ matrix.shell }} -c cargo build --workspace --exclude xtask --exclude pqauth-store-postgres --exclude pqauth-store-sqlite --exclude pqauth-runtime-tokio --exclude pqauth-axum --exclude pqauth-http-hyper --target wasm32-unknown-unknown --locked
       # The facade with its features that have no store crate (WS-3, WS-6).
       - run: nix develop path:.#${{ matrix.shell }} -c cargo build -p pqauth --features credentials --target wasm32-unknown-unknown --locked
 
