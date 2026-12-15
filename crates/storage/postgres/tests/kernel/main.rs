@@ -16,6 +16,8 @@ mod counter_conformance;
 #[cfg(feature = "credentials")]
 mod credentials;
 mod deletion;
+#[cfg(feature = "passwordless")]
+mod handoff;
 mod maintenance;
 mod migrations;
 // The scenarios of the passwordless feature run only with that feature (STO-2).

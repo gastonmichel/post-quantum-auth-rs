@@ -258,8 +258,29 @@ impl SessionStore for PgStore {
         user: UserId,
         except: Option<SessionId>,
     ) -> BoxFuture<'_, Result<Vec<SessionId>, StoreError>> {
-        Box::pin(delete_user_sessions(&self.pool, user, except))
+        Box::pin(async move {
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            lock_user_sessions(&mut *transaction, user).await?;
+            let deleted = delete_user_sessions(&mut *transaction, user, except).await?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(deleted)
+        })
     }
+}
+
+/// Locks the user row before a batch that deletes the sessions of `user` (PWL-7, SES-6).
+///
+/// A batch calls it before it locks a challenge or a session of the user. Thus it waits for
+/// an exchange of a handoff code, and then it also deletes the new session.
+pub(crate) async fn lock_user_sessions<'e>(
+    executor: impl PgExecutor<'e>,
+    user: UserId,
+) -> Result<(), StoreError> {
+    sqlx::query_file!("sql/kernel/user_sessions_lock.sql", uuid(user)?)
+        .fetch_optional(executor)
+        .await
+        .map_err(|e| store_error(&e))?;
+    Ok(())
 }
 
 /// Deletes each session of `user` but `except`, in the executor of the caller (SES-6,

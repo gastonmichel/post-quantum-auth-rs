@@ -17,7 +17,7 @@ use crate::challenges::{
 use crate::convert::{count, digest, id, optional_time, optional_timestamp, time, timestamp, uuid};
 use crate::devices::delete_user_devices;
 use crate::error::store_error;
-use crate::sessions::delete_user_sessions;
+use crate::sessions::{delete_user_sessions, lock_user_sessions};
 use crate::store::PgStore;
 use crate::users::{insert_user, write_user_email};
 
@@ -374,6 +374,7 @@ impl CredentialStore for PgStore {
             if !claim(&mut *transaction, challenge, now).await? {
                 return Ok(None);
             }
+            lock_user_sessions(&mut *transaction, user).await?;
             if !write_password(&mut *transaction, user, password).await? {
                 add_password(&mut *transaction, user, password).await?;
             }
@@ -421,6 +422,7 @@ impl CredentialStore for PgStore {
             // sessions. An error or a write that does not apply drops the transaction. Then
             // no row changes.
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            lock_user_sessions(&mut *transaction, user).await?;
             if !write_unchanged_password(&mut *transaction, user, old, new).await? {
                 return Ok(None);
             }
@@ -450,6 +452,7 @@ impl CredentialStore for PgStore {
             // sign-ins, then delete the other sessions. A constraint violation drops the
             // transaction, and no row changes.
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            lock_user_sessions(&mut *transaction, user).await?;
             add_password(&mut *transaction, user, password).await?;
             deny_user_sign_ins(&mut *transaction, user, password.updated_at).await?;
             let revoked = delete_user_sessions(&mut *transaction, user, keep).await?;
