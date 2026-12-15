@@ -9,11 +9,12 @@ use std::sync::Arc;
 use pqauth_core::feature::{FeatureId, RawInput};
 use pqauth_core::operation::{Effects, Operation as _, OperationId};
 use pqauth_core::ports::{OutboundMethod, OutboundRequest, OutboundResponse};
+use pqauth_core::route::Requirement;
 use pqauth_core::sessions::require;
 use pqauth_core::sign_in::OAUTH_FLOW_COOKIE;
 use pqauth_core::{Auth, Caller, Cx, ErrorCode, Store};
 use pqauth_oauth_client::identities::{ListIdentities, UnlinkIdentity};
-use pqauth_oauth_client::start::{LinkIdentity, StartSignIn};
+use pqauth_oauth_client::start::{LinkIdentity, StartSignIn, StartStepUp};
 use pqauth_oauth_client::store::{Identity, OAuthClientStore};
 use pqauth_oauth_client::{
     DISCORD, GITHUB, OAuthClient, OAuthClientConfig, ProviderConfig, ProviderTokens as _,
@@ -340,4 +341,40 @@ where
         request.url == GITHUB_TOKEN && body.contains("grant_type=refresh_token")
     };
     assert_eq!(world.http.requests().iter().filter(is_refresh).count(), 1);
+}
+
+/// SES-5: a user with only a provider proves presence again. Discord gives an identity that is
+/// not linked, thus it changes nothing. A revoked session ends its flow.
+pub async fn ses_5_scenario_a_provider_makes_a_session_fresh<S>(store: S)
+where
+    S: Store + OAuthClientStore + Clone,
+{
+    let world = World::new(store);
+    let mut client = Client::default();
+    assert_eq!(world.sign_in(&mut client, "github").await, DONE);
+    let user = world.user(&client).await.unwrap();
+    world.ports.clock.advance(Duration::from_mins(20));
+    let is_fresh = async |client: &Client| {
+        let cx = Cx::resolve(&world.auth, client.caller()).await.unwrap();
+        require(&cx, Requirement::FreshSession).is_ok()
+    };
+    assert!(!is_fresh(&client).await);
+    let input = world.start(&mut client, StartStepUp::ID, "discord").await;
+    let target = world.callback(&mut client, input).await;
+    assert!(target.ends_with("error=invalid_credentials"), "{target}");
+    assert!(!is_fresh(&client).await);
+
+    let input = world.start(&mut client, StartStepUp::ID, "github").await;
+    let old = client.clone();
+    assert_eq!(world.callback(&mut client, input).await, DONE);
+    assert!(is_fresh(&client).await);
+    assert_eq!(world.user(&client).await, Some(user));
+    assert_eq!(world.user(&old).await, None);
+    assert_eq!(world.identities(user).await.len(), 1);
+
+    let input = world.start(&mut client, StartStepUp::ID, "github").await;
+    let revoked = world.store.delete_sessions(user, None).await.unwrap();
+    assert_eq!(revoked.len(), 1);
+    let target = world.callback(&mut client, input).await;
+    assert!(target.ends_with("error=invalid_token"), "{target}");
 }

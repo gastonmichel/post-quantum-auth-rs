@@ -617,7 +617,7 @@ fn ses_5_the_step_up_methods_have_a_recovery_code_only_while_an_unused_code_rema
             .unwrap()
             .unwrap()
     };
-    assert!(list().is_empty());
+    assert_eq!(list(), []);
     let (_, codes) = world.enrolled(user);
     assert_eq!(list(), [StepUpMethod::Totp, StepUpMethod::RecoveryCode]);
     for code in &codes {

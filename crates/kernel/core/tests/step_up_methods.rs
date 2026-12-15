@@ -22,6 +22,7 @@ use world::World;
 
 /// The methods of the test account.
 #[derive(Clone, Copy, Default)]
+#[allow(clippy::struct_excessive_bools)]
 struct Account {
     /// `Some(false)` for a password that cannot be used at this time.
     password: Option<bool>,
@@ -165,7 +166,10 @@ fn ses_5_an_account_with_no_password_and_no_second_factor_has_the_two_weak_metho
         ..account
     };
     assert_eq!(methods(account, Requirement::FreshSession), ["email_link"]);
-    assert!(methods(Account::default(), Requirement::FreshSession).is_empty());
+    assert_eq!(
+        methods(Account::default(), Requirement::FreshSession),
+        [""; 0]
+    );
 }
 
 #[test]
@@ -213,7 +217,7 @@ fn ses_5_the_list_has_only_the_methods_that_the_account_can_use_at_this_time() {
         second_factor: false,
         ..account
     };
-    assert!(methods(account, Requirement::FreshSession).is_empty());
+    assert_eq!(methods(account, Requirement::FreshSession), [""; 0]);
 }
 
 #[test]
@@ -232,7 +236,7 @@ fn ses_5_a_route_with_a_fresh_second_factor_lists_only_second_factors() {
         provider: true,
         ..Account::default()
     };
-    assert!(methods(account, Requirement::FreshSecondFactor).is_empty());
+    assert_eq!(methods(account, Requirement::FreshSecondFactor), [""; 0]);
 }
 
 #[test]

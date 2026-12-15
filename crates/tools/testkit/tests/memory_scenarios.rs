@@ -30,6 +30,7 @@ pqauth_testkit::passwordless_scenarios! { harness;
     #[test] fn pwl_1_scenario_a_new_request_closes_the_earlier_link;
     #[test] fn pwl_3_scenario_the_code_signs_up_a_new_user;
     #[test] fn pwl_7_scenario_a_handoff_gives_a_session_to_a_second_client;
+    #[test] fn ses_5_scenario_an_email_link_makes_a_session_fresh;
 }
 
 pqauth_testkit::two_factor_scenarios! { harness;
@@ -47,4 +48,5 @@ pqauth_testkit::oauth_client_scenarios! { harness;
     #[test] fn oac_5_scenario_link_and_two_unlinks_at_the_same_time;
     #[test] fn oac_5_scenario_two_first_sign_ins_at_the_same_time;
     #[test] fn oac_6_scenario_two_refreshes_at_the_same_time;
+    #[test] fn ses_5_scenario_a_provider_makes_a_session_fresh;
 }

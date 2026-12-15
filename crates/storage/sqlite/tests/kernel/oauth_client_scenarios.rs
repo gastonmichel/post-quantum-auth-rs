@@ -22,4 +22,5 @@ pqauth_testkit::oauth_client_scenarios! { harness;
     #[test] fn oac_5_scenario_link_and_two_unlinks_at_the_same_time;
     #[test] fn oac_5_scenario_two_first_sign_ins_at_the_same_time;
     #[test] fn oac_6_scenario_two_refreshes_at_the_same_time;
+    #[test] fn ses_5_scenario_a_provider_makes_a_session_fresh;
 }

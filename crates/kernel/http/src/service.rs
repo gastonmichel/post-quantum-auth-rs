@@ -316,6 +316,26 @@ fn undeclared_session(matched: &Matched<'_>, transport: Transport, effects: &Eff
         && !(matched.route.describe)().issues_session
 }
 
+/// Calls the operation of `matched` after the requirement of its route.
+///
+/// A `reauthentication_required` error gets the methods that complete a step-up (SES-5).
+async fn call(
+    cx: &Cx<'_>,
+    matched: &Matched<'_>,
+    body: &[u8],
+    query: Option<&str>,
+) -> Result<(Vec<u8>, Effects), AuthError> {
+    let requirement = matched.route.requires;
+    let called = match require(cx, requirement) {
+        Ok(()) => dispatch::call(cx, matched, body, query).await,
+        Err(error) => Err(error),
+    };
+    match called {
+        Ok(reply) => Ok(reply),
+        Err(error) => Err(with_step_up_methods(cx, error, requirement).await),
+    }
+}
+
 async fn handle<B>(settings: &Settings, request: Request<B>) -> Response<AuthBody>
 where
     B: Body,
@@ -414,17 +434,11 @@ where
     reply.refresh_until = cx
         .session()
         .and_then(|session| session.refresh_cookie_until);
-    if let Err(error) = require(&cx, matched.route.requires) {
-        let error = with_step_up_methods(&cx, error, matched.route.requires).await;
-        return reply.problem(&error);
-    }
-    match dispatch::call(&cx, &matched, &body, parts.uri.query()).await {
+    match call(&cx, &matched, &body, parts.uri.query()).await {
         Ok((_, effects)) if undeclared_session(&matched, reply.transport, &effects) => {
             reply.problem(&AuthError::new(ErrorCode::Internal))
         }
         Ok((body, effects)) => reply.success(body, &effects),
-        Err(error) => {
-            reply.problem(&with_step_up_methods(&cx, error, matched.route.requires).await)
-        }
+        Err(error) => reply.problem(&error),
     }
 }

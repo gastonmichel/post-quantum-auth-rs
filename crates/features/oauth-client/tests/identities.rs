@@ -256,7 +256,7 @@ fn ses_5_a_provider_is_a_step_up_method_only_with_an_identity_at_a_provider_of_t
     assert_eq!(list(linked), [StepUpMethod::Provider]);
     assert!(first_factor(linked));
     for user in [removed, none] {
-        assert!(list(user).is_empty());
+        assert_eq!(list(user), []);
         assert!(!first_factor(user));
     }
 }

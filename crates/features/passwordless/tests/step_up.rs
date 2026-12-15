@@ -195,7 +195,7 @@ fn ses_5_an_email_link_is_a_step_up_method_only_with_a_verified_address() {
             .unwrap()
     };
     assert_eq!(list(world.user(1)), [StepUpMethod::EmailLink]);
-    assert!(list(world.unverified_user(2)).is_empty());
+    assert_eq!(list(world.unverified_user(2)), []);
 }
 
 #[test]
@@ -235,7 +235,7 @@ fn ses_5_a_step_up_request_sends_a_link_to_the_verified_address_of_the_user() {
 }
 
 #[test]
-fn api_6_the_application_sets_the_page_of_the_step_up_link() {
+fn ses_5_the_application_sets_the_page_of_the_step_up_link() {
     let world = World::with(
         |mut config| {
             config.reauthentication_page = String::from("/confirm");
@@ -433,7 +433,7 @@ fn ses_5_a_user_with_no_verified_address_gets_email_not_verified() {
     let mut browser = old_session(&world, user, 7);
     let response = start(&world, &mut browser);
     assert_eq!(problem(&response), code(403, "email_not_verified"));
-    assert!(world.messages().is_empty());
+    assert_eq!(world.messages(), []);
     assert!(world.ports.store.challenges().is_empty());
 }
 
@@ -544,7 +544,7 @@ fn ses_5_a_link_that_expires_during_the_completion_refuses_the_step_up() {
     let token = link(&world, &mut browser);
     let clock = world.ports.clock.clone();
     after_find(&steps, move || {
-        clock.advance(Duration::from_secs(10 * MINUTE))
+        clock.advance(Duration::from_secs(10 * MINUTE));
     });
     let response = finish(&world, &mut browser, &token);
     assert_eq!(problem(&response), code(410, "challenge_expired"));
@@ -675,10 +675,10 @@ fn api_4_ses_5_a_bearer_client_gets_its_new_token_in_the_body() {
 fn api_10_ses_5_the_two_email_routes_declare_each_error_that_they_give() {
     let ports = pqauth_testkit::TestPorts::new();
     let world = with_credentials(&ports);
-    let (user, mut browser) = signed_in(&world);
+    let (owner, mut browser) = signed_in(&world);
     let unverified = world.unverified_user(2);
     let mut unverified = old_session(&world, unverified, 9);
-    let mut other = old_session(&world, user, 8);
+    let mut other = old_session(&world, owner, 8);
     let mut starts = vec![
         problem(&start(&world, &mut Browser::default())),
         problem(&start(&world, &mut unverified)),
@@ -697,7 +697,7 @@ fn api_10_ses_5_the_two_email_routes_declare_each_error_that_they_give() {
     world.ports.clock.advance(Duration::from_secs(10 * MINUTE));
     finishes.push(problem(&finish(&world, &mut browser, &expired)));
     let stored = password();
-    let added = ports.store.create_password(user, &stored);
+    let added = ports.store.create_password(owner, &stored);
     now_or_never(added).unwrap().unwrap();
     finishes.push(problem(&finish(&world, &mut browser, &expired)));
     starts.push(problem(&start(&world, &mut browser)));

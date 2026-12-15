@@ -497,12 +497,12 @@ fn ses_5_a_password_is_a_step_up_method_also_with_an_address_that_is_not_verifie
     assert_eq!(list(user), [StepUpMethod::Password]);
     assert!(!weak(user));
     let without = world.user(2);
-    assert!(list(without).is_empty());
+    assert_eq!(list(without), []);
     assert!(weak(without));
     // SES-11: a deny locked the password. It is not in the list, and it still stops the two
     // weak methods.
     let lock = world.ports.store.require_password_reset(user, world.now());
     now_or_never(lock).unwrap().unwrap();
-    assert!(list(user).is_empty());
+    assert_eq!(list(user), []);
     assert!(!weak(user));
 }

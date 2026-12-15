@@ -12,11 +12,14 @@ use pqauth_core::feature::{FeatureId, RawInput};
 use pqauth_core::mail::{OutboundEmail, SignInLink};
 use pqauth_core::operation::{Effects, Operation as _, OperationId, SessionEffect};
 use pqauth_core::ports::Clock as _;
+use pqauth_core::route::Requirement;
+use pqauth_core::sessions::require;
 use pqauth_core::sign_in::CHALLENGE_COOKIE;
 use pqauth_core::user::User;
 use pqauth_core::{Auth, Caller, Cx, ErrorCode, Store};
 use pqauth_passwordless::email::{CompleteEmailSignIn, RequestEmailSignIn};
 use pqauth_passwordless::handoff::{ExchangeHandoff, StartHandoff};
+use pqauth_passwordless::step_up::{CompleteEmailStepUp, RequestEmailStepUp};
 use pqauth_passwordless::store::PasswordlessStore;
 use pqauth_passwordless::{Passwordless, PasswordlessConfig};
 use pqauth_types::{Email, Secret, Timestamp};
@@ -154,6 +157,28 @@ impl<S: Store + PasswordlessStore + Clone> World<S> {
             panic!("the outbox has no SignInLink message: {messages:?}");
         };
         message.clone()
+    }
+
+    /// Asks for a step-up link from `browser`, and gives the input of its completion (SES-5).
+    async fn ask_step_up(&self, browser: &mut Browser) -> String {
+        let sent = self.call(browser, RequestEmailStepUp::ID, "{}").await;
+        assert_eq!(sent.unwrap()["status"], "sent");
+        while self.ports.spawner.pending() > 0 {
+            self.ports.spawner.run_until_idle();
+            YieldNow(false).await;
+        }
+        let messages = self.ports.outbox.messages();
+        let Some(OutboundEmail::ReauthenticationLink(message)) = messages.last() else {
+            panic!("the outbox has no ReauthenticationLink message: {messages:?}");
+        };
+        let token = message.link.split_once("?token=").unwrap().1;
+        serde_json::json!({ "token": token }).to_string()
+    }
+
+    /// Gives `true` if the session of `browser` is fresh (SES-5).
+    async fn is_fresh(&self, browser: &Browser) -> bool {
+        let cx = Cx::resolve(&self.auth, browser.caller()).await.unwrap();
+        require(&cx, Requirement::FreshSession).is_ok()
     }
 
     /// Gives the time of the fake clock.
@@ -344,4 +369,46 @@ where
     assert_eq!(late.err(), Some(ErrorCode::InvalidToken));
     let sessions = world.store.list_sessions(user.id, world.now()).await;
     assert_eq!(sessions, Ok(Vec::new()));
+}
+
+/// SES-5: a user with only an email link proves presence again. The link works one time, and
+/// only in the session that asked for it. A deny ends an open link.
+pub async fn ses_5_scenario_an_email_link_makes_a_session_fresh<S>(store: S)
+where
+    S: Store + PasswordlessStore + Clone,
+{
+    let world = World::new(store, PasswordlessConfig::default());
+    let user = world.unverified_user(1).await;
+    let (mut browser, mut other) = (Browser::default(), Browser::default());
+    for client in [&mut browser, &mut other] {
+        let email = serde_json::json!({ "email": "user1@example.com" });
+        world.ask(client, email).await;
+        let token = token(&world.last_link().await);
+        world.open_link(client, &token).await.unwrap();
+    }
+    world.ports.clock.advance(Duration::from_mins(20));
+    assert!(!world.is_fresh(&browser).await);
+
+    let body = world.ask_step_up(&mut browser).await;
+    let wrong = world.call(&mut other, CompleteEmailStepUp::ID, &body).await;
+    assert_eq!(wrong.err(), Some(ErrorCode::WrongBrowser));
+    let old = browser.clone();
+    let reply = world.call(&mut browser, CompleteEmailStepUp::ID, &body);
+    let reply = reply.await.unwrap();
+    assert_eq!(reply["user"]["id"], user.id.to_string());
+    assert!(world.is_fresh(&browser).await);
+    assert!(!world.is_fresh(&other).await);
+    let cx = Cx::resolve(&world.auth, old.caller()).await.unwrap();
+    assert!(cx.session().is_none());
+    let again = world.call(&mut browser, CompleteEmailStepUp::ID, &body);
+    assert_eq!(again.await.err(), Some(ErrorCode::ChallengeConsumed));
+
+    // ARC-7: one recipient gets at most 3 messages in one hour.
+    world.ports.clock.advance(Duration::from_hours(1));
+    let body = world.ask_step_up(&mut other).await;
+    let denied = world.store.deny_sign_ins(user.id, world.now()).await;
+    assert_eq!(denied, Ok(()));
+    let late = world.call(&mut other, CompleteEmailStepUp::ID, &body).await;
+    assert_eq!(late.err(), Some(ErrorCode::ChallengeConsumed));
+    assert!(!world.is_fresh(&other).await);
 }
