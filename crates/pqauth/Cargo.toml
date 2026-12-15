@@ -10,8 +10,10 @@ repository.workspace = true
 [dependencies]
 pqauth-core.workspace = true
 pqauth-credentials = { workspace = true, optional = true }
+pqauth-passwordless = { workspace = true, optional = true }
 pqauth-store-postgres = { workspace = true, optional = true }
 pqauth-store-sqlite = { workspace = true, optional = true }
+pqauth-two-factor = { workspace = true, optional = true }
 
 # Each facade feature enables one feature crate (WS-3). No feature is on by default.
 [features]
@@ -21,13 +23,25 @@ credentials = [
     "pqauth-store-postgres?/credentials",
     "pqauth-store-sqlite?/credentials",
 ]
+passwordless = [
+    "dep:pqauth-passwordless",
+    "pqauth-store-postgres?/passwordless",
+    "pqauth-store-sqlite?/passwordless",
+]
+two-factor = [
+    "dep:pqauth-two-factor",
+    "pqauth-store-postgres?/two-factor",
+    "pqauth-store-sqlite?/two-factor",
+]
 # Each store feature adds one store crate (WS-3, STO-2).
 postgres = ["dep:pqauth-store-postgres"]
 sqlite = ["dep:pqauth-store-sqlite"]
 
 [dev-dependencies]
+http.workspace = true
 pqauth-http = { path = "../kernel/http", version = "0.0.0" }
 pqauth-testkit.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true
