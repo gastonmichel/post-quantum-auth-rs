@@ -1,5 +1,6 @@
 //! The fake HTTP client with recorded answers.
 
+use core::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use pqauth_core::ports::{
@@ -11,10 +12,26 @@ use pqauth_core::ports::{
 /// It keeps each request. Like a real client, it refuses a URL that is not
 /// HTTPS (ADP-7). A request with no recorded answer fails with
 /// [`HttpClientError::Transport`].
-#[derive(Debug, Clone, Default)]
+///
+/// The `Debug` form shows no header value, no body and no URL query (POL-8).
+#[derive(Clone, Default)]
 pub struct FakeHttpClient {
     answers: Vec<(OutboundMethod, String, OutboundResponse)>,
     requests: Arc<Mutex<Vec<OutboundRequest>>>,
+}
+
+impl fmt::Debug for FakeHttpClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let answers: Vec<_> = self
+            .answers
+            .iter()
+            .map(|(method, url, response)| (method, url.split(['?', '#']).next(), response))
+            .collect();
+        f.debug_struct("FakeHttpClient")
+            .field("answers", &answers)
+            .field("requests", &self.requests())
+            .finish()
+    }
 }
 
 impl FakeHttpClient {
@@ -111,6 +128,35 @@ mod tests {
         let client = FakeHttpClient::new();
         let result = now_or_never(client.send(request("https://idp.example/other"))).unwrap();
         assert_eq!(result, Err(HttpClientError::Transport));
+    }
+
+    #[test]
+    fn pol_8_the_debug_form_of_the_fake_http_client_has_no_secret() {
+        let url = "https://idp.example/token?code=query-secret";
+        let client = FakeHttpClient::new().answer(
+            OutboundMethod::Post,
+            url,
+            OutboundResponse {
+                status: 200,
+                headers: vec![("set-cookie".to_owned(), "cookie-secret".to_owned())],
+                body: b"answer-secret".to_vec(),
+            },
+        );
+        let request = OutboundRequest {
+            method: OutboundMethod::Post,
+            url: url.to_owned(),
+            headers: vec![("authorization".to_owned(), "key-secret".to_owned())],
+            body: b"request-secret".to_vec(),
+            url_source: UrlSource::default(),
+        };
+        now_or_never(client.send(request)).unwrap().unwrap();
+        let text = format!("{client:?}");
+        assert!(text.contains("set-cookie"), "{text}");
+        assert!(text.contains("authorization"), "{text}");
+        assert!(!text.contains("secret"), "{text}");
+        for bytes in [&b"answer-secret"[..], b"request-secret"] {
+            assert!(!text.contains(&format!("{bytes:?}")), "{text}");
+        }
     }
 
     #[test]
