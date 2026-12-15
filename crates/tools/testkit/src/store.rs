@@ -23,6 +23,7 @@ use pqauth_types::{
     ChallengeId, DeviceId, Email, PrincipalId, PrincipalKind, SessionId, Timestamp, UserId,
 };
 
+mod oauth_client;
 mod passwordless;
 
 mod two_factor;
@@ -74,6 +75,10 @@ struct State {
     totp: BTreeMap<UserId, pqauth_two_factor::store::StoredTotp>,
     /// The recovery code rows (TFA-4).
     recovery_codes: BTreeMap<pqauth_types::RecoveryCodeId, two_factor::RecoveryRow>,
+    /// The flow rows of the provider sign-in (OAC-1).
+    oauth_flows: BTreeMap<ChallengeId, pqauth_oauth_client::store::OAuthFlow>,
+    /// The identities of the users at the providers (OAC-5).
+    identities: BTreeMap<pqauth_types::IdentityId, oauth_client::IdentityRow>,
 }
 
 impl State {
@@ -130,6 +135,8 @@ impl State {
         self.email_changes.remove(&user);
         self.totp.remove(&user);
         self.recovery_codes.retain(|_, row| row.user_id != user);
+        self.identities
+            .retain(|_, row| row.identity.user_id != user);
         let challenges = &self.challenges;
         self.sign_ups
             .retain(|challenge, _| challenges.contains_key(challenge));
@@ -387,6 +394,12 @@ impl UserStore for MemoryStore {
         }
         state.sessions.retain(|_, row| row.session.user_id != id);
         state.devices.retain(|_, device| device.user_id != id);
+        // OAC-6: the batch erases the sealed tokens of the providers.
+        for row in state.identities.values_mut() {
+            if row.identity.user_id == id {
+                row.erase_tokens();
+            }
+        }
         // SES-11, PWL-1: the batch writes the deny mark, as `deny_sign_ins` does.
         for challenge in state.challenges.values_mut().filter(|c| {
             c.user_id == Some(id)
@@ -453,6 +466,10 @@ impl UserStore for MemoryStore {
         let pending = state.pending.iter().filter(|(challenge, pending)| {
             challenges(challenge) || pending.known_device.as_ref().is_some_and(devices)
         });
+        let identities = state
+            .identities
+            .values()
+            .filter(|row| row.identity.user_id == id);
         let rows = [
             ("pqauth_principals", 1),
             ("pqauth_users", 1),
@@ -496,6 +513,22 @@ impl UserStore for MemoryStore {
                         .recovery_codes
                         .values()
                         .filter(|row| row.user_id == id)
+                        .count(),
+                ),
+            ),
+            ("pqauth_identities", count(identities.clone().count())),
+            (
+                "pqauth_identity_scopes",
+                count(identities.map(|row| row.scopes.len()).sum()),
+            ),
+            (
+                "pqauth_oauth_states",
+                count(
+                    state
+                        .oauth_flows
+                        .keys()
+                        .filter_map(|flow| state.oauth_flow(*flow)?.link)
+                        .filter(|link| link.user_id == id)
                         .count(),
                 ),
             ),
@@ -1617,6 +1650,7 @@ impl MaintenanceStore for MemoryStore {
             state.pending.remove(id);
             state.sign_ups.remove(id);
             state.email_sign_ins.remove(id);
+            state.oauth_flows.remove(id);
             state
                 .email_changes
                 .retain(|_, row| row.verify != *id && row.approve != Some(*id));

@@ -151,6 +151,15 @@ pub async fn sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user
         .unwrap()
         .into_iter()
         .filter(|rows| rows.table != "pqauth_pending_email_sign_ins")
+        // The case of the provider sign-in shows the counts of its tables (STO-2).
+        .filter(|rows| {
+            ![
+                "pqauth_identities",
+                "pqauth_identity_scopes",
+                "pqauth_oauth_states",
+            ]
+            .contains(&rows.table)
+        })
         .collect();
     assert!(plan == expected || plan == with_two_factor, "{plan:?}");
     assert_eq!(store.count_purge(bob.id).await, Ok(None));

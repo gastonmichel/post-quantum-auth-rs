@@ -1,0 +1,29 @@
+[package]
+name = "pqauth-oauth-client"
+description = "Sign-in with an OAuth 2 provider for pqauth."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+pqauth-core.workspace = true
+pqauth-types.workspace = true
+pqauth-codec.workspace = true
+pqauth-crypto.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+http.workspace = true
+pqauth-http = { path = "../../kernel/http" }
+pqauth-testkit.workspace = true
+# The tests run the gate of a second factor and the other sign-in methods. A
+# dev-dependency is not an edge of the crate graph (WS-2).
+pqauth-credentials.workspace = true
+pqauth-passwordless.workspace = true
+pqauth-two-factor.workspace = true
+
+[lints]
+workspace = true
