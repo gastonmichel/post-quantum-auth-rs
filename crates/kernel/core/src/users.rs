@@ -10,7 +10,7 @@ use pqauth_types::{Email, Timestamp, UserId};
 
 use crate::context::Cx;
 use crate::contracts::KernelEvent;
-use crate::error::{AuthError, ErrorCode};
+use crate::error::{AuthError, ErrorCode, FieldError};
 use crate::hooks::{UserCreating, user_creating};
 use crate::kernel::{new_id, now};
 use crate::sessions::emit;
@@ -67,15 +67,35 @@ pub struct NewUser {
     pub name: Option<String>,
 }
 
+/// Examines an email address of a request or of the application, and gives the address
+/// that pqauth stores, looks for and sends to (CRD-1).
+///
+/// This is the one function for each feature. An international domain gets its ASCII form.
+/// The error is the same for each address, and the function does not read the store.
+///
+/// # Errors
+///
+/// Returns `validation_failed` with the field `email` for a text that CRD-1 does not permit.
+pub fn parse_email(text: &str) -> Result<Email, AuthError> {
+    pqauth_codec::email::canonical(text)
+        .map(Email::new)
+        .map_err(|_| {
+            AuthError::new(ErrorCode::ValidationFailed)
+                .with_field(FieldError::new("email", "invalid"))
+        })
+}
+
 /// Creates a user, if the sign-up mode lets `source` create an account (ARC-13).
 ///
-/// The kernel examines the mode first. Then it runs the `user_creating`
-/// hook (ARC-8), writes the user, and emits `UserCreated` to the listeners.
+/// The kernel examines the mode first, and then the address with [`parse_email`] (CRD-1).
+/// Then it runs the `user_creating` hook (ARC-8), writes the user, and emits `UserCreated`
+/// to the listeners.
 ///
 /// # Errors
 ///
 /// Returns `sign_up_not_permitted` when the mode does not let `source`
-/// create an account, the error of a hook that refuses, `hook_unavailable`,
+/// create an account, `validation_failed` for an address that CRD-1 does not permit, the
+/// error of a hook that refuses, `hook_unavailable`,
 /// `already_exists` when a user has the same address, or an internal error.
 pub async fn create_user(
     cx: &Cx<'_>,
@@ -99,7 +119,8 @@ pub async fn create_user(
 ///
 /// # Errors
 ///
-/// The errors of [`create_user`]. The mode check and the hook occur before `write`.
+/// The errors of [`create_user`]. The mode check, the address check and the hook occur
+/// before `write`.
 pub async fn create_user_with<W, F>(
     cx: &Cx<'_>,
     new: NewUser,
@@ -114,8 +135,9 @@ where
     if !auth.sign_up_mode().permits(source) {
         return Err(AuthError::new(ErrorCode::SignUpNotPermitted));
     }
+    let email = new.email.map(|email| parse_email(email.as_str()));
     let view = UserCreating {
-        email: new.email,
+        email: email.transpose()?,
         email_verified: new.email_verified,
         name: new.name,
         source,

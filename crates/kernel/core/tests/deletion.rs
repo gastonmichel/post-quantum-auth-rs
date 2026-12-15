@@ -429,6 +429,55 @@ fn crd_6_set_email_refuses_the_address_of_a_different_user() {
 }
 
 #[test]
+fn crd_1_set_email_refuses_an_address_that_is_not_permitted_and_changes_nothing() {
+    let world = World::new();
+    let user = world.user(1);
+    world.sign_in(user);
+    for address in ["eve,ada@example.com", "ada@127.0.0.1", "ada@example.com."] {
+        let result = now_or_never(world.auth.users().set_email(user, Email::new(address))).unwrap();
+        assert_eq!(
+            result.unwrap_err().code(),
+            ErrorCode::ValidationFailed,
+            "{address}"
+        );
+    }
+    let found = now_or_never(world.auth.store().find_user(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.email, Some(Email::new("user1@example.com")));
+    assert_eq!(world.ports.store.session_count(user), 1);
+    assert_eq!(email_notices(&world), []);
+}
+
+#[test]
+fn crd_1_set_email_stores_and_sends_the_ascii_form_of_an_international_domain() {
+    let world = World::new();
+    let user = world.user(1);
+    now_or_never(
+        world
+            .auth
+            .users()
+            .set_email(user, Email::new("ada@b\u{fc}cher.example")),
+    )
+    .unwrap()
+    .unwrap();
+    let found = now_or_never(world.auth.store().find_user(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.email, Some(Email::new("ada@xn--bcher-kva.example")));
+    let recipients: Vec<String> = email_notices(&world)
+        .into_iter()
+        .map(|(to, _)| to)
+        .collect();
+    assert_eq!(
+        recipients,
+        ["user1@example.com", "ada@xn--bcher-kva.example"]
+    );
+}
+
+#[test]
 fn crd_6_set_email_of_an_unknown_or_a_deleted_user_is_not_found() {
     let world = World::new();
     let user = world.user(1);
