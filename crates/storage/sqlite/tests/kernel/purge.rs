@@ -193,6 +193,7 @@ fn sto_19_count_purge_counts_the_oauth_client_tables_only_with_the_feature() {
             "pqauth_identities",
             "pqauth_identity_scopes",
             "pqauth_oauth_states",
+            "pqauth_oauth_state_scopes",
         ] {
             assert_eq!(
                 tables.contains(&table),

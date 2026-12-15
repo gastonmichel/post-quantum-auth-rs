@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes the scopes of an authorization request, one row for each scope of the array (OAC-6,\n-- STO-11). The batch of create_flow writes the flow row first, in the same transaction.\n-- Parameters: $1 the challenge, $2 the scopes.\nINSERT INTO pqauth_oauth_state_scopes (challenge_id, scope)\nSELECT $1, scope FROM unnest($2::text[]) AS requested (scope)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "47859cf493c07f61939c8e0c39f75ba44c19e09e2d3f8668f00099420a40b9e4"
+}

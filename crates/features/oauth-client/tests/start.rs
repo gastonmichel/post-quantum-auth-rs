@@ -72,10 +72,12 @@ fn oac_1_the_start_stores_the_digest_of_the_state_and_the_sealed_verifier_for_10
     assert_eq!(flow.redirect_to, "https://app.example/welcome");
     assert_eq!(flow.error_redirect_to, "https://app.example/oops?tab=1#top");
     assert_eq!(flow.link, None);
+    // OAC-6: the row has the scopes of the request.
+    assert_eq!(flow.scopes, ["read:user", "user:email"]);
     let verifier = seal::open(
         &fixtures::keyring(),
         SealPurpose::OAuthTokens,
-        challenge.id.to_string().as_bytes(),
+        format!("{}/verifier_sealed", challenge.id).as_bytes(),
         &flow.verifier,
     )
     .unwrap();

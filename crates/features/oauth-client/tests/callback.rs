@@ -29,6 +29,7 @@ use pqauth_core::users::{SignUpMode, SignUpSource};
 use pqauth_core::{AuthError, ErrorCode};
 use pqauth_crypto::digest::pkce_s256;
 use pqauth_crypto::seal::{self, SealPurpose};
+use pqauth_crypto::token::{self, SecretToken, TokenKind};
 use pqauth_oauth_client::store::{Identity, LinkGuard, OAuthClientStore as _};
 use pqauth_testkit::{TestPorts, fixtures};
 use pqauth_two_factor::store::{StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore as _};
@@ -1096,6 +1097,41 @@ fn oac_8_a_link_also_needs_an_address_unless_the_configuration_permits_it() {
     }
 }
 
+const ACCESS: &str = "access_token_sealed";
+const REFRESH: &str = "refresh_token_sealed";
+const VERIFIER: &str = "verifier_sealed";
+
+/// Opens `sealed` as the value of the column `column` in the row `row` (CRY-6).
+fn open_at(
+    sealed: &seal::Sealed,
+    row: impl core::fmt::Display,
+    column: &str,
+) -> Result<pqauth_types::Secret<Vec<u8>>, impl core::fmt::Debug> {
+    let place = format!("{row}/{column}");
+    let purpose = SealPurpose::OAuthTokens;
+    seal::open(&fixtures::keyring(), purpose, place.as_bytes(), sealed)
+}
+
+#[test]
+fn cry_6_a_verifier_opens_only_as_a_verifier() {
+    let world = World::new();
+    world.github_with(5, "octo@example.com", true);
+    let mut browser = Browser::default();
+    let sent = browser.start(&world, "github");
+    let state = SecretToken::parse(TokenKind::OneTime, sent.get("state")).unwrap();
+    let found = run(world.ports.store.find_flow(&token::digest(&state)));
+    let (challenge, flow) = found.unwrap().unwrap();
+    let verifier = open_at(&flow.verifier, challenge.id, VERIFIER).unwrap();
+    let text = core::str::from_utf8(verifier.expose_secret()).unwrap();
+    assert_eq!(
+        base64url::encode(&pkce_s256(text)),
+        sent.get("code_challenge")
+    );
+    for column in [ACCESS, REFRESH] {
+        assert!(open_at(&flow.verifier, challenge.id, column).is_err());
+    }
+}
+
 #[test]
 fn oac_6_the_tokens_are_sealed_with_the_identity_as_the_associated_data() {
     let world = World::new();
@@ -1105,23 +1141,60 @@ fn oac_6_the_tokens_are_sealed_with_the_identity_as_the_associated_data() {
     Browser::default().sign_in(&world, "github");
     let row = world.identity("github", "5").unwrap();
     let tokens = row.tokens.unwrap();
-    for (sealed, text) in [
-        (&tokens.access, "access-1"),
-        (tokens.refresh.as_ref().unwrap(), "refresh-1"),
+    for (sealed, column, other, text) in [
+        (&tokens.access, ACCESS, REFRESH, "access-1"),
+        (
+            tokens.refresh.as_ref().unwrap(),
+            REFRESH,
+            ACCESS,
+            "refresh-1",
+        ),
     ] {
-        let id = row.id.to_string();
-        let open =
-            |row: &[u8]| seal::open(&fixtures::keyring(), SealPurpose::OAuthTokens, row, sealed);
-        assert_eq!(
-            open(id.as_bytes()).unwrap().expose_secret(),
-            text.as_bytes()
-        );
-        assert!(open(row.user_id.to_string().as_bytes()).is_err());
+        let opened = open_at(sealed, row.id, column).unwrap();
+        assert_eq!(opened.expose_secret(), text.as_bytes());
+        // CRY-6: the blob does not open in a different row or in a different column.
+        assert!(open_at(sealed, row.user_id, column).is_err());
+        assert!(open_at(sealed, row.id, other).is_err());
+        assert!(open_at(sealed, row.id, VERIFIER).is_err());
     }
     let life = tokens.access_expires_at.unwrap().unix_micros() - world.now().unix_micros();
     assert_eq!(life, 3_600_000_000);
     let listed = run(world.ports.store.list_identities(row.user_id)).unwrap();
     assert_eq!(listed[0].1, ["user:email"]);
+}
+
+#[test]
+fn oac_6_with_no_scope_in_the_answer_the_granted_scopes_are_the_scopes_of_the_request() {
+    let world = World::configured(|config| {
+        let github = provider(config, "github");
+        github.scopes = vec!["read:org".into()];
+        github.optional_scopes = vec!["repo".into(), "gist".into()];
+    });
+    world.github_with(5, "octo@example.com", true);
+    let granted = |scopes: &Value, scope: Option<&str>| {
+        let mut token = json!({ "access_token": "a", "token_type": "bearer" });
+        if let Some(scope) = scope {
+            token["scope"] = json!(scope);
+        }
+        world.idp.always(GITHUB_TOKEN, &token);
+        let mut browser = Browser::default();
+        let body = json!({ "redirect_to": "/", "error_redirect_to": "/", "scopes": scopes });
+        let path = "/v1/sign-in/oauth/github";
+        let response = browser.call(&world, Method::POST, path, &body.to_string());
+        let sent = world::sent(&response);
+        browser.come_back(&world, "github", sent.get("state"));
+        let user = world.signed_in(&browser).unwrap();
+        run(world.ports.store.list_identities(user)).unwrap()[0]
+            .1
+            .clone()
+    };
+    let base = ["read:org", "read:user", "user:email"];
+    assert_eq!(granted(&json!([]), None), base);
+    // The client asked for an optional scope.
+    let more = ["gist", "read:org", "read:user", "user:email"];
+    assert_eq!(granted(&json!(["gist"]), None), more);
+    // The list of the provider is the correct list when there is one.
+    assert_eq!(granted(&json!(["repo"]), Some("repo")), ["repo"]);
 }
 
 #[test]

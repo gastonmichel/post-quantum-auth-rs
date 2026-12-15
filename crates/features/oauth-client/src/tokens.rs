@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use crate::client::{TokenAnswer, refresh, unavailable};
 use crate::config::{OAuthClientConfig, ProviderConfig};
 use crate::store::{Identity, OAuthClientStore, SealedTokens};
-use crate::support::{SecretText, after, internal, now};
+use crate::support::{SealedColumn, SecretText, after, internal, now};
 
 /// The server refreshes an access token that expires in this period.
 const EXPIRY_MARGIN: Duration = Duration::from_mins(1);
@@ -120,23 +120,32 @@ impl Serialize for SecretText {
     }
 }
 
-fn seal_one(auth: &Auth, id: IdentityId, text: &str) -> Result<Sealed, AuthError> {
+fn seal_one(
+    auth: &Auth,
+    id: IdentityId,
+    column: SealedColumn,
+    text: &str,
+) -> Result<Sealed, AuthError> {
     seal::seal(
         auth.keyring(),
         SealPurpose::OAuthTokens,
-        id.to_string().as_bytes(),
+        &column.of(id),
         text.as_bytes(),
         auth.entropy(),
     )
     .map_err(|_| internal())
 }
 
-fn open_one(auth: &Auth, id: IdentityId, sealed: &Sealed) -> Result<Secret<String>, AuthError> {
-    let row = id.to_string();
+fn open_one(
+    auth: &Auth,
+    id: IdentityId,
+    column: SealedColumn,
+    sealed: &Sealed,
+) -> Result<Secret<String>, AuthError> {
     let bytes = seal::open(
         auth.keyring(),
         SealPurpose::OAuthTokens,
-        row.as_bytes(),
+        &column.of(id),
         sealed,
     )
     .map_err(|_| internal())?;
@@ -155,9 +164,14 @@ pub(crate) fn seal_tokens(
 ) -> Result<SealedTokens, AuthError> {
     let refresh = answer.refresh.as_ref().or(earlier);
     Ok(SealedTokens {
-        access: seal_one(auth, id, answer.access.expose_secret())?,
+        access: seal_one(
+            auth,
+            id,
+            SealedColumn::AccessToken,
+            answer.access.expose_secret(),
+        )?,
         refresh: refresh
-            .map(|token| seal_one(auth, id, token.expose_secret()))
+            .map(|token| seal_one(auth, id, SealedColumn::RefreshToken, token.expose_secret()))
             .transpose()?,
         access_expires_at: answer.expires_in.map(|life| after(at, life)).transpose()?,
     })
@@ -193,7 +207,12 @@ pub(crate) async fn provider_token(
         let limit = after(now, EXPIRY_MARGIN)?;
         if tokens.access_expires_at.is_none_or(|expiry| expiry > limit) {
             return Ok(Reply::new(TokenOutput {
-                access_token: SecretText(open_one(auth, row.id, &tokens.access)?),
+                access_token: SecretText(open_one(
+                    auth,
+                    row.id,
+                    SealedColumn::AccessToken,
+                    &tokens.access,
+                )?),
                 expires_at: tokens.access_expires_at,
                 scopes,
             }));
@@ -234,7 +253,7 @@ async fn refresh_now(
     sealed: &Sealed,
     until: Timestamp,
 ) -> Result<Option<Refreshed>, AuthError> {
-    let earlier = open_one(auth, row.id, sealed)?;
+    let earlier = open_one(auth, row.id, SealedColumn::RefreshToken, sealed)?;
     let answer = match refresh(auth, provider, earlier.expose_secret()).await {
         Ok(answer) => answer,
         Err(error) => {

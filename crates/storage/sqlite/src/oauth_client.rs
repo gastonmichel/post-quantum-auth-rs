@@ -82,7 +82,7 @@ impl OAuthClientStore for SqliteStore {
         flow: &'a OAuthFlow,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(async move {
-            // One batch: the challenge row, then its flow row (STO-3, STO-12).
+            // One batch: the challenge row, its flow row, then its scopes (STO-3, STO-12).
             let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
             insert_challenge(&mut *transaction, challenge).await?;
             sqlx::query_file!(
@@ -100,6 +100,16 @@ impl OAuthClientStore for SqliteStore {
             .execute(&mut *transaction)
             .await
             .map_err(|e| store_error(&e))?;
+            for scope in &flow.scopes {
+                sqlx::query_file!(
+                    "sql/oauth_client/state_scope_create.sql",
+                    text(challenge.id),
+                    scope,
+                )
+                .execute(&mut *transaction)
+                .await
+                .map_err(|e| store_error(&e))?;
+            }
             transaction.commit().await.map_err(|e| store_error(&e))
         })
     }
@@ -109,14 +119,16 @@ impl OAuthClientStore for SqliteStore {
         state: &'a TokenDigest,
     ) -> BoxFuture<'a, Result<Option<(Challenge, OAuthFlow)>, StoreError>> {
         Box::pin(async move {
-            let row = sqlx::query_file!(
+            let mut rows = sqlx::query_file!(
                 "sql/oauth_client/state_find.sql",
                 state.as_bytes().as_slice()
             )
-            .fetch_optional(&self.pool)
+            .fetch_all(&self.pool)
             .await
             .map_err(|e| store_error(&e))?;
-            let Some(row) = row else {
+            // Each row has the same flow and one scope.
+            let scopes = rows.iter_mut().filter_map(|row| row.scope.take()).collect();
+            let Some(row) = rows.into_iter().next() else {
                 return Ok(None);
             };
             let challenge = Challenge {
@@ -146,6 +158,7 @@ impl OAuthClientStore for SqliteStore {
                 redirect_to: row.redirect_to,
                 error_redirect_to: row.error_redirect_to,
                 link,
+                scopes,
             };
             Ok(Some((challenge, flow)))
         })
@@ -524,12 +537,12 @@ pub(crate) async fn erase_tokens(
     Ok(())
 }
 
-/// Counts the rows of `pqauth_identities`, `pqauth_identity_scopes` and
-/// `pqauth_oauth_states` that a purge of `user` removes (STO-2, STO-19).
+/// Counts the rows of `pqauth_identities`, `pqauth_identity_scopes`, `pqauth_oauth_states` and
+/// `pqauth_oauth_state_scopes` that a purge of `user` removes (STO-2, STO-19).
 pub(crate) async fn count_purge(
     store: &SqliteStore,
     user: UserId,
-) -> Result<(i64, i64, i64), StoreError> {
+) -> Result<(i64, i64, i64, i64), StoreError> {
     let identities =
         sqlx::query_file_scalar!("sql/oauth_client/identities_count_purge.sql", text(user))
             .fetch_one(&store.pool)
@@ -546,5 +559,10 @@ pub(crate) async fn count_purge(
         .fetch_one(&store.pool)
         .await
         .map_err(|e| store_error(&e))?;
-    Ok((identities, scopes, states))
+    let state_scopes =
+        sqlx::query_file_scalar!("sql/oauth_client/state_scopes_count_purge.sql", text(user))
+            .fetch_one(&store.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+    Ok((identities, scopes, states, state_scopes))
 }

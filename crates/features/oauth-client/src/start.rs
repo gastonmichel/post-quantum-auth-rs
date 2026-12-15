@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{OAuthClientConfig, ProviderConfig};
 use crate::provider::ResponseMode;
 use crate::store::{LinkStart, OAuthClientStore, OAuthFlow};
-use crate::support::{after, internal, invalid, new_id, new_token, now};
+use crate::support::{SealedColumn, after, internal, invalid, new_id, new_token, now};
 
 /// The lifetime of a flow (OAC-1). No setting changes it.
 pub const FLOW_LIFETIME: Duration = Duration::from_mins(10);
@@ -147,7 +147,7 @@ pub async fn start(
     let sealed = seal::seal(
         auth.keyring(),
         SealPurpose::OAuthTokens,
-        id.to_string().as_bytes(),
+        &SealedColumn::Verifier.of(id),
         verifier.expose_secret().as_bytes(),
         auth.entropy(),
     )
@@ -171,6 +171,7 @@ pub async fn start(
         redirect_to,
         error_redirect_to,
         link,
+        scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
     };
     store.create_flow(&challenge, &flow).await?;
 

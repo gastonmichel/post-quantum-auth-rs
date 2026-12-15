@@ -118,9 +118,9 @@ impl UserStore for PgStore {
                 None => (0, 0),
             };
             #[cfg(feature = "oauth-client")]
-            let (identities, identity_scopes, oauth_states) = match row {
+            let (identities, identity_scopes, oauth_states, oauth_state_scopes) = match row {
                 Some(_) => crate::oauth_client::count_purge(self, user).await?,
-                None => (0, 0, 0),
+                None => (0, 0, 0, 0),
             };
             row.map(|row| {
                 let rows = [
@@ -147,6 +147,8 @@ impl UserStore for PgStore {
                     ("pqauth_identity_scopes", identity_scopes),
                     #[cfg(feature = "oauth-client")]
                     ("pqauth_oauth_states", oauth_states),
+                    #[cfg(feature = "oauth-client")]
+                    ("pqauth_oauth_state_scopes", oauth_state_scopes),
                 ];
                 rows.into_iter()
                     .map(|(table, rows)| {

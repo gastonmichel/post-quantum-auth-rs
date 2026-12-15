@@ -42,6 +42,7 @@ fn flow(n: u8, link: Option<LinkStart>) -> OAuthFlow {
         redirect_to: String::from("https://app.example/welcome"),
         error_redirect_to: String::from("https://app.example/sign-in?tab=1#top"),
         link,
+        scopes: scopes(&["user:email", "gist"]),
     }
 }
 
@@ -55,6 +56,10 @@ fn assert_same_flow(found: &OAuthFlow, expected: &OAuthFlow) {
     assert_eq!(found.redirect_to, expected.redirect_to);
     assert_eq!(found.error_redirect_to, expected.error_redirect_to);
     assert_eq!(found.link, expected.link);
+    // The scopes come back in alphabetical sequence (STO-11).
+    let mut scopes = expected.scopes.clone();
+    scopes.sort_unstable();
+    assert_eq!(found.scopes, scopes);
 }
 
 fn tokens(version: u8, n: u8) -> SealedTokens {
@@ -130,6 +135,14 @@ where
         assert_same_flow(&found_flow, &pending);
     }
     assert!(store.find_flow(&digest(13)).await.unwrap().is_none());
+    // A flow with no scope also comes back.
+    let no_scope = OAuthFlow {
+        scopes: Vec::new(),
+        ..flow(15, None)
+    };
+    store.create_flow(&state(15), &no_scope).await.unwrap();
+    let (_, found) = store.find_flow(&digest(15)).await.unwrap().unwrap();
+    assert_same_flow(&found, &no_scope);
     // A challenge with no flow row is not a flow.
     store.create_challenge(&state(14)).await.unwrap();
     assert!(store.find_flow(&digest(14)).await.unwrap().is_none());
@@ -827,6 +840,7 @@ pub async fn sto_19_count_purge_counts_the_rows_of_the_provider_sign_in<S: Confo
         ("pqauth_identities", 2),
         ("pqauth_identity_scopes", 4),
         ("pqauth_oauth_states", 1),
+        ("pqauth_oauth_state_scopes", 2),
     ] {
         assert!(plan.contains(&TableRows { table, rows }), "{plan:?}");
     }

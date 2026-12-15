@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "-- Finds the challenge with a secret digest and its flow row, with one join (OAC-1,\n-- STO-12, STO-15). The row comes back also if it expired or a caller consumed it.\n-- Parameters: ? the digest of the state.\nSELECT\n    c.id, c.purpose, c.user_id, c.secret_digest, c.attempts, c.max_attempts,\n    c.created_at, c.expires_at, c.consumed_at, c.denied_after_sign_in,\n    s.provider, s.verifier_sealed, s.binding_digest, s.redirect_to, s.error_redirect_to,\n    s.user_id AS link_user_id, s.session_id AS link_session_id\nFROM pqauth_challenges AS c\nJOIN pqauth_oauth_states AS s ON s.challenge_id = c.id\nWHERE c.secret_digest = ?\n",
+  "query": "-- Finds the challenge with a secret digest and its flow row, one row for each scope of the\n-- request, with joins (OAC-1, STO-12, STO-15). A flow with no scope gives one row with a null\n-- scope. The row comes back also if it expired or a caller consumed it.\n-- Parameters: ? the digest of the state.\nSELECT\n    c.id, c.purpose, c.user_id, c.secret_digest, c.attempts, c.max_attempts,\n    c.created_at, c.expires_at, c.consumed_at, c.denied_after_sign_in,\n    s.provider, s.verifier_sealed, s.binding_digest, s.redirect_to, s.error_redirect_to,\n    s.user_id AS link_user_id, s.session_id AS link_session_id, o.scope AS \"scope?\"\nFROM pqauth_challenges AS c\nJOIN pqauth_oauth_states AS s ON s.challenge_id = c.id\nLEFT JOIN pqauth_oauth_state_scopes AS o ON o.challenge_id = s.challenge_id\nWHERE c.secret_digest = ?\nORDER BY o.scope\n",
   "describe": {
     "columns": [
       {
@@ -189,6 +189,17 @@
             "name": "session_id"
           }
         }
+      },
+      {
+        "name": "scope?",
+        "ordinal": 17,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_state_scopes",
+            "name": "scope"
+          }
+        }
       }
     ],
     "parameters": {
@@ -211,8 +222,9 @@
       false,
       false,
       true,
+      true,
       true
     ]
   },
-  "hash": "bbf7d9fea24d7e24d990f733aeeaa09dc94fdcbfa8e4a025e238fd97e0b1f47b"
+  "hash": "e93645f3e6ff53cae27bb5a4f82fceb4ba90b0131b2da55c3e8b7ab25f6ce0bd"
 }

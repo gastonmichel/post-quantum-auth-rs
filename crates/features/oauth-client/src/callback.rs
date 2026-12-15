@@ -28,7 +28,9 @@ use crate::profile::Profile;
 use crate::provider::ResponseMode;
 use crate::start::flow_cookie;
 use crate::store::{Identity, LinkGuard, LinkStart, OAuthClientStore, OAuthFlow};
-use crate::support::{SecretText, digest_matches, internal, new_id, now, parse_email};
+use crate::support::{
+    SealedColumn, SecretText, digest_matches, internal, new_id, now, parse_email,
+};
 use crate::tokens::seal_tokens;
 
 /// The longest code in bytes.
@@ -158,6 +160,9 @@ struct Person {
     verified: bool,
     name: Option<String>,
     tokens: TokenAnswer,
+    /// The scopes that the provider granted. With no list in the answer, the provider granted
+    /// the scopes of the request (OAC-6, RFC 6749, section 5.1).
+    scopes: Vec<String>,
 }
 
 struct Flow<'a> {
@@ -283,7 +288,7 @@ impl Flow<'_> {
         let verifier = seal::open(
             auth.keyring(),
             SealPurpose::OAuthTokens,
-            challenge.to_string().as_bytes(),
+            &SealedColumn::Verifier.of(challenge),
             &flow.verifier,
         )
         .map_err(|_| internal())?;
@@ -307,6 +312,7 @@ impl Flow<'_> {
             verified: profile.email_verified && email.is_some(),
             email,
             name: profile.name,
+            scopes: tokens.scopes.clone().unwrap_or_else(|| flow.scopes.clone()),
             tokens,
         })
     }
@@ -358,8 +364,7 @@ impl Flow<'_> {
     ) -> Result<(), AuthError> {
         let at = now(self.cx.auth())?;
         let row = self.identity(provider, person, found.id, found.user_id, at)?;
-        let scopes = granted_scopes(provider, person);
-        if self.store.update_identity(&row, &scopes).await? {
+        if self.store.update_identity(&row, &person.scopes).await? {
             Ok(())
         } else {
             // A different request unlinked the provider at the same time.
@@ -436,10 +441,9 @@ impl Flow<'_> {
             user,
             at,
         )?;
-        let scopes = granted_scopes(provider, person);
         // The store examines the address again in the statement that writes the row.
         let guard = LinkGuard::VerifiedEmail(email);
-        match self.store.link_identity(&row, &scopes, guard).await {
+        match self.store.link_identity(&row, &person.scopes, guard).await {
             Ok(true) => {
                 self.linked(user).await;
                 Ok(user)
@@ -479,7 +483,6 @@ impl Flow<'_> {
         };
         // The seal of the tokens does not depend on the user. Thus it can fail before the write.
         let row = self.identity(provider, person, id, placeholder_user(at)?, at)?;
-        let scopes = granted_scopes(provider, person);
         let store = self.store;
         let created = create_user_with(self.cx, new, SignUpSource::SignUp, |user, at| async move {
             let row = Identity {
@@ -487,7 +490,7 @@ impl Flow<'_> {
                 ..row
             };
             store
-                .create_user_with_identity(&user, &row, &scopes, at)
+                .create_user_with_identity(&user, &row, &person.scopes, at)
                 .await
         })
         .await;
@@ -546,9 +549,8 @@ impl Flow<'_> {
         if found.is_none() {
             let id = new_id(auth, at, IdentityId::new)?;
             let row = self.identity(provider, person, id, link.user_id, at)?;
-            let scopes = granted_scopes(provider, person);
             let guard = LinkGuard::Session(link.session_id);
-            match self.store.link_identity(&row, &scopes, guard).await {
+            match self.store.link_identity(&row, &person.scopes, guard).await {
                 Ok(true) => {
                     self.linked(link.user_id).await;
                     return Ok(());
@@ -606,15 +608,6 @@ impl Flow<'_> {
 
 fn invalid_token() -> AuthError {
     AuthError::new(ErrorCode::InvalidToken)
-}
-
-/// Gives the scopes that the provider granted. With no list in the answer, the provider
-/// granted the scopes of the request (RFC 6749, section 5.1).
-fn granted_scopes(provider: &ProviderConfig, person: &Person) -> Vec<String> {
-    person.tokens.scopes.clone().unwrap_or_else(|| {
-        let requested = provider.requested_scopes();
-        requested.into_iter().map(str::to_owned).collect()
-    })
 }
 
 /// Gives a user identifier for a row before the kernel makes the user. The batch replaces it.

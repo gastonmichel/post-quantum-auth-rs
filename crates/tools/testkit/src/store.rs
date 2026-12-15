@@ -470,6 +470,11 @@ impl UserStore for MemoryStore {
             .identities
             .values()
             .filter(|row| row.identity.user_id == id);
+        let link_flows = state
+            .oauth_flows
+            .keys()
+            .filter_map(|flow| state.oauth_flow(*flow))
+            .filter(|flow| flow.link.is_some_and(|link| link.user_id == id));
         let rows = [
             ("pqauth_principals", 1),
             ("pqauth_users", 1),
@@ -521,16 +526,10 @@ impl UserStore for MemoryStore {
                 "pqauth_identity_scopes",
                 count(identities.map(|row| row.scopes.len()).sum()),
             ),
+            ("pqauth_oauth_states", count(link_flows.clone().count())),
             (
-                "pqauth_oauth_states",
-                count(
-                    state
-                        .oauth_flows
-                        .keys()
-                        .filter_map(|flow| state.oauth_flow(*flow)?.link)
-                        .filter(|link| link.user_id == id)
-                        .count(),
-                ),
+                "pqauth_oauth_state_scopes",
+                count(link_flows.map(|flow| flow.scopes.len()).sum()),
             ),
         ];
         ready(Ok(Some(

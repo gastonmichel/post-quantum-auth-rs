@@ -47,6 +47,31 @@ pub(crate) fn new_token(auth: &Auth) -> Result<SecretToken, AuthError> {
     token::generate(TokenKind::OneTime, auth.entropy()).map_err(|_| internal())
 }
 
+/// The column of a sealed value of the feature (OAC-1, OAC-6).
+#[derive(Clone, Copy)]
+pub(crate) enum SealedColumn {
+    /// The access token of an identity.
+    AccessToken,
+    /// The refresh token of an identity.
+    RefreshToken,
+    /// The PKCE verifier of a flow.
+    Verifier,
+}
+
+impl SealedColumn {
+    /// Gives the associated data of a sealed value in this column of the row `row`: the
+    /// identifier, a slash and the name of the column (CRY-6). Thus a blob does not open in a
+    /// different column of the same row.
+    pub(crate) fn of(self, row: impl core::fmt::Display) -> Vec<u8> {
+        let column = match self {
+            Self::AccessToken => "access_token_sealed",
+            Self::RefreshToken => "refresh_token_sealed",
+            Self::Verifier => "verifier_sealed",
+        };
+        format!("{row}/{column}").into_bytes()
+    }
+}
+
 /// The text of a well-formed token that the feature uses when the browser sends no cookie.
 /// Thus a missing cookie and a wrong cookie do the same work.
 const PLACEHOLDER: &str = "pqc_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";

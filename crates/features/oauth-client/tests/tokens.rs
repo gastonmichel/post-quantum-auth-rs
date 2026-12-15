@@ -254,6 +254,22 @@ fn oac_6_a_failed_refresh_after_its_claim_does_not_end_the_claim_of_a_later_call
 }
 
 #[test]
+fn cry_6_a_sealed_refresh_token_does_not_open_as_an_access_token() {
+    let world = World::new();
+    let user = signed_in(&world, &tokens(1));
+    // A person with write access to the database exchanges the two blobs of the row.
+    let mut row = world.identity("github", "5").unwrap();
+    let sealed = row.tokens.as_mut().unwrap();
+    core::mem::swap(&mut sealed.access, sealed.refresh.as_mut().unwrap());
+    assert!(run(world.ports.store.update_identity(&row, &[])).unwrap());
+    assert_eq!(ask(&world, user), Err(ErrorCode::Internal));
+    // The server also does not send the access token as a refresh token.
+    world.ports.clock.advance(HOUR);
+    assert_eq!(ask(&world, user), Err(ErrorCode::Internal));
+    assert_eq!(world.idp.take_requests().len(), 0);
+}
+
+#[test]
 fn oac_6_an_expired_token_with_no_refresh_token_is_not_valid() {
     let world = World::new();
     let answer = json!({ "access_token": "a1", "token_type": "bearer", "expires_in": 3600 });

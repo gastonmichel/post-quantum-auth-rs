@@ -89,7 +89,11 @@ impl OAuthClientStore for MemoryStore {
             return ready(Err(StoreError::Constraint));
         }
         state.challenges.insert(challenge.id, challenge.clone());
-        state.oauth_flows.insert(challenge.id, flow.clone());
+        let flow = OAuthFlow {
+            scopes: sorted(&flow.scopes),
+            ..flow.clone()
+        };
+        state.oauth_flows.insert(challenge.id, flow);
         ready(Ok(()))
     }
 

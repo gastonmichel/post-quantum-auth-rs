@@ -25,7 +25,8 @@ pub struct LinkStart {
 pub struct OAuthFlow {
     /// The identifier of the provider that the flow uses.
     pub provider: String,
-    /// The sealed PKCE verifier. The challenge identifier is its associated data (CRY-6).
+    /// The sealed PKCE verifier. The challenge identifier and the name of the column are its
+    /// associated data (CRY-6).
     pub verifier: Sealed,
     /// The digest of the secret that binds the flow to its browser (OAC-1).
     pub binding_digest: TokenDigest,
@@ -35,10 +36,15 @@ pub struct OAuthFlow {
     pub error_redirect_to: String,
     /// The user and the session, for a link flow (OAC-5). `None` for a sign-in.
     pub link: Option<LinkStart>,
+    /// The scopes of the request, one time each (STO-11, the table
+    /// `pqauth_oauth_state_scopes`). They are the granted scopes when the provider gives no
+    /// list (OAC-6).
+    pub scopes: Vec<String>,
 }
 
-/// The sealed tokens of an identity (OAC-6). The identifier of the identity is the
-/// associated data of the two blobs. The two blobs have the same root key version.
+/// The sealed tokens of an identity (OAC-6). The associated data of each blob is the
+/// identifier of the identity and the name of the column of the blob (CRY-6). The two blobs
+/// have the same root key version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SealedTokens {
     /// The sealed access token.
@@ -87,7 +93,7 @@ pub enum LinkGuard<'a> {
 
 /// The repository trait of the feature (STO-2).
 pub trait OAuthClientStore: MaybeSend + MaybeSync {
-    /// Writes the challenge and its flow row. One batch (STO-12).
+    /// Writes the challenge, its flow row and the scopes of the flow. One batch (STO-12).
     ///
     /// Gives [`StoreError::Constraint`] when the challenge exists, or when the user or the
     /// session of the link does not exist. Then the batch writes no row.
@@ -97,8 +103,8 @@ pub trait OAuthClientStore: MaybeSend + MaybeSync {
         flow: &'a OAuthFlow,
     ) -> BoxFuture<'a, Result<(), StoreError>>;
 
-    /// Finds the challenge with the secret digest `digest` and its flow row. One statement
-    /// with a join (STO-15).
+    /// Finds the challenge with the secret digest `digest` and its flow row, with the scopes in
+    /// alphabetical sequence. One statement with joins (STO-15).
     ///
     /// Gives the row also if it expired or a caller consumed it.
     fn find_flow<'a>(
