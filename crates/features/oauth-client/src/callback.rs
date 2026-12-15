@@ -231,8 +231,8 @@ impl Flow<'_> {
         if let Some(session) = flow.step_up {
             return self.step_up(provider, session, &person, target).await;
         }
-        let user = self.user(provider, &person, progress).await?;
-        self.sign_in(user, target, mode, progress.created).await
+        let account = self.user(provider, &person, progress).await?;
+        self.sign_in(account, target, mode, progress.created).await
     }
 
     /// Finds the flow of `state`, examines the flow cookie, and claims the flow (OAC-1).
@@ -381,28 +381,28 @@ impl Flow<'_> {
         }
     }
 
-    /// Gives the user of the identity of the person, and writes the new answer of the provider
-    /// on the identity. Gives `None` if the identity does not exist.
+    /// Gives the user of the identity of the person and the identity (SES-12), and writes the new
+    /// answer of the provider on the identity. Gives `None` if the identity does not exist.
     async fn returning(
         &self,
         provider: &ProviderConfig,
         person: &Person,
-    ) -> Result<Option<UserId>, AuthError> {
+    ) -> Result<Option<(UserId, IdentityId)>, AuthError> {
         let Some(found) = self.find(provider, person).await? else {
             return Ok(None);
         };
         self.refresh_identity(provider, person, &found).await?;
-        Ok(Some(found.user_id))
+        Ok(Some((found.user_id, found.id)))
     }
 
     /// Gives the user of the person: the user of the identity, a user with the same verified
-    /// address, or a new user (OAC-5, OAC-8).
+    /// address, or a new user (OAC-5, OAC-8). Gives also the identity of the person (SES-12).
     async fn user(
         &self,
         provider: &ProviderConfig,
         person: &Person,
         progress: &mut Progress,
-    ) -> Result<UserId, AuthError> {
+    ) -> Result<(UserId, IdentityId), AuthError> {
         if let Some(user) = self.returning(provider, person).await? {
             return Ok(user);
         }
@@ -445,7 +445,7 @@ impl Flow<'_> {
         person: &Person,
         email: &Email,
         user: UserId,
-    ) -> Result<UserId, AuthError> {
+    ) -> Result<(UserId, IdentityId), AuthError> {
         let auth = self.cx.auth();
         let at = now(auth)?;
         let row = self.identity(
@@ -460,7 +460,7 @@ impl Flow<'_> {
         match self.store.link_identity(&row, &person.scopes, guard).await {
             Ok(true) => {
                 self.linked(provider, user).await;
-                Ok(user)
+                Ok((user, row.id))
             }
             // The user changed the address at the same time, or an identity exists now.
             Ok(false) | Err(StoreError::Constraint) => {
@@ -477,7 +477,7 @@ impl Flow<'_> {
         provider: &ProviderConfig,
         person: &Person,
         progress: &mut Progress,
-    ) -> Result<UserId, AuthError> {
+    ) -> Result<(UserId, IdentityId), AuthError> {
         if provider.require_email && !person.verified {
             let code = if person.email.is_none() {
                 ErrorCode::EmailRequired
@@ -515,7 +515,7 @@ impl Flow<'_> {
                 if user.email_verified_at.is_some() {
                     emit(self.cx, &KernelEvent::EmailVerified(user.id)).await;
                 }
-                Ok(user.id)
+                Ok((user.id, id))
             }
             Err(error) if error.code() == ErrorCode::AlreadyExists => {
                 let code = ErrorCode::AccountLinkRequired;
@@ -534,7 +534,7 @@ impl Flow<'_> {
         person: &Person,
         code: ErrorCode,
         user: Option<UserId>,
-    ) -> Result<UserId, AuthError> {
+    ) -> Result<(UserId, IdentityId), AuthError> {
         match self.returning(provider, person).await? {
             Some(found) => Ok(found),
             None => Err(self.refuse(code, user).await),
@@ -640,7 +640,7 @@ impl Flow<'_> {
     /// the challenge (API-7, OAC-1).
     async fn sign_in(
         &self,
-        user: UserId,
+        (user, identity): (UserId, IdentityId),
         target: RedirectTarget,
         mode: ResponseMode,
         created: bool,
@@ -648,6 +648,8 @@ impl Flow<'_> {
         let attempt = Authenticated::new(user)
             .method(AuthMethod::Provider, Strength::Classical)
             .new_account(created)
+            // SES-12: a deny of this sign-in unlinks the identity.
+            .identity(identity)
             // SES-12: a cross-site `POST` has no known-device cookie.
             .cross_site(mode == ResponseMode::FormPost);
         let outcome = complete_sign_in(self.cx, attempt).await?;

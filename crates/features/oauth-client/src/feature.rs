@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use pqauth_codec::origin::Origin;
 use pqauth_core::contracts::{
-    Contracts, CredentialLock, FirstFactorStatus, KeyUse, StepUpMethod, StepUpOffer,
+    Contracts, CredentialLock, FirstFactorStatus, IdentityUnlink, KeyUse, StepUpMethod, StepUpOffer,
 };
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Operation, OperationId, Reply};
@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::callback::{Callback, FormCallback, callback};
 use crate::config::OAuthClientConfig;
-use crate::identities::{ListIdentities, UnlinkIdentity, list_identities, unlink_identity};
+use crate::identities::{
+    ListIdentities, UnlinkIdentity, list_identities, unlink_denied, unlink_identity,
+};
 use crate::provider::ResponseMode;
 use crate::start::{LinkIdentity, StartInput, StartSignIn, StartStepUp, start, start_step_up};
 use crate::store::{LinkStart, OAuthClientStore};
@@ -25,7 +27,7 @@ use crate::tokens::{self, GetProviderToken};
 
 /// The feature: sign-in with an OAuth 2 provider (OAC-1 to OAC-8).
 pub struct OAuthClient {
-    config: OAuthClientConfig,
+    config: Arc<OAuthClientConfig>,
     store: Arc<dyn OAuthClientStore>,
 }
 
@@ -33,7 +35,7 @@ impl OAuthClient {
     /// Makes the feature with its configuration and its store (STO-2).
     pub fn new(config: OAuthClientConfig, store: impl OAuthClientStore + 'static) -> Self {
         Self {
-            config,
+            config: Arc::new(config),
             store: Arc::new(store),
         }
     }
@@ -179,6 +181,10 @@ impl Feature for OAuthClient {
 
     fn contracts(&self, reg: &mut Contracts) {
         reg.credential_lock(Arc::new(NoLock));
+        reg.identity_unlink(Arc::new(DeniedIdentity {
+            config: Arc::clone(&self.config),
+            store: Arc::clone(&self.store),
+        }));
         reg.key_use(Arc::new(SealedRows {
             store: Arc::clone(&self.store),
         }));
@@ -289,14 +295,34 @@ fn link_start(cx: &Cx<'_>) -> Result<LinkStart, AuthError> {
 
 /// The `CredentialLock` contract of the feature (ARC-5, SES-11). It changes no row.
 ///
-/// A deny and a password reset keep the linked providers (OAC-5). In place of a lock, the
-/// feature sends a notice for each link and each unlink. Thus a user can find a link that a
-/// different person made, and unlink it.
+/// A deny of a password sign-in and a password reset keep the linked providers (OAC-5). In
+/// place of a lock, the feature sends a notice for each link and each unlink. Thus a user can
+/// find a link that a different person made, and unlink it. [`DeniedIdentity`] is for a deny of
+/// a sign-in through a provider.
 struct NoLock;
 
 impl CredentialLock for NoLock {
     fn lock<'a>(&'a self, _cx: &'a Cx<'a>, _user: UserId) -> BoxFuture<'a, Result<(), AuthError>> {
         Box::pin(async { Ok(()) })
+    }
+}
+
+/// The `IdentityUnlink` contract of the feature (ARC-5, SES-12): a deny of a sign-in through a
+/// provider unlinks the identity of this sign-in.
+struct DeniedIdentity {
+    config: Arc<OAuthClientConfig>,
+    store: Arc<dyn OAuthClientStore>,
+}
+
+impl IdentityUnlink for DeniedIdentity {
+    fn unlink<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+        identity: IdentityId,
+    ) -> BoxFuture<'a, Result<(), AuthError>> {
+        let store = self.store.as_ref();
+        Box::pin(unlink_denied(cx, &self.config, store, user, identity))
     }
 }
 

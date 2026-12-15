@@ -8,7 +8,7 @@ use pqauth_core::mail::LinkedProviderChange;
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::user::User;
 use pqauth_core::{AuthError, Cx, ErrorCode};
-use pqauth_types::{IdentityId, Timestamp};
+use pqauth_types::{IdentityId, Timestamp, UserId};
 use serde::Serialize;
 
 use crate::config::OAuthClientConfig;
@@ -128,16 +128,49 @@ pub async fn unlink_identity(
             Some(other.id)
         };
         if store.delete_identity(user, id, other).await? {
-            let event = Event::new(EventKind::IdentityUnlinked, Outcome::Success).subject(user);
-            record(cx, event).await;
-            // A provider that the application removed has only its identifier.
-            let name = config
-                .provider(&unlinked.provider)
-                .map_or(unlinked.provider.as_str(), |p| &p.definition.name);
-            notify_change(cx, account, LinkedProviderChange::Unlinked, name);
+            record_unlink(cx, config, account, &unlinked.provider).await;
             return Ok(Reply::new(()));
         }
         // A different request changed the identities. Read them again.
     }
     Err(AuthError::new(ErrorCode::LastSignInMethod))
+}
+
+/// Records the unlink of `provider` from `user`, and sends the notice (OAC-5, ADP-20).
+async fn record_unlink(cx: &Cx<'_>, config: &OAuthClientConfig, user: &User, provider: &str) {
+    let event = Event::new(EventKind::IdentityUnlinked, Outcome::Success).subject(user.id);
+    record(cx, event).await;
+    // A provider that the application removed has only its identifier.
+    let name = config
+        .provider(provider)
+        .map_or(provider, |p| &p.definition.name);
+    notify_change(cx, user, LinkedProviderChange::Unlinked, name);
+}
+
+/// Unlinks the identity `id` of `user` after a deny of its sign-in, also if it is the last
+/// sign-in method (SES-12, OAC-5). An identity that is gone, or that belongs to a different
+/// user, changes nothing.
+///
+/// # Errors
+///
+/// Returns an internal error if the store fails. Then the identity stays.
+pub(crate) async fn unlink_denied(
+    cx: &Cx<'_>,
+    config: &OAuthClientConfig,
+    store: &dyn OAuthClientStore,
+    user: UserId,
+    id: IdentityId,
+) -> Result<(), AuthError> {
+    // The two reads come before the delete. Thus no error after the delete can lose the notice.
+    let Some(account) = cx.auth().store().find_user(user).await? else {
+        return Ok(());
+    };
+    let rows = store.list_identities(user).await?;
+    let Some((found, _)) = rows.iter().find(|(row, _)| row.id == id) else {
+        return Ok(());
+    };
+    if store.delete_identity(user, id, None).await? {
+        record_unlink(cx, config, &account, &found.provider).await;
+    }
+    Ok(())
 }

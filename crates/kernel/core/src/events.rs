@@ -111,7 +111,7 @@ pub enum EventKind {
     /// `user_purging` hook refused or failed for that user (STO-9, STO-19, ARC-8). The user
     /// stays.
     PurgeRefused,
-    /// The user said "this was not me" for a sign-in on an unknown browser (SES-11).
+    /// The user said "this was not me" for a sign-in on an unknown browser (SES-11, SES-12).
     SignInDenied,
     /// A hook failed or did not answer in its time limit (ARC-8).
     HookFailed(HookName),

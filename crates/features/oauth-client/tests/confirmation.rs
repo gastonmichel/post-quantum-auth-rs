@@ -18,14 +18,19 @@ use http::header::SET_COOKIE;
 use http::{Method, Response};
 use pqauth_codec::cookie::SameSite;
 use pqauth_core::challenge::ChallengeStore as _;
-use pqauth_core::contracts::FactorKind;
+use pqauth_core::contracts::{Contracts, FactorKind, IdentityUnlink};
 use pqauth_core::device::DeviceStore as _;
+use pqauth_core::events::{AuditEvent, EventKind};
+use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::hooks::{HookDecision, HookError, Hooks, SignInCompleting};
 use pqauth_core::limits::{Limit, RateLimits};
-use pqauth_core::mail::OutboundEmail;
+use pqauth_core::mail::{LinkedProviderChange, OutboundEmail};
+use pqauth_core::operation::OperationId;
 use pqauth_core::ports::{BoxFuture, Clock as _, Counted, KeyValue, KvError};
+use pqauth_core::route::Route;
 use pqauth_core::session::SessionStore as _;
 use pqauth_core::session::{AuthMethod, SessionConfig};
+use pqauth_core::{AuthError, Caller, Cx, ErrorCode};
 use pqauth_credentials::{Credentials, CredentialsConfig};
 use pqauth_crypto::password::Argon2Params;
 use pqauth_http::Buffered;
@@ -35,7 +40,7 @@ use pqauth_testkit::{MemoryKeyValue, TestPorts, fixtures};
 use pqauth_two_factor::{TwoFactor, TwoFactorConfig, base32, totp};
 use pqauth_types::{ChallengeId, IdentityId, UserId};
 use serde_json::{Value, json};
-use world::{Browser, WELCOME, World, json, location, oops, problem, provider, run};
+use world::{Browser, Builder, WELCOME, World, json, location, oops, problem, provider, run};
 
 const SESSION: &str = "__Host-pqauth.session";
 const DEVICE: &str = "__Host-pqauth.device";
@@ -137,6 +142,16 @@ impl Test {
         confirm: bool,
         configure: impl FnOnce(&mut OAuthClientConfig),
     ) -> Self {
+        Self::extended(ports, confirm, configure, |builder| builder)
+    }
+
+    /// A world with more features than the default world of the tests.
+    fn extended(
+        ports: TestPorts,
+        confirm: bool,
+        configure: impl FnOnce(&mut OAuthClientConfig),
+        extend: impl FnOnce(Builder) -> Builder,
+    ) -> Self {
         let steps = Steps::default();
         let world = World::on_ports(ports, configure, |builder, ports| {
             let mut sessions = SessionConfig::default();
@@ -148,7 +163,7 @@ impl Test {
                 lanes: 1,
             };
             let store = &ports.store;
-            builder
+            extend(builder)
                 .sessions(sessions)
                 .rate_limits(RateLimits {
                     credential: Limit::new(1_000, Duration::from_mins(1)),
@@ -950,4 +965,319 @@ fn ses_12_arc_7_the_completion_counts_on_the_limit_of_the_account() {
     // The request over the limit does not consume the challenge.
     test.advance(Duration::from_mins(1));
     assert!(is_complete(&test.complete(&mut browser, id)));
+}
+
+const PASSWORD: &str = "the first password of the user";
+
+/// The point of the sign-in at which the user sends the deny.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Point {
+    /// The sign-in waits for its confirmation.
+    Pending,
+    /// The confirmation completed the sign-in.
+    Completed,
+    /// The confirmation is done, and the sign-in waits for its second factor.
+    SecondFactor,
+}
+
+impl Test {
+    /// Creates the account of the provider `id`, with a password and a second provider.
+    fn full_account(&self, id: &str) -> (Browser, UserId) {
+        let (mut browser, user) = self.account(id);
+        let body = json!({ "password": PASSWORD }).to_string();
+        let response = browser.call(&self.world, Method::POST, "/v1/password/set", &body);
+        assert!(response.status().is_success(), "{:?}", json(&response));
+        self.link_other(&mut browser, id);
+        assert_eq!(self.world.identities(user).len(), 2);
+        (browser, user)
+    }
+
+    /// Links the provider that is not `id` to the account of `browser`.
+    fn link_other(&self, browser: &mut Browser, id: &str) {
+        let sent = browser.start_link(&self.world, other(id));
+        let state = sent.get("state");
+        let response = if other(id) == "forms" {
+            let form = format!("code=the-code&state={state}");
+            let path = "/v1/oauth/callback/forms";
+            browser.post_form(&self.world, path, "https://forms.example", &form)
+        } else {
+            browser.come_back(&self.world, "github", state)
+        };
+        assert_eq!(location(&response), WELCOME);
+    }
+
+    /// Brings a sign-in of a different person through `id` to its confirmation message.
+    fn attack(&self, id: &str) -> Browser {
+        let mut attacker = Browser::default();
+        let target = self.sign_in(&mut attacker, id);
+        if id == "forms" {
+            let (first, methods) = challenge(&target);
+            assert_eq!(methods, "provider_sign_in");
+            let (_, methods) = asked(&self.complete(&mut attacker, first));
+            assert_eq!(methods, json!(["device_confirmation"]));
+        } else {
+            assert_eq!(challenge(&target).1, "device_confirmation");
+        }
+        attacker
+    }
+
+    /// Gives the names of the providers in the notices of an unlink.
+    fn unlink_notices(&self) -> Vec<String> {
+        let unlinked = |mail| match mail {
+            OutboundEmail::LinkedProviderChanged(notice)
+                if notice.change == LinkedProviderChange::Unlinked =>
+            {
+                Some(notice.provider_name)
+            }
+            _ => None,
+        };
+        self.messages().into_iter().filter_map(unlinked).collect()
+    }
+
+    fn resets(&self) -> usize {
+        let messages = self.messages();
+        let reset = |mail: &&OutboundEmail| matches!(mail, OutboundEmail::ForcedPasswordReset(_));
+        messages.iter().filter(reset).count()
+    }
+
+    fn unlink_events(&self, user: UserId) -> usize {
+        let events = self.world.event_list();
+        let unlinked = |event: &&AuditEvent| {
+            event.kind == EventKind::IdentityUnlinked && event.subject == Some(user)
+        };
+        events.iter().filter(unlinked).count()
+    }
+
+    fn password_sign_in(&self, email: &str) -> Response<Buffered> {
+        let body = json!({ "email": email, "password": PASSWORD }).to_string();
+        let path = "/v1/sign-in/password";
+        Browser::default().call(&self.world, Method::POST, path, &body)
+    }
+
+    /// Examines the result of a deny of a sign-in through `id` to a full account.
+    fn assert_unlinked(&self, user: UserId, id: &str) {
+        let rows = self.world.identities(user);
+        let providers: Vec<&str> = rows.iter().map(|row| row.provider.as_str()).collect();
+        assert_eq!(providers, [other(id)]);
+        let name = if id == "github" { "GitHub" } else { id };
+        assert_eq!(self.unlink_notices(), [name]);
+        assert_eq!(self.unlink_events(user), 1);
+        assert_eq!(self.resets(), 0);
+        // The password is correct: the unknown browser gets a confirmation and no error.
+        let (_, methods) = asked(&self.password_sign_in(address(id)));
+        assert_eq!(methods, json!(["device_confirmation"]));
+        // The identity does not sign in. The provider is not on the trusted list.
+        let target = self.sign_in(&mut Browser::default(), id);
+        assert_eq!(target, oops("account_link_required"));
+    }
+
+    /// Denies a sign-in through `id` at `point`, and examines the result.
+    fn deny_at(&self, id: &str, point: Point) {
+        let (mut browser, user) = self.full_account(id);
+        let secret = (point == Point::SecondFactor).then(|| self.enroll(&mut browser));
+        let (sessions, devices) = (self.sessions(user), self.devices(user));
+        let mut attacker = self.attack(id);
+        let mut second = None;
+        if point != Point::Pending {
+            let response = self.confirm(&mut attacker);
+            assert_eq!(is_complete(&response), point == Point::Completed);
+            if point == Point::SecondFactor {
+                second = Some(asked(&response).0);
+            }
+        }
+        deny(self);
+        self.assert_unlinked(user, id);
+        assert_eq!(self.world.signed_in(&attacker), None);
+        if let (Some(challenge), Some(secret)) = (second, secret) {
+            let answer = json!({ "method": "totp", "code": self.code(&secret) });
+            let response = self.verify(&mut attacker, challenge, &answer);
+            assert!(!response.status().is_success(), "{:?}", json(&response));
+            assert_eq!(self.world.signed_in(&attacker), None);
+        }
+        let wanted = if point == Point::Pending {
+            (sessions, devices)
+        } else {
+            (0, 0)
+        };
+        assert_eq!((self.sessions(user), self.devices(user)), wanted);
+    }
+}
+
+fn other(id: &str) -> &'static str {
+    if id == "github" { "forms" } else { "github" }
+}
+
+fn address(id: &str) -> &'static str {
+    if id == "github" {
+        GITHUB_EMAIL
+    } else {
+        FORMS_EMAIL
+    }
+}
+
+#[test]
+fn ses_12_oac_5_a_deny_of_a_pending_provider_sign_in_unlinks_only_its_identity() {
+    Test::new().deny_at("github", Point::Pending);
+}
+
+#[test]
+fn ses_12_oac_5_a_deny_after_a_complete_provider_sign_in_also_clears_the_sessions() {
+    Test::new().deny_at("github", Point::Completed);
+}
+
+#[test]
+fn ses_12_oac_5_a_deny_of_a_sign_in_of_a_form_provider_unlinks_its_identity() {
+    for point in [Point::Pending, Point::Completed, Point::SecondFactor] {
+        Test::new().deny_at("forms", point);
+    }
+}
+
+#[test]
+fn ses_12_oac_5_a_deny_of_a_sign_in_that_waits_for_its_second_factor_unlinks_its_identity() {
+    Test::new().deny_at("github", Point::SecondFactor);
+}
+
+#[test]
+fn ses_12_oac_5_a_deny_unlinks_also_the_last_sign_in_method() {
+    let test = Test::with(true, |config| provider(config, "github").trusted = true);
+    let (_, user) = test.account("github");
+    test.attack("github");
+    deny(&test);
+    assert_eq!(test.world.identities(user), []);
+    assert_eq!(test.unlink_notices(), ["GitHub"]);
+    // OAC-5: a new sign-in links the trusted provider again, with a new confirmation.
+    test.attack("github");
+    assert_eq!(test.world.identities(user).len(), 1);
+    // The new sign-in knows the identity of the implicit link.
+    deny(&test);
+    assert_eq!(test.world.identities(user), []);
+    assert_eq!(test.unlink_notices().len(), 2);
+}
+
+#[test]
+fn ses_12_oac_5_a_deny_completes_when_the_user_unlinked_the_identity_before() {
+    let test = Test::new();
+    let (mut browser, user) = test.full_account("github");
+    test.attack("github");
+    let id = test.world.identity("github", "5").unwrap().id;
+    let path = format!("/v1/user/identities/{id}");
+    let response = browser.call(&test.world, Method::DELETE, &path, "");
+    assert_eq!(response.status().as_u16(), 204);
+    assert_eq!(test.unlink_notices().len(), 1);
+    deny(&test);
+    // The deny sends no second notice and emits no second event.
+    test.assert_unlinked(user, "github");
+}
+
+#[test]
+fn ses_12_oac_5_an_unlink_during_a_deny_gives_one_notice() {
+    let test = Test::new();
+    let (_, user) = test.full_account("github");
+    test.attack("github");
+    let id = test.world.identity("github", "5").unwrap().id;
+    test.world.double.before("delete_identity", move |store| {
+        assert!(run(store.delete_identity(user, id, None)).unwrap());
+    });
+    deny(&test);
+    assert_eq!(test.world.identities(user).len(), 1);
+    // The other request sends the notice.
+    assert_eq!(test.unlink_notices(), [""; 0]);
+    assert_eq!(test.unlink_events(user), 0);
+}
+
+/// An unlink of a second feature that fails one time. It comes after the first unlink.
+struct FailsOnce(Arc<Mutex<bool>>);
+
+impl IdentityUnlink for FailsOnce {
+    fn unlink<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+        _identity: IdentityId,
+    ) -> BoxFuture<'a, Result<(), AuthError>> {
+        let failed = !core::mem::replace(&mut *self.0.lock().unwrap(), true);
+        Box::pin(async move {
+            if failed {
+                return Err(AuthError::new(ErrorCode::Unavailable));
+            }
+            Ok(())
+        })
+    }
+}
+
+impl Feature for FailsOnce {
+    fn id(&self) -> FeatureId {
+        FeatureId::Sso
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.identity_unlink(Arc::new(Self(Arc::clone(&self.0))));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+#[test]
+fn ses_12_ses_11_a_deny_that_fails_after_the_unlink_can_be_sent_again() {
+    let test = Test::extended(
+        TestPorts::new(),
+        true,
+        |_| {},
+        |builder| builder.feature(FailsOnce(Arc::default())),
+    );
+    let (_, user) = test.full_account("github");
+    let mut attacker = test.attack("github");
+    assert!(is_complete(&test.confirm(&mut attacker)));
+    let (id, token) = test.links().pop().unwrap();
+    let body = json!({ "token": token }).to_string();
+    let path = format!("/v1/challenges/{id}/deny");
+    let response = Browser::default().call(&test.world, Method::POST, &path, &body);
+    assert_eq!(problem(&response), refused(503, "unavailable"));
+    // The unlink stays. The later steps did not occur.
+    assert_eq!(test.world.identities(user).len(), 1);
+    assert_eq!(test.sessions(user), 2);
+    deny(&test);
+    assert_eq!((test.sessions(user), test.devices(user)), (0, 0));
+    test.assert_unlinked(user, "github");
+}
+
+#[test]
+fn ses_11_oac_5_a_deny_of_a_password_sign_in_keeps_the_provider_and_forces_a_reset() {
+    let test = Test::new();
+    let (mut browser, user) = test.full_account("github");
+    asked(&test.password_sign_in(GITHUB_EMAIL));
+    deny(&test);
+    assert_eq!(test.world.identities(user).len(), 2);
+    assert_eq!(test.unlink_notices(), [""; 0]);
+    assert_eq!((test.resets(), test.unlink_events(user)), (1, 0));
+    let response = test.password_sign_in(GITHUB_EMAIL);
+    assert_eq!(problem(&response), refused(401, "invalid_credentials"));
+    assert_eq!(test.sign_in(&mut browser, "github"), WELCOME);
+}
+
+#[test]
+fn ses_12_arc_5_the_unlink_contract_changes_only_an_identity_of_the_user() {
+    let test = Test::new();
+    let (_, owner) = test.full_account("github");
+    let stranger = test.world.user(9, true);
+    let id = test.world.identity("github", "5").unwrap().id;
+    let unlinks = test.world.auth.contracts().identity_unlinks();
+    assert_eq!(unlinks.len(), 1);
+    let cx = Cx::new(&test.world.auth, Caller::default());
+    run(unlinks[0].unlink(&cx, stranger, id)).unwrap();
+    run(unlinks[0].unlink(&cx, fixtures::user_id(8), id)).unwrap();
+    assert_eq!(test.world.identities(owner).len(), 2);
+    assert_eq!(test.unlink_notices(), [""; 0]);
+    assert_eq!(test.unlink_events(owner), 0);
 }

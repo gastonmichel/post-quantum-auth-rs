@@ -38,7 +38,7 @@ impl fmt::Debug for DenySignInInput {
     }
 }
 
-/// The "this was not me" option of a confirmation link (SES-11).
+/// The "this was not me" option of a confirmation link (SES-11, SES-12).
 ///
 /// Only the holder of the link token can use it, until the link expires.
 /// First, the kernel writes a deny mark on the challenge and consumes it.
@@ -48,9 +48,9 @@ impl fmt::Debug for DenySignInInput {
 /// first factors of the user unusable until a reset. For a sign-in through a
 /// provider, the kernel calls each `IdentityUnlink` in place of the locks, and
 /// the feature unlinks the identity of the sign-in (SES-12). The password stays
-/// usable. If a confirmation already completed the sign-in, the kernel also marks each sign-in
-/// challenge of the user, revokes all sessions of the user and deletes all
-/// known devices of the user. Then the kernel emits `SignInDenied` for the
+/// usable. If a confirmation already completed the sign-in, the kernel also
+/// marks each sign-in challenge of the user, revokes all sessions of the user
+/// and deletes all known devices of the user. Then the kernel emits `SignInDenied` for the
 /// audit record and sends a reset link in a `ForcedPasswordReset` message.
 /// It sends no reset link for a sign-in through a provider. Last, the link
 /// expires. For a pending sign-in, the current sessions of the user stay.

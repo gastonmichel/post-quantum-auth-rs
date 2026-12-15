@@ -103,7 +103,8 @@ pub struct SessionConfig {
     /// a password sign-in (SES-12). The default is `false`.
     ///
     /// With `true`, the known-device cookie is `SameSite=Lax`, because the callback of the
-    /// provider must read it (API-4).
+    /// provider must read it (API-4). The option "this was not me" of the confirmation message
+    /// unlinks the identity at the provider, and the password stays usable.
     pub confirm_provider_sign_in: bool,
 }
 
