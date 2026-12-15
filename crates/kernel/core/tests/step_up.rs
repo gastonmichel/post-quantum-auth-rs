@@ -16,10 +16,11 @@ use pqauth_core::contracts::{Authenticated, FactorKind, KernelEvent};
 use pqauth_core::feature::RawInput;
 use pqauth_core::operation::{Reply, SessionEffect};
 use pqauth_core::route::Requirement;
-use pqauth_core::session::{AuthMethod, Strength};
+use pqauth_core::session::{AuthMethod, SessionStore as _, Strength};
 use pqauth_core::sessions::{
-    ReauthenticateInput, RevokeSessionsInput, get_session, list_sessions, reauthenticate, require,
-    revoke_session, revoke_sessions, rotate_token, sign_out, step_up,
+    ReauthenticateInput, RevokeSessionsInput, find_session, get_session, list_sessions,
+    prepare_step_up, reauthenticate, require, revoke_session, revoke_sessions, rotate_token,
+    sign_out, step_up, step_up_reply, step_up_session,
 };
 use pqauth_core::sign_in::SignInOutcome;
 use pqauth_core::{Caller, ErrorCode};
@@ -585,4 +586,95 @@ fn ses_5_a_recovery_code_is_a_second_factor_for_a_step_up() {
     assert_eq!(session.fresh_assurance, 2);
     let methods = world.ports.store.session_methods(session.id);
     assert_eq!(methods.last().unwrap().method, AuthMethod::RecoveryCode);
+}
+
+/// The callback of a provider has no session cookie. It finds the session by its identifier.
+#[test]
+fn ses_5_a_session_found_by_its_identifier_gets_a_step_up_with_no_credential() {
+    let world = World::new();
+    let issued = world.sign_in(world.user(1));
+    let old = issued.token.expose_secret();
+    world.advance(16 * MINUTE);
+    let cx = world.cx(Caller::default());
+    let found = now_or_never(find_session(&cx, issued.id)).unwrap();
+    let found = found.unwrap().unwrap();
+    assert_eq!(found.user.id, issued.user.id);
+
+    let step = step_up_session(&cx, &found, AuthMethod::Provider, Strength::Classical);
+    let renewed = now_or_never(step).unwrap().unwrap();
+    assert_eq!(renewed.id, issued.id);
+    assert!(world.cx_with_token(old).session().is_none());
+    let cx = world.cx_with_token(renewed.token.expose_secret());
+    let session = &cx.session().unwrap().session;
+    assert_eq!((session.assurance, session.fresh_assurance), (1, 1));
+    assert!(session.classical);
+    assert!(require(&cx, Requirement::FreshSession).is_ok());
+    assert!(require(&cx, Requirement::FreshSecondFactor).is_err());
+}
+
+#[test]
+fn ses_5_a_session_that_ended_is_not_found_by_its_identifier() {
+    let world = World::new();
+    let issued = world.sign_in(world.user(1));
+    let cx = world.cx_with_token(issued.token.expose_secret());
+    let found = now_or_never(find_session(&cx, issued.id)).unwrap();
+    let found = found.unwrap().unwrap();
+    now_or_never(sign_out(&cx)).unwrap().unwrap();
+    let gone = now_or_never(find_session(&cx, issued.id)).unwrap();
+    assert!(gone.unwrap().is_none());
+    let step = step_up_session(&cx, &found, AuthMethod::Provider, Strength::Classical);
+    let error = now_or_never(step).unwrap().unwrap_err();
+    assert_eq!(error.code(), ErrorCode::Unauthenticated);
+}
+
+/// SES-3: the step-up compares the digest that it read. Thus a rotation after the read wins.
+#[test]
+fn ses_5_a_token_that_changed_after_the_read_refuses_the_step_up() {
+    let world = World::new();
+    let issued = world.sign_in(world.user(1));
+    let cx = world.cx_with_token(issued.token.expose_secret());
+    let found = now_or_never(find_session(&cx, issued.id)).unwrap();
+    let found = found.unwrap().unwrap();
+    let rotated = now_or_never(rotate_token(&cx)).unwrap().unwrap();
+    let step = step_up_session(&cx, &found, AuthMethod::Provider, Strength::Classical);
+    let error = now_or_never(step).unwrap().unwrap_err();
+    assert_eq!(error.code(), ErrorCode::Unauthenticated);
+    let token = rotated.token.expose_secret();
+    assert!(world.cx_with_token(token).session().is_some());
+}
+
+/// STO-2: a feature writes a prepared step-up in its own batch. The preparation writes nothing.
+#[test]
+fn ses_5_a_prepared_step_up_writes_nothing_and_shows_no_token() {
+    let world = World::new();
+    let issued = world.sign_in(world.user(1));
+    let token = issued.token.expose_secret();
+    let cx = world.cx_with_token(token);
+    let resolved = cx.session().unwrap();
+    let at = resolved.session.created_at;
+    let prepared = prepare_step_up(
+        &cx,
+        resolved,
+        AuthMethod::EmailLink,
+        Strength::Symmetric,
+        at,
+    );
+    let prepared = now_or_never(prepared).unwrap().unwrap();
+    assert!(world.cx_with_token(token).session().is_some());
+    assert_eq!(prepared.rotation.fresh_assurance, 1);
+    assert_eq!(prepared.rotation.authenticated_at, at);
+    let debug = format!("{prepared:?}");
+    assert!(!debug.contains("pqs_"), "{debug}");
+    let written = world
+        .ports
+        .store
+        .rotate_session(issued.id, &prepared.old, &prepared.rotation);
+    assert!(now_or_never(written).unwrap().unwrap());
+    let reply = step_up_reply(prepared.issued());
+    assert!(
+        world
+            .cx_with_token(&issued_token(&reply))
+            .session()
+            .is_some()
+    );
 }

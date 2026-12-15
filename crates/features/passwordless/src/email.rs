@@ -283,7 +283,7 @@ fn binding_matches(cx: &Cx<'_>, pending: Option<&PendingEmailSignIn>) -> bool {
     )
 }
 
-fn check_open(challenge: &Challenge, now: Timestamp) -> Result<(), AuthError> {
+pub(crate) fn check_open(challenge: &Challenge, now: Timestamp) -> Result<(), AuthError> {
     if challenge.consumed_at.is_some() {
         return Err(AuthError::new(ErrorCode::ChallengeConsumed));
     }

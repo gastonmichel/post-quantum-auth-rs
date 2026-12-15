@@ -24,7 +24,7 @@ use crate::session::{
     AuthMethod, MethodRecord, ResolvedSession, Rotation, Session, SessionRows, Strength,
 };
 use crate::sign_in::{SessionView, UserView, second_factor};
-use crate::store::StoreError;
+use crate::store::{StoreError, TokenDigest};
 use crate::user::User;
 
 /// The maximum count of characters of a stored `User-Agent` text.
@@ -455,23 +455,111 @@ pub async fn step_up(
     method: AuthMethod,
     strength: Strength,
 ) -> Result<IssuedSession, AuthError> {
+    step_up_session(cx, session_for(cx, Requirement::Session)?, method, strength).await
+}
+
+/// Finds the session `id` and its user, for a request with no session credential (SES-5).
+///
+/// The callback of a provider finds its session with the identifier in the flow row. Gives
+/// `None` for a session that does not exist or that is past a limit, and for a deleted user
+/// (SES-2, STO-19). It does not write a use of the session.
+///
+/// # Errors
+///
+/// Returns an internal error if a port fails.
+pub async fn find_session(
+    cx: &Cx<'_>,
+    id: SessionId,
+) -> Result<Option<ResolvedSession>, AuthError> {
+    let now = now(cx.auth())?;
+    let found = cx.auth().store().find_session_by_id(id, now).await?;
+    Ok(found.map(|(session, user, digest)| ResolvedSession {
+        session,
+        user,
+        refresh_cookie_until: None,
+        digest,
+    }))
+}
+
+/// Does the work of [`step_up`] for `resolved`, which is not always the session of the request
+/// (SES-3, SES-5).
+///
+/// # Errors
+///
+/// Returns `unauthenticated` when the session ended or when its token changed after the read
+/// of `resolved`, and an internal error if a port fails.
+pub async fn step_up_session(
+    cx: &Cx<'_>,
+    resolved: &ResolvedSession,
+    method: AuthMethod,
+    strength: Strength,
+) -> Result<IssuedSession, AuthError> {
     let at = now(cx.auth())?;
-    rotate(
-        cx,
-        Some(MethodRecord {
-            method,
-            strength,
-            at,
-        }),
-    )
-    .await
+    let step_up = prepare_step_up(cx, resolved, method, strength, at).await?;
+    write_rotation(cx, step_up).await
+}
+
+/// A step-up of a session with its new token, before a store wrote it (SES-3, SES-5).
+pub struct PreparedStepUp {
+    /// The digest of the token at the read of the session. The write compares it.
+    pub old: TokenDigest,
+    /// The changes to the session row. A feature writes them in its batch (STO-2).
+    pub rotation: Rotation,
+    issued: IssuedSession,
+}
+
+impl fmt::Debug for PreparedStepUp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PreparedStepUp")
+            .field("session", &self.issued.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PreparedStepUp {
+    /// Gives the session for the reply, after the store wrote the rotation.
+    #[must_use]
+    pub fn issued(self) -> IssuedSession {
+        self.issued
+    }
+}
+
+/// Makes the step-up of `resolved` with `method` at the time `at`, and writes no row (SES-3,
+/// SES-5).
+///
+/// A feature calls this function when its own batch writes the rotation together with a
+/// claim (STO-3).
+///
+/// # Errors
+///
+/// Returns an internal error if a port fails.
+pub async fn prepare_step_up(
+    cx: &Cx<'_>,
+    resolved: &ResolvedSession,
+    method: AuthMethod,
+    strength: Strength,
+    at: Timestamp,
+) -> Result<PreparedStepUp, AuthError> {
+    let record = MethodRecord {
+        method,
+        strength,
+        at,
+    };
+    prepare_rotation(cx, resolved, Some(record)).await
 }
 
 async fn rotate(cx: &Cx<'_>, method: Option<MethodRecord>) -> Result<IssuedSession, AuthError> {
     let resolved = session_for(cx, Requirement::Session)?;
+    write_rotation(cx, prepare_rotation(cx, resolved, method).await?).await
+}
+
+async fn prepare_rotation(
+    cx: &Cx<'_>,
+    resolved: &ResolvedSession,
+    method: Option<MethodRecord>,
+) -> Result<PreparedStepUp, AuthError> {
     let session = &resolved.session;
-    let auth = cx.auth();
-    let token = new_token(auth, TokenKind::Session)?;
+    let token = new_token(cx.auth(), TokenKind::Session)?;
     let fresh_assurance = match method {
         Some(record) if matches!(record.method, AuthMethod::Totp | AuthMethod::RecoveryCode) => 2,
         Some(record) if record.method == AuthMethod::EmailCode => {
@@ -489,24 +577,51 @@ async fn rotate(cx: &Cx<'_>, method: Option<MethodRecord>) -> Result<IssuedSessi
             || method.is_some_and(|record| record.strength == Strength::Classical),
         method,
     };
-    let rotated = auth
-        .store()
-        .rotate_session(session.id, &resolved.digest, &rotation)
-        .await?;
-    if !rotated {
+    Ok(PreparedStepUp {
+        old: resolved.digest,
+        issued: IssuedSession {
+            id: session.id,
+            token,
+            expires_at: session.expires_at(),
+            persistent: session.persistent,
+            user: resolved.user.clone(),
+            methods: Vec::new(),
+            assurance: rotation.assurance,
+            device: None,
+            device_extended: false,
+        },
+        rotation,
+    })
+}
+
+async fn write_rotation(cx: &Cx<'_>, prepared: PreparedStepUp) -> Result<IssuedSession, AuthError> {
+    let PreparedStepUp {
+        old,
+        rotation,
+        issued,
+    } = prepared;
+    let store = cx.auth().store();
+    if !store.rotate_session(issued.id, &old, &rotation).await? {
         return Err(AuthError::new(ErrorCode::Unauthenticated));
     }
-    Ok(IssuedSession {
-        id: session.id,
-        token,
-        expires_at: session.expires_at(),
-        persistent: session.persistent,
-        user: resolved.user.clone(),
-        methods: Vec::new(),
-        assurance: rotation.assurance,
-        device: None,
-        device_extended: false,
-    })
+    Ok(issued)
+}
+
+/// Makes the reply of a step-up: the session view, and the effect that sets the new token
+/// (SES-3, SES-5).
+#[must_use]
+pub fn step_up_reply(issued: IssuedSession) -> Reply<CurrentSession> {
+    let mut reply = Reply::new(CurrentSession {
+        session: Some(SessionView {
+            id: issued.id,
+            expires_at: issued.expires_at,
+            methods: None,
+            assurance: issued.assurance,
+        }),
+        user: Some(UserView::from(&issued.user)),
+    });
+    reply.effects.session = SessionEffect::Issue(issued);
+    reply
 }
 
 /// Gives the assurance of a step-up with an email code (SES-4, SES-5, TFA-6).
@@ -586,17 +701,7 @@ pub async fn reauthenticate(
         return Err(error);
     }
     let issued = step_up(cx, method, Strength::Symmetric).await?;
-    let mut reply = Reply::new(CurrentSession {
-        session: Some(SessionView {
-            id: issued.id,
-            expires_at: issued.expires_at,
-            methods: None,
-            assurance: issued.assurance,
-        }),
-        user: Some(UserView::from(&issued.user)),
-    });
-    reply.effects.session = SessionEffect::Issue(issued);
-    Ok(reply)
+    Ok(step_up_reply(issued))
 }
 
 /// Gives the current session and user: `GET /v1/session` (API-13).

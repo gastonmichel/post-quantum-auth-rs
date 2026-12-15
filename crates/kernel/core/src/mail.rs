@@ -292,6 +292,17 @@ messages! {
         /// The data of the request.
         request: RequestData,
     }
+    /// The link that proves presence again in a session (SES-5).
+    ReauthenticationLink {
+        /// The display name of the user, if the user has one.
+        display_name: Option<String>,
+        /// The link.
+        link: String,
+        /// The expiry time of the link.
+        expires_at: Timestamp,
+        /// The data of the request.
+        request: RequestData,
+    }
     /// The notice that the second factors changed (TFA-4, TFA-8).
     SecondFactorChanged {
         /// The display name of the user, if the user has one.
@@ -412,7 +423,7 @@ mod tests {
         String::from("https://app.example/verify#token")
     }
 
-    /// One message of each of the 19 types of ADP-20, with the fields of its row.
+    /// One message of each of the 20 types of ADP-20, with the fields of its row.
     #[allow(clippy::too_many_lines)]
     fn one_of_each() -> Vec<OutboundEmail> {
         let expires_at = at(1_796_480_000_000_000);
@@ -578,22 +589,31 @@ mod tests {
                 to: to(),
                 locale: None,
                 message_id: id(19),
-                display_name: name,
+                display_name: name.clone(),
                 change: LinkedProviderChange::Linked,
                 provider_name: String::from("GitHub"),
                 occurred_at,
+                request: request(),
+            }),
+            OutboundEmail::ReauthenticationLink(ReauthenticationLink {
+                to: to(),
+                locale: None,
+                message_id: id(20),
+                display_name: name,
+                link: link(),
+                expires_at,
                 request: request(),
             }),
         ]
     }
 
     #[test]
-    fn adp_20_the_list_has_19_message_types_with_different_names() {
+    fn adp_20_the_list_has_20_message_types_with_different_names() {
         let mut names: Vec<&str> = one_of_each().iter().map(OutboundEmail::type_name).collect();
-        assert_eq!(names.len(), 19);
+        assert_eq!(names.len(), 20);
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 19);
+        assert_eq!(names.len(), 20);
         assert!(names.contains(&"SignInLocked"));
         assert!(names.contains(&"VerifyEmail"));
         assert!(names.contains(&"ApiKeyExpiring"));

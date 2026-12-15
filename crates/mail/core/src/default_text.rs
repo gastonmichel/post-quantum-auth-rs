@@ -11,8 +11,9 @@ use pqauth_core::mail::{
     AccountExists, AdminPasswordReset, ApiKeyExpiring, DeviceConfirmation, EmailChangeApprove,
     EmailChangeCause, EmailChangeVerify, EmailChanged, ForcedPasswordReset, LinkedProviderChange,
     LinkedProviderChanged, OrganizationInvitation, PasswordChangeCause, PasswordChanged,
-    PasswordReset, RecoveryCodeUsed, SecondFactorAttempts, SecondFactorChange, SecondFactorChanged,
-    SetPasswordInvitation, SignInLink, SignInLocked, Timestamp, VerifyEmail,
+    PasswordReset, ReauthenticationLink, RecoveryCodeUsed, SecondFactorAttempts,
+    SecondFactorChange, SecondFactorChanged, SetPasswordInvitation, SignInLink, SignInLocked,
+    Timestamp, VerifyEmail,
 };
 
 use crate::RenderedEmail;
@@ -195,6 +196,21 @@ pub fn sign_in_link(m: &SignInLink) -> RenderedEmail {
     );
     text.push_str("\nIf you did not ask to sign in, you can ignore this message.\n");
     plain("Your sign-in link and code", text)
+}
+
+/// The default text of a [`ReauthenticationLink`] message.
+#[must_use]
+pub fn reauthentication_link(m: &ReauthenticationLink) -> RenderedEmail {
+    let mut text = link_paragraph(
+        "Use this link to confirm that it is you. Open it in the browser that asked for it:",
+        &m.link,
+        m.expires_at,
+    );
+    text.push_str(
+        "\nIf you did not ask for this link, do not use it. A person possibly uses your \
+         account. Sign in and end the sessions that you do not know.\n",
+    );
+    plain("Confirm that it is you", text)
 }
 
 /// The default text of a [`SecondFactorChanged`] message.

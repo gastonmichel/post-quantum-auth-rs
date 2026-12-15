@@ -16,8 +16,8 @@ use pqauth_core::mail::{
     AccountExists, AdminPasswordReset, ApiKeyExpiring, DeliveryError, DeviceConfirmation, Email,
     EmailChangeApprove, EmailChangeVerify, EmailChanged, ForcedPasswordReset,
     LinkedProviderChanged, Mailer, MessageId, OrganizationInvitation, OutboundEmail,
-    PasswordChanged, PasswordReset, RecoveryCodeUsed, SecondFactorAttempts, SecondFactorChanged,
-    SetPasswordInvitation, SignInLink, SignInLocked, VerifyEmail,
+    PasswordChanged, PasswordReset, ReauthenticationLink, RecoveryCodeUsed, SecondFactorAttempts,
+    SecondFactorChanged, SetPasswordInvitation, SignInLink, SignInLocked, VerifyEmail,
 };
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
 
@@ -185,6 +185,10 @@ pub trait EmailRenderer: MaybeSend + MaybeSync {
     fn sign_in_link(&self, m: &SignInLink) -> RenderedEmail {
         default_text::sign_in_link(m)
     }
+    /// Renders a [`ReauthenticationLink`] message.
+    fn reauthentication_link(&self, m: &ReauthenticationLink) -> RenderedEmail {
+        default_text::reauthentication_link(m)
+    }
     /// Renders a [`SecondFactorChanged`] message.
     fn second_factor_changed(&self, m: &SecondFactorChanged) -> RenderedEmail {
         default_text::second_factor_changed(m)
@@ -239,6 +243,7 @@ pub fn render<R: EmailRenderer + ?Sized>(
         OutboundEmail::EmailChanged(m) => renderer.email_changed(m),
         OutboundEmail::DeviceConfirmation(m) => renderer.device_confirmation(m),
         OutboundEmail::SignInLink(m) => renderer.sign_in_link(m),
+        OutboundEmail::ReauthenticationLink(m) => renderer.reauthentication_link(m),
         OutboundEmail::SecondFactorChanged(m) => renderer.second_factor_changed(m),
         OutboundEmail::RecoveryCodeUsed(m) => renderer.recovery_code_used(m),
         OutboundEmail::SecondFactorAttempts(m) => renderer.second_factor_attempts(m),
@@ -289,6 +294,7 @@ impl Envelope {
             EmailChanged,
             DeviceConfirmation,
             SignInLink,
+            ReauthenticationLink,
             SecondFactorChanged,
             RecoveryCodeUsed,
             SecondFactorAttempts,
@@ -405,7 +411,7 @@ mod tests {
         }
         subjects.sort_unstable();
         subjects.dedup();
-        assert_eq!(subjects.len(), 19);
+        assert_eq!(subjects.len(), 20);
     }
 
     #[test]

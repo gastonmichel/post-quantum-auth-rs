@@ -31,6 +31,9 @@ pub struct PasswordlessConfig {
     /// The path of the application page that opens the sign-in link (PWL-2, API-6). The
     /// link adds the query `?token=`. The default is `/sign-in/email`.
     pub sign_in_page: String,
+    /// The path of the application page that opens the step-up link (SES-5, API-6). The link
+    /// adds the query `?token=`. The default is `/reauthenticate/email`.
+    pub reauthentication_page: String,
 }
 
 impl Default for PasswordlessConfig {
@@ -40,6 +43,7 @@ impl Default for PasswordlessConfig {
             same_device: true,
             allow_sign_up: false,
             sign_in_page: String::from("/sign-in/email"),
+            reauthentication_page: String::from("/reauthenticate/email"),
         }
     }
 }

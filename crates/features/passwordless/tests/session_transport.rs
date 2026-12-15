@@ -18,6 +18,7 @@ use std::collections::BTreeSet;
 
 use http::header::CONTENT_TYPE;
 use http::{Method, Request, Response};
+use pqauth_core::mail::OutboundEmail;
 use pqauth_http::Buffered;
 use world::{COMPLETE, REQUEST, World, json};
 
@@ -50,9 +51,10 @@ type Row = (&'static str, fn(&World) -> Response<Buffered>);
 ///
 /// Add a row here for each new route whose handler can issue a session
 /// (`SessionEffect::Issue`).
-const ROUTES: [Row; 2] = [
+const ROUTES: [Row; 3] = [
     ("passwordless.complete_email_sign_in", email_sign_in),
     ("passwordless.exchange_handoff", handoff),
+    ("passwordless.complete_email_step_up", step_up),
 ];
 
 fn email_sign_in(world: &World) -> Response<Buffered> {
@@ -69,6 +71,22 @@ fn email_sign_in(world: &World) -> Response<Buffered> {
         &[("x-pqauth-challenge", binding)],
         &body.to_string(),
     )
+}
+
+/// SES-5: the session of an email sign-in asks for a step-up link, and completes it.
+fn step_up(world: &World) -> Response<Buffered> {
+    let source = json(&email_sign_in(world));
+    let token = source["session_token"].as_str().unwrap();
+    let bearer = [("authorization", format!("Bearer {token}"))];
+    let response = send(world, "/v1/reauthenticate/email", &bearer, "{}");
+    assert_eq!(response.status(), 202, "{}", text(&response));
+    let messages = world.messages();
+    let Some(OutboundEmail::ReauthenticationLink(message)) = messages.last() else {
+        panic!("the outbox has no ReauthenticationLink message");
+    };
+    let token = message.link.split_once("?token=").unwrap().1;
+    let body = serde_json::json!({"token": token, "token_transport": "body"}).to_string();
+    send(world, "/v1/reauthenticate/email/complete", &bearer, &body)
 }
 
 /// PWL-7: the session of an email sign-in asks for a code, and the client exchanges it.
