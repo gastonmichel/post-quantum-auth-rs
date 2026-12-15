@@ -13,6 +13,7 @@ use hyper::body::Incoming;
 use hyper_util::client::legacy::connect::Connection;
 use hyper_util::rt::TokioExecutor;
 use pqauth_rt::{HttpClientError, OutboundMethod, OutboundRequest, OutboundResponse, UrlSource};
+use tokio::time::Instant;
 
 use crate::address;
 use crate::body::{self, Full};
@@ -63,7 +64,12 @@ impl<R: Resolve, T: Transport> Engine<R, T> {
         validate_authority(&uri)?;
         validate_headers(&uri, &req.headers)?;
         // One timeout over the lookup, the connection, TLS, the request and the body.
-        tokio::time::timeout(self.timeout, self.exchange(uri, req))
+        // A timeout too large for the clock gives a deadline of about 30 years.
+        let now = Instant::now();
+        let deadline = now
+            .checked_add(self.timeout)
+            .unwrap_or_else(|| now + Duration::from_hours(30 * 365 * 24));
+        tokio::time::timeout_at(deadline, self.exchange(uri, req, deadline))
             .await
             .unwrap_or(Err(HttpClientError::Timeout))
     }
@@ -73,6 +79,7 @@ impl<R: Resolve, T: Transport> Engine<R, T> {
         &self,
         uri: Uri,
         req: OutboundRequest,
+        deadline: Instant,
     ) -> Result<OutboundResponse, HttpClientError> {
         let host = uri.host().ok_or(HttpClientError::Transport)?;
         let port = uri.port_u16().unwrap_or(443);
@@ -83,7 +90,7 @@ impl<R: Resolve, T: Transport> Engine<R, T> {
         if checked && !addresses.iter().all(|address| address::is_public(*address)) {
             return Err(HttpClientError::ForbiddenAddress);
         }
-        let io = self.connect(&addresses, port, &uri).await?;
+        let io = self.connect(&addresses, port, &uri, deadline).await?;
         // The protocol that the server selected with ALPN.
         let h2 = io.connected().is_negotiated_h2();
         let request = request(&uri, req, h2)?;
@@ -122,22 +129,29 @@ impl<R: Resolve, T: Transport> Engine<R, T> {
     }
 
     /// Connects to the first address that accepts the connection.
+    ///
+    /// Each address gets a part of the time that remains before `deadline`:
+    /// the remaining time divided by the count of addresses that remain. The
+    /// client tries the addresses one after the other, not in parallel.
     async fn connect(
         &self,
         addresses: &[IpAddr],
         port: u16,
         uri: &Uri,
+        deadline: Instant,
     ) -> Result<T::Io, HttpClientError> {
-        for address in addresses {
-            if let Ok(io) = self
-                .transport
-                .connect(SocketAddr::new(*address, port), uri)
-                .await
-            {
-                return Ok(io);
+        let mut error = HttpClientError::Transport;
+        for (index, address) in addresses.iter().enumerate() {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let count = u32::try_from(addresses.len() - index).unwrap_or(u32::MAX);
+            let connection = self.transport.connect(SocketAddr::new(*address, port), uri);
+            match tokio::time::timeout(remaining / count, connection).await {
+                Ok(Ok(io)) => return Ok(io),
+                Ok(Err(_)) => {}
+                Err(_) => error = HttpClientError::Timeout,
             }
         }
-        Err(HttpClientError::Transport)
+        Err(error)
     }
 }
 
