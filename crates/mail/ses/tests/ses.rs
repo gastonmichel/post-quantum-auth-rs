@@ -157,7 +157,7 @@ fn adp_18_ses_gets_one_signed_post_with_the_exact_headers_and_body() {
 }
 
 #[test]
-fn cry_13_ses_signs_the_session_token_of_temporary_credentials() {
+fn adp_18_ses_signs_the_session_token_of_temporary_credentials() {
     let http = accepting();
     let result = send(&http, Some(SESSION_TOKEN), &envelope(), &text_email());
     assert_eq!(result, Ok(()));
@@ -177,7 +177,7 @@ fn cry_13_ses_signs_the_session_token_of_temporary_credentials() {
 }
 
 #[test]
-fn cry_13_ses_gets_the_credentials_from_the_source_for_each_email() {
+fn adp_18_ses_gets_the_credentials_from_the_source_for_each_email() {
     let http = accepting();
     let source = ListedCredentials::new(&[Some("token-1"), Some("token-2")]);
     let transport = transport(http.clone(), source);
