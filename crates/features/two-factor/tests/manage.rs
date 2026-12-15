@@ -449,6 +449,20 @@ fn tfa_3_tfa_4_the_debug_form_of_each_secret_value_does_not_show_it() {
         let call = feature.call(&cx, ReplaceRecoveryCodes::ID, RawInput { body: b"{}" });
         now_or_never(call).unwrap().unwrap()
     };
+    // The new codes are only in this reply. The codes of the first set are not in it.
+    let replaced: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    let new: Vec<&str> = replaced["recovery_codes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|code| code.as_str().unwrap())
+        .collect();
+    assert_eq!(new.len(), 10);
+    let form = format!("{reply:?}");
+    for code in new {
+        assert!(!codes.iter().any(|old| old == code));
+        assert!(!form.contains(code), "{form}");
+    }
     let body = format!("{:?}", reply.body);
     assert!(body.len() > 100);
     let forms: Vec<String> = forms.into_iter().chain([format!("{reply:?}")]).collect();
