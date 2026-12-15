@@ -51,6 +51,11 @@ jobs:
       # These two commands select only the store crates. Thus the feature is off (STO-2).
       - run: nix develop path:. -c cargo xtask test -p pqauth-store-postgres -p pqauth-store-sqlite --locked
       - run: nix develop path:. -c cargo clippy -p pqauth-store-postgres -p pqauth-store-sqlite --all-targets --locked -- -D warnings
+      # The workspace commands above enable the password feature of pqauth-crypto, because
+      # pqauth-credentials enables it. These two commands select only pqauth-crypto. Thus the
+      # feature is off (WS-3).
+      - run: nix develop path:. -c cargo xtask test -p pqauth-crypto --locked
+      - run: nix develop path:. -c cargo clippy -p pqauth-crypto --all-targets --locked -- -D warnings
       # The workspace commands above do not enable the tower-http feature of pqauth-axum (ADP-2).
       - run: nix develop path:. -c cargo xtask test -p pqauth-axum --features tower-http --locked
       - run: nix develop path:. -c cargo clippy -p pqauth-axum --features tower-http --all-targets --locked -- -D warnings
@@ -154,6 +159,7 @@ jobs:
 
   # The tests of the foundation crates run on wasm32-wasip1 in wasmtime (QA-1). The tests read
   # their corpus files with absolute paths. Thus the runner gives the guest the checkout directory.
+  # The command enables the password feature of pqauth-crypto, thus the password tests also run (WS-3).
   wasm32-wasip1:
     name: Tests on wasm32-wasip1 (wasmtime)
     runs-on: ubuntu-24.04
@@ -164,7 +170,7 @@ jobs:
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
       - run: nix develop path:. -c wasmtime --version
-      - run: nix develop path:. -c cargo test --locked --target wasm32-wasip1 -p pqauth-types -p pqauth-codec -p pqauth-crypto -p pqauth-jose -p pqauth-aws-sigv4
+      - run: nix develop path:. -c cargo test --locked --target wasm32-wasip1 -p pqauth-types -p pqauth-codec -p pqauth-crypto -p pqauth-jose -p pqauth-aws-sigv4 --features pqauth-crypto/password
         env:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime run --dir=${{ github.workspace }}::${{ github.workspace }}
 
