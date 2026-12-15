@@ -200,6 +200,7 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
     <li>If the session layer and an auth route handle the same request, the limit of the key counts it one time.</li>
     <li>An expired key counts in the maximum number of keys until its deletion. A new key above the maximum gives <code>conflict</code>. A change of an expired key also gives <code>conflict</code>.</li>
     <li>The life of a key starts at the time of the request, also for a change of the expiry. Thus a user with a fresh session can extend the life of a key.</li>
+    <li>The creation of a key has the route class <code>send</code>, because it sends a message (<a href="../05-architecture.html#ARC-7">ARC-7</a>). A creation that the server refuses also counts in this limit.</li>
     <li>The client selects a key with no expiry with <code>no_expiry: true</code>. The application must permit this option.</li>
     <li>A key has a maximum of 100 scopes. A name has no control character, and it is not only spaces.</li>
     <li>The two notices go only to a verified address. If the mailer fails, the server still creates the key.</li>
