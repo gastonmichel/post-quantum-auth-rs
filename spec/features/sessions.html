@@ -131,6 +131,7 @@
     <li>A deny of a pending sign-in also ends the step-up links of the user.</li>
   </ul>
   <p><strong>A change during the last step</strong> (decided on 2026-12-15). A user can add a second factor or unlink a provider after the last account check and before the write of the new token. The step-up then completes. The result is the same as for a step-up that ended immediately before the change, because such a change does not end the sessions. If the session expires in this time, it stays expired, and its new token has no use.</p>
+  <p><strong>The check of the password</strong> (decided on 2026-12-15). The credentials feature registers the contract <code>PasswordVerifier</code> (<a href="../05-architecture.html#ARC-5">ARC-5</a>). <code>FactorKind</code> has no password. Thus a password is never an answer to a challenge of a second factor. A known browser is exempt from the lock, as at a sign-in (<a href="../05-architecture.html#ARC-7">ARC-7</a>). The limit by identifier always applies.</p>
   <p class="alt"><b>Rejected</b> The email link as a fallback for all users. No step-up without a password or a second factor. One factor that makes the session fresh for all routes (the earlier draft). A second factor for each step-up of a user who has one.</p>
 </article>
 

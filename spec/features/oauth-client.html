@@ -45,6 +45,7 @@
   </ul>
   <p>The redirect goes to the error target of the flow only after the browser showed the flow cookie. Before that, it goes to the error page of the configuration. The server never shows a text of the provider. A refusal before the operation, for example <code>429</code>, is a problem response and not a redirect.</p>
   <p>If the definition of a provider has an issuer, an answer with no <code>iss</code> fails. When one browser starts two flows, only the newest flow can complete. A client with no cookies gets <code>handoff_required</code> (<a href="sessions.html#SES-12">SES-12</a>).</p>
+  <p>The start of a flow clears the flow cookie of the other answer mode, if the browser sent this cookie (decided on 2026-12-15). Thus a new flow ends the earlier flow. If a browser starts two flows of different modes at the same time, the two flows can complete. This is permitted, because the same browser started the two flows.</p>
   </article>
 
 <article class="decision" id="OAC-2">
