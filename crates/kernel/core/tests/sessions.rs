@@ -231,3 +231,358 @@ fn ses_8_the_session_of_a_deleted_user_does_not_resolve() {
             .is_none()
     );
 }
+
+#[test]
+fn ses_11_remember_browser_makes_the_browser_a_known_device() {
+    use pqauth_core::device::DEVICE_COOKIE;
+    use pqauth_core::sessions::remember_browser;
+    use pqauth_testkit::now_or_never;
+
+    let world = World::new();
+    let user = world.user(1);
+    let cx = world.cx(pqauth_core::Caller::default());
+    let state = now_or_never(remember_browser(&cx, user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(state.name, DEVICE_COOKIE);
+    assert_eq!(
+        state.max_age,
+        world.auth.session_config().known_device_lifetime
+    );
+    let token = state.value.unwrap();
+    assert!(token.starts_with("pqd_"), "{token}");
+    let parsed = pqauth_crypto::token::SecretToken::parse(
+        pqauth_crypto::token::TokenKind::KnownDevice,
+        &token,
+    )
+    .unwrap();
+    let digest = pqauth_crypto::token::digest(&parsed);
+    let device = now_or_never(pqauth_core::device::DeviceStore::find_device(
+        &world.ports.store,
+        user,
+        &digest,
+        world.now(),
+    ))
+    .unwrap()
+    .unwrap();
+    assert!(device.is_some());
+}
+
+#[test]
+fn ses_2_a_use_at_exactly_the_touch_interval_does_not_write_the_session() {
+    use pqauth_core::{Auth, Cx};
+    use pqauth_testkit::{MemoryKeyValue, TestPorts, fixtures, now_or_never};
+    use std::sync::Arc;
+
+    let ports = TestPorts::new();
+    let auth = Auth::builder_unchecked()
+        .base_url(fixtures::BASE_URL)
+        .unwrap()
+        .store(touch_fails::TouchFails(ports.store.clone()))
+        .keyring(fixtures::keyring())
+        .runtime(ports.runtime())
+        .entropy(ports.entropy())
+        .key_value(MemoryKeyValue::new(Arc::new(ports.clock.clone())))
+        .build()
+        .unwrap();
+    let world = World { ports, auth };
+    let issued = world.sign_in(world.user(1));
+    let interval = world.auth.session_config().touch_interval;
+    world.advance(interval);
+    // At exactly the touch interval, the kernel does not write the use. Thus the failed write
+    // does not stop the request.
+    let resolved = now_or_never(Cx::resolve(
+        &world.auth,
+        caller_with_token(issued.token.expose_secret()),
+    ))
+    .unwrap()
+    .unwrap();
+    assert_eq!(resolved.session().unwrap().session.id, issued.id);
+}
+
+mod touch_fails {
+    use core::net::IpAddr;
+
+    use pqauth_core::challenge::{Challenge, ChallengeStore, PendingSignIn};
+    use pqauth_core::device::{DeviceStore, KnownDevice};
+    use pqauth_core::maintenance::MaintenanceStore;
+    use pqauth_core::ports::BoxFuture;
+    use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, SessionStore};
+    use pqauth_core::store::{StoreError, TokenDigest};
+    use pqauth_core::user::{TableRows, User, UserStore};
+    use pqauth_testkit::MemoryStore;
+    use pqauth_types::{ChallengeId, DeviceId, Email, SessionId, Timestamp, UserId};
+
+    /// A kernel store in memory whose write of a session use always fails (SES-2).
+    #[derive(Clone)]
+    pub(super) struct TouchFails(pub(super) MemoryStore);
+
+    impl UserStore for TouchFails {
+        fn find_user(&self, id: UserId) -> BoxFuture<'_, Result<Option<User>, StoreError>> {
+            self.0.find_user(id)
+        }
+
+        fn create_user<'a>(
+            &'a self,
+            user: &'a User,
+            created_at: Timestamp,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.0.create_user(user, created_at)
+        }
+
+        fn delete_user(
+            &self,
+            id: UserId,
+            at: Timestamp,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.delete_user(id, at)
+        }
+
+        fn restore_user(&self, id: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.restore_user(id)
+        }
+
+        fn count_purge(
+            &self,
+            id: UserId,
+        ) -> BoxFuture<'_, Result<Option<Vec<TableRows>>, StoreError>> {
+            self.0.count_purge(id)
+        }
+
+        fn purge_user(&self, id: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.purge_user(id)
+        }
+
+        fn set_user_email<'a>(
+            &'a self,
+            id: UserId,
+            email: &'a Email,
+            at: Timestamp,
+        ) -> BoxFuture<'a, Result<Option<pqauth_core::user::EmailReplaced>, StoreError>> {
+            self.0.set_user_email(id, email, at)
+        }
+    }
+
+    impl SessionStore for TouchFails {
+        fn find_session<'a>(
+            &'a self,
+            digest: &'a TokenDigest,
+            now: Timestamp,
+        ) -> BoxFuture<'a, Result<Option<(Session, User)>, StoreError>> {
+            self.0.find_session(digest, now)
+        }
+
+        fn create_session<'a>(
+            &'a self,
+            rows: &'a SessionRows,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.0.create_session(rows)
+        }
+
+        fn touch_session(
+            &self,
+            _id: SessionId,
+            _seen_at: Timestamp,
+            _idle_expires_at: Timestamp,
+            _older_than: Timestamp,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            Box::pin(async { Err(StoreError::Unavailable) })
+        }
+
+        fn rotate_session<'a>(
+            &'a self,
+            id: SessionId,
+            old: &'a TokenDigest,
+            rotation: &'a Rotation,
+        ) -> BoxFuture<'a, Result<bool, StoreError>> {
+            self.0.rotate_session(id, old, rotation)
+        }
+
+        fn list_sessions(
+            &self,
+            user: UserId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<Vec<(Session, Vec<MethodRecord>)>, StoreError>> {
+            self.0.list_sessions(user, now)
+        }
+
+        fn delete_session(
+            &self,
+            user: UserId,
+            id: SessionId,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.delete_session(user, id)
+        }
+
+        fn delete_sessions(
+            &self,
+            user: UserId,
+            except: Option<SessionId>,
+        ) -> BoxFuture<'_, Result<Vec<SessionId>, StoreError>> {
+            self.0.delete_sessions(user, except)
+        }
+    }
+
+    impl ChallengeStore for TouchFails {
+        fn replace_challenge<'a>(
+            &'a self,
+            challenge: &'a Challenge,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.0.replace_challenge(challenge)
+        }
+
+        fn create_challenge<'a>(
+            &'a self,
+            challenge: &'a Challenge,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.0.create_challenge(challenge)
+        }
+
+        fn create_pending_sign_in<'a>(
+            &'a self,
+            challenge: &'a Challenge,
+            pending: &'a PendingSignIn,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.0.create_pending_sign_in(challenge, pending)
+        }
+
+        fn find_pending_sign_in(
+            &self,
+            id: ChallengeId,
+        ) -> BoxFuture<'_, Result<Option<(Challenge, PendingSignIn)>, StoreError>> {
+            self.0.find_pending_sign_in(id)
+        }
+
+        fn claim_challenge(
+            &self,
+            id: ChallengeId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.claim_challenge(id, now)
+        }
+
+        fn count_failure(
+            &self,
+            id: ChallengeId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.count_failure(id, now)
+        }
+
+        fn expire_challenge(
+            &self,
+            id: ChallengeId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.expire_challenge(id, now)
+        }
+
+        fn deny_challenge(
+            &self,
+            id: ChallengeId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<Option<bool>, StoreError>> {
+            self.0.deny_challenge(id, now)
+        }
+
+        fn deny_sign_ins(
+            &self,
+            user: UserId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<(), StoreError>> {
+            self.0.deny_sign_ins(user, now)
+        }
+    }
+
+    impl DeviceStore for TouchFails {
+        fn find_device<'a>(
+            &'a self,
+            user: UserId,
+            digest: &'a TokenDigest,
+            now: Timestamp,
+        ) -> BoxFuture<'a, Result<Option<KnownDevice>, StoreError>> {
+            self.0.find_device(user, digest, now)
+        }
+
+        fn create_device<'a>(
+            &'a self,
+            device: &'a KnownDevice,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.0.create_device(device)
+        }
+
+        fn touch_device(
+            &self,
+            id: DeviceId,
+            used_at: Timestamp,
+            expires_at: Timestamp,
+            ip: Option<IpAddr>,
+        ) -> BoxFuture<'_, Result<(), StoreError>> {
+            self.0.touch_device(id, used_at, expires_at, ip)
+        }
+
+        fn delete_devices(&self, user: UserId) -> BoxFuture<'_, Result<(), StoreError>> {
+            self.0.delete_devices(user)
+        }
+
+        fn list_devices(
+            &self,
+            user: UserId,
+            now: Timestamp,
+        ) -> BoxFuture<'_, Result<Vec<KnownDevice>, StoreError>> {
+            self.0.list_devices(user, now)
+        }
+
+        fn delete_device(
+            &self,
+            user: UserId,
+            id: DeviceId,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.delete_device(user, id)
+        }
+    }
+
+    impl MaintenanceStore for TouchFails {
+        fn delete_expired_sessions(
+            &self,
+            now: Timestamp,
+            limit: u32,
+        ) -> BoxFuture<'_, Result<u64, StoreError>> {
+            self.0.delete_expired_sessions(now, limit)
+        }
+
+        fn delete_expired_challenges(
+            &self,
+            now: Timestamp,
+            limit: u32,
+        ) -> BoxFuture<'_, Result<u64, StoreError>> {
+            self.0.delete_expired_challenges(now, limit)
+        }
+
+        fn delete_expired_counters(
+            &self,
+            now: Timestamp,
+            limit: u32,
+        ) -> BoxFuture<'_, Result<u64, StoreError>> {
+            self.0.delete_expired_counters(now, limit)
+        }
+
+        fn list_deleted_users(
+            &self,
+            before: Timestamp,
+            after: Option<UserId>,
+            limit: u32,
+        ) -> BoxFuture<'_, Result<Vec<UserId>, StoreError>> {
+            self.0.list_deleted_users(before, after, limit)
+        }
+
+        fn purge_deleted_user(
+            &self,
+            id: UserId,
+            before: Timestamp,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.purge_deleted_user(id, before)
+        }
+    }
+}

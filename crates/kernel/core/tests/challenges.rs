@@ -553,3 +553,50 @@ fn tfa_1_a_gate_that_asks_for_a_challenge_with_no_factor_kind_stops_the_sign_in(
     assert_eq!(error.code(), ErrorCode::Internal);
     assert_eq!(world.ports.store.session_count(user), 0);
 }
+
+#[test]
+fn sto_12_each_challenge_purpose_has_its_column_value() {
+    use pqauth_core::challenge::ChallengePurpose;
+
+    let values = [
+        (ChallengePurpose::SignInPending, "sign_in_pending"),
+        (ChallengePurpose::DeviceConfirmation, "device_confirmation"),
+        (ChallengePurpose::PasswordReset, "password_reset"),
+        (ChallengePurpose::EmailVerification, "email_verification"),
+        (ChallengePurpose::EmailChangeVerify, "email_change_verify"),
+        (ChallengePurpose::EmailChangeApprove, "email_change_approve"),
+    ];
+    for (purpose, value) in values {
+        assert_eq!(purpose.as_str(), value);
+    }
+}
+
+#[test]
+fn api_4_a_bearer_client_with_a_known_device_gets_no_device_cookie() {
+    use pqauth_core::device::DEVICE_COOKIE;
+
+    let world = World::new();
+    let user = world.user(1);
+    let device = world.sign_in(user).device.unwrap();
+    let cx = world.cx(Caller {
+        transport: Transport::Body,
+        known_device: Some(pqauth_types::Secret::new(device.expose_secret().to_owned())),
+        ..Caller::default()
+    });
+    let attempt = Authenticated::new(user).method(AuthMethod::EmailLink, Strength::Symmetric);
+    let outcome = world.complete(&cx, attempt).unwrap();
+    let SignInOutcome::Complete(ref issued) = outcome else {
+        panic!("the sign-in did not complete");
+    };
+    assert!(issued.device_extended);
+    let reply = sign_in_reply(&cx, outcome).unwrap();
+    assert!(
+        reply
+            .effects
+            .client_state
+            .iter()
+            .all(|state| state.name != DEVICE_COOKIE),
+        "{:?}",
+        reply.effects.client_state
+    );
+}

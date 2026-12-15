@@ -254,4 +254,14 @@ mod tests {
         let full_width = normalize(&secret("\u{ff21}"));
         assert_eq!(full_width.expose_secret(), "\u{ff21}");
     }
+
+    #[test]
+    fn crd_2_a_minimum_of_256_is_the_highest_minimum_that_the_policy_accepts() {
+        assert_eq!(
+            PasswordPolicy::with_min_length(MAX_LENGTH, false),
+            Ok(PasswordPolicy {
+                min_length: MAX_LENGTH
+            })
+        );
+    }
 }

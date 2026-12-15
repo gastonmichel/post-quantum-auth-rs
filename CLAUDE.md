@@ -31,7 +31,7 @@ Rules:
 - Do not change or delete a test to make it pass. Change a test only when the decision record changed.
 - Do not disable a test. If a test cannot run, stop and tell the user.
 - Each test must have an assertion that fails when the behavior is incorrect.
-- A test must not use the real clock, real entropy or the network. Use the fake ports of `pqauth-testkit`.
+- A test must not use the real clock, real entropy or the network. Use the fake ports of `pqauth-testkit`. The only exception is the test of the `OsEntropy` adapter in `pqauth-crypto` (see `spec/09-assurance.html`).
 - Put the name of the decision record in the name of the test. Example: `ses_5_step_up_must_match_the_route`.
 - A `.sql` file and the test of its repository function come in the same change.
 - In a report, show the command that you ran and its result. Do not say that tests pass if you did not run them.
