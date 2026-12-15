@@ -1,0 +1,226 @@
+//! `TwoFactorStore` in memory (TFA-3, TFA-4, TFA-8).
+
+use pqauth_core::ports::BoxFuture;
+use pqauth_core::store::StoreError;
+use pqauth_crypto::mac::Tag;
+use pqauth_two_factor::store::{NewRecoveryCode, StoredTotp, TotpStatus, TwoFactorStore};
+use pqauth_types::{Timestamp, UserId};
+
+use super::{MemoryStore, State, ready};
+
+/// A row of the table `pqauth_recovery_codes`.
+#[derive(Debug)]
+pub(super) struct RecoveryRow {
+    pub(super) user_id: UserId,
+    mac_version: u32,
+    mac: [u8; 32],
+    used_at: Option<Timestamp>,
+}
+
+/// Replaces the codes of `user` with `codes`, or writes nothing for a duplicate MAC or
+/// identifier (STO-3).
+fn replace_codes(
+    state: &mut State,
+    user: UserId,
+    codes: &[NewRecoveryCode],
+) -> Result<(), StoreError> {
+    let mut kept: Vec<_> = state
+        .recovery_codes
+        .iter()
+        .filter(|(_, row)| row.user_id != user)
+        .map(|(id, row)| (*id, (row.mac_version, row.mac)))
+        .collect();
+    for code in codes {
+        let key = (code.mac.version(), *code.mac.as_bytes());
+        if kept.iter().any(|(id, mac)| *id == code.id || *mac == key) {
+            return Err(StoreError::Constraint);
+        }
+        kept.push((code.id, key));
+    }
+    state.recovery_codes.retain(|_, row| row.user_id != user);
+    for code in codes {
+        state.recovery_codes.insert(
+            code.id,
+            RecoveryRow {
+                user_id: user,
+                mac_version: code.mac.version(),
+                mac: *code.mac.as_bytes(),
+                used_at: None,
+            },
+        );
+    }
+    Ok(())
+}
+
+fn unused(state: &State, user: UserId) -> u32 {
+    let count = state
+        .recovery_codes
+        .values()
+        .filter(|row| row.user_id == user && row.used_at.is_none())
+        .count();
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+fn active(state: &State, user: UserId) -> bool {
+    state
+        .totp
+        .get(&user)
+        .is_some_and(|totp| totp.status == TotpStatus::Active)
+}
+
+impl TwoFactorStore for MemoryStore {
+    fn find_totp(&self, user: UserId) -> BoxFuture<'_, Result<Option<StoredTotp>, StoreError>> {
+        let state = self.lock();
+        let found = state
+            .live_user(user)
+            .and_then(|_| state.totp.get(&user).cloned());
+        ready(Ok(found))
+    }
+
+    fn write_pending_totp<'a>(
+        &'a self,
+        totp: &'a StoredTotp,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        if !state.users.contains_key(&totp.user_id) {
+            return ready(Err(StoreError::Constraint));
+        }
+        if active(&state, totp.user_id) {
+            return ready(Ok(false));
+        }
+        state.totp.insert(totp.user_id, totp.clone());
+        ready(Ok(true))
+    }
+
+    fn activate_totp<'a>(
+        &'a self,
+        examined: &'a StoredTotp,
+        step: u64,
+        now: Timestamp,
+        created_after: Timestamp,
+        codes: &'a [NewRecoveryCode],
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let user = examined.user_id;
+        let mut state = self.lock();
+        let pending = state.totp.get(&user).is_some_and(|totp| {
+            totp.status == TotpStatus::Pending
+                && totp.enrollment == examined.enrollment
+                && totp.created_at > created_after
+        });
+        if !pending {
+            return ready(Ok(false));
+        }
+        if let Err(error) = replace_codes(&mut state, user, codes) {
+            return ready(Err(error));
+        }
+        if let Some(totp) = state.totp.get_mut(&user) {
+            totp.secret = examined.secret.clone();
+            totp.status = TotpStatus::Active;
+            totp.last_step = Some(step);
+            totp.confirmed_at = Some(now);
+        }
+        ready(Ok(true))
+    }
+
+    fn accept_totp_step<'a>(
+        &'a self,
+        examined: &'a StoredTotp,
+        step: u64,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let user = examined.user_id;
+        let mut state = self.lock();
+        if state.live_user(user).is_none() {
+            return ready(Ok(false));
+        }
+        let Some(totp) = state.totp.get_mut(&user) else {
+            return ready(Ok(false));
+        };
+        let accepted = totp.status == TotpStatus::Active
+            && totp.enrollment == examined.enrollment
+            && totp.last_step.is_none_or(|last| last < step);
+        if accepted {
+            // CRY-3: a secret under a newer key version stays.
+            if totp.secret.key_version() <= examined.secret.key_version() {
+                totp.secret = examined.secret.clone();
+            }
+            totp.last_step = Some(step);
+        }
+        ready(Ok(accepted))
+    }
+
+    fn delete_totp(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let was_active = active(&state, user);
+        state.totp.remove(&user);
+        state.recovery_codes.retain(|_, row| row.user_id != user);
+        ready(Ok(was_active))
+    }
+
+    fn replace_recovery_codes<'a>(
+        &'a self,
+        user: UserId,
+        codes: &'a [NewRecoveryCode],
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        if !active(&state, user) {
+            return ready(Ok(false));
+        }
+        ready(replace_codes(&mut state, user, codes).map(|()| true))
+    }
+
+    fn use_recovery_code<'a>(
+        &'a self,
+        user: UserId,
+        mac: &'a Tag,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<u32>, StoreError>> {
+        let mut state = self.lock();
+        if state.live_user(user).is_none() {
+            return ready(Ok(None));
+        }
+        let row = state.recovery_codes.values_mut().find(|row| {
+            row.user_id == user
+                && row.used_at.is_none()
+                && row.mac_version == mac.version()
+                && row.mac == *mac.as_bytes()
+        });
+        let Some(row) = row else {
+            return ready(Ok(None));
+        };
+        row.used_at = Some(now);
+        ready(Ok(Some(unused(&state, user))))
+    }
+
+    fn count_recovery_codes(&self, user: UserId) -> BoxFuture<'_, Result<u32, StoreError>> {
+        let state = self.lock();
+        let count = if state.live_user(user).is_some() {
+            unused(&state, user)
+        } else {
+            0
+        };
+        ready(Ok(count))
+    }
+
+    fn count_totp_with_key_version(&self, version: u32) -> BoxFuture<'_, Result<u64, StoreError>> {
+        let state = self.lock();
+        let count = state
+            .totp
+            .values()
+            .filter(|totp| totp.secret.key_version() == Some(version))
+            .count();
+        ready(Ok(u64::try_from(count).unwrap_or(u64::MAX)))
+    }
+
+    fn count_recovery_codes_with_key_version(
+        &self,
+        version: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        let state = self.lock();
+        let count = state
+            .recovery_codes
+            .values()
+            .filter(|row| row.mac_version == version && row.used_at.is_none())
+            .count();
+        ready(Ok(u64::try_from(count).unwrap_or(u64::MAX)))
+    }
+}

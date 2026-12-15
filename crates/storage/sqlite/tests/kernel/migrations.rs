@@ -175,11 +175,17 @@ fn sto_7_a_new_database_and_a_database_that_got_each_migration_in_sequence_have_
         }
         let schema = describe(&at_once).await;
         assert_eq!(schema, describe(&in_sequence).await);
-        // Each set of cargo features compares its own committed file (STO-2).
-        if std::env::var_os("PQAUTH_WRITE_SCHEMA").is_some() {
+        // Each set of the cargo features `credentials` and `passwordless` compares its own
+        // committed file (STO-2). The file is the schema with the two-factor feature on. A
+        // build with that feature off has the same schema with no table of that feature.
+        let two_factor = cfg!(feature = "two-factor");
+        if two_factor && std::env::var_os("PQAUTH_WRITE_SCHEMA").is_some() {
             std::fs::write(SCHEMA_FILE, &schema).unwrap();
         }
-        let committed = std::fs::read_to_string(SCHEMA_FILE).unwrap_or_default();
+        let mut committed = std::fs::read_to_string(SCHEMA_FILE).unwrap_or_default();
+        if !two_factor {
+            committed = without_tables(&committed, &tables_of("two_factor"));
+        }
         assert_eq!(
             schema, committed,
             "the schema is not the committed file. Set PQAUTH_WRITE_SCHEMA to write it again"
@@ -291,4 +297,84 @@ fn sto_7_a_database_with_a_namespace_that_the_crate_does_not_know_is_refused() {
         );
         assert_eq!(store.migrate(now()).await, Err(unknown));
     });
+}
+
+/// Gives the names of the tables that the files of `migrations/two_factor/` create.
+#[cfg(not(feature = "two-factor"))]
+fn two_factor_tables() -> Vec<String> {
+    tables_of("two_factor")
+}
+
+/// Gives the names of the tables that the files of `migrations/{namespace}/` create.
+fn tables_of(namespace: &str) -> Vec<String> {
+    let directory = format!("{}/migrations/{namespace}", env!("CARGO_MANIFEST_DIR"));
+    let mut tables = Vec::new();
+    for file in std::fs::read_dir(directory).unwrap() {
+        let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+        for rest in text.split("CREATE TABLE ").skip(1) {
+            let name = rest.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+            tables.push(name.into_iter().next().unwrap().to_owned());
+        }
+    }
+    tables
+}
+
+#[cfg(not(feature = "two-factor"))]
+#[test]
+fn sto_2_a_store_without_the_two_factor_feature_creates_no_two_factor_table() {
+    run(async {
+        let pool = memory_pool().await;
+        SqliteStore::new(pool.clone()).migrate(now()).await.unwrap();
+        let schema = describe(&pool).await;
+        assert!(schema.contains("table pqauth_users "));
+        let tables = two_factor_tables();
+        assert!(tables.contains(&"pqauth_totp".to_owned()));
+        for table in tables {
+            assert!(!schema.contains(&format!("table {table} ")), "{table}");
+        }
+        assert!(MIGRATIONS.iter().all(|m| m.namespace != "two_factor"));
+    });
+}
+
+#[cfg(not(feature = "two-factor"))]
+#[test]
+fn sto_2_a_database_with_the_disabled_two_factor_namespace_passes_the_migration_check() {
+    run(async {
+        let pool = memory_pool().await;
+        let store = SqliteStore::new(pool.clone());
+        store.migrate(now()).await.unwrap();
+        // A build with the two-factor feature on applied this file earlier.
+        let two_factor = Migration {
+            namespace: "two_factor",
+            version: 1,
+            sql: include_str!("../../migrations/two_factor/0001_init.sql"),
+        };
+        record(&pool, "two_factor", &two_factor.checksum()).await;
+        assert_eq!(store.check().await, Ok(()));
+        assert_eq!(store.migrate(now()).await, Ok(0));
+        assert_eq!(store.check().await, Ok(()));
+    });
+}
+
+/// Removes from the schema text `schema` each table and each index of one of the tables
+/// `tables`. An item starts at a line that does not start with a space or `)`.
+fn without_tables(schema: &str, tables: &[String]) -> String {
+    let mut items: Vec<String> = Vec::new();
+    for line in schema.lines() {
+        match items.last_mut() {
+            Some(item) if line.starts_with(' ') || line.starts_with(')') => {
+                item.push_str(line);
+                item.push('\n');
+            }
+            _ => items.push(format!("{line}\n")),
+        }
+    }
+    let of_table = |item: &str| {
+        tables.iter().any(|table| {
+            item.starts_with(&format!("table {table} "))
+                || item.starts_with(&format!("index sqlite_autoindex_{table}_"))
+                || (item.starts_with("index ") && item.contains(&format!("ON {table} (")))
+        })
+    };
+    items.into_iter().filter(|item| !of_table(item)).collect()
 }

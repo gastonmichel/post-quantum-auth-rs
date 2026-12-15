@@ -91,7 +91,8 @@ impl fmt::Debug for RawInput<'_> {
 
 /// The raw reply of an operation, before the binding encodes it.
 ///
-/// The body can contain a secret. Thus the `Debug` form shows only its length (PWL-1).
+/// The body can contain a secret, for example a sign-in code, a TOTP secret or recovery
+/// codes (PWL-1, TFA-3, TFA-4). Thus the `Debug` form shows only its length.
 pub struct RawReply {
     /// The encoded output.
     pub body: Vec<u8>,

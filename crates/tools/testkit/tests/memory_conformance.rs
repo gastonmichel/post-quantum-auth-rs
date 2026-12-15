@@ -148,3 +148,25 @@ pqauth_testkit::passwordless_conformance! { harness;
     #[test] fn pwl_3_find_deleted_user_by_email_gives_only_a_deleted_user;
     #[test] fn sto_19_count_purge_counts_the_email_sign_ins_of_a_deleted_user;
 }
+
+pqauth_testkit::two_factor_conformance! { harness;
+    #[test] fn tfa_3_write_pending_totp_then_find_gives_the_same_row;
+    #[test] fn tfa_3_write_pending_totp_replaces_only_a_pending_factor;
+    #[test] fn tfa_3_activate_totp_needs_a_pending_factor_that_did_not_expire;
+    #[test] fn tfa_3_accept_totp_step_refuses_a_used_or_earlier_step;
+    #[test] fn tfa_3_activate_and_accept_need_the_examined_enrollment;
+    #[test] fn cry_3_activate_and_accept_write_the_sealed_secret_of_the_row;
+    #[test] fn cry_3_accept_totp_step_keeps_a_secret_under_a_newer_key_version;
+    #[test] fn cry_3_count_totp_with_key_version_counts_the_rows_of_the_version;
+    #[test] fn cry_3_count_recovery_codes_with_key_version_counts_the_unused_codes_of_the_version;
+    #[test] fn tfa_3_concurrent_accepts_of_one_step_give_one_success;
+    #[test] fn tfa_4_use_recovery_code_uses_a_code_one_time;
+    #[test] fn tfa_4_concurrent_uses_of_one_code_give_one_success;
+    #[test] fn tfa_4_replace_recovery_codes_replaces_the_set_of_an_active_factor;
+    #[test] fn sto_3_a_set_with_a_duplicate_code_writes_nothing;
+    #[test] fn tfa_4_concurrent_replacements_leave_one_set;
+    #[test] fn tfa_8_delete_totp_deletes_the_factor_and_the_codes_of_the_user;
+    #[test] fn sto_19_the_two_factor_rows_of_a_deleted_user_do_not_operate;
+    #[test] fn sto_14_deleting_the_principal_deletes_the_two_factor_rows;
+    #[test] fn sto_19_count_purge_counts_the_two_factor_rows;
+}

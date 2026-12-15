@@ -18,7 +18,10 @@ use crate::error::{AuthError, ErrorCode};
 use crate::events::{Event, EventKind, Outcome, record};
 use crate::feature::RawInput;
 use crate::kernel::{after, new_id, new_token, now, until};
-use crate::limits::limit_identifier;
+use crate::limits::{
+    check_second_factor_lock, count_second_factor_answer, count_wrong_second_factor,
+    limit_identifier,
+};
 use crate::mail::{DeviceConfirmation, OutboundEmail, RequestData};
 use crate::operation::{ClientState, IssuedSession, Reply, SessionEffect};
 use crate::session::{AuthMethod, MethodRecord, Strength};
@@ -524,8 +527,10 @@ pub fn sign_in_reply(
 /// wrong secret gives `404 not_found`, as for an unknown identifier, and does
 /// not count an attempt. Then the kernel counts one request on the limit for
 /// the user of the challenge (ARC-7). A request over the limit counts no
-/// attempt. Then a wrong answer counts one attempt (CRY-7), and a correct
-/// answer claims the challenge with one conditional update (ARC-6).
+/// attempt. Then the kernel counts the answer on the two limits of TFA-7, before
+/// the verifier examines it. A wrong answer counts one attempt on the row
+/// (CRY-7), and a correct answer claims the challenge with one conditional
+/// update (ARC-6).
 ///
 /// # Errors
 ///
@@ -596,7 +601,18 @@ pub async fn verify_challenge(
     else {
         return Err(AuthError::new(ErrorCode::ValidationFailed));
     };
+    // TFA-7: the lock of the user stops the verification. It counts no attempt.
+    check_second_factor_lock(cx, user_id).await?;
+    // TFA-7: the kernel counts the answer on the challenge and on the user before the verifier
+    // examines it. Thus answers at the same time cannot pass the two limits.
+    let window = until(now, challenge.expires_at);
+    let limit = Some((id, challenge.max_attempts, window));
+    count_second_factor_answer(cx, user_id, limit).await?;
     if let Err(error) = verifier.verify(cx, user_id, Some(id), answer).await {
+        // TFA-7: an error of the server is not a wrong answer.
+        if !count_wrong_second_factor(cx, user_id, &error).await? {
+            return Err(error);
+        }
         auth.store().count_failure(id, now).await?;
         let failed = Event::new(EventKind::ChallengeFailed(id), Outcome::Failure)
             .subject(user_id)

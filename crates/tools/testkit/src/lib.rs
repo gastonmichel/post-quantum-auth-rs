@@ -126,6 +126,31 @@ macro_rules! passwordless_conformance {
     };
 }
 
+/// Runs each case of [`conformance::TWO_FACTOR_CASES`] with `$harness` (QA-3, STO-2).
+///
+/// The harness and the list are as for [`store_conformance!`]. A generated test fails if
+/// the list does not have each case that uses the two-factor feature.
+#[macro_export]
+macro_rules! two_factor_conformance {
+    ($harness:path; $(#[test] fn $name:ident;)+) => {
+        $(
+            #[test]
+            fn $name() {
+                $harness(|store| $crate::conformance::$name(store));
+            }
+        )+
+
+        #[test]
+        fn qa_3_the_store_runs_each_case_of_the_two_factor_suite() {
+            let mut listed = vec![$(stringify!($name)),+];
+            listed.sort_unstable();
+            let mut cases = $crate::conformance::TWO_FACTOR_CASES.to_vec();
+            cases.sort_unstable();
+            assert_eq!(listed, cases);
+        }
+    };
+}
+
 /// Runs each case of [`scenarios`] with `$harness`, and checks that the list names each
 /// case (QA-4).
 ///
@@ -170,6 +195,30 @@ macro_rules! passwordless_scenarios {
             let mut listed = vec![$(stringify!($name)),+];
             listed.sort_unstable();
             let mut cases = $crate::scenarios::PASSWORDLESS_SCENARIOS.to_vec();
+            cases.sort_unstable();
+            assert_eq!(listed, cases);
+        }
+    };
+}
+
+/// Runs each case of [`scenarios::TWO_FACTOR_SCENARIOS`] with `$harness`, and checks
+/// that the list names each case (QA-4). The store must have the credentials feature and
+/// the two-factor feature.
+#[macro_export]
+macro_rules! two_factor_scenarios {
+    ($harness:path; $(#[test] fn $name:ident;)+) => {
+        $(
+            #[test]
+            fn $name() {
+                $harness(|store| $crate::scenarios::$name(store));
+            }
+        )+
+
+        #[test]
+        fn qa_4_the_store_runs_each_scenario_of_the_two_factor_feature() {
+            let mut listed = vec![$(stringify!($name)),+];
+            listed.sort_unstable();
+            let mut cases = $crate::scenarios::TWO_FACTOR_SCENARIOS.to_vec();
             cases.sort_unstable();
             assert_eq!(listed, cases);
         }

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds the active TOTP factor of a user (TFA-4). The batch that replaces the recovery\n-- codes runs it first. SQLite has one writer, and the batch takes the write lock at its\n-- start. Thus two batches of one user run one after the other.\n-- Parameters: ? the user.\nSELECT 1 AS \"active!: i64\" FROM pqauth_totp WHERE user_id = ? AND status = 'active'\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "active!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e9acf3fc5671eadca4beb5aef2634ae14745834005663e7aacdadad77f28a205"
+}

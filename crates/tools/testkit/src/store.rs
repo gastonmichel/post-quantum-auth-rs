@@ -25,6 +25,8 @@ use pqauth_types::{
 
 mod passwordless;
 
+mod two_factor;
+
 #[derive(Debug)]
 struct UserRow {
     user: User,
@@ -68,6 +70,10 @@ struct State {
     unavailable_purges: Vec<PrincipalId>,
     /// The end of the window of each counter of the table `pqauth_counters` (STO-8).
     counters: BTreeMap<String, Timestamp>,
+    /// The TOTP factor of each user (TFA-3).
+    totp: BTreeMap<UserId, pqauth_two_factor::store::StoredTotp>,
+    /// The recovery code rows (TFA-4).
+    recovery_codes: BTreeMap<pqauth_types::RecoveryCodeId, two_factor::RecoveryRow>,
 }
 
 impl State {
@@ -122,6 +128,8 @@ impl State {
         self.devices.retain(|_, device| device.user_id != user);
         self.passwords.remove(&user);
         self.email_changes.remove(&user);
+        self.totp.remove(&user);
+        self.recovery_codes.retain(|_, row| row.user_id != user);
         let challenges = &self.challenges;
         self.sign_ups
             .retain(|challenge, _| challenges.contains_key(challenge));
@@ -476,6 +484,20 @@ impl UserStore for MemoryStore {
             (
                 "pqauth_pending_email_changes",
                 count(usize::from(state.email_changes.contains_key(&id))),
+            ),
+            (
+                "pqauth_totp",
+                count(usize::from(state.totp.contains_key(&id))),
+            ),
+            (
+                "pqauth_recovery_codes",
+                count(
+                    state
+                        .recovery_codes
+                        .values()
+                        .filter(|row| row.user_id == id)
+                        .count(),
+                ),
             ),
         ];
         ready(Ok(Some(

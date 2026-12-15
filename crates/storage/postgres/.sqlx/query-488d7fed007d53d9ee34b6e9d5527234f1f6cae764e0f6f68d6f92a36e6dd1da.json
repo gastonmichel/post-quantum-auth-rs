@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes a recovery code that is not used (TFA-4).\n-- Parameters: $1 the identifier, $2 the user, $3 the key version of the MAC, $4 the MAC,\n-- $5 created_at.\nINSERT INTO pqauth_recovery_codes (id, user_id, mac_key_version, mac, created_at, used_at)\nVALUES ($1, $2, $3, $4, $5, NULL)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Bytea",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "488d7fed007d53d9ee34b6e9d5527234f1f6cae764e0f6f68d6f92a36e6dd1da"
+}

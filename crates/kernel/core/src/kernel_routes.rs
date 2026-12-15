@@ -83,6 +83,10 @@ const VERIFY_ERRORS: &[ErrorCode] = &[
     ErrorCode::InvalidToken,
     ErrorCode::ValidationFailed,
     ErrorCode::HandoffRequired,
+    ErrorCode::InvalidCredentials,
+    ErrorCode::RateLimited,
+    // ARC-8: a hook of the new session can fail.
+    ErrorCode::HookUnavailable,
 ];
 
 /// The kernel routes (the HTTP API page). The verify route checks the binding secret itself (API-7).
@@ -161,6 +165,7 @@ pub static KERNEL_ROUTES: [Route; 10] = [
                     ErrorCode::Unauthenticated,
                     ErrorCode::ValidationFailed,
                     ErrorCode::InvalidCredentials,
+                    ErrorCode::RateLimited,
                 ],
             )
             .issues_session()
@@ -205,6 +210,18 @@ mod tests {
             .iter()
             .find(|route| route.method == method && route.path == path)
             .unwrap()
+    }
+
+    #[test]
+    fn tfa_7_the_routes_that_call_a_verifier_declare_the_lock_and_a_wrong_answer() {
+        for path in ["/v1/challenges/{id}/verify", "/v1/reauthenticate"] {
+            let doc = (find(Method::Post, path).describe)();
+            assert!(doc.errors.contains(&ErrorCode::RateLimited), "{path}");
+            assert!(
+                doc.errors.contains(&ErrorCode::InvalidCredentials),
+                "{path}"
+            );
+        }
     }
 
     #[test]

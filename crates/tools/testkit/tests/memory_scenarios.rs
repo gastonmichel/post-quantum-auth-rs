@@ -1,5 +1,5 @@
-//! The scenarios of the credentials feature and of the passwordless feature on the store in
-//! memory (QA-4).
+//! The scenarios of the credentials feature, of the passwordless feature and of the
+//! two-factor feature on the store in memory (QA-4).
 
 use core::future::Future;
 use core::pin::pin;
@@ -29,4 +29,14 @@ pqauth_testkit::passwordless_scenarios! { harness;
     #[test] fn pwl_1_scenario_the_link_signs_in_a_known_user;
     #[test] fn pwl_1_scenario_a_new_request_closes_the_earlier_link;
     #[test] fn pwl_3_scenario_the_code_signs_up_a_new_user;
+}
+
+pqauth_testkit::two_factor_scenarios! { harness;
+    #[test] fn tfa_3_scenario_sign_in_with_a_password_and_a_totp_code;
+    #[test] fn tfa_4_scenario_sign_in_with_a_password_and_a_recovery_code;
+    #[test] fn tfa_1_scenario_a_password_reset_ends_the_pending_challenge;
+    #[test] fn tfa_1_scenario_a_deny_ends_the_pending_challenge;
+    #[test] fn tfa_7_scenario_a_deny_of_a_pending_confirmation_keeps_a_different_challenge;
+    #[test] fn tfa_1_scenario_a_deletion_ends_the_pending_challenge;
+    #[test] fn tfa_1_scenario_an_email_change_ends_the_pending_challenge;
 }

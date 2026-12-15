@@ -18,6 +18,7 @@ pub fn migration_directories(workspace: &Path) -> Vec<PathBuf> {
         workspace.join("crates/storage/sqlite/migrations/kernel"),
         workspace.join("crates/storage/sqlite/migrations/credentials"),
         workspace.join("crates/storage/sqlite/migrations/passwordless"),
+        workspace.join("crates/storage/sqlite/migrations/two_factor"),
     ]
 }
 
@@ -91,6 +92,7 @@ mod tests {
                 PathBuf::from("/w/crates/storage/sqlite/migrations/kernel"),
                 PathBuf::from("/w/crates/storage/sqlite/migrations/credentials"),
                 PathBuf::from("/w/crates/storage/sqlite/migrations/passwordless"),
+                PathBuf::from("/w/crates/storage/sqlite/migrations/two_factor"),
             ]
         );
     }

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the TOTP rows with one key version, for auth keys status (CRY-3, PLT-3).\n-- Each row counts: pending or active, and also the row of a deleted user until the purge.\n-- Parameters: ? the root key version of the seal.\nSELECT count(*) AS \"totp!: i64\" FROM pqauth_totp WHERE sealed_key_version = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "totp!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "82140f5885040116f607d9695a6eb674284000a09ae91132778891d0ecc8ace1"
+}

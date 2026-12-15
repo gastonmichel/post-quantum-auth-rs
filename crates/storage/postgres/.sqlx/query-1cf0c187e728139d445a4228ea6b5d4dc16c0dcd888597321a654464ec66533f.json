@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the unused recovery codes of a user whose principal is not deleted (TFA-4,\n-- STO-19).\n-- Parameters: $1 the user.\nSELECT count(*) AS \"codes!\"\nFROM pqauth_recovery_codes AS c\nJOIN pqauth_principals AS pr ON pr.id = c.user_id\nWHERE c.user_id = $1 AND c.used_at IS NULL AND pr.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "codes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "1cf0c187e728139d445a4228ea6b5d4dc16c0dcd888597321a654464ec66533f"
+}

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the TOTP rows with one key version, for auth keys status (CRY-3, PLT-3).\n-- Each row counts: pending or active, and also the row of a deleted user until the purge.\n-- Parameters: $1 the root key version of the seal.\nSELECT count(*) AS \"totp!\" FROM pqauth_totp WHERE sealed_key_version = $1\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "totp!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "52d428bf5d1cad7619e100b7da08c10497b0420cc5d8726cf364ebaa1c982e59"
+}

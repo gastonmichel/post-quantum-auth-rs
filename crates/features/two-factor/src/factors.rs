@@ -1,0 +1,274 @@
+//! The contracts of the feature with the kernel (ARC-5, TFA-1, TFA-8): the sign-in gate,
+//! the verifiers of a TOTP code and of a recovery code, and the value "the user has a
+//! second factor". This module also makes and examines the recovery codes (TFA-4).
+
+use std::sync::Arc;
+
+use pqauth_core::contracts::{
+    Authenticated, FactorKind, FactorVerifier, GateDecision, SecondFactorStatus, SignInGate,
+};
+use pqauth_core::feature::RawInput;
+use pqauth_core::mail::{OutboundEmail, RecoveryCodeUsed};
+use pqauth_core::ports::BoxFuture;
+use pqauth_core::{Auth, AuthError, Cx, ErrorCode};
+use pqauth_crypto::mac::{self, MacPurpose, Tag};
+use pqauth_crypto::seal::{self, SealPurpose};
+use pqauth_types::{ChallengeId, MessageId, RecoveryCodeId, Secret, Timestamp, UserId};
+use serde::Deserialize;
+use zeroize::Zeroizing;
+
+use crate::store::{NewRecoveryCode, StoredTotp, TotpStatus, TwoFactorStore};
+use crate::support::{SecretText, internal, new_id, now, request_data, send_mail};
+use crate::{recovery, totp};
+
+/// The gate: a user with an active factor must answer a TOTP code or a recovery code (TFA-1).
+pub(crate) struct Gate {
+    pub(crate) store: Arc<dyn TwoFactorStore>,
+}
+
+impl SignInGate for Gate {
+    fn check<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        attempt: &'a Authenticated,
+    ) -> BoxFuture<'a, Result<GateDecision, AuthError>> {
+        Box::pin(async move {
+            if active(self.store.as_ref(), attempt.user_id).await? {
+                Ok(GateDecision::Challenge(vec![
+                    FactorKind::Totp,
+                    FactorKind::RecoveryCode,
+                ]))
+            } else {
+                Ok(GateDecision::Permit)
+            }
+        })
+    }
+}
+
+/// The verifier of a TOTP code (TFA-3).
+pub(crate) struct TotpVerifier {
+    pub(crate) store: Arc<dyn TwoFactorStore>,
+}
+
+impl FactorVerifier for TotpVerifier {
+    fn kind(&self) -> FactorKind {
+        FactorKind::Totp
+    }
+
+    fn verify<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+        _challenge: Option<ChallengeId>,
+        answer: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<(), AuthError>> {
+        Box::pin(async move {
+            let code = answer_code(answer)?;
+            let auth = cx.auth();
+            let Some(stored) = self.store.find_totp(user).await? else {
+                return Err(wrong());
+            };
+            if stored.status != TotpStatus::Active {
+                return Err(wrong());
+            }
+            let key = open_secret(auth, &stored)?;
+            let step = totp::step_at(unix_seconds(now(auth)?)?);
+            let step = totp::matching_step(key.expose_secret(), step, code.0.expose_secret())
+                .ok_or_else(wrong)?;
+            // TFA-3: the conditional update accepts each step one time only, and only for the
+            // enrollment that the server examined. CRY-3: it writes the secret sealed again.
+            let row = resealed(auth, &stored, &key)?;
+            if self.store.accept_totp_step(&row, step).await? {
+                Ok(())
+            } else {
+                Err(wrong())
+            }
+        })
+    }
+}
+
+/// The verifier of a recovery code (TFA-4).
+pub(crate) struct RecoveryCodeVerifier {
+    pub(crate) store: Arc<dyn TwoFactorStore>,
+}
+
+impl FactorVerifier for RecoveryCodeVerifier {
+    fn kind(&self) -> FactorKind {
+        FactorKind::RecoveryCode
+    }
+
+    fn verify<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+        _challenge: Option<ChallengeId>,
+        answer: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<(), AuthError>> {
+        Box::pin(async move {
+            let code = answer_code(answer)?;
+            let canonical = recovery::canonical(code.0.expose_secret()).ok_or_else(wrong)?;
+            let auth = cx.auth();
+            let ring = auth.keyring();
+            // CRY-3: a code keeps the key version of its MAC. Thus the server tries each version.
+            for version in ring.versions() {
+                let mac = recovery_mac(auth, version, user, &canonical)?;
+                // The store sets `used_at` only for an unused code, with a new read of the clock.
+                let at = now(auth)?;
+                if let Some(remaining) = self.store.use_recovery_code(user, &mac, at).await? {
+                    // TFA-3: the code is used. A failed notice does not fail the answer
+                    // (ARC-11: a notice has no delivery guarantee).
+                    let _ = notify_use(cx, user, remaining, at).await;
+                    return Ok(());
+                }
+            }
+            Err(wrong())
+        })
+    }
+}
+
+/// The value "the user has a second factor" (TFA-8).
+pub(crate) struct Status {
+    pub(crate) store: Arc<dyn TwoFactorStore>,
+}
+
+impl SecondFactorStatus for Status {
+    fn has_second_factor<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async move { active(self.store.as_ref(), user).await })
+    }
+}
+
+/// Gives `true` if `user` has an active TOTP factor.
+async fn active(store: &dyn TwoFactorStore, user: UserId) -> Result<bool, AuthError> {
+    let stored = store.find_totp(user).await?;
+    Ok(stored.is_some_and(|row| row.status == TotpStatus::Active))
+}
+
+/// The answer to a challenge or to a step-up: the kernel gives the complete body.
+#[derive(Deserialize)]
+struct Answer {
+    code: SecretText,
+}
+
+/// Gives the code of the answer. An answer with no code or with a code that is not text is
+/// a wrong answer.
+fn answer_code(answer: RawInput<'_>) -> Result<SecretText, AuthError> {
+    serde_json::from_slice::<Answer>(answer.body)
+        .map(|answer| answer.code)
+        .map_err(|_| wrong())
+}
+
+fn wrong() -> AuthError {
+    AuthError::new(ErrorCode::InvalidCredentials)
+}
+
+/// Opens the sealed secret of `stored`. The row of the seal is the identifier of the user.
+pub(crate) fn open_secret(auth: &Auth, stored: &StoredTotp) -> Result<Secret<Vec<u8>>, AuthError> {
+    let row = stored.user_id.to_string();
+    seal::open(
+        auth.keyring(),
+        SealPurpose::TotpSeed,
+        row.as_bytes(),
+        &stored.secret,
+    )
+    .map_err(|_| internal())
+}
+
+/// Gives `stored` with its secret `key` sealed again under the current key version, if
+/// an older version sealed it (CRY-3). The store writes the secret with the next update of
+/// the row. Thus a rotation ends for each row that the server writes.
+pub(crate) fn resealed(
+    auth: &Auth,
+    stored: &StoredTotp,
+    key: &Secret<Vec<u8>>,
+) -> Result<StoredTotp, AuthError> {
+    let mut row = stored.clone();
+    if stored.secret.key_version() == Some(auth.keyring().current_version()) {
+        return Ok(row);
+    }
+    let owner = stored.user_id.to_string();
+    row.secret = seal::seal(
+        auth.keyring(),
+        SealPurpose::TotpSeed,
+        owner.as_bytes(),
+        key.expose_secret(),
+        auth.entropy(),
+    )
+    .map_err(|_| internal())?;
+    Ok(row)
+}
+
+/// Gives the seconds since the Unix epoch of `at`.
+pub(crate) fn unix_seconds(at: Timestamp) -> Result<u64, AuthError> {
+    u64::try_from(at.unix_micros() / 1_000_000).map_err(|_| internal())
+}
+
+/// Calculates the MAC of the canonical code `canonical` of `user` under the key version
+/// `version` (TFA-4). The message is the identifier of the user and then the code. Thus a
+/// code of one user does not match a row of a different user.
+fn recovery_mac(
+    auth: &Auth,
+    version: u32,
+    user: UserId,
+    canonical: &Secret<String>,
+) -> Result<Tag, AuthError> {
+    let mut message = Zeroizing::new(user.to_string().into_bytes());
+    message.push(b':');
+    message.extend_from_slice(canonical.expose_secret().as_bytes());
+    mac::tag_at(auth.keyring(), MacPurpose::RecoveryCode, version, &message).map_err(|_| internal())
+}
+
+/// Makes a new set of recovery codes for `user` (TFA-4). Gives the codes for the response
+/// and the rows for the store. Each code has 60 bits from the entropy port.
+pub(crate) fn new_recovery_codes(
+    auth: &Auth,
+    user: UserId,
+) -> Result<(Vec<SecretText>, Vec<NewRecoveryCode>), AuthError> {
+    let at = now(auth)?;
+    let version = auth.keyring().current_version();
+    let mut codes = Vec::with_capacity(recovery::COUNT);
+    let mut rows = Vec::with_capacity(recovery::COUNT);
+    for _ in 0..recovery::COUNT {
+        let mut random = Zeroizing::new([0_u8; 8]);
+        auth.entropy()
+            .fill(random.as_mut())
+            .map_err(|_| internal())?;
+        let code = recovery::format(u64::from_be_bytes(*random));
+        let canonical = recovery::canonical(code.expose_secret()).ok_or_else(internal)?;
+        rows.push(NewRecoveryCode {
+            id: new_id(auth, at, RecoveryCodeId::new)?,
+            mac: recovery_mac(auth, version, user, &canonical)?,
+            created_at: at,
+        });
+        codes.push(SecretText(code));
+    }
+    Ok((codes, rows))
+}
+
+/// Sends the notice of a used recovery code with the count of the codes that remain (TFA-4).
+async fn notify_use(
+    cx: &Cx<'_>,
+    user: UserId,
+    remaining: u32,
+    at: Timestamp,
+) -> Result<(), AuthError> {
+    let Some(user) = cx.auth().store().find_user(user).await? else {
+        return Ok(());
+    };
+    let (Some(email), Some(_)) = (user.email, user.email_verified_at) else {
+        return Ok(());
+    };
+    let message = RecoveryCodeUsed {
+        to: email,
+        locale: cx.caller().locale.clone(),
+        message_id: new_id(cx.auth(), at, MessageId::new)?,
+        display_name: user.name,
+        remaining,
+        occurred_at: at,
+        request: request_data(cx),
+    };
+    send_mail(cx, OutboundEmail::RecoveryCodeUsed(message))
+}

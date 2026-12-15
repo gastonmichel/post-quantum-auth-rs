@@ -1606,6 +1606,7 @@ dependencies = [
  "pqauth-passwordless",
  "pqauth-store-sql",
  "pqauth-testkit",
+ "pqauth-two-factor",
  "pqauth-types",
  "sqlx",
  "time",
@@ -1633,6 +1634,7 @@ dependencies = [
  "pqauth-passwordless",
  "pqauth-store-sql",
  "pqauth-testkit",
+ "pqauth-two-factor",
  "pqauth-types",
  "sqlx",
  "tokio",
@@ -1647,8 +1649,26 @@ dependencies = [
  "pqauth-crypto",
  "pqauth-mail",
  "pqauth-passwordless",
+ "pqauth-two-factor",
  "pqauth-types",
  "serde_json",
+]
+
+[[package]]
+name = "pqauth-two-factor"
+version = "0.0.0"
+dependencies = [
+ "http 1.6.0",
+ "pqauth-codec",
+ "pqauth-core",
+ "pqauth-crypto",
+ "pqauth-http",
+ "pqauth-passwordless",
+ "pqauth-testkit",
+ "pqauth-types",
+ "serde",
+ "serde_json",
+ "zeroize",
 ]
 
 [[package]]
@@ -2781,6 +2801,7 @@ dependencies = [
  "pqauth-store-postgres",
  "pqauth-store-sqlite",
  "pqauth-testkit",
+ "pqauth-two-factor",
  "serde_json",
 ]
 

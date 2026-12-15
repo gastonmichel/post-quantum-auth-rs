@@ -1,0 +1,28 @@
+[package]
+name = "pqauth-two-factor"
+description = "TOTP as a second factor and recovery codes for pqauth."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+pqauth-core.workspace = true
+pqauth-types.workspace = true
+pqauth-crypto.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+http.workspace = true
+pqauth-codec.workspace = true
+pqauth-http = { path = "../../kernel/http" }
+# A test signs in with an email link and the second factor (TFA-1, PWL-1). A
+# dev-dependency is not an edge of the crate graph (WS-2).
+pqauth-passwordless.workspace = true
+pqauth-testkit.workspace = true
+
+[lints]
+workspace = true

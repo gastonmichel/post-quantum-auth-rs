@@ -6,6 +6,7 @@
 use pqauth_credentials::{Credentials, CredentialsConfig};
 use pqauth_passwordless::{Passwordless, PasswordlessConfig};
 use pqauth_testkit::{TestPorts, builder};
+use pqauth_two_factor::{TwoFactor, TwoFactorConfig};
 
 /// The committed document, relative to the workspace root.
 pub const FILE: &str = "openapi.json";
@@ -26,6 +27,10 @@ pub fn generate() -> Result<String, String> {
                 ))
                 .feature(Passwordless::new(
                     PasswordlessConfig::default(),
+                    ports.store.clone(),
+                ))
+                .feature(TwoFactor::new(
+                    TwoFactorConfig::default(),
                     ports.store.clone(),
                 ))
                 .build()

@@ -157,3 +157,27 @@ fn sto_19_count_purge_counts_only_the_tables_of_the_enabled_features() {
         );
     });
 }
+
+#[test]
+fn sto_19_count_purge_counts_the_two_factor_tables_only_with_the_feature() {
+    // The template of `cargo xtask test` has the tables of each feature. Thus this
+    // database gets only the migrations of this build (STO-2).
+    let database = TestDatabase::empty("sto_19_count_purge_two_factor");
+    run(async {
+        let store = PgStore::new(database.pool().await);
+        store.migrate(at(0)).await.unwrap();
+        let ada = user(1);
+        store.create_user(&ada, at(0)).await.unwrap();
+        store.delete_user(ada.id, at(1)).await.unwrap();
+
+        let plan = store.count_purge(ada.id).await.unwrap().unwrap();
+        let tables: Vec<&str> = plan.iter().map(|rows| rows.table).collect();
+        for table in ["pqauth_totp", "pqauth_recovery_codes"] {
+            assert_eq!(
+                tables.contains(&table),
+                cfg!(feature = "two-factor"),
+                "{table}"
+            );
+        }
+    });
+}
