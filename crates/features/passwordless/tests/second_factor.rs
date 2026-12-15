@@ -9,7 +9,10 @@
 
 mod world;
 
+use core::task::{Context, Poll, Waker};
 use core::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use http::Response;
 use http::header::ORIGIN;
@@ -28,23 +31,26 @@ use pqauth_core::sessions::require;
 use pqauth_core::sign_in::{CHALLENGE_COOKIE, complete_sign_in, sign_in_reply};
 use pqauth_core::step_up::step_up_methods;
 use pqauth_core::user::{User, UserStore as _};
-use pqauth_core::{Caller, Cx, ErrorCode};
+use pqauth_core::{Auth, Caller, Cx, ErrorCode};
 use pqauth_credentials::store::{CredentialStore as _, StoredPassword};
 use pqauth_credentials::{Credentials, CredentialsConfig};
 use pqauth_crypto::mac::{self, MacPurpose};
 use pqauth_crypto::password::{self, Argon2Params};
 use pqauth_crypto::token::{self, TokenKind};
-use pqauth_http::Buffered;
-use pqauth_passwordless::PasswordlessConfig;
+use pqauth_http::{AuthService, Buffered, ClientAddressSource};
 use pqauth_passwordless::second_factor::{
     RequestSignInCodeInput, request_sign_in_code, request_step_up_code,
 };
 use pqauth_passwordless::store::{PasswordlessStore as _, StoredCode};
-use pqauth_testkit::{FakeEntropy, MemoryEventSink, TestPorts, fixtures, now_or_never};
+use pqauth_passwordless::{Passwordless, PasswordlessConfig};
+use pqauth_testkit::{
+    FakeEntropy, MemoryEventSink, MemoryKeyValue, TestPorts, fixtures, now_or_never,
+};
 use pqauth_two_factor::store::TwoFactorStore as _;
 use pqauth_two_factor::{TwoFactor, TwoFactorConfig, base32, totp};
 use pqauth_types::{ChallengeId, DeviceId, Email, Secret, SessionId, Timestamp, UserId};
 use serde_json::{Value, json};
+use world::held::{Gate, Held};
 use world::hooked::{Hooked, Steps};
 use world::{Browser, Builder, World, assert_declared, declared, json, problem};
 
@@ -106,13 +112,18 @@ fn on() -> World {
 
 /// Sets limits that do not stop the requests of a test. The limits of TFA-7 stay.
 fn without_limits(builder: Builder) -> Builder {
-    builder.rate_limits(RateLimits {
+    builder.rate_limits(unlimited())
+}
+
+/// The limits of [`without_limits`].
+fn unlimited() -> RateLimits {
+    RateLimits {
         credential: Limit::new(1000, MINUTE),
         send: Limit::new(1000, MINUTE),
         identifier: Limit::new(1000, MINUTE),
         recipient: Limit::new(1000, MINUTE),
         ..RateLimits::default()
-    })
+    }
 }
 
 /// Makes the confirmation link necessary for a provider sign-in too (SES-12).
@@ -134,6 +145,38 @@ fn hooked(steps: &Steps) -> World {
             steps,
         },
     )
+}
+
+/// A world with the setting and [`without_limits`], whose kernel store has the controls of
+/// `gate`.
+fn held(gate: &Gate) -> World {
+    let ports = TestPorts::new();
+    let feature = Passwordless::new(enabled(PasswordlessConfig::default()), ports.store.clone());
+    let auth = Auth::builder_unchecked()
+        .base_url(fixtures::BASE_URL)
+        .unwrap()
+        .store(Held {
+            inner: ports.store.clone(),
+            gate: gate.clone(),
+        })
+        .keyring(fixtures::keyring())
+        .runtime(ports.runtime())
+        .entropy(ports.entropy())
+        .mailer(ports.outbox.clone())
+        .key_value(MemoryKeyValue::new(Arc::new(ports.clock.clone())))
+        .rate_limits(unlimited())
+        .feature(feature)
+        .build()
+        .unwrap();
+    let service = AuthService::builder(auth.clone())
+        .client_address(ClientAddressSource::Socket)
+        .build()
+        .unwrap();
+    World {
+        ports,
+        auth,
+        service,
+    }
 }
 
 fn later(at: Timestamp, seconds: i64) -> Timestamp {
@@ -1080,6 +1123,155 @@ fn tfa_6_tfa_7_a_step_up_code_uses_the_limits_of_a_step_up() {
     }
     let refused = reauthenticate(&world, &mut browser, &sent);
     assert_eq!(problem(&refused), code(429, "rate_limited"));
+}
+
+/// Sends one step-up for each code of `codes` at the same time. Each request starts before
+/// the store counts a wrong answer. Then each request completes. Gives the status of each one.
+fn step_ups_at_the_same_time(
+    world: &World,
+    gate: &Gate,
+    browser: &Browser,
+    codes: &[String],
+) -> Vec<u16> {
+    gate.armed.store(true, Ordering::SeqCst);
+    let mut requests: Vec<_> = codes
+        .iter()
+        .map(|code| {
+            let body = json!({ "method": "email_code", "code": code }).to_string();
+            let mut request = browser.request("/v1/reauthenticate", &body);
+            let peer = pqauth_http::PeerAddress(world::CLIENT.parse().unwrap());
+            request.extensions_mut().insert(peer);
+            Box::pin(world.service.handle(request))
+        })
+        .collect();
+    let mut context = Context::from_waker(Waker::noop());
+    let mut results = vec![None; codes.len()];
+    for _ in 0..2 {
+        for (request, result) in requests.iter_mut().zip(&mut results) {
+            if result.is_none()
+                && let Poll::Ready(response) = request.as_mut().poll(&mut context)
+            {
+                *result = Some(response.status().as_u16());
+            }
+        }
+    }
+    gate.armed.store(false, Ordering::SeqCst);
+    results.into_iter().map(Option::unwrap).collect()
+}
+
+#[test]
+fn tfa_6_tfa_7_answers_at_the_same_time_examine_at_most_five_answers_of_a_step_up_code() {
+    let gate = Gate::default();
+    let world = held(&gate);
+    let mut browser = session_with(&world, world.user(1), 1, AuthMethod::Password);
+    let sent = step_up_code(&world, &mut browser);
+    let wrong = vec![other_than(&sent); 9];
+    let results = step_ups_at_the_same_time(&world, &gate, &browser, &wrong);
+    assert_eq!(results, [401; 9]);
+    assert_eq!(gate.failures.load(Ordering::SeqCst), 5);
+}
+
+#[test]
+fn tfa_6_tfa_7_the_server_refuses_a_correct_sixth_answer_at_the_same_time() {
+    let gate = Gate::default();
+    let world = held(&gate);
+    let mut browser = session_with(&world, world.user(1), 1, AuthMethod::Password);
+    let sent = step_up_code(&world, &mut browser);
+    let mut answers = vec![other_than(&sent); 5];
+    answers.push(sent);
+    let results = step_ups_at_the_same_time(&world, &gate, &browser, &answers);
+    assert_eq!(results, [401; 6]);
+    assert!(!satisfies(&world, &browser, Requirement::FreshSecondFactor));
+}
+
+#[test]
+fn tfa_6_tfa_7_the_server_accepts_a_correct_fifth_answer_at_the_same_time() {
+    let gate = Gate::default();
+    let world = held(&gate);
+    let mut browser = session_with(&world, world.user(1), 1, AuthMethod::Password);
+    let sent = step_up_code(&world, &mut browser);
+    let mut answers = vec![other_than(&sent); 4];
+    answers.push(sent.clone());
+    // The server refuses the sixth answer, and the code stays open for the fifth one.
+    answers.push(sent);
+    let results = step_ups_at_the_same_time(&world, &gate, &browser, &answers);
+    assert_eq!(results, [401, 401, 401, 401, 200, 401]);
+}
+
+#[test]
+fn tfa_6_tfa_7_a_new_step_up_code_has_its_own_counter_and_the_user_keeps_one_counter() {
+    let world = world_with(enabled, without_limits);
+    let (user, _) = password_user(&world);
+    let mut browser = session_with(&world, user, 1, AuthMethod::Password);
+    let wrong = code(401, "invalid_credentials");
+    let first = step_up_code(&world, &mut browser);
+    for _ in 0..5 {
+        let refused = reauthenticate(&world, &mut browser, &other_than(&first));
+        assert_eq!(problem(&refused), wrong);
+    }
+    let second = step_up_code(&world, &mut browser);
+    for _ in 0..4 {
+        let refused = reauthenticate(&world, &mut browser, &other_than(&second));
+        assert_eq!(problem(&refused), wrong);
+    }
+    // The fifth answer of the new code is the tenth answer of the user.
+    let accepted = reauthenticate(&world, &mut browser, &second);
+    assert_eq!(accepted.status(), 200);
+    let third = step_up_code(&world, &mut browser);
+    let refused = reauthenticate(&world, &mut browser, &third);
+    assert_eq!(problem(&refused), code(429, "rate_limited"));
+}
+
+#[test]
+fn tfa_6_tfa_7_an_answer_that_is_not_six_digits_counts_for_a_sign_in_and_for_a_step_up() {
+    let malformed = [
+        json!({ "method": "email_code", "code": "12345" }),
+        json!({ "method": "email_code", "code": "12345a" }),
+        json!({ "method": "email_code", "code": "" }),
+        json!({ "method": "email_code", "code": 123_456 }),
+        json!({ "method": "email_code" }),
+    ];
+    let wrong = code(401, "invalid_credentials");
+
+    let world = world_with(enabled, without_limits);
+    let (_, mut browser) = password_user(&world);
+    let id = challenge_of(&sign_in(&world, &mut browser, 1));
+    let sent = new_code(&world, &mut browser, &id);
+    let path = format!("/v1/challenges/{id}/verify");
+    for body in &malformed {
+        let refused = browser.post(&world, &path, &body.to_string());
+        assert_eq!(problem(&refused), wrong, "{body}");
+    }
+    let closed = answer(&world, &mut browser, &id, &sent);
+    assert_eq!(problem(&closed), code(410, "challenge_consumed"));
+
+    let world = world_with(enabled, without_limits);
+    let (user, _) = password_user(&world);
+    let mut browser = session_with(&world, user, 1, AuthMethod::Password);
+    let sent = step_up_code(&world, &mut browser);
+    for body in &malformed {
+        let refused = browser.post(&world, "/v1/reauthenticate", &body.to_string());
+        assert_eq!(problem(&refused), wrong, "{body}");
+    }
+    let closed = reauthenticate(&world, &mut browser, &sent);
+    assert_eq!(problem(&closed), wrong);
+}
+
+#[test]
+fn tfa_6_tfa_7_a_server_error_uses_an_answer_of_a_step_up_code_and_is_not_a_wrong_answer() {
+    let gate = Gate::default();
+    let world = held(&gate);
+    let mut browser = session_with(&world, world.user(1), 1, AuthMethod::Password);
+    let sent = step_up_code(&world, &mut browser);
+    gate.down.store(true, Ordering::SeqCst);
+    for _ in 0..5 {
+        let failed = reauthenticate(&world, &mut browser, &sent);
+        assert!(failed.status().is_server_error(), "{}", json(&failed));
+    }
+    gate.down.store(false, Ordering::SeqCst);
+    assert_eq!(gate.failures.load(Ordering::SeqCst), 0);
+    let refused = reauthenticate(&world, &mut browser, &sent);
+    assert_eq!(problem(&refused), code(401, "invalid_credentials"));
 }
 
 #[test]

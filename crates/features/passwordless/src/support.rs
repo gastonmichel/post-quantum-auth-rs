@@ -33,6 +33,12 @@ pub(crate) fn after(at: Timestamp, by: Duration) -> Result<Timestamp, AuthError>
     Timestamp::from_unix_micros(micros).map_err(|_| internal())
 }
 
+/// Gives the duration from `from` to `to`, or zero if `to` is not after `from`.
+pub(crate) fn until(from: Timestamp, to: Timestamp) -> Duration {
+    let micros = to.unix_micros().saturating_sub(from.unix_micros());
+    Duration::from_micros(u64::try_from(micros).unwrap_or(0))
+}
+
 /// Makes a new identifier from the clock port and the entropy port (STO-5).
 pub(crate) fn new_id<T>(
     auth: &Auth,

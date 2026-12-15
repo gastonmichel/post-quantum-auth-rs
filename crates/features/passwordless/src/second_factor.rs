@@ -26,7 +26,7 @@ use pqauth_core::sessions::{email_code_is_second_factor, find_session};
 use pqauth_core::sign_in::skips_second_factor;
 use pqauth_core::step_up::step_up_methods;
 use pqauth_core::user::User;
-use pqauth_core::{AuthError, Cx, ErrorCode};
+use pqauth_core::{AuthError, Cx, ErrorCategory, ErrorCode};
 use pqauth_crypto::mac::{self, MacPurpose};
 use pqauth_types::{ChallengeId, Email, MessageId, Timestamp, UserId};
 use serde::{Deserialize, Serialize};
@@ -36,7 +36,7 @@ use crate::email::{MAX_CODE_ATTEMPTS, RequestStatus, check_open};
 use crate::store::{PasswordlessStore, StoredCode};
 use crate::support::{
     CodeUse, SecretText, after, digest_matches, internal, is_code, new_code, new_id, now,
-    second_factor_message, send_mail,
+    second_factor_message, send_mail, until,
 };
 
 /// Gives the address of `user` if it is verified.
@@ -111,15 +111,41 @@ fn matches(
     Ok(correct && same_address && stored.expires_at > at)
 }
 
+/// Examines the answer `body` of `user` for the code `stored` of the challenge `id` (TFA-6).
+///
+/// The caller counts the answer before this call, also an answer that is not six digits
+/// (TFA-7).
+async fn examine(
+    cx: &Cx<'_>,
+    user: UserId,
+    id: (CodeUse, ChallengeId),
+    stored: &StoredCode,
+    body: &[u8],
+) -> Result<(), AuthError> {
+    let answer: Answer = serde_json::from_slice(body).map_err(|_| wrong())?;
+    let code = answer.code.0.expose_secret();
+    // TFA-6: the user can enable TOTP after the request of the code.
+    if !is_code(code) || has_second_factor(cx, user).await? {
+        return Err(wrong());
+    }
+    let found = cx.auth().store().find_user(user).await?;
+    let address = found.as_ref().and_then(verified).ok_or_else(wrong)?;
+    if matches(cx, id, stored, address, code, now(cx.auth())?)? {
+        Ok(())
+    } else {
+        Err(wrong())
+    }
+}
+
 impl CodeVerifier {
     /// Examines a code for the session of the request. The code is single-use: the function
-    /// claims its challenge. The fifth wrong code closes the challenge (CRY-7).
+    /// claims its challenge. The server examines a maximum of five answers of one code, and the
+    /// fifth wrong code closes the challenge (TFA-7, CRY-7).
     async fn verify_step_up(
         &self,
         cx: &Cx<'_>,
         user: UserId,
-        address: &Email,
-        code: &str,
+        body: &[u8],
     ) -> Result<(), AuthError> {
         let session = cx.session().ok_or_else(wrong)?.session.id;
         let found = self.store.find_step_up_code(session).await?;
@@ -128,11 +154,21 @@ impl CodeVerifier {
         if challenge.user_id != Some(user) || check_open(&challenge, at).is_err() {
             return Err(wrong());
         }
+        // TFA-7: the count comes before the examination. Thus answers at the same time cannot
+        // pass the limit. An answer over the limit does not close the challenge, because the
+        // fifth answer can be correct.
+        let window = until(at, challenge.expires_at);
+        limits::count_challenge_answer(cx, challenge.id, challenge.max_attempts, window)
+            .await
+            .map_err(|_| wrong())?;
         let store = cx.auth().store();
         let id = (CodeUse::StepUp, challenge.id);
-        if !matches(cx, id, &stored, address, code, at)? {
-            store.count_failure(challenge.id, at).await?;
-            return Err(wrong());
+        if let Err(error) = examine(cx, user, id, &stored, body).await {
+            // TFA-7: an error of the server is not a wrong answer.
+            if error.category() != ErrorCategory::Internal {
+                store.count_failure(challenge.id, at).await?;
+            }
+            return Err(error);
         }
         if store.claim_challenge(challenge.id, at).await? {
             Ok(())
@@ -155,25 +191,12 @@ impl FactorVerifier for CodeVerifier {
         answer: RawInput<'a>,
     ) -> BoxFuture<'a, Result<(), AuthError>> {
         Box::pin(async move {
-            let answer: Answer = serde_json::from_slice(answer.body).map_err(|_| wrong())?;
-            let code = answer.code.0.expose_secret();
-            // TFA-6: the user can enable TOTP after the request of the code.
-            if !is_code(code) || has_second_factor(cx, user).await? {
-                return Err(wrong());
-            }
-            let found = cx.auth().store().find_user(user).await?;
-            let address = found.as_ref().and_then(verified).ok_or_else(wrong)?;
             let Some(id) = challenge else {
-                return self.verify_step_up(cx, user, address, code).await;
+                return self.verify_step_up(cx, user, answer.body).await;
             };
             // The kernel counts the answer and claims the challenge (TFA-7, ARC-6).
             let stored = self.store.find_sign_in_code(id).await?.ok_or_else(wrong)?;
-            let at = now(cx.auth())?;
-            if matches(cx, (CodeUse::SignIn, id), &stored, address, code, at)? {
-                Ok(())
-            } else {
-                Err(wrong())
-            }
+            examine(cx, user, (CodeUse::SignIn, id), &stored, answer.body).await
         })
     }
 
