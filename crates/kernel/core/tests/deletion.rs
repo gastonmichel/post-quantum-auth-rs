@@ -543,7 +543,7 @@ fn plt_2_the_events_of_set_email_have_the_actor_system() {
 fn crd_6_set_email_sends_the_notices_to_the_address_that_its_write_replaced() {
     use std::sync::Arc;
     let ports = TestPorts::new();
-    let auth = pqauth_core::Auth::builder()
+    let auth = pqauth_core::Auth::builder_unchecked()
         .base_url(fixtures::BASE_URL)
         .unwrap()
         .store(middle_write::MiddleWrite(ports.store.clone()))

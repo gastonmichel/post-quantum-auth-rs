@@ -18,7 +18,7 @@ use pqauth_core::session::{AuthMethod, Strength};
 use pqauth_core::sign_in::{SignInOutcome, complete_sign_in};
 use pqauth_core::user::User;
 use pqauth_core::{Auth, AuthBuilder, AuthError, BaseUrl, Caller, Cx, WithStore};
-use pqauth_testkit::{TestPorts, fixtures, now_or_never};
+use pqauth_testkit::{MemoryStore, TestPorts, fixtures, now_or_never};
 use pqauth_types::ChallengeId;
 use pqauth_types::{Email, Secret, Timestamp, UserId};
 
@@ -34,7 +34,9 @@ impl World {
     }
 
     pub fn with(
-        configure: impl FnOnce(AuthBuilder<BaseUrl, WithStore>) -> AuthBuilder<BaseUrl, WithStore>,
+        configure: impl FnOnce(
+            AuthBuilder<BaseUrl, WithStore<MemoryStore>>,
+        ) -> AuthBuilder<BaseUrl, WithStore<MemoryStore>>,
     ) -> Self {
         Self::with_ports(TestPorts::new(), configure)
     }
@@ -42,7 +44,9 @@ impl World {
     /// Makes a world with the fake ports `ports`. Two worlds with the same ports act as two instances.
     pub fn with_ports(
         ports: TestPorts,
-        configure: impl FnOnce(AuthBuilder<BaseUrl, WithStore>) -> AuthBuilder<BaseUrl, WithStore>,
+        configure: impl FnOnce(
+            AuthBuilder<BaseUrl, WithStore<MemoryStore>>,
+        ) -> AuthBuilder<BaseUrl, WithStore<MemoryStore>>,
     ) -> Self {
         let auth = configure(pqauth_testkit::builder(&ports).unwrap())
             .build()

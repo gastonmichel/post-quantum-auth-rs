@@ -74,7 +74,7 @@ fn adp_6_the_blocking_port_survives_a_job_that_panics() {
 
 #[test]
 fn arc_10_the_tokio_runtime_gives_the_entropy_source_to_the_builder() {
-    let auth = pqauth_core::Auth::builder()
+    let auth = pqauth_core::Auth::builder_unchecked()
         .base_url(fixtures::BASE_URL)
         .unwrap()
         .store(MemoryStore::new())

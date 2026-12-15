@@ -1,0 +1,96 @@
+//! A compile test of the facade paths (WS-3, ARC-10).
+//!
+//! An application uses only the facade. This test names the main paths of ARC-10
+//! and WS-3 through `pqauth` only. If a path is missing, the test does not compile.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use pqauth::breach::BreachChecker;
+use pqauth::events::EventSink;
+use pqauth::hooks::Hooks;
+use pqauth::limits::RateLimits;
+use pqauth::mail::Mailer;
+use pqauth::ports::{Clock, Duration, Entropy, HttpClient, KeyValue};
+use pqauth::session::SessionConfig;
+use pqauth::store::{StoreError, TokenDigest};
+use pqauth::users::SignUpMode;
+use pqauth::{
+    Auth, AuthBuilder, AuthError, BaseUrl, ConfigError, ConfigProblem, ConfigWarning, ErrorCode,
+    Keyring, NoBaseUrl, NoStore, RootKey, Runtime, SIGN_IN_FEATURES, SqlCounters, Store, WithStore,
+};
+
+/// Names each port trait, to show that the path exists.
+#[allow(dead_code, reason = "the type only names the traits")]
+type Ports = (
+    Box<dyn BreachChecker>,
+    Box<dyn EventSink>,
+    Box<dyn Hooks>,
+    Box<dyn Mailer>,
+    Box<dyn Clock>,
+    Box<dyn Entropy>,
+    Box<dyn HttpClient>,
+    Box<dyn KeyValue>,
+    Box<dyn Runtime>,
+    Box<dyn SqlCounters>,
+    Box<dyn Store>,
+);
+
+/// Names each type of the builder and of its configuration.
+#[allow(dead_code, reason = "the type only names the types")]
+type Configuration = (
+    AuthBuilder<NoBaseUrl, NoStore>,
+    AuthBuilder<BaseUrl, WithStore<()>>,
+    Auth,
+    ConfigError,
+    ConfigWarning,
+    Keyring,
+    RootKey,
+    RateLimits,
+    SessionConfig,
+    SignUpMode,
+    Duration,
+    TokenDigest,
+);
+
+/// Names the trait of the method `credentials`, in the crate root and in the prelude (ARC-4).
+#[cfg(feature = "credentials")]
+#[allow(dead_code, reason = "the function only names the trait")]
+fn credentials_method<B: pqauth::CredentialsExt + pqauth::prelude::CredentialsExt>() {}
+
+#[test]
+fn ws_3_the_facade_gives_the_kernel_store_items_in_pqauth_store() {
+    let error: AuthError = StoreError::Unavailable.into();
+    assert_eq!(error.code(), ErrorCode::Internal);
+    assert_eq!(SIGN_IN_FEATURES, ["credentials"]);
+    assert_ne!(
+        ConfigProblem::NoSignInMethod {
+            features: SIGN_IN_FEATURES
+        },
+        ConfigProblem::NoRootKey
+    );
+}
+
+#[cfg(feature = "credentials")]
+#[test]
+fn ws_3_the_facade_gives_the_credentials_feature_in_pqauth_credentials() {
+    let config = pqauth::credentials::CredentialsConfig::default();
+    assert!(config.argon2.memory_kib > 0);
+}
+
+#[cfg(feature = "postgres")]
+#[test]
+fn ws_3_the_facade_gives_the_postgres_store_in_pqauth_store_postgres() {
+    let migrations = pqauth::store::postgres::MIGRATIONS;
+    assert!(migrations.iter().any(|m| m.namespace == "kernel"));
+}
+
+#[cfg(feature = "sqlite")]
+#[test]
+fn ws_3_the_facade_gives_the_sqlite_store_in_pqauth_store_sqlite() {
+    let migrations = pqauth::store::sqlite::MIGRATIONS;
+    assert!(migrations.iter().any(|m| m.namespace == "kernel"));
+}

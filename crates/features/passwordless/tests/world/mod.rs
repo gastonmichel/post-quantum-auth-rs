@@ -29,7 +29,10 @@ pub const REQUEST: &str = "/v1/sign-in/email";
 /// The route that completes an email sign-in.
 pub const COMPLETE: &str = "/v1/sign-in/email/complete";
 
-pub type Builder = pqauth_core::AuthBuilder<pqauth_core::BaseUrl, pqauth_core::WithStore>;
+pub type Builder = pqauth_core::AuthBuilder<
+    pqauth_core::BaseUrl,
+    pqauth_core::WithStore<pqauth_testkit::MemoryStore>,
+>;
 
 pub struct World {
     pub ports: TestPorts,

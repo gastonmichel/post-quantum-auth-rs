@@ -36,7 +36,7 @@ async fn store() -> SqliteStore {
 
 /// An `Auth` value on `store`, with the fake ports of `ports`.
 fn auth(ports: &TestPorts, store: &SqliteStore) -> Auth {
-    Auth::builder()
+    Auth::builder_unchecked()
         .base_url(fixtures::BASE_URL)
         .unwrap()
         .store(store.clone())

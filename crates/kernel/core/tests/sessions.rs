@@ -276,7 +276,7 @@ fn ses_2_a_use_at_exactly_the_touch_interval_does_not_write_the_session() {
     use std::sync::Arc;
 
     let ports = TestPorts::new();
-    let auth = Auth::builder()
+    let auth = Auth::builder_unchecked()
         .base_url(fixtures::BASE_URL)
         .unwrap()
         .store(touch_fails::TouchFails(ports.store.clone()))

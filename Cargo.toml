@@ -75,6 +75,10 @@ pqauth-core = { path = "crates/kernel/core", version = "0.0.0" }
 pqauth-credentials = { path = "crates/features/credentials", version = "0.0.0" }
 pqauth-passwordless = { path = "crates/features/passwordless", version = "0.0.0" }
 pqauth-store-sql = { path = "crates/kernel/store-sql", version = "0.0.0" }
+# The store crates. These entries enable no cargo feature: the facade enables the SQL
+# of each feature (WS-3, STO-2).
+pqauth-store-postgres = { path = "crates/storage/postgres", version = "0.0.0" }
+pqauth-store-sqlite = { path = "crates/storage/sqlite", version = "0.0.0" }
 pqauth-mail = { path = "crates/mail/core", version = "0.0.0" }
 pqauth-testkit = { path = "crates/tools/testkit", version = "0.0.0" }
 

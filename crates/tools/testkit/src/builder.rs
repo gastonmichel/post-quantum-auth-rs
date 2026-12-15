@@ -138,13 +138,17 @@ impl Default for TestPorts {
 
 /// Gives a builder with the fixtures and the fake ports of `ports`. The test can add more items.
 ///
-/// The counter store is a [`MemoryKeyValue`] on the clock of `ports` (STO-8).
+/// The counter store is a [`MemoryKeyValue`] on the clock of `ports` (STO-8). The builder
+/// does not do the sign-in method check. Thus a test can make an `Auth` value with no
+/// feature (WS-3).
 ///
 /// # Errors
 ///
 /// Returns the error of [`AuthBuilder::base_url`]. The fixture base URL is valid.
-pub fn builder(ports: &TestPorts) -> Result<AuthBuilder<BaseUrl, WithStore>, ConfigError> {
-    Ok(Auth::builder()
+pub fn builder(
+    ports: &TestPorts,
+) -> Result<AuthBuilder<BaseUrl, WithStore<MemoryStore>>, ConfigError> {
+    Ok(Auth::builder_unchecked()
         .base_url(fixtures::BASE_URL)?
         .store(ports.store.clone())
         .keyring(fixtures::keyring())

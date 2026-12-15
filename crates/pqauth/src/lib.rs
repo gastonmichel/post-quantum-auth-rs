@@ -1,3 +1,150 @@
 //! The facade of pqauth: the builder, the cargo features and the re-exports.
 //!
-//! This crate is empty at this time.
+//! An application depends on `pqauth` and on one adapter (WS-3). This crate gives the
+//! kernel API that the application uses. Each facade feature enables one crate, and no
+//! feature is on by default. Thus `Cargo.toml` shows the full surface of pqauth:
+//!
+//! ```toml
+//! [dependencies]
+//! pqauth = { version = "0.1", features = ["credentials", "postgres"] }
+//! pqauth-axum = "0.1"
+//! pqauth-runtime-tokio = "0.1"
+//! # The application makes the pool. Add the TLS feature of sqlx here (STO-1).
+//! sqlx = { version = "0.9", default-features = false, features = ["postgres"] }
+//! ```
+//!
+//! At this time, the facade has these features. The other features of WS-3, for example
+//! `two-factor` and `tokens`, come in a later change.
+//!
+//! | Feature | Adds | Path |
+//! |---|---|---|
+//! | `credentials` | `pqauth-credentials` | `pqauth::credentials` |
+//! | `postgres` | `pqauth-store-postgres`, with the SQL of each enabled feature | `pqauth::store::postgres` |
+//! | `sqlite` | `pqauth-store-sqlite`, with the SQL of each enabled feature | `pqauth::store::sqlite` |
+//!
+//! The facade enables each feature in the selected store crate (STO-2). Thus the
+//! application lists each feature one time. pqauth has no TLS feature (STO-1).
+//!
+//! # The builder
+//!
+//! Start the builder with [`Auth::builder`] or with [`builder`]. The facade and the kernel
+//! have one [`Auth`] type and one [`AuthBuilder`] type (WS-3). The builder has one method
+//! for each feature, for example `.credentials(config)` (ARC-4). Rust does not let the
+//! facade add a method to the builder of the kernel. Thus a trait gives the method of a
+//! feature, and [`prelude`] exports each of these traits.
+//!
+//! The feature uses the store of the builder. Thus the store must implement the
+//! repository trait of the feature (STO-2):
+//!
+//! ```ignore
+//! use pqauth::prelude::*;
+//! use pqauth::credentials::CredentialsConfig;
+//! use pqauth::store::postgres::PgStore;
+//! use pqauth_runtime_tokio::TokioRuntime;
+//!
+//! let auth = pqauth::Auth::builder()
+//!     .base_url("https://app.example.com")?
+//!     .keyring(keyring)
+//!     .store(PgStore::new(pool.clone()))
+//!     .runtime(TokioRuntime::new())
+//!     .mailer(mailer)
+//!     .counters_sql(PgStore::new(pool))
+//!     .credentials(CredentialsConfig::default())
+//!     .build()?;
+//! ```
+//!
+//! `build` validates the configuration and gives all problems together (ARC-10). If no
+//! feature gives a sign-in method, `build` gives [`ConfigProblem::NoSignInMethod`] with
+//! the names of [`SIGN_IN_FEATURES`] (WS-3).
+//!
+//! A crate such as `pqauth-http` takes the same [`Auth`] value. No conversion is necessary:
+//!
+//! ```ignore
+//! let service = pqauth_http::AuthService::builder(auth).build()?;
+//! ```
+//!
+//! # What the facade does not export
+//!
+//! The facade exports the supported kernel API by name. It does not export the internal
+//! feature contract (ARC-4). The documentation does not show the method `feature` of the
+//! builder:
+//!
+//! ```compile_fail
+//! use pqauth::feature::Feature;
+//! ```
+//!
+//! The macro `described!` and its helpers are for the feature crates. The facade does
+//! not export them:
+//!
+//! ```compile_fail
+//! pqauth::__described_serde! {}
+//! ```
+
+pub use pqauth_core::{
+    Auth, AuthBuilder, AuthError, BaseUrl, BoxError, Caller, ConfigError, ConfigProblem,
+    ConfigWarning, Cx, ErrorCategory, ErrorCode, FieldError, Keyring, KeyringError, NoBaseUrl,
+    NoStore, RootKey, Runtime, SIGN_IN_FEATURES, SqlCounters, Store, Transport, WithStore,
+};
+pub use pqauth_core::{
+    breach, challenge, deletion, describe, device, devices, events, hooks, kernel_routes, limits,
+    mail, maintenance, operation, ports, route, session, sessions, sign_in, user, users,
+};
+
+/// The credentials feature (cargo feature `credentials`).
+#[cfg(feature = "credentials")]
+pub use pqauth_credentials as credentials;
+
+/// The error of the repository traits, and the store crates (STO-2, WS-3).
+///
+/// Each store feature adds one store crate.
+pub mod store {
+    pub use pqauth_core::store::{StoreError, TokenDigest};
+
+    /// The Postgres store (cargo feature `postgres`).
+    #[cfg(feature = "postgres")]
+    pub use pqauth_store_postgres as postgres;
+    /// The SQLite store (cargo feature `sqlite`).
+    #[cfg(feature = "sqlite")]
+    pub use pqauth_store_sqlite as sqlite;
+}
+
+/// Starts a builder of [`Auth`]. This function is the same as [`Auth::builder`].
+#[must_use]
+pub fn builder() -> AuthBuilder<NoBaseUrl, NoStore> {
+    Auth::builder()
+}
+
+/// The method of the credentials feature on the builder (cargo feature `credentials`, ARC-4).
+///
+/// Rust does not let the facade add a method to the builder of the kernel. Thus the
+/// facade gives the method with this trait. [`prelude`] exports it.
+#[cfg(feature = "credentials")]
+pub trait CredentialsExt: Sized {
+    /// Adds the credentials feature.
+    ///
+    /// The feature uses the store of the builder. Thus the store must also implement
+    /// the repository trait of the feature (STO-2). The facade enables the SQL of the
+    /// feature in the selected store crate (WS-3).
+    #[must_use]
+    fn credentials(self, config: credentials::CredentialsConfig) -> Self;
+}
+
+#[cfg(feature = "credentials")]
+impl<U, T> CredentialsExt for AuthBuilder<U, WithStore<T>>
+where
+    T: credentials::store::CredentialStore + Clone + 'static,
+{
+    fn credentials(self, config: credentials::CredentialsConfig) -> Self {
+        let feature = credentials::Credentials::new(config, self.store_value().clone());
+        self.feature(feature)
+    }
+}
+
+/// The traits that give the method of each feature on the builder (ARC-4).
+///
+/// Add `use pqauth::prelude::*;` to call the method of a feature, for example
+/// `.credentials(config)`.
+pub mod prelude {
+    #[cfg(feature = "credentials")]
+    pub use crate::CredentialsExt;
+}
