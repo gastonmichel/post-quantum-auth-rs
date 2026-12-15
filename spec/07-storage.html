@@ -256,6 +256,7 @@ impl SessionStore for PgStore {
   <thead><tr><th>Item</th><th>Child table</th><th>Parent key</th></tr></thead>
   <tbody>
   <tr><td>An identity of a provider</td><td><code>pqauth_identity_scopes</code></td><td><code>identity_id</code></td></tr>
+  <tr><td>A sign-in flow with a provider</td><td><code>pqauth_oauth_state_scopes</code></td><td><code>challenge_id</code></td></tr>
   <tr><td>An API key</td><td><code>pqauth_api_key_scopes</code></td><td><code>api_key_id</code></td></tr>
   <tr><td>An OAuth client</td><td><code>pqauth_oauth_client_scopes</code></td><td><code>client_id</code></td></tr>
   <tr><td>An OAuth resource</td><td><code>pqauth_oauth_resource_scopes</code></td><td><code>resource_id</code></td></tr>
@@ -298,7 +299,7 @@ impl SessionStore for PgStore {
   <tr><td>credentials</td><td><code>pqauth_pending_email_changes</code></td><td>The new address and its normalized form</td></tr>
   <tr><td>passwordless</td><td><code>pqauth_pending_email_sign_ins</code></td><td>The address, and the name (nullable) for a new user</td></tr>
   <tr><td>passwordless</td><td><code>pqauth_handoffs</code></td><td>The source session (cascade), and the PKCE challenge</td></tr>
-  <tr><td>oauth-client</td><td><code>pqauth_oauth_states</code></td><td>The provider, the sealed PKCE verifier, <code>sealed_key_version</code> (<a href="04-cryptography.html#CRY-6">CRY-6</a>), the nonce, the redirect targets, the user who links (nullable, cascade), and the session of a step-up (nullable, cascade)</td></tr>
+  <tr><td>oauth-client</td><td><code>pqauth_oauth_states</code></td><td>The provider, the sealed PKCE verifier, <code>sealed_key_version</code> (<a href="04-cryptography.html#CRY-6">CRY-6</a>), the digest of the flow cookie, and the redirect targets. Also the user who links (nullable, cascade), and the session of a link or a step-up (nullable, cascade). The scopes of the request are rows in a child table. The nonce comes with the OIDC engine in milestone 2</td></tr>
   <tr><td>oauth-provider</td><td><code>pqauth_oauth_authorization_requests</code></td><td>The client (cascade), the redirect URI, the resource, the <code>state</code>, the PKCE challenge, the nonce, <code>prompt</code> (nullable) and <code>max_age</code> (nullable). <code>continue</code> reads these two columns after each redirect (<a href="features/oauth-provider.html#OAP-7">OAP-7</a>). The scopes are rows in a child table (<a href="#STO-11">STO-11</a>).</td></tr>
   <tr><td>oauth-provider</td><td><code>pqauth_oauth_authorization_codes</code></td><td>The client (cascade), the session (cascade), the redirect URI, the resource, the PKCE challenge, the nonce and the authentication time. The scopes are rows in a child table.</td></tr>
   <tr><td>oauth-provider</td><td><code>pqauth_oauth_logout_requests</code></td><td>The session (cascade), the client (nullable, cascade), the post-logout URI and the <code>state</code></td></tr>

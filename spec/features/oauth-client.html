@@ -36,7 +36,16 @@
     <li>Token and userinfo requests never follow redirects.</li>
   </ul>
   <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
-</article>
+<p><strong>The answers of the callback</strong> (decided on 2026-12-15). The callback operation always redirects. These are the error codes:</p>
+  <ul>
+    <li><code>permission_denied</code>: the user canceled at the provider.</li>
+    <li><code>unavailable</code>: the provider gave an error or no correct answer.</li>
+    <li><code>invalid_token</code>: the state, the code or the issuer is wrong.</li>
+    <li><code>wrong_browser</code>: the flow cookie is missing or wrong.</li>
+  </ul>
+  <p>The redirect goes to the error target of the flow only after the browser showed the flow cookie. Before that, it goes to the error page of the configuration. The server never shows a text of the provider. A refusal before the operation, for example <code>429</code>, is a problem response and not a redirect.</p>
+  <p>If the definition of a provider has an issuer, an answer with no <code>iss</code> fails. When one browser starts two flows, only the newest flow can complete. A client with no cookies gets <code>handoff_required</code> (<a href="sessions.html#SES-12">SES-12</a>).</p>
+  </article>
 
 <article class="decision" id="OAC-2">
   <header><span class="id">OAC-2</span><span class="chip agreed">Agreed</span><h3>pqauth always checks the signature of an ID token</h3></header>
@@ -88,7 +97,19 @@
     <li>An identity is unique on <code>(provider, subject)</code>. The database makes sure of this. Upstream has no such constraint. It fetches two rows to find duplicates.</li>
     <li>pqauth does not let a user unlink the last sign-in method (<code>409 last_sign_in_method</code>).</li>
   </ul>
-</article>
+<p><strong>A deny keeps the linked providers</strong> (decided on 2026-12-15). The option "this was not me" (<a href="sessions.html#SES-11">SES-11</a>) and a password reset do not unlink a provider. Thus the <code>CredentialLock</code> of this feature changes no row. In place of this, the server sends the message <code>LinkedProviderChanged</code> for each link and each unlink (<a href="../08-adapters.html#ADP-20">ADP-20</a>).</p>
+  <p>The server sends the message for an explicit link and for an implicit link, but not for a sign-up. The feature must have a mailer. If the message fails, the link stays, as for the other notices.</p>
+  <p><strong>Cost to know.</strong> An attacker who completed a sign-in can link an account of the attacker. This link stays after the recovery, until the user unlinks it. The notice tells the user about it.</p>
+  <p><strong>An address that the provider does not state as verified</strong> (decided on 2026-12-15). The server does not look for an account with this address. With <code>require_email</code>, the sign-in of a new person stops with <code>email_not_verified</code>. Without it, the new user has no address, and only the identity keeps the address. Thus the answer does not show if an account exists.</p>
+  <p><strong>Small rules</strong> (decided on 2026-12-15):</p>
+  <ul>
+    <li>A user can have more than one identity at one provider.</li>
+    <li>The address of a deleted account gives <code>account_link_required</code> and the event <code>sign_up_for_deleted_account</code> (<a href="credentials.html#CRD-1">CRD-1</a>).</li>
+    <li>For <code>last_sign_in_method</code>, a provider that is not in the configuration does not count as a sign-in method.</li>
+    <li>Two first sign-ins of one person at the same time give one user, and the two sign-ins complete.</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> (2026-12-15) A deny after a completed sign-in unlinks all providers (this was the recommendation). A deny unlinks only the providers that the user linked after the sign-in.</p>
+  </article>
 
 <article class="decision" id="OAC-6">
   <header><span class="id">OAC-6</span><span class="chip agreed">Agreed</span><h3>pqauth stores provider tokens sealed by default</h3></header>
@@ -100,6 +121,9 @@
     <li>pqauth deletes the sealed tokens when the user unlinks the provider and when the application deletes the user.</li>
   </ul>
   <p><strong>Cost to know.</strong> The database contains credentials for the APIs of other companies, also for applications that never use them. A person who gets the database and the root key ring can use these tokens until the provider revokes them.</p>
+  <p><strong>Refresh</strong> (decided on 2026-12-15). Only one caller refreshes the tokens of an identity at a time. The column <code>refresh_lease_until</code> holds the claim for 30 seconds. If the process stops during a refresh, a rotated refresh token can be lost, and the user must sign in with the provider again. A sign-in replaces the stored tokens.</p>
+  <p>The associated data of a sealed token also has the name of its column (<a href="../04-cryptography.html#CRY-6">CRY-6</a>). Thus a sealed refresh token does not open as an access token. If the answer of a refresh has no new refresh token, the server keeps the earlier one. The soft deletion of a user also deletes the sealed tokens.</p>
+  <p>A client can ask only for scopes that the configuration permits. If a user has more than one identity at a provider, the function uses the first-linked identity that has tokens.</p>
   <p class="alt"><b>Rejected</b> No storage by default, with a setting for each provider that enables it (this was the recommendation). No storage at all.</p>
 </article>
 
@@ -120,6 +144,7 @@
   <p>Some providers return no email address. For these providers, upstream creates a false address, for example <code>id@reddit.placeholder.invalid</code>. pqauth does not create a false address.</p>
   <p><code>require_email</code> is on by default for each provider (decided on 2026-12-07). The built-in providers ask for the email scope. If the provider still returns no email address, the flow stops with <code>email_required</code>. Thus each account in a default deployment has an email.</p>
   <p>The application can turn off <code>require_email</code> for a provider. Then pqauth stores the identity as it is, and the user has no email (<a href="../07-storage.html">kernel schema</a>). Such an account has no password reset, no confirmation link and no email notices.</p>
+  <p>Decided on 2026-12-15: <code>require_email</code> applies when a person signs in for the first time and when a user links a provider. An identity that exists can sign in also if the provider now gives no address, because the account already has one.</p>
   <p class="alt"><b>Rejected</b> To accept an identity without an email by default (the earlier draft).</p>
 </article>
 
@@ -153,7 +178,7 @@
 <div class="scroll"><table>
 <thead><tr><th>Table</th><th>Columns</th></tr></thead>
 <tbody>
-<tr><td><code>pqauth_identities</code></td><td><code>id</code>, <code>user_id</code> (cascade), <code>provider</code>, <code>subject</code>, unique <code>(provider, subject)</code>, <code>email</code>, <code>email_verified</code>, <code>access_token_sealed</code>, <code>refresh_token_sealed</code>, <code>sealed_key_version</code>, <code>access_expires_at</code>, <code>created_at</code>, <code>updated_at</code></td></tr>
+<tr><td><code>pqauth_identities</code></td><td><code>id</code>, <code>user_id</code> (cascade), <code>provider</code>, <code>subject</code>, unique <code>(provider, subject)</code>, <code>email</code>, <code>email_verified</code>, <code>access_token_sealed</code>, <code>refresh_token_sealed</code>, <code>sealed_key_version</code>, <code>access_expires_at</code>, <code>refresh_lease_until</code>, <code>created_at</code>, <code>updated_at</code></td></tr>
 <tr><td><code>pqauth_identity_scopes</code></td><td><code>identity_id</code> (cascade), <code>scope</code>. One row for each scope that the provider granted (<a href="../07-storage.html#STO-11">STO-11</a>).</td></tr>
 <tr><td><code>pqauth_oauth_states</code></td><td>The flow table of this feature. The key of each row is a challenge identifier (<a href="../07-storage.html#STO-12">STO-12</a>).</td></tr>
 </tbody></table></div>
