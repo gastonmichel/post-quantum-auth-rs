@@ -9,6 +9,7 @@
     )
 )]
 
+pub mod connector;
 pub mod default_text;
 
 use pqauth_core::mail::{
