@@ -367,20 +367,38 @@ impl Flow<'_> {
         }
     }
 
+    /// Gives the user of the identity of the person, and writes the new answer of the provider
+    /// on the identity. Gives `None` if the identity does not exist.
+    async fn returning(
+        &self,
+        provider: &ProviderConfig,
+        person: &Person,
+    ) -> Result<Option<UserId>, AuthError> {
+        let Some(found) = self.find(provider, person).await? else {
+            return Ok(None);
+        };
+        self.refresh_identity(provider, person, &found).await?;
+        Ok(Some(found.user_id))
+    }
+
     /// Gives the user of the person: the user of the identity, a user with the same verified
     /// address, or a new user (OAC-5, OAC-8).
     async fn user(&self, provider: &ProviderConfig, person: &Person) -> Result<UserId, AuthError> {
-        if let Some(found) = self.find(provider, person).await? {
-            self.refresh_identity(provider, person, &found).await?;
-            return Ok(found.user_id);
+        if let Some(user) = self.returning(provider, person).await? {
+            return Ok(user);
         }
-        if let Some(email) = &person.email {
+        // OAC-5: the server does not look for an account with an address that the provider does
+        // not state as verified. Thus the answer does not show if an account exists.
+        if let Some(email) = person.email.as_ref().filter(|_| person.verified) {
             if let Some(user) = self.store.find_user_by_email(email).await? {
+                // A callback of the same person at the same time can write this user after the
+                // first search. Then this is the second sign-in of the person (OAC-5).
+                if let Some(user) = self.returning(provider, person).await? {
+                    return Ok(user);
+                }
                 // OAC-5: the three conditions of an implicit link. Without them, a person
                 // with a false address could get the account of a different user.
-                let permitted =
-                    provider.trusted && person.verified && user.email_verified_at.is_some();
-                if !permitted {
+                if !(provider.trusted && user.email_verified_at.is_some()) {
                     return Err(self
                         .refuse(ErrorCode::AccountLinkRequired, Some(user.id))
                         .await);
@@ -389,6 +407,9 @@ impl Flow<'_> {
             }
             // CRD-1: a deleted account keeps its address until the purge.
             if let Some(user) = self.store.find_deleted_user_by_email(email).await? {
+                if let Some(user) = self.returning(provider, person).await? {
+                    return Ok(user);
+                }
                 let event =
                     Event::new(EventKind::SignUpForDeletedAccount, Outcome::Failure).subject(user);
                 record(self.cx, event).await;
@@ -423,10 +444,11 @@ impl Flow<'_> {
                 self.linked(user).await;
                 Ok(user)
             }
-            Ok(false) => Err(self
-                .refuse(ErrorCode::AccountLinkRequired, Some(user))
-                .await),
-            Err(StoreError::Constraint) => self.after_conflict(provider, person).await,
+            // The user changed the address at the same time, or an identity exists now.
+            Ok(false) | Err(StoreError::Constraint) => {
+                let code = ErrorCode::AccountLinkRequired;
+                self.returning_or(provider, person, code, Some(user)).await
+            }
             Err(error) => Err(error.into()),
         }
     }
@@ -443,7 +465,7 @@ impl Flow<'_> {
             } else {
                 ErrorCode::EmailNotVerified
             };
-            return Err(self.refuse(code, None).await);
+            return self.returning_or(provider, person, code, None).await;
         }
         let auth = self.cx.auth();
         let at = now(auth)?;
@@ -477,25 +499,26 @@ impl Flow<'_> {
                 Ok(user.id)
             }
             Err(error) if error.code() == ErrorCode::AlreadyExists => {
-                self.after_conflict(provider, person).await
+                let code = ErrorCode::AccountLinkRequired;
+                self.returning_or(provider, person, code, None).await
             }
             Err(error) => Err(error),
         }
     }
 
-    /// Gives the user after a constraint error: a concurrent callback of the same person
-    /// wrote the identity first, or the address or the identity belongs to a different user.
-    async fn after_conflict(
+    /// Looks for the identity again before a refusal with `code` (OAC-5). A callback of the
+    /// same person at the same time can write the identity after the first search. Without the
+    /// identity, the function records the refused sign-in of `user`.
+    async fn returning_or(
         &self,
         provider: &ProviderConfig,
         person: &Person,
+        code: ErrorCode,
+        user: Option<UserId>,
     ) -> Result<UserId, AuthError> {
-        match self.find(provider, person).await? {
-            Some(found) => {
-                self.refresh_identity(provider, person, &found).await?;
-                Ok(found.user_id)
-            }
-            None => Err(self.refuse(ErrorCode::AccountLinkRequired, None).await),
+        match self.returning(provider, person).await? {
+            Some(found) => Ok(found),
+            None => Err(self.refuse(code, user).await),
         }
     }
 

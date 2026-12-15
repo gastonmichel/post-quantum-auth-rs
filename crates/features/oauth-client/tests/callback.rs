@@ -517,9 +517,8 @@ fn oac_8_without_require_email_the_user_has_no_address_and_no_false_address() {
 fn oac_5_a_sign_in_links_to_an_account_only_with_the_three_conditions() {
     for (trusted, verified, local) in [
         (false, true, true),
-        (true, false, true),
         (true, true, false),
-        (false, false, false),
+        (false, true, false),
     ] {
         let world = World::configured(|config| {
             let github = provider(config, "github");
@@ -540,6 +539,13 @@ fn oac_5_a_sign_in_links_to_an_account_only_with_the_three_conditions() {
         assert_eq!(failed.subject, Some(user));
         assert_eq!(failed.outcome, Outcome::Failure);
     }
+    // The third condition: the provider states that the address is verified.
+    let world = World::configured(|config| provider(config, "github").trusted = true);
+    let user = world.user(1, true);
+    world.github_with(5, "USER1@example.com", false);
+    let target = Browser::default().sign_in(&world, "github");
+    assert_eq!(target, oops("email_not_verified"));
+    assert_eq!(world.identities(user), []);
     let world = World::configured(|config| provider(config, "github").trusted = true);
     let user = world.user(1, true);
     world.github_with(5, "USER1@example.com", true);
@@ -626,6 +632,117 @@ fn oac_5_two_first_sign_ins_at_the_same_time_give_one_user() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].email, email.map(Email::new));
     assert!(rows[0].tokens.is_some());
+}
+
+#[test]
+fn oac_5_a_first_sign_in_that_completes_between_the_two_searches_gives_one_user() {
+    for trusted in [false, true] {
+        let world = World::configured(|config| provider(config, "github").trusted = trusted);
+        world.github_with(5, "octo@example.com", true);
+        // The other callback commits after the search for the identity, and before the search
+        // for the address. Then the address belongs to the user of the same person.
+        let email = Some("octo@example.com");
+        other_callback(&world, "find_user_by_email", 9, email, "5");
+        let mut browser = Browser::default();
+        assert_eq!(browser.sign_in(&world, "github"), WELCOME, "{trusted}");
+        let user = fixtures::user_id(9);
+        assert_eq!(world.signed_in(&browser), Some(user));
+        assert_eq!(world.identities(user).len(), 1);
+        let events = world.event_list();
+        let linked = events.iter().any(|e| e.kind == EventKind::IdentityLinked);
+        assert!(!linked, "the second callback makes no link");
+    }
+}
+
+#[test]
+fn oac_5_the_server_looks_for_the_identity_again_before_it_refuses_a_person() {
+    use pqauth_core::user::UserStore as _;
+    // Each case stops at a different refusal. The other request commits the identity just
+    // after the first search.
+    for (email, verified, deleted) in [("gone@example.com", true, true), ("", false, false)] {
+        let world = World::new();
+        if deleted {
+            let gone = fixtures::user_id(3);
+            world.ports.store.insert_user(User {
+                id: gone,
+                email: Some(Email::new(email)),
+                email_verified_at: Some(world.now()),
+                name: None,
+            });
+            run(world.ports.store.delete_user(gone, world.now())).unwrap();
+        }
+        world.github_with(5, email, verified);
+        world.double.before("find_identity", |_| {});
+        other_callback(&world, "find_identity", 9, None, "5");
+        let mut browser = Browser::default();
+        assert_eq!(browser.sign_in(&world, "github"), WELCOME, "{email}");
+        assert_eq!(world.signed_in(&browser), Some(fixtures::user_id(9)));
+        let events = world.event_list();
+        assert!(events.iter().all(|event| event.outcome == Outcome::Success));
+    }
+}
+
+#[test]
+fn oac_5_an_address_that_is_not_verified_does_not_show_if_an_account_exists() {
+    use pqauth_core::user::UserStore as _;
+    for require_email in [true, false] {
+        let mut answers = Vec::new();
+        for account in ["none", "live", "deleted"] {
+            let world = World::configured(|config| {
+                let github = provider(config, "github");
+                github.trusted = true;
+                github.require_email = require_email;
+            });
+            if account != "none" {
+                let user = world.user(1, true);
+                if account == "deleted" {
+                    run(world.ports.store.delete_user(user, world.now())).unwrap();
+                }
+            }
+            for method in ["find_user_by_email", "find_deleted_user_by_email"] {
+                let before = |_: &pqauth_testkit::MemoryStore| panic!("a search for the address");
+                world.double.before(method, before);
+            }
+            world.github_with(5, "user1@example.com", false);
+            let mut browser = Browser::default();
+            let sent = browser.start(&world, "github");
+            let response = browser.come_back(&world, "github", sent.get("state"));
+            let names: Vec<&String> = browser.cookies.keys().collect();
+            answers.push((location(&response), format!("{names:?}")));
+            let row = world.identity("github", "5");
+            assert_eq!(row.is_none(), require_email);
+            if let Some(row) = row {
+                assert_eq!(row.email, Some(Email::new("user1@example.com")));
+                assert!(!row.email_verified);
+                assert_ne!(row.user_id, fixtures::user_id(1));
+                let user = run(world.ports.store.find_user(row.user_id)).unwrap();
+                assert_eq!(user.unwrap().email, None);
+            }
+        }
+        let expected = if require_email {
+            oops("email_not_verified")
+        } else {
+            WELCOME.into()
+        };
+        assert_eq!(answers[0].0, expected);
+        assert_eq!(answers[0], answers[1]);
+        assert_eq!(answers[0], answers[2]);
+    }
+}
+
+#[test]
+fn oac_8_an_identity_that_exists_signs_in_also_with_no_address() {
+    let world = World::new();
+    world.github_with(5, "octo@example.com", true);
+    Browser::default().sign_in(&world, "github");
+    let user = world.find_user("octo@example.com").unwrap();
+    // The provider gives no address now, and the configuration has `require_email`.
+    world.github(5, &json!([]));
+    let mut browser = Browser::default();
+    assert_eq!(browser.sign_in(&world, "github"), WELCOME);
+    assert_eq!(world.signed_in(&browser), Some(user.id));
+    assert_eq!(world.identity("github", "5").unwrap().email, None);
+    assert_eq!(world.find_user("octo@example.com"), Some(user));
 }
 
 #[test]
@@ -1095,7 +1212,7 @@ fn oac_5_the_verified_state_of_a_provider_is_only_the_json_value_true() {
         let expected = if accepted {
             WELCOME.into()
         } else {
-            oops("account_link_required")
+            oops("email_not_verified")
         };
         assert_eq!(location(&response), expected, "{verified}");
     }
