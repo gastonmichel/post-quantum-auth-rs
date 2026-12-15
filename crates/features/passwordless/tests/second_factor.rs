@@ -1421,7 +1421,7 @@ fn plt_2_tfa_6_no_event_debug_text_or_answer_shows_the_code() {
     assert!(sink.events().iter().any(|event| {
         event.kind == EventKind::ChallengeIssued(row.id)
             && event.outcome == Outcome::Success
-            && event.subject == Some(user)
+            && event.subject == Some(user.into())
             && event.method == Some(AuthMethod::EmailCode)
     }));
     reauthenticate(&world, &mut browser, &step_up);

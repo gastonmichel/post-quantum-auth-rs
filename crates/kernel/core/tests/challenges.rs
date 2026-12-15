@@ -636,7 +636,7 @@ fn tfa_7_the_lock_sends_one_second_factor_attempts_notice_and_one_event() {
         .filter(|event| event.kind == EventKind::SecondFactorLocked)
         .collect();
     assert_eq!(locks.len(), 1);
-    assert_eq!(locks[0].subject, Some(user));
+    assert_eq!(locks[0].subject, Some(user.into()));
 }
 
 #[test]

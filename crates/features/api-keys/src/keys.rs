@@ -116,14 +116,8 @@ impl Managed<'_> {
 
     /// Emits the event `kind` of the key `id`, with no secret (AKY-1, PLT-2).
     async fn record(&self, cx: &Cx<'_>, kind: fn(KeyChange) -> EventKind, id: ApiKeyId) {
-        let change = KeyChange {
-            key_id: id,
-            owner_id: self.owner.id,
-        };
-        let mut event = Event::new(kind(change), Outcome::Success);
-        if let Some(user) = self.owner.user() {
-            event = event.subject(user);
-        }
+        let change = KeyChange { key_id: id };
+        let event = Event::new(kind(change), Outcome::Success).subject(self.owner.clone());
         record(cx, event).await;
     }
 }

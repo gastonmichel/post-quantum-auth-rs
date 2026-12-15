@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::contracts::{Contracts, MaintenanceTask};
-use pqauth_core::events::{Actor, AuditEvent, EventKind, Outcome};
+use pqauth_core::events::{Actor, AuditEvent, EventKind, Outcome, Principal};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::hooks::{HookDecision, HookError, HookName, Hooks};
 use pqauth_core::maintenance::MAINTENANCE_BATCH;
@@ -174,7 +174,7 @@ fn sto_9_a_user_that_the_application_holds_stays_with_one_alert_and_the_purge_co
         .filter(|event| event.kind == EventKind::PurgeBlocked)
         .collect();
     assert_eq!(alerts.len(), 1);
-    assert_eq!(alerts[0].subject, Some(users[0]));
+    assert_eq!(alerts[0].subject, Some(users[0].into()));
     assert_eq!(alerts[0].outcome, Outcome::Failure);
 }
 
@@ -329,7 +329,7 @@ impl Hooks for StopOne {
 }
 
 /// Gives the kind and the subject of each event after the first `earlier` events.
-fn events_after(sink: &MemoryEventSink, earlier: usize) -> Vec<(EventKind, Option<UserId>)> {
+fn events_after(sink: &MemoryEventSink, earlier: usize) -> Vec<(EventKind, Option<Principal>)> {
     sink.events()
         .split_off(earlier)
         .into_iter()
@@ -366,8 +366,8 @@ fn sto_9_a_user_purging_hook_that_refuses_keeps_the_user_with_one_alert_and_the_
     assert_eq!(
         events_after(&sink, earlier),
         [
-            (EventKind::PurgeRefused, Some(users[0])),
-            (EventKind::UserPurged, Some(users[1]))
+            (EventKind::PurgeRefused, Some(users[0].into())),
+            (EventKind::UserPurged, Some(users[1].into()))
         ]
     );
 }
@@ -384,8 +384,8 @@ fn sto_9_a_user_purging_hook_that_fails_keeps_the_user_with_one_alert_and_the_pu
         events_after(&sink, earlier),
         [
             (EventKind::HookFailed(HookName::UserPurging), None),
-            (EventKind::PurgeRefused, Some(users[0])),
-            (EventKind::UserPurged, Some(users[1]))
+            (EventKind::PurgeRefused, Some(users[0].into())),
+            (EventKind::UserPurged, Some(users[1].into()))
         ]
     );
 }
@@ -416,8 +416,8 @@ fn sto_9_a_user_purging_hook_past_its_time_limit_keeps_the_user_and_the_purge_co
         events_after(&sink, earlier),
         [
             (EventKind::HookFailed(HookName::UserPurging), None),
-            (EventKind::PurgeRefused, Some(users[0])),
-            (EventKind::UserPurged, Some(users[1]))
+            (EventKind::PurgeRefused, Some(users[0].into())),
+            (EventKind::UserPurged, Some(users[1].into()))
         ]
     );
 }
@@ -477,7 +477,7 @@ fn sto_19_maintenance_ignores_a_user_that_was_restored_or_purged_after_the_list(
     assert!(is_purged(&world, users[2]));
     assert_eq!(
         events_after(&sink, earlier),
-        [(EventKind::UserPurged, Some(users[0]))]
+        [(EventKind::UserPurged, Some(users[0].into()))]
     );
 }
 

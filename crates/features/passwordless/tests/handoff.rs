@@ -566,7 +566,7 @@ fn pwl_7_plt_2_the_events_tell_each_step_and_show_no_secret() {
         .events()
         .into_iter()
         .map(|event| {
-            assert_eq!(event.subject, Some(user));
+            assert_eq!(event.subject, Some(user.into()));
             assert_eq!(event.method, Some(AuthMethod::Handoff));
             (event.kind, event.outcome, event.actor)
         })

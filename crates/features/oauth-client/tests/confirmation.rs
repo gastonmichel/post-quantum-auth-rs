@@ -1043,7 +1043,7 @@ impl Test {
     fn unlink_events(&self, user: UserId) -> usize {
         let events = self.world.event_list();
         let unlinked = |event: &&AuditEvent| {
-            event.kind == EventKind::IdentityUnlinked && event.subject == Some(user)
+            event.kind == EventKind::IdentityUnlinked && event.subject == Some(user.into())
         };
         events.iter().filter(unlinked).count()
     }

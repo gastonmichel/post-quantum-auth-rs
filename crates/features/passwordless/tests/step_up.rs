@@ -633,7 +633,7 @@ fn plt_2_ses_5_no_event_debug_text_or_problem_shows_the_token_of_the_link() {
     assert!(events.iter().any(|event| {
         event.kind == EventKind::ChallengeIssued(id)
             && event.outcome == Outcome::Success
-            && event.subject == Some(user)
+            && event.subject == Some(user.into())
             && event.method == Some(AuthMethod::EmailLink)
     }));
     let text = format!("{events:?}");

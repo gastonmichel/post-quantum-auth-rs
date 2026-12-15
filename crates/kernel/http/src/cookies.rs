@@ -63,7 +63,10 @@ fn encode(
         http_only: true,
         same_site: Some(same_site),
     };
-    HeaderValue::from_str(&cookie.encode().ok()?).ok()
+    let mut header = HeaderValue::from_str(&cookie.encode().ok()?).ok()?;
+    // The `Debug` form of a response does not show a sensitive header (CRY-5).
+    header.set_sensitive(true);
+    Some(header)
 }
 
 #[cfg(test)]
@@ -112,5 +115,19 @@ mod tests {
             header,
             "__Host-pqauth.challenge=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict"
         );
+    }
+
+    #[test]
+    fn cry_5_each_cookie_and_the_removal_of_a_cookie_is_a_sensitive_header() {
+        let name = "__Host-pqauth.session";
+        for value in [Some("pqs_secret"), None] {
+            for header in [
+                set(name, value, Some(60), false).unwrap(),
+                set_lax(name, value, Some(60), false).unwrap(),
+            ] {
+                assert!(header.is_sensitive());
+                assert_eq!(format!("{header:?}"), "Sensitive");
+            }
+        }
     }
 }

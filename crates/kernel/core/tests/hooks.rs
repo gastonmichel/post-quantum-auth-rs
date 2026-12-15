@@ -298,7 +298,7 @@ fn arc_12_the_user_creating_hook_and_the_user_created_event_give_the_user_to_the
     assert!(seen.lock().unwrap()[0].contains("ada@example.com"));
     let created = sink.events().pop().unwrap();
     assert_eq!(created.kind, EventKind::UserCreated);
-    assert_eq!(created.subject, Some(user.id));
+    assert_eq!(created.subject, Some(user.id.into()));
 }
 
 #[test]
@@ -322,7 +322,7 @@ fn arc_8_a_sign_in_that_a_hook_stops_emits_a_failed_sign_in() {
             .collect();
         assert_eq!(failed.len(), 1, "{point:?}");
         assert_eq!(failed[0].outcome, Outcome::Failure);
-        assert_eq!(failed[0].subject, Some(user));
+        assert_eq!(failed[0].subject, Some(user.into()));
         assert_eq!(failed[0].method, Some(AuthMethod::EmailLink));
     }
 }

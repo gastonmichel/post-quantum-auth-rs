@@ -9,7 +9,9 @@
 mod world;
 
 use pqauth_core::contracts::{Authenticated, FactorKind};
-use pqauth_core::events::{Actor, AuditEvent, EventKind, EventSink, Outcome, SinkError};
+use pqauth_core::events::{
+    Actor, AuditEvent, Event, EventKind, EventSink, Outcome, SinkError, record,
+};
 use pqauth_core::feature::RawInput;
 use pqauth_core::operation::SessionEffect;
 use pqauth_core::ports::BoxFuture;
@@ -19,7 +21,7 @@ use pqauth_core::sign_in::{SignInOutcome, VerifyChallengeInput, verify_challenge
 use pqauth_core::{Caller, ConfigWarning};
 use pqauth_crypto::token::TokenKind;
 use pqauth_testkit::{MemoryEventSink, now_or_never};
-use pqauth_types::UserId;
+use pqauth_types::{PrincipalId, PrincipalKind, UserId};
 use world::{TwoFactor, World, caller_with_binding};
 
 fn caller() -> Caller {
@@ -66,7 +68,7 @@ fn plt_2_a_complete_sign_in_emits_the_sign_in_and_the_new_session_with_the_reque
     let first = &events[0];
     assert_eq!(first.at, world.now());
     assert_eq!(first.actor, Actor::User(user));
-    assert_eq!(first.subject, Some(user));
+    assert_eq!(first.subject, Some(user.into()));
     assert_eq!(first.method, Some(AuthMethod::EmailLink));
     assert_eq!(first.client_address, caller().client_address);
     assert_eq!(first.user_agent.as_deref(), Some("Mozilla/5.0"));
@@ -109,7 +111,7 @@ fn plt_2_a_challenge_emits_challenge_issued_and_a_wrong_answer_emits_challenge_f
             (EventKind::ChallengeFailed(challenge), Outcome::Failure),
         ]
     );
-    assert_eq!(sink.events()[1].subject, Some(user));
+    assert_eq!(sink.events()[1].subject, Some(user.into()));
 }
 
 #[test]
@@ -349,5 +351,23 @@ fn plt_2_a_denied_sign_in_emits_sign_in_denied_for_the_user() {
     };
     assert_eq!(event.kind, EventKind::SignInDenied);
     assert_eq!(event.outcome, Outcome::Success);
-    assert_eq!(event.subject, Some(user));
+    assert_eq!(event.subject, Some(user.into()));
+}
+
+#[test]
+fn plt_2_the_subject_of_an_event_about_a_user_has_the_kind_and_the_identifier() {
+    let (world, sink) = recorded(|sink| World::with(|builder| builder.event_sink(sink.clone())));
+    let user = world.user(1);
+    let event = Event::new(EventKind::EmailChanged, Outcome::Success).subject(user);
+    now_or_never(record(&world.cx(caller()), event)).unwrap();
+    let event = &sink.events()[0];
+    let subject = event.subject.as_ref().unwrap();
+    assert_eq!(subject.kind, PrincipalKind::USER);
+    assert_eq!(subject.id, PrincipalId::from(user));
+    assert_eq!(subject.user(), Some(user));
+    let json = serde_json::to_value(event).unwrap();
+    assert_eq!(
+        json["subject"],
+        serde_json::json!({ "kind": "user", "id": user })
+    );
 }

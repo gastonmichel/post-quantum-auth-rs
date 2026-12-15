@@ -10,8 +10,7 @@ mod world;
 
 use http::Method;
 use pqauth_core::ErrorCode;
-use pqauth_core::contracts::KeyOwner;
-use pqauth_core::events::{Actor, EventKind, KeyChange};
+use pqauth_core::events::{Actor, EventKind, KeyChange, Principal};
 use pqauth_core::mail::OutboundEmail;
 use pqauth_testkit::fixtures;
 use pqauth_types::{PrincipalId, Timestamp};
@@ -487,10 +486,7 @@ fn aky_1_an_event_shows_each_creation_change_and_revocation() {
     client.delete(&world, &key.id);
     // A request that changes nothing gives no event.
     client.delete(&world, &key.id);
-    let change = KeyChange {
-        key_id: key.id(),
-        owner_id: KeyOwner::from(client.user).id,
-    };
+    let change = KeyChange { key_id: key.id() };
     let events = world.key_events();
     let kinds: Vec<_> = events.iter().map(|event| event.kind.clone()).collect();
     assert_eq!(
@@ -503,8 +499,41 @@ fn aky_1_an_event_shows_each_creation_change_and_revocation() {
     );
     for event in events {
         assert_eq!(event.actor, Actor::User(client.user));
-        assert_eq!(event.subject, Some(client.user));
+        assert_eq!(event.subject, Some(client.user.into()));
     }
+}
+
+#[test]
+fn plt_2_aky_3_the_subject_of_an_event_of_a_key_of_an_organization_is_the_organization() {
+    let manager = fixtures::user_id(1);
+    let world = World::with(|_| {}, |builder| builder.feature(Organizations { manager }));
+    let client = world.client(1);
+    let organization = Principal {
+        id: world.organization(8),
+        kind: world::organization(),
+    };
+    let path = format!("/v1/principals/{}/api-keys", organization.id);
+    let key = client
+        .send(&world, Method::POST, &path, &input(&["project:read"]))
+        .key();
+    let one = format!("{path}/{}", key.id);
+    client.send(&world, Method::PATCH, &one, &json!({"name": "new"}));
+    client.send(&world, Method::DELETE, &one, &json!({}));
+    let change = KeyChange { key_id: key.id() };
+    let events: Vec<_> = world
+        .key_events()
+        .into_iter()
+        .map(|event| (event.kind, event.actor, event.subject))
+        .collect();
+    let expected = |kind| (kind, Actor::User(client.user), Some(organization.clone()));
+    assert_eq!(
+        events,
+        [
+            expected(EventKind::ApiKeyCreated(change)),
+            expected(EventKind::ApiKeyChanged(change)),
+            expected(EventKind::ApiKeyRevoked(change)),
+        ]
+    );
 }
 
 #[test]

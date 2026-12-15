@@ -81,14 +81,15 @@ pub(crate) fn complete(
 
 /// Gives the `amr` claim: one value for each method, with no duplicate (TOK-1, SES-4).
 ///
-/// The values `pwd` and `otp` are from RFC 8176. This RFC has no value for the other methods.
-/// Their value is the name of the method in pqauth.
+/// The values `pwd` (a password) and `otp` (a TOTP code) are from RFC 8176. For each other
+/// method, the value is the name of the method in pqauth. Thus an email code gives
+/// `email_code`, and a resource server can refuse this weaker factor.
 pub(crate) fn amr(methods: impl IntoIterator<Item = AuthMethod>) -> Vec<Value> {
     let mut values = Vec::new();
     for method in methods {
         let value = match method {
             AuthMethod::Password => "pwd".into(),
-            AuthMethod::Totp | AuthMethod::EmailCode => "otp".into(),
+            AuthMethod::Totp => "otp".into(),
             other => serde_json::to_value(other).unwrap_or_default(),
         };
         if !values.contains(&value) {
@@ -106,7 +107,7 @@ mod tests {
     fn tok_1_amr_has_the_rfc_8176_values_and_no_duplicate() {
         use AuthMethod::{EmailCode, EmailLink, Handoff, Password, Provider, RecoveryCode, Totp};
         assert_eq!(amr([Password, Totp]), ["pwd", "otp"]);
-        assert_eq!(amr([EmailCode, Totp, EmailCode]), ["otp"]);
+        assert_eq!(amr([EmailCode, Totp, EmailCode]), ["email_code", "otp"]);
         assert_eq!(
             amr([EmailLink, RecoveryCode, Provider, Handoff]),
             ["email_link", "recovery_code", "provider", "handoff"]

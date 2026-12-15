@@ -6,6 +6,17 @@
 //! `GET /v1/jwks` and verifies the token with `pqauth-jose`. Code of the application makes a
 //! token for a service identity with [`Tokens::mint`].
 //!
+//! # The methods and the assurance of a token
+//!
+//! The claim `amr` shows the methods of the session: `pwd` for a password, `otp` for a TOTP
+//! code, and the name of the method in pqauth for each other method. For example, an email
+//! code gives `email_code`.
+//!
+//! The claim `acr` has the assurance of the session, `1` or `2` (SES-4). These values are
+//! levels of pqauth. They are not the authenticator assurance levels (AAL) of NIST SP 800-63B.
+//! Do not read the value `2` as AAL2. AAL2 has more conditions, and a session with the value
+//! `2` does not always satisfy them. To accept only some methods, examine `amr`.
+//!
 //! # The size of a token
 //!
 //! A signature of ML-DSA-65 has 3,309 bytes. Thus a token has approximately 5 KB (TOK-5). The

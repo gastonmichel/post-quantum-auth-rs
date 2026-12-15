@@ -228,7 +228,7 @@ fn crd_1_the_address_of_a_deleted_account_gets_no_message_and_the_same_response(
         .filter(|event| event.kind == EventKind::SignUpForDeletedAccount)
         .collect();
     assert_eq!(events.len(), 1, "{events:?}");
-    assert_eq!(events[0].subject, Some(user));
+    assert_eq!(events[0].subject, Some(user.into()));
     assert_eq!(events[0].outcome, Outcome::Failure);
 }
 

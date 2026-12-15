@@ -62,6 +62,22 @@
   </ul>
   <p class="why"><b>Why</b> Event rows contain client addresses and user agents. These are personal data, and the rules for how long to keep them are different for each application. This decision also follows <a href="../05-architecture.html#ARC-12">ARC-12</a>: pqauth tables contain only authentication state.</p>
   <p><strong>The actor of a server-side call</strong> (confirmed on 2026-12-14). An event from a function that the application calls with no caller has the actor <code>system</code>. Examples: <code>auth.users().delete</code> and <code>auth.maintenance()</code>. The actor <code>anonymous</code> is only for a request with no session.</p>
+  <p><strong>The subject is a principal</strong> (decided on 2026-12-15). The subject of an event is the principal that the action is about (<a href="../07-storage.html#STO-20">STO-20</a>). It has the kind and the identifier of the principal. Thus an event can be about a user or an organization, and a new kind of principal does not change the type.</p>
+  <ul>
+    <li>For an event about owned data, the subject is the owner. Example: for a key of an organization, the subject is the organization.</li>
+    <li>For an event about a membership, the subject is the organization. The payload has the identifier of the member.</li>
+    <li>The actor is the person or the credential that did the action. The actor of a request with an API key has the identifier of the key.</li>
+    <li>An event keeps the identifier of a principal after its purge. The event has no name and no email address of the principal.</li>
+  </ul>
+  <p><strong>More events</strong> (decided on 2026-12-15). Each feature adds its events when we build it, in the same change as the action.</p>
+  <ul>
+    <li>Organizations: <code>organization_created</code>, <code>organization_deleted</code>, <code>organization_restored</code> and <code>organization_purged</code>.</li>
+    <li>Members: <code>member_added</code>, <code>member_removed</code> and <code>member_roles_changed</code>.</li>
+    <li>Consent: <code>consent_granted</code> and <code>consent_revoked</code>. The payload has the client and the scopes.</li>
+    <li>OAuth clients: <code>oauth_client_created</code>, <code>oauth_client_changed</code> and <code>oauth_client_deleted</code>. A new client secret is a change.</li>
+  </ul>
+  <p class="why"><b>Why</b> An organization can own API keys and other data. If the subject can be only a user, an event about an organization has no subject. No version is released, thus we can change this public type now.</p>
+  <p>An event that stops a request of an API key at its limit has the key as the actor, and it has no subject (2026-12-15). The payload of a key event has the identifier of the key.</p>
   <p class="alt"><b>Rejected</b> A <code>pqauth_audit_events</code> table in pqauth. One option was to enable it by default and keep rows for 90 days (the recommendation). The other option was to let operators opt in (the earlier draft).</p>
 </article>
 

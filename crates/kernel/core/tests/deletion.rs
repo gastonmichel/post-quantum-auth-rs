@@ -13,7 +13,7 @@ use core::time::Duration;
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::contracts::Authenticated;
 use pqauth_core::deletion::PLAN_LIFETIME;
-use pqauth_core::events::{Actor, AuditEvent, EventKind, EventSink, Outcome, SinkError};
+use pqauth_core::events::{Actor, AuditEvent, EventKind, EventSink, Outcome, Principal, SinkError};
 use pqauth_core::hooks::{HookDecision, HookError, HookName, Hooks, SessionCreating};
 use pqauth_core::mail::{EmailChangeCause, OutboundEmail};
 use pqauth_core::ports::BoxFuture;
@@ -26,7 +26,7 @@ use pqauth_types::{ChallengeId, Email, PrincipalId, UserId};
 use world::{World, caller_with_token};
 
 /// Gives the kind and the subject of each event of `sink` with the outcome success.
-fn successes(sink: &MemoryEventSink) -> Vec<(EventKind, Option<UserId>)> {
+fn successes(sink: &MemoryEventSink) -> Vec<(EventKind, Option<Principal>)> {
     sink.events()
         .into_iter()
         .filter(|event| event.outcome == Outcome::Success)
@@ -56,7 +56,7 @@ fn crd_10_delete_marks_the_user_deleted_and_removes_its_sessions_and_known_devic
     );
     assert_eq!(world.ports.store.session_count(user), 0);
     assert!(world.ports.store.devices(user).is_empty());
-    assert!(successes(&sink).contains(&(EventKind::UserDeleted, Some(user))));
+    assert!(successes(&sink).contains(&(EventKind::UserDeleted, Some(user.into()))));
 }
 
 /// Hooks that refuse at one lifecycle point.
@@ -108,7 +108,7 @@ fn crd_10_the_user_deleting_hook_runs_before_the_delete_and_can_stop_it() {
             .is_some()
     );
     assert_eq!(world.ports.store.session_count(user), 1);
-    assert!(!successes(&sink).contains(&(EventKind::UserDeleted, Some(user))));
+    assert!(!successes(&sink).contains(&(EventKind::UserDeleted, Some(user.into()))));
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn crd_10_restore_brings_the_user_back_with_no_session_and_emits_user_restored()
     );
     // A restore does not sign the user in.
     assert_eq!(world.ports.store.session_count(user), 0);
-    assert!(successes(&sink).contains(&(EventKind::UserRestored, Some(user))));
+    assert!(successes(&sink).contains(&(EventKind::UserRestored, Some(user.into()))));
     for id in [user, fixtures::user_id(9)] {
         let error = now_or_never(world.auth.users().restore(id))
             .unwrap()
@@ -211,7 +211,7 @@ fn sto_19_a_plan_lists_the_rows_and_works_for_5_minutes() {
         .unwrap();
 
     assert!(!is_deleted(&world, user));
-    assert!(successes(&sink).contains(&(EventKind::UserPurged, Some(user))));
+    assert!(successes(&sink).contains(&(EventKind::UserPurged, Some(user.into()))));
 }
 
 #[test]
@@ -318,8 +318,8 @@ struct DeleteAfterTheSession(MemoryStore);
 
 impl EventSink for DeleteAfterTheSession {
     fn record<'a>(&'a self, event: &'a AuditEvent) -> BoxFuture<'a, Result<(), SinkError>> {
-        if let (EventKind::SessionCreated(_), Some(user)) = (&event.kind, event.subject) {
-            delete_in_the_store(&self.0, user);
+        if let (EventKind::SessionCreated(_), Some(subject)) = (&event.kind, &event.subject) {
+            delete_in_the_store(&self.0, subject.user().unwrap());
         }
         Box::pin(async { Ok(()) })
     }
@@ -387,7 +387,7 @@ fn crd_6_set_email_writes_the_address_and_revokes_the_sessions_and_known_devices
     assert_eq!(found.email_verified_at, Some(world.now()));
     assert_eq!(world.ports.store.session_count(user), 0);
     assert!(world.ports.store.devices(user).is_empty());
-    assert!(successes(&sink).contains(&(EventKind::EmailChanged, Some(user))));
+    assert!(successes(&sink).contains(&(EventKind::EmailChanged, Some(user.into()))));
     assert_eq!(
         email_notices(&world),
         [
