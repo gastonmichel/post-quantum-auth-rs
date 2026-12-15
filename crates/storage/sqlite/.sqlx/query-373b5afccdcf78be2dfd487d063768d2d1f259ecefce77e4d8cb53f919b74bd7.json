@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Marks the address of a user as verified, when the address of the user is still the\n-- address of the challenge (PWL-1, PWL-3). The statement keeps an earlier time, and it\n-- changes no user whose principal is deleted (STO-19, STO-20). An address that is already\n-- verified counts as one row.\n-- Parameters: ? the time of the verification, ? the user, ? the lowercase form of the\n-- address of the challenge.\nUPDATE pqauth_users\nSET email_verified_at = COALESCE(email_verified_at, ?)\nWHERE id = ?\n    AND email_normalized = ?\n    AND EXISTS (\n        SELECT 1 FROM pqauth_principals AS pr\n        WHERE pr.id = pqauth_users.id AND pr.deleted_at IS NULL\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "373b5afccdcf78be2dfd487d063768d2d1f259ecefce77e4d8cb53f919b74bd7"
+}

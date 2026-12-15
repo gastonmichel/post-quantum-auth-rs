@@ -260,6 +260,54 @@ pub async fn crd_6_set_user_email_marks_each_sign_in_challenge_of_the_user<S: Co
     );
 }
 
+/// PWL-1, SES-11, STO-3: the batch of `set_user_email` also ends each open email sign-in
+/// of the user. A claimed email sign-in gets the mark of a completed sign-in. Thus a
+/// completion that is in progress gives no session. An email sign-in of a different user
+/// stays open.
+pub async fn pwl_1_set_user_email_ends_each_email_sign_in_of_the_user<S: ConformanceStore>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let bob = user(2, Some("bob@example.com"));
+    store.create_user(&bob, at(0)).await.unwrap();
+    for (n, owner) in [(1, ada.id), (2, ada.id), (3, bob.id)] {
+        let link = Challenge {
+            purpose: ChallengePurpose::EmailSignIn,
+            ..challenge(n, Some(owner))
+        };
+        store.create_challenge(&link).await.unwrap();
+    }
+    assert!(store.claim_challenge(challenge_id(2), at(5)).await.unwrap());
+    assert_eq!(
+        store
+            .set_user_email(ada.id, &Email::new("ada.new@example.com"), at(10))
+            .await,
+        Ok(Some((Some(Email::new("ada@example.com")), vec![])))
+    );
+    assert!(
+        !store
+            .claim_challenge(challenge_id(1), at(11))
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        store.deny_challenge(challenge_id(1), at(11)).await,
+        Ok(Some(false))
+    );
+    assert_eq!(
+        store.deny_challenge(challenge_id(2), at(11)).await,
+        Ok(Some(true))
+    );
+    assert!(
+        store
+            .claim_challenge(challenge_id(3), at(11))
+            .await
+            .unwrap()
+    );
+}
+
 /// CRD-4, CRD-6, STO-3: the batch of `set_user_email` also ends each open verification
 /// link of the user. A verification link of a different user stays open.
 pub async fn crd_6_set_user_email_ends_each_open_verification_link_of_the_user<

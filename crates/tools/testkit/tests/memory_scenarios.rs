@@ -1,4 +1,5 @@
-//! The scenarios of the credentials feature on the store in memory (QA-4).
+//! The scenarios of the credentials feature and of the passwordless feature on the store in
+//! memory (QA-4).
 
 use core::future::Future;
 use core::pin::pin;
@@ -22,4 +23,10 @@ pqauth_testkit::credential_scenarios! { harness;
     #[test] fn crd_6_scenario_a_change_revokes_the_other_sessions;
     #[test] fn crd_6_scenario_an_email_change_needs_both_links;
     #[test] fn crd_6_scenario_set_email_revokes_the_sessions_and_the_devices;
+}
+
+pqauth_testkit::passwordless_scenarios! { harness;
+    #[test] fn pwl_1_scenario_the_link_signs_in_a_known_user;
+    #[test] fn pwl_1_scenario_a_new_request_closes_the_earlier_link;
+    #[test] fn pwl_3_scenario_the_code_signs_up_a_new_user;
 }

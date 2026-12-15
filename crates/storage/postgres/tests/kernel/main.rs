@@ -18,6 +18,9 @@ mod credentials;
 mod deletion;
 mod maintenance;
 mod migrations;
+// The scenarios of the passwordless feature run only with that feature (STO-2).
+#[cfg(feature = "passwordless")]
+mod passwordless_scenarios;
 mod purge;
 #[cfg(feature = "credentials")]
 mod scenarios;
