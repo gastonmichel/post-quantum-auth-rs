@@ -747,6 +747,19 @@ fn oac_8_an_identity_that_exists_signs_in_also_with_no_address() {
 }
 
 #[test]
+fn crd_1_the_address_of_a_provider_gets_the_form_of_the_kernel() {
+    let world = World::new();
+    world.github_with(5, " ada@b\u{fc}cher.example ", true);
+    let mut browser = Browser::default();
+    assert_eq!(browser.sign_in(&world, "github"), WELCOME);
+    let address = Email::new("ada@xn--bcher-kva.example");
+    let user = world.find_user(address.as_str()).unwrap();
+    assert_eq!(user.email, Some(address.clone()));
+    let row = world.identity("github", "5").unwrap();
+    assert_eq!(row.email, Some(address));
+}
+
+#[test]
 fn oac_5_a_sign_up_with_the_address_of_a_concurrent_sign_up_is_refused() {
     let world = World::new();
     world.github_with(5, "octo@example.com", true);

@@ -1,5 +1,5 @@
 //! Small helpers of the feature: the time, new identifiers, new tokens, the notice of a linked
-//! provider, the digest comparison and the address. The kernel has the same helpers, but they are not public.
+//! provider and the digest comparison. The kernel has the same helpers, but they are not public.
 
 use core::time::Duration;
 
@@ -9,7 +9,7 @@ use pqauth_core::user::User;
 use pqauth_core::{Auth, AuthError, Cx, ErrorCode, FieldError};
 use pqauth_crypto::ct_eq;
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
-use pqauth_types::{Email, IdError, MessageId, Secret, Timestamp};
+use pqauth_types::{IdError, MessageId, Secret, Timestamp};
 use serde::{Deserialize, Deserializer};
 
 pub(crate) fn internal() -> AuthError {
@@ -128,21 +128,6 @@ pub(crate) fn digest_matches(presented: Option<&str>, stored: &TokenDigest) -> b
     ct_eq(&presented, stored.as_bytes()) && present
 }
 
-/// Gives the address of `text`, or `None` for a text that is not an address (OAC-8).
-///
-/// These are the rules of the credentials feature and of the passwordless feature (CRD-1).
-/// They refuse an address with more than 254 bytes, white space, a control character, a
-/// second `@`, or an empty local part or domain.
-pub(crate) fn parse_email(text: &str) -> Option<Email> {
-    let text = text.trim();
-    let valid = text.len() <= 254
-        && !text.chars().any(|c| c.is_whitespace() || c.is_control())
-        && text.split_once('@').is_some_and(|(local, domain)| {
-            !local.is_empty() && !domain.is_empty() && !domain.contains('@')
-        });
-    valid.then(|| Email::new(text))
-}
-
 /// A secret text in an answer of a provider or in a callback: a token, a code or a state.
 /// The text goes into the secret type at once, and its `Debug` form does not show it.
 pub(crate) struct SecretText(pub(crate) Secret<String>);
@@ -167,12 +152,13 @@ impl pqauth_core::describe::Describe for SecretText {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use pqauth_core::users::parse_email;
+    use pqauth_types::Email;
 
     #[test]
     fn oac_8_the_address_of_a_provider_obeys_the_rules_of_the_other_features() {
         assert_eq!(
-            parse_email(" Ada@Example.com "),
+            parse_email(" Ada@Example.com ").ok(),
             Some(Email::new("Ada@Example.com"))
         );
         let long = format!("{}@example.com", "a".repeat(243));
@@ -186,9 +172,12 @@ mod tests {
             "a\u{0}@b",
             &long,
         ] {
-            assert_eq!(parse_email(text), None, "{text:?}");
+            assert!(parse_email(text).is_err(), "{text:?}");
         }
-        let limit = format!("{}@example.com", "a".repeat(242));
-        assert!(parse_email(&limit).is_some());
+        // CRD-1: a name has a maximum of 64 bytes, and an address a maximum of 254.
+        let label = "b".repeat(63);
+        let limit = format!("{}@{label}.{label}.{}", "a".repeat(64), "c".repeat(61));
+        assert_eq!(limit.len(), 254);
+        assert!(parse_email(&limit).is_ok());
     }
 }

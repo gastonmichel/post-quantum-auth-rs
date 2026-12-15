@@ -11,10 +11,10 @@ use pqauth_core::mail::{AccountExists, OutboundEmail, VerifyEmail};
 use pqauth_core::operation::{ClientState, Operation, OperationId, Reply};
 use pqauth_core::sign_in::CHALLENGE_COOKIE;
 use pqauth_core::store::StoreError;
-use pqauth_core::users::SignUpMode;
-use pqauth_core::{AuthError, Cx, ErrorCode, FieldError, Transport};
+use pqauth_core::users::{SignUpMode, parse_email};
+use pqauth_core::{AuthError, Cx, Transport};
 use pqauth_crypto::token;
-use pqauth_types::{ChallengeId, Email, MessageId};
+use pqauth_types::{ChallengeId, MessageId};
 use serde::{Deserialize, Serialize};
 
 use crate::config::CredentialsConfig;
@@ -179,26 +179,6 @@ pub async fn sign_up(
     Ok(reply)
 }
 
-/// Gives the address of `text`, or `validation_failed` for a text that is not an address.
-///
-/// This is not a full RFC 5322 parser. It refuses an address with more than 254 bytes,
-/// white space, a control character, a second `@`, or an empty local part
-/// or domain.
-pub(crate) fn parse_email(text: &str) -> Result<Email, AuthError> {
-    let text = text.trim();
-    let valid = text.len() <= 254
-        && !text.chars().any(|c| c.is_whitespace() || c.is_control())
-        && text.split_once('@').is_some_and(|(local, domain)| {
-            !local.is_empty() && !domain.is_empty() && !domain.contains('@')
-        });
-    if valid {
-        Ok(Email::new(text))
-    } else {
-        Err(AuthError::new(ErrorCode::ValidationFailed)
-            .with_field(FieldError::new("email", "invalid")))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,7 +208,8 @@ mod tests {
 
     #[test]
     fn crd_1_parse_email_keeps_the_usual_forms_of_an_address() {
-        let longest = format!("{}@example.com", "a".repeat(242));
+        let label = "b".repeat(63);
+        let longest = format!("{}@{label}.{label}.{}", "a".repeat(64), "c".repeat(61));
         assert_eq!(longest.len(), 254);
         for text in [
             "ada@example.com",

@@ -16,7 +16,7 @@ use pqauth_core::session::{AuthMethod, Strength};
 use pqauth_core::sessions::emit;
 use pqauth_core::sign_in::{SignInOutcome, complete_sign_in, sign_in_reply};
 use pqauth_core::store::StoreError;
-use pqauth_core::users::{NewUser, SignUpSource, create_user_with};
+use pqauth_core::users::{NewUser, SignUpSource, create_user_with, parse_email};
 use pqauth_core::{AuthError, Cx, ErrorCode, Transport};
 use pqauth_crypto::seal::{self, SealPurpose};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
@@ -30,7 +30,7 @@ use crate::provider::ResponseMode;
 use crate::start::flow_cookie;
 use crate::store::{Identity, LinkGuard, LinkStart, OAuthClientStore, OAuthFlow};
 use crate::support::{
-    SealedColumn, SecretText, digest_matches, internal, new_id, notify_change, now, parse_email,
+    SealedColumn, SecretText, digest_matches, internal, new_id, notify_change, now,
 };
 use crate::tokens::seal_tokens;
 
@@ -306,8 +306,9 @@ impl Flow<'_> {
         )
         .await?;
         let profile: Profile = fetch_profile(auth, provider, &tokens.access).await?;
-        // OAC-8: a text that is not an address is the same as no address.
-        let email = profile.email.as_deref().and_then(parse_email);
+        // OAC-8, CRD-1: a text that is not an address is the same as no address.
+        let email = profile.email.as_deref();
+        let email = email.and_then(|text| parse_email(text).ok());
         Ok(Person {
             subject: profile.subject,
             verified: profile.email_verified && email.is_some(),

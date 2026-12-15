@@ -1,9 +1,9 @@
 //! The email address type of pqauth.
 //!
-//! This type is a placeholder. The rules that validate an address come with
-//! the sign-up work (issue 27). At this time, `Email::new` keeps the text and
-//! does not examine it. Thus only code of pqauth makes an `Email`, and never
-//! from the input of a request.
+//! `Email::new` keeps the text and does not examine it. The function
+//! `pqauth_core::users::parse_email` has the rules for an address (CRD-1). Each
+//! feature uses that function for the input of a request, and the kernel uses it for an
+//! address that the application gives.
 
 use core::fmt;
 
