@@ -65,7 +65,7 @@ payload  { "iss": "https://app.example.com/auth", "sub": "0193a5e2-7c3b-7d4e-8f1
   <p>Decided on 2026-12-15, with the first version of <code>pqauth-tokens</code>:</p>
   <ul>
     <li>The <code>iss</code> claim is the base URL and the mount point of the routes. The setting <code>mount</code> gives the mount point. The default is no mount point.</li>
-    <li>The <code>amr</code> claim has <code>pwd</code> for a password, and <code>otp</code> for a TOTP code or an email code (RFC 8176). For each other method, the value is the name of the method in pqauth. The claim has no duplicate value.</li>
+    <li>The <code>amr</code> claim has <code>pwd</code> for a password, and <code>otp</code> for a TOTP code (RFC 8176). For each other method, the value is the name of the method in pqauth. Thus an email code gives <code>email_code</code>, and a resource server can refuse this weaker factor. The claim has no duplicate value.</li>
     <li>If a <code>ClaimsProvider</code> gives a registered claim, the server issues no token and gives <code>internal</code>. If it fails, or is slower than the time limit of the hooks, the server gives <code>hook_unavailable</code>.</li>
     <li>The counter of the request limit also has the <code>kid</code> in its name. Thus a client gets a token of the new key immediately after an emergency revocation.</li>
     <li>If the server issues no token because of an error, the request does not count in the limit.</li>

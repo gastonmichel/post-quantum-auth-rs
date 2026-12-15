@@ -75,6 +75,12 @@
     <li>These values go into the <code>amr</code> and <code>acr</code> claims of issued tokens.</li>
   </ul>
   <p class="why"><b>Why</b> This record makes the use of quarantined interop visible. To accept an ID token with a classical signature is a choice. The session records this choice, and policy can act on it.</p>
+  <p><strong>The assurance levels are levels of pqauth</strong> (2026-12-15). They are not the authenticator assurance levels (AAL) of NIST SP 800-63B. A session with assurance 2 does not satisfy AAL2 without more conditions:</p>
+  <ul>
+    <li>NIST does not accept email for out-of-band authentication. In pqauth, an email code can give assurance 2 if the application enables that factor (<a href="two-factor.html#TFA-6">TFA-6</a>).</li>
+    <li>NIST recommends shorter sessions for AAL2 than the defaults of <a href="#SES-2">SES-2</a>.</li>
+    <li>A relying party must not read the <code>acr</code> value <code>2</code> as AAL2. The documentation of the tokens says this. The <code>amr</code> claim shows the methods.</li>
+  </ul>
   <p class="alt"><b>Rejected</b> No default rule against classical methods for administrators (the earlier draft).</p>
 </article>
 
