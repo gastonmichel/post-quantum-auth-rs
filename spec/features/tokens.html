@@ -193,6 +193,19 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
     <li>The display prefix is the eight characters after <code>pqk_</code>.</li>
     <li>The server emits an event when a key is created, changed or revoked. An event never has the secret.</li>
   </ul>
+  <p><strong>More details</strong> (2026-12-15, with the first version of <code>pqauth-api-keys</code>):</p>
+  <ul>
+    <li>On a route where no credential is necessary, the server ignores a key that it does not accept. The request continues as anonymous. The cross-site check of <a href="../06-http-api.html#API-5">API-5</a> stays on these routes, also for a request with a key.</li>
+    <li>A credential that starts with <code>pqk_</code> is never a session, also when the feature is off. <code>GET /v1/session</code> with a key gives <code>{"session": null}</code> and does not clear the cookie.</li>
+    <li>If the session layer and an auth route handle the same request, the limit of the key counts it one time.</li>
+    <li>An expired key counts in the maximum number of keys until its deletion. A new key above the maximum gives <code>conflict</code>. A change of an expired key also gives <code>conflict</code>.</li>
+    <li>The life of a key starts at the time of the request, also for a change of the expiry. Thus a user with a fresh session can extend the life of a key.</li>
+    <li>The client selects a key with no expiry with <code>no_expiry: true</code>. The application must permit this option.</li>
+    <li>A key has a maximum of 100 scopes. A name has no control character, and it is not only spaces.</li>
+    <li>The two notices go only to a verified address. If the mailer fails, the server still creates the key.</li>
+    <li>The server marks an expiry notice as sent before it sends the message. Thus two instances never send the same notice. A cost that we accept: a failure of the mailer can lose a notice.</li>
+    <li>The events are <code>api_key_created</code>, <code>api_key_changed</code> and <code>api_key_revoked</code>. The actor of a request with a key is the key (<a href="platform.html#PLT-2">PLT-2</a>).</li>
+  </ul>
   <p class="alt"><b>Rejected</b> No expiry by default (the earlier draft). A mandatory expiry with a maximum of 1 year that the application cannot remove.</p>
 </article>
 
