@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Uses a recovery code (TFA-4). The statement changes the row only if the code is not used\n-- and the principal is not deleted. Thus two requests cannot both use one code (STO-19).\n-- Parameters: ? used_at, ? the user, ? the key version of the MAC, ? the MAC.\nUPDATE pqauth_recovery_codes\nSET used_at = ?\nWHERE user_id = ?\n    AND mac_key_version = ?\n    AND mac = ?\n    AND used_at IS NULL\n    AND user_id IN (SELECT id FROM pqauth_principals WHERE deleted_at IS NULL)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "adb5e94c89af9f663aeac98d24e8f2a1e87d1f2b1b18e6e92505d8a8e95fc9a2"
+}

@@ -120,6 +120,9 @@ pub enum EventKind {
     SignInLocked,
     /// The key-value store is not available. The instance uses its own counters (STO-8).
     KeyValueUnavailable,
+    /// Wrong answers to second factors stopped second-factor verification for a user
+    /// (TFA-7). The kernel also sends the notice `SecondFactorAttempts`.
+    SecondFactorLocked,
 }
 
 /// The outcome of the action of an event.

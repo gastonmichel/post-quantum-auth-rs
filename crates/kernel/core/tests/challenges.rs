@@ -554,6 +554,186 @@ fn tfa_1_a_gate_that_asks_for_a_challenge_with_no_factor_kind_stops_the_sign_in(
     assert_eq!(world.ports.store.session_count(user), 0);
 }
 
+/// Gives five wrong answers to a new challenge of `user`. The fifth answer cancels it.
+fn five_wrong_answers(world: &World, user: pqauth_types::UserId) {
+    let (id, binding, _) = pending_challenge(world, user);
+    for _ in 0..5 {
+        let result = verify(world, caller_with_binding(&binding), id, b"000000");
+        assert_eq!(code_of(result), ErrorCode::InvalidCredentials);
+    }
+    let result = verify(world, caller_with_binding(&binding), id, GOOD_CODE);
+    assert_eq!(code_of(result), ErrorCode::ChallengeConsumed);
+}
+
+/// A world with the fake TOTP feature, an event sink, and an identifier limit that does
+/// not stop the requests of a test.
+fn lock_world() -> (World, pqauth_testkit::MemoryEventSink) {
+    let sink = pqauth_testkit::MemoryEventSink::new();
+    let world = World::with(|builder| {
+        builder
+            .feature(TwoFactor)
+            .event_sink(sink.clone())
+            .rate_limits(RateLimits {
+                identifier: Limit::new(1000, Duration::from_mins(1)),
+                ..RateLimits::default()
+            })
+    });
+    (world, sink)
+}
+
+#[test]
+fn tfa_7_ten_failures_stop_second_factor_verification_for_the_user_for_15_minutes() {
+    let (world, _) = lock_world();
+    let user = world.user(1);
+    five_wrong_answers(&world, user);
+    five_wrong_answers(&world, user);
+    let (id, binding, _) = pending_challenge(&world, user);
+    let error = verify(&world, caller_with_binding(&binding), id, GOOD_CODE).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::RateLimited);
+    assert_eq!(error.retry_after(), Some(Duration::from_mins(15)));
+    // The lock counts no attempt on the challenge, and gives no session.
+    assert_eq!(world.ports.store.challenge(id).unwrap().attempts, 0);
+    assert_eq!(world.ports.store.session_count(user), 0);
+    // A different user has no lock.
+    let other = world.user(2);
+    let (id, binding, _) = pending_challenge(&world, other);
+    assert!(verify(&world, caller_with_binding(&binding), id, GOOD_CODE).is_ok());
+    world.advance(Duration::from_mins(15));
+    let (id, binding, _) = pending_challenge(&world, user);
+    assert!(verify(&world, caller_with_binding(&binding), id, GOOD_CODE).is_ok());
+}
+
+#[test]
+fn tfa_7_the_lock_sends_one_second_factor_attempts_notice_and_one_event() {
+    use pqauth_core::events::EventKind;
+
+    let (world, sink) = lock_world();
+    let user = world.user(1);
+    five_wrong_answers(&world, user);
+    five_wrong_answers(&world, user);
+    let (id, binding, _) = pending_challenge(&world, user);
+    let result = verify(&world, caller_with_binding(&binding), id, b"000000");
+    assert_eq!(code_of(result), ErrorCode::RateLimited);
+    world.ports.spawner.run_until_idle();
+    let notices: Vec<_> = world
+        .ports
+        .outbox
+        .messages()
+        .into_iter()
+        .filter(|message| message.type_name() == "SecondFactorAttempts")
+        .collect();
+    assert_eq!(notices.len(), 1);
+    let pqauth_core::mail::OutboundEmail::SecondFactorAttempts(notice) = &notices[0] else {
+        panic!("not a SecondFactorAttempts message");
+    };
+    assert_eq!(notice.to.as_str(), "user1@example.com");
+    let locks: Vec<_> = sink
+        .events()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::SecondFactorLocked)
+        .collect();
+    assert_eq!(locks.len(), 1);
+    assert_eq!(locks[0].subject, Some(user));
+}
+
+#[test]
+fn tfa_7_the_lock_counts_the_failures_of_a_step_up_and_stops_a_step_up() {
+    use pqauth_core::sessions::{ReauthenticateInput, reauthenticate};
+
+    let (world, _) = lock_world();
+    let user = world.user(1);
+    let token = world.signed_in_with_factor(user);
+    // TFA-7: the correct answer of the sign-in used one attempt of the first window.
+    world.advance(Duration::from_mins(15));
+    let step_up = |code: &[u8]| {
+        let cx = world.cx_with_token(&token);
+        let input = ReauthenticateInput {
+            method: FactorKind::Totp,
+        };
+        now_or_never(reauthenticate(&cx, &input, RawInput { body: code })).unwrap()
+    };
+    for _ in 0..10 {
+        assert_eq!(
+            step_up(b"000000").unwrap_err().code(),
+            ErrorCode::InvalidCredentials
+        );
+    }
+    assert_eq!(
+        step_up(GOOD_CODE).unwrap_err().code(),
+        ErrorCode::RateLimited
+    );
+    let (id, binding, _) = pending_challenge(&world, user);
+    let result = verify(&world, caller_with_binding(&binding), id, GOOD_CODE);
+    assert_eq!(code_of(result), ErrorCode::RateLimited);
+}
+
+/// A feature that says that only the user 1 has a second factor.
+struct FirstUserHasFactor;
+
+impl pqauth_core::contracts::SecondFactorStatus for FirstUserHasFactor {
+    fn has_second_factor<'a>(
+        &'a self,
+        _cx: &'a pqauth_core::Cx<'a>,
+        user: pqauth_types::UserId,
+    ) -> pqauth_core::ports::BoxFuture<'a, Result<bool, AuthError>> {
+        let first = user == pqauth_testkit::fixtures::user_id(1);
+        Box::pin(async move { Ok(first) })
+    }
+}
+
+struct StatusFeature;
+
+impl pqauth_core::feature::Feature for StatusFeature {
+    fn id(&self) -> pqauth_core::feature::FeatureId {
+        pqauth_core::feature::FeatureId::TwoFactor
+    }
+
+    fn routes(&self) -> &'static [pqauth_core::route::Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut pqauth_core::contracts::Contracts) {
+        reg.second_factor_status(std::sync::Arc::new(FirstUserHasFactor));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a pqauth_core::Cx<'a>,
+        _op: pqauth_core::operation::OperationId,
+        _input: RawInput<'a>,
+    ) -> pqauth_core::ports::BoxFuture<'a, Result<pqauth_core::feature::RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+#[test]
+fn tfa_8_the_kernel_gets_the_value_the_user_has_a_second_factor_from_the_features() {
+    use pqauth_core::contracts::has_second_factor;
+
+    let world = World::with(|builder| builder.feature(StatusFeature));
+    let first = world.user(1);
+    let second = world.user(2);
+    let cx = world.cx(Caller::default());
+    assert!(
+        now_or_never(has_second_factor(&cx, first))
+            .unwrap()
+            .unwrap()
+    );
+    assert!(
+        !now_or_never(has_second_factor(&cx, second))
+            .unwrap()
+            .unwrap()
+    );
+    // With no feature that gives the value, no user has a second factor.
+    let plain = World::new();
+    let cx = plain.cx(Caller::default());
+    assert!(
+        !now_or_never(has_second_factor(&cx, first))
+            .unwrap()
+            .unwrap()
+    );
+}
+
 #[test]
 fn sto_12_each_challenge_purpose_has_its_column_value() {
     use pqauth_core::challenge::ChallengePurpose;

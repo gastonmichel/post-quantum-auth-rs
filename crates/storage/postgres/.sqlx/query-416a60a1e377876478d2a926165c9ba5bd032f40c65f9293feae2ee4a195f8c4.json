@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the recovery code rows that a purge of a user removes (STO-2, STO-19).\n-- The kernel statement user_count_purge.sql first finds the deleted user.\n-- Parameters: $1 the identifier of the user.\nSELECT count(*) AS \"codes!\" FROM pqauth_recovery_codes WHERE user_id = $1\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "codes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "416a60a1e377876478d2a926165c9ba5bd032f40c65f9293feae2ee4a195f8c4"
+}

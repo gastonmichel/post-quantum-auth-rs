@@ -28,6 +28,7 @@ members = [
     "crates/tools/cli",
     "crates/tools/testkit",
     "crates/tools/xtask",
+    "crates/features/two-factor",
 ]
 
 [workspace.package]
@@ -85,6 +86,7 @@ pqauth-store-sqlite = { path = "crates/storage/sqlite", version = "0.0.0" }
 pqauth-mail = { path = "crates/mail/core", version = "0.0.0" }
 pqauth-aws-sigv4 = { path = "crates/foundation/aws-sigv4", version = "0.0.0" }
 pqauth-testkit = { path = "crates/tools/testkit", version = "0.0.0" }
+pqauth-two-factor = { path = "crates/features/two-factor", version = "0.0.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

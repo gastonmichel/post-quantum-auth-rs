@@ -16,6 +16,9 @@
 //! The cargo feature `passwordless` adds the SQL of the passwordless feature in the same
 //! way: the dependency on `pqauth-passwordless`, the `PasswordlessStore` implementation and
 //! the migration namespace `passwordless` (STO-2). It is off by default.
+//!
+//! The cargo feature `two-factor` adds the SQL of the two-factor feature in the same way:
+//! the `TwoFactorStore` implementation and the migration namespace `two_factor`.
 #![cfg_attr(
     test,
     allow(
@@ -39,6 +42,8 @@ mod migrate;
 mod passwordless;
 mod sessions;
 mod store;
+#[cfg(feature = "two-factor")]
+mod two_factor;
 mod users;
 
 pub use migrate::{CheckError, MIGRATIONS};

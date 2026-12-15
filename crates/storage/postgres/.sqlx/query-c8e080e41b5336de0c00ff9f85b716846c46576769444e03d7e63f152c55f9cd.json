@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes each recovery code of a user (TFA-4, TFA-8).\n-- Parameters: $1 the user.\nDELETE FROM pqauth_recovery_codes WHERE user_id = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c8e080e41b5336de0c00ff9f85b716846c46576769444e03d7e63f152c55f9cd"
+}

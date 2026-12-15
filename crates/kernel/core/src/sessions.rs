@@ -448,7 +448,8 @@ crate::described! {
 /// # Errors
 ///
 /// Returns `unauthenticated` with no session, `validation_failed` for a
-/// method with no verifier, the error of the verifier, or an internal error.
+/// method with no verifier, `rate_limited` while the second-factor lock of the
+/// user applies (TFA-7), the error of the verifier, or an internal error.
 pub async fn reauthenticate(
     cx: &Cx<'_>,
     input: &ReauthenticateInput,
@@ -465,7 +466,13 @@ pub async fn reauthenticate(
     let (Some(method), Some(verifier)) = (method, verifier) else {
         return Err(AuthError::new(ErrorCode::ValidationFailed));
     };
-    verifier.verify(cx, user, None, answer).await?;
+    // TFA-7: a step-up counts on the same lock as a pending challenge.
+    crate::limits::check_second_factor_lock(cx, user).await?;
+    crate::limits::count_second_factor_answer(cx, user, None).await?;
+    if let Err(error) = verifier.verify(cx, user, None, answer).await {
+        crate::limits::count_wrong_second_factor(cx, user, &error).await?;
+        return Err(error);
+    }
     let issued = step_up(cx, method, Strength::Symmetric).await?;
     let mut reply = Reply::new(CurrentSession {
         session: Some(SessionView {

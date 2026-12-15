@@ -24,3 +24,15 @@ pqauth_testkit::credential_scenarios! { harness;
     #[test] fn crd_6_scenario_an_email_change_needs_both_links;
     #[test] fn crd_6_scenario_set_email_revokes_the_sessions_and_the_devices;
 }
+
+// The scenarios of the two-factor feature also need the credentials feature (STO-2).
+#[cfg(feature = "two-factor")]
+pqauth_testkit::two_factor_scenarios! { harness;
+    #[test] fn tfa_3_scenario_sign_in_with_a_password_and_a_totp_code;
+    #[test] fn tfa_4_scenario_sign_in_with_a_password_and_a_recovery_code;
+    #[test] fn tfa_1_scenario_a_password_reset_ends_the_pending_challenge;
+    #[test] fn tfa_1_scenario_a_deny_ends_the_pending_challenge;
+    #[test] fn tfa_7_scenario_a_deny_of_a_pending_confirmation_keeps_a_different_challenge;
+    #[test] fn tfa_1_scenario_a_deletion_ends_the_pending_challenge;
+    #[test] fn tfa_1_scenario_an_email_change_ends_the_pending_challenge;
+}

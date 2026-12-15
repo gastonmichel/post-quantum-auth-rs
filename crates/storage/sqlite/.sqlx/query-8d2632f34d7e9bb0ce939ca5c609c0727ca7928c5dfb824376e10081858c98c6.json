@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes a recovery code that is not used (TFA-4).\n-- Parameters: ? the identifier, ? the user, ? the key version of the MAC, ? the MAC,\n-- ? created_at.\nINSERT INTO pqauth_recovery_codes (id, user_id, mac_key_version, mac, created_at, used_at)\nVALUES (?, ?, ?, ?, ?, NULL)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "8d2632f34d7e9bb0ce939ca5c609c0727ca7928c5dfb824376e10081858c98c6"
+}

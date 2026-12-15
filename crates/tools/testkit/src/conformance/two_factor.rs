@@ -1,0 +1,609 @@
+//! The cases of `TwoFactorStore`: the TOTP factor and the recovery codes (TFA-3, TFA-4,
+//! TFA-8, STO-14, STO-19).
+
+use pqauth_core::user::{TableRows, UserStore as _};
+use pqauth_crypto::mac::Tag;
+use pqauth_crypto::seal::Sealed;
+use pqauth_two_factor::store::{
+    NewRecoveryCode, StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore,
+};
+use pqauth_types::{EnrollmentId, PrincipalId, RecoveryCodeId, UserId};
+
+use super::ConformanceStore;
+use super::fixtures::{at, given_user, user_id};
+use super::join::join_all;
+
+/// A pending factor of `user`, created at `at(seconds)`, with a sealed blob of the bytes `n`.
+/// The enrollment identifier comes from `n` and the time.
+fn pending(user: UserId, n: u8, seconds: i64) -> StoredTotp {
+    let mut blob = vec![1, 1, 0, 0, 0, 7];
+    blob.extend_from_slice(&[n; 56]);
+    StoredTotp {
+        user_id: user,
+        enrollment: EnrollmentId::new(at(seconds), [n; 10]).unwrap(),
+        secret: Sealed::from_bytes(&blob),
+        algorithm: TotpAlgorithm::Sha256,
+        status: TotpStatus::Pending,
+        last_step: None,
+        created_at: at(seconds),
+        confirmed_at: None,
+    }
+}
+
+/// A sealed blob under the key version `version`, with the bytes `n`.
+fn sealed(version: u8, n: u8) -> Sealed {
+    let mut blob = vec![1, 1, 0, 0, 0, version];
+    blob.extend_from_slice(&[n; 56]);
+    Sealed::from_bytes(&blob)
+}
+
+/// A set of `count` codes. The MAC of each code is the byte `first + index`.
+fn codes(first: u8, count: u8) -> Vec<NewRecoveryCode> {
+    (0..count)
+        .map(|index| NewRecoveryCode {
+            id: RecoveryCodeId::new(at(0), [first + index; 10]).unwrap(),
+            mac: tag(first + index),
+            created_at: at(10),
+        })
+        .collect()
+}
+
+fn tag(n: u8) -> Tag {
+    Tag::new(3, [n; 32])
+}
+
+/// Writes a pending factor of `user` at `at(0)` and makes it active with the step 100 and
+/// the codes of `codes(first, 3)`.
+async fn given_active<S: TwoFactorStore>(store: &S, user: UserId, first: u8) {
+    assert_eq!(
+        store.write_pending_totp(&pending(user, 1, 0)).await,
+        Ok(true)
+    );
+    let set = codes(first, 3);
+    let activated = store
+        .activate_totp(&pending(user, 1, 0), 100, at(10), at(-600), &set)
+        .await;
+    assert_eq!(activated, Ok(true));
+}
+
+/// TFA-3, STO-18: a pending factor reads back with each column, also the null columns.
+pub async fn tfa_3_write_pending_totp_then_find_gives_the_same_row<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    assert_eq!(store.find_totp(ada.id).await, Ok(None));
+    let row = pending(ada.id, 1, 0);
+    assert_eq!(store.write_pending_totp(&row).await, Ok(true));
+    assert_eq!(store.find_totp(ada.id).await, Ok(Some(row)));
+    assert_eq!(store.find_totp(user_id(9)).await, Ok(None));
+    assert_eq!(
+        store.write_pending_totp(&pending(user_id(9), 1, 0)).await,
+        Err(pqauth_core::store::StoreError::Constraint)
+    );
+}
+
+/// TFA-3: a new enrollment replaces a pending factor, but never an active factor.
+pub async fn tfa_3_write_pending_totp_replaces_only_a_pending_factor<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    store
+        .write_pending_totp(&pending(ada.id, 1, 0))
+        .await
+        .unwrap();
+    let newer = pending(ada.id, 2, 5);
+    assert_eq!(store.write_pending_totp(&newer).await, Ok(true));
+    assert_eq!(store.find_totp(ada.id).await, Ok(Some(newer.clone())));
+    assert_eq!(
+        store
+            .activate_totp(&newer, 100, at(10), at(-600), &[])
+            .await,
+        Ok(true)
+    );
+    assert_eq!(
+        store.write_pending_totp(&pending(ada.id, 3, 20)).await,
+        Ok(false)
+    );
+    let found = store.find_totp(ada.id).await.unwrap().unwrap();
+    assert_eq!(found.status, TotpStatus::Active);
+    assert_eq!(found.secret, pending(ada.id, 2, 5).secret);
+}
+
+/// TFA-3, TFA-4: the activation needs a pending factor that did not expire. It writes the
+/// step, the time and the codes.
+pub async fn tfa_3_activate_totp_needs_a_pending_factor_that_did_not_expire<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let set = codes(1, 10);
+    assert_eq!(
+        store
+            .activate_totp(&pending(ada.id, 1, 0), 100, at(10), at(-600), &set)
+            .await,
+        Ok(false)
+    );
+    store
+        .write_pending_totp(&pending(ada.id, 1, 0))
+        .await
+        .unwrap();
+    // The factor of at(0) expired for a limit of at(0).
+    assert_eq!(
+        store
+            .activate_totp(&pending(ada.id, 1, 0), 100, at(600), at(0), &set)
+            .await,
+        Ok(false)
+    );
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(0));
+    assert_eq!(
+        store
+            .activate_totp(&pending(ada.id, 1, 0), 100, at(599), at(-1), &set)
+            .await,
+        Ok(true)
+    );
+    let found = store.find_totp(ada.id).await.unwrap().unwrap();
+    assert_eq!(found.status, TotpStatus::Active);
+    assert_eq!(found.last_step, Some(100));
+    assert_eq!(found.confirmed_at, Some(at(599)));
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(10));
+    // An active factor cannot become active a second time.
+    assert_eq!(
+        store
+            .activate_totp(&pending(ada.id, 1, 0), 200, at(600), at(-1), &codes(20, 2))
+            .await,
+        Ok(false)
+    );
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(10));
+}
+
+/// TFA-3: the server never accepts a step two times, or a step before the last step.
+pub async fn tfa_3_accept_totp_step_refuses_a_used_or_earlier_step<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    store
+        .write_pending_totp(&pending(ada.id, 1, 0))
+        .await
+        .unwrap();
+    // A pending factor accepts no step.
+    assert_eq!(
+        store.accept_totp_step(&pending(ada.id, 1, 0), 50).await,
+        Ok(false)
+    );
+    store
+        .activate_totp(&pending(ada.id, 1, 0), 100, at(10), at(-600), &[])
+        .await
+        .unwrap();
+    assert_eq!(
+        store.accept_totp_step(&pending(ada.id, 1, 0), 100).await,
+        Ok(false)
+    );
+    assert_eq!(
+        store.accept_totp_step(&pending(ada.id, 1, 0), 99).await,
+        Ok(false)
+    );
+    assert_eq!(
+        store.accept_totp_step(&pending(ada.id, 1, 0), 101).await,
+        Ok(true)
+    );
+    assert_eq!(
+        store.accept_totp_step(&pending(ada.id, 1, 0), 101).await,
+        Ok(false)
+    );
+    let found = store.find_totp(ada.id).await.unwrap().unwrap();
+    assert_eq!(found.last_step, Some(101));
+    assert_eq!(
+        store
+            .accept_totp_step(&pending(user_id(9), 1, 0), 500)
+            .await,
+        Ok(false)
+    );
+}
+
+/// TFA-3: the activation and the acceptance of a step change the row only for the
+/// enrollment that the server examined. A newer enrollment stays pending.
+pub async fn tfa_3_activate_and_accept_need_the_examined_enrollment<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let examined = pending(ada.id, 1, 0);
+    store.write_pending_totp(&examined).await.unwrap();
+    let newer = pending(ada.id, 2, 5);
+    store.write_pending_totp(&newer).await.unwrap();
+    assert_eq!(
+        store
+            .activate_totp(&examined, 100, at(10), at(-600), &codes(1, 3))
+            .await,
+        Ok(false)
+    );
+    assert_eq!(store.find_totp(ada.id).await, Ok(Some(newer.clone())));
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(0));
+    assert_eq!(
+        store
+            .activate_totp(&newer, 100, at(10), at(-600), &codes(1, 3))
+            .await,
+        Ok(true)
+    );
+    // The acceptance of a step needs the active enrollment.
+    assert_eq!(store.accept_totp_step(&examined, 101).await, Ok(false));
+    assert_eq!(store.accept_totp_step(&newer, 101).await, Ok(true));
+    let found = store.find_totp(ada.id).await.unwrap().unwrap();
+    assert_eq!(found.last_step, Some(101));
+}
+
+/// CRY-3: the activation and the acceptance of a step write the secret of the given row and
+/// its key version. Thus the server seals a secret again at the next write of its row.
+pub async fn cry_3_activate_and_accept_write_the_sealed_secret_of_the_row<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let row = pending(ada.id, 1, 0);
+    store.write_pending_totp(&row).await.unwrap();
+    let mut resealed = row.clone();
+    resealed.secret = sealed(8, 5);
+    assert_eq!(
+        store
+            .activate_totp(&resealed, 100, at(10), at(-600), &[])
+            .await,
+        Ok(true)
+    );
+    let found = store.find_totp(ada.id).await.unwrap().unwrap();
+    assert_eq!(found.secret, sealed(8, 5));
+    resealed.secret = sealed(9, 6);
+    assert_eq!(store.accept_totp_step(&resealed, 101).await, Ok(true));
+    let found = store.find_totp(ada.id).await.unwrap().unwrap();
+    assert_eq!(found.secret, sealed(9, 6));
+    assert_eq!(found.secret.key_version(), Some(9));
+    assert_eq!(found.last_step, Some(101));
+}
+
+/// TFA-3, ARC-6: of n requests with the same step at the same time, exactly one wins.
+pub async fn tfa_3_concurrent_accepts_of_one_step_give_one_success<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    given_active(store, ada.id, 1).await;
+    let row = pending(ada.id, 1, 0);
+    let accepts = (0..8).map(|_| store.accept_totp_step(&row, 101)).collect();
+    let results = join_all(accepts).await;
+    let wins = results.iter().filter(|r| **r == Ok(true)).count();
+    assert_eq!(wins, 1, "{results:?}");
+    assert!(results.iter().all(Result::is_ok), "{results:?}");
+}
+
+/// TFA-4: a code is used one time. The batch gives the count of the codes that remain.
+pub async fn tfa_4_use_recovery_code_uses_a_code_one_time<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    given_active(store, ada.id, 1).await;
+    given_active(store, bob.id, 20).await;
+    assert_eq!(
+        store.use_recovery_code(ada.id, &tag(2), at(20)).await,
+        Ok(Some(2))
+    );
+    assert_eq!(
+        store.use_recovery_code(ada.id, &tag(2), at(21)).await,
+        Ok(None)
+    );
+    // The code of a different user does not count for this user.
+    assert_eq!(
+        store.use_recovery_code(ada.id, &tag(20), at(22)).await,
+        Ok(None)
+    );
+    assert_eq!(
+        store.use_recovery_code(ada.id, &tag(99), at(22)).await,
+        Ok(None)
+    );
+    // The same bytes under a different key version are a different MAC.
+    let other_version = Tag::new(4, [1; 32]);
+    assert_eq!(
+        store
+            .use_recovery_code(ada.id, &other_version, at(22))
+            .await,
+        Ok(None)
+    );
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(2));
+    assert_eq!(store.count_recovery_codes(bob.id).await, Ok(3));
+}
+
+/// TFA-4, ARC-6: two requests at the same time cannot both use one code.
+pub async fn tfa_4_concurrent_uses_of_one_code_give_one_success<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    given_active(store, ada.id, 1).await;
+    let code = tag(1);
+    let uses = (0..8)
+        .map(|_| store.use_recovery_code(ada.id, &code, at(20)))
+        .collect();
+    let results = join_all(uses).await;
+    let wins: Vec<_> = results
+        .iter()
+        .filter(|r| matches!(r, Ok(Some(_))))
+        .collect();
+    assert_eq!(wins, vec![&Ok(Some(2))], "{results:?}");
+    assert!(results.iter().all(Result::is_ok), "{results:?}");
+}
+
+/// TFA-4: a new set needs an active factor and replaces the old set.
+pub async fn tfa_4_replace_recovery_codes_replaces_the_set_of_an_active_factor<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    assert_eq!(
+        store.replace_recovery_codes(ada.id, &codes(1, 3)).await,
+        Ok(false)
+    );
+    store
+        .write_pending_totp(&pending(ada.id, 1, 0))
+        .await
+        .unwrap();
+    assert_eq!(
+        store.replace_recovery_codes(ada.id, &codes(1, 3)).await,
+        Ok(false)
+    );
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(0));
+    store
+        .activate_totp(&pending(ada.id, 1, 0), 100, at(10), at(-600), &codes(1, 3))
+        .await
+        .unwrap();
+    store
+        .use_recovery_code(ada.id, &tag(1), at(20))
+        .await
+        .unwrap();
+    assert_eq!(
+        store.replace_recovery_codes(ada.id, &codes(30, 10)).await,
+        Ok(true)
+    );
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(10));
+    assert_eq!(
+        store.use_recovery_code(ada.id, &tag(2), at(21)).await,
+        Ok(None)
+    );
+    assert_eq!(
+        store.use_recovery_code(ada.id, &tag(30), at(21)).await,
+        Ok(Some(9))
+    );
+}
+
+/// TFA-4, STO-3: a set with a duplicate MAC writes no row.
+pub async fn sto_3_a_set_with_a_duplicate_code_writes_nothing<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    given_active(store, ada.id, 1).await;
+    let mut set = codes(40, 3);
+    set[2].mac = set[0].mac;
+    assert_eq!(
+        store.replace_recovery_codes(ada.id, &set).await,
+        Err(pqauth_core::store::StoreError::Constraint)
+    );
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(3));
+    assert_eq!(
+        store.use_recovery_code(ada.id, &tag(1), at(20)).await,
+        Ok(Some(2))
+    );
+}
+
+/// TFA-4, STO-3: of n replacements of one user at the same time, one set stays.
+pub async fn tfa_4_concurrent_replacements_leave_one_set<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    given_active(store, ada.id, 1).await;
+    let sets: Vec<Vec<NewRecoveryCode>> = (0..4).map(|n| codes(50 + n * 10, 10)).collect();
+    let replacements = sets
+        .iter()
+        .map(|set| store.replace_recovery_codes(ada.id, set))
+        .collect();
+    let results = join_all(replacements).await;
+    assert!(results.iter().all(|r| *r == Ok(true)), "{results:?}");
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(10));
+}
+
+/// TFA-8: the removal deletes the factor and the codes of the user only.
+pub async fn tfa_8_delete_totp_deletes_the_factor_and_the_codes_of_the_user<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    given_active(store, ada.id, 1).await;
+    given_active(store, bob.id, 20).await;
+    assert_eq!(store.delete_totp(ada.id).await, Ok(true));
+    assert_eq!(store.find_totp(ada.id).await, Ok(None));
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(0));
+    assert_eq!(store.delete_totp(ada.id).await, Ok(false));
+    assert_eq!(store.count_recovery_codes(bob.id).await, Ok(3));
+    // A pending factor is not an active factor.
+    store
+        .write_pending_totp(&pending(ada.id, 1, 0))
+        .await
+        .unwrap();
+    assert_eq!(store.delete_totp(ada.id).await, Ok(false));
+    assert_eq!(store.find_totp(ada.id).await, Ok(None));
+}
+
+/// STO-19: the reads and the writes of a sign-in ignore a deleted user. A restore brings
+/// back the rows.
+pub async fn sto_19_the_two_factor_rows_of_a_deleted_user_do_not_operate<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    given_active(store, ada.id, 1).await;
+    case.mark_user_deleted(ada.id, at(15)).await;
+    assert_eq!(store.find_totp(ada.id).await, Ok(None));
+    assert_eq!(
+        store.accept_totp_step(&pending(ada.id, 1, 0), 101).await,
+        Ok(false)
+    );
+    assert_eq!(
+        store.use_recovery_code(ada.id, &tag(1), at(20)).await,
+        Ok(None)
+    );
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(0));
+    assert_eq!(store.restore_user(ada.id).await, Ok(true));
+    assert!(store.find_totp(ada.id).await.unwrap().is_some());
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(3));
+}
+
+/// STO-14: the purge of the principal deletes the factor and the codes.
+pub async fn sto_14_deleting_the_principal_deletes_the_two_factor_rows<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    given_active(store, ada.id, 1).await;
+    case.mark_user_deleted(ada.id, at(15)).await;
+    case.delete_principal(PrincipalId::from(ada.id)).await;
+    assert_eq!(store.restore_user(ada.id).await, Ok(false));
+    // A new user with the same identifier has no factor and no code.
+    let again = given_user(store, 1).await;
+    assert_eq!(store.find_totp(again.id).await, Ok(None));
+    assert_eq!(store.count_recovery_codes(again.id).await, Ok(0));
+}
+
+/// STO-19: the plan of a purge counts the factor and the codes of the user.
+pub async fn sto_19_count_purge_counts_the_two_factor_rows<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    given_active(store, ada.id, 1).await;
+    given_active(store, bob.id, 20).await;
+    case.mark_user_deleted(ada.id, at(15)).await;
+    let plan = store.count_purge(ada.id).await.unwrap().unwrap();
+    let rows = |table: &str| plan.iter().find(|row| row.table == table).copied();
+    assert_eq!(
+        rows("pqauth_totp"),
+        Some(TableRows {
+            table: "pqauth_totp",
+            rows: 1
+        })
+    );
+    assert_eq!(
+        rows("pqauth_recovery_codes"),
+        Some(TableRows {
+            table: "pqauth_recovery_codes",
+            rows: 3
+        })
+    );
+}
+
+/// CRY-3: during a key rotation, an instance with only the old key accepts a later step. The
+/// store records the step, but it keeps the secret that a newer key version sealed.
+pub async fn cry_3_accept_totp_step_keeps_a_secret_under_a_newer_key_version<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    given_active(store, ada.id, 1).await;
+    // The two instances examined the row under the version 7. The new instance writes first.
+    let old = pending(ada.id, 1, 0);
+    let mut new = old.clone();
+    new.secret = sealed(8, 5);
+    assert_eq!(store.accept_totp_step(&new, 101).await, Ok(true));
+    assert_eq!(store.accept_totp_step(&old, 102).await, Ok(true));
+    let found = store.find_totp(ada.id).await.unwrap().unwrap();
+    assert_eq!(found.last_step, Some(102));
+    assert_eq!(found.secret, sealed(8, 5));
+    assert_eq!(store.count_totp_with_key_version(7).await, Ok(0));
+    assert_eq!(store.count_totp_with_key_version(8).await, Ok(1));
+}
+
+/// CRY-3, PLT-3: the count of the TOTP rows under a key version. A pending row, an active
+/// row and the row of a deleted user count.
+pub async fn cry_3_count_totp_with_key_version_counts_the_rows_of_the_version<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let eve = given_user(store, 3).await;
+    assert_eq!(store.count_totp_with_key_version(7).await, Ok(0));
+    given_active(store, ada.id, 1).await;
+    let row = pending(bob.id, 2, 0);
+    store.write_pending_totp(&row).await.unwrap();
+    let mut newer = pending(eve.id, 3, 0);
+    newer.secret = sealed(8, 3);
+    store.write_pending_totp(&newer).await.unwrap();
+    assert_eq!(store.count_totp_with_key_version(7).await, Ok(2));
+    assert_eq!(store.count_totp_with_key_version(8).await, Ok(1));
+    assert_eq!(store.count_totp_with_key_version(9).await, Ok(0));
+    case.mark_user_deleted(ada.id, at(15)).await;
+    assert_eq!(store.count_totp_with_key_version(7).await, Ok(2));
+}
+
+/// CRY-3, PLT-3: the count of the recovery codes under a key version. A code of a deleted
+/// user counts. A used code does not count, because the server never examines its MAC again.
+pub async fn cry_3_count_recovery_codes_with_key_version_counts_the_unused_codes_of_the_version<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    assert_eq!(store.count_recovery_codes_with_key_version(3).await, Ok(0));
+    given_active(store, ada.id, 1).await;
+    given_active(store, bob.id, 20).await;
+    let mut set = codes(40, 2);
+    for code in &mut set {
+        code.mac = Tag::new(4, *code.mac.as_bytes());
+    }
+    assert_eq!(store.replace_recovery_codes(bob.id, &set).await, Ok(true));
+    assert_eq!(store.count_recovery_codes_with_key_version(3).await, Ok(3));
+    assert_eq!(store.count_recovery_codes_with_key_version(4).await, Ok(2));
+    assert_eq!(store.count_recovery_codes_with_key_version(5).await, Ok(0));
+    store
+        .use_recovery_code(ada.id, &tag(1), at(20))
+        .await
+        .unwrap();
+    assert_eq!(store.count_recovery_codes_with_key_version(3).await, Ok(2));
+    case.mark_user_deleted(ada.id, at(25)).await;
+    assert_eq!(store.count_recovery_codes_with_key_version(3).await, Ok(2));
+}

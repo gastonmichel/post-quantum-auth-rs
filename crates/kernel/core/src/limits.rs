@@ -7,15 +7,15 @@
 use core::net::{IpAddr, Ipv6Addr};
 use core::time::Duration;
 
-use pqauth_types::{MessageId, Timestamp, UserId};
+use pqauth_types::{ChallengeId, MessageId, Timestamp, UserId};
 use serde::Serialize;
 
 use crate::context::Cx;
 use crate::counters::Counted;
-use crate::error::{AuthError, ErrorCode};
+use crate::error::{AuthError, ErrorCategory, ErrorCode};
 use crate::events::{Actor, Event, EventKind, Outcome, record};
 use crate::kernel::{after, new_id, now, until};
-use crate::mail::{OutboundEmail, RequestData, SignInLocked};
+use crate::mail::{OutboundEmail, RequestData, SecondFactorAttempts, SignInLocked};
 use crate::route::RateClass;
 use crate::sign_in::{known_device, send_mail};
 
@@ -108,6 +108,8 @@ pub enum LimitScope {
     Identifier,
     /// The lock of password sign-in for unknown browsers.
     PasswordLock,
+    /// The lock of second-factor verification for a user (TFA-7).
+    SecondFactorLock,
 }
 
 impl RateLimits {
@@ -383,6 +385,147 @@ pub async fn check_password_lock(
         return Ok(());
     }
     Err(refuse(cx, LimitScope::PasswordLock, until(now, end)).await)
+}
+
+/// Refuses second-factor verification for `user` while the lock of TFA-7 applies.
+///
+/// The kernel calls this function before it calls a factor verifier, for a pending
+/// challenge and for a step-up. A known device gives no exemption (TFA-7).
+///
+/// # Errors
+///
+/// Returns `rate_limited` with the time to the end of the lock, or an internal error if
+/// the clock fails.
+pub async fn check_second_factor_lock(cx: &Cx<'_>, user: UserId) -> Result<(), AuthError> {
+    let now = now(cx.auth())?;
+    let key = format!("pqauth:second-factor-lock:{user}");
+    match lock_end(cx, &key, now).await {
+        Some(end) => Err(refuse(cx, LimitScope::SecondFactorLock, until(now, end)).await),
+        None => Ok(()),
+    }
+}
+
+/// The limit of TFA-7: 10 examined answers of one user in 15 minutes.
+const SECOND_FACTOR_ANSWERS: Limit = Limit::new(10, Duration::from_mins(15));
+
+/// The lock of TFA-7: 10 wrong answers of one user in 15 minutes give a lock of 15
+/// minutes. The values are fixed. The lock of password sign-in (ARC-7) does not change them.
+const SECOND_FACTOR_LOCK: LockPolicy = LockPolicy {
+    failures: 10,
+    window: Duration::from_mins(15),
+    duration: Duration::from_mins(15),
+};
+
+/// Counts one answer of `user`, and of the challenge if one, before a verifier examines the
+/// answer (TFA-7).
+///
+/// `challenge` has the identifier, the maximum count of answers, and the time until the
+/// challenge expires. Each increment is one atomic operation, and only the value that it
+/// gives decides. The kernel gives no counted answer back, also not after a correct answer
+/// or an error of the server. Thus answers at the same time cannot pass the two limits.
+///
+/// # Errors
+///
+/// Returns `challenge_consumed` when the count of the challenge is over its limit, or
+/// `rate_limited` with the time that remains in the window when the count of the user is over
+/// its limit. Then the caller must not examine the answer.
+pub(crate) async fn count_second_factor_answer(
+    cx: &Cx<'_>,
+    user: UserId,
+    challenge: Option<(ChallengeId, u32, Duration)>,
+) -> Result<(), AuthError> {
+    if let Some((id, max_attempts, window)) = challenge {
+        let key = format!("pqauth:challenge-answers:{id}");
+        let counted = cx.auth().counters().increment(&key, window).await;
+        // The answers before this one used each attempt. Thus the challenge ends after them,
+        // as for a winner of the claim (ARC-6).
+        if alert(cx, counted).await.count > u64::from(max_attempts) {
+            return Err(AuthError::new(ErrorCode::ChallengeConsumed));
+        }
+    }
+    let key = format!("pqauth:second-factor-answers:{user}");
+    let scope = LimitScope::SecondFactorLock;
+    count(cx, &key, SECOND_FACTOR_ANSWERS, scope).await
+}
+
+/// Counts the error of a verifier if it is a wrong answer of `user` (TFA-7).
+///
+/// Gives `true` for a wrong answer. Gives `false`, and counts nothing, for an error of the
+/// server.
+///
+/// The counter of the wrong answers only increments. The increment that gives exactly the
+/// limit starts the lock. Thus the lock starts one time, with its own end time. For each
+/// new lock, the kernel emits one `second_factor_locked` event and sends one
+/// `SecondFactorAttempts` message to a verified address (ADP-20). If it cannot send the
+/// message, it continues (ARC-11).
+///
+/// # Errors
+///
+/// Returns an internal error if the clock fails.
+pub(crate) async fn count_wrong_second_factor(
+    cx: &Cx<'_>,
+    user: UserId,
+    error: &AuthError,
+) -> Result<bool, AuthError> {
+    if error.category() == ErrorCategory::Internal {
+        return Ok(false);
+    }
+    let policy = SECOND_FACTOR_LOCK;
+    let key = format!("pqauth:second-factor-failures:{user}");
+    let counted = cx.auth().counters().increment(&key, policy.window).await;
+    if alert(cx, counted).await.count != policy.failures {
+        return Ok(true);
+    }
+    let now = now(cx.auth())?;
+    let end = after(now, policy.duration)?;
+    let set = cx
+        .auth()
+        .counters()
+        .set(
+            &format!("pqauth:second-factor-lock:{user}"),
+            &end.unix_micros().to_be_bytes(),
+            policy.duration,
+        )
+        .await;
+    alert(cx, set).await;
+    let locked = Event::new(EventKind::SecondFactorLocked, Outcome::Success)
+        .actor(Actor::System)
+        .subject(user);
+    record(cx, locked).await;
+    // ARC-11: a notification has no delivery guarantee.
+    let _ = notify_second_factor_lock(cx, user, now).await;
+    Ok(true)
+}
+
+/// Sends the `SecondFactorAttempts` message to `user`, if the address of `user` is verified
+/// (TFA-7, ADP-20). With no mailer, the kernel sends nothing.
+async fn notify_second_factor_lock(
+    cx: &Cx<'_>,
+    user: UserId,
+    now: Timestamp,
+) -> Result<(), AuthError> {
+    let auth = cx.auth();
+    if auth.mailer().is_none() {
+        return Ok(());
+    }
+    let Some(user) = auth.store().find_user(user).await? else {
+        return Ok(());
+    };
+    let (Some(email), Some(_)) = (user.email, user.email_verified_at) else {
+        return Ok(());
+    };
+    let message = SecondFactorAttempts {
+        to: email,
+        locale: cx.caller().locale.clone(),
+        message_id: new_id(auth, now, MessageId::new)?,
+        display_name: user.name,
+        occurred_at: now,
+        request: RequestData {
+            client_address: cx.caller().client_address,
+            user_agent: cx.caller().user_agent.clone(),
+        },
+    };
+    send_mail(cx, OutboundEmail::SecondFactorAttempts(message))
 }
 
 /// Gives the end of the lock in `key`, if the lock did not end at `now`.

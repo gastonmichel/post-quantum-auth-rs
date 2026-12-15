@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes the TOTP factor of a user, and gives its status (TFA-8).\n-- Parameters: $1 the user.\nDELETE FROM pqauth_totp WHERE user_id = $1 RETURNING status\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_totp",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f81a0e595fabdc5b0facb65c4f874f4bb99b89ec5d122a4484e90841f5f6aa64"
+}

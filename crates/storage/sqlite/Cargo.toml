@@ -14,6 +14,7 @@ include = ["/src", "/sql", "/migrations", "/.sqlx", "/sqlx.toml"]
 pqauth-core.workspace = true
 pqauth-credentials = { workspace = true, optional = true }
 pqauth-passwordless = { workspace = true, optional = true }
+pqauth-two-factor = { workspace = true, optional = true }
 pqauth-crypto.workspace = true
 pqauth-store-sql.workspace = true
 pqauth-types.workspace = true
@@ -25,6 +26,7 @@ sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio
 [features]
 credentials = ["dep:pqauth-credentials"]
 passwordless = ["dep:pqauth-passwordless"]
+two-factor = ["dep:pqauth-two-factor"]
 
 [dev-dependencies]
 pqauth-testkit.workspace = true
