@@ -92,7 +92,6 @@ pqauth-testkit = { path = "crates/tools/testkit", version = "0.0.0" }
 pqauth-two-factor = { path = "crates/features/two-factor", version = "0.0.0" }
 pqauth-jose = { path = "crates/foundation/jose", version = "0.0.0" }
 pqauth-tokens = { path = "crates/features/tokens", version = "0.0.0" }
-pqauth-access = { path = "crates/features/access", version = "0.0.0" }
 pqauth-oauth-client = { path = "crates/features/oauth-client", version = "0.0.0" }
 
 [workspace.lints.rust]

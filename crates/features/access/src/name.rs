@@ -5,6 +5,8 @@ use core::fmt;
 use core::str::FromStr;
 use std::sync::Arc;
 
+use serde::{Serialize, Serializer};
+
 /// The longest name, in characters.
 const MAX_LEN: usize = 48;
 
@@ -82,6 +84,12 @@ name! {
 name! {
     /// The name of a role, for example `owner`.
     RoleName
+}
+
+impl Serialize for RoleName {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
 }
 
 /// The text is not a name of the engine (ACC-1).
