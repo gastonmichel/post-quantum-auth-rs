@@ -252,6 +252,32 @@ macro_rules! api_keys_conformance {
     };
 }
 
+/// Runs each case of [`conformance::ORGANIZATIONS_CASES`] with `$harness` (QA-3, STO-2).
+///
+/// The harness gives a type that implements
+/// [`OrganizationFixture`](conformance::OrganizationFixture). A generated test fails if the list
+/// does not have each case that uses the organizations feature.
+#[macro_export]
+macro_rules! organizations_conformance {
+    ($harness:path; $(#[test] fn $name:ident;)+) => {
+        $(
+            #[test]
+            fn $name() {
+                $harness(|store| $crate::conformance::$name(store));
+            }
+        )+
+
+        #[test]
+        fn qa_3_the_store_runs_each_case_of_the_organizations_suite() {
+            let mut listed = vec![$(stringify!($name)),+];
+            listed.sort_unstable();
+            let mut cases = $crate::conformance::ORGANIZATIONS_CASES.to_vec();
+            cases.sort_unstable();
+            assert_eq!(listed, cases);
+        }
+    };
+}
+
 /// Runs each case of [`scenarios`] with `$harness`, and checks that the list names each
 /// case (QA-4).
 ///

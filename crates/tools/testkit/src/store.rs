@@ -26,6 +26,7 @@ use pqauth_types::{
 
 mod api_keys;
 mod oauth_client;
+mod organizations;
 mod passwordless;
 mod tokens;
 mod two_factor;
@@ -97,6 +98,13 @@ struct State {
     signing_keys: BTreeMap<String, pqauth_tokens::store::StoredSigningKey>,
     /// The API keys of the principals (AKY-1).
     api_keys: BTreeMap<pqauth_types::ApiKeyId, api_keys::KeyRow>,
+    /// The organizations (ORG-1).
+    organizations: BTreeMap<pqauth_types::OrganizationId, organizations::OrganizationRow>,
+    /// The memberships with their roles (ORG-1).
+    members: BTreeMap<(pqauth_types::OrganizationId, UserId), organizations::MemberRow>,
+    /// The preferred organization of each session (ORG-2). A row with a session that does not
+    /// exist is not used, as a row of `handoffs`.
+    session_organizations: BTreeMap<SessionId, pqauth_types::OrganizationId>,
 }
 
 impl State {
@@ -137,6 +145,7 @@ impl State {
     fn delete_principal(&mut self, id: PrincipalId) {
         self.principals.remove(&id);
         self.delete_keys_of(id);
+        self.delete_organization_of(id);
         let Some(user) = self
             .users
             .keys()
@@ -147,6 +156,7 @@ impl State {
         };
         self.users.remove(&user);
         self.clear_key_creator(user);
+        self.delete_memberships_of(user);
         self.sessions.retain(|_, row| row.session.user_id != user);
         self.challenges
             .retain(|_, challenge| challenge.user_id != Some(user));
@@ -489,6 +499,11 @@ impl UserStore for MemoryStore {
         if state.live_user(id).is_none() {
             return ready(Ok(false));
         }
+        // ORG-4: an active organization always has an active owner.
+        if state.is_last_owner(id) {
+            return ready(Err(StoreError::LastOwner));
+        }
+        state.count_owner(id, -1);
         if let Some(row) = state.principals.get_mut(&PrincipalId::from(id)) {
             row.deleted = true;
             row.deleted_at = Some(at);
@@ -532,6 +547,9 @@ impl UserStore for MemoryStore {
                 .principals
                 .get(&PrincipalId::from(id))
                 .is_some_and(|principal| principal.deleted);
+        if deleted {
+            state.count_owner(id, 1);
+        }
         if deleted && let Some(row) = state.principals.get_mut(&PrincipalId::from(id)) {
             row.deleted = false;
             row.deleted_at = None;
@@ -571,6 +589,7 @@ impl UserStore for MemoryStore {
         let pending = state.pending.iter().filter(|(challenge, pending)| {
             challenges(challenge) || pending.known_device.as_ref().is_some_and(devices)
         });
+        let (members, member_roles, session_organizations) = state.count_memberships_of(id);
         let identities = state
             .identities
             .values()
@@ -647,6 +666,9 @@ impl UserStore for MemoryStore {
                 "pqauth_api_key_scopes",
                 count(state.key_scope_count(id.into())),
             ),
+            ("pqauth_memberships", count(members)),
+            ("pqauth_membership_roles", count(member_roles)),
+            ("pqauth_session_organizations", count(session_organizations)),
         ];
         ready(Ok(Some(
             rows.map(|(table, rows)| TableRows { table, rows }).to_vec(),

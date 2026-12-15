@@ -1614,6 +1614,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqauth-organizations"
+version = "0.0.0"
+dependencies = [
+ "http 1.6.0",
+ "pqauth-access",
+ "pqauth-codec",
+ "pqauth-core",
+ "pqauth-crypto",
+ "pqauth-http",
+ "pqauth-testkit",
+ "pqauth-types",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pqauth-passwordless"
 version = "0.0.0"
 dependencies = [
@@ -1709,6 +1725,7 @@ dependencies = [
  "pqauth-crypto",
  "pqauth-mail",
  "pqauth-oauth-client",
+ "pqauth-organizations",
  "pqauth-passwordless",
  "pqauth-tokens",
  "pqauth-two-factor",
