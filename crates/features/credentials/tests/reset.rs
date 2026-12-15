@@ -395,3 +395,75 @@ fn crd_5_a_deny_ends_each_open_reset_link() {
     let forced = message.link.split_once("token=").unwrap().1.to_owned();
     assert_eq!(check(&world, &forced), (200, String::new()));
 }
+
+#[test]
+fn adp_20_the_reset_message_has_the_locale_and_the_request_data_of_the_caller() {
+    let world = World::new();
+    world.password_user(1, GOOD);
+    let caller = pqauth_core::Caller {
+        client_address: Some(world::CLIENT.parse().unwrap()),
+        user_agent: Some(String::from("Test Agent/1.0")),
+        locale: Some(String::from("fr-FR")),
+        ..pqauth_core::Caller::default()
+    };
+    let cx = pqauth_core::Cx::new(&world.auth, caller);
+    let store: Arc<dyn pqauth_credentials::store::CredentialStore> =
+        Arc::new(world.ports.store.clone());
+    let input = pqauth_credentials::reset::RequestResetInput {
+        email: String::from("user1@example.com"),
+    };
+    pqauth_credentials::reset::request_reset(&cx, &store, &input).unwrap();
+    let messages = world.messages();
+    let [OutboundEmail::PasswordReset(message)] = messages.as_slice() else {
+        panic!("the outbox does not have one PasswordReset message: {messages:?}");
+    };
+    assert_eq!(message.locale.as_deref(), Some("fr-FR"));
+    assert_eq!(
+        message.request,
+        pqauth_core::mail::RequestData {
+            client_address: Some(world::CLIENT.parse().unwrap()),
+            user_agent: Some(String::from("Test Agent/1.0")),
+        }
+    );
+}
+
+/// The action that [`Waiting`] runs during the breach check.
+type Action = Arc<std::sync::Mutex<Option<Box<dyn Fn() + Send + Sync>>>>;
+
+/// A breach checker that runs an action during the check, as a slow checker lets the clock
+/// move on. It finds no password.
+struct Waiting(Action);
+
+impl pqauth_core::breach::BreachChecker for Waiting {
+    fn is_breached<'a>(
+        &'a self,
+        _password: &'a pqauth_types::Secret<String>,
+    ) -> pqauth_core::ports::BoxFuture<'a, Result<bool, pqauth_core::breach::BreachCheckError>>
+    {
+        if let Some(action) = self.0.lock().unwrap().as_ref() {
+            action();
+        }
+        Box::pin(async { Ok(false) })
+    }
+}
+
+#[test]
+fn crd_5_a_reset_link_that_expires_during_the_breach_check_gives_challenge_expired() {
+    let action: Action = Arc::new(std::sync::Mutex::new(None));
+    let slot = Arc::clone(&action);
+    let world = World::with(
+        |config| config,
+        move |builder| builder.breach_checker(Waiting(slot)),
+    );
+    let user = world.password_user(1, GOOD);
+    let token = reset_token(&world);
+    let clock = world.ports.clock.clone();
+    *action.lock().unwrap() = Some(Box::new(move || {
+        clock.advance(Duration::from_hours(2));
+    }));
+    let response = Browser::default().post(&world, RESET, &reset_body(&token, NEW));
+    assert_eq!(problem(&response), (410, String::from("challenge_expired")));
+    let mut known = world.known_browser(user, 1);
+    let response = known.post(&world, SIGN_IN, &sign_in_body(GOOD));
+    assert_eq!(json(&response)["status"], "complete");
+}

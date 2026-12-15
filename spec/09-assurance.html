@@ -156,6 +156,7 @@
   <p>These rules apply to all layers:</p>
   <ul>
     <li><strong>Each test is deterministic.</strong> No test reads the real clock or real entropy. No test waits with a sleep: it moves the fake timer.</li>
+    <li><strong>One exception for real entropy.</strong> Decided on 2026-12-14. The test of the <code>OsEntropy</code> adapter in <code>pqauth-crypto</code> reads the entropy of the operating system. It fills two buffers of 32 bytes, and it makes sure that they are not all zeros and not equal. No fake can show that this adapter fills a buffer. No other test reads real entropy.</li>
     <li><strong>Each test makes its own data.</strong> Tests run in parallel and in any sequence.</li>
     <li><strong>Only layers 6 and 7 open a network socket,</strong> and only on the local machine. No test uses the internet. A database test connects through a Unix socket in a private directory (<a href="#QA-16">QA-16</a>).</li>
     <li><strong>The suite for a pull request has a time limit of 10 minutes.</strong> A test that is slower goes to the scheduled job.</li>

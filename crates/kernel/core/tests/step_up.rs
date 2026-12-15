@@ -441,3 +441,148 @@ fn ses_6_an_anonymous_session_read_gives_null_and_a_signed_in_read_gives_the_ses
     .unwrap();
     assert!(matches!(cleared.effects.session, SessionEffect::Clear));
 }
+
+#[test]
+fn ses_5_a_step_up_with_a_method_that_is_not_a_second_factor_gives_assurance_1() {
+    let world = World::new();
+    let user = world.user(1);
+    let token = signed_in_with(&world, user, AuthMethod::Password);
+    let cx = world.cx_with_token(&token);
+    let renewed = now_or_never(step_up(&cx, AuthMethod::Password, Strength::Symmetric))
+        .unwrap()
+        .unwrap();
+    assert_eq!(renewed.assurance, 1);
+    let cx = world.cx_with_token(renewed.token.expose_secret());
+    let session = &cx.session().unwrap().session;
+    assert_eq!(session.assurance, 1);
+    assert_eq!(session.fresh_assurance, 1);
+}
+
+#[test]
+fn ses_4_a_rotation_keeps_the_classical_mark_of_the_session() {
+    let world = World::new();
+    let user = world.user(1);
+    let attempt = Authenticated::new(user).method(AuthMethod::Provider, Strength::Classical);
+    let Ok(SignInOutcome::Complete(issued)) = world.complete(&world.cx(Caller::default()), attempt)
+    else {
+        panic!("the sign-in did not complete");
+    };
+    let cx = world.cx_with_token(issued.token.expose_secret());
+    let rotated = now_or_never(rotate_token(&cx)).unwrap().unwrap();
+    let cx = world.cx_with_token(rotated.token.expose_secret());
+    assert!(cx.session().unwrap().session.classical);
+}
+
+#[test]
+fn ses_4_only_a_classical_step_up_marks_the_session_classical() {
+    let world = World::new();
+    let user = world.user(1);
+    let issued = world.sign_in(user);
+    let cx = world.cx_with_token(issued.token.expose_secret());
+    let symmetric = now_or_never(step_up(&cx, AuthMethod::Password, Strength::Symmetric))
+        .unwrap()
+        .unwrap();
+    let cx = world.cx_with_token(symmetric.token.expose_secret());
+    assert!(!cx.session().unwrap().session.classical);
+    let classical = now_or_never(step_up(&cx, AuthMethod::Provider, Strength::Classical))
+        .unwrap()
+        .unwrap();
+    let cx = world.cx_with_token(classical.token.expose_secret());
+    assert!(cx.session().unwrap().session.classical);
+}
+
+#[test]
+fn ses_6_the_list_of_sessions_marks_the_session_of_the_request_as_current() {
+    let world = World::new();
+    let user = world.user(1);
+    let first = world.sign_in(user);
+    let second = world.sign_in(user);
+    for (mine, other) in [(&first, &second), (&second, &first)] {
+        let cx = world.cx_with_token(mine.token.expose_secret());
+        let reply = now_or_never(list_sessions(&cx)).unwrap().unwrap();
+        let body = serde_json::to_value(&reply.body).unwrap();
+        let current = |id: pqauth_types::SessionId| {
+            body["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["id"] == id.to_string())
+                .unwrap()["current"]
+                .as_bool()
+                .unwrap()
+        };
+        assert!(current(mine.id));
+        assert!(!current(other.id));
+    }
+}
+
+/// A fake feature with recovery codes: its verifier accepts [`GOOD_CODE`].
+struct RecoveryCodes;
+
+impl pqauth_core::contracts::FactorVerifier for RecoveryCodes {
+    fn kind(&self) -> FactorKind {
+        FactorKind::RecoveryCode
+    }
+
+    fn verify<'a>(
+        &'a self,
+        _cx: &'a pqauth_core::Cx<'a>,
+        _user: pqauth_types::UserId,
+        _challenge: Option<pqauth_types::ChallengeId>,
+        answer: RawInput<'a>,
+    ) -> pqauth_core::ports::BoxFuture<'a, Result<(), pqauth_core::AuthError>> {
+        let correct = answer.body == GOOD_CODE;
+        Box::pin(async move {
+            if correct {
+                Ok(())
+            } else {
+                Err(pqauth_core::AuthError::new(ErrorCode::InvalidCredentials))
+            }
+        })
+    }
+}
+
+impl pqauth_core::feature::Feature for RecoveryCodes {
+    fn id(&self) -> pqauth_core::feature::FeatureId {
+        pqauth_core::feature::FeatureId::TwoFactor
+    }
+
+    fn routes(&self) -> &'static [pqauth_core::route::Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut pqauth_core::contracts::Contracts) {
+        reg.factor_verifier(Arc::new(Self));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a pqauth_core::Cx<'a>,
+        _op: pqauth_core::operation::OperationId,
+        _input: RawInput<'a>,
+    ) -> pqauth_core::ports::BoxFuture<
+        'a,
+        Result<pqauth_core::feature::RawReply, pqauth_core::AuthError>,
+    > {
+        Box::pin(async { Err(pqauth_core::AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+#[test]
+fn ses_5_a_recovery_code_is_a_second_factor_for_a_step_up() {
+    let world = World::with(|builder| builder.feature(RecoveryCodes));
+    let user = world.user(1);
+    let issued = world.sign_in(user);
+    let cx = world.cx_with_token(issued.token.expose_secret());
+    let input = ReauthenticateInput {
+        method: FactorKind::RecoveryCode,
+    };
+    let reply = now_or_never(reauthenticate(&cx, &input, RawInput { body: GOOD_CODE }))
+        .unwrap()
+        .unwrap();
+    let cx = world.cx_with_token(&issued_token(&reply));
+    let session = &cx.session().unwrap().session;
+    assert_eq!(session.fresh_assurance, 2);
+    let methods = world.ports.store.session_methods(session.id);
+    assert_eq!(methods.last().unwrap().method, AuthMethod::RecoveryCode);
+}
