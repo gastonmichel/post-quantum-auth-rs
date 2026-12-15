@@ -399,7 +399,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
     <li>Display data for some message types, for example the name of the organization in an invitation.</li>
   </ul>
   <p>You decided this on 2026-12-09.</p>
-  <p><strong>The message types of milestone 1</strong> (decided on 2026-12-10). The list has 19 types. A feature crate that is not in the build sends no message, but the renderer trait always has the 19 functions. Slice 1.1 sends the 10 types of the kernel and of the credentials feature.</p>
+  <p><strong>The message types of milestone 1</strong> (decided on 2026-12-10). The list has 20 types. A feature crate that is not in the build sends no message, but the renderer trait always has the 20 functions. Slice 1.1 sends the 10 types of the kernel and of the credentials feature.</p>
   <div class="scroll"><table>
   <thead><tr><th>Type</th><th>Recipient</th><th>Fields of this type</th><th>Sender and record</th></tr></thead>
   <tbody>
@@ -422,6 +422,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
   <tr><td><code>SetPasswordInvitation</code></td><td>The user</td><td>The link and its expiry time</td><td>admin, ADM-4</td></tr>
   <tr><td><code>ApiKeyExpiring</code></td><td>The user</td><td>The name and the display prefix of the key, and its expiry time</td><td>api-keys, AKY-1</td></tr>
   <tr><td><code>LinkedProviderChanged</code></td><td>The user</td><td>The change (linked or unlinked), the name of the provider, the time and the request data</td><td>oauth-client, <a href="features/oauth-client.html#OAC-5">OAC-5</a> (added on 2026-12-15)</td></tr>
+  <tr><td><code>ReauthenticationLink</code></td><td>The user</td><td>The link, its expiry time and the request data</td><td>passwordless, <a href="features/sessions.html#SES-5">SES-5</a> (added on 2026-12-15)</td></tr>
   </tbody></table></div>
   <p><strong>Fields that many types have</strong> (decided on 2026-12-10):</p>
   <ul>

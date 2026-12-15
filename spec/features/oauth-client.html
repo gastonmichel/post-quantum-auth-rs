@@ -170,6 +170,7 @@
 <tr><td><code>POST /v1/oauth/callback/{provider}</code></td><td>flow cookie</td><td>Same, for providers that use <code>form_post</code> (for example Apple, through the generic OIDC engine, in milestone 2). pqauth permits the origin of the provider only for this route.</td></tr>
 <tr><td><code>POST /v1/sign-in/oauth/{provider}/id-token</code></td><td>none (interop feature, milestone 2)</td><td>Sign-in result</td></tr>
 <tr><td><code>POST /v1/user/identities/{provider}/link</code></td><td>fresh session</td><td><code>{"authorization_url": "…"}</code></td></tr>
+<tr><td><code>POST /v1/reauthenticate/oauth/{provider}</code> (<a href="sessions.html#SES-5">SES-5</a>)</td><td>session</td><td><code>{"authorization_url": "…"}</code>. Body: <code>redirect_to</code>, <code>error_redirect_to</code>.</td></tr>
 <tr><td><code>GET /v1/user/identities</code></td><td>session</td><td>Linked providers: id, provider, email at provider, linked at</td></tr>
 <tr><td><code>DELETE /v1/user/identities/{id}</code></td><td>fresh session</td><td><code>204</code></td></tr>
 </tbody></table></div>

@@ -102,6 +102,23 @@
     <li>Each admin route that changes state (<a href="organizations.html#ADM-1">ADM-1</a>), and all actions of an organization owner.</li>
   </ul>
   <p>Upstream applies freshness only when the user lists sessions or unlinks a provider.</p>
+  <p><strong>The list of methods</strong> (decided on 2026-12-15). The <code>reauthentication_required</code> response has the member <code>methods</code>. The values are <code>password</code>, <code>totp</code>, <code>recovery_code</code>, <code>email_link</code> and <code>provider</code>. The list has only the methods that the account can use at this time. The last two values show only for an account with no password and no second factor.</p>
+  <p><strong>The step-up with an email link</strong> (decided on 2026-12-15):</p>
+  <ul>
+    <li><code>POST /v1/reauthenticate/email</code> sends the message <code>ReauthenticationLink</code> to the verified address of the user. With no verified address, the error is <code>email_not_verified</code>. <code>POST /v1/reauthenticate/email/complete</code> takes the token. The passwordless feature has the two routes.</li>
+    <li>The challenge belongs to the session that asked for it. Only a request with that session can complete it. A request with a different session gets <code>wrong_browser</code>, and the link stays open.</li>
+    <li>The link has the life of a sign-in link, and it is single-use. A new request ends the earlier link of the session.</li>
+    <li>A password change, a password reset, a change of the address and a deny end each open link of the user.</li>
+  </ul>
+  <p><strong>The step-up through a provider</strong> (decided on 2026-12-15):</p>
+  <ul>
+    <li><code>POST /v1/reauthenticate/oauth/{provider}</code> gives the URL of the provider, as the route for a link does. It takes <code>redirect_to</code> and <code>error_redirect_to</code>.</li>
+    <li>The callback accepts only an identity that the user linked before. For a different identity, the error is <code>invalid_credentials</code>, and the server links nothing.</li>
+    <li>The callback finds the session with the identifier in the flow row. It rotates the token and sets the new session cookie. If the session does not exist or expired, it changes nothing. The errors are the errors of a link flow (<a href="oauth-client.html#OAC-5">OAC-5</a>).</li>
+    <li>A client with no cookies gets <code>handoff_required</code>.</li>
+    <li>The comparison of <code>auth_time</code> with <code>max_age</code> comes with the OIDC engine in milestone 2.</li>
+  </ul>
+  <p>The two methods examine the account two times: at the start and at the end. If the user has a password or a second factor, the error is <code>reauthentication_required</code> with the correct list. The two methods give a step-up at assurance 1. They do not make the browser a known device.</p>
   <p class="alt"><b>Rejected</b> The email link as a fallback for all users. No step-up without a password or a second factor. One factor that makes the session fresh for all routes (the earlier draft). A second factor for each step-up of a user who has one.</p>
 </article>
 
