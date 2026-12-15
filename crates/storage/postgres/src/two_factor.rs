@@ -9,7 +9,7 @@ use pqauth_two_factor::store::{
 };
 use pqauth_types::{Timestamp, UserId};
 
-use crate::convert::{count, id, optional_timestamp, time, timestamp, uuid};
+use crate::convert::{count, id, optional_time, optional_timestamp, time, timestamp, uuid};
 use crate::error::store_error;
 use crate::store::PgStore;
 
@@ -97,6 +97,41 @@ impl TwoFactorStore for PgStore {
         })
     }
 
+    fn import_totp<'a>(
+        &'a self,
+        totp: &'a StoredTotp,
+        codes: &'a [NewRecoveryCode],
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let user = totp.user_id;
+        Box::pin(async move {
+            // One batch (TFA-3, TFA-4, STO-3): find the user, write the active factor, then
+            // replace the recovery codes. An active factor and an error drop the
+            // transaction. Then no row changes.
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            lock_user(&mut transaction, user).await?;
+            let result = sqlx::query_file!(
+                "sql/two_factor/totp_import.sql",
+                uuid(user)?,
+                uuid(totp.enrollment)?,
+                totp.secret.as_bytes(),
+                key_version(totp)?,
+                totp.algorithm.as_str(),
+                time(totp.created_at)?,
+                optional_time(totp.confirmed_at)?
+            )
+            .execute(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            if result.rows_affected() != 1 {
+                return Ok(false);
+            }
+            write_codes(&mut transaction, user, codes).await?;
+            end_skips(&mut transaction, user).await?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(true)
+        })
+    }
+
     fn accept_totp_step<'a>(
         &'a self,
         totp: &'a StoredTotp,
@@ -140,13 +175,7 @@ impl TwoFactorStore for PgStore {
             // One batch (TFA-4, STO-3): find the user, delete the factors, then end the
             // sign-ins and the skips. An error drops the transaction.
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
-            let found = sqlx::query_file_scalar!("sql/two_factor/user_lock.sql", uuid(user)?)
-                .fetch_optional(&mut *transaction)
-                .await
-                .map_err(|e| store_error(&e))?;
-            if found.is_none() {
-                return Err(StoreError::Deleted);
-            }
+            lock_user(&mut transaction, user).await?;
             let active = delete_factors(&mut transaction, user).await?;
             if active {
                 sqlx::query_file!("sql/two_factor/sign_ins_deny.sql", uuid(user)?, time(now)?)
@@ -285,6 +314,20 @@ async fn end_skips(
         .await
         .map_err(|e| store_error(&e))?;
     Ok(())
+}
+
+/// Locks the user `user` at the start of a batch (STO-19). Gives [`StoreError::Deleted`] for
+/// an unknown user and for a deleted user.
+async fn lock_user(
+    transaction: &mut sqlx::Transaction<'static, sqlx::Postgres>,
+    user: UserId,
+) -> Result<(), StoreError> {
+    sqlx::query_file_scalar!("sql/two_factor/user_lock.sql", uuid(user)?)
+        .fetch_optional(&mut **transaction)
+        .await
+        .map_err(|e| store_error(&e))?
+        .map(|_| ())
+        .ok_or(StoreError::Deleted)
 }
 
 /// Deletes the TOTP factor and the recovery codes of `user` (TFA-4, TFA-8). Gives `true` if

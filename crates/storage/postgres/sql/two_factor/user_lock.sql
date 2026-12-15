@@ -1,6 +1,6 @@
--- Locks the principal of a user that is not deleted (TFA-4, STO-19, STO-20). The batch of
--- remove_factors runs it first. Thus a deletion of the user waits for the batch, and a
--- deleted user keeps its rows.
+-- Locks the principal of a user that is not deleted (TFA-4, STO-19, STO-20). The batches of
+-- remove_factors and of import_totp run it first. Thus a deletion of the user waits for the
+-- batch, and a deleted user keeps its rows.
 -- Parameters: $1 the user.
 SELECT 1 AS "user!"
 FROM pqauth_users AS u

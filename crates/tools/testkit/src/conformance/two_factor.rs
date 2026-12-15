@@ -795,3 +795,87 @@ pub async fn sto_19_remove_factors_refuses_a_deleted_and_an_unknown_user<S: Conf
     assert!(store.find_totp(ada.id).await.unwrap().is_some());
     assert_eq!(store.count_recovery_codes(ada.id).await, Ok(3));
 }
+
+/// An imported factor of `user`: active from `at(40)`, with the secret bytes `n`.
+fn imported(user: UserId, n: u8) -> StoredTotp {
+    StoredTotp {
+        status: TotpStatus::Active,
+        confirmed_at: Some(at(40)),
+        ..pending(user, n, 40)
+    }
+}
+
+/// TFA-3, TFA-4, TFA-5: an import writes an active factor and the recovery codes. It replaces
+/// a pending enrollment, and it ends the skips. It does not change an active factor.
+pub async fn tfa_3_import_totp_writes_an_active_factor_one_time<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let before = given_skip(store, ada.id, 1).await;
+    assert_eq!(
+        store.write_pending_totp(&pending(ada.id, 1, 0)).await,
+        Ok(true)
+    );
+    let row = imported(ada.id, 2);
+    assert_eq!(store.import_totp(&row, &codes(1, 3)).await, Ok(true));
+    assert_eq!(store.find_totp(ada.id).await, Ok(Some(row.clone())));
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(3));
+    assert_skips_ended(store, ada.id, 1, before).await;
+
+    let second = imported(ada.id, 3);
+    assert_eq!(store.import_totp(&second, &codes(10, 2)).await, Ok(false));
+    assert_eq!(store.find_totp(ada.id).await, Ok(Some(row.clone())));
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(3));
+    // The skip of the sign-in after the first import stays.
+    assert_eq!(skip_of(store, ada.id).await, Some(at(400)));
+    assert_eq!(store.accept_totp_step(&row, 1).await, Ok(true));
+}
+
+/// TFA-3, STO-3, STO-19: an import for a deleted or an unknown user, and an import with a
+/// duplicate code, write nothing.
+pub async fn tfa_3_import_totp_that_fails_writes_nothing<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let mut duplicate = codes(1, 2);
+    duplicate[1].mac = duplicate[0].mac;
+    let row = imported(ada.id, 1);
+    assert_eq!(
+        store.import_totp(&row, &duplicate).await,
+        Err(StoreError::Constraint)
+    );
+    assert_eq!(store.find_totp(ada.id).await, Ok(None));
+    case.mark_user_deleted(ada.id, at(20)).await;
+    for user in [ada.id, user_id(2)] {
+        assert_eq!(
+            store.import_totp(&imported(user, 1), &codes(1, 2)).await,
+            Err(StoreError::Deleted)
+        );
+    }
+    assert_eq!(store.count_totp_with_key_version(7).await, Ok(0));
+}
+
+/// TFA-3: two imports for one user at the same time give one success and one set of codes.
+pub async fn tfa_3_concurrent_imports_give_one_success<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let rows: Vec<_> = (0..4).map(|n| imported(ada.id, n + 1)).collect();
+    let sets: Vec<_> = (0..4).map(|n| codes(1 + n * 10, 3)).collect();
+    let imports = rows
+        .iter()
+        .zip(&sets)
+        .map(|(row, set)| store.import_totp(row, set))
+        .collect();
+    let results = join_all(imports).await;
+    let wins = results.iter().filter(|result| **result == Ok(true)).count();
+    assert_eq!(wins, 1, "{results:?}");
+    assert_eq!(results.iter().filter(|r| **r == Ok(false)).count(), 3);
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(3));
+}

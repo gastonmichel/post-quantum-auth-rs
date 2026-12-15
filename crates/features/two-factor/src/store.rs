@@ -153,6 +153,20 @@ pub trait TwoFactorStore: MaybeSend + MaybeSync {
         codes: &'a [NewRecoveryCode],
     ) -> BoxFuture<'a, Result<bool, StoreError>>;
 
+    /// Writes the active factor `totp` of an import, and the recovery codes `codes` (TFA-3,
+    /// TFA-4). One batch (STO-3).
+    ///
+    /// The batch locks the user first. It replaces a pending factor and the recovery codes of
+    /// the user. Gives `false`, and writes nothing, when the user has an active factor.
+    /// Gives [`StoreError::Deleted`], and writes nothing, for an unknown user and for a
+    /// deleted user (STO-19). Gives [`StoreError::Constraint`], and writes nothing, for a
+    /// duplicate code.
+    fn import_totp<'a>(
+        &'a self,
+        totp: &'a StoredTotp,
+        codes: &'a [NewRecoveryCode],
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
     /// Records `step` as the last accepted step of the active factor `totp` (TFA-3). One
     /// conditional update.
     ///

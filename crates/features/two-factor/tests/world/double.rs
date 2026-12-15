@@ -121,6 +121,14 @@ impl TwoFactorStore for Hooked {
         )
     }
 
+    fn import_totp<'a>(
+        &'a self,
+        totp: &'a StoredTotp,
+        codes: &'a [NewRecoveryCode],
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        call!(self, "import_totp", self.inner.import_totp(totp, codes))
+    }
+
     fn accept_totp_step<'a>(
         &'a self,
         totp: &'a StoredTotp,

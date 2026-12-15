@@ -138,6 +138,27 @@ impl TwoFactorStore for MemoryStore {
         ready(Ok(true))
     }
 
+    fn import_totp<'a>(
+        &'a self,
+        totp: &'a StoredTotp,
+        codes: &'a [NewRecoveryCode],
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let user = totp.user_id;
+        let mut state = self.lock();
+        if state.live_user(user).is_none() {
+            return ready(Err(StoreError::Deleted));
+        }
+        if active(&state, user) {
+            return ready(Ok(false));
+        }
+        if let Err(error) = replace_codes(&mut state, user, codes) {
+            return ready(Err(error));
+        }
+        state.totp.insert(user, totp.clone());
+        end_skips(&mut state, user);
+        ready(Ok(true))
+    }
+
     fn accept_totp_step<'a>(
         &'a self,
         examined: &'a StoredTotp,

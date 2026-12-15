@@ -323,6 +323,9 @@ pqauth_testkit::two_factor_conformance! { harness;
     #[test] fn tfa_4_remove_factors_deletes_the_factors_and_ends_the_sign_ins_and_the_skips;
     #[test] fn tfa_4_remove_factors_with_no_active_factor_ends_no_sign_in;
     #[test] fn sto_19_remove_factors_refuses_a_deleted_and_an_unknown_user;
+    #[test] fn tfa_3_import_totp_writes_an_active_factor_one_time;
+    #[test] fn tfa_3_import_totp_that_fails_writes_nothing;
+    #[test] fn tfa_3_concurrent_imports_give_one_success;
 }
 
 // The cases of `OAuthClientStore` run only with the oauth-client feature (STO-2).
