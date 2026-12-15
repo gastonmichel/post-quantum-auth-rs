@@ -4,8 +4,8 @@
 #
 # Run it from the root of the repository, in the development shell of the flake:
 #
-#   nix develop path:. -c npm ci --prefix tests/interop/node
-#   nix develop path:. -c tests/interop/run.sh
+#   scripts/dev.sh npm ci --prefix tests/interop/node
+#   scripts/dev.sh tests/interop/run.sh
 #
 # Only "npm ci" uses the network. It installs the exact versions of the lockfile, and
 # .npmrc disables install scripts. This script uses no network.

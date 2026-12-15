@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs each cargo-fuzz target of this directory for a fixed time (QA-2). The weekly fuzz job uses it.
 #
-# Usage, from the root of the repository: nix develop path:. -c fuzz/run-all.sh <seconds> <scratch directory>
+# Usage, from the root of the repository: scripts/dev.sh fuzz/run-all.sh <seconds> <scratch directory>
 #
 # The list of targets comes from "cargo fuzz list". Thus a new target runs with no change to this script.
 # The committed corpus of a target is in crates/<group>/<crate>/fuzz-corpus/<target>. The new inputs go to
