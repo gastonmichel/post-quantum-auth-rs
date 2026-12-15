@@ -67,7 +67,7 @@ fn crd_1_an_address_that_is_not_permitted_gets_the_same_response_if_it_is_regist
         "eve,ada@example.com",
         "\"ada\"@example.com",
         "b\u{fc}cher@example.com",
-        " ada@example.com",
+        "ada @example.com",
         "ada@example.com.",
         "ada@ex%61mple.com",
         "ada@1.2.3.4",

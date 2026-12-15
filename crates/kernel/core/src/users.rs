@@ -70,7 +70,8 @@ pub struct NewUser {
 /// Examines an email address of a request or of the application, and gives the address
 /// that pqauth stores, looks for and sends to (CRD-1).
 ///
-/// This is the one function for each feature. An international domain gets its ASCII form.
+/// This is the one function for each feature. It removes ASCII white space at the start and
+/// at the end of the text. An international domain gets its ASCII form.
 /// The error is the same for each address, and the function does not read the store.
 ///
 /// # Errors

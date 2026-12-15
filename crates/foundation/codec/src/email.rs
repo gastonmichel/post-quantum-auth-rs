@@ -19,24 +19,25 @@ const MAX_LABEL: usize = 63;
 
 /// Examines an email address, and gives the text that pqauth stores and sends (CRD-1).
 ///
-/// These rules apply:
+/// The function first removes ASCII white space at the start and at the end of `text`. These
+/// characters are the space, the tab, the line feed, the form feed and the carriage return.
+/// Then these rules apply:
 ///
 /// - The name before the `@` has 1 to 64 bytes. It is a dot-atom of RFC 5322 in ASCII.
-///   Thus a quoted name, a comma and white space are refused.
+///   Thus a quoted name, a comma and white space in the address are refused.
 /// - An international domain gets its ASCII form (`xn--`). An ASCII domain keeps its text.
 /// - Each part of the domain has 1 to 63 letters, digits or hyphens, and a hyphen is not
 ///   the first or the last character. An `xn--` part must be valid.
-/// - An IP address is refused in each form that the `url` crate reads.
+/// - An IP address is refused in each form that the `url` crate reads. The crate also reads
+///   a domain with a number as its last part as an IP address.
 /// - The address has a maximum of 254 bytes after the conversion.
-///
-/// The function does not remove white space at the start or at the end.
 ///
 /// # Errors
 ///
 /// [`CodecError::MalformedEmail`] if the text does not obey these rules.
 pub fn canonical(text: &str) -> Result<String, CodecError> {
     let refused = CodecError::MalformedEmail;
-    let (name, domain) = text.split_once('@').ok_or(refused)?;
+    let (name, domain) = text.trim_ascii().split_once('@').ok_or(refused)?;
     if name.len() > MAX_NAME || !name.split('.').all(is_atom) {
         return Err(refused);
     }
@@ -132,7 +133,7 @@ mod tests {
             ("b\u{fc}cher@example.com", None),
             ("ada\u{200b}@example.com", None),
             ("ada lovelace@example.com", None),
-            (" ada@example.com", None),
+            ("ada @example.com", None),
             ("ada\t@example.com", None),
             ("ada\r\n@example.com", None),
             ("ada\u{0}@example.com", None),
@@ -140,6 +141,46 @@ mod tests {
             ("ada(comment)@example.com", None),
             ("ada:b;@example.com", None),
             ("ada\\b@example.com", None),
+        ]);
+    }
+
+    #[test]
+    fn crd_1_ascii_white_space_at_the_start_and_at_the_end_is_removed() {
+        let ada = Some("ada@example.com");
+        let longest = format!("{}@example.com", "a".repeat(64));
+        assert_table(&[
+            (" ada@example.com", ada),
+            ("ada@example.com ", ada),
+            ("ada@example.com\n", ada),
+            ("\t\n\u{c}\r  ada@example.com \t\n\u{c}\r", ada),
+            (
+                " ada@b\u{fc}cher.example ",
+                Some("ada@xn--bcher-kva.example"),
+            ),
+            // The length limits apply after the removal.
+            (&format!(" {longest}"), Some(&longest)),
+            // White space in the address stays refused.
+            (" ada lovelace@example.com ", None),
+            (" ada @example.com ", None),
+            (" ada@ example.com ", None),
+            (" ", None),
+            (" @ ", None),
+        ]);
+    }
+
+    #[test]
+    fn crd_1_a_different_character_at_an_end_is_not_removed() {
+        assert_table(&[
+            ("\u{a0}ada@example.com", None),
+            ("ada\u{a0}@example.com", None),
+            ("\u{200b}ada@example.com", None),
+            ("ada\u{200b}@example.com", None),
+            ("\u{3000}ada@example.com", None),
+            ("ada@example.com\u{a0}", None),
+            // A vertical tab and a NUL are not ASCII white space.
+            ("\u{b}ada@example.com", None),
+            ("ada@example.com\u{b}", None),
+            ("ada@example.com\u{0}", None),
         ]);
     }
 
@@ -194,8 +235,9 @@ mod tests {
             ("ada@a_b.example", None),
             ("ada@a_b\u{fc}.example", None),
             ("ada@exa mple.com", None),
-            ("ada@example.com ", None),
-            ("ada@example.com\n", None),
+            ("ada@ example.com", None),
+            ("ada@\texample.com", None),
+            ("ada@ b\u{fc}cher.example", None),
             ("ada@b\u{fc}cher.example\r\nBcc: eve", None),
             ("ada@example.com\u{7f}", None),
             ("ada@example.com,eve.example", None),
@@ -239,6 +281,11 @@ mod tests {
         ] {
             assert_table(&[(&format!("ada@{domain}"), None)]);
         }
+    }
+
+    #[test]
+    fn crd_1_a_domain_with_a_number_as_its_last_part_is_refused() {
+        assert_table(&[("a@example.123", None), ("a@example.0xff", None)]);
     }
 
     #[test]

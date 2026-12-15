@@ -34,7 +34,7 @@ const REFUSED: [&str; 8] = [
     "eve,ada@example.com",
     "\"ada\"@example.com",
     "b\u{fc}cher@example.com",
-    " ada@example.com",
+    "ada @example.com",
     "ada@example.com.",
     "ada@ex%61mple.com",
     "ada@1.2.3.4",
@@ -92,6 +92,21 @@ fn crd_1_a_sign_up_with_an_international_domain_sends_to_and_stores_the_ascii_fo
 }
 
 #[test]
+fn crd_1_white_space_at_the_ends_of_an_address_is_removed_at_sign_up_and_at_sign_in() {
+    let world = World::new();
+    let mut browser = sign_up(&world, " ada@example.com ");
+    let messages = world.messages();
+    let [OutboundEmail::VerifyEmail(message)] = messages.as_slice() else {
+        panic!("{messages:?}");
+    };
+    assert_eq!(message.to, Email::new("ada@example.com"));
+    let body = sign_in_body("\tada@example.com\r\n", GOOD);
+    let response = browser.post(&world, SIGN_IN, &body);
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    assert_eq!(json(&response)["user"]["email"], "ada@example.com");
+}
+
+#[test]
 fn crd_1_the_two_forms_of_an_international_domain_reach_the_same_account() {
     let world = World::new();
     let mut browser = sign_up(&world, UNICODE);
@@ -101,9 +116,11 @@ fn crd_1_the_two_forms_of_an_international_domain_reach_the_same_account() {
         let output = json(&response);
         assert_eq!(output["status"], "complete", "{address}");
         users.push(output["user"]["id"].clone());
+        let before = world.messages().len();
         let response = Browser::default().post(&world, RESET, &email(address));
         assert_eq!(response.status(), 202);
         let messages = world.messages();
+        assert_eq!(messages.len(), before + 1, "{address}: {messages:?}");
         let Some(OutboundEmail::PasswordReset(message)) = messages.last() else {
             panic!("{address}: {messages:?}");
         };
