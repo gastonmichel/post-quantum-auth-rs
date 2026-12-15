@@ -25,4 +25,17 @@ mod tests {
         let source: &dyn Entropy = &OsEntropy;
         assert_eq!(source.fill(&mut []), Ok(()));
     }
+
+    /// This is the only test that reads real entropy. `spec/09-assurance.html` gives the rule
+    /// "One exception for real entropy". No fake can show that this adapter fills a buffer.
+    #[test]
+    fn arc_10_the_os_entropy_source_fills_each_buffer_with_different_bytes() {
+        let mut first = [0_u8; 32];
+        let mut second = [0_u8; 32];
+        assert_eq!(OsEntropy.fill(&mut first), Ok(()));
+        assert_eq!(OsEntropy.fill(&mut second), Ok(()));
+        assert_ne!(first, [0_u8; 32], "the first buffer is all zeros");
+        assert_ne!(second, [0_u8; 32], "the second buffer is all zeros");
+        assert_ne!(first, second, "the two buffers are equal");
+    }
 }
