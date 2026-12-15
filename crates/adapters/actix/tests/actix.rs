@@ -664,3 +664,59 @@ fn adp_1_a_request_that_the_middleware_cannot_convert_gets_a_problem_and_does_no
         "application/problem+json".to_owned()
     )));
 }
+
+/// A request that is ready, for the macro [`send!`].
+struct Built<R>(R);
+
+impl<R> Built<R> {
+    #[expect(
+        clippy::wrong_self_convention,
+        reason = "the name of `TestRequest::to_request`, which the macro `send!` calls"
+    )]
+    fn to_request(self) -> R {
+        self.0
+    }
+}
+
+/// Gives an HTTP/1 payload with one chunk for each item of `chunks`.
+fn chunked(chunks: &[web::Bytes]) -> actix_web::dev::Payload {
+    let empty: actix_web::dev::Payload = web::Bytes::new().into();
+    let actix_web::dev::Payload::H1 { mut payload } = empty else {
+        panic!("an HTTP/1 payload is necessary")
+    };
+    // The payload reads the last chunk that it got back first.
+    for chunk in chunks.iter().rev() {
+        payload.unread_data(chunk.clone());
+    }
+    payload.into()
+}
+
+#[test]
+fn adp_4_the_scope_stops_at_a_payload_of_many_chunks_that_is_larger_than_the_body_limit() {
+    let world = World::new(ClientAddressSource::Socket);
+    let limit = world.service.body_limit();
+    let post = |chunks: &[web::Bytes]| {
+        let request = request("/auth/v1/devices")
+            .method(actix_web::http::Method::POST)
+            .insert_header(("content-type", "application/json"))
+            .to_request();
+        Built(request.replace_payload(chunked(chunks)).0)
+    };
+    let scope = || App::new().service(pqauth_actix::scope("/auth", world.service.clone()));
+    // Each chunk is smaller than the limit. All the chunks together are larger.
+    let quarter = web::Bytes::from(vec![b' '; limit / 4 + 1]);
+    let (status, headers, body) = send!(
+        scope(),
+        post(&[quarter.clone(), quarter.clone(), quarter.clone(), quarter])
+    );
+    assert_eq!(status, 413);
+    assert_eq!(code(&body), "malformed_request");
+    assert!(headers.contains(&(
+        "content-type".to_owned(),
+        "application/problem+json".to_owned()
+    )));
+    let half = web::Bytes::from(vec![b' '; limit / 2]);
+    let rest = web::Bytes::from(vec![b' '; limit - limit / 2]);
+    let (status, _, _) = send!(scope(), post(&[half, rest]));
+    assert_ne!(status, 413);
+}
