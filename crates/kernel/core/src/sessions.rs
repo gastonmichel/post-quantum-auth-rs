@@ -468,14 +468,11 @@ pub async fn reauthenticate(
     };
     // TFA-7: a step-up counts on the same lock as a pending challenge.
     crate::limits::check_second_factor_lock(cx, user).await?;
-    let reservation = crate::limits::reserve_second_factor_attempt(cx, user, None).await?;
-    // TFA-7: only a wrong answer counts. A correct answer and an error of the server give
-    // the attempt back.
+    crate::limits::count_second_factor_answer(cx, user, None).await?;
     if let Err(error) = verifier.verify(cx, user, None, answer).await {
-        reservation.after_error(cx, &error).await?;
+        crate::limits::count_wrong_second_factor(cx, user, &error).await?;
         return Err(error);
     }
-    reservation.give_back(cx).await;
     let issued = step_up(cx, method, Strength::Symmetric).await?;
     let mut reply = Reply::new(CurrentSession {
         session: Some(SessionView {

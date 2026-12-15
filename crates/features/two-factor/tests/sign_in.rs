@@ -302,14 +302,20 @@ fn hooked_world() -> (World, world::double::Hooked) {
     (world, double)
 }
 
-/// Answers the challenge `id` six times with a valid code, and checks that each answer
-/// gives a server error and that the challenge counts no attempt.
-fn six_server_errors(world: &World, secret: &str, user: pqauth_types::UserId) {
+/// Answers a challenge five times with a valid code, and checks that each answer gives a
+/// server error and is not a wrong answer. The server examined five answers, thus it does
+/// not examine the sixth answer (TFA-7).
+fn five_server_errors(world: &World, secret: &str, user: pqauth_types::UserId) {
     let (id, mut browser) = world.pending(user);
-    for _ in 0..6 {
+    for _ in 0..5 {
         let response = world.verify(&mut browser, id, &totp_answer(&world.code(secret)));
         assert_eq!(problem(&response), (500, String::from("internal")));
     }
+    let response = world.verify(&mut browser, id, &totp_answer(&world.code(secret)));
+    assert_eq!(
+        problem(&response),
+        (410, String::from("challenge_consumed"))
+    );
     assert_eq!(world.ports.store.challenge(id).unwrap().attempts, 0);
 }
 
@@ -319,7 +325,7 @@ fn tfa_7_a_store_error_in_a_verifier_is_a_server_error_and_not_a_wrong_answer() 
     let user = world.user(1);
     let (secret, _) = world.enrolled(user);
     double.fail("accept_totp_step");
-    six_server_errors(&world, &secret, user);
+    five_server_errors(&world, &secret, user);
 }
 
 #[test]
@@ -350,7 +356,7 @@ fn tfa_7_a_secret_under_a_missing_key_is_a_server_error_and_not_a_wrong_answer()
     );
     let activated = store.activate_totp(&row, step, world.now(), earlier, &[]);
     assert!(now_or_never(activated).unwrap().unwrap());
-    six_server_errors(&world, &secret, user);
+    five_server_errors(&world, &secret, user);
 }
 
 /// A world whose key ring has the fixture key as version 1 and a new key as version 2. The

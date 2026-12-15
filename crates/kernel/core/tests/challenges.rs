@@ -643,6 +643,8 @@ fn tfa_7_the_lock_counts_the_failures_of_a_step_up_and_stops_a_step_up() {
     let (world, _) = lock_world();
     let user = world.user(1);
     let token = world.signed_in_with_factor(user);
+    // TFA-7: the correct answer of the sign-in used one attempt of the first window.
+    world.advance(Duration::from_mins(15));
     let step_up = |code: &[u8]| {
         let cx = world.cx_with_token(&token);
         let input = ReauthenticateInput {
