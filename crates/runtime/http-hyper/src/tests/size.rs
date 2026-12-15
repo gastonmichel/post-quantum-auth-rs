@@ -132,3 +132,15 @@ async fn adp_7_the_default_cap_is_one_mebibyte() {
     let engine = engine(&["93.184.216.34"], &transport);
     assert_eq!(engine.max_response_size, 1024 * 1024);
 }
+
+#[tokio::test(start_paused = true)]
+async fn adp_7_a_false_small_content_length_with_a_chunked_body_does_not_pass_the_cap() {
+    // The chunked encoding has priority over the content-length. The declared
+    // length is below the cap, but the body is larger than the cap.
+    let result = send(canned(
+        b"HTTP/1.1 200 OK\r\ncontent-length: 4\r\ntransfer-encoding: chunked\r\n\r\n8\r\n01234567\r\n8\r\n89abcdef\r\n1\r\ng\r\n0\r\n\r\n",
+        Arc::default(),
+    ))
+    .await;
+    assert_eq!(result, Err(HttpClientError::ResponseTooLarge));
+}
