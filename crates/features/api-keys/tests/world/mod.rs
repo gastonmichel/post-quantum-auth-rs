@@ -11,7 +11,7 @@ use http::{Method, Request, Response};
 use pqauth_access::PermissionSet;
 use pqauth_api_keys::store::ApiKeyStore as _;
 use pqauth_api_keys::{ApiKeysConfig, ApiKeysFeature, PermissionsError, UserPermissions};
-use pqauth_core::contracts::{Bearer, Contracts, KeyOwner, KeyOwnerPolicy};
+use pqauth_core::contracts::{Bearer, Contracts, KeyAction, KeyOwner, KeyOwnerPolicy};
 use pqauth_core::events::AuditEvent;
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::limits::{Limit, RateLimits};
@@ -90,8 +90,16 @@ pub fn organization() -> PrincipalKind {
     "organization".parse().unwrap()
 }
 
+/// The users who can do only one action with the keys of an organization.
+pub const ONE_ACTION: [(u8, KeyAction); 4] = [
+    (41, KeyAction::Create),
+    (42, KeyAction::Read),
+    (43, KeyAction::Update),
+    (44, KeyAction::Delete),
+];
+
 /// A policy for the kind `organization`, as a later feature gives it. The manager is one user,
-/// who can give the scope `project:read`.
+/// who can give the scope `project:read`. Each user of [`ONE_ACTION`] can do one action.
 #[derive(Clone)]
 pub struct Organizations {
     pub manager: UserId,
@@ -107,8 +115,11 @@ impl KeyOwnerPolicy for Organizations {
         _cx: &'a Cx<'a>,
         caller: UserId,
         _owner: &'a KeyOwner,
+        action: KeyAction,
     ) -> BoxFuture<'a, Result<bool, AuthError>> {
-        Box::pin(async move { Ok(caller == self.manager) })
+        let one = ONE_ACTION.map(|(n, action)| (fixtures::user_id(n), action));
+        let permitted = caller == self.manager || one.contains(&(caller, action));
+        Box::pin(async move { Ok(permitted) })
     }
 
     fn grantable<'a>(

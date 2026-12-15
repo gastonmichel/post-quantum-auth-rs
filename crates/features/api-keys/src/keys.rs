@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use pqauth_access::Permission;
-use pqauth_core::contracts::{Bearer, KeyOwner, KeyOwnerPolicy};
+use pqauth_core::contracts::{Bearer, KeyAction, KeyOwner, KeyOwnerPolicy};
 use pqauth_core::events::{Event, EventKind, KeyChange, Outcome, record};
 use pqauth_core::mail::{ApiKeyCreated, OutboundEmail, RequestData};
 use pqauth_core::route::Requirement;
@@ -59,6 +59,7 @@ pub(crate) async fn managed<'a>(
     keys: &Keys,
     requires: Requirement,
     principal: Option<&str>,
+    action: KeyAction,
 ) -> Result<Managed<'a>, AuthError> {
     require(cx, requires)?;
     let caller = match cx.session() {
@@ -75,7 +76,7 @@ pub(crate) async fn managed<'a>(
     };
     let policy = cx.auth().contracts().policy_of(&owner.kind);
     let policy = policy.ok_or_else(not_found)?;
-    if !policy.can_manage(cx, caller.id, &owner).await? {
+    if !policy.can_manage(cx, caller.id, &owner, action).await? {
         return Err(not_found());
     }
     Ok(Managed {

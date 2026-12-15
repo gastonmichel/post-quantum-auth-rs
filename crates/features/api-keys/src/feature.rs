@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use pqauth_core::contracts::Contracts;
+use pqauth_core::contracts::{Contracts, KeyAction};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Effects, Operation, OperationId};
 use pqauth_core::ports::BoxFuture;
@@ -335,50 +335,50 @@ impl ApiKeysFeature {
         let (fresh, session) = (Requirement::FreshSession, Requirement::Session);
         match op {
             CreateApiKey::ID => {
-                let owner = managed(cx, keys, fresh, None).await?;
+                let owner = managed(cx, keys, fresh, None, KeyAction::Create).await?;
                 reply(&keys.create(cx, &owner, decode(input)?).await?)
             }
             ListApiKeys::ID => {
-                let owner = managed(cx, keys, session, None).await?;
+                let owner = managed(cx, keys, session, None, KeyAction::Read).await?;
                 reply(&keys.list(&owner).await?)
             }
             GetApiKey::ID => {
-                let owner = managed(cx, keys, session, None).await?;
+                let owner = managed(cx, keys, session, None, KeyAction::Read).await?;
                 let IdInput { id } = decode(input)?;
                 reply(&keys.get(&owner, &id).await?)
             }
             ChangeApiKey::ID => {
-                let owner = managed(cx, keys, fresh, None).await?;
+                let owner = managed(cx, keys, fresh, None, KeyAction::Update).await?;
                 reply(&keys.change(cx, &owner, decode(input)?).await?)
             }
             RevokeApiKey::ID => {
-                let owner = managed(cx, keys, fresh, None).await?;
+                let owner = managed(cx, keys, fresh, None, KeyAction::Delete).await?;
                 let IdInput { id } = decode(input)?;
                 reply(&keys.revoke(cx, &owner, &id).await?)
             }
             CreatePrincipalApiKey::ID => {
                 let (id, input) = decode::<CreatePrincipalKeyInput>(input)?.split();
-                let owner = managed(cx, keys, fresh, Some(&id)).await?;
+                let owner = managed(cx, keys, fresh, Some(&id), KeyAction::Create).await?;
                 reply(&keys.create(cx, &owner, input).await?)
             }
             ListPrincipalApiKeys::ID => {
                 let IdInput { id } = decode(input)?;
-                let owner = managed(cx, keys, session, Some(&id)).await?;
+                let owner = managed(cx, keys, session, Some(&id), KeyAction::Read).await?;
                 reply(&keys.list(&owner).await?)
             }
             GetPrincipalApiKey::ID => {
                 let PrincipalKeyInput { id, key } = decode(input)?;
-                let owner = managed(cx, keys, session, Some(&id)).await?;
+                let owner = managed(cx, keys, session, Some(&id), KeyAction::Read).await?;
                 reply(&keys.get(&owner, &key).await?)
             }
             ChangePrincipalApiKey::ID => {
                 let (id, input) = decode::<ChangePrincipalKeyInput>(input)?.split();
-                let owner = managed(cx, keys, fresh, Some(&id)).await?;
+                let owner = managed(cx, keys, fresh, Some(&id), KeyAction::Update).await?;
                 reply(&keys.change(cx, &owner, input).await?)
             }
             RevokePrincipalApiKey::ID => {
                 let PrincipalKeyInput { id, key } = decode(input)?;
-                let owner = managed(cx, keys, fresh, Some(&id)).await?;
+                let owner = managed(cx, keys, fresh, Some(&id), KeyAction::Delete).await?;
                 reply(&keys.revoke(cx, &owner, &key).await?)
             }
             GetIdentity::ID => reply(&identity(cx)?),
