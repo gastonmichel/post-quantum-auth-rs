@@ -1,0 +1,146 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds the identity of a subject at a provider (OAC-5, STO-15). An identity of a deleted\n-- user does not come back (STO-19, STO-20).\n-- Parameters: ? the provider, ? the subject.\nSELECT\n    i.id, i.user_id, i.provider, i.subject, i.email, i.email_verified,\n    i.access_token_sealed, i.refresh_token_sealed, i.access_expires_at,\n    i.created_at, i.updated_at\nFROM pqauth_identities AS i\nJOIN pqauth_principals AS pr ON pr.id = i.user_id\nWHERE i.provider = ? AND i.subject = ? AND pr.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identities",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "user_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identities",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "name": "provider",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identities",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "name": "subject",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identities",
+            "name": "subject"
+          }
+        }
+      },
+      {
+        "name": "email",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identities",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "name": "email_verified",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identities",
+            "name": "email_verified"
+          }
+        }
+      },
+      {
+        "name": "access_token_sealed",
+        "ordinal": 6,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identities",
+            "name": "access_token_sealed"
+          }
+        }
+      },
+      {
+        "name": "refresh_token_sealed",
+        "ordinal": 7,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identities",
+            "name": "refresh_token_sealed"
+          }
+        }
+      },
+      {
+        "name": "access_expires_at",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identities",
+            "name": "access_expires_at"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identities",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identities",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "c45357f7a84b252fcafc79b79da0bd3aa8db9992b6e5dbf29ecd664c793c3a2c"
+}

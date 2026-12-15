@@ -312,3 +312,32 @@ pqauth_testkit::two_factor_conformance! { harness;
     #[test] fn sto_14_deleting_the_principal_deletes_the_two_factor_rows;
     #[test] fn sto_19_count_purge_counts_the_two_factor_rows;
 }
+
+// The cases of `OAuthClientStore` run only with the oauth-client feature (STO-2).
+#[cfg(feature = "oauth-client")]
+pqauth_testkit::oauth_client_conformance! { harness;
+    #[test] fn oac_1_create_flow_then_find_flow_gives_both_rows;
+    #[test] fn sto_3_a_flow_that_breaks_a_constraint_writes_nothing;
+    #[test] fn oac_5_a_link_flow_goes_away_with_its_session;
+    #[test] fn oac_1_exactly_one_of_n_concurrent_callbacks_claims_a_flow;
+    #[test] fn oac_5_create_user_with_identity_then_find_gives_the_same_rows;
+    #[test] fn oac_5_an_identity_is_unique_on_provider_and_subject;
+    #[test] fn oac_5_concurrent_sign_ups_of_one_subject_write_one_identity;
+    #[test] fn oac_5_link_identity_needs_the_session_of_the_user;
+    #[test] fn oac_5_link_identity_needs_the_verified_address_of_the_user;
+    #[test] fn oac_5_a_link_of_an_identity_that_exists_is_a_constraint_error;
+    #[test] fn oac_6_update_identity_replaces_the_address_the_tokens_and_the_scopes;
+    #[test] fn oac_5_list_identities_gives_the_first_linked_identity_first;
+    #[test] fn oac_5_delete_identity_deletes_one_identity_of_the_user;
+    #[test] fn oac_5_delete_identity_needs_the_other_identity;
+    #[test] fn oac_5_two_concurrent_deletes_leave_one_identity;
+    #[test] fn oac_6_claim_refresh_gives_one_claim_until_its_end;
+    #[test] fn oac_6_finish_refresh_never_replaces_newer_tokens;
+    #[test] fn oac_6_a_sign_in_during_a_refresh_keeps_its_tokens;
+    #[test] fn cry_3_count_sealed_with_key_version_counts_the_identities_and_the_flows;
+    #[test] fn oac_6_delete_user_erases_the_tokens_and_hides_the_identities;
+    #[test] fn oac_5_the_finds_by_address_tell_a_live_user_from_a_deleted_user;
+    #[test] fn sto_14_deleting_the_principal_deletes_the_identities;
+    #[test] fn sto_19_count_purge_counts_the_rows_of_the_provider_sign_in;
+    #[test] fn sto_9_the_cleanup_deletes_the_flow_of_an_expired_challenge;
+}

@@ -704,6 +704,10 @@ pub async fn oac_6_delete_user_erases_the_tokens_and_hides_the_identities<S: Con
     assert_eq!(store.find_identity("github", "1").await, Ok(None));
     assert_eq!(store.list_identities(ada.id).await, Ok(Vec::new()));
     assert_eq!(store.count_sealed_with_key_version(7).await, Ok(1));
+    // A callback that read the row before the delete writes no token.
+    assert_eq!(store.update_identity(&row, &[]).await, Ok(false));
+    assert_eq!(store.delete_identity(ada.id, row.id, None).await, Ok(false));
+    assert_eq!(store.count_sealed_with_key_version(7).await, Ok(1));
     assert_eq!(store.restore_user(ada.id).await, Ok(true));
     let restored = Identity {
         tokens: None,

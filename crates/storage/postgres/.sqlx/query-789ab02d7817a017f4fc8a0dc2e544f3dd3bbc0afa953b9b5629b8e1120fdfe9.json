@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the identity rows that a purge of a user removes (STO-2, STO-19).\n-- The kernel statement user_count_purge.sql first finds the deleted user.\n-- Parameters: $1 the identifier of the user.\nSELECT count(*) AS \"identities!\" FROM pqauth_identities WHERE user_id = $1\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "identities!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "789ab02d7817a017f4fc8a0dc2e544f3dd3bbc0afa953b9b5629b8e1120fdfe9"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Erases the sealed tokens of each identity of a user (OAC-6, STO-19). The batch of\n-- delete_user runs it. The identities stay for a restore.\n-- Parameters: ? the user.\nUPDATE pqauth_identities\nSET access_token_sealed = NULL, refresh_token_sealed = NULL, sealed_key_version = NULL,\n    access_expires_at = NULL, refresh_lease_until = NULL\nWHERE user_id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "3685cc5b7b439654f855d97082c30f7acc0b84fcd0ffee948551a1c2a6fa0b6a"
+}

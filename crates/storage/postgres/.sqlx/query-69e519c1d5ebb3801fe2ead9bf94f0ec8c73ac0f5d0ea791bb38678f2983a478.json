@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the scope rows of the identities that a purge of a user removes (STO-2, STO-19).\n-- The kernel statement user_count_purge.sql first finds the deleted user.\n-- Parameters: $1 the identifier of the user.\nSELECT count(*) AS \"scopes!\"\nFROM pqauth_identity_scopes AS s\nJOIN pqauth_identities AS i ON i.id = s.identity_id\nWHERE i.user_id = $1\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "scopes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "69e519c1d5ebb3801fe2ead9bf94f0ec8c73ac0f5d0ea791bb38678f2983a478"
+}

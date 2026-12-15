@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the identities and the flow rows with a value sealed under a root key version\n-- (CRY-3, OAC-6).\n-- Parameters: $1 the root key version.\nSELECT\n    (SELECT count(*) FROM pqauth_identities WHERE sealed_key_version = $1)\n    + (SELECT count(*) FROM pqauth_oauth_states WHERE sealed_key_version = $1) AS \"rows!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "rows!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c2fbbf749d59dda183ae5f2a79e968bb4062c103820494813476754288ee0eeb"
+}

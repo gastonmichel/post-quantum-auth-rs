@@ -1,0 +1,158 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Lists the identities of a user with their scopes, one row for each scope, with one join\n-- (OAC-5, STO-15). An identity with no scope gives one row with a null scope. The\n-- first-linked identity is first. An identity of a deleted user does not come back (STO-19,\n-- STO-20).\n-- Parameters: ? the user.\nSELECT\n    i.id, i.user_id, i.provider, i.subject, i.email, i.email_verified,\n    i.access_token_sealed, i.refresh_token_sealed, i.access_expires_at,\n    i.created_at, i.updated_at, s.scope AS \"scope?\"\nFROM pqauth_identities AS i\nJOIN pqauth_principals AS pr ON pr.id = i.user_id\nLEFT JOIN pqauth_identity_scopes AS s ON s.identity_id = i.id\nWHERE i.user_id = ? AND pr.deleted_at IS NULL\nORDER BY i.created_at, i.id, s.scope\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identities",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "user_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identities",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "name": "provider",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identities",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "name": "subject",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identities",
+            "name": "subject"
+          }
+        }
+      },
+      {
+        "name": "email",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identities",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "name": "email_verified",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identities",
+            "name": "email_verified"
+          }
+        }
+      },
+      {
+        "name": "access_token_sealed",
+        "ordinal": 6,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identities",
+            "name": "access_token_sealed"
+          }
+        }
+      },
+      {
+        "name": "refresh_token_sealed",
+        "ordinal": 7,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identities",
+            "name": "refresh_token_sealed"
+          }
+        }
+      },
+      {
+        "name": "access_expires_at",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identities",
+            "name": "access_expires_at"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identities",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identities",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "name": "scope?",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_identity_scopes",
+            "name": "scope"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "17068146527108831b60e4d4a9b19500adb6e702db247ecee5f23220d44ff9bc"
+}

@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes the tokens of a refresh and ends its claim (OAC-6). The statement changes the row\n-- only if the stored refresh token is still the token of the refresh. Thus the tokens of a\n-- later sign-in stay.\n-- Parameters: $1 the identity, $2 the sealed refresh token of the refresh, $3 the new\n-- sealed access token, $4 the new sealed refresh token, $5 their key version, $6 the expiry\n-- of the access token, $7 updated_at.\nUPDATE pqauth_identities\nSET access_token_sealed = $3, refresh_token_sealed = $4, sealed_key_version = $5,\n    access_expires_at = $6, updated_at = $7, refresh_lease_until = NULL\nWHERE id = $1 AND refresh_token_sealed = $2\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Bytea",
+        "Bytea",
+        "Int8",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "26862f0cd03bc3111bdf60e306c47fd46f0d92d64c6ced913522c1c4b11cfc9b"
+}

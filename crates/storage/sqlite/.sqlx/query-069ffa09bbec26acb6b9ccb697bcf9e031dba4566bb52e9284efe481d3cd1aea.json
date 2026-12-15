@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes one scope of an identity (OAC-6, STO-11). The batch runs it for each scope.\n-- Parameters: ? the identity, ? the scope.\nINSERT INTO pqauth_identity_scopes (identity_id, scope) VALUES (?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "069ffa09bbec26acb6b9ccb697bcf9e031dba4566bb52e9284efe481d3cd1aea"
+}

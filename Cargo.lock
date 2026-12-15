@@ -1621,6 +1621,7 @@ dependencies = [
  "pqauth-core",
  "pqauth-credentials",
  "pqauth-crypto",
+ "pqauth-oauth-client",
  "pqauth-passwordless",
  "pqauth-store-sql",
  "pqauth-testkit",
@@ -1649,6 +1650,7 @@ dependencies = [
  "pqauth-core",
  "pqauth-credentials",
  "pqauth-crypto",
+ "pqauth-oauth-client",
  "pqauth-passwordless",
  "pqauth-store-sql",
  "pqauth-testkit",
@@ -2816,6 +2818,7 @@ version = "0.0.0"
 dependencies = [
  "pqauth-credentials",
  "pqauth-http",
+ "pqauth-oauth-client",
  "pqauth-passwordless",
  "pqauth-store-postgres",
  "pqauth-store-sqlite",

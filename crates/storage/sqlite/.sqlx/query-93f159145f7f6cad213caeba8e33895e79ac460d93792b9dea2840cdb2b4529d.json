@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes an identity of a user that is not deleted (OAC-5, STO-19, STO-20). The scopes go\n-- with it (STO-14). With the identifier of a different identity, the statement deletes the\n-- row only if that identity of the same user exists. SQLite has one writer. Thus two\n-- requests at the same time cannot delete the two last identities.\n-- Parameters: ? the identity, ? the user, ? the other identity, or null,\n-- ? the same other identity.\nDELETE FROM pqauth_identities\nWHERE id = ? AND user_id = ?\n    AND EXISTS (\n        SELECT 1 FROM pqauth_principals AS pr\n        WHERE pr.id = pqauth_identities.user_id AND pr.deleted_at IS NULL\n    )\n    AND (\n        ? IS NULL\n        OR EXISTS (\n            SELECT 1 FROM pqauth_identities AS other\n            WHERE other.id = ? AND other.user_id = pqauth_identities.user_id\n                AND other.id <> pqauth_identities.id\n        )\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "93f159145f7f6cad213caeba8e33895e79ac460d93792b9dea2840cdb2b4529d"
+}

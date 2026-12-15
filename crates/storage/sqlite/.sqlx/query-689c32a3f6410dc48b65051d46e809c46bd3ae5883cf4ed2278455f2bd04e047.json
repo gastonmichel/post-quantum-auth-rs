@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the identity of a new user (OAC-5, OAC-8). The batch of create_user_with_identity\n-- writes the user first, in the same transaction. A duplicate pair of provider and subject\n-- aborts the batch, and no row stays (STO-3).\n-- Parameters: ? the identifier, ? the user, ? the provider, ? the subject,\n-- ? the address, ? email_verified, ? the sealed access token, ? the sealed refresh token,\n-- ? their key version, ? the expiry of the access token, ? created_at, ? updated_at.\nINSERT INTO pqauth_identities (\n    id, user_id, provider, subject, email, email_verified, access_token_sealed,\n    refresh_token_sealed, sealed_key_version, access_expires_at, created_at, updated_at\n)\nVALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 12
+    },
+    "nullable": []
+  },
+  "hash": "689c32a3f6410dc48b65051d46e809c46bd3ae5883cf4ed2278455f2bd04e047"
+}

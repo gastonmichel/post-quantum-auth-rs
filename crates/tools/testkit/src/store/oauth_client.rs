@@ -201,7 +201,11 @@ impl OAuthClientStore for MemoryStore {
         scopes: &'a [String],
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
         let mut state = self.lock();
-        let Some(row) = state.identities.get_mut(&identity.id) else {
+        let live = state
+            .identities
+            .get(&identity.id)
+            .is_some_and(|row| state.live_user(row.identity.user_id).is_some());
+        let Some(row) = state.identities.get_mut(&identity.id).filter(|_| live) else {
             return ready(Ok(false));
         };
         row.identity.email.clone_from(&identity.email);
@@ -242,7 +246,9 @@ impl OAuthClientStore for MemoryStore {
                 .get(id)
                 .is_some_and(|row| row.identity.user_id == user)
         };
-        let permitted = owned(&id) && other.is_none_or(|other| other != id && owned(&other));
+        let live = state.live_user(user).is_some();
+        let permitted =
+            live && owned(&id) && other.is_none_or(|other| other != id && owned(&other));
         if permitted {
             state.identities.remove(&id);
         }

@@ -29,6 +29,9 @@
 //!
 //! The cargo feature `two-factor` adds the SQL of the two-factor feature in the same way:
 //! the `TwoFactorStore` implementation and the migration namespace `two_factor`.
+//!
+//! The cargo feature `oauth-client` adds the SQL of the sign-in with a provider in the same
+//! way: the `OAuthClientStore` implementation and the migration namespace `oauth_client`.
 #![cfg_attr(
     test,
     allow(
@@ -48,6 +51,8 @@ mod devices;
 mod error;
 mod maintenance;
 mod migrate;
+#[cfg(feature = "oauth-client")]
+mod oauth_client;
 #[cfg(feature = "passwordless")]
 mod passwordless;
 mod sessions;

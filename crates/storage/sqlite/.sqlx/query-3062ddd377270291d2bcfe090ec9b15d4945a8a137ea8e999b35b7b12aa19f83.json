@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the address and the sealed tokens of a sign-in on its identity (OAC-6). It also\n-- ends the claim of a refresh. The statement changes no identity of a deleted user\n-- (STO-19, STO-20).\n-- Parameters: ? the address, ? email_verified, ? the sealed access token, ? the sealed\n-- refresh token, ? their key version, ? the expiry of the access token, ? updated_at,\n-- ? the identity.\nUPDATE pqauth_identities\nSET email = ?, email_verified = ?, access_token_sealed = ?, refresh_token_sealed = ?,\n    sealed_key_version = ?, access_expires_at = ?, updated_at = ?,\n    refresh_lease_until = NULL\nWHERE id = ?\n    AND EXISTS (\n        SELECT 1 FROM pqauth_principals AS pr\n        WHERE pr.id = pqauth_identities.user_id AND pr.deleted_at IS NULL\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "3062ddd377270291d2bcfe090ec9b15d4945a8a137ea8e999b35b7b12aa19f83"
+}

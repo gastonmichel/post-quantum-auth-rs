@@ -176,15 +176,20 @@ fn sto_7_a_new_database_and_a_database_that_got_each_migration_in_sequence_have_
         let schema = describe(&at_once).await;
         assert_eq!(schema, describe(&in_sequence).await);
         // Each set of the cargo features `credentials` and `passwordless` compares its own
-        // committed file (STO-2). The file is the schema with the two-factor feature on. A
-        // build with that feature off has the same schema with no table of that feature.
+        // committed file (STO-2). The file is the schema with the features two-factor and
+        // oauth-client on. A build with one of them off has the same schema with no table of
+        // that feature.
         let two_factor = cfg!(feature = "two-factor");
-        if two_factor && std::env::var_os("PQAUTH_WRITE_SCHEMA").is_some() {
+        let oauth_client = cfg!(feature = "oauth-client");
+        if two_factor && oauth_client && std::env::var_os("PQAUTH_WRITE_SCHEMA").is_some() {
             std::fs::write(SCHEMA_FILE, &schema).unwrap();
         }
         let mut committed = std::fs::read_to_string(SCHEMA_FILE).unwrap_or_default();
         if !two_factor {
             committed = without_tables(&committed, &tables_of("two_factor"));
+        }
+        if !oauth_client {
+            committed = without_tables(&committed, &tables_of("oauth_client"));
         }
         assert_eq!(
             schema, committed,
@@ -350,6 +355,43 @@ fn sto_2_a_database_with_the_disabled_two_factor_namespace_passes_the_migration_
             sql: include_str!("../../migrations/two_factor/0001_init.sql"),
         };
         record(&pool, "two_factor", &two_factor.checksum()).await;
+        assert_eq!(store.check().await, Ok(()));
+        assert_eq!(store.migrate(now()).await, Ok(0));
+        assert_eq!(store.check().await, Ok(()));
+    });
+}
+
+#[cfg(not(feature = "oauth-client"))]
+#[test]
+fn sto_2_a_store_without_the_oauth_client_feature_creates_no_oauth_client_table() {
+    run(async {
+        let pool = memory_pool().await;
+        SqliteStore::new(pool.clone()).migrate(now()).await.unwrap();
+        let schema = describe(&pool).await;
+        assert!(schema.contains("table pqauth_users "));
+        let tables = tables_of("oauth_client");
+        assert!(tables.contains(&"pqauth_identities".to_owned()));
+        for table in tables {
+            assert!(!schema.contains(&format!("table {table} ")), "{table}");
+        }
+        assert!(MIGRATIONS.iter().all(|m| m.namespace != "oauth_client"));
+    });
+}
+
+#[cfg(not(feature = "oauth-client"))]
+#[test]
+fn sto_2_a_database_with_the_disabled_oauth_client_namespace_passes_the_migration_check() {
+    run(async {
+        let pool = memory_pool().await;
+        let store = SqliteStore::new(pool.clone());
+        store.migrate(now()).await.unwrap();
+        // A build with the oauth-client feature on applied this file earlier.
+        let oauth_client = Migration {
+            namespace: "oauth_client",
+            version: 1,
+            sql: include_str!("../../migrations/oauth_client/0001_init.sql"),
+        };
+        record(&pool, "oauth_client", &oauth_client.checksum()).await;
         assert_eq!(store.check().await, Ok(()));
         assert_eq!(store.migrate(now()).await, Ok(0));
         assert_eq!(store.check().await, Ok(()));

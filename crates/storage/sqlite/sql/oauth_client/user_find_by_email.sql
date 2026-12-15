@@ -1,0 +1,7 @@
+-- Finds the user with an address, by its lowercase form. The principal of the user is
+-- not deleted (OAC-5, STO-19, STO-20).
+-- Parameters: ? the lowercase form of the address.
+SELECT u.id, u.email, u.email_verified_at, u.name
+FROM pqauth_users AS u
+JOIN pqauth_principals AS pr ON pr.id = u.id
+WHERE u.email_normalized = ? AND pr.deleted_at IS NULL

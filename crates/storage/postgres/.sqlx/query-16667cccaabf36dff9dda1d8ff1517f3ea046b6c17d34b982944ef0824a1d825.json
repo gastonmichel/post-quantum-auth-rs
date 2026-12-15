@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes the address and the sealed tokens of a sign-in on its identity (OAC-6). It also\n-- ends the claim of a refresh. The statement changes no identity of a deleted user. It\n-- locks the principal row with FOR SHARE. Thus a delete of the user that waits for this\n-- batch then erases these tokens (STO-19, STO-20).\n-- Parameters: $1 the identity, $2 the address, $3 email_verified, $4 the sealed access\n-- token, $5 the sealed refresh token, $6 their key version, $7 the expiry of the access\n-- token, $8 updated_at.\nWITH owner AS (\n    SELECT pr.id\n    FROM pqauth_principals AS pr\n    JOIN pqauth_identities AS found ON found.user_id = pr.id\n    WHERE found.id = $1 AND pr.deleted_at IS NULL\n    FOR SHARE OF pr\n)\nUPDATE pqauth_identities AS i\nSET email = $2, email_verified = $3, access_token_sealed = $4, refresh_token_sealed = $5,\n    sealed_key_version = $6, access_expires_at = $7, updated_at = $8,\n    refresh_lease_until = NULL\nFROM owner\nWHERE i.id = $1 AND i.user_id = owner.id\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bool",
+        "Bytea",
+        "Bytea",
+        "Int8",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "16667cccaabf36dff9dda1d8ff1517f3ea046b6c17d34b982944ef0824a1d825"
+}

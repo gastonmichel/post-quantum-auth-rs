@@ -157,7 +157,8 @@ pub trait OAuthClientStore: MaybeSend + MaybeSync {
     /// `identity.id` (OAC-6). One batch (STO-3). It also ends a refresh of the tokens that
     /// is in operation: the write of that refresh then changes no row.
     ///
-    /// Gives `false`, and writes nothing, if the identity does not exist.
+    /// Gives `false`, and writes nothing, if the identity does not exist or its user is
+    /// deleted (STO-19).
     fn update_identity<'a>(
         &'a self,
         identity: &'a Identity,
@@ -177,7 +178,8 @@ pub trait OAuthClientStore: MaybeSend + MaybeSync {
     ///
     /// With `other`, the batch deletes the row only if the identity `other` of the same user
     /// exists. Two batches of one user run one after the other. Thus two requests at the same
-    /// time cannot delete the two last identities. Gives `true` if the batch deleted the row.
+    /// time cannot delete the two last identities. Gives `true` if the batch deleted the row,
+    /// and `false` for a deleted user (STO-19).
     fn delete_identity(
         &self,
         user: UserId,

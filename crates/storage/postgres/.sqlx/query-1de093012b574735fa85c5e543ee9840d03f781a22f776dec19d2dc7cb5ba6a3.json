@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Erases the sealed tokens of each identity of a user (OAC-6, STO-19). The batch of\n-- delete_user runs it. The identities stay for a restore.\n-- Parameters: $1 the user.\nUPDATE pqauth_identities\nSET access_token_sealed = NULL, refresh_token_sealed = NULL, sealed_key_version = NULL,\n    access_expires_at = NULL, refresh_lease_until = NULL\nWHERE user_id = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1de093012b574735fa85c5e543ee9840d03f781a22f776dec19d2dc7cb5ba6a3"
+}
