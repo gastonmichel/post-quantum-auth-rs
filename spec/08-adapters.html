@@ -179,6 +179,26 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
     <li><code>rustls-rustcrypto</code> is a provider in pure Rust, but its page says that it is experimental. Thus a native build with TLS has the C toolchain of <code>aws-lc-rs</code> at this time.</li>
   </ul>
   <p>The certificates of TLS stay classical (<a href="01-principles.html#POL-2">POL-2</a>). The hybrid key exchange protects the content of a connection against a later quantum attack. It does not authenticate the server with a post-quantum signature.</p>
+  <p><strong>The tree of the client.</strong> You decided these points on 2026-12-14:</p>
+  <ul>
+    <li>The client speaks HTTP/1.1 and HTTP/2, and it has no cargo feature for the protocol. It selects the protocol with ALPN. The client sets the ALPN list of the configuration that the application gives.</li>
+    <li>The manifest of <code>pqauth-http-hyper</code> names <code>rustls</code> with all default features off. Thus the crate brings no TLS provider, and the type <code>rustls::ClientConfig</code> is the type of the application.</li>
+    <li>Three crates of the tree get a license exception in <code>deny.toml</code>, each for its own name only: <code>rustls-webpki</code> and <code>untrusted</code> (ISC), and <code>subtle</code> (BSD-3-Clause). These licenses do not go on the general list.</li>
+    <li>The lockfile can have entries for crates that no build of the workspace compiles, for example <code>ring</code> as an optional dependency of <code>rustls</code>. The ban on <code>ring</code> stays. If <code>cargo deny</code> fails on such an entry, the work stops until we make a decision.</li>
+    <li>The work on the crate starts only after <code>cargo deny</code> and <code>cargo vet</code> pass on a lockfile with this tree.</li>
+  </ul>
+  <p><strong>The source of a URL.</strong> You decided this on 2026-12-14. <code>OutboundRequest</code> has a field that gives the source of its URL. The field has two values: the URL is from the configuration, or the URL is from outside.</p>
+  <ul>
+    <li>The default value is "from outside". Thus a request that sets nothing gets the address check.</li>
+    <li>Only code of pqauth that sends to a URL from the configuration sets the other value. Examples are a provider endpoint, a KMS endpoint and a mail service that the operator configured.</li>
+    <li>A client does the address check for each request with the value "from outside". It does not do the check for the other value.</li>
+    <li>The client refuses a host name when one of its addresses is not permitted. It connects only to an address that it examined.</li>
+    <li>The client refuses a request that gives a <code>Content-Length</code> or <code>Transfer-Encoding</code> header. The client makes these headers from the body.</li>
+    <li>A request can give one <code>Host</code> header, because a signed request has it (<a href="#ADP-18">ADP-18</a>). Its value must be equal to the authority of the URL, and the client sends the header one time. The client refuses a different value and a second <code>Host</code> header.</li>
+    <li>One address that does not answer must not use all the time of the request. The client gives each address a part of the time that remains, and then it tries the subsequent address.</li>
+    <li>The client refuses a URL with a port that is not valid. It does not replace such a port with 443.</li>
+    <li>The total timeout always returns to the caller in time. But a DNS lookup of the operating system can continue after the timeout, and its result is discarded. The documentation of the client says this.</li>
+  </ul>
   <p class="alt"><b>Rejected</b> (2026-12-09) A global TLS provider that the application installs (the earlier draft). An absent provider is then an error at run time. A cargo feature of <code>pqauth-http-hyper</code> that builds the configuration. pqauth then selects the provider and the root certificates.</p>
 </article>
 
