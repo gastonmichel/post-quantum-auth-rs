@@ -466,7 +466,10 @@ fn ses_2_the_middleware_does_not_change_the_session_cookie_that_a_route_sets() {
     async fn sets_cookie() -> actix_web::HttpResponse {
         actix_web::HttpResponse::Ok()
             .append_header(("set-cookie", "other=1; Path=/"))
-            .append_header(("set-cookie", "__Host-pqauth.session=pqs_new; Path=/"))
+            .append_header((
+                "set-cookie",
+                "__Host-pqauth.session=pqs_new; Path=/; Secure",
+            ))
             .finish()
     }
     let world = World::new(ClientAddressSource::Socket);
@@ -477,7 +480,10 @@ fn ses_2_the_middleware_does_not_change_the_session_cookie_that_a_route_sets() {
     assert_eq!(reply.0, 200);
     assert_eq!(
         set_cookies(&reply),
-        vec!["__Host-pqauth.session=pqs_new; Path=/", "other=1; Path=/"]
+        vec![
+            "__Host-pqauth.session=pqs_new; Path=/; Secure",
+            "other=1; Path=/"
+        ]
     );
 }
 
