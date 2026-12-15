@@ -160,3 +160,56 @@ impl TwoFactorStore for Hooked {
         )
     }
 }
+
+/// An entropy double: the fake entropy, but the `n`-th fill of 10 bytes after
+/// [`FailingEntropy::arm`] fails one time. A new identifier takes 10 bytes (STO-5). Thus a
+/// test can make the identifier of a message fail.
+#[derive(Clone)]
+pub struct FailingEntropy {
+    inner: Arc<pqauth_testkit::FakeEntropy>,
+    countdown: Arc<Mutex<Option<usize>>>,
+    fired: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl FailingEntropy {
+    pub fn new() -> Self {
+        Self {
+            inner: Arc::new(pqauth_testkit::FakeEntropy::with_seed(77)),
+            countdown: Arc::default(),
+            fired: Arc::default(),
+        }
+    }
+
+    /// Makes the `n`-th fill of 10 bytes from now fail one time.
+    pub fn arm(&self, n: usize) {
+        *self
+            .countdown
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(n);
+    }
+
+    /// Gives `true` if a fill failed.
+    pub fn fired(&self) -> bool {
+        self.fired.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl pqauth_core::ports::Entropy for FailingEntropy {
+    fn fill(&self, dest: &mut [u8]) -> Result<(), pqauth_core::ports::EntropyError> {
+        if dest.len() == 10 {
+            let mut countdown = self
+                .countdown
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(n) = countdown.as_mut() {
+                *n -= 1;
+                if *n == 0 {
+                    *countdown = None;
+                    self.fired.store(true, std::sync::atomic::Ordering::SeqCst);
+                    return Err(pqauth_core::ports::EntropyError);
+                }
+            }
+        }
+        self.inner.fill(dest)
+    }
+}

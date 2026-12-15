@@ -499,3 +499,26 @@ fn api_10_arc_8_the_verify_route_declares_the_hook_error_that_it_gives() {
             .contains(&ErrorCode::HookUnavailable)
     );
 }
+
+#[test]
+fn tfa_3_tfa_4_a_failed_notice_does_not_fail_the_use_of_a_recovery_code() {
+    let entropy = world::double::FailingEntropy::new();
+    let port = entropy.clone();
+    let world = World::with(move |builder| builder.entropy(port));
+    let user = world.user(1);
+    let (_, codes) = world.enrolled(user);
+    let (id, mut browser) = world.pending(user);
+    world.messages();
+    // The identifier of the notice is the first identifier after the use of the code.
+    entropy.arm(1);
+    let response = world.verify(&mut browser, id, &recovery_answer(&codes[0]));
+    assert!(entropy.fired());
+    assert_eq!(response.status(), 200, "{}", text(&response));
+    assert_eq!(json(&response)["session"]["assurance"], 2);
+    let notices = world
+        .messages()
+        .into_iter()
+        .filter(|message| matches!(message, OutboundEmail::RecoveryCodeUsed(_)))
+        .count();
+    assert_eq!(notices, 0);
+}

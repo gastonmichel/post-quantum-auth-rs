@@ -496,3 +496,61 @@ fn tfa_3_an_expired_pending_factor_does_not_show_in_the_status_and_cannot_be_con
         serde_json::Value::Null
     );
 }
+
+/// A world with an entropy double that can make the identifier of a notice fail.
+fn failing_notice_world() -> (World, world::double::FailingEntropy) {
+    let entropy = world::double::FailingEntropy::new();
+    let port = entropy.clone();
+    let world = World::with(move |builder| builder.entropy(port));
+    (world, entropy)
+}
+
+fn notices(world: &World) -> usize {
+    world
+        .messages()
+        .into_iter()
+        .filter(|message| matches!(message, OutboundEmail::SecondFactorChanged(_)))
+        .count()
+}
+
+#[test]
+fn tfa_3_a_failed_notice_does_not_fail_a_stored_change() {
+    let (world, entropy) = failing_notice_world();
+    let user = world.user(1);
+    let mut browser = world.session_browser(user, 1);
+    let response = browser.post(&world, "/v1/two-factor/totp/enroll", "{}");
+    let secret = json(&response)["secret"].as_str().unwrap().to_owned();
+    // The confirmation makes 10 code identifiers, then the identifier of the notice.
+    entropy.arm(11);
+    let body = serde_json::json!({"code": world.code(&secret)}).to_string();
+    let response = browser.post(&world, "/v1/two-factor/totp/confirm", &body);
+    assert!(entropy.fired());
+    assert_eq!(response.status(), 200, "{}", text(&response));
+    assert_eq!(
+        json(&response)["recovery_codes"].as_array().unwrap().len(),
+        10
+    );
+    assert_eq!(
+        json(&browser.get(&world, "/v1/two-factor"))["totp"],
+        "active"
+    );
+    assert_eq!(notices(&world), 0);
+
+    entropy.arm(11);
+    let response = browser.post(&world, "/v1/two-factor/recovery-codes", "{}");
+    assert!(entropy.fired());
+    assert_eq!(response.status(), 200, "{}", text(&response));
+    assert_eq!(
+        json(&response)["recovery_codes"].as_array().unwrap().len(),
+        10
+    );
+    assert_eq!(notices(&world), 0);
+
+    entropy.arm(1);
+    let response = browser.delete(&world, "/v1/two-factor/totp");
+    assert!(entropy.fired());
+    assert_eq!(response.status(), 204, "{}", text(&response));
+    let status = json(&browser.get(&world, "/v1/two-factor"));
+    assert_eq!(status["totp"], serde_json::Value::Null);
+    assert_eq!(notices(&world), 0);
+}

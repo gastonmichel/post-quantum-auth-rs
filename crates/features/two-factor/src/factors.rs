@@ -115,7 +115,9 @@ impl FactorVerifier for RecoveryCodeVerifier {
                 // The store sets `used_at` only for an unused code, with a new read of the clock.
                 let at = now(auth)?;
                 if let Some(remaining) = self.store.use_recovery_code(user, &mac, at).await? {
-                    notify_use(cx, user, remaining, at).await?;
+                    // TFA-3: the code is used. A failed notice does not fail the answer
+                    // (ARC-11: a notice has no delivery guarantee).
+                    let _ = notify_use(cx, user, remaining, at).await;
                     return Ok(());
                 }
             }

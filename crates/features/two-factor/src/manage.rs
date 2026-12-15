@@ -250,7 +250,7 @@ pub async fn confirm_totp(
     {
         return Err(AuthError::new(ErrorCode::ChallengeExpired));
     }
-    notify_change(cx, &user, SecondFactorChange::Added, at)?;
+    notice_after_change(cx, &user, SecondFactorChange::Added);
     Ok(Reply::new(RecoveryCodes {
         recovery_codes: codes,
     }))
@@ -267,7 +267,7 @@ pub async fn delete_totp(cx: &Cx<'_>, store: &dyn TwoFactorStore) -> Result<Repl
     if !store.delete_totp(user.id).await? {
         return Err(AuthError::new(ErrorCode::NotFound));
     }
-    notify_change(cx, &user, SecondFactorChange::Removed, now(cx.auth())?)?;
+    notice_after_change(cx, &user, SecondFactorChange::Removed);
     Ok(Reply::new(()))
 }
 
@@ -289,7 +289,7 @@ pub async fn replace_recovery_codes(
         return Err(AuthError::new(ErrorCode::NotFound));
     }
     let change = SecondFactorChange::RecoveryCodesReplaced;
-    notify_change(cx, &user, change, now(cx.auth())?)?;
+    notice_after_change(cx, &user, change);
     Ok(Reply::new(RecoveryCodes {
         recovery_codes: codes,
     }))
@@ -311,6 +311,14 @@ fn percent_encode(text: &str) -> String {
         }
     }
     encoded
+}
+
+/// Sends the notice of a change that the store already made (TFA-3, TFA-8). A failed
+/// notice does not fail the change (ARC-11: a notice has no delivery guarantee).
+fn notice_after_change(cx: &Cx<'_>, user: &User, change: SecondFactorChange) {
+    if let Ok(at) = now(cx.auth()) {
+        let _ = notify_change(cx, user, change, at);
+    }
 }
 
 /// Gives the user of a fresh session of the request (SES-5, TFA-8). The function examines
