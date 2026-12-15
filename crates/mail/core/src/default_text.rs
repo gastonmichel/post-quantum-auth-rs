@@ -9,10 +9,10 @@ use core::fmt::Write as _;
 
 use pqauth_core::mail::{
     AccountExists, AdminPasswordReset, ApiKeyExpiring, DeviceConfirmation, EmailChangeApprove,
-    EmailChangeCause, EmailChangeVerify, EmailChanged, ForcedPasswordReset, OrganizationInvitation,
-    PasswordChangeCause, PasswordChanged, PasswordReset, RecoveryCodeUsed, SecondFactorAttempts,
-    SecondFactorChange, SecondFactorChanged, SetPasswordInvitation, SignInLink, SignInLocked,
-    Timestamp, VerifyEmail,
+    EmailChangeCause, EmailChangeVerify, EmailChanged, ForcedPasswordReset, LinkedProviderChange,
+    LinkedProviderChanged, OrganizationInvitation, PasswordChangeCause, PasswordChanged,
+    PasswordReset, RecoveryCodeUsed, SecondFactorAttempts, SecondFactorChange, SecondFactorChanged,
+    SetPasswordInvitation, SignInLink, SignInLocked, Timestamp, VerifyEmail,
 };
 
 use crate::RenderedEmail;
@@ -296,4 +296,36 @@ pub fn api_key_expiring(m: &ApiKeyExpiring) -> RenderedEmail {
         m.key_name, m.key_prefix, m.expires_at
     );
     plain("Your API key expires soon", text)
+}
+
+/// The default text of a [`LinkedProviderChanged`] message.
+#[must_use]
+pub fn linked_provider_changed(m: &LinkedProviderChanged) -> RenderedEmail {
+    let provider = &m.provider_name;
+    let what = match m.change {
+        LinkedProviderChange::Linked => format!(
+            "The provider {provider} was linked to your account. \
+             A sign-in with this provider now gives access to your account."
+        ),
+        LinkedProviderChange::Unlinked => {
+            format!("The provider {provider} was unlinked from your account.")
+        }
+        _ => format!("The link of your account with the provider {provider} changed."),
+    };
+    let mut text = format!(
+        "{what}\n\nThe change occurred at {} (UTC).\n",
+        m.occurred_at
+    );
+    // OAC-5: a password reset does not unlink a provider. Thus the user must do the two steps.
+    text.push_str(match m.change {
+        LinkedProviderChange::Linked => {
+            "\nIf you did not make this change, unlink the provider in your account and \
+             reset your password immediately. A password reset does not unlink the provider.\n"
+        }
+        _ => {
+            "\nIf you did not make this change, unlink each provider that you do not know and \
+             reset your password immediately. A password reset does not unlink a provider.\n"
+        }
+    });
+    plain("The linked providers of your account changed", text)
 }

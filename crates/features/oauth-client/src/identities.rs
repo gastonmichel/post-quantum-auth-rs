@@ -4,13 +4,16 @@
 use pqauth_core::contracts::has_first_factor_outside;
 use pqauth_core::events::{Event, EventKind, Outcome, record};
 use pqauth_core::feature::FeatureId;
+use pqauth_core::mail::LinkedProviderChange;
 use pqauth_core::operation::{Operation, OperationId, Reply};
+use pqauth_core::user::User;
 use pqauth_core::{AuthError, Cx, ErrorCode};
-use pqauth_types::{IdentityId, Timestamp, UserId};
+use pqauth_types::{IdentityId, Timestamp};
 use serde::Serialize;
 
 use crate::config::OAuthClientConfig;
 use crate::store::OAuthClientStore;
+use crate::support::notify_change;
 
 /// The count of attempts of an unlink when the identities change at the same time.
 const MAX_ATTEMPTS: u32 = 3;
@@ -60,9 +63,9 @@ pqauth_core::described! {
     }
 }
 
-fn user(cx: &Cx<'_>) -> Result<UserId, AuthError> {
+fn user<'a>(cx: &'a Cx<'_>) -> Result<&'a User, AuthError> {
     cx.session()
-        .map(|resolved| resolved.user.id)
+        .map(|resolved| &resolved.user)
         .ok_or_else(|| AuthError::new(ErrorCode::Unauthenticated))
 }
 
@@ -75,7 +78,7 @@ pub async fn list_identities(
     cx: &Cx<'_>,
     store: &dyn OAuthClientStore,
 ) -> Result<Reply<IdentityList>, AuthError> {
-    let rows = store.list_identities(user(cx)?).await?;
+    let rows = store.list_identities(user(cx)?.id).await?;
     let identities = rows
         .into_iter()
         .map(|(row, _)| IdentityView {
@@ -88,7 +91,8 @@ pub async fn list_identities(
     Ok(Reply::new(IdentityList { identities }))
 }
 
-/// Unlinks the identity `id` of the user, with its stored tokens (OAC-5, OAC-6).
+/// Unlinks the identity `id` of the user, with its stored tokens (OAC-5, OAC-6), and sends
+/// the notice of the change (ADP-20).
 ///
 /// The last sign-in method stays. The other methods are the first factors of the other
 /// features, and the identities of the providers in the configuration. The store examines
@@ -105,12 +109,13 @@ pub async fn unlink_identity(
     store: &dyn OAuthClientStore,
     id: IdentityId,
 ) -> Result<Reply<()>, AuthError> {
-    let user = user(cx)?;
+    let account = user(cx)?;
+    let user = account.id;
     for _ in 0..MAX_ATTEMPTS {
         let rows = store.list_identities(user).await?;
-        if !rows.iter().any(|(row, _)| row.id == id) {
+        let Some((unlinked, _)) = rows.iter().find(|(row, _)| row.id == id) else {
             return Err(AuthError::new(ErrorCode::NotFound));
-        }
+        };
         let other = if has_first_factor_outside(cx, user, FeatureId::OAuthClient).await? {
             None
         } else {
@@ -125,6 +130,11 @@ pub async fn unlink_identity(
         if store.delete_identity(user, id, other).await? {
             let event = Event::new(EventKind::IdentityUnlinked, Outcome::Success).subject(user);
             record(cx, event).await;
+            // A provider that the application removed has only its identifier.
+            let name = config
+                .provider(&unlinked.provider)
+                .map_or(unlinked.provider.as_str(), |p| &p.definition.name);
+            notify_change(cx, account, LinkedProviderChange::Unlinked, name);
             return Ok(Reply::new(()));
         }
         // A different request changed the identities. Read them again.

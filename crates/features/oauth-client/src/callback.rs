@@ -10,6 +10,7 @@ use pqauth_codec::origin::{RedirectPolicy, RedirectTarget};
 use pqauth_core::challenge::ChallengePurpose;
 use pqauth_core::contracts::{Authenticated, KernelEvent};
 use pqauth_core::events::{Actor, Event, EventKind, Outcome, record};
+use pqauth_core::mail::LinkedProviderChange;
 use pqauth_core::operation::{ClientState, Operation, OperationId, Reply};
 use pqauth_core::session::{AuthMethod, Strength};
 use pqauth_core::sessions::emit;
@@ -29,7 +30,7 @@ use crate::provider::ResponseMode;
 use crate::start::flow_cookie;
 use crate::store::{Identity, LinkGuard, LinkStart, OAuthClientStore, OAuthFlow};
 use crate::support::{
-    SealedColumn, SecretText, digest_matches, internal, new_id, now, parse_email,
+    SealedColumn, SecretText, digest_matches, internal, new_id, notify_change, now, parse_email,
 };
 use crate::tokens::seal_tokens;
 
@@ -445,7 +446,7 @@ impl Flow<'_> {
         let guard = LinkGuard::VerifiedEmail(email);
         match self.store.link_identity(&row, &person.scopes, guard).await {
             Ok(true) => {
-                self.linked(user).await;
+                self.linked(provider, user).await;
                 Ok(user)
             }
             // The user changed the address at the same time, or an identity exists now.
@@ -552,7 +553,7 @@ impl Flow<'_> {
             let guard = LinkGuard::Session(link.session_id);
             match self.store.link_identity(&row, &person.scopes, guard).await {
                 Ok(true) => {
-                    self.linked(link.user_id).await;
+                    self.linked(provider, link.user_id).await;
                     return Ok(());
                 }
                 Ok(false) => return Err(AuthError::new(ErrorCode::Unauthenticated)),
@@ -566,13 +567,18 @@ impl Flow<'_> {
         }
     }
 
-    /// Records the link of a provider to `user` (OAC-5). The callback has no session, thus
-    /// the actor comes from the flow.
-    async fn linked(&self, user: UserId) {
+    /// Records the link of `provider` to `user`, and sends the notice (OAC-5, ADP-20). The
+    /// callback has no session, thus the actor comes from the flow.
+    async fn linked(&self, provider: &ProviderConfig, user: UserId) {
         let event = Event::new(EventKind::IdentityLinked, Outcome::Success)
             .actor(Actor::User(user))
             .subject(user);
         record(self.cx, event).await;
+        // The link stays also if the server cannot read the address of the notice.
+        if let Ok(Some(user)) = self.cx.auth().store().find_user(user).await {
+            let change = LinkedProviderChange::Linked;
+            notify_change(self.cx, &user, change, &provider.definition.name);
+        }
     }
 
     /// Records a refused sign-in, and gives its error.

@@ -25,7 +25,8 @@ pub struct ProviderConfig {
     pub trusted: bool,
     /// `true` to store the sealed access and refresh tokens (OAC-6). The default is `true`.
     pub store_tokens: bool,
-    /// `true` to refuse a person with no verified address (OAC-8). The default is `true`.
+    /// `true` to refuse a new person with no verified address, and a link with no address
+    /// (OAC-8). The default is `true`. An identity that exists can sign in with no address.
     pub require_email: bool,
     /// More scopes that each flow asks for, in addition to the scopes of the definition.
     pub scopes: Vec<String>,

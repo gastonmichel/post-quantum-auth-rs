@@ -1,13 +1,15 @@
-//! Small helpers of the feature: the time, new identifiers, new tokens, the digest
-//! comparison and the address. The kernel has the same helpers, but they are not public.
+//! Small helpers of the feature: the time, new identifiers, new tokens, the notice of a linked
+//! provider, the digest comparison and the address. The kernel has the same helpers, but they are not public.
 
 use core::time::Duration;
 
+use pqauth_core::mail::{LinkedProviderChange, LinkedProviderChanged, OutboundEmail, RequestData};
 use pqauth_core::store::TokenDigest;
-use pqauth_core::{Auth, AuthError, ErrorCode, FieldError};
+use pqauth_core::user::User;
+use pqauth_core::{Auth, AuthError, Cx, ErrorCode, FieldError};
 use pqauth_crypto::ct_eq;
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
-use pqauth_types::{Email, IdError, Secret, Timestamp};
+use pqauth_types::{Email, IdError, MessageId, Secret, Timestamp};
 use serde::{Deserialize, Deserializer};
 
 pub(crate) fn internal() -> AuthError {
@@ -45,6 +47,45 @@ pub(crate) fn new_id<T>(
 /// Makes a new single-use `pqc_` token from the entropy port (CRY-5).
 pub(crate) fn new_token(auth: &Auth) -> Result<SecretToken, AuthError> {
     token::generate(TokenKind::OneTime, auth.entropy()).map_err(|_| internal())
+}
+
+/// Sends the notice of a change of the linked providers to the verified address of `user`
+/// (OAC-5, ADP-20). A user with no verified address gets no notice.
+///
+/// The store already made the change. Thus a failed notice gives no error to the client. A
+/// notice has no delivery guarantee (ARC-11).
+pub(crate) fn notify_change(
+    cx: &Cx<'_>,
+    user: &User,
+    change: LinkedProviderChange,
+    provider_name: &str,
+) {
+    let auth = cx.auth().clone();
+    let (Some(email), Some(_)) = (&user.email, user.email_verified_at) else {
+        return;
+    };
+    let Ok(at) = now(&auth) else { return };
+    let Ok(message_id) = new_id(&auth, at, MessageId::new) else {
+        return;
+    };
+    let message = OutboundEmail::LinkedProviderChanged(LinkedProviderChanged {
+        to: email.clone(),
+        locale: cx.caller().locale.clone(),
+        message_id,
+        display_name: user.name.clone(),
+        change,
+        provider_name: provider_name.to_owned(),
+        occurred_at: at,
+        request: RequestData {
+            client_address: cx.caller().client_address,
+            user_agent: cx.caller().user_agent.clone(),
+        },
+    });
+    cx.auth().spawner().spawn(Box::pin(async move {
+        if let Some(mailer) = auth.mailer() {
+            let _ = mailer.send(&message).await;
+        }
+    }));
 }
 
 /// The column of a sealed value of the feature (OAC-1, OAC-6).

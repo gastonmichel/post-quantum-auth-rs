@@ -118,6 +118,7 @@ impl<S: Store + OAuthClientStore + Clone> World<S> {
             .runtime(ports.runtime())
             .entropy(ports.entropy())
             .http_client(http.clone())
+            .mailer(ports.outbox.clone())
             .key_value(MemoryKeyValue::new(Arc::new(ports.clock.clone())))
             .feature(OAuthClient::new(config, store.clone()))
             .build()

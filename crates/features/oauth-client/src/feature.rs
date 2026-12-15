@@ -225,7 +225,8 @@ impl Feature for OAuthClient {
     }
 
     fn required_ports(&self) -> &'static [RequiredPort] {
-        &[RequiredPort::HttpClient]
+        // OAC-5: each link and each unlink sends a notice.
+        &[RequiredPort::HttpClient, RequiredPort::Mailer]
     }
 
     fn holds_first_factor(&self) -> bool {
@@ -250,9 +251,9 @@ fn link_start(cx: &Cx<'_>) -> Result<LinkStart, AuthError> {
 
 /// The `CredentialLock` contract of the feature (ARC-5, SES-11). It changes no row.
 ///
-/// A deny comes from a password sign-in on an unknown browser, and a provider sign-in is
-/// exempt from that confirmation (SES-12). The result of a deny for the linked providers is
-/// not decided. This is the one place for it.
+/// A deny and a password reset keep the linked providers (OAC-5). In place of a lock, the
+/// feature sends a notice for each link and each unlink. Thus a user can find a link that a
+/// different person made, and unlink it.
 struct NoLock;
 
 impl CredentialLock for NoLock {

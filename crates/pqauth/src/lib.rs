@@ -156,7 +156,7 @@ pub trait OAuthClientExt: Sized {
     /// The feature uses the store of the builder. Thus the store must also implement
     /// the repository trait of the feature (STO-2). The facade enables the SQL of the
     /// feature in the selected store crate (WS-3). The builder must also have an HTTP
-    /// client (ADP-7).
+    /// client (ADP-7) and a mailer (OAC-5).
     #[must_use]
     fn oauth_client(self, config: oauth_client::OAuthClientConfig) -> Self;
 }

@@ -21,7 +21,7 @@ use world::{Browser, World, config, run};
 #[test]
 fn oac_4_the_feature_is_complete_in_the_configuration_check() {
     let ports = TestPorts::new();
-    let build = |with_client: bool| {
+    let build = |with_client: bool, with_mailer: bool| {
         let mut builder = Auth::builder()
             .base_url(fixtures::BASE_URL)
             .unwrap()
@@ -34,15 +34,24 @@ fn oac_4_the_feature_is_complete_in_the_configuration_check() {
         if with_client {
             builder = builder.http_client(world::Idp::default());
         }
+        if with_mailer {
+            builder = builder.mailer(ports.outbox.clone());
+        }
         builder.build()
     };
-    let error = build(false).err().unwrap();
+    let error = build(false, true).err().unwrap();
     let missing = ConfigProblem::MissingHttpClient {
         feature: FeatureId::OAuthClient,
     };
     assert!(error.problems().contains(&missing), "{error:?}");
+    // OAC-5: the feature sends a notice for each link and each unlink.
+    let error = build(true, false).err().unwrap();
+    let missing = ConfigProblem::MissingMailer {
+        feature: FeatureId::OAuthClient,
+    };
+    assert!(error.problems().contains(&missing), "{error:?}");
     // WS-3: a sign-in with a provider is a first factor.
-    let result = build(true);
+    let result = build(true, true);
     assert!(result.is_ok(), "{:?}", result.err());
 }
 
