@@ -60,8 +60,11 @@ fn sign_up(world: &World, address: &str) -> Browser {
     browser
 }
 
+/// Each header of a response: the name and the bytes of the value.
+type Headers = Vec<(String, Vec<u8>)>;
+
 /// The status, each header and the body of a response.
-fn wire(response: &Response<Buffered>) -> (u16, Vec<(String, Vec<u8>)>, Vec<u8>) {
+fn wire(response: &Response<Buffered>) -> (u16, Headers, Vec<u8>) {
     let headers = response
         .headers()
         .iter()
