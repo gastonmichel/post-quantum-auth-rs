@@ -528,6 +528,29 @@ where
     );
 }
 
+/// CRY-3: during a key rotation, an instance with only the old key accepts a later step. The
+/// store records the step, but it keeps the secret that a newer key version sealed.
+pub async fn cry_3_accept_totp_step_keeps_a_secret_under_a_newer_key_version<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    given_active(store, ada.id, 1).await;
+    // The two instances examined the row under the version 7. The new instance writes first.
+    let old = pending(ada.id, 1, 0);
+    let mut new = old.clone();
+    new.secret = sealed(8, 5);
+    assert_eq!(store.accept_totp_step(&new, 101).await, Ok(true));
+    assert_eq!(store.accept_totp_step(&old, 102).await, Ok(true));
+    let found = store.find_totp(ada.id).await.unwrap().unwrap();
+    assert_eq!(found.last_step, Some(102));
+    assert_eq!(found.secret, sealed(8, 5));
+    assert_eq!(store.count_totp_with_key_version(7).await, Ok(0));
+    assert_eq!(store.count_totp_with_key_version(8).await, Ok(1));
+}
+
 /// CRY-3, PLT-3: the count of the TOTP rows under a key version. A pending row, an active
 /// row and the row of a deleted user count.
 pub async fn cry_3_count_totp_with_key_version_counts_the_rows_of_the_version<S: ConformanceStore>(

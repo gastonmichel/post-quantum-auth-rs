@@ -155,7 +155,8 @@ pub trait TwoFactorStore: MaybeSend + MaybeSync {
     /// The update changes the row only if the factor is active, it is still the enrollment
     /// `totp.enrollment`, the user is not deleted, and the stored step is lower than `step`.
     /// Thus the server never accepts a step two times. It also writes the secret of `totp` and
-    /// its key version (CRY-3). Gives `true` for exactly one caller.
+    /// its key version, but it keeps a stored secret under a newer key version (CRY-3). Gives
+    /// `true` for exactly one caller.
     fn accept_totp_step<'a>(
         &'a self,
         totp: &'a StoredTotp,

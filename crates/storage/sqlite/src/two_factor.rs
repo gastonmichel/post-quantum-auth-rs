@@ -102,11 +102,13 @@ impl TwoFactorStore for SqliteStore {
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
         Box::pin(async move {
             let step = column_step(step)?;
+            let version = key_version(totp)?;
             let result = sqlx::query_file!(
                 "sql/two_factor/totp_accept_step.sql",
                 step,
+                version,
                 totp.secret.as_bytes(),
-                key_version(totp)?,
+                version,
                 text(totp.user_id),
                 text(totp.enrollment),
                 step

@@ -139,7 +139,10 @@ impl TwoFactorStore for MemoryStore {
             && totp.enrollment == examined.enrollment
             && totp.last_step.is_none_or(|last| last < step);
         if accepted {
-            totp.secret = examined.secret.clone();
+            // CRY-3: a secret under a newer key version stays.
+            if totp.secret.key_version() <= examined.secret.key_version() {
+                totp.secret = examined.secret.clone();
+            }
             totp.last_step = Some(step);
         }
         ready(Ok(accepted))
