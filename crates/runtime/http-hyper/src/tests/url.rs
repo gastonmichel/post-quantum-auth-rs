@@ -1,11 +1,14 @@
 //! ADP-7: the client validates the authority of the URL before the lookup.
 
+use std::convert::Infallible;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
+use hyper::service::service_fn;
+use hyper_util::rt::{TokioExecutor, TokioIo};
 use pqauth_rt::HttpClientError;
 
-use super::support::{MemoryTransport, canned, engine, get, no_server};
+use super::support::{MemoryTransport, Server, canned, engine, get, no_server, server};
 
 const OK: &[u8] = b"HTTP/1.1 204 No Content\r\n\r\n";
 
@@ -85,5 +88,60 @@ async fn adp_7_a_url_with_a_valid_port_or_no_port_connects_to_that_port() {
             [address.parse::<SocketAddr>().unwrap()],
             "{url}"
         );
+    }
+}
+
+/// A hyper HTTP/2 server that answers with the path and the query that it got.
+fn h2_target_server() -> Server {
+    server(|stream| async move {
+        let service = service_fn(|request: http::Request<hyper::body::Incoming>| async move {
+            let target = request
+                .uri()
+                .path_and_query()
+                .map_or(String::new(), ToString::to_string);
+            Ok::<_, Infallible>(http::Response::new(target))
+        });
+        let _ = hyper::server::conn::http2::Builder::new(TokioExecutor::new())
+            .serve_connection(TokioIo::new(stream), service)
+            .await;
+    })
+}
+
+#[tokio::test]
+async fn adp_7_a_url_with_a_query_and_no_path_sends_the_root_path_on_http_1_1() {
+    for (url, line) in [
+        ("https://idp.example?key=abc", "GET /?key=abc HTTP/1.1\r\n"),
+        ("https://idp.example", "GET / HTTP/1.1\r\n"),
+        (
+            "https://idp.example:8443?key=abc",
+            "GET /?key=abc HTTP/1.1\r\n",
+        ),
+    ] {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let transport = MemoryTransport::new(canned(OK, Arc::clone(&requests)));
+        let result = engine(&["93.184.216.34"], &transport)
+            .send(get(url))
+            .await
+            .map(|response| response.status);
+        assert_eq!(result, Ok(204), "{url}");
+        let request = requests.lock().unwrap()[0].clone();
+        assert!(request.starts_with(line), "{url}: {request}");
+    }
+}
+
+#[tokio::test]
+async fn adp_7_a_url_with_a_query_and_no_path_sends_the_root_path_on_http_2() {
+    for (url, target) in [
+        ("https://idp.example?key=abc", "/?key=abc"),
+        ("https://idp.example", "/"),
+        ("https://idp.example/jwks?key=abc", "/jwks?key=abc"),
+    ] {
+        let transport = MemoryTransport::new(h2_target_server()).with_h2();
+        let response = engine(&["93.184.216.34"], &transport)
+            .send(get(url))
+            .await
+            .unwrap();
+        assert_eq!(response.status, 200, "{url}");
+        assert_eq!(response.body, target.as_bytes(), "{url}");
     }
 }

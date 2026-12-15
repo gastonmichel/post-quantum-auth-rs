@@ -7,7 +7,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use http::header::HOST;
-use http::uri::{PathAndQuery, Scheme};
+use http::uri::Scheme;
 use http::{Method, Uri, Version};
 use hyper::body::Incoming;
 use hyper_util::client::legacy::connect::Connection;
@@ -182,14 +182,22 @@ fn request(
         Some(port) => format!("{host}:{port}"),
         None => host.to_owned(),
     };
-    let target = uri.path_and_query().map_or("/", PathAndQuery::as_str);
+    // The path, with `/` for an empty path, and then the query.
+    let path = match uri.path() {
+        "" => "/",
+        path => path,
+    };
+    let target = match uri.query() {
+        Some(query) => format!("{path}?{query}"),
+        None => path.to_owned(),
+    };
     let mut builder = http::Request::builder().method(method);
     builder = if h2 {
         builder
             .version(Version::HTTP_2)
             .uri(format!("https://{host}{target}"))
     } else {
-        builder.uri(target).header(HOST, host)
+        builder.uri(target.as_str()).header(HOST, host)
     };
     for (name, value) in &req.headers {
         builder = builder.header(name.as_str(), value.as_str());
