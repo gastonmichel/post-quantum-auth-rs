@@ -1056,15 +1056,15 @@ fn arc_7_an_in_process_call_with_no_client_address_keeps_the_other_limits() {
     assert_eq!(error.code(), ErrorCode::RateLimited);
 }
 
-/// A key-value store that can lose the claim of a lock, as a store with eviction can. It can
-/// also keep each value after its TTL, as a store with eventual consistency can.
-struct Lossy {
+/// A key-value store that obeys the contract of the port. The connection to the store fails for
+/// each claim of a lock after the first claim. Then the kernel counts the claim in its local
+/// counters (STO-8).
+struct ClaimFails {
     store: MemoryKeyValue,
-    forget_claims: bool,
-    keep_after_ttl: Duration,
+    claims: std::sync::atomic::AtomicUsize,
 }
 
-impl KeyValue for Lossy {
+impl KeyValue for ClaimFails {
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, KvError>> {
         self.store.get(key)
     }
@@ -1075,7 +1075,7 @@ impl KeyValue for Lossy {
         value: &'a [u8],
         ttl: Duration,
     ) -> BoxFuture<'a, Result<(), KvError>> {
-        self.store.set(key, value, ttl + self.keep_after_ttl)
+        self.store.set(key, value, ttl)
     }
 
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), KvError>> {
@@ -1087,23 +1087,25 @@ impl KeyValue for Lossy {
         key: &'a str,
         window: Duration,
     ) -> BoxFuture<'a, Result<Counted, KvError>> {
-        let forget = self.forget_claims && key.starts_with("pqauth:lock-claim:");
-        Box::pin(async move {
-            if forget {
-                self.store.delete(key).await?;
-            }
-            self.store.increment(key, window).await
-        })
+        if key.starts_with("pqauth:lock-claim:")
+            && self
+                .claims
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                > 0
+        {
+            return Box::pin(async { Err(KvError::Unavailable) });
+        }
+        self.store.increment(key, window)
     }
 }
 
 #[test]
-fn arc_7_a_wrong_password_during_a_lock_starts_no_new_lock_when_the_store_loses_the_claim() {
+fn arc_7_a_wrong_password_during_a_lock_starts_no_new_lock_when_the_claim_uses_the_local_counters()
+{
     let ports = TestPorts::new();
-    let store = Lossy {
+    let store = ClaimFails {
         store: MemoryKeyValue::new(Arc::new(ports.clock.clone())),
-        forget_claims: true,
-        keep_after_ttl: Duration::ZERO,
+        claims: std::sync::atomic::AtomicUsize::new(0),
     };
     let world = World::with_ports(ports, |builder| builder.key_value(store));
     let user = world.user(1);
@@ -1111,13 +1113,52 @@ fn arc_7_a_wrong_password_during_a_lock_starts_no_new_lock_when_the_store_loses_
     assert_eq!(sign_in_locked(&world).len(), 1);
 }
 
+/// A key-value store that obeys the contract of the port. Time passes while it writes a lock:
+/// the fake clock moves by `delay` before the store writes the value.
+struct SlowLockWrite {
+    store: MemoryKeyValue,
+    clock: pqauth_testkit::FakeClock,
+    delay: Duration,
+}
+
+impl KeyValue for SlowLockWrite {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, KvError>> {
+        self.store.get(key)
+    }
+
+    fn set<'a>(
+        &'a self,
+        key: &'a str,
+        value: &'a [u8],
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<(), KvError>> {
+        if key.starts_with("pqauth:lock:") {
+            self.clock.advance(self.delay);
+        }
+        self.store.set(key, value, ttl)
+    }
+
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), KvError>> {
+        self.store.delete(key)
+    }
+
+    fn increment<'a>(
+        &'a self,
+        key: &'a str,
+        window: Duration,
+    ) -> BoxFuture<'a, Result<Counted, KvError>> {
+        self.store.increment(key, window)
+    }
+}
+
 #[test]
-fn arc_7_a_lock_ends_at_its_stored_end_also_when_the_store_keeps_the_value() {
+fn arc_7_a_lock_ends_at_its_end_also_when_the_store_writes_the_lock_late() {
     let ports = TestPorts::new();
-    let store = Lossy {
+    let delay = Duration::from_secs(1);
+    let store = SlowLockWrite {
         store: MemoryKeyValue::new(Arc::new(ports.clock.clone())),
-        forget_claims: false,
-        keep_after_ttl: Duration::from_hours(1),
+        clock: ports.clock.clone(),
+        delay,
     };
     let world = World::with_ports(ports, |builder| {
         builder.key_value(store).rate_limits(RateLimits {
@@ -1132,13 +1173,14 @@ fn arc_7_a_lock_ends_at_its_stored_end_also_when_the_store_keeps_the_value() {
     let user = world.user(1);
     fail_for(&world, "user1@example.com", Some(user), 10);
     assert!(lock(&world, from("192.0.2.7"), "user1@example.com", Some(user)).is_err());
-    world.advance(15 * MINUTE);
+    // Now is the end of the lock. The store keeps the value until `delay` after the end.
+    world.advance(15 * MINUTE - delay);
     assert!(lock(&world, from("192.0.2.7"), "user1@example.com", Some(user)).is_ok());
     // The count is still over the limit in its window. Thus this failure starts a new lock.
     fail_for(&world, "user1@example.com", Some(user), 1);
     assert_eq!(sign_in_locked(&world).len(), 2);
     let error = lock(&world, from("192.0.2.7"), "user1@example.com", Some(user)).unwrap_err();
-    assert_eq!(error.retry_after(), Some(15 * MINUTE));
+    assert_eq!(error.retry_after(), Some(15 * MINUTE - delay));
 }
 
 /// A `user_purging` hook that restores the other user of `users`, as a different instance does.
