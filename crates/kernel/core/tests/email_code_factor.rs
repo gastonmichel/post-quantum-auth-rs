@@ -134,14 +134,16 @@ impl Reply {
     fn session(self) -> (Vec<AuthMethod>, u8) {
         match self {
             Self::Session { methods, assurance } => (methods, assurance),
-            other => panic!("the sign-in did not complete: {other:?}"),
+            other @ Self::Challenge(..) => panic!("the sign-in did not complete: {other:?}"),
         }
     }
 
     fn challenge(self) -> (Vec<FactorKind>, ChallengeId, String) {
         match self {
             Self::Challenge(methods, id, binding) => (methods, id, binding),
-            other => panic!("the sign-in did not ask for a challenge: {other:?}"),
+            other @ Self::Session { .. } => {
+                panic!("the sign-in did not ask for a challenge: {other:?}")
+            }
         }
     }
 }
@@ -170,7 +172,14 @@ fn answer(
             assurance: issued.assurance,
         });
     }
-    let binding = reply.effects.client_state[0].value.clone().unwrap();
+    let binding = reply
+        .effects
+        .client_state
+        .first()
+        .unwrap()
+        .value
+        .clone()
+        .unwrap();
     let challenge = reply.body.challenge.unwrap();
     Ok(Reply::Challenge(challenge.methods, challenge.id, binding))
 }
