@@ -29,6 +29,7 @@ pub fn method_text(method: AuthMethod) -> Result<&'static str, StoreError> {
         AuthMethod::EmailCode => "email_code",
         AuthMethod::EmailLink => "email_link",
         AuthMethod::Provider => "provider",
+        AuthMethod::Handoff => "handoff",
         _ => return Err(StoreError::InvalidRow),
     })
 }
@@ -46,6 +47,7 @@ pub fn method_from_text(text: &str) -> Result<AuthMethod, StoreError> {
         "email_code" => AuthMethod::EmailCode,
         "email_link" => AuthMethod::EmailLink,
         "provider" => AuthMethod::Provider,
+        "handoff" => AuthMethod::Handoff,
         _ => return Err(StoreError::InvalidRow),
     })
 }
@@ -93,6 +95,7 @@ pub fn purpose_from_text(text: &str) -> Result<ChallengePurpose, StoreError> {
         ChallengePurpose::EmailChangeVerify,
         ChallengePurpose::EmailChangeApprove,
         ChallengePurpose::OAuthState,
+        ChallengePurpose::Handoff,
     ]
     .into_iter()
     .find(|purpose| purpose.as_str() == text)
@@ -279,6 +282,19 @@ mod tests {
         let purpose = ChallengePurpose::OAuthState;
         assert_eq!(purpose.as_str(), "oauth_state");
         assert_eq!(purpose_from_text("oauth_state"), Ok(purpose));
+    }
+
+    #[test]
+    fn pwl_7_the_handoff_purpose_and_method_read_back_from_their_text() {
+        let purpose = ChallengePurpose::Handoff;
+        assert_eq!(purpose.as_str(), "handoff");
+        assert_eq!(purpose_from_text("handoff"), Ok(purpose));
+        assert_eq!(method_text(AuthMethod::Handoff), Ok("handoff"));
+        assert_eq!(method_from_text("handoff"), Ok(AuthMethod::Handoff));
+        assert_eq!(
+            serde_json::to_string(&AuthMethod::Handoff).unwrap(),
+            "\"handoff\""
+        );
     }
 
     #[test]

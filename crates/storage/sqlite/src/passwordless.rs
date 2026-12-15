@@ -2,17 +2,22 @@
 
 use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::BoxFuture;
+use pqauth_core::session::{MethodRecord, SessionRows};
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
 use pqauth_crypto::mac::Tag;
-use pqauth_passwordless::store::{PasswordlessStore, PendingEmailSignIn};
-use pqauth_store_sql::rules::{normalized_email, purpose_from_text};
-use pqauth_types::{ChallengeId, Email, Timestamp, UserId};
+use pqauth_passwordless::store::{Handoff, OpenHandoff, PasswordlessStore, PendingEmailSignIn};
+use pqauth_store_sql::rules::{
+    method_from_text, normalized_email, purpose_from_text, strength_from_text,
+};
+use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
 
+use crate::challenges::{claim, insert_challenge};
 use crate::convert::{
     count, digest, flag, id, optional_micros, optional_timestamp, text, timestamp,
 };
 use crate::error::store_error;
+use crate::sessions::{insert_session, session_columns};
 use crate::store::SqliteStore;
 
 /// Makes the challenge and the flow row from a row of `email_sign_in_find.sql` or of
@@ -210,6 +215,138 @@ impl PasswordlessStore for SqliteStore {
             Ok(result.rows_affected() == 1)
         })
     }
+
+    fn replace_handoff<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        handoff: &'a Handoff,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        Box::pin(async move {
+            // One batch (PWL-7, STO-3): examine the source session, delete its earlier code,
+            // then write the challenge and the flow row.
+            let Some(user) = challenge.user_id else {
+                return Err(StoreError::Constraint);
+            };
+            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
+            let now = challenge.created_at;
+            if !source_is_valid(&mut transaction, handoff.session_id, user, now).await? {
+                return Ok(false);
+            }
+            sqlx::query_file!(
+                "sql/passwordless/handoff_delete_earlier.sql",
+                text(handoff.session_id)
+            )
+            .execute(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            insert_challenge(&mut *transaction, challenge).await?;
+            sqlx::query_file!(
+                "sql/passwordless/handoff_create.sql",
+                text(challenge.id),
+                text(handoff.session_id),
+                handoff.code_challenge.as_slice(),
+            )
+            .execute(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(true)
+        })
+    }
+
+    fn find_handoff<'a>(
+        &'a self,
+        secret: &'a TokenDigest,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<OpenHandoff>, StoreError>> {
+        Box::pin(async move {
+            let now = now.unix_micros();
+            let rows = sqlx::query_file!(
+                "sql/passwordless/handoff_find.sql",
+                secret.as_bytes().as_slice(),
+                now,
+                now,
+                now
+            )
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            let mut found: Option<OpenHandoff> = None;
+            for row in rows {
+                let record = MethodRecord {
+                    method: method_from_text(&row.method)?,
+                    strength: strength_from_text(&row.strength)?,
+                    at: timestamp(row.method_at)?,
+                };
+                if let Some(handoff) = &mut found {
+                    handoff.methods.push(record);
+                    continue;
+                }
+                found = Some(OpenHandoff {
+                    challenge_id: id(&row.challenge_id)?,
+                    code_challenge: row
+                        .code_challenge
+                        .as_slice()
+                        .try_into()
+                        .map_err(|_| StoreError::InvalidRow)?,
+                    user: User {
+                        id: id(&row.user_id)?,
+                        email: row.email.map(Email::new),
+                        email_verified_at: optional_timestamp(row.email_verified_at)?,
+                        name: row.name,
+                    },
+                    methods: vec![record],
+                    session: session_columns!(row).session()?,
+                });
+            }
+            Ok(found)
+        })
+    }
+
+    fn exchange_handoff<'a>(
+        &'a self,
+        challenge: ChallengeId,
+        source: SessionId,
+        rows: &'a SessionRows,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        Box::pin(async move {
+            // One batch (PWL-7, STO-3): examine the source session, claim the code, then write
+            // the new session. A step that does not apply drops the transaction.
+            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
+            let user = rows.session.user_id;
+            if !source_is_valid(&mut transaction, source, user, now).await?
+                || !claim(&mut *transaction, challenge, now).await?
+            {
+                return Ok(false);
+            }
+            insert_session(&mut transaction, rows).await?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(true)
+        })
+    }
+}
+
+/// Gives `true` if `source` is a valid session of `user` at `now` (PWL-7, SES-2, STO-19).
+/// The transaction of the caller holds the write lock.
+async fn source_is_valid(
+    connection: &mut sqlx::SqliteConnection,
+    source: SessionId,
+    user: UserId,
+    now: Timestamp,
+) -> Result<bool, StoreError> {
+    let now = now.unix_micros();
+    let row = sqlx::query_file!(
+        "sql/passwordless/handoff_source_find.sql",
+        text(source),
+        text(user),
+        now,
+        now
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(|e| store_error(&e))?;
+    Ok(row.is_some())
 }
 
 /// Counts the email sign-in rows of `user` for the plan of a purge (STO-2, STO-19).
@@ -218,6 +355,17 @@ pub(crate) async fn count_purge_email_sign_ins(
     user: UserId,
 ) -> Result<i64, StoreError> {
     sqlx::query_file_scalar!("sql/passwordless/email_sign_in_count_purge.sql", text(user))
+        .fetch_one(&store.pool)
+        .await
+        .map_err(|e| store_error(&e))
+}
+
+/// Counts the handoff rows of `user` for the plan of a purge (PWL-7, STO-2, STO-19).
+pub(crate) async fn count_purge_handoffs(
+    store: &SqliteStore,
+    user: UserId,
+) -> Result<i64, StoreError> {
+    sqlx::query_file_scalar!("sql/passwordless/handoff_count_purge.sql", text(user))
         .fetch_one(&store.pool)
         .await
         .map_err(|e| store_error(&e))

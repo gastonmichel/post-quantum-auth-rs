@@ -242,6 +242,19 @@ pub const PASSWORDLESS_CASES: &[&str] = &[
     "pwl_1_mark_email_verified_needs_the_address_of_the_challenge",
     "pwl_3_find_deleted_user_by_email_gives_only_a_deleted_user",
     "sto_19_count_purge_counts_the_email_sign_ins_of_a_deleted_user",
+    "pwl_7_replace_handoff_then_find_gives_the_source_session",
+    "pwl_7_a_new_code_replaces_the_earlier_code_of_the_session",
+    "pwl_7_concurrent_requests_of_one_session_leave_one_open_code",
+    "pwl_7_a_code_needs_a_valid_source_session",
+    "pwl_7_find_handoff_gives_only_an_open_code",
+    "pwl_7_find_handoff_gives_none_without_a_valid_source_session",
+    "pwl_7_an_exchange_writes_the_session_one_time",
+    "pwl_7_concurrent_exchanges_give_one_session",
+    "pwl_7_an_exchange_without_a_valid_source_session_writes_nothing",
+    "pwl_7_an_exchange_after_the_expiry_of_the_code_writes_nothing",
+    "sto_3_an_exchange_with_a_duplicate_token_digest_keeps_the_code",
+    "pwl_7_ses_11_a_deny_closes_the_code_and_keeps_the_session",
+    "sto_19_count_purge_counts_the_handoffs_of_a_deleted_user",
 ];
 
 /// The name of each case of `TwoFactorStore` (TFA-3, TFA-4, TFA-8). A store crate with the

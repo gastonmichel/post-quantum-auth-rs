@@ -5,11 +5,12 @@ use std::sync::{Arc, Mutex};
 
 use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::BoxFuture;
+use pqauth_core::session::SessionRows;
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
-use pqauth_passwordless::store::{PasswordlessStore, PendingEmailSignIn};
+use pqauth_passwordless::store::{Handoff, OpenHandoff, PasswordlessStore, PendingEmailSignIn};
 use pqauth_testkit::MemoryStore;
-use pqauth_types::{ChallengeId, Email, Timestamp, UserId};
+use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
 
 /// A step of the test. It runs one time.
 pub type Step = Box<dyn FnOnce() + Send>;
@@ -92,5 +93,35 @@ impl PasswordlessStore for Hooked {
             run(&self.steps.after_verify);
             verified
         })
+    }
+
+    fn replace_handoff<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        handoff: &'a Handoff,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        self.inner.replace_handoff(challenge, handoff)
+    }
+
+    fn find_handoff<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<OpenHandoff>, StoreError>> {
+        Box::pin(async move {
+            let found = self.inner.find_handoff(digest, now).await;
+            run(&self.steps.after_find);
+            found
+        })
+    }
+
+    fn exchange_handoff<'a>(
+        &'a self,
+        challenge: ChallengeId,
+        source: SessionId,
+        rows: &'a SessionRows,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        self.inner.exchange_handoff(challenge, source, rows, now)
     }
 }

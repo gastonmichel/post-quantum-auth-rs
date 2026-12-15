@@ -2,18 +2,23 @@
 
 #[allow(unused_imports)]
 use pqauth_core::{
-    challenge::ChallengeStore as _, maintenance::MaintenanceStore as _, user::UserStore as _,
+    challenge::ChallengeStore as _, maintenance::MaintenanceStore as _, session::SessionStore as _,
+    user::UserStore as _,
 };
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
+use pqauth_core::session::{AuthMethod, Session, SessionRows, Strength};
 use pqauth_core::store::StoreError;
 use pqauth_core::user::User;
 use pqauth_crypto::mac::Tag;
-use pqauth_passwordless::store::{PasswordlessStore, PendingEmailSignIn};
-use pqauth_types::Email;
+use pqauth_passwordless::store::{Handoff, PasswordlessStore, PendingEmailSignIn};
+use pqauth_types::{Email, UserId};
 
 use super::ConformanceStore;
-use super::fixtures::{assert_same_challenge, at, challenge, digest, user};
+use super::fixtures::{
+    assert_same_challenge, at, challenge, digest, given_session, given_user, method, password,
+    rows, session, sorted, totp, user,
+};
 use super::join::join_all;
 
 /// A challenge of an email sign-in, of the user `user`, with the code limit of PWL-1.
@@ -668,4 +673,474 @@ pub async fn pwl_1_mark_email_verified_needs_the_address_of_the_challenge<S: Con
     assert_eq!(found.email_verified_at, Some(at(6)));
     case.mark_user_deleted(ada.id, at(7)).await;
     assert_eq!(verify("ada@example.com", at(8)).await, Ok(false));
+}
+
+/// The challenge `n` of a handoff code of `user`, open from `at(0)` to `at(60)`.
+fn handoff_challenge(n: u8, user: UserId) -> Challenge {
+    Challenge {
+        purpose: ChallengePurpose::Handoff,
+        max_attempts: 1,
+        expires_at: at(60),
+        ..challenge(n, Some(user))
+    }
+}
+
+/// Writes the handoff code `n` of `source`, and gives its challenge.
+async fn given_handoff<S>(store: &S, n: u8, source: &Session) -> Challenge
+where
+    S: PasswordlessStore,
+{
+    let row = handoff_challenge(n, source.user_id);
+    let handoff = Handoff {
+        session_id: source.id,
+        code_challenge: [100 + n; 32],
+    };
+    assert_eq!(store.replace_handoff(&row, &handoff).await, Ok(true));
+    row
+}
+
+/// The rows of the new session `n` of an exchange at `at(5)`.
+fn handed_off(n: u8, user: UserId) -> SessionRows {
+    let session = Session {
+        created_at: at(5),
+        last_seen_at: at(5),
+        ..session(n, user)
+    };
+    let record = method(AuthMethod::Handoff, Strength::Symmetric, 5);
+    rows(session, n, vec![password(0), record])
+}
+
+/// PWL-7, STO-12, STO-15: one batch writes the code and its flow row. One join gives the
+/// source session with its methods and its user.
+pub async fn pwl_7_replace_handoff_then_find_gives_the_source_session<S: ConformanceStore>(case: S)
+where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = session(1, ada.id);
+    let methods = vec![password(0), totp(5)];
+    store
+        .create_session(&rows(source.clone(), 1, methods.clone()))
+        .await
+        .unwrap();
+    let row = given_handoff(store, 1, &source).await;
+
+    let found = store
+        .find_handoff(&digest(1), at(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.challenge_id, row.id);
+    assert_eq!(found.code_challenge, [101; 32]);
+    assert_eq!(found.session, source);
+    assert_eq!(sorted(found.methods), sorted(methods));
+    assert_eq!(found.user, ada);
+    assert!(
+        store
+            .find_handoff(&digest(2), at(1))
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+/// PWL-7: one session has one open code. A new code replaces the earlier code, and it does
+/// not change the code of a different session.
+pub async fn pwl_7_a_new_code_replaces_the_earlier_code_of_the_session<S: ConformanceStore>(case: S)
+where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+    let other = given_session(store, 2, ada.id).await;
+    let first = given_handoff(store, 1, &source).await;
+    given_handoff(store, 2, &other).await;
+    given_handoff(store, 3, &source).await;
+
+    assert!(
+        store
+            .find_handoff(&digest(1), at(1))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(store.claim_challenge(first.id, at(1)).await, Ok(false));
+    assert!(
+        store
+            .find_handoff(&digest(2), at(1))
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        store
+            .find_handoff(&digest(3), at(1))
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+/// PWL-7, STO-3: of concurrent requests of one session, exactly one code stays open.
+pub async fn pwl_7_concurrent_requests_of_one_session_leave_one_open_code<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+    let calls = (1..=8).map(|n| given_handoff(store, n, &source)).collect();
+    join_all(calls).await;
+
+    let mut open = 0;
+    for n in 1..=8 {
+        if store
+            .find_handoff(&digest(n), at(1))
+            .await
+            .unwrap()
+            .is_some()
+        {
+            open += 1;
+        }
+    }
+    assert_eq!(open, 1);
+}
+
+/// Sessions that cannot be the source of a handoff at `at(5)` (SES-2).
+fn ended_sessions(user: UserId) -> [Session; 2] {
+    [
+        Session {
+            idle_expires_at: at(5),
+            ..session(11, user)
+        },
+        Session {
+            idle_expires_at: at(5),
+            absolute_expires_at: at(5),
+            ..session(12, user)
+        },
+    ]
+}
+
+/// PWL-7, SES-2, STO-19: a code must have a source session that is valid. Else the batch
+/// writes nothing, and an earlier code of a valid session stays.
+pub async fn pwl_7_a_code_needs_a_valid_source_session<S: ConformanceStore>(case: S)
+where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let source = given_session(store, 1, ada.id).await;
+    given_handoff(store, 1, &source).await;
+    for (n, ended) in (11..).zip(ended_sessions(ada.id)) {
+        store
+            .create_session(&rows(ended, n, vec![password(0)]))
+            .await
+            .unwrap();
+    }
+    let refused = async |n: u8, user: UserId, session: u8| {
+        let row = Challenge {
+            created_at: at(5),
+            ..handoff_challenge(n, user)
+        };
+        let handoff = Handoff {
+            session_id: super::fixtures::session_id(session),
+            code_challenge: [1; 32],
+        };
+        assert_eq!(store.replace_handoff(&row, &handoff).await, Ok(false));
+        assert_eq!(case.challenge_attempts(row.id).await, None);
+    };
+    // A session past its idle limit, past its absolute limit, unknown, and of a different user.
+    refused(2, ada.id, 11).await;
+    refused(3, ada.id, 12).await;
+    refused(4, ada.id, 9).await;
+    refused(5, bob.id, 1).await;
+    assert!(
+        store
+            .find_handoff(&digest(1), at(1))
+            .await
+            .unwrap()
+            .is_some()
+    );
+    case.mark_user_deleted(ada.id, at(1)).await;
+    refused(6, ada.id, 1).await;
+}
+
+/// PWL-7: the code stops at its expiry and after a claim. A challenge with no flow row is
+/// not a handoff code.
+pub async fn pwl_7_find_handoff_gives_only_an_open_code<S: ConformanceStore>(case: S)
+where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+    let row = given_handoff(store, 1, &source).await;
+    store
+        .create_challenge(&challenge(2, Some(ada.id)))
+        .await
+        .unwrap();
+
+    assert!(
+        store
+            .find_handoff(&digest(2), at(1))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .find_handoff(&digest(1), at(59))
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        store
+            .find_handoff(&digest(1), at(60))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(store.claim_challenge(row.id, at(1)).await, Ok(true));
+    assert!(
+        store
+            .find_handoff(&digest(1), at(1))
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+/// Writes one code for each way that a source session ends: its idle limit, its absolute
+/// limit, a revocation, and a deletion of its user. Gives the number of each code.
+async fn given_handoffs_with_no_valid_source<S: ConformanceStore>(case: &S) -> [(u8, User); 4]
+where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let [idle, absolute] = ended_sessions(ada.id);
+    for (n, source) in [
+        (1, idle),
+        (2, absolute),
+        (3, session(13, ada.id)),
+        (4, session(14, bob.id)),
+    ] {
+        store
+            .create_session(&rows(source.clone(), 10 + n, vec![password(0)]))
+            .await
+            .unwrap();
+        given_handoff(store, n, &source).await;
+    }
+    let revoked = super::fixtures::session_id(13);
+    assert_eq!(store.delete_session(ada.id, revoked).await, Ok(true));
+    case.mark_user_deleted(bob.id, at(2)).await;
+    [(1, ada.clone()), (2, ada.clone()), (3, ada), (4, bob)]
+}
+
+/// PWL-7, SES-2, STO-14, STO-19: the source session must be valid at the time of the read,
+/// by each of its limits. A revocation and a deletion of the user also stop the code.
+pub async fn pwl_7_find_handoff_gives_none_without_a_valid_source_session<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    for (n, _) in given_handoffs_with_no_valid_source(&case).await {
+        assert!(
+            store
+                .find_handoff(&digest(n), at(5))
+                .await
+                .unwrap()
+                .is_none(),
+            "{n}"
+        );
+    }
+}
+
+/// PWL-7, STO-3: the exchange claims the code and writes the new session with its methods.
+/// The second exchange writes nothing. The source session stays.
+pub async fn pwl_7_an_exchange_writes_the_session_one_time<S: ConformanceStore>(case: S)
+where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+    let row = given_handoff(store, 1, &source).await;
+    let new = handed_off(2, ada.id);
+
+    let exchange = store.exchange_handoff(row.id, source.id, &new, at(5));
+    assert_eq!(exchange.await, Ok(true));
+    let again = handed_off(3, ada.id);
+    let exchange = store.exchange_handoff(row.id, source.id, &again, at(5));
+    assert_eq!(exchange.await, Ok(false));
+
+    let mut sessions = store.list_sessions(ada.id, at(5)).await.unwrap();
+    sessions.sort_by_key(|(session, _)| session.id);
+    let sessions: Vec<_> = sessions
+        .into_iter()
+        .map(|(session, methods)| (session, sorted(methods)))
+        .collect();
+    assert_eq!(
+        sessions,
+        [
+            (source, vec![password(0)]),
+            (new.session, sorted(new.methods))
+        ]
+    );
+    assert!(
+        store
+            .find_session(&digest(2), at(5))
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+/// PWL-7, STO-3: of concurrent exchanges of one code, exactly one writes a session.
+pub async fn pwl_7_concurrent_exchanges_give_one_session<S: ConformanceStore>(case: S)
+where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+    let row = given_handoff(store, 1, &source).await;
+    let new: Vec<SessionRows> = (2..=9).map(|n| handed_off(n, ada.id)).collect();
+    let calls = new
+        .iter()
+        .map(|rows| store.exchange_handoff(row.id, source.id, rows, at(5)))
+        .collect();
+    let results = join_all(calls).await;
+
+    let won = results.iter().filter(|result| **result == Ok(true)).count();
+    let lost = results
+        .iter()
+        .filter(|result| **result == Ok(false))
+        .count();
+    assert_eq!((won, lost), (1, 7), "{results:?}");
+    assert_eq!(store.list_sessions(ada.id, at(5)).await.unwrap().len(), 2);
+}
+
+/// PWL-7, SES-2, STO-19: the batch examines the source session again. Without a valid
+/// source session, it writes no session.
+pub async fn pwl_7_an_exchange_without_a_valid_source_session_writes_nothing<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    for (n, owner) in given_handoffs_with_no_valid_source(&case).await {
+        let new = handed_off(20 + n, owner.id);
+        let source = super::fixtures::session_id(10 + n);
+        let exchange =
+            store.exchange_handoff(super::fixtures::challenge_id(n), source, &new, at(5));
+        assert_eq!(exchange.await, Ok(false), "{n}");
+        let sessions = store.list_sessions(owner.id, at(5)).await.unwrap();
+        assert!(
+            sessions
+                .iter()
+                .all(|(session, _)| session.id != new.session.id)
+        );
+        let written = store.find_session(&digest(20 + n), at(5)).await.unwrap();
+        assert!(written.is_none(), "{n}");
+    }
+}
+
+/// PWL-7: the batch examines the expiry of the code with its own time.
+pub async fn pwl_7_an_exchange_after_the_expiry_of_the_code_writes_nothing<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+    let row = given_handoff(store, 1, &source).await;
+    let new = handed_off(2, ada.id);
+
+    let exchange = store.exchange_handoff(row.id, source.id, &new, at(60));
+    assert_eq!(exchange.await, Ok(false));
+    assert_eq!(store.list_sessions(ada.id, at(5)).await.unwrap().len(), 1);
+}
+
+/// STO-3: a constraint violation drops the complete batch. Thus the code stays open.
+pub async fn sto_3_an_exchange_with_a_duplicate_token_digest_keeps_the_code<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+    let row = given_handoff(store, 1, &source).await;
+    let duplicate = SessionRows {
+        token_digest: digest(1),
+        ..handed_off(2, ada.id)
+    };
+
+    let exchange = store.exchange_handoff(row.id, source.id, &duplicate, at(5));
+    assert_eq!(exchange.await, Err(StoreError::Constraint));
+    let new = handed_off(2, ada.id);
+    let exchange = store.exchange_handoff(row.id, source.id, &new, at(5));
+    assert_eq!(exchange.await, Ok(true));
+}
+
+/// PWL-1, PWL-7, SES-11: a deny closes the open code of the user, also when the source
+/// session stays, as at a password change.
+pub async fn pwl_7_ses_11_a_deny_closes_the_code_and_keeps_the_session<S: ConformanceStore>(case: S)
+where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let source = given_session(store, 1, ada.id).await;
+    let row = given_handoff(store, 1, &source).await;
+    store.deny_sign_ins(ada.id, at(1)).await.unwrap();
+
+    assert!(
+        store
+            .find_handoff(&digest(1), at(5))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let new = handed_off(2, ada.id);
+    let exchange = store.exchange_handoff(row.id, source.id, &new, at(5));
+    assert_eq!(exchange.await, Ok(false));
+    assert!(
+        store
+            .find_session(&digest(1), at(5))
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+/// STO-2, STO-14, STO-19: the plan of a purge counts the handoff rows of the deleted user.
+/// A delete of the source session deletes its row.
+pub async fn sto_19_count_purge_counts_the_handoffs_of_a_deleted_user<S: ConformanceStore>(case: S)
+where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    for (n, owner) in [(1, ada.id), (2, ada.id), (3, bob.id)] {
+        let source = given_session(store, n, owner).await;
+        given_handoff(store, n, &source).await;
+    }
+    let revoked = super::fixtures::session_id(2);
+    assert_eq!(store.delete_session(ada.id, revoked).await, Ok(true));
+    case.mark_user_deleted(ada.id, at(1)).await;
+
+    let plan = store.count_purge(ada.id).await.unwrap().unwrap();
+    let counted = plan.iter().find(|rows| rows.table == "pqauth_handoffs");
+    assert_eq!(counted.map(|rows| rows.rows), Some(1), "{plan:?}");
 }

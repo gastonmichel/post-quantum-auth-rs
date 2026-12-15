@@ -104,6 +104,11 @@ impl UserStore for PgStore {
                 Some(_) => crate::passwordless::count_purge_email_sign_ins(self, user).await?,
                 None => 0,
             };
+            #[cfg(feature = "passwordless")]
+            let handoffs = match row {
+                Some(_) => crate::passwordless::count_purge_handoffs(self, user).await?,
+                None => 0,
+            };
             #[cfg(feature = "credentials")]
             let email_changes = match row {
                 Some(_) => crate::credentials::count_purge_email_changes(self, user).await?,
@@ -135,6 +140,8 @@ impl UserStore for PgStore {
                     ("pqauth_passwords", passwords),
                     #[cfg(feature = "passwordless")]
                     ("pqauth_pending_email_sign_ins", email_sign_ins),
+                    #[cfg(feature = "passwordless")]
+                    ("pqauth_handoffs", handoffs),
                     #[cfg(feature = "credentials")]
                     ("pqauth_pending_email_changes", email_changes),
                     #[cfg(feature = "two-factor")]
