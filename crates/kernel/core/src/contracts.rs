@@ -326,6 +326,20 @@ pub enum FactorKind {
     DeviceConfirmation,
 }
 
+impl FactorKind {
+    /// Gives the stable name of the kind. It is the form of the API (API-7).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Totp => "totp",
+            Self::RecoveryCode => "recovery_code",
+            Self::EmailCode => "email_code",
+            Self::Passkey => "passkey",
+            Self::DeviceConfirmation => "device_confirmation",
+        }
+    }
+}
+
 impl Describe for FactorKind {
     fn describe() -> Schema {
         Schema::String

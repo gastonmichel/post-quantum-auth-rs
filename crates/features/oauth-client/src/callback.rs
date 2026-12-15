@@ -626,16 +626,21 @@ impl Flow<'_> {
         AuthError::new(code)
     }
 
-    /// Ends the sign-in through the kernel, with the strength `classical` (SES-4). A second
-    /// factor gives a redirect to the challenge page with the challenge identifier (API-7).
+    /// Ends the sign-in through the kernel, with the strength `classical` (SES-4). A challenge
+    /// gives a redirect to the challenge page with the challenge identifier and the methods of
+    /// the challenge (API-7, OAC-1).
     async fn sign_in(&self, user: UserId, target: RedirectTarget) -> Result<Reply<()>, AuthError> {
         let attempt = Authenticated::new(user).method(AuthMethod::Provider, Strength::Classical);
         let outcome = complete_sign_in(self.cx, attempt).await?;
         let target = match &outcome {
-            SignInOutcome::ChallengeRequired { challenge, .. } => {
+            SignInOutcome::ChallengeRequired {
+                challenge, methods, ..
+            } => {
                 let page = &self.config.challenge_page;
+                let page = with_query(page, "challenge", &challenge.to_string());
+                let methods: Vec<&str> = methods.iter().map(|method| method.as_str()).collect();
                 self.policy
-                    .validate(&with_query(page, "challenge", &challenge.to_string()))
+                    .validate(&with_query(&page, "methods", &methods.join(",")))
                     .map_err(|_| internal())?
             }
             _ => target,
