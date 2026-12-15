@@ -193,7 +193,7 @@ pub static KERNEL_ROUTES: [Route; 10] = [
         RateClass::Credential,
         || {
             OperationDoc::of::<DenySignIn>(
-                "Cancels a sign-in that the user did not start, and makes a password reset necessary.",
+                "Cancels a sign-in that the user did not start, and stops the first factor of this sign-in.",
                 &[ErrorCode::NotFound, ErrorCode::ChallengeExpired],
             )
         },

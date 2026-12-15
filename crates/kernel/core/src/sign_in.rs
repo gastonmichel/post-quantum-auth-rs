@@ -6,7 +6,7 @@ use core::time::Duration;
 
 use pqauth_crypto::ct_eq;
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
-use pqauth_types::{ChallengeId, DeviceId, MessageId, SessionId, Timestamp, UserId};
+use pqauth_types::{ChallengeId, DeviceId, IdentityId, MessageId, SessionId, Timestamp, UserId};
 use serde::{Deserialize, Serialize};
 
 use crate::challenge::{Challenge, ChallengePurpose, PendingSignIn};
@@ -243,6 +243,7 @@ pub async fn complete_sign_in(
             first,
             persistent: attempt.persistent,
             known_device: None,
+            identity: attempt.identity,
         };
         let methods = vec![FactorKind::ProviderSignIn];
         let purpose = ChallengePurpose::SignInPending;
@@ -260,6 +261,7 @@ pub async fn complete_sign_in(
             first,
             persistent: attempt.persistent,
             known_device: None,
+            identity: attempt.identity,
         };
         return start_device_confirmation(cx, &user, &pending, now).await;
     }
@@ -541,6 +543,7 @@ async fn after_first_factor(
         first,
         persistent: attempt.persistent,
         known_device,
+        identity: attempt.identity,
     };
     start_challenge(
         cx,
@@ -559,6 +562,8 @@ struct Pending {
     first: MethodRecord,
     persistent: bool,
     known_device: Option<DeviceId>,
+    /// The identity at the provider, which each challenge of the sign-in keeps (SES-12).
+    identity: Option<IdentityId>,
 }
 
 /// Writes a pending sign-in challenge with a new binding secret (API-7, STO-12).
@@ -596,7 +601,7 @@ async fn start_challenge(
         known_device: pending.known_device,
         binding_digest: token::digest(&binding),
         factors: methods.clone(),
-        identity: None,
+        identity: pending.identity,
     };
     auth.store()
         .create_pending_sign_in(&challenge, &row)
@@ -939,6 +944,7 @@ async fn confirm_device(
         persistent: pending.persistent,
         new_account: false,
         cross_site: false,
+        identity: pending.identity,
     };
     let outcome = after_first_factor(cx, &attempt, user, pending.first, None, now).await?;
     undo_if_denied(cx, challenge.id, user_id, &outcome, now).await?;
@@ -989,12 +995,14 @@ async fn complete_provider_sign_in(
             first: pending.first,
             persistent: pending.persistent,
             known_device: None,
+            identity: pending.identity,
         };
         start_device_confirmation(cx, &user, &next, now).await?
     } else {
-        let attempt = Authenticated::new(user_id)
+        let mut attempt = Authenticated::new(user_id)
             .method(pending.first.method, pending.first.strength)
             .persistent(pending.persistent);
+        attempt.identity = pending.identity;
         after_first_factor(cx, &attempt, user, pending.first, device, now).await?
     };
     undo_if_denied(cx, challenge, user_id, &outcome, now).await?;
