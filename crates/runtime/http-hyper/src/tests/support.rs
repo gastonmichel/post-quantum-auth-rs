@@ -12,7 +12,7 @@ use std::task::{Context, Poll};
 
 use hyper_util::client::legacy::connect::{Connected, Connection};
 use hyper_util::rt::TokioIo;
-use pqauth_rt::{BoxFuture, OutboundMethod, OutboundRequest};
+use pqauth_rt::{BoxFuture, OutboundMethod, OutboundRequest, UrlSource};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 
 use crate::engine::Engine;
@@ -190,6 +190,15 @@ pub(crate) fn get(url: &str) -> OutboundRequest {
         url: url.to_owned(),
         headers: Vec::new(),
         body: Vec::new(),
+        url_source: UrlSource::default(),
+    }
+}
+
+/// A GET request to a URL from the configuration of the operator.
+pub(crate) fn configured_get(url: &str) -> OutboundRequest {
+    OutboundRequest {
+        url_source: UrlSource::Configuration,
+        ..get(url)
     }
 }
 

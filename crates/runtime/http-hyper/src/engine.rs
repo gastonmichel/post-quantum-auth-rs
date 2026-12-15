@@ -12,7 +12,7 @@ use http::{Method, Uri, Version};
 use hyper::body::Incoming;
 use hyper_util::client::legacy::connect::Connection;
 use hyper_util::rt::TokioExecutor;
-use pqauth_rt::{HttpClientError, OutboundMethod, OutboundRequest, OutboundResponse};
+use pqauth_rt::{HttpClientError, OutboundMethod, OutboundRequest, OutboundResponse, UrlSource};
 
 use crate::address;
 use crate::body::{self, Full};
@@ -75,8 +75,10 @@ impl<R: Resolve, T: Transport> Engine<R, T> {
         let host = uri.host().ok_or(HttpClientError::Transport)?;
         let port = uri.port_u16().unwrap_or(443);
         let addresses = self.addresses(host, port).await?;
-        // Each address must be public. One address that is not public refuses the host.
-        if !addresses.iter().all(|address| address::is_public(*address)) {
+        // For a URL from outside the configuration, each address must be public.
+        // One address that is not public refuses the host.
+        let checked = req.url_source != UrlSource::Configuration;
+        if checked && !addresses.iter().all(|address| address::is_public(*address)) {
             return Err(HttpClientError::ForbiddenAddress);
         }
         let io = self.connect(&addresses, port, &uri).await?;

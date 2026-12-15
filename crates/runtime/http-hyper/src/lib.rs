@@ -11,9 +11,12 @@
 //! - A cap on the response size. The default is 1 MiB.
 //! - A total timeout over the lookup, the connection, TLS, the request and the
 //!   body. The default is 10 seconds.
-//! - No requests to an address that is not public. The client examines each
-//!   address of the DNS lookup, and it connects only to an address that it
-//!   examined.
+//! - No requests to an address that is not public, if the URL came from
+//!   outside the configuration ([`pqauth_rt::UrlSource::Outside`], the
+//!   default). The client examines each address of the DNS lookup, and it
+//!   connects only to an address that it examined. For a URL from the
+//!   configuration ([`pqauth_rt::UrlSource::Configuration`]), the client does
+//!   not do this check.
 //!
 //! The client speaks HTTP/1.1 and HTTP/2. It sets the ALPN list of the TLS
 //! configuration to `h2` and `http/1.1`, and it speaks the protocol that the

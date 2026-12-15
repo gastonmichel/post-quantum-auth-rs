@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use pqauth_core::ports::{
     BoxFuture, HttpClient, HttpClientError, OutboundMethod, OutboundRequest, OutboundResponse,
+    UrlSource,
 };
 
 /// An HTTP client that gives recorded answers and never uses the network.
@@ -80,6 +81,7 @@ mod tests {
             url: url.to_owned(),
             headers: Vec::new(),
             body: Vec::new(),
+            url_source: UrlSource::default(),
         }
     }
 

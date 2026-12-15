@@ -16,6 +16,7 @@ fn secret_request(url: &str) -> OutboundRequest {
         url: url.to_owned(),
         headers: vec![("authorization".to_owned(), format!("Basic {SECRET}"))],
         body: format!("client_secret={SECRET}").into_bytes(),
+        url_source: pqauth_rt::UrlSource::default(),
     }
 }
 

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use pqauth_rt::HttpClientError;
 
-use super::support::{MemoryTransport, canned, engine, get};
+use super::support::{MemoryTransport, canned, configured_get, engine, get, no_server};
 
 const OK: &[u8] = b"HTTP/1.1 204 No Content\r\n\r\n";
 
@@ -180,4 +180,52 @@ async fn adp_7_the_hyper_client_refuses_an_address_that_is_not_public() {
             "{url}"
         );
     }
+}
+
+#[tokio::test]
+async fn adp_7_a_request_that_sets_no_source_to_a_private_address_is_refused_with_no_connection() {
+    for address in ["10.0.0.1", "127.0.0.1", "169.254.169.254"] {
+        let transport = MemoryTransport::new(no_server());
+        let result = engine(&[address], &transport)
+            .send(get("https://idp.example/token"))
+            .await;
+        assert_eq!(result, Err(HttpClientError::ForbiddenAddress), "{address}");
+        assert!(transport.connects.lock().unwrap().is_empty(), "{address}");
+    }
+}
+
+#[tokio::test]
+async fn adp_7_a_url_from_the_configuration_connects_to_a_private_loopback_or_link_local_address() {
+    for address in [
+        "10.0.0.1",
+        "192.168.1.1",
+        "127.0.0.1",
+        "::1",
+        "169.254.169.254",
+        "fe80::1",
+    ] {
+        let transport = MemoryTransport::new(canned(OK, Arc::default()));
+        let result = engine(&[address], &transport)
+            .send(configured_get("https://kms.internal.example/sign"))
+            .await
+            .map(|response| response.status);
+        assert_eq!(result, Ok(204), "{address}");
+        assert_eq!(transport.connects.lock().unwrap().len(), 1, "{address}");
+    }
+}
+
+#[tokio::test]
+async fn adp_7_an_ip_literal_from_the_configuration_connects_with_no_lookup() {
+    let transport = MemoryTransport::new(canned(OK, Arc::default()));
+    let engine = engine(&["93.184.216.34"], &transport);
+    let result = engine
+        .send(configured_get("https://127.0.0.1:8443/token"))
+        .await
+        .map(|response| response.status);
+    assert_eq!(result, Ok(204));
+    assert_eq!(
+        *transport.connects.lock().unwrap(),
+        ["127.0.0.1:8443".parse::<std::net::SocketAddr>().unwrap()]
+    );
+    assert!(engine.resolver().lookups.lock().unwrap().is_empty());
 }
