@@ -4,6 +4,7 @@
 //! `pqauth-testkit` make this value. The ports have no effect on the route table.
 
 use pqauth_credentials::{Credentials, CredentialsConfig};
+use pqauth_passwordless::{Passwordless, PasswordlessConfig};
 use pqauth_testkit::{TestPorts, builder};
 use pqauth_two_factor::{TwoFactor, TwoFactorConfig};
 
@@ -22,6 +23,10 @@ pub fn generate() -> Result<String, String> {
             builder
                 .feature(Credentials::new(
                     CredentialsConfig::default(),
+                    ports.store.clone(),
+                ))
+                .feature(Passwordless::new(
+                    PasswordlessConfig::default(),
                     ports.store.clone(),
                 ))
                 .feature(TwoFactor::new(

@@ -668,6 +668,25 @@ async fn undo_if_denied(
     if found.is_some_and(|(row, _)| row.denied_after_sign_in.is_none()) {
         return Ok(());
     }
+    undo_sign_in(cx, user_id, outcome, now).await
+}
+
+/// Removes the result of a sign-in whose challenge a deny or a password reset marked
+/// (SES-11). A feature calls it after it reads the mark of its own challenge again.
+///
+/// The function deletes the session and the known device of a complete sign-in, or it
+/// ends the challenge of a further factor.
+///
+/// # Errors
+///
+/// Returns `challenge_consumed` after the removal, or an internal error.
+pub async fn undo_sign_in(
+    cx: &Cx<'_>,
+    user_id: UserId,
+    outcome: &SignInOutcome,
+    now: Timestamp,
+) -> Result<(), AuthError> {
+    let store = cx.auth().store();
     match outcome {
         SignInOutcome::Complete(issued) => {
             store.delete_session(user_id, issued.id).await?;

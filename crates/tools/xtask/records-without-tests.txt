@@ -41,7 +41,6 @@ CRY-1 no behavior
 QA-1 no behavior
 
 # Records that a later issue implements.
-WS-3 not yet implemented: issue 31
 CRY-13 not yet implemented: issue 42
 CRY-10 not yet implemented: issue 40
 API-6 not yet implemented: issue 21
@@ -82,9 +81,6 @@ ADM-2 not yet implemented: issue 42
 ADM-4 not yet implemented: issue 42
 PKY-8 not yet implemented: issue 44
 PKY-5 not yet implemented: issue 44
-PWL-1 not yet implemented: issue 40
-PWL-2 not yet implemented: issue 40
-PWL-3 not yet implemented: issue 40
 PWL-4 not yet implemented: issue 40
 PWL-7 not yet implemented: issue 40
 TOK-1 not yet implemented: issue 42

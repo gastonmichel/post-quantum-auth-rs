@@ -14,12 +14,14 @@ serde_json.workspace = true
 pqauth-credentials.workspace = true
 pqauth-two-factor.workspace = true
 pqauth-http = { path = "../../kernel/http" }
+pqauth-passwordless.workspace = true
 pqauth-testkit.workspace = true
 
-# The workspace tests run the store crates with each feature on (STO-2).
+# The workspace tests run the store crates with the cargo features of the feature crates
+# on (STO-2).
 [dev-dependencies]
-pqauth-store-postgres = { path = "../../storage/postgres", features = ["credentials", "two-factor"] }
-pqauth-store-sqlite = { path = "../../storage/sqlite", features = ["credentials", "two-factor"] }
+pqauth-store-postgres = { path = "../../storage/postgres", features = ["credentials", "passwordless", "two-factor"] }
+pqauth-store-sqlite = { path = "../../storage/sqlite", features = ["credentials", "passwordless", "two-factor"] }
 
 [lints]
 workspace = true

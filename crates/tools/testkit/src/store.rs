@@ -23,6 +23,8 @@ use pqauth_types::{
     ChallengeId, DeviceId, Email, PrincipalId, PrincipalKind, SessionId, Timestamp, UserId,
 };
 
+mod passwordless;
+
 mod two_factor;
 
 #[derive(Debug)]
@@ -56,6 +58,9 @@ struct State {
     devices: BTreeMap<DeviceId, KnownDevice>,
     sign_ups: BTreeMap<ChallengeId, PendingSignUp>,
     passwords: BTreeMap<UserId, StoredPassword>,
+    /// The flow rows of the passwordless feature (PWL-1). A delete of the challenge removes
+    /// its row, as `ON DELETE CASCADE` does (STO-12).
+    email_sign_ins: BTreeMap<ChallengeId, pqauth_passwordless::store::PendingEmailSignIn>,
     /// The pending email change of each user (CRD-6).
     email_changes: BTreeMap<UserId, PendingEmailChange>,
     /// The owners of the rows of an application table with `ON DELETE RESTRICT` (STO-19).
@@ -127,6 +132,8 @@ impl State {
         self.recovery_codes.retain(|_, row| row.user_id != user);
         let challenges = &self.challenges;
         self.sign_ups
+            .retain(|challenge, _| challenges.contains_key(challenge));
+        self.email_sign_ins
             .retain(|challenge, _| challenges.contains_key(challenge));
         let (challenges, devices) = (&self.challenges, &self.devices);
         self.pending.retain(|challenge, pending| {
@@ -380,6 +387,19 @@ impl UserStore for MemoryStore {
         }
         state.sessions.retain(|_, row| row.session.user_id != id);
         state.devices.retain(|_, device| device.user_id != id);
+        // SES-11, PWL-1: the batch writes the deny mark, as `deny_sign_ins` does.
+        for challenge in state.challenges.values_mut().filter(|c| {
+            c.user_id == Some(id)
+                && c.expires_at > at
+                && matches!(
+                    c.purpose,
+                    ChallengePurpose::SignInPending
+                        | ChallengePurpose::DeviceConfirmation
+                        | ChallengePurpose::EmailSignIn
+                )
+        }) {
+            deny(challenge, at);
+        }
         let devices = &state.devices;
         state.pending.retain(|_, pending| {
             pending
@@ -450,6 +470,16 @@ impl UserStore for MemoryStore {
             (
                 "pqauth_passwords",
                 count(usize::from(state.passwords.contains_key(&id))),
+            ),
+            (
+                "pqauth_pending_email_sign_ins",
+                count(
+                    state
+                        .email_sign_ins
+                        .keys()
+                        .filter(|c| challenges(c))
+                        .count(),
+                ),
             ),
             (
                 "pqauth_pending_email_changes",
@@ -827,7 +857,9 @@ impl CredentialStore for MemoryStore {
                 && c.expires_at > now
                 && matches!(
                     c.purpose,
-                    ChallengePurpose::SignInPending | ChallengePurpose::DeviceConfirmation
+                    ChallengePurpose::SignInPending
+                        | ChallengePurpose::DeviceConfirmation
+                        | ChallengePurpose::EmailSignIn
                 )
         }) {
             deny(sign_in, now);
@@ -1092,14 +1124,17 @@ impl CredentialStore for MemoryStore {
 }
 
 /// Writes the deny mark on each sign-in challenge of `user` at `now`, as the statement
-/// `challenges_deny_user.sql` does (SES-11).
+/// `challenges_deny_user.sql` does (SES-11). An email sign-in is a sign-in challenge too
+/// (PWL-1).
 fn deny_user_sign_ins(state: &mut State, user: UserId, now: Timestamp) {
     for challenge in state.challenges.values_mut().filter(|c| {
         c.user_id == Some(user)
             && c.expires_at > now
             && matches!(
                 c.purpose,
-                ChallengePurpose::SignInPending | ChallengePurpose::DeviceConfirmation
+                ChallengePurpose::SignInPending
+                    | ChallengePurpose::DeviceConfirmation
+                    | ChallengePurpose::EmailSignIn
             )
     }) {
         deny(challenge, now);
@@ -1387,7 +1422,9 @@ impl ChallengeStore for MemoryStore {
                 && c.expires_at > now
                 && matches!(
                     c.purpose,
-                    ChallengePurpose::SignInPending | ChallengePurpose::DeviceConfirmation
+                    ChallengePurpose::SignInPending
+                        | ChallengePurpose::DeviceConfirmation
+                        | ChallengePurpose::EmailSignIn
                 )
         }) {
             deny(challenge, now);
@@ -1579,6 +1616,7 @@ impl MaintenanceStore for MemoryStore {
             state.challenges.remove(id);
             state.pending.remove(id);
             state.sign_ups.remove(id);
+            state.email_sign_ins.remove(id);
             state
                 .email_changes
                 .retain(|_, row| row.verify != *id && row.approve != Some(*id));
@@ -1693,6 +1731,56 @@ mod tests {
             email_verified_at: None,
             name: None,
         }
+    }
+
+    fn email_sign_in(n: u8, user: Option<UserId>) -> Challenge {
+        Challenge {
+            purpose: ChallengePurpose::EmailSignIn,
+            user_id: user,
+            secret_digest: Some(TokenDigest::from_bytes([n; 32])),
+            ..challenge(n)
+        }
+    }
+
+    fn flow_row(email: &str) -> pqauth_passwordless::store::PendingEmailSignIn {
+        pqauth_passwordless::store::PendingEmailSignIn {
+            email: pqauth_types::Email::new(email),
+            name: None,
+            persistent: true,
+            binding_digest: TokenDigest::from_bytes([9; 32]),
+            code: None,
+        }
+    }
+
+    #[test]
+    fn sto_14_the_cleanup_and_the_purge_remove_the_email_sign_in_rows() {
+        use pqauth_passwordless::store::PasswordlessStore as _;
+
+        let store = MemoryStore::new();
+        let ada = new_user(1, "ada@example.com");
+        now_or_never(store.create_user(&ada, at(0)))
+            .unwrap()
+            .unwrap();
+        let expired = email_sign_in(1, None);
+        now_or_never(store.replace_email_sign_in(&expired, &flow_row("bob@example.com")))
+            .unwrap()
+            .unwrap();
+        let owned = email_sign_in(2, Some(ada.id));
+        now_or_never(store.replace_email_sign_in(&owned, &flow_row("ada@example.com")))
+            .unwrap()
+            .unwrap();
+        // STO-9: the cleanup of the expired challenge removes its flow row.
+        assert_eq!(
+            now_or_never(store.delete_expired_challenges(at(600), 1)).unwrap(),
+            Ok(1)
+        );
+        assert!(!store.lock().email_sign_ins.contains_key(&expired.id));
+        // STO-19: the purge of the user removes the flow row of its challenge.
+        now_or_never(store.delete_user(ada.id, at(1)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(now_or_never(store.purge_user(ada.id)).unwrap(), Ok(true));
+        assert!(store.lock().email_sign_ins.is_empty());
     }
 
     #[test]

@@ -13,6 +13,7 @@ include = ["/src", "/sql", "/migrations", "/.sqlx", "/sqlx.toml"]
 [dependencies]
 pqauth-core.workspace = true
 pqauth-credentials = { workspace = true, optional = true }
+pqauth-passwordless = { workspace = true, optional = true }
 pqauth-two-factor = { workspace = true, optional = true }
 pqauth-crypto.workspace = true
 pqauth-store-sql.workspace = true
@@ -24,6 +25,7 @@ sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio
 # files, the trait implementation and the migration namespace. No feature is on by default.
 [features]
 credentials = ["dep:pqauth-credentials"]
+passwordless = ["dep:pqauth-passwordless"]
 two-factor = ["dep:pqauth-two-factor"]
 
 [dev-dependencies]

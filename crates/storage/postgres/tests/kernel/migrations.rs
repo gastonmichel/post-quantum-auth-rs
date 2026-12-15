@@ -7,8 +7,17 @@ use sqlx::{Executor as _, PgPool, Row as _};
 
 use crate::support::{TestDatabase, TestRole, run};
 
-/// The committed description of the schema that the migrations make (QA-12).
-const SCHEMA_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/schema.txt");
+/// The committed description of the schema that the migrations make (QA-12). Each set of
+/// cargo features has its own file (STO-2). `schema.txt` is the set with each feature on.
+const SCHEMA_FILE: &str = if cfg!(all(feature = "credentials", feature = "passwordless")) {
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/schema.txt")
+} else if cfg!(feature = "credentials") {
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/schema-credentials.txt")
+} else if cfg!(feature = "passwordless") {
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/schema-passwordless.txt")
+} else {
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/schema-kernel.txt")
+};
 
 fn now() -> Timestamp {
     Timestamp::from_unix_micros(1_796_460_191_000_000).unwrap()
@@ -80,20 +89,16 @@ fn sto_7_a_new_database_and_a_database_that_got_each_migration_in_sequence_have_
         }
         let schema = describe(&at_once.pool().await, "public").await;
         assert_eq!(schema, describe(&in_sequence.pool().await, "public").await);
-        // The committed file is the schema with each feature on (STO-2). A build with a
-        // feature off has the same schema with no table of that feature.
-        let each_feature = cfg!(all(feature = "credentials", feature = "two-factor"));
-        if each_feature && std::env::var_os("PQAUTH_WRITE_SCHEMA").is_some() {
+        // Each set of the cargo features `credentials` and `passwordless` compares its own
+        // committed file (STO-2). The file is the schema with the two-factor feature on. A
+        // build with that feature off has the same schema with no table of that feature.
+        let two_factor = cfg!(feature = "two-factor");
+        if two_factor && std::env::var_os("PQAUTH_WRITE_SCHEMA").is_some() {
             std::fs::write(SCHEMA_FILE, &schema).unwrap();
         }
-        let mut committed = std::fs::read_to_string(SCHEMA_FILE).unwrap();
-        for (namespace, on) in [
-            ("credentials", cfg!(feature = "credentials")),
-            ("two_factor", cfg!(feature = "two-factor")),
-        ] {
-            if !on {
-                committed = without_tables(&committed, &tables_of(namespace));
-            }
+        let mut committed = std::fs::read_to_string(SCHEMA_FILE).unwrap_or_default();
+        if !two_factor {
+            committed = without_tables(&committed, &tables_of("two_factor"));
         }
         assert_eq!(
             schema, committed,
