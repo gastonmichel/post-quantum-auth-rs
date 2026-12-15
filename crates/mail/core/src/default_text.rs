@@ -12,8 +12,8 @@ use pqauth_core::mail::{
     EmailChangeCause, EmailChangeVerify, EmailChanged, ForcedPasswordReset, LinkedProviderChange,
     LinkedProviderChanged, OrganizationInvitation, PasswordChangeCause, PasswordChanged,
     PasswordReset, ReauthenticationLink, RecoveryCodeUsed, SecondFactorAttempts,
-    SecondFactorChange, SecondFactorChanged, SetPasswordInvitation, SignInLink, SignInLocked,
-    Timestamp, VerifyEmail,
+    SecondFactorChange, SecondFactorChanged, SecondFactorCode, SetPasswordInvitation, SignInLink,
+    SignInLocked, Timestamp, VerifyEmail,
 };
 
 use crate::RenderedEmail;
@@ -211,6 +211,21 @@ pub fn reauthentication_link(m: &ReauthenticationLink) -> RenderedEmail {
          account. Sign in and end the sessions that you do not know.\n",
     );
     plain("Confirm that it is you", text)
+}
+
+/// The default text of a [`SecondFactorCode`] message.
+#[must_use]
+pub fn second_factor_code(m: &SecondFactorCode) -> RenderedEmail {
+    let mut text = format!(
+        "Enter this code to confirm that it is you:\n\n{}\n\nThe code expires at {} (UTC).\n",
+        m.code, m.expires_at
+    );
+    text.push_str(
+        "\nEnter the code only on the page that asked for it. Do not give it to a person.\n\
+         \nIf you did not ask for this code, a different person possibly knows your password. \
+         Change your password immediately.\n",
+    );
+    plain("Your security code", text)
 }
 
 /// The default text of a [`SecondFactorChanged`] message.
