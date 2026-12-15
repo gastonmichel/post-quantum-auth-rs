@@ -142,6 +142,63 @@ fn adp_18_a_subject_stays_on_one_line() {
     );
 }
 
+/// The bidirectional control characters of Unicode. They can change the sequence of the
+/// characters that a person sees.
+const BIDI_CONTROLS: [char; 12] = [
+    '\u{61c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}',
+    '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+];
+
+/// An Arabic text and a Hebrew text with only usual letters and a space.
+const RIGHT_TO_LEFT_TEXTS: [&str; 2] = [
+    "\u{645}\u{631}\u{62d}\u{628}\u{627} \u{628}\u{643}",
+    "\u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{5e2}\u{5d5}\u{5dc}\u{5dd}",
+];
+
+#[test]
+fn adp_18_a_direction_control_in_a_subject_becomes_a_space() {
+    for control in BIDI_CONTROLS {
+        assert_eq!(
+            single_line(&format!("Join {control}moc.elpmaxe")),
+            "Join  moc.elpmaxe",
+            "{control:?}"
+        );
+    }
+}
+
+#[test]
+fn adp_18_a_sender_name_with_a_direction_control_is_refused() {
+    for control in BIDI_CONTROLS {
+        assert_eq!(
+            Sender::new("auth@example.com")
+                .and_then(|sender| sender.with_name(&format!("Example{control} App"))),
+            Err(ConnectorConfigError::SenderName),
+            "{control:?}"
+        );
+    }
+}
+
+#[test]
+fn adp_18_usual_arabic_and_hebrew_letters_do_not_change() {
+    for text in RIGHT_TO_LEFT_TEXTS {
+        assert_eq!(single_line(text), text);
+        let sender = Sender::new("auth@example.com")
+            .and_then(|sender| sender.with_name(text))
+            .unwrap();
+        assert_eq!(sender.name(), Some(text));
+    }
+}
+
+#[test]
+fn adp_18_the_characters_adjacent_to_the_direction_controls_do_not_change() {
+    for c in [
+        '\u{61b}', '\u{61d}', '\u{200d}', '\u{2010}', '\u{202f}', '\u{2065}', '\u{206a}',
+    ] {
+        let text = format!("a{c}b");
+        assert_eq!(single_line(&text), text, "{c:?}");
+    }
+}
+
 #[test]
 fn adp_18_a_header_token_has_only_visible_ascii() {
     assert!(is_header_token("re_123-A.b/c=~!"));

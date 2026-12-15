@@ -75,9 +75,10 @@ impl Sender {
     /// # Errors
     ///
     /// Returns [`ConnectorConfigError::SenderName`] if `name` has no visible character,
-    /// or has a control character or a line break.
+    /// or has a control character, a line break or a direction control. Arabic and Hebrew
+    /// letters are permitted.
     pub fn with_name(mut self, name: &str) -> Result<Self, ConnectorConfigError> {
-        if name.trim().is_empty() || name.chars().any(breaks_line) {
+        if name.trim().is_empty() || name.chars().any(is_unsafe) {
             return Err(ConnectorConfigError::SenderName);
         }
         self.name = Some(name.to_owned());
@@ -128,15 +129,17 @@ pub fn recipient(envelope: &Envelope) -> Result<&str, DeliveryError> {
     }
 }
 
-/// Gives `text` with a space in place of each control character and each line break.
+/// Gives `text` with a space in place of each control character, each line break and each
+/// direction control.
 ///
 /// A connector uses it for the subject, because a subject can contain a name from a
 /// user. The connector does not refuse the email. If it did, a user could stop the
-/// security notices of an account with a name that has a line break.
+/// security notices of an account with a name that has a line break. A direction control
+/// can show the characters of a subject in a false sequence.
 #[must_use]
 pub fn single_line(text: &str) -> String {
     text.chars()
-        .map(|c| if breaks_line(c) { ' ' } else { c })
+        .map(|c| if is_unsafe(c) { ' ' } else { c })
         .collect()
 }
 
@@ -170,6 +173,20 @@ pub fn http_error(error: HttpClientError) -> DeliveryError {
         HttpClientError::Timeout | HttpClientError::Transport => DeliveryError::Temporary,
         _ => DeliveryError::Permanent,
     }
+}
+
+/// Gives `true` for a character that a subject and a sender name cannot have.
+fn is_unsafe(c: char) -> bool {
+    breaks_line(c) || is_direction_control(c)
+}
+
+/// Gives `true` for the bidirectional control characters of Unicode. The letters of a
+/// right-to-left script are not in this set.
+fn is_direction_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
 }
 
 /// Gives `true` for a control character and for each character that ends a line.
