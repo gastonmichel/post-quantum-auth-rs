@@ -17,14 +17,14 @@ use pqauth_core::contracts::{
 };
 use pqauth_core::events::{Actor, Event, EventKind, Outcome, record};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
-use pqauth_core::limits::{LimitScope, limit_api_key};
+use pqauth_core::limits::{Limit, LimitScope, RateLimits, limit_api_key};
 use pqauth_core::operation::{OperationId, SessionEffect};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::{Requirement, Route};
 use pqauth_core::sessions::{get_session, list_sessions, require, rotate_token, sign_out};
 use pqauth_core::user::User;
-use pqauth_core::{AuthError, Caller, Cx, ErrorCode};
-use pqauth_testkit::{MemoryEventSink, fixtures, now_or_never};
+use pqauth_core::{AuthError, Caller, ConfigProblem, Cx, ErrorCode};
+use pqauth_testkit::{MemoryEventSink, TestPorts, fixtures, now_or_never};
 use pqauth_types::{ApiKeyId, PrincipalKind, Secret, Timestamp, UserId};
 use world::{World, caller_with_token};
 
@@ -318,6 +318,74 @@ fn arc_5_aky_3_the_registry_gives_the_policy_of_the_kind_of_the_owner() {
     let user = contracts.policy_of(&PrincipalKind::USER).unwrap();
     assert_eq!(user.kind(), PrincipalKind::USER);
     assert!(contracts.policy_of(&"project".parse().unwrap()).is_none());
+}
+
+/// A feature that registers a policy for each kind in its list.
+struct Policies(&'static [&'static str]);
+
+impl Feature for Policies {
+    fn id(&self) -> FeatureId {
+        FeatureId::Organizations
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        for kind in self.0 {
+            reg.key_owner_policy(Arc::new(NoPolicy(kind.parse().unwrap())));
+        }
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+#[test]
+fn arc_10_aky_3_the_builder_refuses_two_policies_for_one_kind() {
+    let ports = TestPorts::new();
+    let error = pqauth_testkit::builder(&ports)
+        .unwrap()
+        .rate_limits(RateLimits {
+            send: Limit::new(0, Duration::from_mins(1)),
+            ..RateLimits::default()
+        })
+        .feature(Policies(&["user", "team", "project"]))
+        .feature(Policies(&["user", "team", "user"]))
+        .build()
+        .err()
+        .unwrap();
+    let duplicate = |kind: &str| ConfigProblem::DuplicateKeyOwnerPolicy {
+        kind: kind.parse().unwrap(),
+    };
+    // The builder reports each kind one time, together with the other problems.
+    assert_eq!(
+        error.problems(),
+        [
+            ConfigProblem::ZeroLimit { limit: "send" },
+            duplicate("user"),
+            duplicate("team"),
+        ]
+    );
+    assert!(error.to_string().contains("the kind team"), "{error}");
+}
+
+#[test]
+fn arc_10_aky_3_the_builder_accepts_one_policy_for_each_kind() {
+    let ports = TestPorts::new();
+    let built = pqauth_testkit::builder(&ports)
+        .unwrap()
+        .feature(Policies(&["user"]))
+        .feature(Policies(&["team"]))
+        .build();
+    assert!(built.is_ok());
 }
 
 #[test]

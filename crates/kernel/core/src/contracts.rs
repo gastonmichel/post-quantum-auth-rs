@@ -644,18 +644,38 @@ impl Contracts {
     }
 
     /// Registers the rules for the API keys of one kind of principal (AKY-3).
+    ///
+    /// Each kind has one policy. `build` refuses a second policy for the same kind (ARC-10).
     pub fn key_owner_policy(&mut self, policy: Arc<dyn KeyOwnerPolicy>) {
         self.key_owner_policies.push(policy);
     }
 
     /// Gives the rules for the API keys of the kind `kind`. Gives `None` if no feature
-    /// registered a policy for the kind (AKY-3). The first registered policy applies.
+    /// registered a policy for the kind (AKY-3). An `Auth` value never has two policies for one
+    /// kind, because `build` refuses them (ARC-10).
     #[must_use]
     pub fn policy_of(&self, kind: &PrincipalKind) -> Option<&dyn KeyOwnerPolicy> {
         self.key_owner_policies
             .iter()
             .find(|policy| policy.kind() == *kind)
             .map(|policy| &**policy)
+    }
+
+    /// Gives each kind that has more than one policy, one time for each kind (ARC-10).
+    pub(crate) fn duplicate_policy_kinds(&self) -> Vec<PrincipalKind> {
+        let (mut known, mut duplicates) = (Vec::new(), Vec::new());
+        for policy in &self.key_owner_policies {
+            let kind = policy.kind();
+            let list = if known.contains(&kind) {
+                &mut duplicates
+            } else {
+                &mut known
+            };
+            if !list.contains(&kind) {
+                list.push(kind);
+            }
+        }
+        duplicates
     }
 
     /// Registers the count of the active API keys of a user (AKY-1). Only the feature of the
