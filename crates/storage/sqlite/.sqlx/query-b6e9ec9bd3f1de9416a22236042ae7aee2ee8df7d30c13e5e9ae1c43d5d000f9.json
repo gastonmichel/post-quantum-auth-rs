@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the \"skip second factor until\" time of a known device, for a completed sign-in (TFA-5).\n-- The update writes the time only if the challenge is a consumed second-factor challenge of\n-- the same user, with no deny mark (SES-11) and with no change of a factor after it started.\n-- The pending sign-in row must exist. If it has a known device, that is the device of the call.\n-- One statement holds the write lock of the database. Thus a password reset or a change of a\n-- factor cannot run between the read of the challenge and the update.\n-- Parameters: ? the time, ? the user, ? the identifier of the device, ? the challenge.\nUPDATE pqauth_devices SET skip_second_factor_until = ?\nWHERE user_id = ? AND id = ?\n    AND EXISTS (\n        SELECT 1 FROM pqauth_challenges AS c\n        JOIN pqauth_pending_sign_ins AS p ON p.challenge_id = c.id\n        WHERE c.id = ? AND c.user_id = pqauth_devices.user_id AND c.purpose = 'sign_in_pending'\n            AND c.consumed_at IS NOT NULL AND c.denied_after_sign_in IS NULL\n            AND c.skip_refused = 0\n            AND (p.known_device_id IS NULL OR p.known_device_id = pqauth_devices.id)\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "b6e9ec9bd3f1de9416a22236042ae7aee2ee8df7d30c13e5e9ae1c43d5d000f9"
+}

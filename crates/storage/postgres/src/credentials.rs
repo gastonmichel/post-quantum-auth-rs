@@ -592,8 +592,6 @@ impl CredentialStore for PgStore {
                 return Ok(EmailChangeStep::NotClaimed);
             }
             delete_email_change(&mut *transaction, user).await?;
-            let keep = row.session_id.map(id).transpose()?;
-            let revoked = delete_user_sessions(&mut *transaction, user, keep).await?;
             // CRD-5: a reset link from the old mailbox stops in the same batch.
             expire_user_challenges(
                 &mut *transaction,
@@ -612,6 +610,10 @@ impl CredentialStore for PgStore {
                 now,
             )
             .await?;
+            // The delete comes after the marks, because a cleanup locks a challenge and then
+            // the flow row of the session (PWL-7, STO-9).
+            let keep = row.session_id.map(id).transpose()?;
+            let revoked = delete_user_sessions(&mut *transaction, user, keep).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(EmailChangeStep::Applied {
                 old: row.old_email.map(Email::new),

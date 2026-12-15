@@ -124,6 +124,8 @@ pub enum EventKind {
     SignInLocked,
     /// The key-value store is not available. The instance uses its own counters (STO-8).
     KeyValueUnavailable,
+    /// The application removed the second factors of a user (TFA-4).
+    SecondFactorRemoved,
     /// Wrong answers to second factors stopped second-factor verification for a user
     /// (TFA-7). The kernel also sends the notice `SecondFactorAttempts`.
     SecondFactorLocked,

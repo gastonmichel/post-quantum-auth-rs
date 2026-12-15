@@ -1,12 +1,13 @@
 //! `TwoFactorStore` in memory (TFA-3, TFA-4, TFA-8).
 
+use pqauth_core::challenge::ChallengePurpose;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
 use pqauth_crypto::mac::Tag;
 use pqauth_two_factor::store::{NewRecoveryCode, StoredTotp, TotpStatus, TwoFactorStore};
 use pqauth_types::{Timestamp, UserId};
 
-use super::{MemoryStore, State, ready};
+use super::{MemoryStore, State, deniable, deny, ready};
 
 /// A row of the table `pqauth_recovery_codes`.
 #[derive(Debug)]
@@ -50,6 +51,20 @@ fn replace_codes(
         );
     }
     Ok(())
+}
+
+/// Clears the skips of `user`, and refuses the skip of each sign-in that started (TFA-5).
+fn end_skips(state: &mut State, user: UserId) {
+    let started: Vec<_> = state
+        .challenges
+        .values()
+        .filter(|c| c.user_id == Some(user) && c.purpose == ChallengePurpose::SignInPending)
+        .map(|c| c.id)
+        .collect();
+    state.skip_refused.extend(started);
+    for device in state.devices.values_mut().filter(|d| d.user_id == user) {
+        device.skip_second_factor_until = None;
+    }
 }
 
 fn unused(state: &State, user: UserId) -> u32 {
@@ -119,6 +134,28 @@ impl TwoFactorStore for MemoryStore {
             totp.last_step = Some(step);
             totp.confirmed_at = Some(now);
         }
+        end_skips(&mut state, user);
+        ready(Ok(true))
+    }
+
+    fn import_totp<'a>(
+        &'a self,
+        totp: &'a StoredTotp,
+        codes: &'a [NewRecoveryCode],
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let user = totp.user_id;
+        let mut state = self.lock();
+        if state.live_user(user).is_none() {
+            return ready(Err(StoreError::Deleted));
+        }
+        if active(&state, user) {
+            return ready(Ok(false));
+        }
+        if let Err(error) = replace_codes(&mut state, user, codes) {
+            return ready(Err(error));
+        }
+        state.totp.insert(user, totp.clone());
+        end_skips(&mut state, user);
         ready(Ok(true))
     }
 
@@ -153,6 +190,34 @@ impl TwoFactorStore for MemoryStore {
         let was_active = active(&state, user);
         state.totp.remove(&user);
         state.recovery_codes.retain(|_, row| row.user_id != user);
+        if was_active {
+            end_skips(&mut state, user);
+        }
+        ready(Ok(was_active))
+    }
+
+    fn remove_factors(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        if state.live_user(user).is_none() {
+            return ready(Err(StoreError::Deleted));
+        }
+        let was_active = active(&state, user);
+        state.totp.remove(&user);
+        state.recovery_codes.retain(|_, row| row.user_id != user);
+        if was_active {
+            for challenge in state.challenges.values_mut().filter(|c| {
+                c.user_id == Some(user)
+                    && c.purpose == ChallengePurpose::SignInPending
+                    && deniable(c, now)
+            }) {
+                deny(challenge, now);
+            }
+            end_skips(&mut state, user);
+        }
         ready(Ok(was_active))
     }
 
@@ -165,7 +230,11 @@ impl TwoFactorStore for MemoryStore {
         if !active(&state, user) {
             return ready(Ok(false));
         }
-        ready(replace_codes(&mut state, user, codes).map(|()| true))
+        if let Err(error) = replace_codes(&mut state, user, codes) {
+            return ready(Err(error));
+        }
+        end_skips(&mut state, user);
+        ready(Ok(true))
     }
 
     fn use_recovery_code<'a>(

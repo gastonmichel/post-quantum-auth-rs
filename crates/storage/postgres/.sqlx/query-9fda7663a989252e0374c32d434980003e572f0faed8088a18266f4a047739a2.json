@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Clears the \"skip second factor until\" time of each known device of a user, in the batch of\n-- a change of a factor (TFA-5, STO-3). The devices stay known.\n-- Parameters: $1 the user.\nUPDATE pqauth_devices SET skip_second_factor_until = NULL\nWHERE user_id = $1 AND skip_second_factor_until IS NOT NULL\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9fda7663a989252e0374c32d434980003e572f0faed8088a18266f4a047739a2"
+}

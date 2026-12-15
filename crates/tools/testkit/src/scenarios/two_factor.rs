@@ -227,6 +227,7 @@ impl<S: Store + CredentialStore + TwoFactorStore + Clone> World<S> {
         let input = VerifyChallengeInput {
             method,
             token: None,
+            trust_device: false,
         };
         let body = serde_json::json!({"method": method, "code": code}).to_string();
         let cx = Cx::resolve(&self.auth, browser.caller()).await.unwrap();
@@ -358,6 +359,7 @@ pub async fn tfa_1_scenario_a_deny_ends_the_pending_challenge<
     let input = VerifyChallengeInput {
         method: FactorKind::DeviceConfirmation,
         token: Some(query(&link, "token")),
+        trust_device: false,
     };
     let cx = Cx::resolve(&world.auth, attacker.caller()).await.unwrap();
     let reply = verify_challenge(&cx, confirmation, &input, RawInput { body: b"{}" })

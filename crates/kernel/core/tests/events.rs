@@ -78,6 +78,7 @@ fn verify(world: &World, binding: &str, id: pqauth_types::ChallengeId, code: &[u
     let input = VerifyChallengeInput {
         method: FactorKind::Totp,
         token: None,
+        trust_device: false,
     };
     now_or_never(verify_challenge(&cx, id, &input, RawInput { body: code }))
         .unwrap()

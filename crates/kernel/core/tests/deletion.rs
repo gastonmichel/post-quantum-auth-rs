@@ -889,6 +889,24 @@ mod middle_write {
             self.0.delete_devices(user)
         }
 
+        fn set_device_skip(
+            &self,
+            user: UserId,
+            device: DeviceId,
+            sign_in: ChallengeId,
+            until: Timestamp,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.set_device_skip(user, device, sign_in, until)
+        }
+
+        fn clear_device_skip(
+            &self,
+            user: UserId,
+            device: DeviceId,
+        ) -> BoxFuture<'_, Result<bool, StoreError>> {
+            self.0.clear_device_skip(user, device)
+        }
+
         fn list_devices(
             &self,
             user: UserId,
@@ -948,4 +966,20 @@ mod middle_write {
             self.0.purge_deleted_user(id, before)
         }
     }
+}
+
+#[test]
+fn tfa_4_remove_factors_with_no_feature_for_the_factors_is_not_a_success() {
+    let sink = MemoryEventSink::new();
+    let world = World::with(|builder| builder.event_sink(sink.clone()));
+    let user = world.user(1);
+    let error = now_or_never(world.auth.users().remove_factors(user))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.code(), ErrorCode::Unavailable);
+    assert_eq!(successes(&sink), []);
+    let error = now_or_never(world.auth.users().remove_factors(fixtures::user_id(9)))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.code(), ErrorCode::NotFound);
 }

@@ -116,6 +116,10 @@ pub struct NewRecoveryCode {
 }
 
 /// The repository trait of the two-factor feature (STO-2).
+///
+/// Each batch that changes a factor also ends the skips of the user (TFA-5). The last steps
+/// of the batch clear the "skip second factor until" time of each known device, and refuse
+/// the skip of each second-factor sign-in that started before the change.
 pub trait TwoFactorStore: MaybeSend + MaybeSync {
     /// Finds the TOTP factor of the user `user`. One statement. Gives `None` for a user with
     /// no factor and for a deleted user (STO-19).
@@ -149,6 +153,20 @@ pub trait TwoFactorStore: MaybeSend + MaybeSync {
         codes: &'a [NewRecoveryCode],
     ) -> BoxFuture<'a, Result<bool, StoreError>>;
 
+    /// Writes the active factor `totp` of an import, and the recovery codes `codes` (TFA-3,
+    /// TFA-4). One batch (STO-3).
+    ///
+    /// The batch locks the user first. It replaces a pending factor and the recovery codes of
+    /// the user. Gives `false`, and writes nothing, when the user has an active factor.
+    /// Gives [`StoreError::Deleted`], and writes nothing, for an unknown user and for a
+    /// deleted user (STO-19). Gives [`StoreError::Constraint`], and writes nothing, for a
+    /// duplicate code.
+    fn import_totp<'a>(
+        &'a self,
+        totp: &'a StoredTotp,
+        codes: &'a [NewRecoveryCode],
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
     /// Records `step` as the last accepted step of the active factor `totp` (TFA-3). One
     /// conditional update.
     ///
@@ -166,6 +184,20 @@ pub trait TwoFactorStore: MaybeSend + MaybeSync {
     /// Deletes the TOTP factor of the user `user` and each recovery code of the user (TFA-8).
     /// One batch (STO-3). Gives `true` if the batch deleted an active factor.
     fn delete_totp(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>>;
+
+    /// Removes the second factors of the user `user` for the application (TFA-4): the TOTP
+    /// factor and each recovery code. One batch (STO-3).
+    ///
+    /// The batch locks the user first. If it deleted an active factor, it also writes the
+    /// deny mark on each second-factor sign-in of the user at `now`, also on a sign-in that
+    /// is in progress (SES-11). Gives `true` if the batch deleted an active factor. Gives
+    /// [`StoreError::Deleted`], and writes nothing, for an unknown user and for a deleted
+    /// user (STO-19).
+    fn remove_factors(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
 
     /// Replaces the recovery codes of the user `user` with `codes` (TFA-4). One batch (STO-3).
     ///

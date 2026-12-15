@@ -1,16 +1,18 @@
 //! The cases of `TwoFactorStore`: the TOTP factor and the recovery codes (TFA-3, TFA-4,
 //! TFA-8, STO-14, STO-19).
 
+use pqauth_core::device::{DeviceStore as _, KnownDevice};
+use pqauth_core::store::StoreError;
 use pqauth_core::user::{TableRows, UserStore as _};
 use pqauth_crypto::mac::Tag;
 use pqauth_crypto::seal::Sealed;
 use pqauth_two_factor::store::{
     NewRecoveryCode, StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore,
 };
-use pqauth_types::{EnrollmentId, PrincipalId, RecoveryCodeId, UserId};
+use pqauth_types::{ChallengeId, EnrollmentId, PrincipalId, RecoveryCodeId, Timestamp, UserId};
 
 use super::ConformanceStore;
-use super::fixtures::{at, given_user, user_id};
+use super::fixtures::{at, challenge_id, device, device_id, given_pending, given_user, user_id};
 use super::join::join_all;
 
 /// A pending factor of `user`, created at `at(seconds)`, with a sealed blob of the bytes `n`.
@@ -606,4 +608,274 @@ pub async fn cry_3_count_recovery_codes_with_key_version_counts_the_unused_codes
     assert_eq!(store.count_recovery_codes_with_key_version(3).await, Ok(2));
     case.mark_user_deleted(ada.id, at(25)).await;
     assert_eq!(store.count_recovery_codes_with_key_version(3).await, Ok(2));
+}
+
+/// Writes the device `n` of `user` with a skip, and gives two sign-ins of the user that did
+/// not set a skip: the first is completed, and the second is open (TFA-5).
+async fn given_skip<S: pqauth_core::Store>(store: &S, user: UserId, n: u8) -> [ChallengeId; 2] {
+    store.create_device(&device(n, user)).await.unwrap();
+    let completed = given_pending(store, n, user).await.id;
+    assert_eq!(store.claim_challenge(completed, at(1)).await, Ok(true));
+    [completed, given_pending(store, n + 1, user).await.id]
+}
+
+async fn skip_of<S: pqauth_core::Store>(store: &S, user: UserId) -> Option<Timestamp> {
+    let listed: Vec<KnownDevice> = store.list_devices(user, at(1)).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    listed[0].skip_second_factor_until
+}
+
+/// After a change of a factor of `user`, no device has a skip, and no sign-in that started
+/// before the change can set one. A sign-in that starts later can (TFA-5).
+async fn assert_skips_ended<S: pqauth_core::Store>(
+    store: &S,
+    user: UserId,
+    n: u8,
+    before: [ChallengeId; 2],
+) {
+    assert_eq!(skip_of(store, user).await, None);
+    store.claim_challenge(before[1], at(30)).await.unwrap();
+    let set = |sign_in| store.set_device_skip(user, device_id(n), sign_in, at(400));
+    assert_eq!(set(before[0]).await, Ok(false));
+    assert_eq!(set(before[1]).await, Ok(false));
+    assert_eq!(skip_of(store, user).await, None);
+    let later = given_pending(store, n + 2, user).await.id;
+    store.claim_challenge(later, at(30)).await.unwrap();
+    assert_eq!(set(later).await, Ok(true));
+}
+
+/// TFA-5: each change of a factor clears the skips of the user in its batch. A sign-in that
+/// started before the change cannot set a skip after it. The other users keep their skips.
+pub async fn tfa_5_each_change_of_a_factor_ends_the_skips_of_the_user<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let bob = given_user(store, 9).await;
+    given_active(store, bob.id, 90).await;
+    let other = given_skip(store, bob.id, 40).await;
+
+    // A new factor.
+    let ada = given_user(store, 1).await;
+    let before = given_skip(store, ada.id, 1).await;
+    given_active(store, ada.id, 1).await;
+    assert_skips_ended(store, ada.id, 1, before).await;
+
+    // A new set of recovery codes.
+    let eve = given_user(store, 2).await;
+    given_active(store, eve.id, 10).await;
+    let before = given_skip(store, eve.id, 11).await;
+    let replaced = store.replace_recovery_codes(eve.id, &codes(20, 2)).await;
+    assert_eq!(replaced, Ok(true));
+    assert_skips_ended(store, eve.id, 11, before).await;
+
+    // The removal of the factor.
+    let kim = given_user(store, 3).await;
+    given_active(store, kim.id, 30).await;
+    let before = given_skip(store, kim.id, 21).await;
+    assert_eq!(store.delete_totp(kim.id).await, Ok(true));
+    assert_skips_ended(store, kim.id, 21, before).await;
+
+    assert_eq!(skip_of(store, bob.id).await, Some(at(300)));
+    assert_eq!(
+        store
+            .set_device_skip(bob.id, device_id(40), other[0], at(400))
+            .await,
+        Ok(true)
+    );
+    assert_eq!(challenge_id(40), other[0]);
+}
+
+/// TFA-5: a call that changes no factor keeps the skips of the user.
+pub async fn tfa_5_a_call_that_changes_no_factor_keeps_the_skips<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let [completed, _] = given_skip(store, ada.id, 1).await;
+    let row = pending(ada.id, 1, 0);
+    assert_eq!(store.write_pending_totp(&row).await, Ok(true));
+    assert_eq!(
+        store.activate_totp(&row, 100, at(600), at(0), &[]).await,
+        Ok(false)
+    );
+    assert_eq!(
+        store.replace_recovery_codes(ada.id, &codes(1, 2)).await,
+        Ok(false)
+    );
+    assert_eq!(store.delete_totp(ada.id).await, Ok(false));
+    assert_eq!(skip_of(store, ada.id).await, Some(at(300)));
+    assert_eq!(
+        store
+            .set_device_skip(ada.id, device_id(1), completed, at(400))
+            .await,
+        Ok(true)
+    );
+}
+
+/// Gives the deny mark of the challenge `id`, and if a caller or a deny consumed it.
+async fn mark_of<S: pqauth_core::Store>(store: &S, id: ChallengeId) -> (Option<bool>, bool) {
+    let found = store.find_pending_sign_in(id).await.unwrap();
+    let (challenge, _) = found.unwrap();
+    (
+        challenge.denied_after_sign_in,
+        challenge.consumed_at.is_some(),
+    )
+}
+
+/// TFA-4, TFA-5, SES-11: the removal by the application deletes the factor and the recovery
+/// codes. It ends each second-factor sign-in of the user, also one that is in progress, and
+/// each skip. The other users keep their rows.
+pub async fn tfa_4_remove_factors_deletes_the_factors_and_ends_the_sign_ins_and_the_skips<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    given_active(store, ada.id, 1).await;
+    given_active(store, bob.id, 20).await;
+    let of_ada = given_skip(store, ada.id, 1).await;
+    let of_bob = given_skip(store, bob.id, 11).await;
+
+    assert_eq!(store.remove_factors(ada.id, at(30)).await, Ok(true));
+    assert_eq!(store.find_totp(ada.id).await, Ok(None));
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(0));
+    assert_eq!(mark_of(store, of_ada[0]).await, (Some(true), true));
+    assert_eq!(mark_of(store, of_ada[1]).await, (Some(false), true));
+    assert_skips_ended(store, ada.id, 1, of_ada).await;
+
+    assert!(store.find_totp(bob.id).await.unwrap().is_some());
+    assert_eq!(store.count_recovery_codes(bob.id).await, Ok(3));
+    assert_eq!(mark_of(store, of_bob[0]).await, (None, true));
+    assert_eq!(mark_of(store, of_bob[1]).await, (None, false));
+    assert_eq!(skip_of(store, bob.id).await, Some(at(300)));
+    assert_eq!(store.remove_factors(ada.id, at(31)).await, Ok(false));
+}
+
+/// TFA-4: for a user with no active factor, the removal deletes only a pending enrollment.
+pub async fn tfa_4_remove_factors_with_no_active_factor_ends_no_sign_in<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let [_, open] = given_skip(store, ada.id, 1).await;
+    let row = pending(ada.id, 1, 0);
+    assert_eq!(store.write_pending_totp(&row).await, Ok(true));
+    assert_eq!(store.remove_factors(ada.id, at(30)).await, Ok(false));
+    assert_eq!(store.find_totp(ada.id).await, Ok(None));
+    assert_eq!(mark_of(store, open).await, (None, false));
+    assert_eq!(skip_of(store, ada.id).await, Some(at(300)));
+}
+
+/// TFA-4, STO-19: the removal does not change the rows of a deleted user. An unknown user
+/// gives the same error.
+pub async fn sto_19_remove_factors_refuses_a_deleted_and_an_unknown_user<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    given_active(store, ada.id, 1).await;
+    case.mark_user_deleted(ada.id, at(20)).await;
+    for user in [ada.id, user_id(2)] {
+        assert_eq!(
+            store.remove_factors(user, at(30)).await,
+            Err(StoreError::Deleted)
+        );
+    }
+    assert_eq!(store.restore_user(ada.id).await, Ok(true));
+    assert!(store.find_totp(ada.id).await.unwrap().is_some());
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(3));
+}
+
+/// An imported factor of `user`: active from `at(40)`, with the secret bytes `n`.
+fn imported(user: UserId, n: u8) -> StoredTotp {
+    StoredTotp {
+        status: TotpStatus::Active,
+        confirmed_at: Some(at(40)),
+        ..pending(user, n, 40)
+    }
+}
+
+/// TFA-3, TFA-4, TFA-5: an import writes an active factor and the recovery codes. It replaces
+/// a pending enrollment, and it ends the skips. It does not change an active factor.
+pub async fn tfa_3_import_totp_writes_an_active_factor_one_time<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let before = given_skip(store, ada.id, 1).await;
+    assert_eq!(
+        store.write_pending_totp(&pending(ada.id, 1, 0)).await,
+        Ok(true)
+    );
+    let row = imported(ada.id, 2);
+    assert_eq!(store.import_totp(&row, &codes(1, 3)).await, Ok(true));
+    assert_eq!(store.find_totp(ada.id).await, Ok(Some(row.clone())));
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(3));
+    assert_skips_ended(store, ada.id, 1, before).await;
+
+    let second = imported(ada.id, 3);
+    assert_eq!(store.import_totp(&second, &codes(10, 2)).await, Ok(false));
+    assert_eq!(store.find_totp(ada.id).await, Ok(Some(row.clone())));
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(3));
+    // The skip of the sign-in after the first import stays.
+    assert_eq!(skip_of(store, ada.id).await, Some(at(400)));
+    assert_eq!(store.accept_totp_step(&row, 1).await, Ok(true));
+}
+
+/// TFA-3, STO-3, STO-19: an import for a deleted or an unknown user, and an import with a
+/// duplicate code, write nothing.
+pub async fn tfa_3_import_totp_that_fails_writes_nothing<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let mut duplicate = codes(1, 2);
+    duplicate[1].mac = duplicate[0].mac;
+    let row = imported(ada.id, 1);
+    assert_eq!(
+        store.import_totp(&row, &duplicate).await,
+        Err(StoreError::Constraint)
+    );
+    assert_eq!(store.find_totp(ada.id).await, Ok(None));
+    case.mark_user_deleted(ada.id, at(20)).await;
+    for user in [ada.id, user_id(2)] {
+        assert_eq!(
+            store.import_totp(&imported(user, 1), &codes(1, 2)).await,
+            Err(StoreError::Deleted)
+        );
+    }
+    assert_eq!(store.count_totp_with_key_version(7).await, Ok(0));
+}
+
+/// TFA-3: two imports for one user at the same time give one success and one set of codes.
+pub async fn tfa_3_concurrent_imports_give_one_success<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let rows: Vec<_> = (0..4).map(|n| imported(ada.id, n + 1)).collect();
+    let sets: Vec<_> = (0..4).map(|n| codes(1 + n * 10, 3)).collect();
+    let imports = rows
+        .iter()
+        .zip(&sets)
+        .map(|(row, set)| store.import_totp(row, set))
+        .collect();
+    let results = join_all(imports).await;
+    let wins = results.iter().filter(|result| **result == Ok(true)).count();
+    assert_eq!(wins, 1, "{results:?}");
+    assert_eq!(results.iter().filter(|r| **r == Ok(false)).count(), 3);
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(3));
 }

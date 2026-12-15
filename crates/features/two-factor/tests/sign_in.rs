@@ -598,6 +598,7 @@ fn tfa_4_pwl_1_the_debug_form_of_a_verify_request_does_not_show_the_recovery_cod
     let input = VerifyChallengeInput {
         method: FactorKind::RecoveryCode,
         token: None,
+        trust_device: false,
     };
     let reply = now_or_never(verify_challenge(&cx, id, &input, request)).unwrap();
     assert!(reply.is_ok());

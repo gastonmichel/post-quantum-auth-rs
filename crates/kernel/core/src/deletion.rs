@@ -1,5 +1,6 @@
 //! The soft delete, the restore and the purge of a user (STO-19, CRD-10), and the email
-//! change by the application (CRD-6).
+//! change by the application (CRD-6), and the removal of the second factors by the
+//! application (TFA-4).
 //!
 //! These are server-side functions. pqauth has no route that a user can call to
 //! delete the account. The application calls a function when all of its own
@@ -189,6 +190,46 @@ impl Users<'_> {
             Err(error) => return Err(AuthError::from(error).into()),
         }
         emit(&cx, &KernelEvent::UserPurged(plan.user)).await;
+        Ok(())
+    }
+
+    /// Removes the second factors of the user `user` (TFA-4).
+    ///
+    /// Call this function when the user lost the authenticator and all recovery codes, and
+    /// the application verified the user by its own means. The feature of the factors removes
+    /// them in one batch. The batch also ends each pending second-factor sign-in of the user
+    /// and each "do not ask again on this device" (TFA-5). The current sessions stay. Then
+    /// the kernel records the audit event `second_factor_removed`, and the feature sends the
+    /// `SecondFactorChanged` notice to the verified address of the user.
+    ///
+    /// # Errors
+    ///
+    /// Returns `not_found` for an unknown or a deleted user and for a user with no active
+    /// second factor, `unavailable` if no feature with second factors is in the builder, or an
+    /// internal error.
+    pub async fn remove_factors(&self, user: UserId) -> Result<(), AuthError> {
+        let cx = Cx::system(self.auth);
+        let Some(found) = self.auth.store().find_user(user).await? else {
+            return Err(AuthError::new(ErrorCode::NotFound));
+        };
+        let removals = self.auth.contracts().second_factor_removals();
+        if removals.is_empty() {
+            // TFA-4: with no feature that removes a factor, the call must not be a success.
+            return Err(AuthError::new(ErrorCode::Unavailable)
+                .with_detail("No feature with second factors is in the builder."));
+        }
+        let mut removed = false;
+        for removal in removals {
+            removed |= removal.remove_factors(&cx, &found).await?;
+        }
+        if !removed {
+            return Err(AuthError::new(ErrorCode::NotFound));
+        }
+        record(
+            &cx,
+            Event::new(EventKind::SecondFactorRemoved, Outcome::Success).subject(user),
+        )
+        .await;
         Ok(())
     }
 

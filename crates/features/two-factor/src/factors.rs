@@ -5,11 +5,15 @@
 use std::sync::Arc;
 
 use pqauth_core::contracts::{
-    Authenticated, FactorKind, FactorVerifier, GateDecision, SecondFactorStatus, SignInGate,
+    Authenticated, FactorKind, FactorVerifier, GateDecision, SecondFactorRemoval,
+    SecondFactorStatus, SignInGate,
 };
 use pqauth_core::feature::RawInput;
-use pqauth_core::mail::{OutboundEmail, RecoveryCodeUsed};
+use pqauth_core::mail::{OutboundEmail, RecoveryCodeUsed, SecondFactorChange};
 use pqauth_core::ports::BoxFuture;
+use pqauth_core::sign_in::skips_second_factor;
+use pqauth_core::store::StoreError;
+use pqauth_core::user::User;
 use pqauth_core::{Auth, AuthError, Cx, ErrorCode};
 use pqauth_crypto::mac::{self, MacPurpose, Tag};
 use pqauth_crypto::seal::{self, SealPurpose};
@@ -17,11 +21,13 @@ use pqauth_types::{ChallengeId, MessageId, RecoveryCodeId, Secret, Timestamp, Us
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
+use crate::manage::notice_after_change;
 use crate::store::{NewRecoveryCode, StoredTotp, TotpStatus, TwoFactorStore};
 use crate::support::{SecretText, internal, new_id, now, request_data, send_mail};
 use crate::{recovery, totp};
 
-/// The gate: a user with an active factor must answer a TOTP code or a recovery code (TFA-1).
+/// The gate: a user with an active factor must answer a TOTP code or a recovery code (TFA-1),
+/// but not on a known device that skips the second factor (TFA-5).
 pub(crate) struct Gate {
     pub(crate) store: Arc<dyn TwoFactorStore>,
 }
@@ -29,11 +35,14 @@ pub(crate) struct Gate {
 impl SignInGate for Gate {
     fn check<'a>(
         &'a self,
-        _cx: &'a Cx<'a>,
+        cx: &'a Cx<'a>,
         attempt: &'a Authenticated,
     ) -> BoxFuture<'a, Result<GateDecision, AuthError>> {
         Box::pin(async move {
-            if active(self.store.as_ref(), attempt.user_id).await? {
+            // TFA-5: a device with a valid skip signs in with the first factor only.
+            if active(self.store.as_ref(), attempt.user_id).await?
+                && !skips_second_factor(cx, attempt.user_id).await?
+            {
                 Ok(GateDecision::Challenge(vec![
                     FactorKind::Totp,
                     FactorKind::RecoveryCode,
@@ -138,6 +147,33 @@ impl SecondFactorStatus for Status {
         user: UserId,
     ) -> BoxFuture<'a, Result<bool, AuthError>> {
         Box::pin(async move { active(self.store.as_ref(), user).await })
+    }
+}
+
+/// The removal of the factors by the application (TFA-4).
+pub(crate) struct Removal {
+    pub(crate) store: Arc<dyn TwoFactorStore>,
+}
+
+impl SecondFactorRemoval for Removal {
+    fn remove_factors<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: &'a User,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async move {
+            let at = now(cx.auth())?;
+            match self.store.remove_factors(user.id, at).await {
+                Ok(true) => {
+                    notice_after_change(cx, user, SecondFactorChange::Removed);
+                    Ok(true)
+                }
+                Ok(false) => Ok(false),
+                // STO-19: a deletion of the user won the race.
+                Err(StoreError::Deleted) => Err(AuthError::new(ErrorCode::NotFound)),
+                Err(error) => Err(error.into()),
+            }
+        })
     }
 }
 

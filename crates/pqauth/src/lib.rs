@@ -252,4 +252,6 @@ pub mod prelude {
     pub use crate::TwoFactorExt;
     #[cfg(feature = "oauth-client")]
     pub use crate::oauth_client::ProviderTokens;
+    #[cfg(feature = "two-factor")]
+    pub use crate::two_factor::TotpImport;
 }

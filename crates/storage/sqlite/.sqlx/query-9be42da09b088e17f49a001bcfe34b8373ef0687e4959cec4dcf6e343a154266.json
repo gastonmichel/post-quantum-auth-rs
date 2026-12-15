@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Marks each second-factor challenge of a user as denied (TFA-4, SES-11). The batch of\n-- remove_factors runs it after the deletion of the factor. Thus no sign-in with the old\n-- factor completes after the removal.\n-- The rules are the rules of challenge_deny.sql, with one difference: a claimed challenge\n-- also gets the mark after its expiry. Its sign-in can still be in progress.\n-- Parameters: ? the time now, ? the user, ? the time now.\nUPDATE pqauth_challenges\nSET denied_after_sign_in = COALESCE(denied_after_sign_in, consumed_at IS NOT NULL),\n    consumed_at = COALESCE(consumed_at, ?)\nWHERE user_id = ?\n    AND purpose = 'sign_in_pending'\n    AND (expires_at > ? OR consumed_at IS NOT NULL)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "9be42da09b088e17f49a001bcfe34b8373ef0687e4959cec4dcf6e343a154266"
+}
