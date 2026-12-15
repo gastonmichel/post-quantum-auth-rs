@@ -55,6 +55,11 @@ impl World {
 
     /// Writes a user with a session for [`TOKEN`], and gives the session that the kernel resolves.
     fn session(&self) -> ResolvedSession {
+        self.session_with(false)
+    }
+
+    /// Does the work of [`World::session`]. `persistent` tells if the session is persistent (SES-2).
+    fn session_with(&self, persistent: bool) -> ResolvedSession {
         let now = Self::start();
         let user = fixtures::user_id(1);
         self.ports.store.insert_user(User {
@@ -78,7 +83,7 @@ impl World {
                 assurance: 1,
                 fresh_assurance: 1,
                 classical: false,
-                persistent: false,
+                persistent,
                 ip: None,
                 user_agent: None,
             },
@@ -794,4 +799,117 @@ fn adp_1_the_middleware_gives_the_error_of_the_inner_service_after_the_session_c
         panic!("the middleware changed the error of the inner service")
     };
     assert_eq!(error.as_response_error().status_code().as_u16(), 503);
+}
+
+/// Gives the status, the headers (sorted) and the body of an `Err` that reaches the top level of actix-web.
+///
+/// The HTTP/1 dispatcher of actix-web makes the response with the same conversion.
+fn top_level(error: actix_web::Error) -> Reply {
+    let response: actix_web::HttpResponse =
+        actix_web::dev::Response::<actix_web::body::BoxBody>::from(error).into();
+    let mut headers: Vec<(String, String)> = response
+        .headers()
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_owned()))
+        .collect();
+    headers.sort();
+    let status = response.status().as_u16();
+    let body = now_or_never(actix_web::body::to_bytes(response.into_body()))
+        .unwrap()
+        .unwrap();
+    (status, headers, body.to_vec())
+}
+
+/// Sends `request` through the session middleware to an inner service that gives `Err(error())`.
+fn inner_error(
+    world: &World,
+    request: TestRequest,
+    error: impl Fn() -> actix_web::Error + Clone + 'static,
+) -> Reply {
+    let app = App::new()
+        .wrap_fn(move |_, _| {
+            core::future::ready(Err::<actix_web::dev::ServiceResponse, _>(error()))
+        })
+        .wrap(pqauth_actix::middleware(world.service.clone()));
+    let app = now_or_never(test::init_service(app)).unwrap();
+    let result = now_or_never(test::try_call_service(&app, request.to_request())).unwrap();
+    match result {
+        Ok(_) => panic!("the inner service gives an error"),
+        Err(error) => top_level(error),
+    }
+}
+
+/// Removes the `Set-Cookie` headers of `reply`.
+fn without_set_cookies(mut reply: Reply) -> Reply {
+    reply.1.retain(|(name, _)| name != "set-cookie");
+    reply
+}
+
+/// The error of the inner service in the tests of [`inner_error`].
+fn unavailable() -> actix_web::Error {
+    actix_web::error::ErrorServiceUnavailable("inner")
+}
+
+#[test]
+fn ses_1_the_middleware_clears_a_stale_session_cookie_also_when_the_inner_service_gives_an_error() {
+    let world = World::new(ClientAddressSource::Socket);
+    // The cookie gives no session.
+    let reply = inner_error(&world, with_cookie("/optional"), unavailable);
+    assert_eq!((reply.0, reply.2.as_slice()), (503, b"inner".as_slice()));
+    let cookies = set_cookies(&reply);
+    assert_eq!(cookies.len(), 1, "{reply:?}");
+    assert!(cookies[0].starts_with("__Host-pqauth.session=;"));
+    assert!(cookies[0].contains("Max-Age=0"));
+    assert_eq!(without_set_cookies(reply), top_level(unavailable()));
+}
+
+#[test]
+fn ses_2_the_middleware_sets_the_cookie_of_an_extended_session_also_when_the_inner_service_gives_an_error()
+ {
+    // The touch interval is 5 minutes: after 6 minutes, a request extends the session.
+    let extended = || {
+        let world = World::new(ClientAddressSource::Socket);
+        world.session_with(true);
+        world.advance(Duration::from_mins(6));
+        world
+    };
+    let normal = send!(with_middleware(&extended()), with_cookie("/optional"));
+    let expected = set_cookies(&normal);
+    assert_eq!((normal.0, expected.len()), (200, 1));
+    assert!(expected[0].starts_with(&format!("__Host-pqauth.session={TOKEN};")));
+    let reply = inner_error(&extended(), with_cookie("/optional"), unavailable);
+    assert_eq!((reply.0, reply.2.as_slice()), (503, b"inner".as_slice()));
+    assert_eq!(set_cookies(&reply), expected);
+    assert_eq!(without_set_cookies(reply), top_level(unavailable()));
+}
+
+#[test]
+fn ses_2_the_middleware_does_not_change_the_session_cookie_that_an_error_of_the_inner_service_sets()
+{
+    let error = || {
+        let response = actix_web::HttpResponse::ServiceUnavailable()
+            .append_header((
+                "set-cookie",
+                "__Host-pqauth.session=pqs_new; Path=/; Secure",
+            ))
+            .body("inner");
+        actix_web::error::InternalError::from_response("inner", response).into()
+    };
+    let world = World::new(ClientAddressSource::Socket);
+    let reply = inner_error(&world, with_cookie("/optional"), error);
+    assert_eq!((reply.0, reply.2.as_slice()), (503, b"inner".as_slice()));
+    assert_eq!(
+        set_cookies(&reply),
+        vec!["__Host-pqauth.session=pqs_new; Path=/; Secure"]
+    );
+}
+
+#[test]
+fn adp_1_with_no_cookie_of_the_layer_an_error_of_the_inner_service_gives_the_response_of_actix() {
+    let world = World::new(ClientAddressSource::Socket);
+    // The request has no session cookie: the layer gives no `Set-Cookie`.
+    let reply = inner_error(&world, request("/optional"), unavailable);
+    assert_eq!((reply.0, reply.2.as_slice()), (503, b"inner".as_slice()));
+    assert!(set_cookies(&reply).is_empty());
+    assert_eq!(reply, top_level(unavailable()));
 }

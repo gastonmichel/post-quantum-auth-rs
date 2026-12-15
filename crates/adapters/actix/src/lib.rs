@@ -34,7 +34,9 @@
 //! middleware of [`middleware`] puts in the request extensions (ADP-1). If the
 //! extensions contain no session, the request has no session. If the request
 //! failed the cross-site check of the middleware, `Session` and `Fresh` give
-//! the problem `origin_not_allowed`.
+//! the problem `origin_not_allowed`. `Session` and `OptionalSession` also give
+//! the stored session if the app data has no `web::Data<AuthService>`, because
+//! the middleware examined it.
 //!
 //! The adapter writes and parses no cookie itself. `pqauth-http` writes the
 //! `Set-Cookie` headers, and the adapter copies them (DEP-2).
@@ -366,6 +368,8 @@ impl FromRequest for ClientAddress {
 ///   document of a route, and it does not call the route.
 /// - It sets the session cookie of an extended session again, or it clears a
 ///   stale session cookie. A session cookie that the route sets stays.
+/// - If the inner service gives an error, the error stays the same. The
+///   response that actix-web makes from it also gets this session cookie.
 /// - It removes each session and each cross-site refusal that an outer
 ///   middleware put in the request extensions before it stores its result.
 /// - If it cannot convert the request to the `http` types, it gives the
@@ -458,9 +462,22 @@ where
             if let Some(refused) = head.extensions.get::<OriginRefused>() {
                 request.extensions_mut().insert(*refused);
             }
-            let mut response = inner.call(request).await?;
-            add_cookies(response.headers_mut(), &head.headers);
-            Ok(response.map_into_left_body())
+            match inner.call(request).await {
+                Ok(mut response) => {
+                    add_cookies(response.headers_mut(), &head.headers);
+                    Ok(response.map_into_left_body())
+                }
+                Err(mut error) => {
+                    // The error does not give the request back, and a clone of the request
+                    // causes a panic in the router. Thus the error stays an error, and
+                    // actix-web adds the cookies when it makes the response.
+                    error.add_response_mapper(move |mut response| {
+                        add_cookies(response.headers_mut(), &head.headers);
+                        response
+                    });
+                    Err(error)
+                }
+            }
         })
     }
 }
