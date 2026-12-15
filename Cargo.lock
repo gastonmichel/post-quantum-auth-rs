@@ -1251,6 +1251,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqauth-mail-resend"
+version = "0.0.0"
+dependencies = [
+ "pqauth-core",
+ "pqauth-mail",
+ "pqauth-testkit",
+ "pqauth-types",
+ "serde_json",
+]
+
+[[package]]
 name = "pqauth-passwordless"
 version = "0.0.0"
 dependencies = [
