@@ -543,11 +543,11 @@ fn api_10_pwl_1_the_email_sign_in_completion_declares_each_error_that_it_gives()
     );
     problems.push(problem(&new.open_link(&closed, &new_token)));
     // A different account takes the address after the request.
-    let mut taken = Browser::default();
-    ask(&world, &mut taken, "user2@example.com");
-    let taken_token = world.link_token();
+    let mut second = Browser::default();
+    ask(&world, &mut second, "user2@example.com");
+    let second_token = world.link_token();
     world.user(2);
-    problems.push(problem(&taken.open_link(&world, &taken_token)));
+    problems.push(problem(&second.open_link(&world, &second_token)));
     // ARC-7: the requests of the token class in one minute, until the limit applies.
     let limited = (0..40)
         .map(|_| problem(&browser.open_link(&world, &token)))

@@ -1,4 +1,5 @@
 //! The committed `openapi.json` is the document that the route table gives (API-10, QA-6).
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 #[test]
 fn api_10_the_committed_openapi_json_is_the_generated_document() {
