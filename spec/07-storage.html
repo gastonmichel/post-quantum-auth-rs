@@ -294,7 +294,7 @@ impl SessionStore for PgStore {
   <div class="scroll"><table>
   <thead><tr><th>Owner</th><th>Table</th><th>Columns after <code>challenge_id</code></th></tr></thead>
   <tbody>
-  <tr><td>kernel</td><td><code>pqauth_pending_sign_ins</code></td><td>The first method, its strength and its time, the <code>persistent</code> flag, the known device (nullable), and the digest of the binding secret (<a href="06-http-api.html#API-7">API-7</a>). The pending second factor and the device confirmation use this table.</td></tr>
+  <tr><td>kernel</td><td><code>pqauth_pending_sign_ins</code></td><td>The first method, its strength and its time, the <code>persistent</code> flag, the known device (nullable), and the digest of the binding secret (<a href="06-http-api.html#API-7">API-7</a>). Also the identity at the provider (nullable, <a href="features/sessions.html#SES-12">SES-12</a>). The pending second factor and the device confirmation use this table.</td></tr>
   <tr><td>credentials</td><td><code>pqauth_pending_sign_ups</code></td><td>The address, the name (nullable), and the digest of the invitation token (nullable)</td></tr>
   <tr><td>credentials</td><td><code>pqauth_pending_email_changes</code></td><td>The new address and its normalized form</td></tr>
   <tr><td>passwordless</td><td><code>pqauth_pending_email_sign_ins</code></td><td>The address, and the name (nullable) for a new user</td></tr>
@@ -326,6 +326,7 @@ impl SessionStore for PgStore {
   <p><strong>What the cascade gives.</strong> A usual deletion is a soft delete and removes no user row (<a href="#STO-19">STO-19</a>). When pqauth purges a user, it deletes the user row, and the database removes the rows of that user in each table. This includes the tables of a feature that is not in the build but has tables in the database. The earlier draft removed these rows with a list of deletes in one batch (<a href="features/credentials.html#CRD-10">CRD-10</a>).</p>
   <p><strong>What the cascade does not replace.</strong> A feature examines its own rules before a delete. For example, the organizations feature refuses to remove the last owner (<a href="features/organizations.html#ORG-4">ORG-4</a>).</p>
   <p><strong>A reference between two features</strong> (decided on 2026-12-08, changed on 2026-12-12). Sometimes a row of one feature must reference a row of a different feature, and neither crate depends on the other. If the row that it references is an owner, the column references <code>pqauth_principals</code>, which is a kernel table (<a href="#STO-20">STO-20</a>). The key of an organization is the example (<a href="features/tokens.html#AKY-3">AKY-3</a>). In all other cases, a third crate that depends on the two owns that table. No migration depends on a pair of features.</p>
+  <p>There is one exception (decided on 2026-12-15). The column <code>identity_id</code> of <code>pqauth_pending_sign_ins</code> has no foreign key, because the kernel cannot reference a table of a feature (<a href="#STO-6">STO-6</a>). A row with an identity that is gone is valid.</p>
   <p class="alt"><b>Rejected</b> References that only the code examines, as the generic adapter of upstream permits. For an actor column: <code>RESTRICT</code>, <code>CASCADE</code>, and a different action for each column.</p>
 </article>
 

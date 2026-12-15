@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use pqauth_types::{ChallengeId, PrincipalKind, Secret, SessionId, UserId};
+use pqauth_types::{ChallengeId, IdentityId, PrincipalKind, Secret, SessionId, UserId};
 
 pub use crate::bearer::{
     API_KEY_PREFIX, ActiveKeys, Bearer, KeyOwner, KeyOwnerPolicy, active_key_count,
@@ -119,9 +119,29 @@ pub trait SessionEnricher: MaybeSend + MaybeSync {
 /// The credentials feature and each feature that holds a first factor
 /// register this contract. The kernel calls it before it sends the reset
 /// link. If it fails, the deny fails, and the client can send it again.
+/// A deny of a sign-in through a provider calls [`IdentityUnlink`] in place of this contract.
 pub trait CredentialLock: MaybeSend + MaybeSync {
     /// Makes the first factors of `user` that this feature holds unusable until a reset.
     fn lock<'a>(&'a self, cx: &'a Cx<'a>, user: UserId) -> BoxFuture<'a, Result<(), AuthError>>;
+}
+
+/// The unlink of one identity at a provider, after the user denies a sign-in through this
+/// provider (ARC-5, SES-12).
+///
+/// The feature that holds the identities registers this contract. The kernel calls it in place
+/// of each [`CredentialLock`]. If it fails, the deny fails, and the client can send it again.
+pub trait IdentityUnlink: MaybeSend + MaybeSync {
+    /// Unlinks `identity` from `user`, also if it is the last sign-in method of the user, and
+    /// sends the notice of the change.
+    ///
+    /// If the identity is gone or belongs to a different user, the function changes nothing,
+    /// sends nothing and gives no error. Thus the kernel can call it again.
+    fn unlink<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+        identity: IdentityId,
+    ) -> BoxFuture<'a, Result<(), AuthError>>;
 }
 
 /// The value "the user has a second factor" that a feature gives to the kernel (TFA-8).
@@ -269,6 +289,15 @@ pub struct Authenticated {
     pub strength: Strength,
     /// `false` for "do not remember me" (SES-2).
     pub persistent: bool,
+    /// `true` if this sign-in through a provider created the account (SES-12). The default is
+    /// `false`.
+    pub new_account: bool,
+    /// `true` if the answer of the provider came in a cross-site form, which has no
+    /// known-device cookie (SES-12). The default is `false`.
+    pub cross_site: bool,
+    /// The identity at the provider that the sign-in used (SES-12). The default is `None`. A
+    /// deny of the sign-in unlinks it.
+    pub identity: Option<IdentityId>,
 }
 
 impl Authenticated {
@@ -280,6 +309,9 @@ impl Authenticated {
             method: AuthMethod::Password,
             strength: Strength::Symmetric,
             persistent: true,
+            new_account: false,
+            cross_site: false,
+            identity: None,
         }
     }
 
@@ -295,6 +327,30 @@ impl Authenticated {
     #[must_use]
     pub fn persistent(mut self, persistent: bool) -> Self {
         self.persistent = persistent;
+        self
+    }
+
+    /// Tells the kernel if this sign-in through a provider created the account (SES-12).
+    ///
+    /// Such a sign-in is exempt from the device confirmation. Set `true` only if this same
+    /// request wrote the user. A link to an account that exists is not a new account.
+    #[must_use]
+    pub fn new_account(mut self, new_account: bool) -> Self {
+        self.new_account = new_account;
+        self
+    }
+
+    /// Tells the kernel if the answer of the provider came in a cross-site form (SES-12).
+    #[must_use]
+    pub fn cross_site(mut self, cross_site: bool) -> Self {
+        self.cross_site = cross_site;
+        self
+    }
+
+    /// Tells the kernel which identity at the provider this sign-in used (SES-12).
+    #[must_use]
+    pub fn identity(mut self, identity: IdentityId) -> Self {
+        self.identity = Some(identity);
         self
     }
 }
@@ -314,6 +370,25 @@ pub enum FactorKind {
     Passkey,
     /// The token of the link that confirms an unknown browser (SES-10). The kernel verifies it.
     DeviceConfirmation,
+    /// The same-site request that completes a sign-in through a provider that answers with a
+    /// cross-site form (SES-12). It is not a second factor, and a gate cannot ask for it. The
+    /// kernel completes it, with no verifier.
+    ProviderSignIn,
+}
+
+impl FactorKind {
+    /// Gives the stable name of the kind. It is the form of the API (API-7).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Totp => "totp",
+            Self::RecoveryCode => "recovery_code",
+            Self::EmailCode => "email_code",
+            Self::Passkey => "passkey",
+            Self::DeviceConfirmation => "device_confirmation",
+            Self::ProviderSignIn => "provider_sign_in",
+        }
+    }
 }
 
 impl Describe for FactorKind {
@@ -341,7 +416,8 @@ pub enum KernelEvent {
     /// The password of a user changed.
     PasswordChanged(UserId),
     /// The user said "this was not me" for a sign-in on an unknown browser.
-    /// A different person knows the password (SES-11). This is a security event.
+    /// A different person knows the password (SES-11) or controls an account of the user at a
+    /// provider (SES-12). This is a security event.
     SignInDenied(UserId),
 }
 
@@ -383,6 +459,7 @@ pub struct Contracts {
     credential_resolvers: Vec<Arc<dyn CredentialResolver>>,
     session_enrichers: Vec<Arc<dyn SessionEnricher>>,
     credential_locks: Vec<Arc<dyn CredentialLock>>,
+    identity_unlinks: Vec<Arc<dyn IdentityUnlink>>,
     listeners: Vec<Arc<dyn Listener>>,
     second_factor_statuses: Vec<Arc<dyn SecondFactorStatus>>,
     key_uses: Vec<Arc<dyn KeyUse>>,
@@ -466,6 +543,17 @@ impl Contracts {
     #[must_use]
     pub fn listeners(&self) -> &[Arc<dyn Listener>] {
         &self.listeners
+    }
+
+    /// Registers the unlink of an identity at a provider (SES-12).
+    pub fn identity_unlink(&mut self, unlink: Arc<dyn IdentityUnlink>) {
+        self.identity_unlinks.push(unlink);
+    }
+
+    /// Gives the unlinks of an identity, in the sequence of registration.
+    #[must_use]
+    pub fn identity_unlinks(&self) -> &[Arc<dyn IdentityUnlink>] {
+        &self.identity_unlinks
     }
 
     /// Registers the value "the user has a second factor" of a feature (TFA-8).

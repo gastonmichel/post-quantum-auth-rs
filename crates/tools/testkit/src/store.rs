@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore, PendingSignIn};
+use pqauth_core::contracts::FactorKind;
 use pqauth_core::device::{DeviceStore, KnownDevice};
 use pqauth_core::maintenance::MaintenanceStore;
 use pqauth_core::ports::BoxFuture;
@@ -1557,14 +1558,22 @@ impl ChallengeStore for MemoryStore {
         user: UserId,
         now: Timestamp,
     ) -> BoxFuture<'_, Result<(), StoreError>> {
-        let mut state = self.lock();
+        let state = &mut *self.lock();
+        let pending = &state.pending;
+        // SES-12: a provider sign-in that waits for its same-site request.
+        let of_provider = |c: &Challenge| {
+            c.purpose == ChallengePurpose::SignInPending
+                && pending
+                    .get(&c.id)
+                    .is_some_and(|row| row.factors == [FactorKind::ProviderSignIn])
+        };
         for challenge in state.challenges.values_mut().filter(|c| {
             c.user_id == Some(user)
                 && deniable(c, now)
-                && matches!(
+                && (matches!(
                     c.purpose,
                     ChallengePurpose::EmailSignIn | ChallengePurpose::StepUp
-                )
+                ) || of_provider(c))
         }) {
             deny(challenge, now);
         }
@@ -1913,6 +1922,7 @@ mod tests {
             known_device: None,
             binding_digest: TokenDigest::from_bytes([7; 32]),
             factors: vec![pqauth_core::contracts::FactorKind::Totp],
+            identity: None,
         }
     }
 

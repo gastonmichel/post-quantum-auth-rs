@@ -102,6 +102,7 @@ async fn given_sign_in(store: &PgStore) -> ChallengeId {
         known_device: None,
         binding_digest: TokenDigest::from_bytes([3; 32]),
         factors: vec![FactorKind::Totp],
+        identity: None,
     };
     store
         .create_pending_sign_in(&sign_in, &pending)

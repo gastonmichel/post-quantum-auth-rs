@@ -107,6 +107,7 @@
     <li>If the application makes the period shorter, the skips that exist keep their end time. If the application removes the option, the skips have no effect.</li>
     <li>The device list shows <code>skip_second_factor_until</code>, and the two-factor status shows <code>trusted_devices</code>. To clear a device with no skip gives <code>not_found</code>.</li>
   </ul>
+  <p>In the rule for <code>skip_refused</code>, the sign-in starts when the server asks for the second factor (decided on 2026-12-15). A confirmation of the device or a <code>provider_sign_in</code> request can come before it. If the factor changed before the server asks, the answer proves the new factor. Thus this answer can set a skip.</p>
   <p class="alt"><b>Rejected</b> Off by default. Not available at all. The upstream cookie holds an HMAC and the id of a verification row, and upstream has no list that users can see.</p>
 </article>
 

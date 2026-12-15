@@ -225,6 +225,38 @@
     <li><strong>Non-browser clients</strong> (mobile and desktop applications, CLIs, scripts) do not send a password over bearer transport. They open the system browser, and the user signs in there under the normal rules. Then the session goes to the client through handoff (<a href="passwordless.html#PWL-7">PWL-7</a>). For this reason, handoff is in milestone 1. Machine-to-machine callers use API keys or the client credentials grant.</li>
     <li>A direct password sign-in can ask for bearer transport from an unknown device. The server rejects this sign-in with a problem code that names handoff as the correct method. Proposed detail: an application can change this to a code sent by email. The same explicit warning then applies as for an application that relaxes <a href="#SES-10">SES-10</a>.</li>
   </ul>
+  <p><strong>The confirmation of a social sign-in</strong> (decided on 2026-12-15):</p>
+  <ul>
+    <li>The setting is <code>confirm_provider_sign_in</code> of the session configuration. The default is <code>false</code>.</li>
+    <li>With the setting, a sign-in through a provider on an unknown browser gets the same <code>device_confirmation</code> challenge as a password sign-in (<a href="#SES-10">SES-10</a>). The errors are also the same. An account with no verified address gets <code>email_not_verified</code> (<a href="#SES-11">SES-11</a>).</li>
+    <li>A sign-in that creates the account is exempt, because the account has no data of the user. The browser becomes known. A sign-in that links a provider to an account by its address is not exempt.</li>
+    <li>A link of a provider and a step-up through a provider do not use the confirmation, because the user has a session.</li>
+  </ul>
+  <p><strong>A provider that answers with <code>form_post</code></strong> (decided on 2026-12-15). These rules apply only with the setting:</p>
+  <ul>
+    <li>The callback creates no session, because it cannot read the known-device cookie. It gives a <code>sign_in_pending</code> challenge with the one method <code>provider_sign_in</code>. A sign-in that creates the account is exempt here also.</li>
+    <li>The callback sets the challenge cookie (<a href="../06-http-api.html#API-7">API-7</a>) and redirects to the challenge page of the application. The page sends <code>POST /v1/challenges/{id}/verify</code> with <code>{"method": "provider_sign_in"}</code>.</li>
+    <li>This request has no secret in its body. The challenge cookie shows that the same browser completed the round trip. The cookie is <code>Strict</code>, thus only a same-site request has it.</li>
+    <li>The server claims the challenge. Then it examines the known device and runs the gates. The answer is a session, a <code>device_confirmation</code> challenge, or a challenge for a second factor.</li>
+    <li>This method is not a second factor. It does not change the assurance, and it does not use the counters of <a href="two-factor.html#TFA-7">TFA-7</a>. The session has the time of the callback for the provider method.</li>
+    <li>A deny, a password reset and the deletion of the user end this challenge, as they end each other pending sign-in.</li>
+  </ul>
+  <p><strong>The option "this was not me" for a social sign-in</strong> (you decided this on 2026-12-15). A different person controls an account at the provider, and this person did not show the password. Thus the deny has these results in place of the forced password reset of <a href="#SES-11">SES-11</a>:</p>
+  <ul>
+    <li>The server stops the sign-in and emits the security event. It ends the open email sign-ins and the pending provider sign-ins, as each deny does.</li>
+    <li>The server unlinks the identity that the sign-in used. It sends <code>LinkedProviderChanged</code>. The other identities of the user stay.</li>
+    <li>The password stays usable, and the server sends no reset link.</li>
+    <li>If the sign-in completed before the deny, the server also revokes all sessions and clears all known devices.</li>
+    <li>The server unlinks also the last sign-in method. The user can then use an email link or a password reset. With a verified address at a trusted provider, a new sign-in links the provider again (<a href="oauth-client.html#OAC-5">OAC-5</a>). This sign-in must have a new confirmation.</li>
+    <li>The pending sign-in row keeps the identity of the sign-in. If the identity is gone, the deny does the other steps. The deny is safe to repeat.</li>
+  </ul>
+  <p><strong>Small rules</strong> (decided on 2026-12-15):</p>
+  <ul>
+    <li>A social sign-in that must have a confirmation counts on the identifier limit of the account (<a href="../05-architecture.html#ARC-7">ARC-7</a>). Over this limit, the redirect has <code>rate_limited</code>.</li>
+    <li>A client with no cookies gets <code>handoff_required</code> for <code>provider_sign_in</code>. The challenge stays open.</li>
+    <li>If the application disables the setting during a <code>provider_sign_in</code> challenge, an unknown browser must still confirm.</li>
+    <li>For an account with no verified address, the server sends no verification link.</li>
+  </ul>
   <p class="alt"><b>Rejected</b> Confirmation of social sign-in on new browsers by default. Also rejected: a typed code for bearer clients by default.</p>
 </article>
 
