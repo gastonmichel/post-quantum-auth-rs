@@ -19,6 +19,9 @@ zeroize.workspace = true
 http.workspace = true
 pqauth-codec.workspace = true
 pqauth-http = { path = "../../kernel/http" }
+# A test signs in with an email link and the second factor (TFA-1, PWL-1). A
+# dev-dependency is not an edge of the crate graph (WS-2).
+pqauth-passwordless.workspace = true
 pqauth-testkit.workspace = true
 
 [lints]
