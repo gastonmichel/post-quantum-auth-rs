@@ -1570,12 +1570,14 @@ impl ChallengeStore for MemoryStore {
     ) -> BoxFuture<'_, Result<(), StoreError>> {
         let state = &mut *self.lock();
         let pending = &state.pending;
-        // SES-12: a provider sign-in that waits for its same-site request.
-        let of_provider = |c: &Challenge| {
+        // SES-12: a provider sign-in that waits for its same-site request. TFA-8: a sign-in that
+        // waits for the enrollment of a factor.
+        let no_further_proof = |c: &Challenge| {
             c.purpose == ChallengePurpose::SignInPending
-                && pending
-                    .get(&c.id)
-                    .is_some_and(|row| row.factors == [FactorKind::ProviderSignIn])
+                && pending.get(&c.id).is_some_and(|row| {
+                    row.factors == [FactorKind::ProviderSignIn]
+                        || row.factors == [FactorKind::TotpEnrollment]
+                })
         };
         for challenge in state.challenges.values_mut().filter(|c| {
             c.user_id == Some(user)
@@ -1583,7 +1585,7 @@ impl ChallengeStore for MemoryStore {
                 && (matches!(
                     c.purpose,
                     ChallengePurpose::EmailSignIn | ChallengePurpose::StepUp
-                ) || of_provider(c))
+                ) || no_further_proof(c))
         }) {
             deny(challenge, now);
         }

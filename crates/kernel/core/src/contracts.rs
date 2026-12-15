@@ -180,6 +180,39 @@ pub trait SecondFactorSkipPolicy: MaybeSend + MaybeSync {
     ) -> BoxFuture<'a, Result<bool, AuthError>>;
 }
 
+/// The rule "a second factor is necessary" for one user (TFA-8).
+///
+/// The sequence of the values is from the weakest to the strictest. If more than one feature
+/// gives a rule, the strictest value applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum SecondFactorRule {
+    /// A second factor is not necessary.
+    #[default]
+    NotNecessary,
+    /// A second factor is necessary. An email code and a confirmation link satisfy the rule,
+    /// as TFA-6 permits.
+    Necessary,
+    /// A second factor that is not the mailbox is necessary.
+    NecessaryNotMailbox,
+}
+
+/// The value "a second factor is necessary" that a feature gives to the kernel (TFA-8).
+///
+/// The kernel examines the rule before it issues a session. A user who does not satisfy the
+/// rule must enroll TOTP: the one method of the challenge is
+/// [`FactorKind::TotpEnrollment`]. Each feature reads the rule through
+/// [`second_factor_rule`].
+pub trait SecondFactorRequirement: MaybeSend + MaybeSync {
+    /// Gives the rule of this feature for `user`.
+    ///
+    /// An error refuses the sign-in.
+    fn rule<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<SecondFactorRule, AuthError>>;
+}
+
 /// The removal of the second factors of a user by the application (TFA-4).
 ///
 /// Each feature that holds a second factor registers this contract. The function
@@ -394,6 +427,10 @@ pub enum FactorKind {
     /// cross-site form (SES-12). It is not a second factor, and a gate cannot ask for it. The
     /// kernel completes it, with no verifier.
     ProviderSignIn,
+    /// The enrollment of a TOTP factor by a user who must have a second factor (TFA-8). Only the
+    /// kernel starts a challenge with it, and the route of the verification refuses it. A
+    /// feature completes it with [`complete_enrollment`](crate::enrollment::complete_enrollment).
+    TotpEnrollment,
 }
 
 impl FactorKind {
@@ -407,6 +444,7 @@ impl FactorKind {
             Self::Passkey => "passkey",
             Self::DeviceConfirmation => "device_confirmation",
             Self::ProviderSignIn => "provider_sign_in",
+            Self::TotpEnrollment => "totp_enrollment",
         }
     }
 }
@@ -485,6 +523,7 @@ pub struct Contracts {
     key_uses: Vec<Arc<dyn KeyUse>>,
     first_factor_statuses: Vec<Arc<dyn FirstFactorStatus>>,
     second_factor_skip_policies: Vec<Arc<dyn SecondFactorSkipPolicy>>,
+    second_factor_requirements: Vec<Arc<dyn SecondFactorRequirement>>,
     second_factor_removals: Vec<Arc<dyn SecondFactorRemoval>>,
     password_verifiers: Vec<Arc<dyn PasswordVerifier>>,
     maintenance_tasks: Vec<Arc<dyn MaintenanceTask>>,
@@ -596,6 +635,11 @@ impl Contracts {
     #[must_use]
     pub fn second_factor_skip_policies(&self) -> &[Arc<dyn SecondFactorSkipPolicy>] {
         &self.second_factor_skip_policies
+    }
+
+    /// Registers a rule "a second factor is necessary" (TFA-8).
+    pub fn second_factor_requirement(&mut self, requirement: Arc<dyn SecondFactorRequirement>) {
+        self.second_factor_requirements.push(requirement);
     }
 
     /// Registers the removal of the second factors of a feature (TFA-4).
@@ -711,6 +755,22 @@ pub async fn has_second_factor(cx: &Cx<'_>, user: UserId) -> Result<bool, AuthEr
         }
     }
     Ok(false)
+}
+
+/// Gives the rule "a second factor is necessary" for `user`: the strictest value of all
+/// features (TFA-8).
+///
+/// With no feature that gives a rule, a second factor is not necessary.
+///
+/// # Errors
+///
+/// Returns the error of a feature. Then the caller must refuse its operation.
+pub async fn second_factor_rule(cx: &Cx<'_>, user: UserId) -> Result<SecondFactorRule, AuthError> {
+    let mut strictest = SecondFactorRule::NotNecessary;
+    for requirement in &cx.auth().contracts().second_factor_requirements {
+        strictest = strictest.max(requirement.rule(cx, user).await?);
+    }
+    Ok(strictest)
 }
 
 /// Gives the step-up methods that the features give for `user` (SES-5).

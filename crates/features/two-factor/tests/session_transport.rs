@@ -21,6 +21,8 @@ use http::{Method, Request, Response};
 use pqauth_core::kernel_routes::KERNEL_ROUTES;
 use pqauth_core::sign_in::SignInOutcome;
 use pqauth_http::Buffered;
+use pqauth_testkit::TestPorts;
+use pqauth_two_factor::TwoFactorConfig;
 use world::{SESSION_COOKIE, World, text};
 
 /// Sends a POST request of a client that is not a browser: no `Origin` and no fetch
@@ -68,9 +70,8 @@ fn verify(
 /// session with the body transport.
 type Row = (&'static str, fn(&World) -> Response<Buffered>);
 
-/// The routes that issue a session after an answer of this feature. The routes of the
-/// feature issue no session.
-const ROUTES: [Row; 3] = [
+/// The routes that issue a session after an answer of this feature.
+const ROUTES: [Row; 4] = [
     ("kernel.verify_challenge", |world| {
         verify(
             world,
@@ -82,6 +83,37 @@ const ROUTES: [Row; 3] = [
             world,
             |_, _, codes| serde_json::json!({"method": "recovery_code", "code": codes[0]}),
         )
+    }),
+    // TFA-8: the rule applies to each user. The client has no cookie (API-7).
+    ("two_factor.confirm_enrollment", |_| {
+        let mut config = TwoFactorConfig::default();
+        config.required_for_all = true;
+        let ports = TestPorts::new();
+        let world = &World::configured(ports, config, |ports| ports.store.clone(), |b| b);
+        let SignInOutcome::ChallengeRequired {
+            challenge, binding, ..
+        } = world.first_factor(world.user(1))
+        else {
+            panic!("the sign-in did not ask for a challenge");
+        };
+        let path = format!("/v1/challenges/{challenge}/totp-enrollment");
+        let binding = ("x-pqauth-challenge", binding.expose_secret().to_owned());
+        let response = send(world, &path, std::slice::from_ref(&binding), "{}");
+        assert_eq!(response.status(), 200, "{}", text(&response));
+        let secret = world::json(&response)["secret"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let body = serde_json::json!({"code": world.code(&secret), "token_transport": "body"});
+        let response = send(
+            world,
+            &format!("{path}/confirm"),
+            &[binding],
+            &body.to_string(),
+        );
+        let json = world::json(&response);
+        assert_eq!(json["recovery_codes"].as_array().map(Vec::len), Some(10));
+        response
     }),
     ("kernel.reauthenticate", |world| {
         let user = world.user(1);

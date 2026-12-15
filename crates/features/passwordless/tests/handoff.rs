@@ -14,6 +14,7 @@ use core::time::Duration;
 use http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
 use http::{Method, Request, Response};
 use pqauth_core::challenge::ChallengeStore as _;
+use pqauth_core::contracts::SecondFactorRule;
 use pqauth_core::events::{Actor, EventKind, Outcome};
 use pqauth_core::hooks::{HookDecision, HookError, Hooks, SessionCreating, SignInCompleting};
 use pqauth_core::ports::BoxFuture;
@@ -29,6 +30,7 @@ use pqauth_passwordless::handoff::{ExchangeHandoffInput, StartHandoffOutput};
 use pqauth_testkit::{FakeEntropy, MemoryEventSink, now_or_never};
 use pqauth_types::{SessionId, Timestamp, UserId};
 use serde_json::json;
+use world::mandatory::Mandatory;
 use world::{Browser, World, assert_declared, json, problem};
 
 const START: &str = "/v1/handoff";
@@ -898,4 +900,22 @@ fn ses_5_pwl_7_a_handoff_session_becomes_fresh_with_a_password() {
     assert_eq!(list(&fresh).status(), 200);
     assert_eq!(list(&token).status(), 401);
     assert_eq!(session_of(&world, &fresh).fresh_assurance, 1);
+}
+
+#[test]
+fn tfa_8_a_handoff_gives_no_session_to_a_user_who_must_enroll() {
+    for rule in [
+        SecondFactorRule::Necessary,
+        SecondFactorRule::NecessaryNotMailbox,
+    ] {
+        let world = World::with(|config| config, |builder| builder.feature(Mandatory(rule)));
+        // The session of the source is from a time before the rule.
+        let (user, mut browser) = signed_in(&world);
+        let code = code(&world, &mut browser);
+        let response = exchange(&world, &code, VERIFIER);
+        let expected = (403, String::from("permission_denied"));
+        assert_eq!(problem(&response), expected, "{rule:?}");
+        assert_eq!(world.ports.store.session_count(user), 1, "{rule:?}");
+        assert_declared(&world, EXCHANGE, &[expected]);
+    }
 }

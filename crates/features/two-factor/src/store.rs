@@ -185,6 +185,17 @@ pub trait TwoFactorStore: MaybeSend + MaybeSync {
     /// One batch (STO-3). Gives `true` if the batch deleted an active factor.
     fn delete_totp(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>>;
 
+    /// Deletes the active TOTP factor of the user `user` and each recovery code of the user, but
+    /// only if the factor is the enrollment `enrollment` (TFA-8). One batch (STO-3).
+    ///
+    /// Gives `true` if the batch deleted the factor. Gives `false`, and changes no row, for a
+    /// different enrollment, for a pending factor and for no factor.
+    fn delete_enrollment(
+        &self,
+        user: UserId,
+        enrollment: EnrollmentId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
+
     /// Removes the second factors of the user `user` for the application (TFA-4): the TOTP
     /// factor and each recovery code. One batch (STO-3).
     ///

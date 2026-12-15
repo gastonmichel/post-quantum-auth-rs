@@ -108,7 +108,25 @@ impl World {
             pqauth_core::WithStore<pqauth_testkit::MemoryStore>,
         >,
     ) -> Self {
-        let feature = TwoFactor::new(TwoFactorConfig::default(), store(&ports));
+        Self::configured(ports, TwoFactorConfig::default(), store, auth)
+    }
+
+    /// A world with the configuration `config` of the feature.
+    pub fn configured<S: pqauth_two_factor::store::TwoFactorStore + 'static>(
+        ports: TestPorts,
+        config: TwoFactorConfig,
+        store: impl FnOnce(&TestPorts) -> S,
+        auth: impl FnOnce(
+            pqauth_core::AuthBuilder<
+                pqauth_core::BaseUrl,
+                pqauth_core::WithStore<pqauth_testkit::MemoryStore>,
+            >,
+        ) -> pqauth_core::AuthBuilder<
+            pqauth_core::BaseUrl,
+            pqauth_core::WithStore<pqauth_testkit::MemoryStore>,
+        >,
+    ) -> Self {
+        let feature = TwoFactor::new(config, store(&ports));
         let auth = auth(pqauth_testkit::builder(&ports).unwrap().feature(feature))
             .build()
             .unwrap();

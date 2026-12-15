@@ -7,7 +7,7 @@ use pqauth_crypto::seal::Sealed;
 use pqauth_two_factor::store::{
     NewRecoveryCode, StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore,
 };
-use pqauth_types::{Timestamp, UserId};
+use pqauth_types::{EnrollmentId, Timestamp, UserId};
 
 use crate::convert::{count, id, optional_micros, optional_timestamp, text, timestamp};
 use crate::error::store_error;
@@ -166,6 +166,33 @@ impl TwoFactorStore for SqliteStore {
             }
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(active)
+        })
+    }
+
+    fn delete_enrollment(
+        &self,
+        user: UserId,
+        enrollment: EnrollmentId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            // One batch (TFA-8, STO-3): delete the factor of the enrollment, then the recovery
+            // codes. A different enrollment drops the transaction. Then no row changes.
+            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
+            let result = sqlx::query_file!(
+                "sql/two_factor/totp_delete_enrollment.sql",
+                text(user),
+                text(enrollment)
+            )
+            .execute(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            if result.rows_affected() != 1 {
+                return Ok(false);
+            }
+            delete_codes(&mut transaction, user).await?;
+            end_skips(&mut transaction, user).await?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(true)
         })
     }
 

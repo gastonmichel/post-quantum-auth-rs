@@ -4,6 +4,7 @@
 
 pub mod held;
 pub mod hooked;
+pub mod mandatory;
 
 use std::collections::BTreeMap;
 

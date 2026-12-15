@@ -11,7 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::auth::Auth;
 use crate::bearer::resolve_bearer;
 use crate::context::{Caller, Cx, Transport};
-use crate::contracts::{FactorKind, KernelEvent};
+use crate::contracts::{FactorKind, KernelEvent, second_factor_rule};
 use crate::describe::{Describe, Schema};
 use crate::device::DEVICE_COOKIE;
 use crate::device::KnownDevice;
@@ -21,6 +21,7 @@ use crate::feature::RawInput;
 use crate::hooks::{SessionCreating, SignInCompleting, session_creating, sign_in_completing};
 use crate::kernel::{after, before, internal, new_id, new_token, now};
 use crate::operation::{ClientState, IssuedSession, Reply, SessionEffect};
+use crate::required_factor::{has_accepted_factor, methods_satisfy};
 use crate::route::Requirement;
 use crate::session::{
     AuthMethod, MethodRecord, ResolvedSession, Rotation, Session, SessionRows, Strength,
@@ -238,15 +239,25 @@ impl CopiedSession {
 /// the Unix epoch, thus no setting makes it fresh, and `fresh_assurance` is 1. The
 /// `session_creating` hook runs. The function writes no row.
 ///
+/// The rule "a second factor is necessary" also applies to the new session (TFA-8). `source`
+/// can be older than the rule. Then the user must have a factor that the rule accepts.
+///
 /// # Errors
 ///
-/// Returns the error of the hook, and an internal error if a port fails.
+/// Returns `permission_denied` if the rule stops the new session, the error of a rule, the
+/// error of the hook, and an internal error if a port fails.
 pub async fn copy_session(
     cx: &Cx<'_>,
     source: &Session,
     methods: &[MethodRecord],
 ) -> Result<CopiedSession, AuthError> {
     let auth = cx.auth();
+    let rule = second_factor_rule(cx, source.user_id).await?;
+    if !methods_satisfy(rule, methods)
+        && !has_accepted_factor(cx, source.user_id, rule, methods).await?
+    {
+        return Err(AuthError::new(ErrorCode::PermissionDenied));
+    }
     let names = methods.iter().map(|record| record.method);
     let names = names.filter(|method| *method != AuthMethod::Handoff);
     let view = SessionCreating {
@@ -379,7 +390,7 @@ fn truncated_user_agent(caller: &Caller, len: usize) -> Option<String> {
 ///
 /// An email link and an email code prove the same mailbox. Thus all of them are one factor
 /// (TFA-6). The same rule applies to a step-up with an email code (SES-5).
-fn assurance(methods: &[MethodRecord]) -> u8 {
+pub(crate) fn assurance(methods: &[MethodRecord]) -> u8 {
     let mailbox =
         |m: &&MethodRecord| matches!(m.method, AuthMethod::EmailLink | AuthMethod::EmailCode);
     let mailboxes = methods.iter().filter(mailbox).count();

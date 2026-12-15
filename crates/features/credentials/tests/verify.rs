@@ -10,7 +10,9 @@ mod world;
 
 use std::sync::{Arc, Mutex};
 
-use pqauth_core::contracts::{Contracts, KernelEvent, Listener};
+use pqauth_core::contracts::{
+    Contracts, KernelEvent, Listener, SecondFactorRequirement, SecondFactorRule,
+};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::operation::OperationId;
 use pqauth_core::ports::BoxFuture;
@@ -19,7 +21,7 @@ use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_credentials::store::CredentialStore;
 use pqauth_crypto::password::{self, Verdict};
 use pqauth_testkit::{FakeBreachChecker, now_or_never};
-use pqauth_types::{Email, Secret};
+use pqauth_types::{Email, Secret, UserId};
 use world::{Browser, SMALL, World, declared, json, problem};
 
 const SIGN_UP: &str = "/v1/sign-up/password";
@@ -426,4 +428,55 @@ fn ses_11_a_browser_with_the_binding_of_a_different_sign_up_gets_no_session() {
 fn pol_8_the_debug_form_of_a_secret_text_is_the_redacted_marker() {
     let text = pqauth_credentials::SecretText(Secret::new(String::from("hidden")));
     assert_eq!(format!("{text:?}"), "[REDACTED]");
+}
+
+/// A feature that makes a second factor necessary for each user (TFA-8).
+struct Mandatory;
+
+impl SecondFactorRequirement for Mandatory {
+    fn rule<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+    ) -> BoxFuture<'a, Result<SecondFactorRule, AuthError>> {
+        Box::pin(async { Ok(SecondFactorRule::Necessary) })
+    }
+}
+
+impl Feature for Mandatory {
+    fn id(&self) -> FeatureId {
+        FeatureId::Admin
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.second_factor_requirement(Arc::new(Mandatory));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+#[test]
+fn tfa_8_a_sign_up_with_a_session_must_enroll_before_the_session() {
+    let world = World::with(|config| config, |builder| builder.feature(Mandatory));
+    let (mut browser, token) = signed_up(&world);
+    let response = browser.post(&world, VERIFY, &body(&token, GOOD));
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    let output = json(&response);
+    assert_eq!(output["status"], "challenge_required", "{output}");
+    let methods = serde_json::json!(["totp_enrollment"]);
+    assert_eq!(output["challenge"]["methods"], methods);
+    assert!(browser.cookie(SESSION).is_none());
+    let user = find_user(&world).unwrap();
+    assert_eq!(world.ports.store.session_count(user.id), 0);
 }

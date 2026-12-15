@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes the active TOTP factor of a user, if it is the given enrollment (TFA-8).\n-- Parameters: $1 the user, $2 the enrollment.\nDELETE FROM pqauth_totp WHERE user_id = $1 AND enrollment_id = $2 AND status = 'active'\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "90ed930c57447322c4190cef3b1fa41f47e96954e665710bc028a522bc0f7129"
+}

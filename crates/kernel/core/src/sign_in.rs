@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::challenge::{Challenge, ChallengePurpose, PendingSignIn};
 use crate::context::{Cx, Transport};
-use crate::contracts::{Authenticated, FactorKind, GateDecision};
+use crate::contracts::{
+    Authenticated, FactorKind, GateDecision, SecondFactorRule, second_factor_rule,
+};
 use crate::describe::{Describe, Schema};
 use crate::device::{DEVICE_COOKIE, KnownDevice};
 use crate::error::{AuthError, ErrorCode};
@@ -24,6 +26,7 @@ use crate::limits::{
 };
 use crate::mail::{DeviceConfirmation, OutboundEmail, RequestData};
 use crate::operation::{ClientState, IssuedSession, Reply, SessionEffect};
+use crate::required_factor::{has_accepted_factor, methods_satisfy};
 use crate::session::{AuthMethod, MethodRecord, Strength};
 use crate::sessions::issue_session;
 use crate::store::TokenDigest;
@@ -211,8 +214,11 @@ impl fmt::Debug for VerifyChallengeInput {
 /// link and an email code are exempt (SES-11). A provider is also exempt, but not with the
 /// setting `confirm_provider_sign_in` (SES-12). Then
 /// the function runs the sign-in gates, and it issues a session or returns a
-/// challenge. With this setting, a provider that answers with a cross-site form gives a
-/// challenge with the method `provider_sign_in`, also on a known browser.
+/// challenge. A user who does not satisfy the rule "a second factor is necessary" gets a
+/// challenge with the method `totp_enrollment` (TFA-8).
+///
+/// With the setting `confirm_provider_sign_in`, a provider that answers with a cross-site form
+/// gives a challenge with the method `provider_sign_in`, also on a known browser.
 ///
 /// # Errors
 ///
@@ -220,8 +226,8 @@ impl fmt::Debug for VerifyChallengeInput {
 /// `handoff_required` for a bearer client that must confirm its device
 /// (SES-12), `email_not_verified` for an account that a link cannot confirm
 /// (SES-11), `rate_limited` for a provider sign-in that must have a confirmation over the limit
-/// of the account (ARC-7), the error of a gate that refuses, and an internal error if a
-/// port fails.
+/// of the account (ARC-7), the error of a gate that refuses, the error of a rule (TFA-8), and an
+/// internal error if a port fails.
 pub async fn complete_sign_in(
     cx: &Cx<'_>,
     attempt: Authenticated,
@@ -529,9 +535,12 @@ async fn after_first_factor(
             GateDecision::Challenge(kinds) if kinds.is_empty() => {
                 return Err(AuthError::new(ErrorCode::Internal));
             }
-            // SES-12: the method of a form provider is not a second factor. Only the kernel
-            // starts a challenge with it.
-            GateDecision::Challenge(kinds) if kinds.contains(&FactorKind::ProviderSignIn) => {
+            // SES-12, TFA-8: the method of a form provider and the enrollment are not second
+            // factors. Only the kernel starts a challenge with them.
+            GateDecision::Challenge(kinds)
+                if kinds.contains(&FactorKind::ProviderSignIn)
+                    || kinds.contains(&FactorKind::TotpEnrollment) =>
+            {
                 return Err(AuthError::new(ErrorCode::Internal));
             }
             GateDecision::Challenge(kinds) => {
@@ -543,17 +552,10 @@ async fn after_first_factor(
             }
         }
     }
-    if methods.is_empty() {
-        let user_id = user.id;
-        let issued =
-            issue_session(cx, user, records, attempt.persistent, known_device, now).await?;
-        // SES-11: a password reset or a revocation can delete the device during the sign-in.
-        // The read comes after the write of the session. Thus no session stays.
-        if known_device.is_some() && self::known_device(cx, user_id, now).await? != known_device {
-            cx.auth().store().delete_session(user_id, issued.id).await?;
-            return Err(AuthError::new(ErrorCode::InvalidCredentials));
-        }
-        return Ok(SignInOutcome::Complete(issued));
+    let rule = second_factor_rule(cx, user.id).await?;
+    if rule == SecondFactorRule::NecessaryNotMailbox {
+        // TFA-8: the strict rule does not accept the mailbox. Thus the server does not offer it.
+        methods.retain(|kind| *kind != FactorKind::EmailCode);
     }
     let pending = Pending {
         user_id: user.id,
@@ -562,6 +564,20 @@ async fn after_first_factor(
         known_device,
         identity: attempt.identity,
     };
+    if methods.is_empty() {
+        let user_id = user.id;
+        let outcome = end_sign_in(cx, user, records, &pending, rule, now).await?;
+        // SES-11: a password reset or a revocation can delete the device during the sign-in.
+        // The read comes after the write of the session. Thus no session stays.
+        if let SignInOutcome::Complete(issued) = &outcome
+            && known_device.is_some()
+            && self::known_device(cx, user_id, now).await? != known_device
+        {
+            cx.auth().store().delete_session(user_id, issued.id).await?;
+            return Err(AuthError::new(ErrorCode::InvalidCredentials));
+        }
+        return Ok(outcome);
+    }
     start_challenge(
         cx,
         &pending,
@@ -573,14 +589,54 @@ async fn after_first_factor(
     .await
 }
 
+/// Ends a sign-in whose challenges the user answered: issues a session, or starts the
+/// enrollment of a second factor (TFA-8).
+///
+/// Each sign-in that issues a session goes through this function. Thus the kernel examines the
+/// rule in one place, and a gate that does not read the rule cannot give a session. A skip
+/// (TFA-5) counts only for a factor that the rule accepts.
+pub(crate) async fn end_sign_in(
+    cx: &Cx<'_>,
+    user: User,
+    methods: Vec<MethodRecord>,
+    pending: &Pending,
+    rule: SecondFactorRule,
+    now: Timestamp,
+) -> Result<SignInOutcome, AuthError> {
+    let satisfied = methods_satisfy(rule, &methods)
+        || (has_accepted_factor(cx, user.id, rule, &methods).await?
+            && skips_second_factor(cx, user.id).await?);
+    if !satisfied {
+        let methods = vec![FactorKind::TotpEnrollment];
+        let purpose = ChallengePurpose::SignInPending;
+        return start_challenge(cx, pending, purpose, methods, None, now).await;
+    }
+    let (persistent, device) = (pending.persistent, pending.known_device);
+    let issued = issue_session(cx, user, methods, persistent, device, now).await?;
+    Ok(SignInOutcome::Complete(issued))
+}
+
 /// The data of a pending sign-in, before the kernel writes it.
-struct Pending {
+pub(crate) struct Pending {
     user_id: UserId,
     first: MethodRecord,
     persistent: bool,
     known_device: Option<DeviceId>,
     /// The identity at the provider, which each challenge of the sign-in keeps (SES-12).
     identity: Option<IdentityId>,
+}
+
+impl Pending {
+    /// Gives the data of the stored sign-in `row` of `user_id`.
+    pub(crate) fn stored(user_id: UserId, row: &PendingSignIn) -> Self {
+        Self {
+            user_id,
+            first: row.first,
+            persistent: row.persistent,
+            known_device: row.known_device,
+            identity: row.identity,
+        }
+    }
 }
 
 /// Writes a pending sign-in challenge with a new binding secret (API-7, STO-12).
@@ -596,6 +652,8 @@ async fn start_challenge(
     let config = auth.session_config();
     let trust_device_available = purpose == ChallengePurpose::SignInPending
         && !waits_for_the_browser(&methods)
+        // TFA-5: the new factor ends each skip, also the skip of this sign-in.
+        && !methods.contains(&FactorKind::TotpEnrollment)
         && browser_skip_period(cx, pending.user_id).await?.is_some();
     let binding = new_token(auth, TokenKind::OneTime)?;
     let id = new_id(auth, now, ChallengeId::new)?;
@@ -733,8 +791,8 @@ pub fn sign_in_reply(
 /// attempt. Then the kernel counts the answer on the two limits of TFA-7, before
 /// the verifier examines it. A wrong answer counts one attempt on the row
 /// (CRY-7), and a correct answer claims the challenge with one conditional
-/// update (ARC-6). The method `provider_sign_in` has no verifier, and it does not count on the
-/// limits of TFA-7 (SES-12).
+/// update (ARC-6). The function refuses the method `totp_enrollment` (TFA-8). The method
+/// `provider_sign_in` has no verifier, and it does not count on the limits of TFA-7 (SES-12).
 ///
 /// # Errors
 ///
@@ -812,6 +870,8 @@ pub async fn verify_challenge(
     };
     // TFA-5: an error of a rule stops the request before it counts an attempt.
     let skip_until = skip_end(cx, user_id, input, now).await?;
+    // TFA-8: the same applies to an error of the rule.
+    let rule = second_factor_rule(cx, user_id).await?;
     // TFA-7: the lock of the user stops the verification. It counts no attempt.
     check_second_factor_lock(cx, user_id).await?;
     // TFA-7: the kernel counts the answer on the challenge and on the user before the verifier
@@ -845,17 +905,12 @@ pub async fn verify_challenge(
             at: now,
         },
     ];
-    let issued = issue_session(
-        cx,
-        user,
-        methods,
-        pending.persistent,
-        pending.known_device,
-        now,
-    )
-    .await?;
-    set_skip(cx, id, pending.known_device, &issued, skip_until, now).await?;
-    let outcome = SignInOutcome::Complete(issued);
+    // TFA-8: the rule can be stricter than at the start of the challenge.
+    let next = Pending::stored(user_id, &pending);
+    let outcome = end_sign_in(cx, user, methods, &next, rule, now).await?;
+    if let SignInOutcome::Complete(issued) = &outcome {
+        set_skip(cx, id, pending.known_device, issued, skip_until, now).await?;
+    }
     undo_if_denied(cx, id, user_id, &outcome, now).await?;
     sign_in_reply(cx, outcome)
 }
@@ -873,19 +928,23 @@ pub async fn verify_challenge(
 /// # Errors
 ///
 /// Returns `challenge_consumed` if a deny marked the challenge or if its row is gone, or an internal error.
-async fn undo_if_denied(
+pub(crate) async fn undo_if_denied(
     cx: &Cx<'_>,
     challenge: ChallengeId,
     user_id: UserId,
     outcome: &SignInOutcome,
     now: Timestamp,
 ) -> Result<(), AuthError> {
-    let store = cx.auth().store();
-    let found = store.find_pending_sign_in(challenge).await?;
-    if found.is_some_and(|(row, _)| row.denied_after_sign_in.is_none()) {
+    if !is_denied(cx, challenge).await? {
         return Ok(());
     }
     undo_sign_in(cx, user_id, outcome, now).await
+}
+
+/// Gives `true` if a deny marked `challenge` or if its row is gone (SES-11).
+pub(crate) async fn is_denied(cx: &Cx<'_>, challenge: ChallengeId) -> Result<bool, AuthError> {
+    let found = cx.auth().store().find_pending_sign_in(challenge).await?;
+    Ok(found.is_none_or(|(row, _)| row.denied_after_sign_in.is_some()))
 }
 
 /// Removes the result of a sign-in whose challenge a deny or a password reset marked
