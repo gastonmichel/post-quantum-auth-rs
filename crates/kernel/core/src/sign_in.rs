@@ -215,8 +215,10 @@ impl fmt::Debug for VerifyChallengeInput {
 /// setting `confirm_provider_sign_in` (SES-12). Then
 /// the function runs the sign-in gates, and it issues a session or returns a
 /// challenge. A user who does not satisfy the rule "a second factor is necessary" gets a
-/// challenge with the method `totp_enrollment` (TFA-8). With this setting, a provider that answers with a cross-site form gives a
-/// challenge with the method `provider_sign_in`, also on a known browser.
+/// challenge with the method `totp_enrollment` (TFA-8).
+///
+/// With the setting `confirm_provider_sign_in`, a provider that answers with a cross-site form
+/// gives a challenge with the method `provider_sign_in`, also on a known browser.
 ///
 /// # Errors
 ///
@@ -789,8 +791,8 @@ pub fn sign_in_reply(
 /// attempt. Then the kernel counts the answer on the two limits of TFA-7, before
 /// the verifier examines it. A wrong answer counts one attempt on the row
 /// (CRY-7), and a correct answer claims the challenge with one conditional
-/// update (ARC-6). The function refuses the method `totp_enrollment` (TFA-8). The method `provider_sign_in` has no verifier, and it does not count on the
-/// limits of TFA-7 (SES-12).
+/// update (ARC-6). The function refuses the method `totp_enrollment` (TFA-8). The method
+/// `provider_sign_in` has no verifier, and it does not count on the limits of TFA-7 (SES-12).
 ///
 /// # Errors
 ///
