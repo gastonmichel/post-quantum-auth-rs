@@ -197,6 +197,8 @@ static ROUTES: [Route; 8] = [
                     ErrorCode::ValidationFailed,
                     ErrorCode::EmailNotVerified,
                     ErrorCode::RateLimited,
+                    // TFA-6: no mailer.
+                    ErrorCode::Unavailable,
                 ],
             )
         },
@@ -217,6 +219,8 @@ static ROUTES: [Route; 8] = [
                     ErrorCode::ReauthenticationRequired,
                     ErrorCode::EmailNotVerified,
                     ErrorCode::RateLimited,
+                    // TFA-6: no mailer.
+                    ErrorCode::Unavailable,
                 ],
             )
         },

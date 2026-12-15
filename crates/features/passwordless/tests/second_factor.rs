@@ -1385,6 +1385,7 @@ fn api_10_arc_7_tfa_6_the_two_routes_have_the_class_send_and_declare_their_error
             code(410, "challenge_consumed"),
             code(410, "challenge_expired"),
             code(403, "email_not_verified"),
+            code(503, "unavailable"),
         ],
     );
     assert_declared(
@@ -1394,6 +1395,7 @@ fn api_10_arc_7_tfa_6_the_two_routes_have_the_class_send_and_declare_their_error
             code(401, "unauthenticated"),
             code(403, "reauthentication_required"),
             code(403, "email_not_verified"),
+            code(503, "unavailable"),
         ],
     );
 }
