@@ -135,6 +135,36 @@ fn tok_3_a_token_of_a_different_kind_is_not_an_access_token() {
 }
 
 #[test]
+fn tok_1_each_audience_of_a_signed_token_is_a_text_that_is_not_empty() {
+    use pqauth_tokens::SignToken as _;
+    let world = World::new();
+    let sign = |audience: &Value| {
+        let claims = Map::from_iter([("aud".to_owned(), audience.clone())]);
+        let call = world
+            .auth
+            .sign_token("at+jwt", Duration::from_mins(5), claims);
+        now_or_never(call).unwrap()
+    };
+    for audience in [
+        json!([null]),
+        json!([API, 1]),
+        json!(["", API]),
+        json!([[API]]),
+        json!([]),
+        json!(""),
+        json!(null),
+    ] {
+        let code = sign(&audience).map(|_| ()).map_err(|error| error.code());
+        assert_eq!(code, Err(ErrorCode::ValidationFailed), "{audience}");
+    }
+    for audience in [json!(API), json!([API, REPORTS])] {
+        let token = sign(&audience).unwrap();
+        let claims = world.verify(token.expose_secret()).unwrap();
+        assert_eq!(claims["aud"], audience);
+    }
+}
+
+#[test]
 fn tok_1_a_request_with_no_session_gets_no_token() {
     let world = World::new();
     let body = json!({ "audience": API }).to_string().into_bytes();

@@ -298,10 +298,11 @@ pub(crate) async fn sign_claims(
     keys: &Keys,
     input: SignInputBody,
 ) -> Result<String, AuthError> {
+    let is_audience = |value: &Value| value.as_str().is_some_and(|text| !text.is_empty());
     let has_audience = match input.claims.get("aud") {
-        Some(Value::String(audience)) => !audience.is_empty(),
-        Some(Value::Array(audiences)) => !audiences.is_empty(),
-        _ => false,
+        Some(Value::Array(audiences)) => !audiences.is_empty() && audiences.iter().all(is_audience),
+        Some(audience) => is_audience(audience),
+        None => false,
     };
     // TOK-1: the server never issues a token without an audience.
     if !has_audience {
