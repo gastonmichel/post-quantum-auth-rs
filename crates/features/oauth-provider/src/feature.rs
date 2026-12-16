@@ -7,7 +7,7 @@ use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::operation::{Effects, Operation, OperationId};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
-use pqauth_core::{AuthError, Cx, ErrorCode};
+use pqauth_core::{AuthError, ConfigProblem, Cx, ErrorCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -15,9 +15,9 @@ use crate::config::OAuthProviderConfig;
 use crate::store::OAuthProviderStore;
 use crate::support::internal;
 use crate::types::{
-    ChangeClientInput, ChangeResourceInput, ClientList, ClientOutput, CreateClientInput,
-    CreateResourceInput, CreatedClient, IdInput, ListInput, ResourceList, ResourceOutput,
-    RotatedSecret,
+    AuthorizeInput, ChangeClientInput, ChangeResourceInput, ClientList, ClientOutput,
+    CreateClientInput, CreateResourceInput, CreatedClient, IdInput, ListInput, ResourceList,
+    ResourceOutput, RotatedSecret,
 };
 
 /// The store and the configuration of the feature.
@@ -57,6 +57,14 @@ macro_rules! operation {
     };
 }
 
+operation! {
+    /// The operation of `GET /oauth2/authorize`.
+    Authorize = "oauth_provider.authorize": AuthorizeInput => ()
+}
+operation! {
+    /// The operation of `POST /oauth2/authorize`.
+    AuthorizeForm = "oauth_provider.authorize_form": AuthorizeInput => ()
+}
 operation! {
     /// The operation of `GET /v1/oauth/clients`.
     ListClients = "oauth_provider.list_clients": ListInput => ClientList
@@ -141,6 +149,21 @@ const fn route(
     }
 }
 
+/// Makes a route of the authorization endpoint (OAP-7). It reads no session.
+const fn authorize_route(
+    method: Method,
+    operation: OperationId,
+    input: InputSource,
+    describe: fn() -> OperationDoc,
+) -> Route {
+    Route {
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Token,
+        browser_only: true,
+        ..route(method, "/oauth2/authorize", operation, input, describe)
+    }
+}
+
 /// The errors of a list.
 const LIST: &[ErrorCode] = &[
     ErrorCode::ReauthenticationRequired,
@@ -164,7 +187,21 @@ const CHANGE: &[ErrorCode] = &[
     ErrorCode::Unavailable,
 ];
 
-static ROUTES: [Route; 11] = [
+static ROUTES: [Route; 13] = [
+    authorize_route(Method::Get, Authorize::ID, InputSource::Query, || {
+        OperationDoc::of::<Authorize>(
+            "Starts an authorization, and redirects the browser to the authorization page. An error is also a redirect.",
+            &[],
+        )
+        .redirects()
+    }),
+    authorize_route(Method::Post, AuthorizeForm::ID, InputSource::Form, || {
+        OperationDoc::of::<AuthorizeForm>(
+            "Starts an authorization with a form. The form can come from a different site.",
+            &[],
+        )
+        .redirects()
+    }),
     route(
         Method::Get,
         "/v1/oauth/clients",
@@ -342,6 +379,16 @@ impl Feature for OAuthProviderFeature {
         &[FeatureId::Tokens]
     }
 
+    /// A client can send the browser to the endpoint with a form of its own site (OAP-7). The
+    /// endpoint reads no session.
+    fn accepts_each_site(&self, op: OperationId) -> bool {
+        matches!(op, Authorize::ID | AuthorizeForm::ID)
+    }
+
+    fn config_problems(&self) -> Vec<ConfigProblem> {
+        self.service.config.problems()
+    }
+
     fn key_versions(&self) -> Vec<(&'static str, u32)> {
         let version = self.service.config.subject_key_version;
         version
@@ -359,6 +406,12 @@ impl OAuthProviderFeature {
         input: RawInput<'_>,
     ) -> Result<RawReply, AuthError> {
         let service = &self.service;
+        if matches!(op, Authorize::ID | AuthorizeForm::ID) {
+            return Ok(RawReply {
+                effects: service.authorize(cx, &decode(input)?).await?,
+                ..reply(&())?
+            });
+        }
         let (permission, changes) = rule(op).ok_or_else(|| AuthError::new(ErrorCode::NotFound))?;
         // The access comes before the input. Thus a person with no permission gets the same
         // answer for each target.

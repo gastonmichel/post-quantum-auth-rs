@@ -594,7 +594,7 @@ fn with_oauth_provider<T>(
 where
     T: pqauth::Store + pqauth::oauth_provider::store::OAuthProviderStore + Clone,
 {
-    let config = pqauth::oauth_provider::OAuthProviderConfig::new();
+    let config = pqauth::oauth_provider::OAuthProviderConfig::new("/authorize");
     builder.oauth_provider(config).build()
 }
 

@@ -12,6 +12,7 @@ mod world;
 use http::Method;
 use pqauth_core::events::Actor;
 use pqauth_core::feature::FeatureId;
+use pqauth_core::route::Route;
 use pqauth_core::{ConfigProblem, ErrorCode};
 use pqauth_oauth_provider::{
     AuthOAuthProvider as _, ClientAuthMethod, ClientChanges, ClientCreation, OAuthProviderConfig,
@@ -99,7 +100,13 @@ fn oap_11_the_table_of_the_tests_has_each_route_of_the_feature() {
         .auth
         .features()
         .find(|feature| feature.id() == FeatureId::OAuthProvider);
-    let count = provider.unwrap().routes().len();
+    // The other routes belong to the browser of a user (OAP-7), not to an administrator.
+    let managed = |route: &&Route| {
+        ["/v1/oauth/clients", "/v1/admin/oauth/"]
+            .iter()
+            .any(|prefix| route.path.starts_with(prefix))
+    };
+    let count = provider.unwrap().routes().iter().filter(managed).count();
     assert_eq!(routes(&world).len(), count);
     assert_eq!(world::permissions().count(), count);
 }
@@ -279,13 +286,16 @@ fn oap_11_the_build_fails_with_no_tokens_feature() {
         feature: FeatureId::OAuthProvider,
         necessary: FeatureId::Tokens,
     };
-    assert_eq!(problems(OAuthProviderConfig::new(), false), [missing]);
-    assert_eq!(problems(OAuthProviderConfig::new(), true), []);
+    assert_eq!(
+        problems(OAuthProviderConfig::new("/authorize"), false),
+        [missing]
+    );
+    assert_eq!(problems(OAuthProviderConfig::new("/authorize"), true), []);
 }
 
 #[test]
 fn cry_3_oap_11_the_key_ring_must_have_the_version_of_the_pairwise_subjects() {
-    let config = |version| OAuthProviderConfig::new().subject_key_version(version);
+    let config = |version| OAuthProviderConfig::new("/authorize").subject_key_version(version);
     assert_eq!(problems(config(1), true), []);
     let missing = ConfigProblem::MissingKeyVersion {
         feature: FeatureId::OAuthProvider,

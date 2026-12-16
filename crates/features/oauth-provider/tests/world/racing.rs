@@ -3,11 +3,17 @@
 
 use std::sync::{Arc, Mutex};
 
+use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{StoreError, TokenDigest};
-use pqauth_oauth_provider::store::{OAuthProviderStore, StoredClient, StoredResource, Written};
+use pqauth_oauth_provider::store::{
+    Approval, Approved, AuthorizationCode, AuthorizationRequest, ListedConsent, OAuthProviderStore,
+    StoredClient, StoredConsent, StoredResource, Written,
+};
 use pqauth_testkit::MemoryStore;
-use pqauth_types::{OAuthClientId, OAuthResourceId, Timestamp};
+use pqauth_types::{
+    ChallengeId, OAuthClientId, OAuthConsentId, OAuthResourceId, Timestamp, UserId,
+};
 
 type Change = Box<dyn FnMut(&MemoryStore) + Send>;
 type Stored<'a, T> = BoxFuture<'a, Result<T, StoreError>>;
@@ -18,6 +24,7 @@ pub struct Racing {
     before_write: Arc<Mutex<Option<Change>>>,
     writes: Arc<Mutex<usize>>,
     failed: Arc<Mutex<bool>>,
+    no_reads: Arc<Mutex<bool>>,
 }
 
 impl Racing {
@@ -27,6 +34,7 @@ impl Racing {
             before_write: Arc::default(),
             writes: Arc::default(),
             failed: Arc::default(),
+            no_reads: Arc::default(),
         }
     }
 
@@ -38,6 +46,11 @@ impl Racing {
     /// Makes each write fail.
     pub fn fail_writes(&self) {
         *self.failed.lock().unwrap() = true;
+    }
+
+    /// Makes each read of a client fail.
+    pub fn fail_reads(&self) {
+        *self.no_reads.lock().unwrap() = true;
     }
 
     /// Gives the count of the writes.
@@ -69,6 +82,9 @@ impl OAuthProviderStore for Racing {
         self.write(|store| store.create_client(client, secret))
     }
     fn find_client(&self, id: OAuthClientId) -> Stored<'_, Option<StoredClient>> {
+        if *self.no_reads.lock().unwrap() {
+            return Box::pin(async { Err(StoreError::Unavailable) });
+        }
         self.store.find_client(id)
     }
     fn list_clients(
@@ -125,5 +141,56 @@ impl OAuthProviderStore for Racing {
     }
     fn delete_resource(&self, id: OAuthResourceId) -> Stored<'_, bool> {
         self.write(|store| store.delete_resource(id))
+    }
+    fn find_resource_by_identifier<'a>(
+        &'a self,
+        identifier: &'a str,
+    ) -> Stored<'a, Option<StoredResource>> {
+        self.store.find_resource_by_identifier(identifier)
+    }
+    fn create_authorization_request<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        request: &'a AuthorizationRequest,
+    ) -> Stored<'a, ()> {
+        self.write(|store| store.create_authorization_request(challenge, request))
+    }
+    fn find_authorization_request(
+        &self,
+        id: ChallengeId,
+    ) -> Stored<'_, Option<(Challenge, AuthorizationRequest)>> {
+        self.store.find_authorization_request(id)
+    }
+    fn find_consent(
+        &self,
+        user: UserId,
+        client: OAuthClientId,
+        resource: Option<OAuthResourceId>,
+    ) -> Stored<'_, Option<StoredConsent>> {
+        self.store.find_consent(user, client, resource)
+    }
+    fn approve_request<'a>(&'a self, approval: Approval<'a>) -> Stored<'a, Approved> {
+        self.write(|store| store.approve_request(approval))
+    }
+    fn find_authorization_code<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> Stored<'a, Option<(Challenge, AuthorizationCode)>> {
+        self.store.find_authorization_code(digest)
+    }
+    fn list_consents(
+        &self,
+        user: UserId,
+        after: Option<OAuthConsentId>,
+        limit: u32,
+    ) -> Stored<'_, Vec<ListedConsent>> {
+        self.store.list_consents(user, after, limit)
+    }
+    fn delete_consent(
+        &self,
+        user: UserId,
+        id: OAuthConsentId,
+    ) -> Stored<'_, Option<StoredConsent>> {
+        self.write(|store| store.delete_consent(user, id))
     }
 }

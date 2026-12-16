@@ -5,6 +5,7 @@ use core::fmt;
 use pqauth_core::describe::{Describe, Schema};
 use pqauth_core::described;
 use pqauth_types::{OAuthClientId, OAuthResourceId, Secret, Timestamp};
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::store::{
@@ -406,5 +407,94 @@ described! {
         /// The cursor of the next page. It is absent on the last page.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub next_cursor: Option<String>,
+    }
+}
+
+/// A parameter of an authorization request (OAP-7). The HTTP binding gives a name that occurs
+/// two times as a list.
+///
+/// The `Debug` form does not show the text, because it can be a secret of the client (POL-8).
+#[derive(Clone)]
+pub enum Param {
+    /// The parameter occurs one time.
+    One(String),
+    /// The parameter occurs two times or more.
+    Many,
+}
+
+impl fmt::Debug for Param {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[REDACTED]")
+    }
+}
+
+impl<'de> Deserialize<'de> for Param {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Form {
+            One(String),
+            Many(IgnoredAny),
+        }
+        Form::deserialize(deserializer).map(|form| match form {
+            Form::One(text) => Self::One(text),
+            Form::Many(IgnoredAny) => Self::Many,
+        })
+    }
+}
+
+impl Describe for Param {
+    fn describe() -> Schema {
+        Schema::String
+    }
+}
+
+described! {
+    /// The parameters of `/oauth2/authorize` (OAP-7). The server ignores each other parameter.
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct AuthorizeInput {
+        /// The identifier of the client.
+        #[serde(default)]
+        pub client_id: Option<Param>,
+        /// A redirect URI that the client registered.
+        #[serde(default)]
+        pub redirect_uri: Option<Param>,
+        /// The value must be `code`.
+        #[serde(default)]
+        pub response_type: Option<Param>,
+        /// The value must be `query`, which is the default.
+        #[serde(default)]
+        pub response_mode: Option<Param>,
+        /// The PKCE challenge (RFC 7636).
+        #[serde(default)]
+        pub code_challenge: Option<Param>,
+        /// The value must be `S256`.
+        #[serde(default)]
+        pub code_challenge_method: Option<Param>,
+        /// The scopes with a space between them. Without it, the request has the scopes of the
+        /// resource that the client also has.
+        #[serde(default)]
+        pub scope: Option<Param>,
+        /// The identifier of a resource (RFC 8707). Without it, the resource is the issuer.
+        #[serde(default)]
+        pub resource: Option<Param>,
+        /// A value that the server gives back: a maximum of 1,024 bytes.
+        #[serde(default)]
+        pub state: Option<Param>,
+        /// A value that the ID token has: a maximum of 1,024 bytes.
+        #[serde(default)]
+        pub nonce: Option<Param>,
+        /// `none`, or one or more of `login`, `consent` and `select_account`.
+        #[serde(default)]
+        pub prompt: Option<Param>,
+        /// The maximum age of the authentication in seconds.
+        #[serde(default)]
+        pub max_age: Option<Param>,
+        /// The server does not support this parameter.
+        #[serde(default)]
+        pub request: Option<Param>,
+        /// The server does not support this parameter.
+        #[serde(default)]
+        pub request_uri: Option<Param>,
     }
 }

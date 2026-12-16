@@ -2,6 +2,7 @@
 //! feature, the HTTP service, and browsers with a session.
 #![allow(dead_code, unreachable_pub)]
 
+pub mod flow;
 pub mod racing;
 
 use core::cell::Cell;
@@ -99,13 +100,15 @@ pub fn without(resource: &str, action: &str) -> String {
 
 impl World {
     pub fn new() -> Self {
-        Self::with(|parts| parts.config = OAuthProviderConfig::new().subject_key_version(1))
+        Self::with(|parts| {
+            parts.config = OAuthProviderConfig::new("/authorize").subject_key_version(1);
+        })
     }
 
     pub fn with(change: impl FnOnce(&mut Parts)) -> Self {
         let mut setup = Parts {
             admin: true,
-            config: OAuthProviderConfig::new(),
+            config: OAuthProviderConfig::new("/authorize"),
         };
         change(&mut setup);
         let ports = TestPorts::new();
@@ -122,6 +125,7 @@ impl World {
             .event_sink(events.clone())
             .rate_limits(RateLimits {
                 default: many,
+                token: many,
                 ..RateLimits::default()
             })
             .feature(TwoFactor::new(TwoFactorConfig::default(), store.clone()))

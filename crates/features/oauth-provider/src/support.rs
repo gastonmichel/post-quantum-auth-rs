@@ -1,7 +1,10 @@
 //! Small helpers of the feature: the time, new identifiers and the errors. The kernel has the
 //! same helpers, but they are not public.
 
+use core::time::Duration;
+
 use pqauth_core::{Auth, AuthError, ErrorCode, FieldError};
+use pqauth_crypto::token::{self, SecretToken, TokenKind};
 use pqauth_types::{IdError, Timestamp};
 
 /// The count of times that a change reads the row again after a different change (OAP-11).
@@ -57,4 +60,16 @@ pub(crate) fn new_id<T>(
     let mut random = [0; 10];
     auth.entropy().fill(&mut random).map_err(|_| internal())?;
     make(at, random).map_err(|_| internal())
+}
+
+/// Gives `at` plus `by`.
+pub(crate) fn after(at: Timestamp, by: Duration) -> Result<Timestamp, AuthError> {
+    let by = i64::try_from(by.as_micros()).map_err(|_| internal())?;
+    let micros = at.unix_micros().checked_add(by).ok_or_else(internal)?;
+    Timestamp::from_unix_micros(micros).map_err(|_| internal())
+}
+
+/// Makes a new single-use `pqc_` token from the entropy port (CRY-5).
+pub(crate) fn new_token(auth: &Auth) -> Result<SecretToken, AuthError> {
+    token::generate(TokenKind::OneTime, auth.entropy()).map_err(|_| internal())
 }
