@@ -432,6 +432,26 @@ fn oap_12_a_third_party_client_must_continue_to_have_the_consent() {
     );
 }
 
+/// The client was a first-party client. Then the user gave a consent that is smaller than the
+/// grant, and the resource lost the other scope.
+#[test]
+fn oap_12_the_consent_must_have_each_scope_of_the_grant() {
+    let world = World::new();
+    let client = world.client_with(|body| with(body, "consent_policy", json!("first_party")));
+    let visitor = world.visitor(world.user(2, &[]));
+    let id = visitor.start(&world, &request(&client, SCOPES));
+    let code = visitor.resume(&world, &id).code_of_redirect();
+    let first = world.token(&client, &code_form(&code)).ok();
+    let patch = |path, body| assert_eq!(client.admin.patch(&world, path, &body).status, 200);
+    patch(&client.path, json!({"consent_policy": "required"}));
+    visitor.code(&world, &request(&client, "openid email"));
+    patch(&client.resource_path, json!({"scopes": ["project:write"]}));
+    assert_eq!(
+        world.refresh(&client, first.refresh()).error(),
+        INVALID_GRANT
+    );
+}
+
 #[test]
 fn oap_12_the_client_must_continue_to_have_the_refresh_grant_and_the_resource() {
     let (world, client, first) = start(OFFLINE);

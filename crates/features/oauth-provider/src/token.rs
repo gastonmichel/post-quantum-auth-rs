@@ -385,7 +385,7 @@ impl Service {
                 .store
                 .find_consent(held.user, client.id, held.resource)
                 .await?;
-            if !found.is_some_and(|consent| consent.has_scopes(&scopes)) {
+            if !found.is_some_and(|consent| consent.has_scopes(held.scopes)) {
                 return Err(refused());
             }
         }
