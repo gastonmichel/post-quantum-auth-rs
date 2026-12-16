@@ -493,6 +493,7 @@ pqauth_testkit::oauth_provider_conformance! { harness;
     #[test] fn oap_12_refresh_grant_with_a_changed_row_writes_nothing;
     #[test] fn oap_7_delete_consent_deletes_the_grants_of_the_same_resource;
     #[test] fn oap_12_create_client_token_writes_a_token_with_no_grant;
+    #[test] fn oap_12_create_client_token_without_a_row_examines_the_parents;
     #[test] fn oap_12_find_access_token_gives_only_a_token_that_operates;
     #[test] fn oap_12_a_grant_stops_with_its_session_and_with_its_user;
     #[test] fn oap_12_a_revocation_changes_only_its_grants;

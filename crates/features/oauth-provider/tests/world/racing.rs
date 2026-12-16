@@ -214,7 +214,7 @@ impl OAuthProviderStore for Racing {
         &'a self,
         client: &'a StoredClient,
         resource: &'a StoredResource,
-        token: &'a NewAccessToken,
+        token: Option<&'a NewAccessToken>,
     ) -> Stored<'a, bool> {
         self.write(|store| store.create_client_token(client, resource, token))
     }

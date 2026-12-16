@@ -356,7 +356,7 @@ impl OAuthProviderStore for MemoryStore {
         &'a self,
         client: &'a StoredClient,
         resource: &'a StoredResource,
-        token: &'a NewAccessToken,
+        token: Option<&'a NewAccessToken>,
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
         ready(self.lock().create_client_token(client, resource, token))
     }

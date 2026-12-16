@@ -790,10 +790,14 @@ where
         updated_at: at(0),
         ..client.clone()
     };
-    let refused = store.create_client_token(&stale, resource, &token).await;
+    let refused = store
+        .create_client_token(&stale, resource, Some(&token))
+        .await;
     assert_eq!(refused, Ok(false));
     assert_eq!(access_of(store, 12, 61).await, None);
-    let written = store.create_client_token(client, resource, &token).await;
+    let written = store
+        .create_client_token(client, resource, Some(&token))
+        .await;
     assert_eq!(written, Ok(true));
     let live = LiveAccessToken {
         client_id: client.id,
@@ -804,8 +808,39 @@ where
     };
     assert_eq!(access_of(store, 12, 399).await, Some(live));
     assert_eq!(access_of(store, 12, 400).await, None);
-    let again = store.create_client_token(client, resource, &token).await;
+    let again = store
+        .create_client_token(client, resource, Some(&token))
+        .await;
     assert_eq!(again, Err(StoreError::Constraint));
+}
+
+/// OAP-12: a JWT of the client credentials grant has no row. The batch examines the client and the
+/// resource, and it gives `false` if one changed or is gone.
+pub async fn oap_12_create_client_token_without_a_row_examines_the_parents<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let rows = Rows::given(store).await;
+    let (client, resource) = (&rows.client, &rows.resource);
+    let send = async |client, resource| store.create_client_token(client, resource, None).await;
+    assert_eq!(send(client, resource).await, Ok(true));
+    assert_eq!(send(client, resource).await, Ok(true));
+    let stale = StoredResource {
+        updated_at: at(0),
+        ..resource.clone()
+    };
+    assert_eq!(send(client, &stale).await, Ok(false));
+    // The rotation of the secret changes the time of the last change.
+    let secret = digest(90);
+    let rotated = store.rotate_client_secret(client, &secret, at(50));
+    assert_eq!(rotated.await, Ok(true));
+    assert_eq!(send(client, resource).await, Ok(false));
+    let client = store.find_client(client.id).await.unwrap().unwrap();
+    assert_eq!(send(&client, resource).await, Ok(true));
+    assert_eq!(store.delete_resource(resource.id).await, Ok(true));
+    assert_eq!(send(&client, resource).await, Ok(false));
 }
 
 /// OAP-12: an access token stops at its expiry, at the end of its session, and with its grant.
@@ -937,7 +972,7 @@ pub async fn sto_14_delete_client_and_delete_resource_delete_the_grants<S: Confo
     };
     assert_eq!(store.exchange_code(exchange).await, Ok(true));
     let token = access_token(32, Some(resource_id(1)));
-    let written = store.create_client_token(&rows.client, &rows.resource, &token);
+    let written = store.create_client_token(&rows.client, &rows.resource, Some(&token));
     assert_eq!(written.await, Ok(true));
 
     assert_eq!(store.delete_resource(resource_id(1)).await, Ok(true));
@@ -1034,7 +1069,7 @@ pub async fn sto_19_count_purge_counts_the_grants_and_the_tokens_of_the_user<S: 
     case.delete_principal(PrincipalId::from(ada)).await;
     // The digests are free again. Thus the rows are gone.
     let token = access_token(12, Some(rows.resource.id));
-    let written = store.create_client_token(&rows.client, &rows.resource, &token);
+    let written = store.create_client_token(&rows.client, &rows.resource, Some(&token));
     assert_eq!(written.await, Ok(true));
     assert!(grant_of(store, 31).await.is_some());
     assert!(access_of(store, 32, 61).await.is_some());

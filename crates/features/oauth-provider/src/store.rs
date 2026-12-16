@@ -518,7 +518,8 @@ pub trait OAuthProviderStore: MaybeSend + MaybeSync {
     fn refresh_grant<'a>(&'a self, refresh: Refresh<'a>)
     -> BoxFuture<'a, Result<bool, StoreError>>;
 
-    /// Writes an opaque access token of the client credentials grant. One batch (OAP-12).
+    /// Examines the client and the resource again, and writes an opaque access token of the client
+    /// credentials grant. One batch (OAP-12). A JWT has no row. Thus its `token` is `None`.
     ///
     /// Gives `false`, and writes nothing, if the client or the resource is not the row that the
     /// feature read.
@@ -526,7 +527,7 @@ pub trait OAuthProviderStore: MaybeSend + MaybeSync {
         &'a self,
         client: &'a StoredClient,
         resource: &'a StoredResource,
-        token: &'a NewAccessToken,
+        token: Option<&'a NewAccessToken>,
     ) -> BoxFuture<'a, Result<bool, StoreError>>;
 
     /// Finds an opaque access token that operates at `now`. One statement (OAP-12).

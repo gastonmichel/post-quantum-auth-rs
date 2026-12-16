@@ -243,13 +243,15 @@ pub(crate) async fn create_client_token(
     store: &SqliteStore,
     client: &StoredClient,
     resource: &StoredResource,
-    token: &NewAccessToken,
+    token: Option<&NewAccessToken>,
 ) -> Result<bool, StoreError> {
     let mut transaction = store.begin().await.map_err(|e| store_error(&e))?;
     if !parents_are_same(&mut transaction, client, Some(resource)).await? {
         return Ok(false);
     }
-    insert_access(&mut transaction, client.id, None, token).await?;
+    if let Some(token) = token {
+        insert_access(&mut transaction, client.id, None, token).await?;
+    }
     transaction.commit().await.map_err(|e| store_error(&e))?;
     Ok(true)
 }

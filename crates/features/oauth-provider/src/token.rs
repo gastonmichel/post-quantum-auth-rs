@@ -429,11 +429,10 @@ impl Service {
             authenticated_at: None,
         };
         let access = access_token(cx, &data, now(cx.auth())?).await?;
-        if let Some(row) = &access.row {
-            let written = self.store.create_client_token(client, &resource, row);
-            if !written.await? {
-                return Ok(None);
-            }
+        let row = access.row.as_ref();
+        let written = self.store.create_client_token(client, &resource, row);
+        if !written.await? {
+            return Ok(None);
         }
         Ok(Some(output(access, &scopes, None, None)))
     }

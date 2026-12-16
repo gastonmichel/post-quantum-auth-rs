@@ -245,16 +245,18 @@ impl State {
         &mut self,
         client: &StoredClient,
         resource: &StoredResource,
-        token: &NewAccessToken,
+        token: Option<&NewAccessToken>,
     ) -> Result<bool, StoreError> {
         if !self.oauth_provider.is_same(client, Some(resource)) {
             return Ok(false);
         }
         let rows = &mut self.oauth_provider.tokens;
-        if !rows.is_new(None, Some(token)) {
+        if !rows.is_new(None, token) {
             return Err(StoreError::Constraint);
         }
-        rows.insert_access(client.id, None, token);
+        if let Some(token) = token {
+            rows.insert_access(client.id, None, token);
+        }
         Ok(true)
     }
 
