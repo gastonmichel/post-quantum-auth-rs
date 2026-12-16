@@ -12,8 +12,9 @@ mod world;
 use core::time::Duration;
 
 use pqauth_core::contracts::KeyAction;
+use pqauth_core::deletion::CountedPlan;
 use pqauth_core::events::{Actor, EventKind, Outcome, Principal};
-use pqauth_core::{AuthError, ConfigProblem, Cx, ErrorCode};
+use pqauth_core::{AuthError, Caller, ConfigProblem, Cx, ErrorCode};
 use pqauth_organizations::{AuthOrganizations as _, OrganizationsConfig, OrganizationsFeature};
 use pqauth_testkit::{TestPorts, now_or_never};
 use pqauth_types::{OrganizationId, PrincipalId, Timestamp};
@@ -119,6 +120,62 @@ fn sto_19_a_plan_is_correct_for_5_minutes_and_not_after_a_restore() {
     let restored = run(organizations.purge(plan));
     assert_eq!(restored, Err(ErrorCode::NotFound));
     assert_eq!(ada.get(&world, &path(&org)).status, 200);
+}
+
+/// The admin feature uses the contract of the kernel. The events have the actor of the context.
+#[test]
+fn adm_4_the_contract_restores_and_purges_an_organization_with_a_returned_plan() {
+    let world = World::new();
+    let ada = world.client(1);
+    let org = ada.create(&world, "example");
+    let contract = world.auth.contracts().deleted_organizations().unwrap();
+    let admin = pqauth_testkit::fixtures::user_id(1);
+    let cx = Cx::administrator(&Cx::new(&world.auth, Caller::default()), admin);
+    let plan = || run(contract.plan_purge(&cx, id(&org)));
+    assert_eq!(plan().err(), Some(ErrorCode::Conflict));
+    let empty = CountedPlan {
+        made_at: world.now(),
+        rows: Vec::new(),
+    };
+    let purge = |plan: &CountedPlan| run(contract.purge(&cx, id(&org), plan));
+    assert_eq!(purge(&empty), Err(ErrorCode::Conflict));
+    assert_eq!(run(contract.restore(&cx, id(&org))), Err(ErrorCode::NotFound));
+    let delete = || run(world.auth.organizations().delete(id(&org)));
+    assert_eq!(delete(), Ok(()));
+    assert_eq!(run(contract.restore(&cx, id(&org))), Ok(()));
+    assert_eq!(delete(), Ok(()));
+    let good = plan().unwrap();
+    assert!(!good.rows.is_empty());
+    let mut changed = good.clone();
+    changed.rows[0].1 += 1;
+    assert_eq!(purge(&changed), Err(ErrorCode::Conflict));
+    let mut early = good.clone();
+    early.made_at = Timestamp::from_unix_micros(world.now().unix_micros() + 1).unwrap();
+    assert_eq!(purge(&early), Err(ErrorCode::Conflict));
+    world.advance(300);
+    assert_eq!(purge(&good), Ok(()));
+    assert_eq!(purge(&good), Err(ErrorCode::NotFound));
+    let mut events = world.events.events();
+    events.retain(|event| event.actor == Actor::Administrator(admin));
+    let kinds: Vec<_> = events.into_iter().map(|event| event.kind).collect();
+    let expected = [
+        EventKind::OrganizationRestored,
+        EventKind::OrganizationPurged,
+    ];
+    assert_eq!(kinds, expected);
+}
+
+#[test]
+fn adm_4_a_returned_plan_of_an_organization_stops_after_5_minutes() {
+    let world = World::new();
+    let org = world.client(1).create(&world, "example");
+    assert_eq!(run(world.auth.organizations().delete(id(&org))), Ok(()));
+    let contract = world.auth.contracts().deleted_organizations().unwrap();
+    let cx = Cx::system(&world.auth);
+    let plan = run(contract.plan_purge(&cx, id(&org))).unwrap();
+    world.advance(301);
+    let late = run(contract.purge(&cx, id(&org), &plan));
+    assert_eq!(late, Err(ErrorCode::Conflict));
 }
 
 #[test]

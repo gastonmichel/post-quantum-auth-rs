@@ -16,10 +16,13 @@ pub use crate::bearer::{
     API_KEY_PREFIX, ActiveKeys, Bearer, KeyAction, KeyOwner, KeyOwnerPolicy, active_key_count,
 };
 use crate::context::Cx;
+use crate::deletion::CountedPlan;
 use crate::describe::{Describe, Schema};
+use crate::challenge::Challenge;
 use crate::error::{AuthError, ErrorCode};
 use crate::feature::{FeatureId, RawInput};
 use crate::keys::SigningKeyInfo;
+use crate::mail::OutboundEmail;
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
 use crate::session::{AuthMethod, Strength};
 use crate::store::TokenDigest;
@@ -587,10 +590,16 @@ pub trait Invitations: MaybeSend + MaybeSync {
 /// The result of [`Administrators::add`] (ADM-4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AddedAdministrator {
-    /// The user has the role `admin`.
+    /// The user with this address has the role `admin`.
     Done,
-    /// No user who is not deleted has the address. The call wrote nothing.
-    NoAccount,
+    /// No user had the address. The call created the user with the role `admin`.
+    Created {
+        /// `true` if the server sent the link to set a password. With no credentials feature, or
+        /// if the mailer failed, the user got no message.
+        link_sent: bool,
+    },
+    /// The user with this address is deleted. The call wrote nothing.
+    Deleted,
     /// The address of the user is not verified. The call wrote nothing, because a different
     /// person can have this account.
     NotVerified,
@@ -603,14 +612,108 @@ pub trait Administrators: MaybeSend + MaybeSync {
     /// Gives the role `admin` to the user with the verified address `email`. The other global
     /// roles of the user stay.
     ///
+    /// If no user has the address, the call creates the user with the role `admin`, and sends the
+    /// link to set a password. It ignores the sign-up mode (ARC-13).
+    ///
     /// # Errors
     ///
-    /// Returns an internal error if the store fails.
+    /// Returns `validation_failed` for an address that CRD-1 does not permit, the error of the
+    /// `user_creating` hook, `rate_limited` at the limit of the recipient, `unavailable` with no
+    /// mailer for the link, `conflict` if a different change occurred at the same time, or an
+    /// internal error.
     fn add<'a>(
         &'a self,
         cx: &'a Cx<'a>,
         email: &'a Email,
     ) -> BoxFuture<'a, Result<AddedAdministrator, AuthError>>;
+}
+
+/// The link to set a first password of a new user (ADM-4).
+///
+/// The `Debug` form shows no token, because [`OutboundEmail`] hides its link.
+#[derive(Debug, Clone)]
+pub struct PasswordInvitation {
+    /// The challenge of the link. The batch that creates the user also writes it (STO-3).
+    pub challenge: Challenge,
+    /// The message to the user. Send it only after the batch.
+    pub message: OutboundEmail,
+}
+
+/// The links to set a password that an administrator sends (ADM-4). The credentials feature
+/// implements it. Thus the admin feature does not depend on the credentials feature.
+///
+/// A link uses the challenge and the page of the password reset (CRD-5).
+pub trait PasswordLinks: MaybeSend + MaybeSync {
+    /// Makes the link to set a first password for the new user `user` at the time `at`. The
+    /// function writes nothing and sends nothing. The link is valid for 7 days.
+    ///
+    /// # Errors
+    ///
+    /// Returns `conflict` for a user with no address, or an internal error.
+    fn invitation(
+        &self,
+        cx: &Cx<'_>,
+        user: &User,
+        at: Timestamp,
+    ) -> Result<PasswordInvitation, AuthError>;
+
+    /// Sends a link to the active user `user`: a reset link to a user with a password, and the
+    /// link to set a first password to each other user.
+    ///
+    /// The link ends the earlier links of the user. The message counts on the limit of the
+    /// recipient (ARC-7).
+    ///
+    /// # Errors
+    ///
+    /// Returns `conflict` for a user with no address, and for a user with a method to sign in and
+    /// an address that is not verified. Returns `unavailable` with no mailer, `rate_limited` at the
+    /// limit of the recipient, `not_found` if the user was deleted at the same time, or an internal
+    /// error.
+    fn send<'a>(&'a self, cx: &'a Cx<'a>, user: &'a User) -> BoxFuture<'a, Result<(), AuthError>>;
+}
+
+/// The restore and the purge of an organization by an administrator (ADM-4, STO-19). The
+/// organizations feature implements it.
+///
+/// The events have the actor of the context. No function examines a permission.
+pub trait DeletedOrganizations: MaybeSend + MaybeSync {
+    /// Restores the deleted organization `organization`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `not_found` if no deleted organization exists, `conflict` if it has no active
+    /// owner, or an internal error.
+    fn restore<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        organization: OrganizationId,
+    ) -> BoxFuture<'a, Result<(), AuthError>>;
+
+    /// Makes the plan of a purge of the deleted organization `organization`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `conflict` for an organization that is not deleted, `not_found` for an unknown one,
+    /// or an internal error.
+    fn plan_purge<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        organization: OrganizationId,
+    ) -> BoxFuture<'a, Result<CountedPlan, AuthError>>;
+
+    /// Counts the rows again, compares them with the plan that the administrator sent back, and
+    /// purges the organization.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`DeletedOrganizations::plan_purge`] and of [`CountedPlan::check`]. Returns
+    /// `conflict` while a row of the application references the organization.
+    fn purge<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        organization: OrganizationId,
+        plan: &'a CountedPlan,
+    ) -> BoxFuture<'a, Result<(), AuthError>>;
 }
 
 /// The contracts that the features register (ARC-5).
@@ -637,6 +740,8 @@ pub struct Contracts {
     invitations: Option<Arc<dyn Invitations>>,
     account_statuses: Vec<Arc<dyn AccountStatus>>,
     administrators: Option<Arc<dyn Administrators>>,
+    password_links: Option<Arc<dyn PasswordLinks>>,
+    deleted_organizations: Option<Arc<dyn DeletedOrganizations>>,
 }
 
 impl Contracts {
@@ -861,6 +966,29 @@ impl Contracts {
     #[must_use]
     pub fn administrators(&self) -> Option<&dyn Administrators> {
         self.administrators.as_deref()
+    }
+
+    /// Registers the links to set a password (ADM-4). Only the credentials feature has them.
+    pub fn send_password_links(&mut self, links: Arc<dyn PasswordLinks>) {
+        self.password_links = Some(links);
+    }
+
+    /// Gives the links to set a password, or `None` with no credentials feature.
+    #[must_use]
+    pub fn password_links(&self) -> Option<&dyn PasswordLinks> {
+        self.password_links.as_deref()
+    }
+
+    /// Registers the restore and the purge of organizations (ADM-4). Only the organizations
+    /// feature has them.
+    pub fn manage_deleted_organizations(&mut self, organizations: Arc<dyn DeletedOrganizations>) {
+        self.deleted_organizations = Some(organizations);
+    }
+
+    /// Gives the restore and the purge of organizations, or `None` with no organizations feature.
+    #[must_use]
+    pub fn deleted_organizations(&self) -> Option<&dyn DeletedOrganizations> {
+        self.deleted_organizations.as_deref()
     }
 
     /// Registers the value "the account of the user is disabled" of a feature (ADM-2).

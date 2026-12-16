@@ -59,7 +59,7 @@ impl Administrators for Service {
         Box::pin(async move {
             for _ in 0..ATTEMPTS {
                 let Some(user) = self.store.find_user_id_by_email(email).await? else {
-                    return Ok(AddedAdministrator::NoAccount);
+                    return Ok(AddedAdministrator::Deleted);
                 };
                 // A different request can change the address after the search. Then the server
                 // looks for the address again.

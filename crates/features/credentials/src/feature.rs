@@ -16,6 +16,7 @@ use serde::de::DeserializeOwned;
 
 use crate::change::{ChangePassword, SetPassword, change_password, set_password};
 use crate::config::CredentialsConfig;
+use crate::links::AdministratorLinks;
 use crate::email_change::{
     ConfirmEmailChange, RequestEmailChange, confirm_email_change, request_email_change,
 };
@@ -275,6 +276,10 @@ impl Feature for Credentials {
         }));
         // CRY-3, CRY-9: a password row uses the root key version of its pepper.
         reg.key_use(Arc::new(PepperUse {
+            store: Arc::clone(&self.store),
+        }));
+        // ADM-4: the links to set a password that an administrator sends.
+        reg.send_password_links(Arc::new(AdministratorLinks {
             store: Arc::clone(&self.store),
         }));
         // OAC-5: a user with a usable password can unlink each provider.

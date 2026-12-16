@@ -279,6 +279,10 @@ pub async fn reset_password(
         .map(KernelEvent::SessionRevoked)
         .collect();
     events.push(KernelEvent::PasswordChanged(user.id));
+    if user.email.is_some() && user.email_verified_at.is_none() {
+        // ADM-4: the batch also verified the address, because the link went to it.
+        events.push(KernelEvent::EmailVerified(user.id));
+    }
     // ARC-8: a listener runs after the write, and its failure does not fail the request.
     for event in &events {
         emit(cx, event).await;
