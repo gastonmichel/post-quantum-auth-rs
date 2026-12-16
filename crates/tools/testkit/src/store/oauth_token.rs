@@ -294,6 +294,16 @@ impl State {
         })
     }
 
+    pub(super) fn delete_access_token(
+        &mut self,
+        digest: &TokenDigest,
+        client: OAuthClientId,
+    ) -> bool {
+        let rows = &mut self.oauth_provider.tokens.access;
+        let is_own = |row: &AccessRow| row.client_id == client;
+        rows.get(digest.as_bytes()).is_some_and(is_own) && rows.remove(digest.as_bytes()).is_some()
+    }
+
     pub(super) fn revoke_grant(&mut self, id: OAuthGrantId, now: Timestamp) -> bool {
         let rows = &mut self.oauth_provider.tokens;
         rows.revoke(now, |grant| grant.id == id) > 0

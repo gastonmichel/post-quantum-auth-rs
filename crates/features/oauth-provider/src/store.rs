@@ -541,6 +541,14 @@ pub trait OAuthProviderStore: MaybeSend + MaybeSync {
         now: Timestamp,
     ) -> BoxFuture<'a, Result<Option<LiveAccessToken>, StoreError>>;
 
+    /// Deletes an opaque access token of `client`. One statement (OAP-13). The grant and its other
+    /// tokens stay. Gives `false` if the token does not exist or is of a different client.
+    fn delete_access_token<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        client: OAuthClientId,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
     /// Revokes a grant. One statement (OAP-12). Gives `false` if it is gone or revoked.
     fn revoke_grant(
         &self,

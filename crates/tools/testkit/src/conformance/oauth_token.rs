@@ -800,6 +800,39 @@ where
     assert_eq!(access_of(store, 14, 72).await.unwrap().created_at, at(71));
 }
 
+/// OAP-13, ARC-6: one statement deletes a token of the client, and it gives `true` one time. The
+/// grant and its other tokens stay.
+pub async fn oap_13_delete_access_token_deletes_one_token_of_the_client<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let rows = Rows::given(store).await;
+    rows.given_grant(store, 1, 11, 12).await;
+    rows.given_grant(store, 2, 21, 22).await;
+    let other = given_client(store, 2, &[]).await.id;
+    let client = rows.client.id;
+    assert_eq!(
+        store.delete_access_token(&digest(12), other).await,
+        Ok(false)
+    );
+    assert!(access_of(store, 12, 61).await.is_some());
+    assert_eq!(
+        store.delete_access_token(&digest(99), client).await,
+        Ok(false)
+    );
+    let token = digest(12);
+    let deletes = (0..4).map(|_| store.delete_access_token(&token, client));
+    let deleted = join_all(deletes.collect()).await;
+    let wins = deleted.iter().filter(|done| **done == Ok(true)).count();
+    assert_eq!(wins, 1, "{deleted:?}");
+    assert_eq!(access_of(store, 12, 61).await, None);
+    assert_eq!(grant_of(store, 11).await.unwrap().revoked_at, None);
+    assert_eq!(state_of(store, 11).await, Some(unused(500)));
+    assert!(access_of(store, 22, 61).await.is_some());
+}
+
 /// OAP-12: an access token stops at its expiry, at the end of its session, and with its grant.
 pub async fn oap_12_find_access_token_gives_only_a_token_that_operates<S: ConformanceStore>(case: S)
 where

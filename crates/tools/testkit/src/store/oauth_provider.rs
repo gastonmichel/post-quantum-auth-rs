@@ -369,6 +369,14 @@ impl OAuthProviderStore for MemoryStore {
         ready(Ok(self.lock().find_access_token(digest, now)))
     }
 
+    fn delete_access_token<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        client: OAuthClientId,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        ready(Ok(self.lock().delete_access_token(digest, client)))
+    }
+
     fn revoke_grant(
         &self,
         id: OAuthGrantId,

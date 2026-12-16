@@ -613,6 +613,14 @@ impl OAuthProviderStore for PgStore {
         Box::pin(oauth_token::find_access_token(self, digest, now))
     }
 
+    fn delete_access_token<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        client: OAuthClientId,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        Box::pin(oauth_token::delete_access_token(self, digest, client))
+    }
+
     fn revoke_grant(
         &self,
         id: OAuthGrantId,

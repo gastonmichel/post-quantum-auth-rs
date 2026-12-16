@@ -227,6 +227,14 @@ impl OAuthProviderStore for Racing {
         self.store.find_access_token(digest, now)
     }
 
+    fn delete_access_token<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        client: OAuthClientId,
+    ) -> Stored<'a, bool> {
+        self.write(|store| store.delete_access_token(digest, client))
+    }
+
     fn revoke_grant(&self, id: OAuthGrantId, now: Timestamp) -> Stored<'_, bool> {
         self.write(|store| store.revoke_grant(id, now))
     }

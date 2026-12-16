@@ -295,6 +295,22 @@ pub(crate) async fn find_access_token(
     }))
 }
 
+pub(crate) async fn delete_access_token(
+    store: &SqliteStore,
+    digest: &TokenDigest,
+    client: OAuthClientId,
+) -> Result<bool, StoreError> {
+    sqlx::query_file!(
+        "sql/oauth_provider/access_token_delete.sql",
+        digest.as_bytes().as_slice(),
+        text(client),
+    )
+    .execute(&store.pool)
+    .await
+    .map(|done| done.rows_affected() == 1)
+    .map_err(|e| store_error(&e))
+}
+
 pub(crate) async fn revoke_grant(
     store: &SqliteStore,
     grant: OAuthGrantId,
