@@ -428,12 +428,19 @@
     <li>The endpoint accepts only an opaque token for the issuer with the scope <code>openid</code>. The server examines the grant, the session and the account each time (OAP-12).</li>
     <li>With no token, the answer is 401 with the header <code>WWW-Authenticate: Bearer</code> and no error code. A token that does not operate gives 401 with <code>invalid_token</code>. A token without <code>openid</code> gives 403 with <code>insufficient_scope</code> (RFC 6750).</li>
     <li>The answer always has <code>sub</code>, with the same value as in the ID token. The scope <code>profile</code> adds <code>name</code>, <code>picture</code> and <code>updated_at</code>. The scope <code>email</code> adds <code>email</code> and <code>email_verified</code>. The answer does not have a claim with no value.</li>
+    <li>The challenge with no error code is <code>Bearer realm="pqauth"</code>, and its answer has no body. RFC 6750 says that a challenge must have one or more parameters.</li>
+    <li>A request with the token in the header and in the form gives <code>invalid_request</code> with the status 400. RFC 6750 permits one method in a request.</li>
+    <li>The server keeps only the scopes that the client and the resource have now. If none stays, the token does not operate. If only <code>openid</code> is gone, the answer is <code>insufficient_scope</code>.</li>
+    <li>The server does not examine the consent again. The removal of a consent deletes its grants, and thus its tokens. A change of the consent policy has an effect at the next refresh.</li>
   </ul>
   <p><strong>Discovery.</strong> The two documents have the same content. They list only what the server does.</p>
   <ul>
     <li>They say explicitly that the server does not accept <code>request</code>, <code>request_uri</code> and <code>claims</code>, because the default of one of these values is different.</li>
     <li>They give <code>S256</code>, the three authentication methods, <code>ML-DSA-65</code> and the <code>iss</code> parameter of the authorization response. They list the pair-wise subject type only if the configuration has a <code>subject_key_version</code>.</li>
     <li>The list of scopes has only the provider scopes. The scopes of a resource are in the metadata of the resource (OAP-9).</li>
+    <li>Each URL comes from the configured issuer, never from the request.</li>
+    <li>The cache rule is the rule of the key set: <code>public, max-age=300</code> (TOK-2).</li>
+    <li>At the root of the host, the end of the path must be the path of the issuer. A different end gives 404. The HTTP service accepts this one path without its mount point.</li>
   </ul>
   <p><strong>Introspection</strong> (RFC 7662).</p>
   <ul>
@@ -441,6 +448,10 @@
     <li>A client sees its own tokens. It also sees the access tokens for each resource in its list. In all other cases, the answer is only <code>{"active": false}</code>. It does not tell the reason.</li>
     <li>An active access token gives <code>scope</code>, <code>client_id</code>, <code>token_type</code>, <code>sub</code>, <code>aud</code>, <code>iss</code>, <code>iat</code> and <code>exp</code>. A refresh token gives the same values without <code>aud</code> and <code>token_type</code>, and only its own client sees them.</li>
     <li>The endpoint also accepts a JWT access token of the provider. The answer is active until the token expires, because pqauth cannot revoke a JWT (OAP-2). A JWT that the tokens feature made for a session gives <code>{"active": false}</code>.</li>
+    <li>For a JWT, the server verifies the signature, the type <code>at+jwt</code>, the issuer, the expiry and the audience. The audience must be a resource that exists.</li>
+    <li>The claims show which feature made a JWT. A token of the provider has <code>client_id</code>, <code>scope</code> and, for a user, <code>auth_time</code>. It never has <code>sid</code>, <code>amr</code> or <code>acr</code>. A session token always has these three.</li>
+    <li>For a stored token, the rules are the rules of userinfo. The server examines the account, the session, the grant, the client, the resource and the scopes of this moment.</li>
+    <li>A public client gets <code>invalid_client</code>.</li>
     <li>A refresh token that a client used is not active. Introspection never starts the revocation of a grant.</li>
   </ul>
   <p><strong>Revocation</strong> (RFC 7009).</p>
@@ -448,7 +459,9 @@
     <li>The authentication of the client is the same as at the token endpoint. Thus a public client can also use this endpoint.</li>
     <li>A refresh token stops its grant and all tokens of the grant, also when the client used it before. An opaque access token stops alone.</li>
     <li>An unknown token and a token of a different client give 200 and change nothing. A JWT access token gives <code>unsupported_token_type</code>.</li>
-    <li>The removal of a grant emits an event with the user as the subject (<a href="platform.html#PLT-2">PLT-2</a>).</li>
+    <li>The server does not verify a JWT at this endpoint. Each text with the form of a signed JWT gets this answer, also an ID token.</li>
+    <li>An answer with the status 200 has the body <code>{}</code>.</li>
+    <li>The removal of a grant emits the event <code>oauth_grant_revoked</code> with the user as the subject (<a href="platform.html#PLT-2">PLT-2</a>). Only the request that stops the grant emits it. If two requests come at the same time, there is one event.</li>
   </ul>
   <p>The server ignores <code>token_type_hint</code>, because the prefix of a token shows its type.</p>
   <p class="alt"><b>Rejected</b> Introspection for each client that authenticates. A list of resource servers that is different from the list of clients.</p>
@@ -521,9 +534,9 @@
 <tr><td><code>pqauth_oauth_resources</code>, <code>pqauth_oauth_client_resources</code></td><td>Resource identifier, name, token format and lifetime. The resources that each client can request.</td></tr>
 <tr><td><code>pqauth_oauth_consents</code>, <code>pqauth_oauth_consent_scopes</code></td><td>One row for each user (cascade), client (cascade) and resource (nullable for the issuer, cascade): created, updated. The scopes are rows in the child table (<a href="#OAP-7">OAP-7</a>).</td></tr>
 <tr><td><code>pqauth_oauth_grants</code></td><td>One row for each code that a client exchanged (<a href="#OAP-12">OAP-12</a>). User (cascade), client (cascade), resource (nullable for the issuer, cascade), session (nullable, cascade), and the challenge identifier of the code. Also the time of the authentication, created and revoked.</td></tr>
-<tr><td><code>pqauth_oauth_access_tokens</code></td><td>Digest, client (cascade), grant (nullable for client credentials, cascade), resource (nullable for the issuer, cascade), expiry</td></tr>
+<tr><td><code>pqauth_oauth_access_tokens</code></td><td>Digest, client (cascade), grant (nullable for client credentials, cascade), resource (nullable for the issuer, cascade), created, expiry</td></tr>
 <tr><td><code>pqauth_oauth_client_scopes</code>, <code>pqauth_oauth_resource_scopes</code>, <code>pqauth_oauth_grant_scopes</code>, <code>pqauth_oauth_access_token_scopes</code></td><td>The scopes of each client, resource, grant and stored access token, one row for each scope: the parent (cascade) and the scope. The two flow tables with scopes have the same child tables.</td></tr>
-<tr><td><code>pqauth_oauth_refresh_tokens</code></td><td>Digest, grant (cascade), used-at, the time of the repeated request in the grace window (nullable), <code>successor_key_version</code> (nullable, set when the token is used), expiry. The table has no successor column, because the server derives the successor (<a href="#OAP-2">OAP-2</a>).</td></tr>
+<tr><td><code>pqauth_oauth_refresh_tokens</code></td><td>Digest, grant (cascade), used-at, the time of the repeated request in the grace window (nullable), <code>successor_key_version</code> (nullable, set when the token is used), created, expiry. The table has no successor column, because the server derives the successor (<a href="#OAP-2">OAP-2</a>).</td></tr>
 <tr><td><code>pqauth_oauth_assertion_ids</code></td><td>Milestone 2, with <code>private_key_jwt</code> (<a href="#OAP-5">OAP-5</a>). Seen <code>jti</code> values for client assertions, with expiry</td></tr>
 <tr><td><code>pqauth_oauth_authorization_requests</code>, <code>pqauth_oauth_authorization_codes</code>, <code>pqauth_oauth_logout_requests</code></td><td>The flow tables of this feature. The key of each row is a challenge identifier (<a href="../07-storage.html#STO-12">STO-12</a>).</td></tr>
 </tbody></table></div>
