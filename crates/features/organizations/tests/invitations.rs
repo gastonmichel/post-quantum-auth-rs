@@ -1268,6 +1268,33 @@ fn org_3_the_contract_finds_an_invitation_after_many_that_do_not_operate() {
     assert!(operates(&team.world, "user4@example.com", None));
 }
 
+/// An address with no invitation and an address with invitations that do not operate cause the
+/// same count of store calls.
+#[test]
+fn qa_7_the_count_of_the_store_calls_does_not_show_invitations_that_do_not_operate() {
+    let team = Team::in_world(World::with(
+        |config| config.max_owned = 100,
+        |builder| builder,
+    ));
+    let store = &team.world.ports.store;
+    let mut searches = Vec::new();
+    for count in 0..50 {
+        if count > 0 {
+            team.world.advance(1);
+            let org = team.owner.create(&team.world, &format!("other-{count}"));
+            team.world.join(&org, &team.admin, &["admin"]);
+            let path = format!("/v1/organizations/{org}/invitations");
+            let body = json!({"email": "user4@example.com", "roles": ["member"]});
+            assert_eq!(team.admin.post(&team.world, &path, &body).status, 200);
+            store.replace_roles(org.parse().unwrap(), team.admin.user, &["member"]);
+        }
+        let before = team.world.open_searches();
+        assert!(!operates(&team.world, "user4@example.com", None));
+        searches.push(team.world.open_searches() - before);
+    }
+    assert_eq!(searches, [1; 50]);
+}
+
 #[test]
 fn org_3_the_contract_accepts_the_invitation_for_a_user_with_no_session() {
     let team = Team::new();

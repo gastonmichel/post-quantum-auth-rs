@@ -423,10 +423,12 @@ impl Service {
             {
                 return Ok(true);
             }
-            after = rows.last().map(|open| open.id);
-            if after.is_none() {
+            // QA-7: a page that is not full is the last page. Thus the count of the store calls
+            // is the same as for an address with no invitation.
+            if rows.len() < OPEN_ROWS as usize {
                 return Ok(false);
             }
+            after = rows.last().map(|open| open.id);
         }
     }
 
