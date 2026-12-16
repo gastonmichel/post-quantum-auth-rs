@@ -77,12 +77,20 @@ fn test_workers(filter: &OsString) -> Result<bool, String> {
     let running = Running::start(&mut command, GRACE)
         .map_err(|error| format!("node did not start: {error}"))?;
     let report = report(&running);
-    drop(running);
-    let result = if report.passed() { "ok" } else { "FAILED" };
+    let stopped = running.stop();
+    let result = if report.passed() && stopped.is_ok() {
+        "ok"
+    } else {
+        "FAILED"
+    };
     eprintln!(
         "\ntest result: {result}. {} passed; {} failed",
         report.passed, report.failed
     );
+    for defect in &report.defects {
+        eprintln!("an event is not correct: {defect}");
+    }
+    stopped?;
     if !report.complete {
         return Err("the runtime stopped before the last test".to_owned());
     }
@@ -109,6 +117,7 @@ fn report(running: &Running) -> Report {
             } => {
                 eprintln!("test {name} ... FAILED\n    {error}");
             }
+            Event::Tests(_) | Event::Incorrect(_) => {}
             Event::End => break,
         }
     }

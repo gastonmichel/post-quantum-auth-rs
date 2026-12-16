@@ -7,9 +7,10 @@
 // Usage: node run.cjs <directory of the build> [text in the names of the tests]
 // The script writes one line of JSON for each event:
 //   {"size": <bytes>, "compressed": <bytes with gzip>}
+//   {"tests": [<name of each selected test>]}
 //   {"test": <name>, "error": <text or null>}
 //   {"end": true}
-// The script stops the runtime after the last test. It also stops the runtime when its standard
+// The script stops the runtime after the last test, and then it writes the end. It also stops the runtime when its standard
 // input closes. Thus the runtime stops when the xtask is killed.
 "use strict";
 
@@ -75,7 +76,9 @@ async function run(runtime, filter) {
   if (!list.ok || names.length > DATABASES) {
     throw new Error(`the list of the tests is not correct: ${list.text}`);
   }
-  for (const name of names.filter((name) => name.includes(filter))) {
+  const selected = names.filter((name) => name.includes(filter));
+  write({ tests: selected });
+  for (const name of selected) {
     let error = null;
     try {
       const result = await get(runtime, `tests/${name}`);
@@ -85,21 +88,26 @@ async function run(runtime, filter) {
     }
     write({ test: name, error });
   }
-  write({ end: true });
+  return true;
 }
 
 async function main() {
   const [directory, filter = ""] = process.argv.slice(2);
   const runtime = start(directory);
   const stopped = new Promise((resolve) => {
-    process.stdin.on("end", resolve);
-    process.stdin.on("error", resolve);
+    process.stdin.on("end", () => resolve(false));
+    process.stdin.on("error", () => resolve(false));
     process.stdin.resume();
   });
+  let complete = false;
   try {
-    await Promise.race([run(runtime, filter), stopped]);
+    complete = await Promise.race([run(runtime, filter), stopped]);
   } finally {
     await runtime.dispose();
+  }
+  // The end shows that each test has a result and that the runtime stopped.
+  if (complete) {
+    write({ end: true });
   }
 }
 

@@ -3,12 +3,13 @@
 //! The command builds the test Worker of `crates/tools/worker-tests` and runs its tests with
 //! miniflare and workerd, from the wrangler package of the Nix flake. No step downloads a file.
 
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead as _, BufReader};
 use std::os::unix::fs::DirBuilderExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
@@ -88,6 +89,8 @@ pub enum Event {
         /// The size after gzip.
         compressed: u64,
     },
+    /// The names of the selected tests. The event comes before the first result.
+    Tests(Vec<String>),
     /// The result of one test.
     Test {
         /// The name of the test.
@@ -97,16 +100,36 @@ pub enum Event {
     },
     /// All the selected tests have a result.
     End,
+    /// A JSON object that is not a correct event.
+    Incorrect(String),
 }
 
-/// Parses a line of `runtime/run.cjs`. Gives `None` for a different text.
+/// Parses a line of `runtime/run.cjs`. Gives `None` for a text that is not a JSON object, and
+/// [`Event::Incorrect`] for an object that is not a correct event.
 #[must_use]
 pub fn event(line: &str) -> Option<Event> {
     let value: serde_json::Value = serde_json::from_str(line).ok()?;
+    if !value.is_object() {
+        return None;
+    }
+    Some(correct_event(&value).unwrap_or_else(|| Event::Incorrect(line.to_owned())))
+}
+
+/// Gives the event of a JSON object. Gives `None` if a field has an incorrect type.
+fn correct_event(value: &serde_json::Value) -> Option<Event> {
+    if let Some(names) = value.get("tests") {
+        let names = names.as_array()?.iter();
+        let names: Option<Vec<String>> = names.map(|name| Some(name.as_str()?.into())).collect();
+        return Some(Event::Tests(names?));
+    }
     if let Some(name) = value.get("test") {
+        let error = match value.get("error")? {
+            serde_json::Value::Null => None,
+            error => Some(error.as_str()?.to_owned()),
+        };
         return Some(Event::Test {
             name: name.as_str()?.to_owned(),
-            error: value.get("error")?.as_str().map(str::to_owned),
+            error,
         });
     }
     if let Some(size) = value.get("size") {
@@ -119,31 +142,59 @@ pub fn event(line: &str) -> Option<Event> {
 }
 
 /// The counts of one run.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Report {
     /// The count of the tests that passed.
     pub passed: usize,
     /// The count of the tests that failed.
     pub failed: usize,
-    /// The run gave a result for each selected test.
+    /// The run gave its end event.
     pub complete: bool,
+    /// The selected tests that have no result. `None` before the event [`Event::Tests`].
+    waiting: Option<BTreeSet<String>>,
+    /// The events that are not correct, or that came at an incorrect moment.
+    pub defects: Vec<String>,
 }
 
 impl Report {
-    /// Adds one event.
+    /// Adds one event. Each selected test must have exactly one result before the end.
     pub fn add(&mut self, event: &Event) {
-        match event {
-            Event::Size { .. } => {}
-            Event::Test { error: None, .. } => self.passed += 1,
-            Event::Test { error: Some(_), .. } => self.failed += 1,
-            Event::End => self.complete = true,
+        let correct = match event {
+            Event::Size { .. } => true,
+            Event::Tests(names) => {
+                let selected: BTreeSet<String> = names.iter().cloned().collect();
+                let correct = selected.len() == names.len() && self.waiting.is_none();
+                self.waiting = Some(selected);
+                correct
+            }
+            Event::Test { name, error } => {
+                match error {
+                    None => self.passed += 1,
+                    Some(_) => self.failed += 1,
+                }
+                self.waiting
+                    .as_mut()
+                    .is_some_and(|waiting| waiting.remove(name))
+            }
+            Event::End => {
+                let correct = self.waiting.as_ref().is_some_and(BTreeSet::is_empty);
+                correct && !std::mem::replace(&mut self.complete, true)
+            }
+            Event::Incorrect(_) => false,
+        };
+        if !correct {
+            let waiting = &self.waiting;
+            self.defects.push(format!(
+                "{event:?}, and the tests with no result are {waiting:?}"
+            ));
         }
     }
 
-    /// Tells if the run is complete, with one passed test or more and with no failure.
+    /// Tells if the run is complete, with one passed test or more, with no failure and with no
+    /// defect in its events.
     #[must_use]
-    pub fn passed(self) -> bool {
-        self.complete && self.failed == 0 && self.passed > 0
+    pub fn passed(&self) -> bool {
+        self.complete && self.failed == 0 && self.passed > 0 && self.defects.is_empty()
     }
 }
 
@@ -188,15 +239,40 @@ impl Running {
     pub fn line(&self, limit: Duration) -> Option<String> {
         self.lines.recv_timeout(limit).ok()
     }
+
+    /// Closes the input of the command and waits for its end.
+    ///
+    /// # Errors
+    ///
+    /// The command gave an error, or it did not end in the time `grace`.
+    pub fn stop(mut self) -> Result<(), String> {
+        match self.wait() {
+            Some(status) if status.success() => Ok(()),
+            Some(status) => Err(format!("the runtime ended with an error: {status}")),
+            None => {
+                // The drop then kills the group immediately.
+                self.grace = Duration::ZERO;
+                Err("the runtime did not stop".to_owned())
+            }
+        }
+    }
+
+    fn wait(&mut self) -> Option<ExitStatus> {
+        drop(self.child.stdin.take());
+        let end = Instant::now() + self.grace;
+        loop {
+            match self.child.try_wait() {
+                Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
+                Ok(status) => return status,
+                Err(_) => return None,
+            }
+        }
+    }
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        let end = Instant::now() + self.grace;
-        while Instant::now() < end && matches!(self.child.try_wait(), Ok(None)) {
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        self.wait();
         // The group has the identifier of the child. The command kills no other process.
         let group = self.child.id().to_string();
         let _ = Command::new("sh")
@@ -310,11 +386,87 @@ mod tests {
             }
             report.passed()
         };
-        assert!(report(vec![test(None), Event::End]));
-        assert!(!report(vec![test(None), test(Some("b")), Event::End]));
-        assert!(!report(vec![test(None)]));
+        let selected = || Event::Tests(vec!["a".into()]);
+        assert!(report(vec![selected(), test(None), Event::End]));
+        assert!(!report(vec![selected(), test(Some("b")), Event::End]));
+        assert!(!report(vec![selected(), test(None)]));
         // A filter that selects no test is an error of the person that runs the command.
-        assert!(!report(vec![Event::End]));
+        assert!(!report(vec![Event::Tests(vec![]), Event::End]));
+    }
+
+    #[test]
+    fn qa_16_each_selected_test_has_exactly_one_result() {
+        let tests = |names: &[&str]| Event::Tests(names.iter().map(|&name| name.into()).collect());
+        let test = |name: &str| Event::Test {
+            name: name.into(),
+            error: None,
+        };
+        let passed = |events: &[Event]| {
+            let mut report = Report::default();
+            events.iter().for_each(|event| report.add(event));
+            report.passed()
+        };
+        let both = tests(&["a", "b"]);
+        assert!(passed(&[both.clone(), test("a"), test("b"), Event::End]));
+        // The result of b is absent.
+        assert!(!passed(&[both.clone(), test("a"), Event::End]));
+        assert!(!passed(&[both.clone(), test("a"), test("a"), Event::End]));
+        assert!(!passed(&[
+            both.clone(),
+            test("a"),
+            test("b"),
+            test("a"),
+            Event::End
+        ]));
+        assert!(!passed(&[
+            both.clone(),
+            test("a"),
+            test("b"),
+            test("c"),
+            Event::End
+        ]));
+        assert!(!passed(&[
+            both.clone(),
+            test("a"),
+            test("b"),
+            Event::End,
+            Event::End
+        ]));
+        assert!(!passed(&[test("a"), tests(&["a"]), Event::End]));
+        assert!(!passed(&[test("a"), Event::End]));
+        assert!(!passed(&[
+            tests(&["a"]),
+            tests(&["a"]),
+            test("a"),
+            Event::End
+        ]));
+        assert!(!passed(&[tests(&["a", "a"]), test("a"), Event::End]));
+        let incorrect = Event::Incorrect("{}".into());
+        assert!(!passed(&[
+            both,
+            test("a"),
+            test("b"),
+            incorrect,
+            Event::End
+        ]));
+    }
+
+    #[test]
+    fn qa_16_an_incorrect_event_is_not_a_passed_test() {
+        for line in [
+            r#"{"test": "a", "error": 5}"#,
+            r#"{"test": "a", "error": {"text": "b"}}"#,
+            r#"{"test": "a"}"#,
+            r#"{"test": 1, "error": null}"#,
+            r#"{"tests": ["a", 1]}"#,
+            r#"{"size": "10", "compressed": 4}"#,
+            r#"{"end": false}"#,
+            r#"{"other": 1}"#,
+        ] {
+            assert_eq!(event(line), Some(Event::Incorrect(line.into())), "{line}");
+        }
+        let tests = event(r#"{"tests": ["a", "b"]}"#);
+        assert_eq!(tests, Some(Event::Tests(vec!["a".into(), "b".into()])));
     }
 
     #[test]
