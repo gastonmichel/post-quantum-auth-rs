@@ -407,6 +407,11 @@ where
         Event::new(EventKind::EmailChanged, Outcome::Success).subject(user),
     )
     .await;
+    // OAP-12: the audit event is above. This event is for the listeners. A call can also write the
+    // address that the user has, for example to verify it. Then the address did not change.
+    if replaced.as_ref() != Some(&email) {
+        emit(cx, &KernelEvent::EmailChanged(user)).await;
+    }
     let recipients = replaced.clone().into_iter().chain([email.clone()]);
     for to in recipients {
         let message = EmailChanged {

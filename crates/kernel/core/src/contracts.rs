@@ -529,6 +529,10 @@ pub enum KernelEvent {
     SignInDenied(UserId),
     /// An administrator banned a user (ADM-2). The end of the ban gives no event.
     UserBanned(UserId),
+    /// The address of a user changed (CRD-6). A request for a change gives no event.
+    EmailChanged(UserId),
+    /// An administrator ended all sessions of a user (ADM-4). The user possibly had no session.
+    UserSessionsRevoked(UserId),
 }
 
 /// Work of a feature that the maintenance call does (STO-9).

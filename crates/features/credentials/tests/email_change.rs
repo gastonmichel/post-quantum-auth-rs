@@ -9,11 +9,18 @@
 mod world;
 
 use core::time::Duration;
+use std::sync::{Arc, Mutex};
 
 use http::Response;
 use pqauth_core::challenge::ChallengePurpose;
+use pqauth_core::contracts::{Contracts, KernelEvent, Listener};
+use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::mail::{EmailChangeCause, OutboundEmail};
+use pqauth_core::operation::OperationId;
+use pqauth_core::ports::BoxFuture;
+use pqauth_core::route::Route;
 use pqauth_core::user::UserStore as _;
+use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_credentials::store::{CredentialStore as _, EmailChangeStep};
 use pqauth_http::Buffered;
 use pqauth_testkit::now_or_never;
@@ -679,4 +686,96 @@ fn crd_6_a_change_of_the_address_during_a_change_request_sends_no_link() {
     let mut open = world.ports.store.challenges();
     open.retain(|row| row.consumed_at.is_none() && row.expires_at > now);
     assert_eq!(open.len(), 0, "{open:?}");
+}
+
+/// A feature that keeps each kernel event.
+struct Listening(Arc<Mutex<Vec<KernelEvent>>>);
+
+impl Listener for Listening {
+    fn on<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        event: &'a KernelEvent,
+    ) -> BoxFuture<'a, Result<(), AuthError>> {
+        self.0.lock().unwrap().push(event.clone());
+        Box::pin(async { Ok(()) })
+    }
+}
+
+impl Feature for Listening {
+    fn id(&self) -> FeatureId {
+        FeatureId::Admin
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.listener(Arc::new(Self(self.0.clone())));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+/// Makes a world with a log of the kernel events.
+fn listening() -> (World, Arc<Mutex<Vec<KernelEvent>>>) {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let log = events.clone();
+    let world = World::with(
+        |config| config,
+        move |builder| builder.feature(Listening(log)),
+    );
+    (world, events)
+}
+
+/// OAP-12: the OAuth provider revokes the grants of the user after this event.
+#[test]
+fn crd_6_oap_12_only_the_last_answer_gives_the_listeners_an_event_for_the_address() {
+    let (world, events) = listening();
+    let seen = || events.lock().unwrap().clone();
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.session_browser(user, 1);
+    world.session_browser(user, 2);
+    browser.post(&world, CHANGE, &email_body(NEW));
+    let (verify, approve) = links(&world);
+    let response = answer(&world, &approve.unwrap());
+    assert_eq!(json(&response), serde_json::json!({"status": "pending"}));
+    assert_eq!(seen(), []);
+    let response = answer(&world, &verify);
+    assert_eq!(json(&response), serde_json::json!({"status": "changed"}));
+    let expected = |seen: &[KernelEvent]| matches!(seen, [KernelEvent::SessionRevoked(_), KernelEvent::EmailChanged(changed)] if *changed == user);
+    assert!(expected(&seen()), "{:?}", seen());
+    // A second answer changes nothing.
+    assert_eq!(answer(&world, &verify).status(), 401);
+    assert_eq!(seen().len(), 2);
+}
+
+#[test]
+fn crd_6_oap_12_a_change_that_does_not_apply_gives_the_listeners_no_event() {
+    let (world, events) = listening();
+    let user = world.password_user(1, GOOD);
+    world.user(2);
+    let mut browser = world.session_browser(user, 1);
+    // A different user has the address.
+    browser.post(&world, CHANGE, &email_body("user2@example.com"));
+    let (verify, approve) = links(&world);
+    assert_eq!(answer(&world, &approve.unwrap()).status(), 200);
+    assert_eq!(answer(&world, &verify).status(), 409);
+    // A new request cancels the earlier change. Then the new change expires.
+    browser.post(&world, CHANGE, &email_body(NEW));
+    assert_eq!(answer(&world, &verify).status(), 401);
+    let (verify, approve) = links(&world);
+    assert_eq!(answer(&world, &approve.unwrap()).status(), 200);
+    world.ports.clock.advance(Duration::from_mins(60));
+    assert_eq!(answer(&world, &verify).status(), 410);
+    assert_eq!(address(&world, user), "user1@example.com");
+    assert_eq!(*events.lock().unwrap(), []);
 }
