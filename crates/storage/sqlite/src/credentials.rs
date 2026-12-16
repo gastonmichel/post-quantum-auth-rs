@@ -306,17 +306,7 @@ impl CredentialStore for SqliteStore {
         user: UserId,
         at: Timestamp,
     ) -> BoxFuture<'_, Result<bool, StoreError>> {
-        Box::pin(async move {
-            let result = sqlx::query_file!(
-                "sql/credentials/user_email_verify.sql",
-                at.unix_micros(),
-                text(user)
-            )
-            .execute(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(result.rows_affected() == 1)
-        })
+        Box::pin(verify_email(&self.pool, user, at))
     }
 
     fn replace_password<'a>(
@@ -354,6 +344,8 @@ impl CredentialStore for SqliteStore {
             if !write_password(&mut *transaction, user, password).await? {
                 add_password(&mut *transaction, user, password).await?;
             }
+            // ADM-4: the link went to the address, thus the reset also verifies it.
+            verify_email(&mut *transaction, user, now).await?;
             deny_user_sign_ins(&mut *transaction, user, now).await?;
             expire_user_challenges(
                 &mut *transaction,
@@ -429,6 +421,14 @@ impl CredentialStore for SqliteStore {
             let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
             add_password(&mut *transaction, user, password).await?;
             deny_user_sign_ins(&mut *transaction, user, password.updated_at).await?;
+            // ADM-4, CRD-5: the first password also ends each open link to set a password.
+            expire_user_challenges(
+                &mut *transaction,
+                user,
+                ChallengePurpose::PasswordReset,
+                password.updated_at,
+            )
+            .await?;
             let revoked = delete_user_sessions(&mut *transaction, user, keep).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(revoked)
@@ -722,4 +722,21 @@ pub(crate) async fn count_purge_email_changes(
         .fetch_one(&store.pool)
         .await
         .map_err(|e| store_error(&e))
+}
+
+/// Marks the address of `user` as verified (CRD-4, ADM-4). Gives `false` if no row changed.
+async fn verify_email<'e>(
+    executor: impl sqlx::SqliteExecutor<'e>,
+    user: UserId,
+    at: Timestamp,
+) -> Result<bool, StoreError> {
+    let result = sqlx::query_file!(
+        "sql/credentials/user_email_verify.sql",
+        at.unix_micros(),
+        text(user)
+    )
+    .execute(executor)
+    .await
+    .map_err(|e| store_error(&e))?;
+    Ok(result.rows_affected() == 1)
 }

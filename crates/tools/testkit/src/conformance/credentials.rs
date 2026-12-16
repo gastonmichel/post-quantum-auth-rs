@@ -1157,6 +1157,58 @@ pub async fn crd_5_complete_password_reset_ends_each_other_reset_link_of_the_use
     assert_eq!(expiry_of(&case, 9, reset_purpose).await, 10);
 }
 
+/// ADM-4: a completed reset verifies the address, because the link went to this address. The
+/// batch keeps the time of an earlier verification. A batch that does not claim the link
+/// verifies nothing.
+pub async fn adm_4_complete_password_reset_verifies_the_address<S: ConformanceStore>(case: S)
+where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let mut new = user(1, Some("ada@example.com"));
+    new.email_verified_at = None;
+    let mut known = user(2, Some("bob@example.com"));
+    known.email_verified_at = Some(at(1));
+    for (n, row, expected) in [(1, new, at(10)), (2, known, at(1))] {
+        store.create_user(&row, at(0)).await.unwrap();
+        let link = user_challenge(n, row.id, ChallengePurpose::PasswordReset, 0);
+        store.create_challenge(&link).await.unwrap();
+        let mut seen = Vec::new();
+        for (claim, now) in [(challenge_id(9), 9), (link.id, 10)] {
+            let written = store
+                .complete_password_reset(claim, row.id, &reset_password(), at(now))
+                .await;
+            let found = store.find_user(row.id).await.unwrap().unwrap();
+            seen.push((written.unwrap().is_some(), found.email_verified_at));
+        }
+        let expected = vec![(false, row.email_verified_at), (true, Some(expected))];
+        assert_eq!(seen, expected);
+    }
+}
+
+/// ADM-4, CRD-5: the first password of a signed-in user ends each open link to set a password.
+pub async fn adm_4_complete_first_password_ends_each_open_reset_link_of_the_user<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let reset = ChallengePurpose::PasswordReset;
+    for n in [1, 2] {
+        let row = user(n, None);
+        store.create_user(&row, at(0)).await.unwrap();
+        let link = user_challenge(n, row.id, reset, 0);
+        store.create_challenge(&link).await.unwrap();
+    }
+    let new = reset_password();
+    let written = store.complete_first_password(fixtures::user_id(1), &new, None);
+    assert_eq!(written.await, Ok(Vec::new()));
+    assert_eq!(expiry_of(&case, 1, reset).await, 9);
+    assert_eq!(expiry_of(&case, 2, reset).await, 600);
+}
+
 /// CRD-1, STO-19: the statement finds a deleted user by the lowercase form of the address,
 /// and gives `None` for a user that is not deleted and for an unknown address.
 pub async fn crd_1_find_deleted_user_by_email_gives_only_a_deleted_user<S: ConformanceStore>(

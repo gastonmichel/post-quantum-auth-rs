@@ -998,6 +998,10 @@ impl CredentialStore for MemoryStore {
             claimed.consumed_at = Some(now);
         }
         state.passwords.insert(user, password.clone());
+        // ADM-4: the link went to the address. The batch keeps an earlier time.
+        if let Some(row) = state.users.get_mut(&user) {
+            row.user.email_verified_at.get_or_insert(now);
+        }
         for sign_in in state.challenges.values_mut().filter(|c| {
             c.user_id == Some(user)
                 && deniable(c, now)
@@ -1110,6 +1114,9 @@ impl CredentialStore for MemoryStore {
         state.passwords.insert(user, password.clone());
         // PWL-1: an old message in the mailbox is of no use after the first password.
         deny_user_sign_ins(&mut state, user, password.updated_at);
+        // ADM-4, CRD-5: the batch also ends each open link to set a password.
+        let now = password.updated_at;
+        expire_user_challenges(&mut state, user, ChallengePurpose::PasswordReset, now);
         let revoked: Vec<SessionId> = state
             .sessions
             .values()
