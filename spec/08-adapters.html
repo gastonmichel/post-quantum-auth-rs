@@ -135,8 +135,8 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
   <ul>
     <li><code>pqauth-store-d1</code> uses <code>worker</code> 0.9.0 with only the <code>d1</code> feature, and only on wasm32. A native build does not compile <code>worker</code> or <code>chrono</code>.</li>
     <li>The macros of <code>worker</code> compile with <code>unsafe_code = "forbid"</code>. The macro <code>durable_object</code> must find the name <code>wasm_bindgen</code> in the module. <code>worker</code> exports it.</li>
-    <li>The test Worker has a size of 234 KB after gzip. It has the D1 binding, a Durable Object and the SQL text, but no cryptography and no feature. A CI job writes this size. The size of the adapter is not known.</li>
-    <li>The measurements of the password hash and of the limits on the real service are open, because we have no Cloudflare account.</li>
+    <li>The test Worker has a size of 316 KB after gzip. It has the D1 binding, a Durable Object and the SQL text, but no cryptography and no feature. A CI job writes this size. The size of the adapter is not known.</li>
+    <li>No test ran on the real service at this time. Thus the measurements of the password hash and of the limits are open.</li>
   </ul>
   <p>You confirmed this record on 2026-12-09, in a group of 26 records. The API for the <code>Timer</code> port was open, and we selected <code>worker::Delay</code> on 2026-12-09 after we read the documentation of the crate.</p>
 </article>
