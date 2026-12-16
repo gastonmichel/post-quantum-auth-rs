@@ -114,6 +114,29 @@ test("api_11_the_same_answer_is_not_a_change", async () => {
   equal(states.length, 2);
 });
 
+test("api_11_a_different_member_of_an_error_is_a_change", async () => {
+  const wait = (seconds: string) => ({ "retry-after": seconds });
+  const cases: [string, Response, Response][] = [
+    [
+      "retryAfter",
+      problem("rate_limited", 429, {}, wait("60")),
+      problem("rate_limited", 429, {}, wait("5")),
+    ],
+    ["the status", empty(502), empty(503)],
+    ["the status of the problem", problem("internal", 500), problem("internal", 503)],
+    ["the code of the server", problem("new_a", 400), problem("new_b", 400)],
+    ["the detail", problem("internal", 500, { detail: "a" }), problem("internal", 500, { detail: "b" })],
+  ];
+  for (const [name, first, second] of cases) {
+    const { session, states } = store(first, second);
+    await settled();
+    const before = session.get();
+    equal(await session.refresh(), session.get());
+    notEqual(session.get(), before, name);
+    equal(states.length, 2, name);
+  }
+});
+
 test("api_11_an_old_answer_never_replaces_a_newer_one", async () => {
   const [first, second, third] = [later(), later(), later()];
   const { session, states } = store(first.answer, second.answer, third.answer);
@@ -246,6 +269,49 @@ test("api_11_the_store_reads_the_session_after_the_application_saved_the_new_tok
   await client.credentials.signIn({ email: "a@b.c", password: "p" });
   await settled();
   equal(session.get().status, "signed_in");
+});
+
+test("api_11_the_state_stays_signed_in_while_the_application_saves_a_replacement_token", async () => {
+  let valid = "old";
+  // The server knows only the last token.
+  const server = ({ url, headers }: Sent) => {
+    const isValid = headers.get("authorization") === `Bearer ${valid}`;
+    if (url === "/auth/v1/session") {
+      return json(isValid ? signedIn("ada") : ANONYMOUS);
+    }
+    if (url === "/auth/v1/password/change") {
+      valid = "new";
+      return json({ session_token: "new" });
+    }
+    return isValid ? json({ items: [] }) : problem("unauthenticated", 401);
+  };
+  const devices = later();
+  const { fetch } = fakeFetch(server, devices.answer, server, server, server);
+  let token = "old";
+  const save = later();
+  const bearer = {
+    token: () => token,
+    saveToken: async (value: string) => {
+      await save.answer();
+      token = value;
+    },
+  };
+  const client = createClient({ baseUrl, bearer, fetch });
+  const session = createSessionStore(client);
+  const states: string[] = [];
+  session.subscribe(({ status }) => states.push(status));
+  await settled();
+  // The client sends this request with the old token. Its answer comes during the save.
+  const listed = client.kernel.listDevices();
+  const changed = client.credentials.changePassword({ current_password: "a", new_password: "b" });
+  await settled();
+  devices.resolve(problem("unauthenticated", 401));
+  equal((await listed).code, "unauthenticated");
+  await settled();
+  save.resolve(empty());
+  equal((await changed).code, "ok");
+  await settled();
+  deepEqual(states, ["signed_in"]);
 });
 
 test("api_11_a_listener_gets_no_state_after_its_removal", async () => {

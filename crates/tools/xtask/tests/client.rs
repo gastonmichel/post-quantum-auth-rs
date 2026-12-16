@@ -295,6 +295,83 @@ fn api_11_a_post_with_no_input_sends_an_empty_object() {
 }
 
 #[test]
+fn api_2_only_the_body_of_a_patch_permits_null_for_an_optional_field() {
+    let or_null = json!({ "anyOf": [{ "type": "string" }, { "type": "null" }] });
+    let mut operation = plain("test.send");
+    operation["requestBody"] = json_body(&json!({
+        "type": "object",
+        "properties": { "name": or_null },
+    }));
+    for (method, expected) in [
+        ("post", "{\n  name?: string;\n}"),
+        ("put", "{\n  name?: string;\n}"),
+        ("patch", "{\n  name?: string | null;\n}"),
+    ] {
+        let doc = document(&[("/v1/send", method, operation.clone())]);
+        let text = render(&doc, &[]).unwrap();
+        assert_has(&text, &format!("export type TestSendInput = {expected};\n"));
+    }
+}
+
+/// Finds the fields of `schema` that permit null, also in nested objects and lists. A field in
+/// the result has its path and tells if it is mandatory.
+fn null_fields(document: &Value, schema: &Value, path: &str, found: &mut Vec<(String, bool)>) {
+    if let Some(reference) = schema["$ref"].as_str() {
+        let pointer = reference.trim_start_matches('#');
+        return null_fields(document, document.pointer(pointer).unwrap(), path, found);
+    }
+    for key in ["allOf", "anyOf"] {
+        for part in schema[key].as_array().into_iter().flatten() {
+            null_fields(document, part, path, found);
+        }
+    }
+    if let Some(items) = schema.get("items") {
+        null_fields(document, items, &format!("{path}[]"), found);
+    }
+    for (name, field) in schema["properties"].as_object().into_iter().flatten() {
+        let path = format!("{path}.{name}");
+        let parts = field["anyOf"].as_array().into_iter().flatten();
+        if parts.into_iter().any(|part| part["type"] == "null") {
+            let required = schema["required"].as_array().into_iter().flatten();
+            found.push((
+                path.clone(),
+                required.into_iter().any(|r| r == name.as_str()),
+            ));
+        }
+        null_fields(document, field, &path, found);
+    }
+}
+
+/// The transport omits each null at the top of a body that is not the body of a PATCH (API-2).
+/// This is correct only while no mandatory field and no nested field permits null.
+#[test]
+fn api_2_no_mandatory_or_nested_field_permits_null_if_the_method_is_not_patch() {
+    let document: Value = serde_json::from_str(&xtask::openapi::generate().unwrap()).unwrap();
+    let mut count = 0;
+    for item in document["paths"].as_object().unwrap().values() {
+        for (method, operation) in item.as_object().unwrap() {
+            let schema = &operation["requestBody"]["content"]["application/json"]["schema"];
+            if method == "patch" || schema.is_null() {
+                continue;
+            }
+            let mut found = Vec::new();
+            null_fields(&document, schema, "", &mut found);
+            for (path, required) in found {
+                let is_nested = path.matches(['.', '[']).count() > 1;
+                assert!(
+                    !required && !is_nested,
+                    "{}: {path}",
+                    operation["operationId"]
+                );
+                count += 1;
+            }
+        }
+    }
+    // The search finds the optional fields at the top. Thus the search operates.
+    assert!(count > 0);
+}
+
+#[test]
 fn api_11_the_codes_of_an_operation_are_the_codes_of_its_responses() {
     let mut operation = plain("test.sign");
     operation["responses"]["422"] = problem(&json!(["validation_failed"]));
@@ -438,6 +515,28 @@ fn api_11_an_operation_that_the_generator_does_not_know_is_an_error() {
     assert!(render(&doc, &[]).is_err());
     let doc = document(&[("/v1/item", "trace", plain("test.item"))]);
     assert!(render(&doc, &[]).is_err());
+}
+
+#[test]
+fn api_11_a_path_parameter_that_the_transport_cannot_replace_is_an_error() {
+    for (name, is_permitted) in [
+        ("user_id2", true),
+        ("user-id", false),
+        ("user.id", false),
+        ("\u{e9}", false),
+        ("", false),
+    ] {
+        let mut operation = plain("test.item");
+        operation["parameters"] = json!([{ "name": name, "in": "path", "required": true,
+            "schema": { "type": "string" } }]);
+        let path = format!("/v1/item/{{{name}}}");
+        let result = render(&document(&[(&path, "delete", operation)]), &[]);
+        assert_eq!(result.is_ok(), is_permitted, "{name}");
+        if let Err(error) = result {
+            assert!(error.contains("test.item"), "{error}");
+            assert!(error.contains(&format!("\"{name}\"")), "{error}");
+        }
+    }
 }
 
 #[test]
@@ -621,4 +720,119 @@ fn api_11_an_operation_that_can_end_or_change_the_session_tells_the_session_stor
     ] {
         assert!(!changes(id), "{id}");
     }
+}
+
+/// The operations of the client that do not change the answer of `GET /v1/session` for the caller.
+///
+/// Before you add an operation here, examine the code of the server. The operation must not end
+/// the session of the caller. It must not change the user, the session or the preferred
+/// organization in that answer. If it can do this, add it to `xtask::client::CHANGES_SESSION`.
+const KEEPS_SESSION: [&str; 88] = [
+    "admin.ban_user",
+    "admin.count_users",
+    "admin.create_user",
+    "admin.delete_user",
+    "admin.get_user",
+    "admin.list_user_sessions",
+    "admin.list_users",
+    "admin.plan_organization_purge",
+    "admin.plan_user_purge",
+    "admin.purge_organization",
+    "admin.purge_user",
+    "admin.reset_factors",
+    "admin.reset_password",
+    "admin.restore_user",
+    "admin.set_global_roles",
+    "admin.unban_user",
+    "api_keys.change",
+    "api_keys.change_for_principal",
+    "api_keys.create",
+    "api_keys.create_for_principal",
+    "api_keys.get",
+    "api_keys.get_for_principal",
+    "api_keys.identity",
+    "api_keys.list",
+    "api_keys.list_for_principal",
+    "api_keys.revoke",
+    "api_keys.revoke_for_principal",
+    "credentials.check_reset",
+    "credentials.request_email_change",
+    "credentials.request_reset",
+    "credentials.set_password",
+    "credentials.sign_up",
+    "kernel.get_session",
+    "kernel.list_devices",
+    "kernel.list_sessions",
+    "kernel.revoke_device",
+    "oauth_client.link_identity",
+    "oauth_client.list_identities",
+    "oauth_client.start_sign_in",
+    "oauth_client.start_step_up",
+    "oauth_client.unlink_identity",
+    "oauth_provider.change_client",
+    "oauth_provider.change_resource",
+    "oauth_provider.continue_request",
+    "oauth_provider.create_client",
+    "oauth_provider.create_resource",
+    "oauth_provider.decide_request",
+    "oauth_provider.delete_client",
+    "oauth_provider.delete_consent",
+    "oauth_provider.delete_resource",
+    "oauth_provider.get_client",
+    "oauth_provider.get_request",
+    "oauth_provider.get_resource",
+    "oauth_provider.list_clients",
+    "oauth_provider.list_consents",
+    "oauth_provider.list_resources",
+    "oauth_provider.rotate_client_secret",
+    "organizations.cancel_invitation",
+    "organizations.change",
+    "organizations.change_member",
+    "organizations.check_permissions",
+    "organizations.check_slug",
+    "organizations.count_members",
+    "organizations.create",
+    "organizations.create_invitation",
+    "organizations.get",
+    "organizations.get_invitation",
+    "organizations.get_member",
+    "organizations.list",
+    "organizations.list_invitations",
+    "organizations.list_members",
+    "organizations.list_received_invitations",
+    "organizations.reject_invitation",
+    "passwordless.request_email_sign_in",
+    "passwordless.request_email_step_up",
+    "passwordless.request_sign_in_code",
+    "passwordless.request_step_up_code",
+    "passwordless.start_handoff",
+    "tokens.create",
+    "tokens.jwks",
+    "tokens.well_known_jwks",
+    "two_factor.clear_trusted_device",
+    "two_factor.confirm_totp",
+    "two_factor.delete_totp",
+    "two_factor.enroll_totp",
+    "two_factor.replace_recovery_codes",
+    "two_factor.start_enrollment",
+    "two_factor.status",
+];
+
+#[test]
+fn api_11_each_operation_is_in_the_list_that_changes_the_session_or_in_the_list_that_does_not() {
+    let text = xtask::client::generate().unwrap();
+    let mut keeps = Vec::new();
+    for part in text.split("\n  id: \"").skip(1) {
+        let id = part.split('"').next().unwrap();
+        let end = part.find("\n};").unwrap();
+        if part[..end].contains("changesSession: false") {
+            keeps.push(id);
+        }
+    }
+    let new = keeps.iter().filter(|id| !KEEPS_SESSION.contains(id));
+    let new: Vec<_> = new.collect();
+    assert!(new.is_empty(), "these operations are in no list: {new:?}");
+    let old = KEEPS_SESSION.iter().filter(|id| !keeps.contains(id));
+    let old: Vec<_> = old.collect();
+    assert!(old.is_empty(), "KEEPS_SESSION is not correct for {old:?}");
 }

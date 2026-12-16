@@ -48,7 +48,7 @@ A call does not throw. Make decisions from `code`, and never from the text of th
 | `invalid_response` | `status` | The answer did not come from pqauth, for example the HTML page of a proxy. |
 | `request_not_sent` | `reason` | The client did not send the request. For example, a path parameter was empty. |
 
-On a different origin, a browser shows `Retry-After` only if the CORS configuration exposes this header.
+On a different origin, a browser shows `Retry-After` only if the CORS configuration exposes this header. The layer `pqauth_axum::cors` exposes it.
 
 ## Use it with a bearer token
 
@@ -66,6 +66,9 @@ const client = createClient({
 
 - The client calls `token` for each request. Give a session token, an API key, or `undefined`.
 - The client calls `saveToken` with each new session token. A sign-in gives a new token, and also a step-up and a password change. The old token then stops.
+- A new request waits until `saveToken` completes. Thus it uses the new token. An abort signal stops a request that waits.
+- Do not call the client in `saveToken`, because that call waits for itself. Make sure that `saveToken` always completes.
+- If `saveToken` fails, the client reports an error that does not contain the token. The result of the call still has the token.
 - The client does not store a token. It does not write a token in an error or in a log.
 - After a sign-out, delete the token from your storage.
 

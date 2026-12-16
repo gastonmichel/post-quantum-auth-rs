@@ -18,8 +18,9 @@ pub const FILE: &str = "clients/ts/src/generated.ts";
 ///
 /// Add an operation here if it can end the session of the caller, or if it can change the user
 /// or the preferred organization of this session.
-pub const CHANGES_SESSION: [&str; 15] = [
+pub const CHANGES_SESSION: [&str; 16] = [
     "admin.change_user",
+    "admin.restore_organization",
     "admin.revoke_user_sessions",
     "credentials.confirm_email_change",
     "credentials.reset_password",
@@ -352,6 +353,14 @@ impl<'a> Generator<'a> {
             // API-4: the transport of the client sets this field.
             fields.retain(|field| field.name != TOKEN_TRANSPORT);
             issues_session = fields.len() != count;
+            // API-2: only a PATCH uses `null`. The transport omits it for the other methods.
+            if method != "patch" {
+                for field in fields.iter_mut().filter(|field| !field.required) {
+                    if let Some(type_text) = field.type_text.strip_suffix(" | null") {
+                        field.type_text = type_text.to_owned();
+                    }
+                }
+            }
             body_names = Some(fields.iter().map(|field| field.name.clone()).collect());
             input.extend(fields);
         }
@@ -409,6 +418,12 @@ impl<'a> Generator<'a> {
             };
             let is_scalar = |kind: &str| ["string", "number", "boolean", "null"].contains(&kind);
             match parameter["in"].as_str() {
+                // The transport replaces only `{name}` with the letters of `\w`.
+                Some("path") if !is_word(name) => {
+                    return Err(format!(
+                        "{name:?} is not a permitted name of a path parameter"
+                    ));
+                }
                 Some("path") if field.type_text == "string" && required => in_path.push(field),
                 Some("query") if field.type_text.split(" | ").all(is_scalar) => {
                     in_query.push(field);
@@ -696,6 +711,12 @@ fn pascal(name: &str) -> Result<String, String> {
 fn uncapitalized(name: &str) -> String {
     let (first, rest) = name.split_at(name.len().min(1));
     first.to_ascii_lowercase() + rest
+}
+
+/// Returns `true` if `name` matches `\w+` in JavaScript.
+fn is_word(name: &str) -> bool {
+    let is_letter = |letter: char| letter.is_ascii_alphanumeric() || letter == '_';
+    !name.is_empty() && name.chars().all(is_letter)
 }
 
 /// Gives a string literal. A JSON string is also a TypeScript string.

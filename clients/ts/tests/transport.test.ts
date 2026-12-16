@@ -2,7 +2,7 @@ import { deepEqual, equal, throws } from "node:assert/strict";
 import { test } from "node:test";
 
 import { createClient } from "../src/index.ts";
-import { empty, fakeFetch, json, problem, problemDocument } from "./fake.ts";
+import { empty, fakeFetch, json, problem, problemDocument, settled } from "./fake.ts";
 
 const baseUrl = "https://app.example.com/auth";
 const SECRET = "pqs_secret";
@@ -222,6 +222,14 @@ test("api_2_a_body_keeps_null_and_omits_an_absent_value", async () => {
   equal(sent[0]?.init.body, '{"logo_url":null}');
 });
 
+test("api_2_only_a_patch_sends_null", async () => {
+  const { fetch, sent } = fakeFetch(json({ status: "accepted" }));
+  // A JavaScript caller can give a value that the type does not permit.
+  const input = { email: "a@b.c", name: null } as { email: string };
+  await createClient({ baseUrl, fetch }).credentials.signUp(input);
+  equal(sent[0]?.init.body, '{"email":"a@b.c"}');
+});
+
 test("api_11_a_post_with_no_input_sends_an_empty_json_object", async () => {
   const { fetch, sent } = fakeFetch(json({}));
   await createClient({ baseUrl, fetch }).twoFactor.enrollTotp();
@@ -310,6 +318,108 @@ test("api_11_a_failure_to_save_the_token_keeps_the_result", async () => {
   };
   const result = await createClient({ baseUrl, bearer, fetch }).credentials.signIn(signIn);
   deepEqual(result, { code: "ok", data: answer });
+});
+
+test("api_11_the_report_of_a_failure_to_save_the_token_does_not_contain_the_token", async () => {
+  const original = globalThis.reportError;
+  const reported: unknown[] = [];
+  globalThis.reportError = (error) => reported.push(error);
+  try {
+    const { fetch } = fakeFetch(json({ status: "complete", session_token: SECRET }));
+    const bearer = {
+      token: () => null,
+      saveToken: (token: string) => {
+        throw new Error(`the storage refused ${token}`, { cause: token });
+      },
+    };
+    await createClient({ baseUrl, bearer, fetch }).credentials.signIn(signIn);
+  } finally {
+    globalThis.reportError = original;
+  }
+  equal(reported.length, 1);
+  const error = reported[0] as Error;
+  equal(error.message, "saveToken failed");
+  equal(error.cause, undefined);
+  equal(error.stack?.includes(SECRET), false);
+});
+
+/** A bearer transport with a `saveToken` that the test completes. The first token is `old`. */
+function slowSave() {
+  let token = "old";
+  let finish: (error?: Error) => void = () => {};
+  const saveToken = async (value: string) => {
+    await new Promise<void>((resolve, reject) => {
+      finish = (error) => (error ? reject(error) : resolve());
+    });
+    token = value;
+  };
+  return { bearer: { token: () => token, saveToken }, finish: (error?: Error) => finish(error) };
+}
+
+const rotated = () => json({ session_token: "new" });
+const change = { current_password: "a", new_password: "b" };
+
+test("api_4_api_11_a_new_request_waits_for_the_save_of_the_new_token", async () => {
+  const { bearer, finish } = slowSave();
+  const { fetch, sent } = fakeFetch(rotated(), json({ items: [] }));
+  const client = createClient({ baseUrl, bearer, fetch });
+  const changed = client.credentials.changePassword(change);
+  await settled();
+  const devices = client.kernel.listDevices();
+  await settled();
+  equal(sent.length, 1);
+  finish();
+  equal((await devices).code, "ok");
+  equal((await changed).code, "ok");
+  equal(sent[1]?.headers.get("authorization"), "Bearer new");
+});
+
+test("api_11_an_abort_signal_stops_a_request_that_waits_for_a_save", async () => {
+  const { bearer, finish } = slowSave();
+  const { fetch, sent } = fakeFetch(rotated());
+  const client = createClient({ baseUrl, bearer, fetch });
+  const changed = client.credentials.changePassword(change);
+  await settled();
+  const controller = new AbortController();
+  let code: string | undefined;
+  const devices = client.kernel.listDevices({ signal: controller.signal });
+  const stopped = devices.then((result) => (code = result.code));
+  await settled();
+  equal(code, undefined);
+  controller.abort();
+  await settled();
+  // The save is not complete, but the result is here.
+  equal(code, "aborted");
+  finish();
+  await Promise.all([changed, stopped]);
+  equal(sent.length, 1);
+});
+
+test("api_11_a_save_that_fails_does_not_stop_the_requests_after_it", async () => {
+  const { bearer, finish } = slowSave();
+  const { fetch, sent } = fakeFetch(rotated(), json({ items: [] }), json({ items: [] }));
+  const client = createClient({ baseUrl, bearer, fetch });
+  const changed = client.credentials.changePassword(change);
+  await settled();
+  const waiting = client.kernel.listDevices();
+  finish(new Error("the storage is full"));
+  equal((await changed).code, "ok");
+  equal((await waiting).code, "ok");
+  equal((await client.kernel.listDevices()).code, "ok");
+  equal(sent.length, 3);
+});
+
+test("api_11_the_client_does_not_put_the_requests_in_a_sequence", async () => {
+  const { bearer } = slowSave();
+  const { fetch, sent } = fakeFetch(
+    () => new Promise(() => {}),
+    json({ items: [] }),
+  );
+  const client = createClient({ baseUrl, bearer, fetch });
+  // The answer of this call did not arrive. Thus no save is in progress.
+  void client.credentials.changePassword(change);
+  equal((await client.kernel.listDevices()).code, "ok");
+  equal(sent.length, 2);
 });
 
 test("api_7_the_bearer_transport_sends_the_binding_of_a_challenge", async () => {

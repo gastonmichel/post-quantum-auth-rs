@@ -64,6 +64,9 @@ export interface BearerOptions {
   /**
    * Gets each new session token. A sign-in gives one, and also a step-up and a password change.
    * The old token then stops. The client waits for this function before it gives the result.
+   *
+   * Each new request also waits for this function. Thus do not call the client in this function,
+   * because that call waits for itself. Make sure that the function always completes.
    */
   saveToken(token: string): void | Promise<void>;
 }
@@ -87,6 +90,8 @@ export function createSend(options: ClientOptions): Send {
   const base = options.baseUrl.replace(/\/+$/, "");
   const fetch: typeof globalThis.fetch =
     options.fetch ?? ((url, init) => globalThis.fetch(url, init));
+  // The calls of `saveToken` that are in progress. These promises never reject.
+  const saves = new Set<Promise<void>>();
 
   return async <Data, Code extends string>(
     operation: Operation<Code>,
@@ -113,6 +118,13 @@ export function createSend(options: ClientOptions): Send {
       return { code: "request_not_sent", reason: "the input cannot go in the request" };
     }
     if (bearer) {
+      // The old token stopped. Thus a new request waits until the application has the new token.
+      while (saves.size > 0) {
+        if (signal?.aborted) {
+          return { code: "aborted" };
+        }
+        await untilAborted(Promise.all(saves), signal);
+      }
       // The error of `Headers` contains the value. Thus no result contains that error.
       try {
         const token = await bearer.token();
@@ -144,16 +156,37 @@ export function createSend(options: ClientOptions): Send {
     if (bearer && operation.issuesSession && "data" in result) {
       const token = (result.data as { session_token?: unknown } | undefined)?.session_token;
       if (typeof token === "string") {
-        try {
-          await bearer.saveToken(token);
-        } catch (error) {
-          // The result has the token. Thus the application does not lose the session.
-          report(error);
-        }
+        const save = saveToken(bearer, token);
+        saves.add(save);
+        await save;
+        saves.delete(save);
       }
     }
     return result;
   };
+}
+
+/** Gives a new token to the application. It never rejects. */
+async function saveToken(bearer: BearerOptions, token: string): Promise<void> {
+  try {
+    await bearer.saveToken(token);
+  } catch {
+    // The result has the token. Thus the application does not lose the session. The error of the
+    // application can contain the token. Thus the report does not have that error.
+    report(new Error("saveToken failed"));
+  }
+}
+
+/** Waits for `work`, or until `signal` stops the call. `work` must not reject. */
+function untilAborted(work: Promise<unknown>, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    const stop = () => {
+      signal?.removeEventListener("abort", stop);
+      resolve();
+    };
+    signal?.addEventListener("abort", stop);
+    void work.then(stop);
+  });
 }
 
 /** Gives the path and the query. It throws for a path parameter that can change the route. */
@@ -182,6 +215,12 @@ function body(
 ): string {
   const values = (input ?? {}) as Record<string, unknown>;
   const fields = Object.fromEntries(names.map((name) => [name, values[name]]));
+  // API-2: only a PATCH uses `null`. For the other methods, an absent value has no field.
+  if (operation.method !== "PATCH") {
+    for (const name of names.filter((name) => fields[name] === null)) {
+      delete fields[name];
+    }
+  }
   if (operation.issuesSession) {
     fields["token_transport"] = transport;
   }

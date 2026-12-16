@@ -96,9 +96,12 @@ function stateOf(result: Result<CurrentSession, KernelGetSessionCode>): SessionS
 
 /** Returns `true` if a change from `a` to `b` tells nothing new to the application. */
 function isSame(a: SessionState, b: SessionState): boolean {
-  if (a.status === "error" && b.status === "error") {
-    // Each problem document has a different `request_id`.
-    return a.error.code === b.error.code;
-  }
-  return JSON.stringify(a) === JSON.stringify(b);
+  return JSON.stringify(withoutRequestId(a)) === JSON.stringify(withoutRequestId(b));
+}
+
+/** Removes the `request_id` of the problem document, because each document has a different one. */
+function withoutRequestId(state: SessionState): object {
+  return state.status === "error" && "problem" in state.error
+    ? { ...state.error, problem: { ...state.error.problem, request_id: undefined } }
+    : state;
 }

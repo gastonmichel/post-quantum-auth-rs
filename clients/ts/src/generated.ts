@@ -637,7 +637,7 @@ export type VerifyEmailOutput = {
 
 export type AdminBanUserInput = {
   id: string;
-  expires_at?: string | null;
+  expires_at?: string;
   reason: string;
 };
 
@@ -704,7 +704,7 @@ const adminCountUsers: Operation<AdminCountUsersCode> = {
 
 export type AdminCreateUserInput = {
   email: string;
-  name?: string | null;
+  name?: string;
   roles?: Array<string>;
   send_link?: boolean;
 };
@@ -951,7 +951,7 @@ const adminRestoreOrganization: Operation<AdminRestoreOrganizationCode> = {
   answer: "none",
   codes: ["account_disabled", "conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
   issuesSession: false,
-  changesSession: false,
+  changesSession: true,
 };
 
 export type AdminRestoreUserInput = {
@@ -1085,10 +1085,10 @@ const apiKeysChangeForPrincipal: Operation<ApiKeysChangeForPrincipalCode> = {
 };
 
 export type ApiKeysCreateInput = {
-  expires_at?: string | null;
+  expires_at?: string;
   name: string;
   no_expiry?: boolean;
-  rate_limit?: number | null;
+  rate_limit?: number;
   scopes: Array<string>;
 };
 
@@ -1110,10 +1110,10 @@ const apiKeysCreate: Operation<ApiKeysCreateCode> = {
 
 export type ApiKeysCreateForPrincipalInput = {
   id: string;
-  expires_at?: string | null;
+  expires_at?: string;
   name: string;
   no_expiry?: boolean;
-  rate_limit?: number | null;
+  rate_limit?: number;
   scopes: Array<string>;
 };
 
@@ -1437,8 +1437,8 @@ const credentialsSignIn: Operation<CredentialsSignInCode> = {
 
 export type CredentialsSignUpInput = {
   email: string;
-  invitation?: string | null;
-  name?: string | null;
+  invitation?: string;
+  name?: string;
 };
 
 export type CredentialsSignUpOutput = SignUpOutput;
@@ -1458,7 +1458,7 @@ const credentialsSignUp: Operation<CredentialsSignUpCode> = {
 };
 
 export type CredentialsVerifyEmailInput = {
-  password?: string | null;
+  password?: string;
   token: string;
 };
 
@@ -1548,9 +1548,9 @@ const kernelListSessions: Operation<KernelListSessionsCode> = {
 };
 
 export type KernelReauthenticateInput = {
-  code?: string | null;
+  code?: string;
   method: string;
-  password?: string | null;
+  password?: string;
 };
 
 export type KernelReauthenticateOutput = CurrentSession & {
@@ -1649,9 +1649,9 @@ const kernelSignOut: Operation<KernelSignOutCode> = {
 
 export type KernelVerifyChallengeInput = {
   id: string;
-  code?: string | null;
+  code?: string;
   method: string;
-  token?: string | null;
+  token?: string;
   trust_device?: boolean;
 };
 
@@ -1676,9 +1676,9 @@ const kernelVerifyChallenge: Operation<KernelVerifyChallengeCode> = {
 export type OauthClientLinkIdentityInput = {
   provider: string;
   error_redirect_to: string;
-  login_hint?: string | null;
+  login_hint?: string;
   redirect_to: string;
-  scopes?: Array<string> | null;
+  scopes?: Array<string>;
 };
 
 export type OauthClientLinkIdentityOutput = StartOutput;
@@ -1716,9 +1716,9 @@ const oauthClientListIdentities: Operation<OauthClientListIdentitiesCode> = {
 export type OauthClientStartSignInInput = {
   provider: string;
   error_redirect_to: string;
-  login_hint?: string | null;
+  login_hint?: string;
   redirect_to: string;
-  scopes?: Array<string> | null;
+  scopes?: Array<string>;
 };
 
 export type OauthClientStartSignInOutput = StartOutput;
@@ -1856,17 +1856,17 @@ const oauthProviderContinueRequest: Operation<OauthProviderContinueRequestCode> 
 };
 
 export type OauthProviderCreateClientInput = {
-  consent_policy?: string | null;
+  consent_policy?: string;
   grant_types: Array<string>;
   name: string;
   post_logout_redirect_uris?: Array<string>;
   redirect_uris?: Array<string>;
   resources?: Array<string>;
   scopes?: Array<string>;
-  subject_type?: string | null;
+  subject_type?: string;
   token_endpoint_auth_method: string;
-  token_format?: string | null;
-  token_lifetime?: number | null;
+  token_format?: string;
+  token_lifetime?: number;
 };
 
 export type OauthProviderCreateClientOutput = CreatedClient;
@@ -1889,8 +1889,8 @@ export type OauthProviderCreateResourceInput = {
   identifier: string;
   name: string;
   scopes?: Array<string>;
-  token_format?: string | null;
-  token_lifetime?: number | null;
+  token_format?: string;
+  token_lifetime?: number;
 };
 
 export type OauthProviderCreateResourceOutput = ResourceOutput;
@@ -2134,8 +2134,8 @@ const oauthProviderRotateClientSecret: Operation<OauthProviderRotateClientSecret
 };
 
 export type OrganizationsAcceptInvitationInput = {
-  id?: string | null;
-  token?: string | null;
+  id?: string;
+  token?: string;
 };
 
 export type OrganizationsAcceptInvitationOutput = OrganizationOutput;
@@ -2282,7 +2282,7 @@ const organizationsCountMembers: Operation<OrganizationsCountMembersCode> = {
 };
 
 export type OrganizationsCreateInput = {
-  logo_url?: string | null;
+  logo_url?: string;
   name: string;
   slug: string;
 };
@@ -2550,8 +2550,8 @@ const organizationsPreferNone: Operation<OrganizationsPreferNoneCode> = {
 };
 
 export type OrganizationsRejectInvitationInput = {
-  id?: string | null;
-  token?: string | null;
+  id?: string;
+  token?: string;
 };
 
 export type OrganizationsRejectInvitationOutput = undefined;
@@ -2592,9 +2592,9 @@ const organizationsRemoveMember: Operation<OrganizationsRemoveMemberCode> = {
 };
 
 export type PasswordlessCompleteEmailSignInInput = {
-  challenge_id?: string | null;
-  code?: string | null;
-  token?: string | null;
+  challenge_id?: string;
+  code?: string;
+  token?: string;
 };
 
 export type PasswordlessCompleteEmailSignInOutput = SignInOutput & {
@@ -2662,7 +2662,7 @@ const passwordlessExchangeHandoff: Operation<PasswordlessExchangeHandoffCode> = 
 
 export type PasswordlessRequestEmailSignInInput = {
   email: string;
-  name?: string | null;
+  name?: string;
   remember_me?: boolean;
 };
 
