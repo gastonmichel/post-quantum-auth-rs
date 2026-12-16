@@ -90,6 +90,8 @@
   </ul>
   <p class="alt"><b>Rejected</b> Opaque tokens by default, and a JWT only for a resource that asks for it (this was the recommendation). Opaque tokens only. A life of 10 minutes for the JWT access token (the earlier value). A life of one minute with a maximum of five minutes, before the cost calculation. Refresh tokens that always stop with the session (the earlier draft). Refresh tokens that never depend on the session.</p>
   <p>You confirmed two values of the table on 2026-12-09: one hour for an opaque access token and 10 minutes for an ID token.</p>
+  <p><strong>The token for the userinfo endpoint is always opaque</strong> (you decided this on 2026-12-16). Only pqauth reads this token. Thus a JWT gives no advantage there, and the <code>sub</code> of a pair-wise client does not show the user to the server. The end of the session, a ban or the removal of the consent stops this token immediately. The default life is one hour, as for each opaque token.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-16) A JWT for the userinfo endpoint, with the identifier of the grant in a claim.</p>
   <p class="alt"><b>Rejected</b> (2026-12-09) A deny list for JWT access tokens, in milestone 1 or in milestone 2. Introspection already gives immediate revocation.</p>
 </article>
 
@@ -279,7 +281,7 @@
   <p><strong>A resource.</strong></p>
   <ul>
     <li>The identifier of the resource is an absolute <code>https</code> URI with no fragment (RFC 8707). An <code>http</code> URI is possible only for the three loopback hosts. The comparison is exact, and no update can change it.</li>
-    <li>The issuer of pqauth is a resource that always exists. A row cannot have its identifier. The access token for this resource operates only at the userinfo endpoint.</li>
+    <li>The issuer of pqauth is a resource that always exists. A row cannot have its identifier. The access token for this resource operates only at the userinfo endpoint, and it is always opaque (OAP-2).</li>
     <li>A resource has a name, its scopes, its token format and its token lifetime. The default format is <code>jwt</code>.</li>
     <li>The life of a JWT obeys the limits of OAP-2. The life of an opaque token is from one minute to 24 hours.</li>
     <li>A client can also have a token format and a lifetime. If the client or the resource has the format <code>opaque</code>, the token is opaque. If the two have a lifetime, the shorter lifetime applies.</li>
@@ -335,7 +337,7 @@
     <li>A refresh token that a different client sends gives <code>invalid_grant</code> and changes nothing.</li>
   </ul>
   <p><strong>Client credentials.</strong> Only a confidential client can use this grant. With no <code>resource</code> parameter, the client must have exactly one resource. If not, the answer is <code>invalid_target</code>. A provider scope gives <code>invalid_scope</code>. The <code>sub</code> is the <code>client_id</code>. The response has no refresh token and no ID token.</p>
-  <p><strong>The resource.</strong> A grant has one resource. A refresh request can also name the issuer as its resource if the grant has the scope <code>openid</code>. Thus a client with a resource can also call the userinfo endpoint. Such a token has only the provider scopes.</p>
+  <p><strong>The resource.</strong> A grant has one resource. A refresh request can also name the issuer as its resource if the grant has the scope <code>openid</code>. Thus a client with a resource can also call the userinfo endpoint. Such a token is opaque, and it has only the provider scopes.</p>
   <p><strong>The claims.</strong></p>
   <ul>
     <li>A JWT access token has <code>iss</code>, <code>sub</code>, <code>aud</code>, <code>client_id</code>, <code>scope</code>, <code>iat</code>, <code>exp</code> and <code>jti</code> (RFC 9068). A token of a user also has <code>auth_time</code>. It has no identifier of the session.</li>
