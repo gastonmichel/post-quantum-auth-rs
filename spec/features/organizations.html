@@ -166,6 +166,20 @@ Router::new()
     <li>The maintenance deletes an invitation 30 days after its expiry time.</li>
   </ul>
   <p class="why"><b>Why</b> A person who leaves an organization, or who loses a role, must not keep a way to add members with an earlier invitation.</p>
+    <p><strong>More details</strong> (decided on 2026-12-15):</p>
+  <ul>
+    <li>Each creation counts on two limits with the numbers of the class <code>send</code>: one for the client address and one for the inviter. Over a limit, the answer is <code>rate_limited</code> (<a href="../05-architecture.html#ARC-7">ARC-7</a>).</li>
+    <li>If the limit of the recipient stops the message, the new invitation still replaces the earlier one. The person sees it in <code>GET /v1/invitations</code> after the sign-in.</li>
+    <li>The batch that writes the invitation also examines if the address belongs to a member. Thus an acceptance at the same time cannot leave an open invitation to a member.</li>
+    <li>If an invitation stops to operate during the request of the person, the answer is the answer for an invitation that is not pending. A rejection then changes nothing and emits no event.</li>
+    <li>The life is from 1 hour to 90 days. The default page is <code>/invitations/accept</code>. The message has no language, because the server does not know the language of the person.</li>
+    <li>The store and the responses have the address in lowercase.</li>
+    <li>A replaced invitation emits <code>invitation_canceled</code>. An expired invitation that is pending can be canceled.</li>
+    <li>The routes to accept and to reject have the rate class <code>token</code>. The answer to an acceptance is the organization with the new roles.</li>
+    <li><code>GET /v1/invitations</code> does not show an invitation that does not operate. Thus a page can have fewer items than the limit.</li>
+    <li>The purge of a user keeps the invitations of that inviter. Thus its plan has zero rows for the two tables.</li>
+    <li>The feature must have a mailer (<a href="../05-architecture.html#ARC-10">ARC-10</a>).</li>
+  </ul>
   <p class="alt"><b>Rejected</b> An invitation token that also verifies the address, with no second email. A link that each signed-in user can accept. An option that lets the inviter open one invitation to all persons with the link.</p>
 </article>
 

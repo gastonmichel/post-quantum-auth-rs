@@ -228,6 +228,7 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
     <li>A limit with a maximum of 0 or a window of 0 is a configuration error at build.</li>
     <li>The <code>Retry-After</code> header rounds the time up to full seconds.</li>
   </ul>
+    <p><strong>A limit for each sender of messages</strong> (decided on 2026-12-15). An operation with which a signed-in user sends a message to a different person also counts on a limit with the identifier of that user. The numbers are the numbers of the class <code>send</code>. Invitations are the first such operation (<a href="features/organizations.html#ORG-3">ORG-3</a>). Thus a user with many client addresses cannot send more messages. The kernel has a function for this limit, and it also applies to a call from the application.</p>
   <p class="alt"><b>Rejected</b> Rate limits only, with no lock (this was the recommendation). A temporary lock for all browsers.</p>
   <p><strong>Default values</strong> (confirmed on 2026-12-11).</p>
   <ul>
