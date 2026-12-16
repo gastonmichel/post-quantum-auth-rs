@@ -366,6 +366,8 @@ async fn resolve<'a>(
     }
 }
 
+// The sequence of the steps is the subject of this function.
+#[allow(clippy::too_many_lines)]
 async fn handle<B>(settings: &Settings, request: Request<B>) -> Response<AuthBody>
 where
     B: Body,

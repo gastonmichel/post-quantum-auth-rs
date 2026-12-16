@@ -102,6 +102,7 @@ pub fn amr(methods: impl IntoIterator<Item = AuthMethod>) -> Vec<Value> {
 }
 
 /// Gives the `acr` claim: the assurance of the session as a text (TOK-1, SES-4).
+#[must_use]
 pub fn acr(assurance: u8) -> Value {
     assurance.to_string().into()
 }

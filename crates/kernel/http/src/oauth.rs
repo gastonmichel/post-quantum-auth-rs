@@ -32,10 +32,11 @@ pub(crate) fn take_credentials(parts: &mut Parts) -> Result<Option<Secret<String
         return Ok(None);
     };
     let text = value.to_str().map_err(|_| malformed())?;
-    Ok(text
-        .split_once(' ')
-        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("basic"))
-        .map(|(_, credentials)| Secret::new(credentials.trim().to_owned())))
+    // The scheme with no credentials is also an attempt to authenticate.
+    let (scheme, credentials) = text.split_once(' ').unwrap_or((text, ""));
+    Ok(scheme
+        .eq_ignore_ascii_case("basic")
+        .then(|| Secret::new(credentials.trim().to_owned())))
 }
 
 #[derive(Serialize)]

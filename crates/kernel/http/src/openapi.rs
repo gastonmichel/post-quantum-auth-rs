@@ -182,14 +182,7 @@ fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Result<Value, O
         });
         responses.insert("2XX".into(), success);
     }
-    if doc.oauth_errors {
-        for status in OAUTH_STATUSES {
-            let reference = format!("#/components/responses/{OAUTH_ERROR}");
-            responses.insert(status.into(), json!({ "$ref": reference }));
-        }
-    } else {
-        errors(route, &doc, has_body, &mut responses);
-    }
+    errors(route, &doc, has_body, &mut responses);
     operation.insert("responses".into(), Value::Object(responses));
     Ok(Value::Object(operation))
 }
@@ -293,6 +286,14 @@ fn oauth_error() -> Value {
 /// The list has the errors that `doc` declares and the errors of the HTTP layer.
 /// Codes with the same status go in one response.
 fn errors(route: &Route, doc: &OperationDoc, has_body: bool, responses: &mut Map<String, Value>) {
+    // OAP-12: such an operation gives no problem document.
+    if doc.oauth_errors {
+        for status in OAUTH_STATUSES {
+            let reference = format!("#/components/responses/{OAUTH_ERROR}");
+            responses.insert(status.into(), json!({ "$ref": reference }));
+        }
+        return;
+    }
     let mut errors: BTreeMap<u16, Vec<ErrorCode>> = BTreeMap::new();
     let declared = doc
         .errors

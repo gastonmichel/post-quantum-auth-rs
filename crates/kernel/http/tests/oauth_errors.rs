@@ -301,11 +301,15 @@ fn oap_12_an_oauth_route_reads_no_cookie_no_session_and_no_key() {
         assert_eq!(json_body(&response), nothing, "{jar}");
         assert!(!response.headers().contains_key(SET_COOKIE), "{jar}");
     }
-    for credential in ["Bearer pqs_a", "Bearer pqk_a", "Digest a", "Basic"] {
+    for credential in ["Bearer pqs_a", "Bearer pqk_a", "Digest a"] {
         let headers = [FORM, (AUTHORIZATION.as_str(), credential)];
         let response = send(&service, "/token", &headers, "");
         assert_eq!(json_body(&response), nothing, "{credential}");
     }
+    // The scheme alone is an attempt to authenticate. Thus the operation gets an empty value.
+    let headers = [FORM, (AUTHORIZATION.as_str(), "Basic")];
+    let response = send(&service, "/token", &headers, "");
+    assert_eq!(json_body(&response)["basic"], "");
 }
 
 #[test]
