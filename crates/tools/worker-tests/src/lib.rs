@@ -7,9 +7,10 @@
 //! The module `prototype` shows how three batches of the SQLite store can run on D1. It is test
 //! code. It is not the D1 store, because the design of that store is an open decision.
 //!
-//! A native build has only the list of the migration files and its unit tests.
+//! A native build has only the lists of the SQL files and their unit tests.
 
 pub mod migrations;
+pub mod sql_files;
 
 #[cfg(target_arch = "wasm32")]
 mod applied;

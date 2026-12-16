@@ -57,7 +57,8 @@ const TESTS: &[(&str, Run)] = tests! {
         sto_17_d1_applies_each_migration_of_the_sqlite_store,
         sto_17_d1_refuses_no_statement_of_a_migration,
         sto_17_a_full_migration_file_can_be_one_statement,
-        sto_7_a_second_run_of_a_migration_rolls_back,
+        sto_7_a_record_that_fails_rolls_the_tables_of_the_migration_back,
+        sto_18_d1_compiles_each_sql_file_of_the_sqlite_store,
     }
     batches {
         sto_3_create_user_is_one_batch,

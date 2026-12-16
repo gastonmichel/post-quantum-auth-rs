@@ -14,7 +14,6 @@ crate-type = ["cdylib", "rlib"]
 
 # A native build compiles no Worker (ADP-5).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 worker = { workspace = true, features = ["d1"] }
 
