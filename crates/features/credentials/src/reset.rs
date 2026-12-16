@@ -267,7 +267,7 @@ pub async fn reset_password(
     // CRD-5, SES-6, SES-11, STO-3: one batch claims the link, writes the password, ends
     // each pending sign-in, and deletes each session and each known device. If a step
     // fails, no row changes and the link stays valid.
-    let Some(revoked) = store
+    let Some(completed) = store
         .complete_password_reset(challenge.id, user.id, &row, now)
         .await?
     else {
@@ -278,13 +278,15 @@ pub async fn reset_password(
             ErrorCode::ChallengeConsumed
         }));
     };
-    let mut events: Vec<KernelEvent> = revoked
+    let mut events: Vec<KernelEvent> = completed
+        .revoked
         .into_iter()
         .map(KernelEvent::SessionRevoked)
         .collect();
     events.push(KernelEvent::PasswordChanged(user.id));
-    if user.email.is_some() && user.email_verified_at.is_none() {
-        // ADM-4: the batch also verified the address, because the link went to it.
+    if completed.email_verified {
+        // ADM-4: the batch verified the address, because the link went to it. If a different
+        // request verified it first, that request emits the event.
         events.push(KernelEvent::EmailVerified(user.id));
     }
     // ARC-8: a listener runs after the write, and its failure does not fail the request.

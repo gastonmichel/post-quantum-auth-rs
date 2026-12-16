@@ -21,6 +21,7 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::Route;
 use pqauth_core::user::{User, UserStore as _};
 use pqauth_core::{AuthError, Caller, Cx, ErrorCode};
+use pqauth_credentials::store::CredentialStore;
 use pqauth_testkit::{fixtures, now_or_never};
 use pqauth_types::{Email, UserId};
 use world::{Browser, Hooked, World, json, problem};
@@ -312,4 +313,53 @@ fn adm_4_a_reset_that_verifies_the_address_emits_email_verified_one_time() {
             .filter(|event| **event == KernelEvent::EmailVerified(ada.id));
         assert_eq!(verified.count(), expected);
     }
+}
+
+/// The action that [`Checker`] runs during the breach check.
+type Action = Arc<Mutex<Option<Box<dyn Fn() + Send + Sync>>>>;
+
+/// A breach checker that runs an action. The check is between the read of the user and the batch.
+struct Checker(Action);
+
+impl pqauth_core::breach::BreachChecker for Checker {
+    fn is_breached<'a>(
+        &'a self,
+        _password: &'a pqauth_types::Secret<String>,
+    ) -> BoxFuture<'a, Result<bool, pqauth_core::breach::BreachCheckError>> {
+        if let Some(action) = self.0.lock().unwrap().as_ref() {
+            action();
+        }
+        Box::pin(async { Ok(false) })
+    }
+}
+
+/// The request that verified the address emits the event. Thus the reset must not emit it again.
+#[test]
+fn adm_4_crd_5_a_reset_emits_no_email_verified_if_a_different_request_verified_the_address() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let (log, action) = (Arc::clone(&events), Action::default());
+    let checker = Checker(Arc::clone(&action));
+    let world = World::with(
+        |config| config,
+        move |builder| builder.breach_checker(checker).feature(Log(log)),
+    );
+    let ada = user(&world, 1, Some("user1@example.com"), false);
+    send(&world, &ada).unwrap();
+    let messages = world.messages();
+    let [OutboundEmail::SetPasswordInvitation(message)] = messages.as_slice() else {
+        panic!("{messages:?}");
+    };
+    let (store, id, at) = (world.ports.store.clone(), ada.id, world.now());
+    *action.lock().unwrap() = Some(Box::new(move || {
+        let verified = CredentialStore::mark_email_verified(&store, id, at);
+        assert_eq!(now_or_never(verified).unwrap(), Ok(true));
+    }));
+    let response = set_password(&world, &token(&message.link), NEW);
+    assert_eq!(response.status(), 204, "{}", world::text(&response));
+    let events = events.lock().unwrap();
+    assert!(events.contains(&KernelEvent::PasswordChanged(id)));
+    assert!(
+        !events.contains(&KernelEvent::EmailVerified(id)),
+        "{events:?}"
+    );
 }

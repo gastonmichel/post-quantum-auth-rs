@@ -285,7 +285,7 @@ impl CredentialStore for LosesTheRace {
         user: UserId,
         password: &'a StoredPassword,
         now: Timestamp,
-    ) -> BoxFuture<'a, Result<Option<Vec<pqauth_types::SessionId>>, StoreError>> {
+    ) -> BoxFuture<'a, Result<Option<pqauth_credentials::store::CompletedReset>, StoreError>> {
         self.0
             .complete_password_reset(challenge, user, password, now)
     }

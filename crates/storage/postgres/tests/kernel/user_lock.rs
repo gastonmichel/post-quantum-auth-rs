@@ -492,7 +492,7 @@ mod session_write {
                 reset_required_at: None,
             };
             let done = store.complete_password_reset(link, user, &password, at(5));
-            Ok(done.await?.map(|revoked| revoked.len()))
+            Ok(done.await?.map(|reset| reset.revoked.len()))
         }
     }
 

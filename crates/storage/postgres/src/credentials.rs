@@ -5,7 +5,8 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
 use pqauth_credentials::store::{
-    CredentialStore, EmailChangeStep, PendingEmailChange, PendingSignUp, StoredPassword,
+    CompletedReset, CredentialStore, EmailChangeStep, PendingEmailChange, PendingSignUp,
+    StoredPassword,
 };
 use pqauth_crypto::password::PasswordHash;
 use pqauth_store_sql::rules::{normalized_email, purpose_from_text};
@@ -355,7 +356,7 @@ impl CredentialStore for PgStore {
         user: UserId,
         password: &'a StoredPassword,
         now: Timestamp,
-    ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>> {
+    ) -> BoxFuture<'a, Result<Option<CompletedReset>, StoreError>> {
         Box::pin(async move {
             // One batch (CRD-5, SES-6, SES-11, STO-3): claim the link, write the password,
             // mark the sign-ins, then delete the sessions and the devices. An error drops
@@ -369,7 +370,7 @@ impl CredentialStore for PgStore {
                 add_password(&mut *transaction, user, password).await?;
             }
             // ADM-4: the link went to the address, thus the reset also verifies it.
-            verify_email(&mut *transaction, user, now).await?;
+            let email_verified = verify_email(&mut *transaction, user, now).await?;
             deny_user_sign_ins(&mut *transaction, user, now).await?;
             expire_user_challenges(
                 &mut *transaction,
@@ -381,7 +382,10 @@ impl CredentialStore for PgStore {
             let revoked = delete_user_sessions(&mut *transaction, user, None).await?;
             delete_user_devices(&mut *transaction, user).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
-            Ok(Some(revoked))
+            Ok(Some(CompletedReset {
+                revoked,
+                email_verified,
+            }))
         })
     }
 

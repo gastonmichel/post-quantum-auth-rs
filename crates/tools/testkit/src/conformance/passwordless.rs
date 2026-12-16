@@ -1242,7 +1242,7 @@ where
     let reset = store
         .complete_password_reset(link.id, ada.id, &new_password(), at(1))
         .await;
-    assert_eq!(reset, Ok(Some(vec![source.id])));
+    assert_eq!(reset.unwrap().unwrap().revoked, [source.id]);
     assert_eq!(store.claim_challenge(row.id, at(5)).await, Ok(false));
 }
 
@@ -1639,7 +1639,7 @@ where
     };
     store.create_challenge(&link).await.unwrap();
     let reset = store.complete_password_reset(link.id, ada.id, &new, at(1));
-    assert_eq!(reset.await, Ok(Some(vec![source.id])));
+    assert_eq!(reset.await.unwrap().unwrap().revoked, [source.id]);
     assert_eq!(store.claim_challenge(row.id, at(2)).await, Ok(false));
 }
 
@@ -2021,6 +2021,6 @@ where
     };
     store.create_challenge(&link).await.unwrap();
     let reset = store.complete_password_reset(link.id, ada.id, &new, at(1));
-    assert_eq!(reset.await, Ok(Some(vec![source.id])));
+    assert_eq!(reset.await.unwrap().unwrap().revoked, [source.id]);
     assert_eq!(store.claim_challenge(row.id, at(2)).await, Ok(false));
 }

@@ -569,7 +569,7 @@ impl CredentialStore for Hooked {
         user: UserId,
         password: &'a StoredPassword,
         now: Timestamp,
-    ) -> BoxFuture<'a, Result<Option<Vec<pqauth_types::SessionId>>, StoreError>> {
+    ) -> BoxFuture<'a, Result<Option<pqauth_credentials::store::CompletedReset>, StoreError>> {
         if self.fails() {
             return Box::pin(async { Err(StoreError::Unavailable) });
         }

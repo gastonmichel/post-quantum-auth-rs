@@ -63,6 +63,16 @@ pub enum EmailChangeStep {
     },
 }
 
+/// The result of a completed password reset (CRD-5, ADM-4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompletedReset {
+    /// The identifiers of the deleted sessions.
+    pub revoked: Vec<SessionId>,
+    /// `true` if this batch verified the address. `false` if the address was already verified.
+    /// Thus only one request emits the event of the verification.
+    pub email_verified: bool,
+}
+
 /// The password row of a user (the table `pqauth_passwords`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredPassword {
@@ -235,8 +245,8 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
     /// and it ends each other open reset link of the user. Last, it deletes each session and
     /// each known device of the user.
     ///
-    /// Gives the identifiers of the deleted sessions. Gives `None` when the claim fails, and
-    /// then the batch writes no row. If a step fails, the batch writes no row, and the
+    /// Gives the deleted sessions, and if this batch verified the address. Gives `None` when the
+    /// claim fails, and then the batch writes no row. If a step fails, the batch writes no row, and the
     /// challenge stays open.
     fn complete_password_reset<'a>(
         &'a self,
@@ -244,7 +254,7 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         user: UserId,
         password: &'a StoredPassword,
         now: Timestamp,
-    ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>>;
+    ) -> BoxFuture<'a, Result<Option<CompletedReset>, StoreError>>;
 
     /// Counts the password rows with the pepper version `version` (CRY-3, CRY-9). One
     /// statement. A row with no pepper version is not counted. The row of a deleted user

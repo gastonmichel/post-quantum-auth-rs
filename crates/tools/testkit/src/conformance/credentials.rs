@@ -10,10 +10,11 @@ use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::store::StoreError;
 use pqauth_core::user::User;
 use pqauth_credentials::store::{
-    CredentialStore, EmailChangeStep, PendingEmailChange, PendingSignUp, StoredPassword,
+    CompletedReset, CredentialStore, EmailChangeStep, PendingEmailChange, PendingSignUp,
+    StoredPassword,
 };
 use pqauth_crypto::password::PasswordHash;
-use pqauth_types::{Email, PrincipalId, UserId};
+use pqauth_types::{Email, PrincipalId, SessionId, UserId};
 
 use super::ConformanceStore;
 use super::fixtures::{
@@ -725,6 +726,14 @@ async fn sessions_and_devices<S: ConformanceStore>(case: &S, user: UserId) -> (u
     (sessions, devices)
 }
 
+/// The result of a reset that deleted the sessions `revoked` of a user with a verified address.
+fn completed_reset(revoked: Vec<SessionId>) -> CompletedReset {
+    CompletedReset {
+        revoked,
+        email_verified: false,
+    }
+}
+
 /// CRD-5, SES-6, SES-11, STO-3: one batch claims the link, replaces the password, marks
 /// each sign-in challenge of the user, and deletes each session and device of the user.
 /// The rows of a different user stay. A second batch with the same link writes nothing.
@@ -750,7 +759,7 @@ pub async fn crd_5_complete_password_reset_claims_the_link_and_revokes_the_user<
         store
             .complete_password_reset(reset.id, ada.id, &new, at(10))
             .await,
-        Ok(Some(vec![session_id(1)]))
+        Ok(Some(completed_reset(vec![session_id(1)])))
     );
     assert_eq!(store.find_password(ada.id).await, Ok(Some(new.clone())));
     let stored = read_challenge(store, sign_in.id).await;
@@ -788,7 +797,7 @@ where
         store
             .complete_password_reset(reset.id, ada.id, &new, at(10))
             .await,
-        Ok(Some(vec![session_id(1)]))
+        Ok(Some(completed_reset(vec![session_id(1)])))
     );
     assert_eq!(store.find_password(ada.id).await, Ok(Some(new)));
 }
@@ -834,7 +843,7 @@ pub async fn ses_11_each_batch_with_a_deny_marks_a_claimed_challenge_after_its_e
     let revoked = store
         .complete_password_reset(link.id, reset.0, &new, at(9))
         .await;
-    assert_eq!(revoked, Ok(Some(Vec::new())));
+    assert_eq!(revoked, Ok(Some(completed_reset(Vec::new()))));
     // The batch uses the time of the new password.
     assert_eq!(new.updated_at, at(9));
     let revoked = store
@@ -907,7 +916,7 @@ where
         store
             .complete_password_reset(reset.id, ada.id, &new, at(10))
             .await,
-        Ok(Some(vec![session_id(1)]))
+        Ok(Some(completed_reset(vec![session_id(1)])))
     );
 }
 
@@ -1170,6 +1179,7 @@ where
     let mut known = user(2, Some("bob@example.com"));
     known.email_verified_at = Some(at(1));
     for (n, row, expected) in [(1, new, at(10)), (2, known, at(1))] {
+        let first = row.email_verified_at.is_none();
         store.create_user(&row, at(0)).await.unwrap();
         let link = user_challenge(n, row.id, ChallengePurpose::PasswordReset, 0);
         store.create_challenge(&link).await.unwrap();
@@ -1179,9 +1189,11 @@ where
                 .complete_password_reset(claim, row.id, &reset_password(), at(now))
                 .await;
             let found = store.find_user(row.id).await.unwrap().unwrap();
-            seen.push((written.unwrap().is_some(), found.email_verified_at));
+            // The batch tells the caller if it verified the address. Thus the event has one source.
+            let verified = written.unwrap().map(|reset| reset.email_verified);
+            seen.push((verified, found.email_verified_at));
         }
-        let expected = vec![(false, row.email_verified_at), (true, Some(expected))];
+        let expected = vec![(None, row.email_verified_at), (Some(first), Some(expected))];
         assert_eq!(seen, expected);
     }
 }
