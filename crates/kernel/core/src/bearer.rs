@@ -116,12 +116,17 @@ pub trait KeyOwnerPolicy: MaybeSend + MaybeSync {
         action: KeyAction,
     ) -> BoxFuture<'a, Result<bool, AuthError>>;
 
-    /// Gives the scopes of `scopes` that `caller` can give to a key of `owner`.
+    /// Gives the scopes of `scopes` that `caller` can give to a key of `owner` with `action`.
+    ///
+    /// `action` is [`KeyAction::Create`] or [`KeyAction::Update`]. Examine the permission for
+    /// the action and the scopes against one read. If `caller` cannot do `action`, give no
+    /// scope. The answer of [`can_manage`](Self::can_manage) comes from an earlier read.
     fn grantable<'a>(
         &'a self,
         cx: &'a Cx<'a>,
         caller: UserId,
         owner: &'a KeyOwner,
+        action: KeyAction,
         scopes: &'a [String],
     ) -> BoxFuture<'a, Result<Vec<String>, AuthError>>;
 

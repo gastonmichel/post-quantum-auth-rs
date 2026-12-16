@@ -7,6 +7,7 @@ use pqauth_core::{AuthError, Cx};
 use pqauth_types::{OrganizationId, PrincipalKind, UserId};
 
 use crate::organizations::Service;
+use crate::store::Membership;
 
 /// Gives the organization of a principal of the kind `organization`.
 fn organization(owner: &KeyOwner) -> Option<OrganizationId> {
@@ -15,6 +16,19 @@ fn organization(owner: &KeyOwner) -> Option<OrganizationId> {
     }
     // The identifier of an organization is the identifier of its principal (STO-20).
     owner.id.to_string().parse().ok()
+}
+
+/// Gives `true` if `found` has the permission for `action` (AKY-3).
+fn permits(service: &Service, found: &Membership, action: KeyAction) -> bool {
+    let permission = match action {
+        KeyAction::Create => "api_key:create",
+        KeyAction::Read => "api_key:read",
+        KeyAction::Update => "api_key:update",
+        KeyAction::Delete => "api_key:delete",
+        // A new action of the kernel gets no permission before this feature knows it.
+        _ => return false,
+    };
+    service.need(found, permission).is_ok()
 }
 
 impl KeyOwnerPolicy for Service {
@@ -37,24 +51,19 @@ impl KeyOwnerPolicy for Service {
             let Some(found) = self.store.find_membership(organization, caller).await? else {
                 return Ok(false);
             };
-            let permission = match action {
-                KeyAction::Create => "api_key:create",
-                KeyAction::Read => "api_key:read",
-                KeyAction::Update => "api_key:update",
-                KeyAction::Delete => "api_key:delete",
-                // A new action of the kernel gets no permission before this feature knows it.
-                _ => return Ok(false),
-            };
-            Ok(self.need(&found, permission).is_ok())
+            Ok(permits(self, &found, action))
         })
     }
 
-    /// A member can give only the scopes that the member holds in this organization.
+    /// A member can give only the scopes that the member holds in this organization. The member
+    /// must also have the permission for `action` in the same read of the roles. Thus a change of
+    /// the roles at the same time cannot give a key more than the member had at one time.
     fn grantable<'a>(
         &'a self,
         _cx: &'a Cx<'a>,
         caller: UserId,
         owner: &'a KeyOwner,
+        action: KeyAction,
         scopes: &'a [String],
     ) -> BoxFuture<'a, Result<Vec<String>, AuthError>> {
         Box::pin(async move {
@@ -64,6 +73,9 @@ impl KeyOwnerPolicy for Service {
             let Some(found) = self.store.find_membership(organization, caller).await? else {
                 return Ok(Vec::new());
             };
+            if !permits(self, &found, action) {
+                return Ok(Vec::new());
+            }
             let held = scopes
                 .iter()
                 .filter(|scope| self.need(&found, scope).is_ok());

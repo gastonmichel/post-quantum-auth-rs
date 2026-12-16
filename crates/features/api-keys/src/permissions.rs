@@ -104,6 +104,7 @@ impl KeyOwnerPolicy for UserKeyPolicy {
         cx: &'a Cx<'a>,
         _caller: UserId,
         owner: &'a KeyOwner,
+        _action: KeyAction,
         scopes: &'a [String],
     ) -> BoxFuture<'a, Result<Vec<String>, AuthError>> {
         Box::pin(self.held(cx, owner, scopes))

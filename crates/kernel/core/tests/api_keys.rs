@@ -318,6 +318,7 @@ impl KeyOwnerPolicy for NoPolicy {
         _cx: &'a Cx<'a>,
         _caller: UserId,
         _owner: &'a KeyOwner,
+        _action: KeyAction,
         _scopes: &'a [String],
     ) -> BoxFuture<'a, Result<Vec<String>, AuthError>> {
         Box::pin(async { Ok(Vec::new()) })

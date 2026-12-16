@@ -122,14 +122,22 @@ impl KeyOwnerPolicy for Organizations {
         Box::pin(async move { Ok(permitted) })
     }
 
+    /// A caller who cannot do the action gives no scope.
     fn grantable<'a>(
         &'a self,
-        _cx: &'a Cx<'a>,
-        _caller: UserId,
-        _owner: &'a KeyOwner,
+        cx: &'a Cx<'a>,
+        caller: UserId,
+        owner: &'a KeyOwner,
+        action: KeyAction,
         _scopes: &'a [String],
     ) -> BoxFuture<'a, Result<Vec<String>, AuthError>> {
-        Box::pin(async { Ok(vec![String::from("project:read")]) })
+        Box::pin(async move {
+            let permitted = self.can_manage(cx, caller, owner, action).await?;
+            Ok(permitted
+                .then(|| String::from("project:read"))
+                .into_iter()
+                .collect())
+        })
     }
 
     /// The answer has one more scope. The feature must not give it to the key.

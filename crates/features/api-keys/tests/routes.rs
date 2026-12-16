@@ -510,6 +510,20 @@ fn aky_3_the_policy_gets_the_action_of_each_route() {
 }
 
 #[test]
+fn aky_3_the_policy_gets_the_action_together_with_the_scopes() {
+    let manager = fixtures::user_id(1);
+    let world = World::with(|_| {}, |builder| builder.feature(Organizations { manager }));
+    let path = format!("/v1/principals/{}/api-keys", world.organization(8));
+    // The user 41 can only create a key, and the user 43 can only change one.
+    let creator = world.client(41);
+    let key = creator.send(&world, Method::POST, &path, &input(&["project:read"]));
+    let one = format!("{path}/{}", key.key().id);
+    let body = json!({"scopes": ["project:read"]});
+    let changed = world.client(43).send(&world, Method::PATCH, &one, &body);
+    assert_eq!(changed.status, 200, "{changed:?}");
+}
+
+#[test]
 fn api_2_a_malformed_identifier_gives_malformed_request() {
     let world = World::new();
     let client = world.client(1);

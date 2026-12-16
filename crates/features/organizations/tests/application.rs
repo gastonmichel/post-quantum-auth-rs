@@ -11,8 +11,9 @@ mod world;
 
 use core::time::Duration;
 
+use pqauth_core::contracts::KeyAction;
 use pqauth_core::events::{Actor, EventKind, Outcome, Principal};
-use pqauth_core::{AuthError, ConfigProblem, ErrorCode};
+use pqauth_core::{AuthError, ConfigProblem, Cx, ErrorCode};
 use pqauth_organizations::{AuthOrganizations as _, OrganizationsConfig, OrganizationsFeature};
 use pqauth_testkit::{TestPorts, now_or_never};
 use pqauth_types::{OrganizationId, PrincipalId, Timestamp};
@@ -302,6 +303,34 @@ fn org_2_no_permission_check_uses_the_preferred_organization() {
     world.join(&of_ada, &bob, &["member"]);
     let refused = bob.patch(&world, &path(&of_ada), &json!({"name": "New"}));
     assert_eq!(refused.code(), world::DENIED);
+}
+
+/// The roles can change between the answer of `can_manage` and the answer of `grantable`. The
+/// second answer must thus examine the permission for the action and the scopes together.
+#[test]
+fn aky_3_a_member_without_the_permission_for_the_action_gives_no_scope() {
+    let world = World::new();
+    let (ada, bob) = (world.client(1), world.client(2));
+    let org = ada.create(&world, "example");
+    world.join(&org, &bob, &["admin"]);
+    let owner = Principal::from(id(&org));
+    let policy = world.auth.contracts().policy_of(&owner.kind).unwrap();
+    let cx = Cx::system(&world.auth);
+    let scopes = [String::from("member:read")];
+    for action in [KeyAction::Create, KeyAction::Update] {
+        let manages = || run(policy.can_manage(&cx, bob.user, &owner, action));
+        let granted = || run(policy.grantable(&cx, bob.user, &owner, action, &scopes));
+        let replace = |roles: &[&str]| {
+            let store = &world.ports.store;
+            store.replace_roles(id(&org), bob.user, roles);
+        };
+        replace(&["admin"]);
+        assert_eq!(manages(), Ok(true));
+        assert_eq!(granted(), Ok(scopes.to_vec()));
+        // The role member has the scope, but it has no permission for the keys.
+        replace(&["member"]);
+        assert_eq!(granted(), Ok(Vec::new()));
+    }
 }
 
 #[test]
