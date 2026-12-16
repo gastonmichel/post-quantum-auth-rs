@@ -190,6 +190,53 @@
   <p class="alt"><b>Rejected</b> Clients that a user owns (the earlier draft). The same feature in milestone 1. A provider that depends on organizations.</p>
 </article>
 
+<article class="decision" id="OAP-11">
+  <header><span class="id">OAP-11</span><span class="chip agreed">Agreed</span><h3>Rules for clients and resources, and who manages them</h3></header>
+  <p>We wrote these rules on 2026-12-16 for the first part of slice 1.6. They follow from OAP-2, OAP-5 and OAP-10. You did not decide them one by one.</p>
+  <p><strong>Who manages them.</strong></p>
+  <ul>
+    <li>The kernel has the contract <code>AdministratorAccess</code>, and the admin feature registers it. The contract examines the request with all the rules of <a href="organizations.html#ADM-1">ADM-1</a> for a named permission. It also says if the route changes state. Thus the provider does not depend on the admin feature (<a href="../02-workspace.html#WS-2">WS-2</a>).</li>
+    <li>With no registered contract, the management routes give <code>unavailable</code>. The application can always use the functions of <code>auth.oauth_provider()</code>, which examine no permission.</li>
+    <li>The permissions are <code>oauth_client:list</code>, <code>get</code>, <code>create</code>, <code>update</code>, <code>delete</code> and <code>rotate_secret</code>, and <code>oauth_resource:list</code>, <code>get</code>, <code>create</code>, <code>update</code> and <code>delete</code>. They are in the admin list, thus the role <code>admin</code> has them.</li>
+    <li>Each change emits an event with the administrator as the actor (<a href="platform.html#PLT-2">PLT-2</a>). The event has the identifier of the client or the resource and the names of the changed fields. It never has a secret. These events have no subject, because a client is not a principal.</li>
+  </ul>
+  <p><strong>A client.</strong></p>
+  <ul>
+    <li>The <code>client_id</code> is a UUIDv7 identifier (<a href="../07-storage.html#STO-5">STO-5</a>). The name has 1 to 100 characters.</li>
+    <li>A public client has the method <code>none</code>. A confidential client has exactly one of the two secret methods. An update can change one secret method to the other. It cannot change a public client to a confidential client, or the opposite.</li>
+    <li>The secret has the prefix <code>pqo_</code> (<a href="../04-cryptography.html#CRY-5">CRY-5</a>). Only the creation and the rotation show it. After a rotation, the old secret does not operate.</li>
+    <li>A client has one or more grants. A public client cannot have the client credentials grant. The refresh grant is possible only with the authorization code grant. A client with the authorization code grant has one or more redirect URIs.</li>
+    <li>A client has a maximum of 20 redirect URIs, 20 post-logout URIs, 100 scopes and 100 resources. A URI has a maximum of 2,048 bytes.</li>
+    <li>The consent policy is <code>required</code> or <code>first_party</code>. The default is <code>required</code>. A first-party client operates without consent.</li>
+    <li>The removal of a client also removes its grants and its stored tokens. A JWT access token continues until it expires (OAP-2).</li>
+  </ul>
+  <p><strong>A redirect URI</strong> is one of these forms. It has no fragment, no user information and no wildcard.</p>
+  <ul>
+    <li>An <code>https</code> URI.</li>
+    <li>An <code>http</code> URI with the host <code>127.0.0.1</code>, <code>[::1]</code> or <code>localhost</code>. Only for these hosts, the comparison ignores the port. The path and the query must be equal. RFC 8252 does not recommend <code>localhost</code>, but many MCP clients use it.</li>
+    <li>A URI with a private-use scheme that contains a period, for example <code>com.example.app:/callback</code>. Only a public client can have it (RFC 8252).</li>
+  </ul>
+  <p>A post-logout URI obeys the same rules, but the comparison never ignores the port.</p>
+  <p><strong>The subject type</strong> is <code>public</code> or <code>pairwise</code>. The default is <code>public</code>, and no update can change it.</p>
+  <ul>
+    <li>All the redirect URIs of a pair-wise client must be <code>https</code> URIs with the same host. This host is the sector. Milestone 1 has no <code>sector_identifier_uri</code>.</li>
+    <li>An update that changes the sector gives <code>conflict</code>, because it changes the <code>sub</code> of each user.</li>
+    <li>If the configuration has no <code>subject_key_version</code>, the server refuses to create a pair-wise client.</li>
+  </ul>
+  <p><strong>A scope</strong> has the characters that RFC 6749 permits, and 1 to 128 bytes. The scopes <code>openid</code>, <code>profile</code>, <code>email</code> and <code>offline_access</code> belong to the provider. A resource cannot define them.</p>
+  <p><strong>A resource.</strong></p>
+  <ul>
+    <li>The identifier of the resource is an absolute <code>https</code> URI with no fragment (RFC 8707). An <code>http</code> URI is possible only for the three loopback hosts. The comparison is exact, and no update can change it.</li>
+    <li>The issuer of pqauth is a resource that always exists. A row cannot have its identifier. The access token for this resource operates only at the userinfo endpoint.</li>
+    <li>A resource has a name, its scopes, its token format and its token lifetime. The default format is <code>jwt</code>.</li>
+    <li>The life of a JWT obeys the limits of OAP-2. The life of an opaque token is from one minute to 24 hours.</li>
+    <li>A client can also have a token format and a lifetime. If the client or the resource has the format <code>opaque</code>, the token is opaque. If the two have a lifetime, the shorter lifetime applies.</li>
+    <li>The removal of a resource removes its stored tokens and its link to each client and each grant.</li>
+  </ul>
+  <p class="why"><b>Why one contract</b> The rules of ADM-1 have four checks in a fixed sequence. A second copy of these rules in the provider can become different from the first copy.</p>
+  <p class="alt"><b>Rejected</b> A callback of the application for the permission, as for the creation of an organization (<a href="organizations.html#ORG-4">ORG-4</a>). It does not examine the second factor and the fresh proof. A time in which the old and the new client secret both operate.</p>
+</article>
+
 <article class="decision" id="OAP-9">
   <header><span class="id">OAP-9</span><span class="chip agreed">Agreed</span><h3>MCP authorization is a configuration of this feature and a resource-server helper</h3></header>
   <ul>
@@ -217,8 +264,8 @@
 <tr><td><code>GET /v1/oauth/logout-requests/{id}</code>, <code>POST /v1/oauth/logout-requests/{id}/confirm</code></td><td>For the logout page of the application. The second route ends the session.</td></tr>
 <tr><td><code>POST /v1/oauth/requests/{id}/continue</code>, <code>GET /v1/oauth/requests/{id}</code>, <code>POST /v1/oauth/requests/{id}/decision</code></td><td>For the authorization and consent pages of the application</td></tr>
 <tr><td><code>GET /v1/oauth/consents</code>, <code>DELETE /v1/oauth/consents/{id}</code></td><td>The consents that the user gave</td></tr>
-<tr><td><code>/v1/oauth/clients</code>, <code>/v1/oauth/clients/{id}</code>, <code>/rotate-secret</code></td><td>Client management. An administrator permission is necessary (<a href="#OAP-10">OAP-10</a>).</td></tr>
-<tr><td><code>/v1/admin/oauth/resources</code></td><td>Resource servers: identifier, token format, lifetimes, permitted scopes</td></tr>
+<tr><td><code>GET, POST /v1/oauth/clients</code>, <code>GET, PATCH, DELETE /v1/oauth/clients/{id}</code>, <code>POST /v1/oauth/clients/{id}/rotate-secret</code></td><td>Client management. An administrator permission is necessary (<a href="#OAP-10">OAP-10</a>, <a href="#OAP-11">OAP-11</a>).</td></tr>
+<tr><td><code>GET, POST /v1/admin/oauth/resources</code>, <code>GET, PATCH, DELETE /v1/admin/oauth/resources/{id}</code></td><td>Resource servers: identifier, token format, lifetime, permitted scopes (<a href="#OAP-11">OAP-11</a>)</td></tr>
 </tbody></table></div>
 <p>Errors on the <code>/oauth2/*</code> endpoints use the OAuth error format (<code>{"error": "invalid_grant", "error_description": "…"}</code>), because the RFCs specify it. The <code>/v1/*</code> routes use problem documents.</p>
 
@@ -227,7 +274,7 @@
 <thead><tr><th>Table</th><th>Contents</th></tr></thead>
 <tbody>
 <tr><td colspan="2">No column holds JSON. Each list is rows in a child table: the URIs, the keys, the resources and the scopes (<a href="../07-storage.html#STO-11">STO-11</a>).</td></tr>
-<tr><td><code>pqauth_oauth_clients</code></td><td>Identifier, name, type, secret digest, one boolean for each grant type, authentication method, JWKS URI (milestone 2), consent policy, subject type, timestamps</td></tr>
+<tr><td><code>pqauth_oauth_clients</code></td><td>Identifier, name, type, secret digest, one boolean for each grant type, authentication method, JWKS URI (milestone 2), consent policy, subject type, timestamps. Also the token format and the token lifetime, each nullable.</td></tr>
 <tr><td><code>pqauth_oauth_client_uris</code></td><td>The redirect URIs and the post-logout URIs of each client, one row for each URI: client id (cascade), kind, URI</td></tr>
 <tr><td><code>pqauth_oauth_client_keys</code></td><td>Milestone 2, with <code>private_key_jwt</code> (<a href="#OAP-5">OAP-5</a>). The public keys of each client, one row for each key: client id (cascade), <code>kid</code>, algorithm, public key</td></tr>
 <tr><td><code>pqauth_oauth_resources</code>, <code>pqauth_oauth_client_resources</code></td><td>Resource identifier, token format and lifetimes. The resources that each client can request.</td></tr>
