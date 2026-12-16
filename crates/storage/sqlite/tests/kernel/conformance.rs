@@ -465,6 +465,8 @@ pqauth_testkit::oauth_provider_conformance! { harness;
     #[test] fn oap_7_create_authorization_request_then_find_gives_the_same_request;
     #[test] fn oap_7_a_request_with_an_unknown_client_or_resource_writes_nothing;
     #[test] fn oap_7_a_consumed_request_reads_back_until_the_cleanup;
+    #[test] fn oap_7_the_cleanup_deletes_the_request_and_the_code_of_a_challenge;
+    #[test] fn oap_7_the_purge_of_a_user_deletes_the_codes_of_its_challenges;
     #[test] fn oap_11_find_resource_by_identifier_compares_the_exact_text;
     #[test] fn oap_7_approve_request_consumes_the_request_and_writes_the_code;
     #[test] fn oap_7_approve_request_writes_one_consent_and_adds_scopes_to_it;

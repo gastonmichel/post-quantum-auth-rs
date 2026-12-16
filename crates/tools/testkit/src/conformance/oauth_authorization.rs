@@ -1,6 +1,6 @@
 //! The cases of the requests, the codes and the consents of `OAuthProviderStore` (OAP-7).
 
-use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
+use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore};
 use pqauth_core::maintenance::MaintenanceStore as _;
 use pqauth_core::session::SessionStore as _;
 use pqauth_core::store::StoreError;
@@ -294,6 +294,63 @@ where
     store.delete_expired_challenges(at(601), 10).await.unwrap();
     let found = store.find_authorization_request(id).await.unwrap();
     assert!(found.is_none());
+}
+
+/// Writes the challenge of the code again, with no row of the provider. Makes sure that the
+/// store does not connect it to the earlier code.
+async fn assert_no_earlier_code<S>(store: &S, approving: &Approving)
+where
+    S: OAuthProviderStore + ChallengeStore,
+{
+    let written = store.create_challenge(&approving.challenge).await;
+    assert_eq!(written, Ok(()));
+    assert!(!approving.has_code(store).await);
+}
+
+/// OAP-7, STO-9, STO-14: the cleanup of a challenge deletes its request and its code. A new
+/// challenge with the same identifier has none of them.
+pub async fn oap_7_the_cleanup_deletes_the_request_and_the_code_of_a_challenge<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let client = given_client(store, 1, &[]).await;
+    let user = given_user(store, 1).await;
+    let session = given_session(store, 1, user.id).await.id;
+    given_request(store, 1, &client, None).await;
+    let approving = Approving::new(1, &client, user.id, session);
+    assert_eq!(approving.send(store).await, DONE);
+    let deleted = store.delete_expired_challenges(at(601), 10).await;
+    assert_eq!(deleted, Ok(2));
+    let written = store.create_challenge(&request_challenge(1)).await;
+    assert_eq!(written, Ok(()));
+    let found = store.find_authorization_request(challenge_id(1)).await;
+    assert!(found.unwrap().is_none());
+    assert_no_earlier_code(store, &approving).await;
+}
+
+/// OAP-7, STO-14, STO-19: the purge of a user deletes its codes. A new challenge with the same
+/// identifier has no code.
+pub async fn oap_7_the_purge_of_a_user_deletes_the_codes_of_its_challenges<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let client = given_client(store, 1, &[]).await;
+    let user = given_user(store, 1).await;
+    let session = given_session(store, 1, user.id).await.id;
+    given_request(store, 1, &client, None).await;
+    let approving = Approving::new(1, &client, user.id, session);
+    assert_eq!(approving.send(store).await, DONE);
+    case.mark_user_deleted(user.id, at(61)).await;
+    case.delete_principal(PrincipalId::from(user.id)).await;
+    given_user(store, 1).await;
+    given_session(store, 1, user.id).await;
+    assert_no_earlier_code(store, &approving).await;
 }
 
 /// RFC 8707, OAP-11: the comparison of the identifier is exact.

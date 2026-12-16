@@ -48,6 +48,13 @@ impl Rows {
         self.consents.retain(|_, row| row.resource_id != Some(id));
     }
 
+    /// Deletes the requests and the codes of each challenge that does not stay, as `ON DELETE
+    /// CASCADE` does (STO-14).
+    pub(super) fn retain_challenges(&mut self, stays: impl Fn(&ChallengeId) -> bool) {
+        self.requests.retain(|id, _| stays(id));
+        self.codes.retain(|id, _| stays(id));
+    }
+
     /// Deletes the consents of a user, as `ON DELETE CASCADE` does (STO-14).
     pub(super) fn delete_user(&mut self, id: UserId) {
         self.consents.retain(|_, row| row.user_id != id);
