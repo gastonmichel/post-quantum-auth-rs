@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Rejects an open invitation for the active user with the verified address (ORG-3). It changes no\n-- row if the invitation is not open, or if it is for a different address. It also changes no row\n-- if the organization is deleted, or if the inviter is not an active member (STO-19).\n-- Parameters: $1 the invitation, $2 the time now, $3 the user.\nUPDATE pqauth_invitations SET status = 'rejected'\nWHERE id = $1 AND status = 'pending' AND expires_at > $2\n    AND email_normalized = (\n        SELECT u.email_normalized FROM pqauth_users AS u\n        JOIN pqauth_principals AS p ON p.id = u.id\n        WHERE u.id = $3 AND u.email_verified_at IS NOT NULL AND p.deleted_at IS NULL\n    )\n    AND EXISTS (\n        SELECT 1 FROM pqauth_memberships AS m\n        JOIN pqauth_principals AS op ON op.id = m.organization_id\n        JOIN pqauth_principals AS up ON up.id = m.user_id\n        WHERE m.organization_id = pqauth_invitations.organization_id\n            AND m.user_id = pqauth_invitations.inviter_id\n            AND op.deleted_at IS NULL AND up.deleted_at IS NULL\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "04c333b9a5669210fa3e88df550837a57a0892a02ffbb51860af01d39ba06203"
+}

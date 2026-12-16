@@ -129,7 +129,7 @@ pqauth_testkit::organizations_conformance! { harness;
 
 pqauth_testkit::invitations_conformance! { harness;
     #[test] fn org_3_create_invitation_then_each_find_gives_the_same_invitation;
-    #[test] fn org_3_is_member_address_finds_only_the_verified_address_of_an_active_member;
+    #[test] fn org_3_create_invitation_refuses_only_the_verified_address_of_an_active_member;
     #[test] fn org_3_a_new_invitation_to_the_same_address_replaces_the_pending_one;
     #[test] fn org_3_create_invitation_stops_at_the_maximum_count_of_open_invitations;
     #[test] fn org_3_concurrent_creations_do_not_pass_the_maximum_count_of_open_invitations;
@@ -150,6 +150,7 @@ pqauth_testkit::invitations_conformance! { harness;
     #[test] fn org_3_accept_invitation_keeps_the_roles_of_a_member;
     #[test] fn org_3_two_acceptances_at_the_same_time_give_one_member;
     #[test] fn org_3_reject_invitation_changes_only_an_open_invitation_to_the_user;
+    #[test] fn org_3_reject_invitation_refuses_an_inviter_and_an_organization_that_are_not_active;
     #[test] fn sto_9_delete_expired_invitations_deletes_each_state_in_batches;
     #[test] fn sto_14_the_purge_of_the_inviter_keeps_the_invitation_with_no_inviter;
     #[test] fn sto_19_the_purge_plan_of_an_organization_counts_the_invitations_and_their_roles;

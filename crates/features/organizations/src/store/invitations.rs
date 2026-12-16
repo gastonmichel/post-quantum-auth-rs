@@ -95,6 +95,9 @@ pub struct NewInvitation<'a> {
     pub organization: OrganizationId,
     /// The inviter, with the roles that the feature read.
     pub inviter: Authority<'a>,
+    /// Shows if the inviter can read the members. Only then the batch refuses the verified
+    /// address of an active member.
+    pub can_read_members: bool,
     /// The invited address. The store writes its lowercase form.
     pub email: &'a Email,
     /// The roles. The feature gives a sorted list with no duplicate and a minimum of one role.
@@ -120,6 +123,9 @@ pub enum Invited {
     /// The organization or the roles of the inviter changed after the read. The store wrote
     /// nothing.
     Stale,
+    /// The address is the verified address of an active member, and the inviter can read the
+    /// members. The store wrote nothing.
+    AlreadyMember,
     /// The organization has the maximum count of open invitations. The store wrote nothing.
     MaximumOpen,
 }
@@ -191,18 +197,13 @@ pub struct Acceptance<'a> {
 /// The repository trait of the invitations (STO-2, ORG-3). Each method is one SQL statement or
 /// one batch (STO-3).
 pub trait InvitationStore: MaybeSend + MaybeSync {
-    /// Gives `true` if `email` is the verified address of an active member.
-    fn is_member_address<'a>(
-        &'a self,
-        organization: OrganizationId,
-        email: &'a Email,
-    ) -> BoxFuture<'a, Result<bool, StoreError>>;
-
     /// Writes an invitation with its roles in one batch, if the inviter has the given roles.
     ///
     /// The batch cancels the pending invitation of the organization to the same address. It
     /// locks the organization. Thus two creations at the same time do not pass `max_open`, and
-    /// they leave one pending invitation for one address.
+    /// they leave one pending invitation for one address. If the inviter can read the members, the
+    /// batch examines after this lock if the address has a member. Thus an acceptance at the same
+    /// time cannot leave a pending invitation to a member.
     fn create_invitation<'a>(
         &'a self,
         new: &'a NewInvitation<'a>,
@@ -267,7 +268,8 @@ pub trait InvitationStore: MaybeSend + MaybeSync {
     ) -> BoxFuture<'a, Result<Answered, StoreError>>;
 
     /// Rejects an open invitation, if its address is the verified address of the active user
-    /// `user`. Gives `false` if the statement changed nothing.
+    /// `user`. The organization must be active, and the inviter must be an active member. Gives
+    /// `false` if the statement changed nothing.
     fn reject_invitation(
         &self,
         invitation: InvitationId,

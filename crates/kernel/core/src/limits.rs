@@ -41,7 +41,8 @@ impl Limit {
 pub struct RateLimits {
     /// The limit by client address for the operations that verify a credential.
     pub credential: Limit,
-    /// The limit by client address for the operations that send mail or SMS.
+    /// The limit by client address for the operations that send mail or SMS. The numbers also
+    /// apply to each user who sends messages to other persons.
     pub send: Limit,
     /// The limit by client address for the operations that issue or refresh tokens.
     pub token: Limit,
@@ -98,7 +99,7 @@ impl Default for RateLimits {
 pub enum LimitScope {
     /// The limit by client address of the credential class.
     Credential,
-    /// The limit by client address of the send class.
+    /// The limit by client address of the send class, or the limit of one sender.
     Send,
     /// The limit by client address of the token class.
     Token,
@@ -296,6 +297,21 @@ pub async fn limit_recipient(cx: &Cx<'_>, address: &str) -> bool {
     let key = format!("pqauth:rate:recipient:{}", normalized(address));
     let counted = cx.auth().counters().increment(&key, limit.window).await;
     alert(cx, counted).await.count <= limit.max
+}
+
+/// Counts one message that the signed-in user `user` sends to a different person (ARC-7).
+///
+/// The numbers are the numbers of the class send. Thus a user with many client addresses cannot
+/// send more messages. The limit also applies to a call from the code of the application.
+///
+/// # Errors
+///
+/// Returns `rate_limited` with the time for `Retry-After` when the count is
+/// over the limit.
+pub async fn limit_sender(cx: &Cx<'_>, user: UserId) -> Result<(), AuthError> {
+    let limit = cx.auth().rate_limits().send;
+    let key = format!("pqauth:rate:sender:{user}");
+    count(cx, &key, limit, LimitScope::Send).await
 }
 
 /// Counts one wrong password for `identifier` (ARC-7).

@@ -50,6 +50,17 @@ impl State {
         rows.filter(|row| row.organization_id == id).collect()
     }
 
+    /// Gives `true` if `email` is the verified address of an active member.
+    fn is_member_address(&self, organization: OrganizationId, email: &Email) -> bool {
+        let address = normalized(Some(email));
+        let mut members = self.members.keys().filter(|(id, _)| *id == organization);
+        members.any(|(_, user)| {
+            self.member(organization, *user).is_some_and(|(_, user)| {
+                user.email_verified_at.is_some() && normalized(user.email.as_ref()) == address
+            })
+        })
+    }
+
     /// Gives the data of an open invitation with an active inviter and an active organization.
     fn open_invitation(&self, row: &InvitationRow, now: Timestamp) -> Option<OpenInvitation> {
         let invitation = &row.invitation;
@@ -96,21 +107,6 @@ impl InvitationFixture for MemoryStore {
 }
 
 impl InvitationStore for MemoryStore {
-    fn is_member_address<'a>(
-        &'a self,
-        organization: OrganizationId,
-        email: &'a Email,
-    ) -> BoxFuture<'a, Result<bool, StoreError>> {
-        let state = self.lock();
-        let address = normalized(Some(email));
-        let mut members = state.members.keys().filter(|(id, _)| *id == organization);
-        ready(Ok(members.any(|(_, user)| {
-            state.member(organization, *user).is_some_and(|(_, user)| {
-                user.email_verified_at.is_some() && normalized(user.email.as_ref()) == address
-            })
-        })))
-    }
-
     fn create_invitation<'a>(
         &'a self,
         new: &'a NewInvitation<'a>,
@@ -118,6 +114,9 @@ impl InvitationStore for MemoryStore {
         let mut state = self.lock();
         if !state.has_roles(new.organization, new.inviter.caller, new.inviter.roles) {
             return ready(Ok(Invited::Stale));
+        }
+        if new.can_read_members && state.is_member_address(new.organization, new.email) {
+            return ready(Ok(Invited::AlreadyMember));
         }
         let mut digests = state.invitations.values().map(|row| row.digest);
         let duplicate = digests.any(|digest| digest.as_bytes() == new.token_digest.as_bytes());
@@ -275,6 +274,10 @@ impl InvitationStore for MemoryStore {
         now: Timestamp,
     ) -> BoxFuture<'_, Result<bool, StoreError>> {
         let mut state = self.lock();
+        let row = state.invitations.get(&invitation);
+        if row.is_none_or(|row| state.open_invitation(row, now).is_none()) {
+            return ready(Ok(false));
+        }
         let row = state.claim(invitation, user, now);
         let found = row.map(|row| row.status = InvitationStatus::Rejected);
         ready(Ok(found.is_some()))

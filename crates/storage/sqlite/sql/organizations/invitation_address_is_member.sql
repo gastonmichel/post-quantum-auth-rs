@@ -1,4 +1,5 @@
--- Tells if an address is the verified address of an active member (ORG-3, STO-19).
+-- Tells if an address is the verified address of an active member, in the batch of a
+-- creation (ORG-3, STO-19).
 -- Parameters: ? the organization, ? the lowercase form of the address.
 SELECT EXISTS (
     SELECT 1 FROM pqauth_users AS u

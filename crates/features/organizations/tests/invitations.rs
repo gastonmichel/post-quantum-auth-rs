@@ -8,7 +8,10 @@
 
 mod world;
 
+use core::cell::Cell;
+use core::sync::atomic::{AtomicUsize, Ordering};
 use core::time::Duration;
+use std::sync::Arc;
 
 use http::Method;
 use pqauth_access::RoleBuilder;
@@ -18,7 +21,10 @@ use pqauth_core::limits::{Limit, RateLimits};
 use pqauth_core::mail::{OrganizationInvitation, OutboundEmail};
 use pqauth_core::user::UserStore as _;
 use pqauth_crypto::token::{self, TokenKind};
-use pqauth_organizations::store::{Authority, InvitationStore as _, NewInvitation};
+use pqauth_organizations::store::{
+    Acceptance, Answered, Authority, InvitationStore as _, NewInvitation, OrganizationStore as _,
+    Written,
+};
 use pqauth_organizations::{
     AccessControl, AnswerInvitationInput, ORGANIZATION_RESOURCES, OrganizationsConfig,
     OrganizationsFeature,
@@ -32,6 +38,7 @@ const RECEIVED: &str = "/v1/invitations";
 const ACCEPT: &str = "/v1/invitations/accept";
 const REJECT: &str = "/v1/invitations/reject";
 const INVALID_TOKEN: (u16, &str) = (401, "invalid_token");
+const LIMITED: (u16, &str) = (429, "rate_limited");
 const NOT_VERIFIED: (u16, &str) = (403, "email_not_verified");
 
 /// The definition of a role in the configuration.
@@ -444,6 +451,41 @@ fn org_3_only_a_caller_with_member_read_learns_that_the_address_has_a_member() {
     assert_eq!(answer.status, 200);
 }
 
+/// The person accepts the earlier invitation between the read and the write of the new one.
+#[test]
+fn org_3_a_person_who_becomes_a_member_before_the_write_gets_no_new_invitation() {
+    let team = Team::new();
+    let invited = team.invited(&team.owner, &["member"]);
+    let before = team.world.organization_events().len();
+    let (org, owner, eve) = (team.org.parse().unwrap(), team.owner.user, team.eve.user);
+    let (id, now) = (invited.id.parse().unwrap(), team.world.now());
+    let mut done = false;
+    team.world.before_write(move |store| {
+        let acceptance = Acceptance {
+            invitation: id,
+            organization: org,
+            inviter: Authority {
+                caller: owner,
+                roles: &[String::from("owner")],
+            },
+            user: eve,
+            roles: &[String::from("member")],
+            now,
+        };
+        if !core::mem::replace(&mut done, true) {
+            let accepted = now_or_never(store.accept_invitation(&acceptance));
+            assert_eq!(accepted.unwrap(), Ok(Answered::Done));
+        }
+    });
+    let answer = team.invite(&team.owner, "user4@example.com", &["admin"]);
+    assert_eq!(answer.code(), TAKEN);
+    assert_eq!(team.messages().len(), 1);
+    assert_eq!(team.world.organization_events().len(), before);
+    let list = team.owner.get(&team.world, &team.path(""));
+    assert_eq!(list.body["items"].as_array().unwrap().len(), 1);
+    assert_eq!(team.status(&invited.id), "accepted");
+}
+
 #[test]
 fn org_3_a_new_invitation_to_the_same_address_stops_the_earlier_link() {
     let team = Team::new();
@@ -514,6 +556,92 @@ fn org_3_a_creation_has_the_rate_class_of_the_routes_that_send() {
     let second = team.invite(&team.owner, "b@example.com", &["member"]);
     assert_eq!(second.code(), (429, "rate_limited"));
     assert_eq!(team.owner.get(&team.world, &team.path("")).status, 200);
+}
+
+/// A team with the default limits. Each invitation then comes from a different client address.
+struct Senders {
+    team: Team,
+    count: Cell<u8>,
+}
+
+impl Senders {
+    fn new() -> Self {
+        let limits = |builder: world::Builder| builder.rate_limits(RateLimits::default());
+        Self {
+            team: Team::in_world(World::with(|_| {}, limits)),
+            count: Cell::new(0),
+        }
+    }
+
+    /// Invites a new person from a new client address.
+    fn invite(&self, caller: &Client, roles: &[&str]) -> Answer {
+        let n = self.count.get() + 1;
+        self.count.set(n);
+        self.team.world.address.set([198, 51, 100, n].into());
+        let email = format!("person{n}@example.com");
+        self.team.invite(caller, &email, roles)
+    }
+}
+
+#[test]
+fn arc_7_org_3_an_inviter_with_many_addresses_gets_rate_limited() {
+    let senders = Senders::new();
+    let team = &senders.team;
+    for _ in 0..3 {
+        assert_eq!(senders.invite(&team.owner, &["member"]).status, 200);
+    }
+    let before = team.world.organization_events().len();
+    let refused = senders.invite(&team.owner, &["member"]);
+    assert_eq!(refused.code(), LIMITED);
+    assert_eq!(team.messages().len(), 3);
+    assert_eq!(team.world.organization_events().len(), before);
+    let list = team.owner.get(&team.world, &team.path(""));
+    assert_eq!(list.body["items"].as_array().unwrap().len(), 3);
+    // A different inviter has a different counter.
+    assert_eq!(senders.invite(&team.admin, &["member"]).status, 200);
+    team.world.advance(60);
+    assert_eq!(senders.invite(&team.owner, &["member"]).status, 200);
+}
+
+#[test]
+fn arc_7_org_3_only_a_request_that_passes_the_rules_counts_for_the_inviter() {
+    let senders = Senders::new();
+    let team = &senders.team;
+    for _ in 0..3 {
+        assert_eq!(senders.invite(&team.admin, &["owner"]).code(), DENIED);
+        let unknown = senders.invite(&team.admin, &["boss"]);
+        assert_eq!(unknown.field(), ("roles", "unknown"));
+        assert_eq!(senders.invite(&team.member, &["member"]).code(), DENIED);
+    }
+    for _ in 0..3 {
+        assert_eq!(senders.invite(&team.admin, &["member"]).status, 200);
+    }
+    assert_eq!(senders.invite(&team.admin, &["member"]).code(), LIMITED);
+    // The answer of the rules comes before the answer of the limit.
+    assert_eq!(senders.invite(&team.admin, &["owner"]).code(), DENIED);
+}
+
+/// The first write of each request meets a change of the roles. Thus the request reads again.
+#[test]
+fn arc_7_org_3_a_creation_that_reads_again_counts_one_time() {
+    let senders = Senders::new();
+    let team = &senders.team;
+    let (org, admin) = (team.org.parse().unwrap(), team.admin.user);
+    let writes = Arc::new(AtomicUsize::new(0));
+    let count = writes.clone();
+    team.world.before_write(move |store| {
+        let roles: &[&str] = match count.fetch_add(1, Ordering::Relaxed) % 4 {
+            0 | 1 => &["admin", "member"],
+            _ => &["admin"],
+        };
+        store.replace_roles(org, admin, roles);
+    });
+    for _ in 0..3 {
+        assert_eq!(senders.invite(&team.admin, &["member"]).status, 200);
+    }
+    assert_eq!(writes.load(Ordering::Relaxed), 6);
+    assert_eq!(senders.invite(&team.admin, &["member"]).code(), LIMITED);
+    assert_eq!(writes.load(Ordering::Relaxed), 6);
 }
 
 #[test]
@@ -780,6 +908,7 @@ fn org_3_an_invitation_with_a_role_that_the_configuration_lost_does_not_operate(
             caller: team.owner.user,
             roles: &[String::from("owner")],
         },
+        can_read_members: true,
         email: &Email::new("user4@example.com"),
         roles: &[String::from("retired")],
         token_digest: &token::digest(&secret),
@@ -807,6 +936,67 @@ fn org_3_an_inviter_who_loses_the_role_before_the_write_adds_no_member() {
     assert_eq!(answer, code(INVALID_TOKEN));
     team.assert_not_member();
     assert_eq!(team.status(&invited.id), "pending");
+}
+
+/// The owner deletes the organization between the read and the write of the rejection.
+#[test]
+fn org_3_a_rejection_after_the_deletion_of_the_organization_changes_nothing() {
+    for (by_token, expected) in [(true, INVALID_TOKEN), (false, NOT_FOUND)] {
+        let team = Team::new();
+        let invited = team.invited(&team.owner, &["member"]);
+        let before = team.world.organization_events().len();
+        let (org, now) = (team.org.parse().unwrap(), team.world.now());
+        team.world.before_write(move |store| {
+            let deleted = store.delete_organization(org, None, now);
+            assert_eq!(now_or_never(deleted).unwrap(), Ok(Written::Done));
+        });
+        let body = if by_token {
+            invited.by_token()
+        } else {
+            invited.by_id()
+        };
+        assert_eq!(team.answer(&team.eve, REJECT, &body), code(expected));
+        assert_eq!(team.world.organization_events().len(), before);
+        let restored = team.world.ports.store.restore_organization(org);
+        assert_eq!(now_or_never(restored).unwrap(), Ok(true));
+        assert_eq!(team.status(&invited.id), "pending");
+    }
+}
+
+/// The address of the person changes between the read and the write. Thus each read of this
+/// request finds the invitation, and no write can claim it.
+#[test]
+fn org_3_an_invitation_that_closes_before_the_write_gives_the_answer_of_a_closed_one() {
+    for path in [ACCEPT, REJECT] {
+        for (by_token, expected) in [(true, INVALID_TOKEN), (false, NOT_FOUND)] {
+            let team = Team::new();
+            let invited = team.invited(&team.owner, &["member"]);
+            let before = team.world.organization_events().len();
+            let (eve, now) = (team.eve.user, team.world.now());
+            let writes = Arc::new(AtomicUsize::new(0));
+            let count = writes.clone();
+            team.world.before_write(move |store| {
+                count.fetch_add(1, Ordering::Relaxed);
+                let email = Email::new("other@example.com");
+                let changed = now_or_never(store.set_user_email(eve, &email, now));
+                assert!(changed.unwrap().unwrap().is_some());
+            });
+            let body = if by_token {
+                invited.by_token()
+            } else {
+                invited.by_id()
+            };
+            assert_eq!(
+                team.answer(&team.eve, path, &body),
+                code(expected),
+                "{path}"
+            );
+            assert_eq!(writes.load(Ordering::Relaxed), 1, "{path}");
+            assert_eq!(team.world.organization_events().len(), before);
+            assert_eq!(team.status(&invited.id), "pending");
+            team.assert_not_member();
+        }
+    }
 }
 
 #[test]

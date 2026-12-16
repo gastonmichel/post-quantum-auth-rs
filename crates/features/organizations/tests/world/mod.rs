@@ -2,6 +2,8 @@
 //! HTTP service, and clients with a session.
 #![allow(dead_code, unreachable_pub)]
 
+use core::cell::Cell;
+use core::net::IpAddr;
 use core::time::Duration;
 use std::sync::{Arc, Mutex};
 
@@ -170,13 +172,6 @@ impl OrganizationStore for Racing {
 }
 
 impl InvitationStore for Racing {
-    fn is_member_address<'a>(
-        &'a self,
-        organization: OrganizationId,
-        email: &'a Email,
-    ) -> Stored<'a, bool> {
-        self.store.is_member_address(organization, email)
-    }
     fn create_invitation<'a>(&'a self, new: &'a NewInvitation<'a>) -> Stored<'a, Invited> {
         self.run_change();
         self.store.create_invitation(new)
@@ -245,6 +240,8 @@ pub struct World {
     pub auth: Auth,
     pub service: AuthService,
     pub events: MemoryEventSink,
+    /// The client address of each request.
+    pub address: Cell<IpAddr>,
     racing: Racing,
 }
 
@@ -288,6 +285,7 @@ impl World {
             auth,
             service,
             events,
+            address: Cell::new("192.0.2.10".parse().unwrap()),
             racing,
         }
     }
@@ -388,7 +386,7 @@ impl World {
     pub fn send(&self, mut request: Request<Buffered>) -> Response<Buffered> {
         request
             .extensions_mut()
-            .insert(PeerAddress("192.0.2.10".parse().unwrap()));
+            .insert(PeerAddress(self.address.get()));
         now_or_never(self.service.handle(request)).expect("the request waits for nothing")
     }
 

@@ -111,6 +111,7 @@ impl World {
                 caller: self.admin,
                 roles: &roles(&["admin"]),
             },
+            can_read_members: true,
             email: &address(to),
             roles: &roles(&["member"]),
             token_digest: &TokenDigest::from_bytes([n; 32]),
@@ -240,6 +241,35 @@ fn org_3_an_acceptance_and_the_removal_of_the_inviter_run_one_after_the_other() 
             assert_eq!(admin.await, Ok(None));
         });
     }
+}
+
+/// The person becomes a member in a batch that commits while the creation waits for it.
+#[test]
+fn org_3_a_creation_that_waits_for_the_new_member_writes_no_invitation() {
+    let database = TestDatabase::migrated("org_3_member");
+    run(async {
+        let world = World::new(&database).await;
+        world.invite(1, 3, 100).await.unwrap();
+        let mut acceptance = world.hold().await;
+        let member = sqlx::query(CREATE_MEMBER)
+            .bind(uuid(world.organization))
+            .bind(uuid(world.eve))
+            .bind(OffsetDateTime::UNIX_EPOCH);
+        member.execute(&mut *acceptance).await.unwrap();
+        let create = {
+            let world = world.clone();
+            [tokio::task::spawn(
+                async move { world.invite(2, 3, 100).await },
+            )]
+        };
+        commit_when_connections_wait(&world.pool, acceptance, 1, &create).await;
+        for task in create {
+            assert_eq!(task.await.unwrap(), Ok(Invited::AlreadyMember));
+        }
+        assert_eq!(world.status().await, InvitationStatus::Pending);
+        let list = world.store.list_invitations(world.organization, None, 100);
+        assert_eq!(list.await.unwrap().len(), 1);
+    });
 }
 
 /// The inviter loses the role in a batch that commits while the acceptance waits for it.

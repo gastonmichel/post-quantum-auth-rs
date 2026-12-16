@@ -10,7 +10,7 @@ use pqauth_core::contracts::MaintenanceTask;
 use pqauth_core::events::{
     Actor, Event, EventKind, InvitationChange, MemberChange, Outcome, record,
 };
-use pqauth_core::limits::limit_recipient;
+use pqauth_core::limits::{limit_recipient, limit_sender};
 use pqauth_core::mail::{OrganizationInvitation, OutboundEmail};
 use pqauth_core::maintenance::MAINTENANCE_BATCH;
 use pqauth_core::ports::BoxFuture;
@@ -118,7 +118,7 @@ impl Service {
         let token = new_token(auth)?;
         let token_digest = token::digest(&token);
         let id = new_id(auth, at, InvitationId::new)?;
-        for _ in 0..ATTEMPTS {
+        for attempt in 0..ATTEMPTS {
             let found = self.membership(organization, user.id).await?;
             self.need(&found, "invitation:create")?;
             // A caller with no permission gets no problem of a field.
@@ -130,17 +130,16 @@ impl Service {
             if has_owner(&roles) {
                 require(cx, Requirement::FreshSession)?;
             }
-            // Only a caller who can read the members learns that the address has a member. For
-            // each other caller, the server does not make this query.
-            if self.need(&found, "member:read").is_ok()
-                && self.store.is_member_address(organization, &email).await?
-            {
-                return Err(already_member());
+            // ARC-7: one request counts one time, also if it reads the roles again.
+            if attempt == 0 {
+                limit_sender(cx, user.id).await?;
             }
             let new = NewInvitation {
                 id,
                 organization,
                 inviter: found.authority(user.id),
+                // Only a caller who can read the members learns that the address has a member.
+                can_read_members: self.need(&found, "member:read").is_ok(),
                 email: &email,
                 roles: &roles,
                 token_digest: &token_digest,
@@ -157,6 +156,7 @@ impl Service {
                     let kind = EventKind::InvitationCreated(change(id));
                     self.record(cx, kind, organization).await;
                 }
+                Invited::AlreadyMember => return Err(already_member()),
                 Invited::MaximumOpen => {
                     return Err(AuthError::new(ErrorCode::Conflict).with_detail(
                         "the organization has the maximum count of open invitations",
@@ -352,8 +352,9 @@ impl Service {
                     return Ok(membership.into());
                 }
                 Answered::AlreadyMember => return Err(already_member()),
+                Answered::Closed => return Err(closed(key)),
                 // A different change came first. The next read gives the answer.
-                Answered::Stale | Answered::Closed => {}
+                Answered::Stale => {}
             }
         }
         Err(busy())
@@ -368,16 +369,14 @@ impl Service {
         let user = &session(cx, Requirement::Session)?.user;
         let answer = Answer::parse(input)?;
         let key = answer.key();
-        for _ in 0..ATTEMPTS {
-            let at = now(cx.auth())?;
-            let open = self.invitation_to(user, key, at).await?;
-            if self.store.reject_invitation(open.id, user.id, at).await? {
-                let kind = EventKind::InvitationRejected(change(open.id));
-                record_for(cx, kind, open.organization.id, user.id).await;
-                return Ok(());
-            }
+        let at = now(cx.auth())?;
+        let open = self.invitation_to(user, key, at).await?;
+        if !self.store.reject_invitation(open.id, user.id, at).await? {
+            return Err(closed(key));
         }
-        Err(busy())
+        let kind = EventKind::InvitationRejected(change(open.id));
+        record_for(cx, kind, open.organization.id, user.id).await;
+        Ok(())
     }
 
     /// Finds an invitation that operates at the time `at` (ORG-3).

@@ -27,7 +27,7 @@ pub trait InvitationFixture: OrganizationFixture {
 /// The name of each case that uses the invitations (ORG-3, STO-2).
 pub const INVITATIONS_CASES: &[&str] = &[
     "org_3_create_invitation_then_each_find_gives_the_same_invitation",
-    "org_3_is_member_address_finds_only_the_verified_address_of_an_active_member",
+    "org_3_create_invitation_refuses_only_the_verified_address_of_an_active_member",
     "org_3_a_new_invitation_to_the_same_address_replaces_the_pending_one",
     "org_3_create_invitation_stops_at_the_maximum_count_of_open_invitations",
     "org_3_concurrent_creations_do_not_pass_the_maximum_count_of_open_invitations",
@@ -48,6 +48,7 @@ pub const INVITATIONS_CASES: &[&str] = &[
     "org_3_accept_invitation_keeps_the_roles_of_a_member",
     "org_3_two_acceptances_at_the_same_time_give_one_member",
     "org_3_reject_invitation_changes_only_an_open_invitation_to_the_user",
+    "org_3_reject_invitation_refuses_an_inviter_and_an_organization_that_are_not_active",
     "sto_9_delete_expired_invitations_deletes_each_state_in_batches",
     "sto_14_the_purge_of_the_inviter_keeps_the_invitation_with_no_inviter",
     "sto_19_the_purge_plan_of_an_organization_counts_the_invitations_and_their_roles",
@@ -104,6 +105,7 @@ struct Invitation {
     id: InvitationId,
     organization: OrganizationId,
     inviter: (UserId, Vec<String>),
+    can_read_members: bool,
     email: Email,
     roles: Vec<String>,
     digest: u8,
@@ -118,6 +120,7 @@ impl Invitation {
             id: invitation_id(n),
             organization,
             inviter: (inviter, roles(&[OWNER])),
+            can_read_members: false,
             email: address(to),
             roles: roles(&[MEMBER]),
             digest: n,
@@ -139,6 +142,7 @@ impl Invitation {
                 caller: self.inviter.0,
                 roles: &self.inviter.1,
             },
+            can_read_members: self.can_read_members,
             email: &self.email,
             roles: &self.roles,
             token_digest: &digest(self.digest),
@@ -276,8 +280,9 @@ pub async fn org_3_create_invitation_then_each_find_gives_the_same_invitation<
     assert_eq!(list.await, Ok(vec![]));
 }
 
-/// ORG-3: the answer `already_exists` needs the verified address of an active member.
-pub async fn org_3_is_member_address_finds_only_the_verified_address_of_an_active_member<
+/// ORG-3: the answer `already_exists` needs the verified address of an active member, and an
+/// inviter who can read the members. The refused creation changes no row.
+pub async fn org_3_create_invitation_refuses_only_the_verified_address_of_an_active_member<
     S: InvitationFixture,
 >(
     case: S,
@@ -293,20 +298,36 @@ pub async fn org_3_is_member_address_finds_only_the_verified_address_of_an_activ
     store.create_user(&eve, at(0)).await.unwrap();
     let org = given_organization(store, 1, ada.id).await;
     let other = given_organization(store, 2, ada.id).await;
+    let earlier = Invitation::new(1, org, ada.id, 2).given(store).await;
     for id in [bob.id, eve.id] {
         case.insert_member(org, id, &[MEMBER], at(1)).await;
     }
-    let is_member = async |org, email: &str| {
-        let email = Email::new(email);
-        store.is_member_address(org, &email).await.unwrap()
+    let create = async |n, org, email: &str, can_read_members| {
+        let mut new = Invitation::new(n, org, ada.id, 2);
+        new.email = Email::new(email);
+        new.can_read_members = can_read_members;
+        new.write(store).await
     };
-    assert!(is_member(org, "user2@example.com").await);
-    assert!(is_member(org, "User2@Example.com").await);
-    assert!(!is_member(other, "user2@example.com").await);
-    assert!(!is_member(org, "user3@example.com").await, "no member");
-    assert!(!is_member(org, "user4@example.com").await, "not verified");
+    let refused = Ok(Invited::AlreadyMember);
+    assert_eq!(create(2, org, "user2@example.com", true).await, refused);
+    assert_eq!(create(2, org, "User2@Example.com", true).await, refused);
+    let found = store.find_invitation(org, invitation_id(2)).await;
+    assert_eq!(found, Ok(None));
+    assert!(is_open(store, earlier, 10).await);
+    let new = Ok(Invited::Done { replaced: None });
+    assert_eq!(create(3, other, "user2@example.com", true).await, new);
+    let no_member = create(4, org, "user3@example.com", true).await;
+    assert_eq!(no_member, new);
+    let not_verified = create(5, org, "user4@example.com", true).await;
+    assert_eq!(not_verified, new);
+    // The result does not tell this inviter that the address has a member.
+    let replaced = Some(earlier);
+    let usual = create(6, org, "user2@example.com", false).await;
+    assert_eq!(usual, Ok(Invited::Done { replaced }));
     assert_eq!(store.delete_user(bob.id, at(2)).await, Ok(true));
-    assert!(!is_member(org, "user2@example.com").await, "deleted");
+    let replaced = Some(invitation_id(6));
+    let deleted = create(7, org, "user2@example.com", true).await;
+    assert_eq!(deleted, Ok(Invited::Done { replaced }));
 }
 
 /// ORG-3: the earlier link stops. An invitation of a different organization stays. The batch
@@ -865,6 +886,46 @@ pub async fn org_3_reject_invitation_changes_only_an_open_invitation_to_the_user
     assert_eq!(status_of(store, org, id).await, InvitationStatus::Rejected);
     assert!(!reject(bob.id, 20).await);
     assert!(!is_open(store, id, 20).await);
+}
+
+/// ORG-3, STO-19: an invitation that does not operate cannot be rejected. The refused statement
+/// changes no row.
+pub async fn org_3_reject_invitation_refuses_an_inviter_and_an_organization_that_are_not_active<
+    S: InvitationFixture,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let eve = given_user(store, 3).await;
+    let org = given_organization(store, 1, ada.id).await;
+    let other = given_organization(store, 2, ada.id).await;
+    case.insert_member(org, bob.id, &[ADMIN], at(1)).await;
+    // The membership of the inviter in a different organization gives nothing.
+    case.insert_member(other, bob.id, &[ADMIN], at(1)).await;
+    let mut new = Invitation::new(1, org, bob.id, 3);
+    new.inviter.1 = roles(&[ADMIN]);
+    let id = new.given(store).await;
+    let refused = async |state| {
+        let rejected = store.reject_invitation(id, eve.id, at(20)).await;
+        assert_eq!(rejected, Ok(false), "{state}");
+    };
+    let deleted = store.delete_organization(org, None, at(3)).await;
+    assert_eq!(deleted, Ok(Written::Done));
+    refused("the organization is deleted").await;
+    assert_eq!(store.restore_organization(org).await, Ok(true));
+    assert_eq!(store.delete_user(bob.id, at(4)).await, Ok(true));
+    refused("the inviter is deleted").await;
+    assert_eq!(store.restore_user(bob.id).await, Ok(true));
+    change_member(store, org, ada.id, (bob.id, &[ADMIN]), None).await;
+    refused("the inviter left").await;
+    case.insert_member(org, bob.id, &[ADMIN], at(5)).await;
+    assert!(is_open(store, id, 20).await);
+    assert_eq!(store.delete_user(bob.id, at(6)).await, Ok(true));
+    assert_eq!(store.purge_user(bob.id).await, Ok(true));
+    refused("the purge removed the inviter").await;
+    assert_eq!(status_of(store, org, id).await, InvitationStatus::Pending);
 }
 
 /// STO-9: the maintenance call deletes the invitations of each state.

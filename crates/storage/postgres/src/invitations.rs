@@ -134,30 +134,14 @@ async fn insert_invitation_roles(
 }
 
 impl InvitationStore for PgStore {
-    fn is_member_address<'a>(
-        &'a self,
-        organization: OrganizationId,
-        email: &'a Email,
-    ) -> BoxFuture<'a, Result<bool, StoreError>> {
-        Box::pin(async move {
-            sqlx::query_file_scalar!(
-                "sql/organizations/invitation_address_is_member.sql",
-                uuid(organization)?,
-                normalized_email(email),
-            )
-            .fetch_one(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))
-        })
-    }
-
     fn create_invitation<'a>(
         &'a self,
         new: &'a NewInvitation<'a>,
     ) -> BoxFuture<'a, Result<Invited, StoreError>> {
         Box::pin(async move {
-            // One batch: the locks, the compare of the roles, the earlier invitation, the count, and
-            // then the invitation (ORG-3, STO-3). An early return drops the transaction.
+            // One batch: the locks, the compare of the roles, the member, the earlier
+            // invitation, the count, and then the invitation (ORG-3, STO-3). An early return drops
+            // the transaction.
             let mut transaction = self.begin().await?;
             let expected = [(new.inviter.caller, new.inviter.roles)];
             if !lock_and_compare(&mut transaction, new.organization, &expected).await? {
@@ -165,6 +149,19 @@ impl InvitationStore for PgStore {
             }
             let organization = uuid(new.organization)?;
             let email = normalized_email(new.email);
+            if new.can_read_members {
+                let member = sqlx::query_file_scalar!(
+                    "sql/organizations/invitation_address_is_member.sql",
+                    organization,
+                    email
+                )
+                .fetch_one(&mut *transaction)
+                .await
+                .map_err(|e| store_error(&e))?;
+                if member {
+                    return Ok(Invited::AlreadyMember);
+                }
+            }
             let replaced = sqlx::query_file_scalar!(
                 "sql/organizations/invitation_replace.sql",
                 organization,
