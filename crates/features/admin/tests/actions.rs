@@ -10,15 +10,21 @@
 mod world;
 
 use http::Method;
-use pqauth_admin::AuthAdmin as _;
+use pqauth_admin::{
+    AdminConfig, AdminFeature, AuthAdmin as _, PlanOrganizationPurge, PurgeOrganization,
+    RestoreOrganization,
+};
 use pqauth_core::events::{Actor, AuditEvent, EventKind};
+use pqauth_core::feature::{FeatureId, RawInput};
 use pqauth_core::hooks::{HookDecision, HookError, Hooks};
+use pqauth_core::operation::Operation as _;
 use pqauth_core::ports::BoxFuture;
+use pqauth_core::route::RateClass;
 use pqauth_core::user::User;
-use pqauth_core::{AuthError, ErrorCode};
+use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_organizations::AuthOrganizations as _;
-use pqauth_testkit::{fixtures, now_or_never};
-use pqauth_types::{PrincipalId, UserId};
+use pqauth_testkit::{TestPorts, fixtures, now_or_never};
+use pqauth_types::{PrincipalId, Timestamp, UserId};
 use serde_json::{Value, json};
 use world::{
     AdminRoute, Answer, Browser, CONFLICT, DENIED, DONE, NOT_FOUND, PASSWORD, Proof, State, World,
@@ -450,4 +456,49 @@ fn adm_4_auth_admin_lists_and_revokes_the_sessions_with_the_actor_system() {
     assert_eq!(events[0].actor, Actor::System);
     let unknown = run(world.auth.admin().revoke_sessions(fixtures::user_id(99)));
     assert_eq!(unknown, Err(ErrorCode::NotFound));
+}
+
+#[test]
+fn adm_4_without_the_organizations_feature_the_routes_give_unavailable() {
+    let ports = TestPorts::new();
+    let mut config = AdminConfig::default();
+    config.require_second_factor = false;
+    let auth = pqauth_testkit::builder(&ports)
+        .unwrap()
+        .feature(AdminFeature::new(config, ports.store.clone()))
+        .build()
+        .unwrap();
+    let feature = auth
+        .features()
+        .find(|f| f.id() == FeatureId::Admin)
+        .unwrap();
+    let cx = Cx::system(&auth);
+    let at = Timestamp::from_unix_micros(1).unwrap();
+    let plan = json!({"id": organization_id(), "made_at": at, "rows": []});
+    let simple = json!({"id": organization_id()});
+    for (op, body) in [
+        (RestoreOrganization::ID, &simple),
+        (PlanOrganizationPurge::ID, &simple),
+        (PurgeOrganization::ID, &plan),
+    ] {
+        let body = body.to_string();
+        let input = RawInput {
+            body: body.as_bytes(),
+        };
+        let answer = run(feature.call(&cx, op, input));
+        assert_eq!(answer.err(), Some(ErrorCode::Unavailable), "{op:?}");
+    }
+}
+
+#[test]
+fn adm_4_arc_7_only_the_routes_that_send_a_message_have_the_class_send() {
+    let (world, _, _) = admin();
+    let admin = world.auth.routes().filter(|route| {
+        route.path.starts_with("/v1/admin/") && matches!(route.rate_class, RateClass::Send)
+    });
+    let found: Vec<_> = admin.map(|route| route.path).collect();
+    assert_eq!(
+        found,
+        ["/v1/admin/users", "/v1/admin/users/{id}/password-reset"]
+    );
 }
