@@ -14,6 +14,7 @@ pqauth-credentials.workspace = true
 pqauth-crypto = { workspace = true, features = ["password"] }
 pqauth-mail.workspace = true
 pqauth-oauth-client.workspace = true
+pqauth-oauth-provider.workspace = true
 pqauth-passwordless.workspace = true
 pqauth-tokens.workspace = true
 pqauth-api-keys.workspace = true

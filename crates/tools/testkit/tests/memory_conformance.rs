@@ -412,3 +412,31 @@ pqauth_testkit::admin_conformance! { harness;
     #[test] fn adm_4_create_account_by_an_administrator_who_changed_writes_nothing;
     #[test] fn adm_4_two_create_accounts_at_the_same_time_write_one_user;
 }
+
+pqauth_testkit::oauth_provider_conformance! { harness;
+    #[test] fn oap_11_create_client_then_find_client_gives_the_same_client;
+    #[test] fn sto_18_a_client_and_a_resource_with_null_columns_read_back_with_none;
+    #[test] fn oap_11_create_client_refuses_a_duplicate_and_writes_nothing;
+    #[test] fn oap_11_create_client_with_an_unknown_resource_writes_nothing;
+    #[test] fn oap_11_a_client_and_a_resource_with_the_longest_values_read_back_the_same;
+    #[test] fn api_8_list_clients_gives_each_client_one_time_across_pages;
+    #[test] fn oap_11_update_client_replaces_each_value_and_each_list;
+    #[test] fn oap_11_update_client_with_a_stale_read_writes_nothing;
+    #[test] fn oap_11_update_client_with_an_unknown_resource_writes_nothing;
+    #[test] fn oap_11_update_client_after_the_removal_of_its_resource_gives_stale;
+    #[test] fn arc_6_exactly_one_of_n_concurrent_updates_of_a_client_wins;
+    #[test] fn oap_11_rotate_client_secret_replaces_the_secret;
+    #[test] fn oap_11_rotate_client_secret_refuses_a_stale_read_and_a_public_client;
+    #[test] fn oap_11_rotate_client_secret_refuses_the_digest_of_a_different_client;
+    #[test] fn arc_6_exactly_one_of_n_concurrent_rotations_wins;
+    #[test] fn oap_11_an_update_of_a_client_keeps_its_secret;
+    #[test] fn sto_14_delete_client_deletes_each_child_row_and_keeps_the_other_clients;
+    #[test] fn oap_11_create_resource_then_find_resource_gives_the_same_resource;
+    #[test] fn oap_11_two_resources_cannot_have_the_same_identifier;
+    #[test] fn api_8_list_resources_gives_each_resource_one_time_across_pages;
+    #[test] fn oap_11_update_resource_replaces_each_value_and_the_scopes;
+    #[test] fn oap_11_update_resource_with_a_stale_read_writes_nothing;
+    #[test] fn arc_6_exactly_one_of_n_concurrent_updates_of_a_resource_wins;
+    #[test] fn sto_14_delete_resource_deletes_its_scopes_and_its_link_to_each_client;
+    #[test] fn oap_11_a_concurrent_removal_of_a_resource_leaves_no_link_to_it;
+}

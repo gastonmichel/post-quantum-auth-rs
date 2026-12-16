@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes a resource (OAP-11). The cascade deletes its scopes and its link to each client\n-- (STO-14).\n-- Parameters: ? the resource.\nDELETE FROM pqauth_oauth_resources WHERE id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "a105abd0c94939c7f056646a9923d63b9ce7b121a009528cbd8f02b4780fc7a1"
+}

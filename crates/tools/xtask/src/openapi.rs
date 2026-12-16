@@ -9,6 +9,7 @@ use pqauth_credentials::{Credentials, CredentialsConfig};
 use pqauth_oauth_client::{
     DISCORD, GITHUB, OAuthClient, OAuthClientConfig, ProviderConfig, Secret,
 };
+use pqauth_oauth_provider::{OAuthProviderConfig, OAuthProviderFeature};
 use pqauth_organizations::{OrganizationsConfig, OrganizationsFeature};
 use pqauth_passwordless::{Passwordless, PasswordlessConfig};
 use pqauth_testkit::{FakeHttpClient, TestPorts, builder};
@@ -56,6 +57,10 @@ pub fn generate() -> Result<String, String> {
                 ))
                 .feature(AdminFeature::new(
                     AdminConfig::default(),
+                    ports.store.clone(),
+                ))
+                .feature(OAuthProviderFeature::new(
+                    OAuthProviderConfig::new(),
                     ports.store.clone(),
                 ))
                 .build()

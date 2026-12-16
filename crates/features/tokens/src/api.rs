@@ -24,6 +24,9 @@ pub(crate) const SIGN: OperationId = OperationId::new("tokens.sign");
 /// The operation behind [`Tokens::register_key`].
 pub(crate) const REGISTER: OperationId = OperationId::new("tokens.register_key");
 
+/// The operation behind [`SignToken::issuer`].
+pub(crate) const ISSUER: OperationId = OperationId::new("tokens.issuer");
+
 /// Gives the tokens functions of an [`Auth`] value (TOK-1).
 pub trait AuthTokens {
     /// Gives the server-side functions of the tokens feature.
@@ -175,6 +178,14 @@ pub trait SignToken {
         lifetime: Duration,
         claims: Map<String, Value>,
     ) -> BoxFuture<'a, Result<Secret<String>, AuthError>>;
+
+    /// Gives the issuer of the tokens: the base URL and the mount point (TOK-1). It is also the
+    /// issuer of the OAuth provider (OAP-11).
+    ///
+    /// # Errors
+    ///
+    /// Returns `unavailable` with no tokens feature.
+    fn issuer(&self) -> BoxFuture<'_, Result<String, AuthError>>;
 }
 
 impl SignToken for Auth {
@@ -192,6 +203,10 @@ impl SignToken for Auth {
             };
             call(self, SIGN, &input).await.map(Secret::new)
         })
+    }
+
+    fn issuer(&self) -> BoxFuture<'_, Result<String, AuthError>> {
+        Box::pin(call(self, ISSUER, &()))
     }
 }
 

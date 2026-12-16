@@ -23,7 +23,8 @@ use std::sync::Arc;
     feature = "tokens",
     feature = "api-keys",
     feature = "organizations",
-    feature = "admin"
+    feature = "admin",
+    feature = "oauth-provider"
 ))]
 use pqauth::prelude::*;
 use pqauth::{AuthBuilder, BaseUrl, ConfigProblem, WithStore};
@@ -582,4 +583,80 @@ fn ws_3_the_admin_feature_adds_its_sql_to_the_postgres_store() {
 fn ws_3_the_admin_feature_adds_its_sql_to_the_sqlite_store() {
     let migrations = pqauth::store::sqlite::MIGRATIONS;
     assert!(migrations.iter().any(|m| m.namespace == "admin"));
+}
+
+/// Adds the OAuth provider to `builder`. The function compiles only if the store `T` implements
+/// the repository trait of the feature (STO-2).
+#[cfg(feature = "oauth-provider")]
+fn with_oauth_provider<T>(
+    builder: AuthBuilder<BaseUrl, WithStore<T>>,
+) -> Result<pqauth::Auth, pqauth::ConfigError>
+where
+    T: pqauth::Store + pqauth::oauth_provider::store::OAuthProviderStore + Clone,
+{
+    let config = pqauth::oauth_provider::OAuthProviderConfig::new();
+    builder.oauth_provider(config).build()
+}
+
+#[cfg(feature = "oauth-provider")]
+#[test]
+fn ws_3_oap_11_an_application_with_only_the_oauth_provider_feature_has_no_tokens_feature() {
+    let ports = TestPorts::new();
+    let error = with_oauth_provider(configured!(pqauth::Auth::builder(), ports))
+        .err()
+        .unwrap();
+    for problem in [
+        ConfigProblem::NoSignInMethod {
+            features: &["credentials", "passwordless", "oauth-client"],
+        },
+        ConfigProblem::MissingFeature {
+            feature: pqauth_core::feature::FeatureId::OAuthProvider,
+            necessary: pqauth_core::feature::FeatureId::Tokens,
+        },
+    ] {
+        assert!(error.problems().contains(&problem), "{error:?}");
+    }
+    // Compile tests: the SQL of the feature is in each enabled store crate (WS-3).
+    #[cfg(feature = "postgres")]
+    let _ = with_oauth_provider::<pqauth::store::postgres::PgStore>;
+    #[cfg(feature = "sqlite")]
+    let _ = with_oauth_provider::<pqauth::store::sqlite::SqliteStore>;
+}
+
+#[cfg(all(
+    feature = "credentials",
+    feature = "tokens",
+    feature = "oauth-provider"
+))]
+#[test]
+fn ws_3_oap_11_the_oauth_provider_builds_with_a_sign_in_method_and_the_tokens_feature() {
+    let ports = TestPorts::new();
+    let builder = configured!(pqauth::Auth::builder(), ports)
+        .no_breach_check()
+        .credentials(pqauth::credentials::CredentialsConfig::default())
+        .tokens(pqauth::tokens::TokensConfig::new([]));
+    let auth = with_oauth_provider(builder).unwrap();
+    for path in [
+        "/v1/oauth/clients",
+        "/v1/oauth/clients/{id}",
+        "/v1/oauth/clients/{id}/rotate-secret",
+        "/v1/admin/oauth/resources",
+        "/v1/admin/oauth/resources/{id}",
+    ] {
+        assert!(auth.routes().any(|r| r.path == path), "{path}");
+    }
+}
+
+#[cfg(all(feature = "postgres", feature = "oauth-provider"))]
+#[test]
+fn ws_3_the_oauth_provider_feature_adds_its_sql_to_the_postgres_store() {
+    let migrations = pqauth::store::postgres::MIGRATIONS;
+    assert!(migrations.iter().any(|m| m.namespace == "oauth_provider"));
+}
+
+#[cfg(all(feature = "sqlite", feature = "oauth-provider"))]
+#[test]
+fn ws_3_the_oauth_provider_feature_adds_its_sql_to_the_sqlite_store() {
+    let migrations = pqauth::store::sqlite::MIGRATIONS;
+    assert!(migrations.iter().any(|m| m.namespace == "oauth_provider"));
 }

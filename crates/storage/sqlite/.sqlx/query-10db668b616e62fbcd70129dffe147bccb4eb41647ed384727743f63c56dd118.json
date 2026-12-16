@@ -1,0 +1,177 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds a client with its lists (OAP-11, STO-15). Each row has one entry of one list, and kind\n-- names the list. A client with no entry has one row. The digest of the secret is not in the\n-- result.\n-- Parameters: ? the client.\nWITH page AS (SELECT * FROM pqauth_oauth_clients WHERE id = ?)\nSELECT\n    c.id AS \"id!\", c.name AS \"name!\", c.auth_method AS \"auth_method!\",\n    c.grant_authorization_code AS \"grant_authorization_code!\",\n    c.grant_refresh_token AS \"grant_refresh_token!\",\n    c.grant_client_credentials AS \"grant_client_credentials!\",\n    c.consent_policy AS \"consent_policy!\", c.subject_type AS \"subject_type!\",\n    c.token_format AS \"token_format?\", c.token_lifetime AS \"token_lifetime?\",\n    c.created_at AS \"created_at!\", c.updated_at AS \"updated_at!\",\n    l.kind AS \"kind?: String\", l.value AS \"value?: String\"\nFROM page AS c\nLEFT JOIN (\n    SELECT client_id, kind, uri AS value FROM pqauth_oauth_client_uris\n    WHERE client_id IN (SELECT id FROM page)\n    UNION ALL\n    SELECT client_id, 'scope', scope FROM pqauth_oauth_client_scopes\n    WHERE client_id IN (SELECT id FROM page)\n    UNION ALL\n    SELECT client_id, 'resource', resource_id FROM pqauth_oauth_client_resources\n    WHERE client_id IN (SELECT id FROM page)\n) AS l ON l.client_id = c.id\nORDER BY l.kind, l.value\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "name!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "auth_method!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "auth_method"
+          }
+        }
+      },
+      {
+        "name": "grant_authorization_code!",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "grant_authorization_code"
+          }
+        }
+      },
+      {
+        "name": "grant_refresh_token!",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "grant_refresh_token"
+          }
+        }
+      },
+      {
+        "name": "grant_client_credentials!",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "grant_client_credentials"
+          }
+        }
+      },
+      {
+        "name": "consent_policy!",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "consent_policy"
+          }
+        }
+      },
+      {
+        "name": "subject_type!",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "subject_type"
+          }
+        }
+      },
+      {
+        "name": "token_format?",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "token_format"
+          }
+        }
+      },
+      {
+        "name": "token_lifetime?",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "token_lifetime"
+          }
+        }
+      },
+      {
+        "name": "created_at!",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at!",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "name": "kind?: String",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "value?: String",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_client_resources",
+            "name": "resource_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "10db668b616e62fbcd70129dffe147bccb4eb41647ed384727743f63c56dd118"
+}

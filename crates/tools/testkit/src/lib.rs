@@ -254,6 +254,31 @@ macro_rules! api_keys_conformance {
     };
 }
 
+/// Runs each case of [`conformance::OAUTH_PROVIDER_CASES`] with `$harness` (QA-3, STO-2).
+///
+/// The harness and the list are as for [`store_conformance!`]. A generated test fails if
+/// the list does not have each case that uses the feature of the OAuth provider.
+#[macro_export]
+macro_rules! oauth_provider_conformance {
+    ($harness:path; $(#[test] fn $name:ident;)+) => {
+        $(
+            #[test]
+            fn $name() {
+                $harness(|store| $crate::conformance::$name(store));
+            }
+        )+
+
+        #[test]
+        fn qa_3_the_store_runs_each_case_of_the_oauth_provider_suite() {
+            let mut listed = vec![$(stringify!($name)),+];
+            listed.sort_unstable();
+            let mut cases = $crate::conformance::OAUTH_PROVIDER_CASES.to_vec();
+            cases.sort_unstable();
+            assert_eq!(listed, cases);
+        }
+    };
+}
+
 /// Runs each case of [`conformance::ORGANIZATIONS_CASES`] with `$harness` (QA-3, STO-2).
 ///
 /// The harness gives a type that implements

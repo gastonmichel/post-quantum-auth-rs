@@ -135,6 +135,14 @@ fn tok_3_a_token_of_a_different_kind_is_not_an_access_token() {
 }
 
 #[test]
+fn oap_11_a_different_feature_gets_the_issuer_of_the_tokens() {
+    use pqauth_tokens::SignToken as _;
+    let world = World::new();
+    let issuer = now_or_never(world.auth.issuer()).unwrap().unwrap();
+    assert_eq!(issuer, ISSUER);
+}
+
+#[test]
 fn tok_1_each_audience_of_a_signed_token_is_a_text_that_is_not_empty() {
     use pqauth_tokens::SignToken as _;
     let world = World::new();

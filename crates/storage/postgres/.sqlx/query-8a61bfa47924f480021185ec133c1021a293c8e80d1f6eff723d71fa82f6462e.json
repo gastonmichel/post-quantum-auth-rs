@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes the URIs of a client of one kind, one row for each URI of the array (OAP-11, STO-11).\n-- Parameters: $1 the client, $2 the kind, $3 the URIs.\nINSERT INTO pqauth_oauth_client_uris (client_id, kind, uri)\nSELECT $1, $2, uri FROM unnest($3::text[]) AS given (uri)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8a61bfa47924f480021185ec133c1021a293c8e80d1f6eff723d71fa82f6462e"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Changes the values of a client (OAP-11). The batch compares the client first. The secret, the\n-- subject type and the time of creation do not change.\n-- Parameters: ? the name, ? the authentication method, ? the authorization code grant, ? the\n-- refresh grant, ? the client credentials grant, ? the consent policy, ? the token format or\n-- null, ? the token lifetime or null, ? the time now, ? the client.\nUPDATE pqauth_oauth_clients\nSET\n    name = ?,\n    auth_method = ?,\n    grant_authorization_code = ?,\n    grant_refresh_token = ?,\n    grant_client_credentials = ?,\n    consent_policy = ?,\n    token_format = ?,\n    token_lifetime = ?,\n    updated_at = ?\nWHERE id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "3c6ba71d2afd26bc4e05a8d699222562d5d31aac1db5720d119101b273dedf30"
+}

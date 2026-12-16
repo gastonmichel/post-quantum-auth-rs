@@ -40,7 +40,7 @@ impl Entropy for CountingEntropy {
 
 /// Each token form and its golden file: the wire form on line 1, and the
 /// hex SHA-256 digest that the database stores on line 2.
-const TOKEN_FILES: [(TokenKind, &str); 6] = [
+const TOKEN_FILES: [(TokenKind, &str); 7] = [
     (TokenKind::Session, include_str!("golden/token-session.txt")),
     (
         TokenKind::OneTime,
@@ -58,6 +58,10 @@ const TOKEN_FILES: [(TokenKind, &str); 6] = [
     (
         TokenKind::OAuthRefresh,
         include_str!("golden/token-oauth-refresh.txt"),
+    ),
+    (
+        TokenKind::OAuthClientSecret,
+        include_str!("golden/token-oauth-client-secret.txt"),
     ),
 ];
 

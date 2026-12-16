@@ -100,6 +100,8 @@ described_as_string!(
     pqauth_types::ApiKeyId,
     pqauth_types::OrganizationId,
     pqauth_types::InvitationId,
+    pqauth_types::OAuthClientId,
+    pqauth_types::OAuthResourceId,
     pqauth_types::PrincipalId,
     pqauth_types::PrincipalKind,
     pqauth_types::Timestamp

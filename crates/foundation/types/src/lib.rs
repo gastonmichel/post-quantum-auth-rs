@@ -13,7 +13,7 @@ pub use email::Email;
 pub use error_code::{ErrorCategory, ErrorCode};
 pub use id::{
     ApiKeyId, ChallengeId, DeviceId, EnrollmentId, IdError, IdentityId, InvitationId, MessageId,
-    OrganizationId, PrincipalId, RecoveryCodeId, SessionId, UserId,
+    OAuthClientId, OAuthResourceId, OrganizationId, PrincipalId, RecoveryCodeId, SessionId, UserId,
 };
 pub use principal::{PrincipalKind, PrincipalKindError};
 pub use secret::Secret;

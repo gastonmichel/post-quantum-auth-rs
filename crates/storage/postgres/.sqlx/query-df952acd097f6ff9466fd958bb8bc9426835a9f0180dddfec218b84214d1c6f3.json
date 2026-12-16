@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes a client (OAP-11). The batch writes its lists after it, in the same transaction.\n-- Parameters: $1 the client, $2 the name, $3 the authentication method, $4 the digest of the\n-- secret or null, $5 the authorization code grant, $6 the refresh grant, $7 the client\n-- credentials grant, $8 the consent policy, $9 the subject type, $10 the token format or null,\n-- $11 the token lifetime or null, $12 the time of creation, $13 the time of the last change.\nINSERT INTO pqauth_oauth_clients (\n    id, name, auth_method, secret_digest, grant_authorization_code, grant_refresh_token,\n    grant_client_credentials, consent_policy, subject_type, token_format, token_lifetime,\n    created_at, updated_at\n)\nVALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Bytea",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "df952acd097f6ff9466fd958bb8bc9426835a9f0180dddfec218b84214d1c6f3"
+}

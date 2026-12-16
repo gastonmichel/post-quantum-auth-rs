@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes the scopes of a resource (OAP-11). The batch then writes the new list.\n-- Parameters: $1 the resource.\nDELETE FROM pqauth_oauth_resource_scopes WHERE resource_id = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "87e462bb26b63f989fa1695fc331707180fdfb69c104d58a1809ec52e654fc82"
+}

@@ -126,6 +126,16 @@ fn admin_methods<
 >() {
 }
 
+/// Names the trait of the method `oauth_provider` on the builder and the trait that gives the
+/// server-side functions, in the crate and in the prelude (ARC-4, OAP-11).
+#[cfg(feature = "oauth-provider")]
+#[allow(dead_code, reason = "the function only names the traits")]
+fn oauth_provider_methods<
+    B: pqauth::OAuthProviderExt + pqauth::prelude::OAuthProviderExt,
+    A: pqauth::oauth_provider::AuthOAuthProvider + pqauth::prelude::AuthOAuthProvider,
+>() {
+}
+
 #[test]
 fn ws_3_the_facade_gives_the_kernel_store_items_in_pqauth_store() {
     let error: AuthError = StoreError::Unavailable.into();
@@ -211,6 +221,19 @@ fn ws_3_adm_1_the_facade_gives_the_admin_feature_and_the_types_of_its_configurat
         .build()
         .unwrap();
     assert!(config.access.grant_permissions(["admin"]).is_ok());
+}
+
+#[cfg(feature = "oauth-provider")]
+#[test]
+fn ws_3_oap_11_the_facade_gives_the_oauth_provider_and_the_types_of_its_functions() {
+    use pqauth::oauth_provider::{
+        ClientAuthMethod, ClientCreation, OAuthProviderConfig, ResourceCreation,
+    };
+    let _ = OAuthProviderConfig::new().subject_key_version(1);
+    let client = ClientCreation::new("Web", ClientAuthMethod::SecretBasic);
+    assert_eq!(client.name, "Web");
+    let resource = ResourceCreation::new("https://api.example.com", "API");
+    assert_eq!(resource.identifier, "https://api.example.com");
 }
 
 #[cfg(feature = "postgres")]
