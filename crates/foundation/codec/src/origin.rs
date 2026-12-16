@@ -109,6 +109,33 @@ pub struct RedirectTarget {
 }
 
 impl RedirectTarget {
+    /// Makes the target from a URI that a client of the OAuth provider registered (OAP-7).
+    ///
+    /// The caller must compare the URI with the registered URIs before. This function does not
+    /// examine the origin: such a URI is usually not on a trusted origin, and an application can
+    /// register a private scheme. The text does not change.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CodecError::MalformedRedirectTarget`] for a text that is not visible ASCII,
+    /// for a text without a scheme, and for a scheme that can contain a script.
+    pub fn registered(uri: String) -> Result<Self, CodecError> {
+        let scheme = uri.split_once(':').map_or("", |(scheme, _)| scheme);
+        let is_scheme = scheme.starts_with(|first: char| first.is_ascii_lowercase())
+            && scheme.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"+-.".contains(&byte)
+            })
+            && !matches!(scheme, "javascript" | "data" | "vbscript");
+        let visible = uri
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() && byte != b'\\');
+        if is_scheme && visible {
+            Ok(Self { url: uri })
+        } else {
+            Err(CodecError::MalformedRedirectTarget)
+        }
+    }
+
     /// Returns the target as an absolute URL.
     #[must_use]
     pub fn as_str(&self) -> &str {
@@ -420,6 +447,43 @@ mod tests {
         for (target, expected) in cases {
             assert_eq!(policy.validate(target), Err(expected), "{target:?}");
             assert_resolves_to_a_trusted_origin(&policy, target);
+        }
+    }
+
+    #[test]
+    fn oap_7_a_registered_redirect_target_keeps_its_text() {
+        for uri in [
+            "https://client.example",
+            "https://client.example/cb?x=%2F&code=a%2Bb",
+            "http://127.0.0.1:51234/cb?state=s",
+            "http://[::1]/cb",
+            "com.example.app:/cb?code=pqc_a",
+        ] {
+            let target = RedirectTarget::registered(String::from(uri)).unwrap();
+            assert_eq!(target.as_str(), uri);
+        }
+    }
+
+    #[test]
+    fn oap_7_a_registered_redirect_target_has_only_visible_ascii_and_a_scheme() {
+        for uri in [
+            "",
+            "/cb",
+            "//client.example/cb",
+            "client.example/cb",
+            ":/cb",
+            "https://client.example/a b",
+            "https://client.example/cb\r\nx: y",
+            "https://client.example/\u{e9}",
+            "https://client.example\\@evil.example",
+            "javascript:alert(1)",
+            "data:text/html,x",
+        ] {
+            assert_eq!(
+                RedirectTarget::registered(String::from(uri)),
+                Err(CodecError::MalformedRedirectTarget),
+                "{uri:?}"
+            );
         }
     }
 

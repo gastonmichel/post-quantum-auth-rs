@@ -104,6 +104,19 @@ fn arc_10_build_fails_for_a_feature_that_must_have_an_http_client_when_none_is_c
 }
 
 #[test]
+fn oap_7_the_debug_form_of_a_caller_shows_no_authorization_cookie() {
+    let caller = Caller {
+        oauth_authorize: Some(pqauth_types::Secret::new(String::from("pqc_authorize"))),
+        ..Caller::default()
+    };
+    let text = format!("{caller:?}");
+    assert!(
+        text.contains("oauth_authorize") && !text.contains("pqc_"),
+        "{text}"
+    );
+}
+
+#[test]
 fn oac_1_the_debug_form_of_a_caller_shows_no_flow_secret() {
     let caller = Caller {
         oauth_flow: Some(pqauth_types::Secret::new(String::from("pqc_lax-flow"))),

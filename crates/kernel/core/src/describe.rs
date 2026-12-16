@@ -102,6 +102,7 @@ described_as_string!(
     pqauth_types::InvitationId,
     pqauth_types::OAuthClientId,
     pqauth_types::OAuthResourceId,
+    pqauth_types::OAuthConsentId,
     pqauth_types::PrincipalId,
     pqauth_types::PrincipalKind,
     pqauth_types::Timestamp

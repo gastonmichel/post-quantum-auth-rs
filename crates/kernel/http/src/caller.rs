@@ -10,7 +10,9 @@ use pqauth_codec::origin::Origin;
 use pqauth_core::contracts::{API_KEY_PREFIX, Bearer};
 use pqauth_core::device::DEVICE_COOKIE;
 use pqauth_core::session::SESSION_COOKIE;
-use pqauth_core::sign_in::{CHALLENGE_COOKIE, OAUTH_FLOW_COOKIE, OAUTH_FLOW_POST_COOKIE};
+use pqauth_core::sign_in::{
+    CHALLENGE_COOKIE, OAUTH_AUTHORIZE_COOKIE, OAUTH_FLOW_COOKIE, OAUTH_FLOW_POST_COOKIE,
+};
 use pqauth_core::{AuthError, Caller, ErrorCode};
 use pqauth_types::Secret;
 
@@ -37,6 +39,15 @@ pub(crate) struct Incoming {
 }
 
 impl Incoming {
+    /// Removes each credential of the request, for a route that accepts a form from each site
+    /// (API-5, OAP-7). Thus the route reads no session, and it extends no session.
+    pub(crate) fn drop_credentials(&mut self) {
+        self.caller.credential = None;
+        self.caller.api_key = None;
+        self.bearer = false;
+        self.cookie_credential = false;
+    }
+
     /// Makes a caller with only the data that the rate limit and its events use.
     pub(crate) fn limit_caller(&self) -> Caller {
         Caller {
@@ -160,6 +171,7 @@ pub(crate) fn read(
         known_device: cookie(DEVICE_COOKIE)?,
         oauth_flow: cookie(OAUTH_FLOW_COOKIE)?,
         oauth_flow_post: cookie(OAUTH_FLOW_POST_COOKIE)?,
+        oauth_authorize: cookie(OAUTH_AUTHORIZE_COOKIE)?,
         client_address: client_address(&settings.client_address, parts),
         user_agent: headers
             .get(USER_AGENT)

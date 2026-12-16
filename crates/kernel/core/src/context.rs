@@ -165,6 +165,8 @@ pub struct Caller {
     pub oauth_flow: Option<Secret<String>>,
     /// The flow secret of a provider that answers with a form: the cookie `__Host-pqauth.oauth-post` (OAC-1).
     pub oauth_flow_post: Option<Secret<String>>,
+    /// The browser secret of the authorization requests of the OAuth provider: the cookie `__Host-pqauth_authorize` (OAP-7).
+    pub oauth_authorize: Option<Secret<String>>,
     /// The address of the client, if the kernel knows it.
     pub client_address: Option<IpAddr>,
     /// The raw text of the `User-Agent` header, if the request had one.

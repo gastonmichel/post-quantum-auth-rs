@@ -35,6 +35,11 @@ pub enum ChallengePurpose {
     Handoff,
     /// A step-up that waits for its email link (SES-5).
     StepUp,
+    /// An authorization request of a client of the OAuth provider that waits for the user
+    /// (OAP-7).
+    OAuthAuthorizationRequest,
+    /// An authorization code of the OAuth provider that waits for its exchange (OAP-7).
+    OAuthAuthorizationCode,
 }
 
 impl ChallengePurpose {
@@ -52,6 +57,8 @@ impl ChallengePurpose {
             Self::OAuthState => "oauth_state",
             Self::Handoff => "handoff",
             Self::StepUp => "step_up",
+            Self::OAuthAuthorizationRequest => "oauth_authorization_request",
+            Self::OAuthAuthorizationCode => "oauth_authorization_code",
         }
     }
 }

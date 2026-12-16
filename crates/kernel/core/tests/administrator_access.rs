@@ -13,7 +13,9 @@ mod world;
 use std::sync::{Arc, Mutex};
 
 use pqauth_core::contracts::{AdministratorAccess, Contracts, administrator_access};
-use pqauth_core::events::{Actor, Event, EventKind, OAuthClientChange, OAuthResourceChange};
+use pqauth_core::events::{
+    Actor, Event, EventKind, OAuthClientChange, OAuthConsentChange, OAuthResourceChange,
+};
 use pqauth_core::events::{Outcome, record};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::operation::OperationId;
@@ -262,4 +264,26 @@ fn plt_2_oap_11_the_events_of_the_oauth_provider_have_their_stable_names() {
     for (kind, expected) in table {
         assert_eq!(serde_json::to_value(&kind).unwrap(), expected);
     }
+}
+
+#[test]
+fn plt_2_oap_7_the_events_of_a_consent_have_their_stable_names() {
+    let consent = |resource_id: Option<&str>| OAuthConsentChange {
+        client_id: client(),
+        resource_id: resource_id.map(|id| id.parse().unwrap()),
+        scopes: vec![String::from("email"), String::from("openid")],
+    };
+    assert_eq!(
+        serde_json::to_value(EventKind::ConsentGranted(consent(Some(ID)))).unwrap(),
+        json!({"consent_granted": {
+            "client_id": ID, "resource_id": ID, "scopes": ["email", "openid"],
+        }})
+    );
+    // The issuer as the resource has no row, thus it has no identifier.
+    assert_eq!(
+        serde_json::to_value(EventKind::ConsentRevoked(consent(None))).unwrap(),
+        json!({"consent_revoked": {
+            "client_id": ID, "resource_id": null, "scopes": ["email", "openid"],
+        }})
+    );
 }
