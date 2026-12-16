@@ -170,7 +170,7 @@
     <li><strong>The pages.</strong> The configuration gives the URL of the authorization page. The redirect adds <code>request_id</code> to it. If the client or the redirect URI is not valid, the server does not redirect to the client. The redirect goes to the authorization page with <code>error=invalid_client</code> or <code>error=invalid_redirect_uri</code>. Each other error goes to the redirect URI with <code>error</code>, <code>state</code> and <code>iss</code>.</li>
     <li><strong>The parameters.</strong> Necessary: <code>client_id</code>, <code>redirect_uri</code>, <code>response_type=code</code>, <code>code_challenge</code> and <code>code_challenge_method=S256</code>. The server reads also <code>scope</code>, <code>state</code>, <code>nonce</code>, <code>prompt</code>, <code>max_age</code>, <code>resource</code> and <code>response_mode</code>, which can only be <code>query</code>. A parameter that occurs two times gives <code>invalid_request</code>. The server ignores an unknown parameter.</li>
     <li><strong>Limits.</strong> <code>state</code> and <code>nonce</code> each have a maximum of 1,024 bytes. The challenge has exactly the form of a SHA-256 value in base64url.</li>
-    <li><strong>A POST request.</strong> <code>authorize</code> accepts a form from the site of the client. It reads no session and changes no account. Thus the check of the origin (<a href="../06-http-api.html#API-4">API-4</a>) does not apply to this route.</li>
+    <li><strong>A POST request.</strong> <code>authorize</code> accepts a form from the site of the client. It reads no session and changes no account. Thus the check of the origin (<a href="../06-http-api.html#API-5">API-5</a>) does not apply to this route.</li>
     <li><strong>Request objects.</strong> <code>request</code> gives <code>request_not_supported</code>, and <code>request_uri</code> gives <code>request_uri_not_supported</code>.</li>
     <li><strong>The resource.</strong> A request has a maximum of one resource. More than one, an unknown one, or one that the client does not have gives <code>invalid_target</code>. With no resource, the resource is the issuer (OAP-11).</li>
     <li><strong>The scopes.</strong> The server ignores a scope that the client does not have or that the resource does not define. The provider scopes do not depend on the resource. If no scope of the request stays, the answer is <code>invalid_scope</code>. With no <code>scope</code> parameter, the request has each scope of the resource that the client also has. The consent page shows them, and the token response gives them. The server ignores <code>offline_access</code> if the client does not have the refresh grant.</li>
@@ -286,6 +286,54 @@
   <p class="alt"><b>Rejected</b> A callback of the application for the permission, as for the creation of an organization (<a href="organizations.html#ORG-4">ORG-4</a>). It does not examine the second factor and the fresh proof. A time in which the old and the new client secret both operate.</p>
 </article>
 
+<article class="decision" id="OAP-12">
+  <header><span class="id">OAP-12</span><span class="chip agreed">Agreed</span><h3>Rules for the token endpoint, the grants and their revocation</h3></header>
+  <p>We wrote these rules on 2026-12-16 for the third part of slice 1.6. They follow from OAP-2 to OAP-5. You did not decide them one by one.</p>
+  <p><strong>The authentication of a client.</strong></p>
+  <ul>
+    <li>The client uses only the method of its registration. A request with two methods gives <code>invalid_request</code>. An unknown client, an incorrect secret and a different method each give the same <code>invalid_client</code> with the status 401.</li>
+    <li>With <code>client_secret_basic</code>, the two values in the header have the form encoding of RFC 6749. The error then has the header <code>WWW-Authenticate: Basic</code>.</li>
+    <li>A public client sends its <code>client_id</code> in the body.</li>
+    <li>The token endpoint reads no cookie. Thus the check of the origin (<a href="../06-http-api.html#API-5">API-5</a>) does not apply to it.</li>
+  </ul>
+  <p><strong>The errors</strong> have the OAuth form with the codes of RFC 6749 and RFC 8707. A rate limit gives 429, and a service that does not answer gives 503. The two have the code <code>temporarily_unavailable</code>. An internal error gives 500 with <code>server_error</code>. The description never has a value of the request.</p>
+  <p><strong>The order of the work.</strong> The server examines the request and signs the tokens. Then one batch examines the rows again and writes. Thus a failure of the signer does not use the code or the refresh token. If the batch writes nothing, the server does not send the tokens.</p>
+  <p><strong>The code.</strong></p>
+  <ul>
+    <li>These values must agree with the code: the client, the PKCE verifier (43 to 128 characters), and the redirect URI and the resource if the request has them. If one is different, the answer is <code>invalid_grant</code>, or <code>invalid_target</code> for the resource. The code stays usable, because only the correct client knows the verifier.</li>
+    <li>The session must exist, and the account must not be disabled (<a href="organizations.html#ADM-2">ADM-2</a>). The client must continue to have the grant type, and a third-party client must continue to have the consent.</li>
+    <li>If the correct client sends a used code with the correct verifier, the server revokes the grant of this code.</li>
+  </ul>
+  <p><strong>A grant</strong> is one row for each code that a client exchanged. It has the user, the client, the resource, the scopes and the time of the authentication. Without <code>offline_access</code>, it also has the session, and it stops with the session. All refresh tokens of a grant are one family. Thus the family has no identifier of its own.</p>
+  <p><strong>The refresh token.</strong></p>
+  <ul>
+    <li>The server issues one only if the client has the refresh grant.</li>
+    <li>It obeys the same rules for the session, the account and the consent as the code. The scopes are the scopes that the grant, the client and the resource all have now. The parameter <code>scope</code> can make the list shorter for one access token. It does not change the grant.</li>
+    <li>With <code>offline_access</code>, a token lives 30 days from its issue, and no token lives longer than 90 days from the creation of the grant. Without it, the life is the life of the session.</li>
+    <li>The grace window permits one repeated request in 10 seconds after the first use, and only if no client used the successor. The server then gives the same successor with a new access token. Each other use of a used token revokes the grant and emits <code>refresh_token_reused</code>.</li>
+    <li>A refresh token that a different client sends gives <code>invalid_grant</code> and changes nothing.</li>
+  </ul>
+  <p><strong>Client credentials.</strong> Only a confidential client can use this grant. With no <code>resource</code> parameter, the client must have exactly one resource. If not, the answer is <code>invalid_target</code>. A provider scope gives <code>invalid_scope</code>. The <code>sub</code> is the <code>client_id</code>. The response has no refresh token and no ID token.</p>
+  <p><strong>The resource.</strong> A grant has one resource. A refresh request can also name the issuer as its resource if the grant has the scope <code>openid</code>. Thus a client with a resource can also call the userinfo endpoint. Such a token has only the provider scopes.</p>
+  <p><strong>The claims.</strong></p>
+  <ul>
+    <li>A JWT access token has <code>iss</code>, <code>sub</code>, <code>aud</code>, <code>client_id</code>, <code>scope</code>, <code>iat</code>, <code>exp</code> and <code>jti</code> (RFC 9068). A token of a user also has <code>auth_time</code>. It has no identifier of the session.</li>
+    <li>An ID token has the type <code>JWT</code>, and <code>iss</code>, <code>sub</code>, <code>aud</code>, <code>iat</code>, <code>exp</code>, <code>auth_time</code>, <code>nonce</code> and <code>sid</code>. The first ID token of a grant also has <code>amr</code> and <code>acr</code> (TOK-1). The claim <code>sid</code> is necessary for the logout (OAP-7). After a refresh, a new ID token has no <code>nonce</code>.</li>
+    <li>An ID token has no <code>at_hash</code>, which is optional in the code flow. It has no name and no address, because the userinfo endpoint gives them.</li>
+    <li>A pair-wise client gets its own <code>sub</code> also in the access token. If not, the client can read the public identifier of the user there.</li>
+    <li>The claims callback of the tokens feature does not add claims to these tokens.</li>
+  </ul>
+  <p><strong>The revocation.</strong></p>
+  <ul>
+    <li>The server examines the session and the account at each use of a refresh token and of an opaque access token. Thus the end of a session or a ban has an immediate effect.</li>
+    <li>A listener also revokes all grants of a user after a change or a reset of the password, after a deletion and after a ban. It does the same after a deny of a sign-in (<a href="sessions.html#SES-11">SES-11</a>). Thus the end of a ban does not bring a grant back. The kernel gets an event for a ban for this purpose.</li>
+    <li>If the listener fails, the kernel emits its alert event, as for each listener. The grants without a session then continue until the user or the application revokes them.</li>
+    <li>Maintenance removes the expired tokens and the grants that cannot issue a token again (<a href="../07-storage.html#STO-9">STO-9</a>).</li>
+  </ul>
+  <p class="why"><b>Why the signature comes first</b> A KMS signer can fail. If the batch comes first, a failure of the signer uses the only refresh token of the client, and the user must sign in again.</p>
+  <p class="alt"><b>Rejected</b> A code that stops after one incorrect verifier. Then a person who sees only the code can stop the sign-in of the user. A family identifier that is different from the grant. Two resources in one access token.</p>
+</article>
+
 <article class="decision" id="OAP-9">
   <header><span class="id">OAP-9</span><span class="chip agreed">Agreed</span><h3>MCP authorization is a configuration of this feature and a resource-server helper</h3></header>
   <ul>
@@ -328,11 +376,10 @@
 <tr><td><code>pqauth_oauth_client_keys</code></td><td>Milestone 2, with <code>private_key_jwt</code> (<a href="#OAP-5">OAP-5</a>). The public keys of each client, one row for each key: client id (cascade), <code>kid</code>, algorithm, public key</td></tr>
 <tr><td><code>pqauth_oauth_resources</code>, <code>pqauth_oauth_client_resources</code></td><td>Resource identifier, name, token format and lifetime. The resources that each client can request.</td></tr>
 <tr><td><code>pqauth_oauth_consents</code>, <code>pqauth_oauth_consent_scopes</code></td><td>One row for each user (cascade), client (cascade) and resource (nullable for the issuer, cascade): created, updated. The scopes are rows in the child table (<a href="#OAP-7">OAP-7</a>).</td></tr>
-<tr><td><code>pqauth_oauth_grants</code></td><td>One row for each authorization that issued tokens: user, client, session id, created, revoked. The consent is a different row.</td></tr>
-<tr><td><code>pqauth_oauth_grant_resources</code></td><td>The resources of each grant, one row for each resource: grant id (cascade), resource id</td></tr>
-<tr><td><code>pqauth_oauth_access_tokens</code></td><td>Digest, grant id, resource, expiry</td></tr>
+<tr><td><code>pqauth_oauth_grants</code></td><td>One row for each code that a client exchanged (<a href="#OAP-12">OAP-12</a>). User (cascade), client (cascade), resource (nullable for the issuer, cascade), session (nullable, cascade), and the challenge identifier of the code. Also the time of the authentication, created and revoked.</td></tr>
+<tr><td><code>pqauth_oauth_access_tokens</code></td><td>Digest, client (cascade), grant (nullable for client credentials, cascade), resource (nullable for the issuer, cascade), expiry</td></tr>
 <tr><td><code>pqauth_oauth_client_scopes</code>, <code>pqauth_oauth_resource_scopes</code>, <code>pqauth_oauth_grant_scopes</code>, <code>pqauth_oauth_access_token_scopes</code></td><td>The scopes of each client, resource, grant and stored access token, one row for each scope: the parent (cascade) and the scope. The two flow tables with scopes have the same child tables.</td></tr>
-<tr><td><code>pqauth_oauth_refresh_tokens</code></td><td>Digest, grant id, family id, used-at, <code>successor_key_version</code> (nullable, set when the token is used), expiry. The table has no successor column, because the server derives the successor (<a href="#OAP-2">OAP-2</a>).</td></tr>
+<tr><td><code>pqauth_oauth_refresh_tokens</code></td><td>Digest, grant (cascade), used-at, the time of the repeated request in the grace window (nullable), <code>successor_key_version</code> (nullable, set when the token is used), expiry. The table has no successor column, because the server derives the successor (<a href="#OAP-2">OAP-2</a>).</td></tr>
 <tr><td><code>pqauth_oauth_assertion_ids</code></td><td>Milestone 2, with <code>private_key_jwt</code> (<a href="#OAP-5">OAP-5</a>). Seen <code>jti</code> values for client assertions, with expiry</td></tr>
 <tr><td><code>pqauth_oauth_authorization_requests</code>, <code>pqauth_oauth_authorization_codes</code>, <code>pqauth_oauth_logout_requests</code></td><td>The flow tables of this feature. The key of each row is a challenge identifier (<a href="../07-storage.html#STO-12">STO-12</a>).</td></tr>
 </tbody></table></div>
