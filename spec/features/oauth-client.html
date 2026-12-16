@@ -112,6 +112,12 @@
   </ul>
   <p>A user with no verified address gets no notice (decided on 2026-12-15). A link flow fails with <code>invalid_token</code> if the session was revoked, and with <code>unauthenticated</code> if the session expired.</p>
   <p>There is one exception (you decided this on 2026-12-15). If a user denies a sign-in through a provider, the server unlinks the identity of that sign-in (<a href="sessions.html#SES-12">SES-12</a>). This occurs only when the application enables the confirmation of social sign-in. A deny of a password sign-in still keeps each provider.</p>
+  <p><strong>The list of the sign-in methods</strong> (decided on 2026-12-16). <code>GET /v1/user/sign-in-methods</code> gives three fields. The kernel asks the features through their contracts (<a href="../05-architecture.html#ARC-5">ARC-5</a>).</p>
+  <ul>
+    <li><code>password</code> is <code>true</code> if the account has a password. This includes a password that waits for a reset.</li>
+    <li><code>providers</code> has the identifier and the name of each linked provider that is in the configuration. It does not have the subject or the address at the provider. Two identities at one provider give one item.</li>
+    <li><code>factors</code> has the enrolled second factors: <code>totp</code> and <code>recovery_code</code>. An email code is not an enrolled factor, thus it is not in the list.</li>
+  </ul>
   <p class="alt"><b>Rejected</b> (2026-12-15) A deny after a completed sign-in unlinks all providers (this was the recommendation). A deny unlinks only the providers that the user linked after the sign-in.</p>
   </article>
 
