@@ -284,7 +284,7 @@ static ROUTES: [Route; 15] = [
         browser_only: false,
         describe: || {
             OperationDoc::of::<ChangeMember>(
-                "Changes the roles of a member. The caller must have member:update and each permission of the roles. A change of the role owner must have a fresh session.",
+                "Changes the roles of a member. The caller must have member:update and each permission of the roles, and also member:read for a different member. Only an owner can give or remove the role owner, or change an owner. A change of the role owner must have a fresh session.",
                 &[
                     ErrorCode::MalformedRequest,
                     ErrorCode::ValidationFailed,
@@ -305,7 +305,7 @@ static ROUTES: [Route; 15] = [
         browser_only: false,
         describe: || {
             OperationDoc::of::<RemoveMember>(
-                "Removes a member. The caller must have member:delete and each permission of the roles of the member. The removal of an owner must have a fresh session.",
+                "Removes a member. The caller must have member:delete and each permission of the roles of the member. Only an owner can remove an owner, and with a fresh session.",
                 &[
                     ErrorCode::MalformedRequest,
                     ErrorCode::ReauthenticationRequired,

@@ -182,12 +182,15 @@ impl OrganizationsConfig {
     }
 }
 
-/// Gives `true` for 3 to 48 lower-case ASCII letters, digits and hyphens (ORG-4).
+/// Gives `true` for 3 to 48 lower-case ASCII letters, digits and hyphens (ORG-4). The first and
+/// the last character is not a hyphen.
 pub(crate) fn has_slug_form(slug: &str) -> bool {
     (MIN_SLUG_LEN..=MAX_SLUG_LEN).contains(&slug.len())
         && slug
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !slug.starts_with('-')
+        && !slug.ends_with('-')
 }
 
 #[cfg(test)]
@@ -240,5 +243,15 @@ mod tests {
             let problems = settings(|config| config.reserved_slugs.push(slug.to_owned()));
             assert_eq!(problems, ["reserved_slugs"], "{slug}");
         }
+    }
+
+    #[test]
+    fn org_4_a_reserved_slug_does_not_start_or_end_with_a_hyphen() {
+        for slug in ["-acme", "acme-"] {
+            let problems = settings(|config| config.reserved_slugs.push(slug.to_owned()));
+            assert_eq!(problems, ["reserved_slugs"], "{slug}");
+        }
+        let permitted = settings(|config| config.reserved_slugs.push(String::from("ac--me")));
+        assert_eq!(permitted, [""; 0]);
     }
 }

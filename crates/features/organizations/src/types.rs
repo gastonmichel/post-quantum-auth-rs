@@ -98,7 +98,8 @@ described! {
     pub struct CreateOrganizationInput {
         /// The name: 1 to 100 characters.
         pub name: String,
-        /// The slug: 3 to 48 lower-case letters, digits and hyphens.
+        /// The slug: 3 to 48 lower-case letters, digits and hyphens. The first and the last
+        /// character is not a hyphen.
         pub slug: String,
         /// The address of the logo. It uses `https`. The server does not fetch it.
         #[serde(default)]

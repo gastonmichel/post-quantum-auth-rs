@@ -8,6 +8,7 @@
 
 mod world;
 
+use pqauth_access::RoleBuilder;
 use pqauth_core::events::{Actor, EventKind, MemberChange, Principal};
 use pqauth_organizations::{AccessControl, ORGANIZATION_RESOURCES};
 use pqauth_types::OrganizationId;
@@ -180,6 +181,36 @@ fn org_4_a_role_change_needs_member_update_and_a_removal_needs_member_delete() {
 }
 
 #[test]
+fn org_1_a_role_change_of_a_different_member_also_needs_member_read() {
+    let world = World::with(
+        |config| {
+            config.access = AccessControl::builder()
+                .resources(ORGANIZATION_RESOURCES)
+                .organization_roles()
+                .role("guest", |r| r)
+                .role("updater", |r| r.allow("member", ["update"]))
+                .build()
+                .unwrap();
+        },
+        |builder| builder,
+    );
+    let team = Team::in_world(world);
+    let (updater, guest) = (team.world.client(4), team.world.client(5));
+    team.world.join(&team.org, &updater, &["updater"]);
+    team.world.join(&team.org, &guest, &["guest"]);
+    let count = team.world.organization_events().len();
+    // The answer has the email address, also when the roles are the same.
+    for roles in [["guest"], ["updater"]] {
+        assert_eq!(team.set_roles(&updater, &guest, &roles), code(DENIED));
+    }
+    team.assert_roles(&guest, &["guest"]);
+    assert_eq!(team.world.organization_events().len(), count);
+    // Each member can read the row of that same user.
+    let own = team.set_roles(&updater, &updater, &["guest", "updater"]);
+    assert_eq!(own.0, 200);
+}
+
+#[test]
 fn org_4_an_administrator_cannot_demote_remove_or_promote_to_owner() {
     let team = Team::new();
     let denied = code(DENIED);
@@ -197,6 +228,74 @@ fn org_4_an_administrator_cannot_demote_remove_or_promote_to_owner() {
     assert_eq!(set(&team.member, &["admin", "member"]).0, 200);
     team.assert_roles(&team.member, &["admin", "member"]);
     assert_eq!(team.remove(&team.admin, &team.member).0, 204);
+}
+
+/// The team with a second owner. The role `boss` has all permissions, and the roles `people` and
+/// `rest` have all permissions together. The two callers have all permissions, but not the role
+/// `owner`.
+fn team_with_all_permissions() -> (Team, Client, [Client; 2]) {
+    let world = World::with(
+        |config| {
+            config.access = AccessControl::builder()
+                .resources(ORGANIZATION_RESOURCES)
+                .organization_roles()
+                .role("boss", RoleBuilder::all)
+                .role("people", |r| {
+                    r.allow("member", ["read", "update", "delete"])
+                })
+                .role("rest", |r| {
+                    r.all().except("member", ["read", "update", "delete"])
+                })
+                .build()
+                .unwrap();
+        },
+        |builder| builder,
+    );
+    let team = Team::in_world(world);
+    let [second, boss, two_roles] = [4, 5, 6].map(|n| team.world.client(n));
+    team.world.join(&team.org, &second, &["owner"]);
+    team.world.join(&team.org, &boss, &["boss"]);
+    team.world.join(&team.org, &two_roles, &["people", "rest"]);
+    (team, second, [boss, two_roles])
+}
+
+#[test]
+fn org_4_a_role_with_all_permissions_cannot_give_the_role_owner() {
+    let (team, _, callers) = team_with_all_permissions();
+    for caller in &callers {
+        let given = team.set_roles(caller, &team.member, &["member", "owner"]);
+        assert_eq!(given, code(DENIED));
+        assert_eq!(team.set_roles(caller, caller, &["owner"]), code(DENIED));
+        team.assert_roles(&team.member, &["member"]);
+        // The caller can give each other role.
+        assert_eq!(team.set_roles(caller, &team.member, &["boss"]).0, 200);
+        assert_eq!(team.set_roles(caller, &team.member, &["member"]).0, 200);
+    }
+}
+
+#[test]
+fn org_4_a_role_with_all_permissions_cannot_change_an_owner() {
+    let (team, second, callers) = team_with_all_permissions();
+    for caller in &callers {
+        for roles in [&["member"][..], &["admin", "owner"]] {
+            assert_eq!(team.set_roles(caller, &second, roles), code(DENIED));
+        }
+        team.assert_roles(&second, &["owner"]);
+    }
+}
+
+#[test]
+fn org_4_a_role_with_all_permissions_cannot_remove_an_owner() {
+    let (team, second, callers) = team_with_all_permissions();
+    for caller in &callers {
+        assert_eq!(team.remove(caller, &second), code(DENIED));
+        team.assert_roles(&second, &["owner"]);
+    }
+    // Each member can leave. An owner can remove a different owner.
+    let [boss, two_roles] = &callers;
+    assert_eq!(team.remove(boss, two_roles).0, 204);
+    assert_eq!(boss.leave(&team.world, &team.org).status, 204);
+    assert_eq!(team.remove(&team.owner, &second).0, 204);
 }
 
 #[test]

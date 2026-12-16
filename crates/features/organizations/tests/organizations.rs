@@ -224,6 +224,27 @@ fn org_4_a_slug_has_3_to_48_lower_case_letters_digits_and_hyphens() {
 }
 
 #[test]
+fn org_4_the_first_and_the_last_character_of_a_slug_is_not_a_hyphen() {
+    let world = World::new();
+    let ada = world.client(1);
+    let org = ada.create(&world, "example");
+    let path = format!("{ORGANIZATIONS}/{org}");
+    for slug in ["-ab", "ab-", "---"] {
+        let body = json!({"name": "N", "slug": slug});
+        let created = ada.post(&world, ORGANIZATIONS, &body);
+        assert_eq!(created.field(), ("slug", "invalid"), "{slug}");
+        let changed = ada.patch(&world, &path, &json!({ "slug": slug }));
+        assert_eq!(changed.field(), ("slug", "invalid"), "{slug}");
+        let checked = ada.post(&world, SLUG_CHECK, &json!({ "slug": slug }));
+        assert_eq!(checked.field(), ("slug", "invalid"), "{slug}");
+    }
+    for slug in ["a--b", "1-2"] {
+        let changed = ada.patch(&world, &path, &json!({ "slug": slug }));
+        assert_eq!(changed.body["slug"], slug);
+    }
+}
+
+#[test]
 fn org_4_slug_check_tells_only_if_the_slug_is_free() {
     let world = World::new();
     let (ada, eve) = (world.client(1), world.client(2));
@@ -371,6 +392,41 @@ fn org_1_a_change_needs_organization_update_and_writes_only_its_fields() {
     let null = bob.patch(&world, &path, &json!({"name": null}));
     assert_eq!(null.code(), (422, "validation_failed"));
     assert_eq!(world.organization_events().len(), count);
+}
+
+#[test]
+fn org_1_a_change_to_the_same_values_writes_nothing_and_emits_no_event() {
+    let world = World::new();
+    let ada = world.client(1);
+    let logo = "https://example.com/logo.png";
+    let body = json!({"name": "Example", "slug": "example", "logo_url": logo});
+    let created = ada.post(&world, ORGANIZATIONS, &body);
+    let path = format!("{ORGANIZATIONS}/{}", created.body["id"].as_str().unwrap());
+    let count = world.organization_events().len();
+    world.advance(10);
+    for same in [
+        body.clone(),
+        json!({"name": "Example"}),
+        json!({"slug": "example"}),
+        json!({"logo_url": logo}),
+    ] {
+        let answer = ada.patch(&world, &path, &same);
+        assert_eq!(answer.body, created.body, "{same}");
+    }
+    assert_eq!(world.organization_events().len(), count);
+    // One different value is a change, and the other values stay.
+    let changed = ada.patch(&world, &path, &json!({"name": "New", "slug": "example"}));
+    assert_eq!(changed.body["name"], "New");
+    assert_eq!(changed.body["slug"], "example");
+    assert_ne!(changed.body["updated_at"], created.body["updated_at"]);
+    assert_eq!(world.organization_events().len(), count + 1);
+    let cleared = ada.patch(&world, &path, &json!({ "logo_url": null }));
+    assert_eq!(world.organization_events().len(), count + 2);
+    // An organization with no logo has the value null for the logo.
+    world.advance(10);
+    let same = ada.patch(&world, &path, &json!({ "logo_url": null }));
+    assert_eq!(same.body, cleared.body);
+    assert_eq!(world.organization_events().len(), count + 2);
 }
 
 #[test]

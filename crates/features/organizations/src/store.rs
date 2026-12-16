@@ -111,6 +111,9 @@ pub struct MemberUpdate<'a> {
     /// The roles of the member that the feature read, in alphabetical sequence.
     pub roles: &'a [String],
     /// The new roles, or `None` to remove the member.
+    ///
+    /// The store does not examine this list. The feature gives a sorted list with no duplicate
+    /// and a minimum of one role (ORG-4).
     pub new_roles: Option<&'a [String]>,
 }
 

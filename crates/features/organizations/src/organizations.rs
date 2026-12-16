@@ -214,13 +214,14 @@ impl Service {
                 Some(changes) => changes,
                 None => changes.insert(self.checked_changes(&input)?),
             };
-            if *changes == OrganizationChanges::default() {
+            let changes = different(changes, &found.organization);
+            if changes == OrganizationChanges::default() {
                 return Ok(found.into());
             }
             let authority = found.authority(user);
             let written = self
                 .store
-                .update_organization(organization, authority, changes, at);
+                .update_organization(organization, authority, &changes, at);
             match written.await? {
                 Written::Done => {
                     self.record(cx, EventKind::OrganizationChanged, organization)
@@ -326,6 +327,20 @@ impl Service {
         }
         Ok(slug)
     }
+}
+
+/// Gives the values of `changes` that `organization` does not have (ORG-1).
+fn different(
+    changes: &OrganizationChanges,
+    organization: &StoredOrganization,
+) -> OrganizationChanges {
+    let mut changes = changes.clone();
+    changes.name = changes.name.filter(|name| *name != organization.name);
+    changes.slug = changes.slug.filter(|slug| *slug != organization.slug);
+    changes.logo_url = changes
+        .logo_url
+        .filter(|logo| *logo != organization.logo_url);
+    changes
 }
 
 /// Examines a name: 1 to 100 characters, not only spaces, and no control character (ORG-1).

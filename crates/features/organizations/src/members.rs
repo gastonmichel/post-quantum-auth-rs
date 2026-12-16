@@ -11,7 +11,7 @@ use pqauth_types::UserId;
 
 use crate::organizations::{ATTEMPTS, Service, busy, organization_id, session};
 use crate::page::Page;
-use crate::store::{MemberPosition, MemberUpdate, Membership, Written};
+use crate::store::{MemberPosition, MemberUpdate, Membership, OWNER, Written};
 use crate::support::{denied, invalid, last_owner, malformed, not_found};
 use crate::types::{
     ChangeMemberInput, MemberCount, MemberInput, MemberList, MemberListInput, MemberOutput,
@@ -90,7 +90,7 @@ impl Service {
         };
         self.update_member(cx, &member, Some("member:update"), Some(&input.roles))
             .await?;
-        // The caller can read this row, because the caller changed it.
+        // The caller can read this row: it is the own row, or the caller has `member:read`.
         let organization = organization_id(&input.org)?;
         let found = self.store.find_member(organization, user_id(&input.user)?);
         found.await?.map(MemberOutput::from).ok_or_else(not_found)
@@ -131,6 +131,10 @@ impl Service {
             let found = self.membership(organization, caller).await?;
             if let Some(permission) = permission {
                 self.need(&found, permission)?;
+            }
+            // ORG-1: the answer of a role change has the row of the member.
+            if asked.is_some() && member != caller {
+                self.need(&found, "member:read")?;
             }
             let roles = if member == caller {
                 found.roles.clone()
@@ -190,7 +194,8 @@ impl Service {
     }
 
     /// Makes sure that the caller holds each permission of the roles that the member has now and
-    /// of the new roles (ORG-4). Thus an administrator cannot change an owner.
+    /// of the new roles (ORG-4). Only an owner can give or remove the role owner, or change a
+    /// member who is an owner, because a different role can also have all permissions.
     fn examine_update(
         &self,
         caller: &Membership,
@@ -199,6 +204,10 @@ impl Service {
         let access = &self.config.access;
         let held = self.held(caller);
         let given = update.new_roles.unwrap_or_default();
+        let is_owner = |roles: &[String]| roles.iter().any(|role| role == OWNER);
+        if (is_owner(update.roles) || is_owner(given)) && !is_owner(&caller.roles) {
+            return Err(denied());
+        }
         if access.held_permissions(update.roles).is_subset(&held)
             && access.held_permissions(given).is_subset(&held)
         {
