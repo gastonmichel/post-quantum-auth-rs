@@ -11,10 +11,6 @@ const PREFIX: &str = "auth";
 /// An auth command (PLT-3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "the command is Copy, and the application has one value of it"
-)]
 pub enum Command {
     /// `auth migrate`: apply the migrations. `auth migrate --plan`: print all the
     /// statements that `auth migrate` runs for the migrations that the database did not
@@ -85,9 +81,10 @@ impl fmt::Debug for AccountEmail {
     }
 }
 
-/// The maximum length of the identifier of an external key, in bytes. The longest identifier
-/// of a key in AWS KMS or in Google Cloud KMS is shorter.
-const EXTERNAL_KEY_LENGTH: usize = 512;
+/// The maximum length of the identifier of an external key, in bytes. The full name of a key in
+/// Google Cloud KMS fits: its longest project, location, key ring and key have 240 bytes with
+/// the text between them, and 14 digits stay for the version. An ARN of AWS KMS is shorter.
+const EXTERNAL_KEY_LENGTH: usize = 254;
 
 /// The identifier of a key that an external signer holds, for example the name of a KMS key
 /// (CRY-13). The signer examines its form.
@@ -96,11 +93,11 @@ const EXTERNAL_KEY_LENGTH: usize = 512;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ExternalKeyName {
     bytes: [u8; EXTERNAL_KEY_LENGTH],
-    length: u16,
+    length: u8,
 }
 
 impl ExternalKeyName {
-    /// Reads an identifier. Gives `None` for an empty text and for more than 512 bytes.
+    /// Reads an identifier. Gives `None` for an empty text and for more than 254 bytes.
     fn from_text(text: &str) -> Option<Self> {
         if text.is_empty() {
             return None;
@@ -109,7 +106,7 @@ impl ExternalKeyName {
         bytes
             .get_mut(..text.len())?
             .copy_from_slice(text.as_bytes());
-        let length = u16::try_from(text.len()).ok()?;
+        let length = u8::try_from(text.len()).ok()?;
         Some(Self { bytes, length })
     }
 
@@ -559,7 +556,7 @@ mod tests {
 
     #[test]
     fn cry_13_keys_add_gets_the_identifier_of_one_external_key() {
-        let longest = "a".repeat(512);
+        let longest = "a".repeat(254);
         for text in ["arn:aws:kms:eu-west-1:111122223333:key/1234abcd", &longest] {
             let Ok(Some(Command::AddSigningKey(name))) =
                 parse(&["auth", "keys", "add", "--kms", text])
@@ -584,8 +581,9 @@ mod tests {
 
     #[test]
     fn cry_13_keys_add_refuses_a_different_argument_and_does_not_show_its_text() {
-        let long = SECRET.repeat(30);
-        for text in ["", long.as_str()] {
+        let long = SECRET.repeat(10);
+        let first_refused = &long[..255];
+        for text in ["", first_refused] {
             let error = parse(&["auth", "keys", "add", "--kms", text]).unwrap_err();
             let invalid = ParseError::InvalidArgument {
                 command: "keys add",
