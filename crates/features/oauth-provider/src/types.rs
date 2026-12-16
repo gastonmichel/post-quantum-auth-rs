@@ -710,3 +710,47 @@ impl fmt::Debug for OAuthTokenOutput {
             .finish_non_exhaustive()
     }
 }
+
+described! {
+    /// The form of `POST /oauth2/userinfo` (OAP-13). The server ignores each other parameter.
+    ///
+    /// The `Debug` form shows no value (POL-8).
+    #[derive(Debug, Clone, Default, Deserialize)]
+    pub struct OAuthUserInfoInput {
+        /// The access token, if the header `Authorization: Bearer` does not have it.
+        #[serde(default)]
+        pub access_token: Option<Param>,
+    }
+}
+
+described! {
+    /// The claims of the user of an access token (OAP-13).
+    #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct OAuthUserInfoOutput {
+        /// The identifier of the user for the client. It is the same as in the ID token.
+        pub sub: String,
+        /// The display name. The scope `profile` gives it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub name: Option<String>,
+        /// The URL of the picture. The scope `profile` gives it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub picture: Option<String>,
+        /// The time of the last change of the user, in Unix seconds. The scope `profile` gives it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub updated_at: Option<u64>,
+        /// The email address. The scope `email` gives it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub email: Option<String>,
+        /// `true` if the address is verified. It has a value only with `email`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub email_verified: Option<bool>,
+    }
+}
+
+/// The `Debug` form does not show the data of the user (POL-8).
+impl fmt::Debug for OAuthUserInfoOutput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OAuthUserInfoOutput")
+            .finish_non_exhaustive()
+    }
+}

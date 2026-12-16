@@ -18,8 +18,8 @@ use crate::support::internal;
 use crate::types::{
     AuthorizeInput, ChangeClientInput, ChangeResourceInput, ClientList, ClientOutput, ConsentList,
     CreateClientInput, CreateResourceInput, CreatedClient, DecisionInput, IdInput,
-    InteractionOutput, ListInput, OAuthTokenInput, OAuthTokenOutput, RequestOutput, ResourceList,
-    ResourceOutput, RotatedSecret,
+    InteractionOutput, ListInput, OAuthTokenInput, OAuthTokenOutput, OAuthUserInfoInput,
+    OAuthUserInfoOutput, RequestOutput, ResourceList, ResourceOutput, RotatedSecret,
 };
 
 /// The store and the configuration of the feature.
@@ -71,6 +71,14 @@ operation! {
 operation! {
     /// The operation of `POST /oauth2/token`.
     Token = "oauth_provider.token": OAuthTokenInput => OAuthTokenOutput
+}
+operation! {
+    /// The operation of `GET /oauth2/userinfo`.
+    UserInfo = "oauth_provider.userinfo": () => OAuthUserInfoOutput
+}
+operation! {
+    /// The operation of `POST /oauth2/userinfo`.
+    UserInfoForm = "oauth_provider.userinfo_form": OAuthUserInfoInput => OAuthUserInfoOutput
 }
 operation! {
     /// The operation of `GET /v1/oauth/requests/{id}`.
@@ -246,7 +254,7 @@ const CHANGE: &[ErrorCode] = &[
     ErrorCode::Unavailable,
 ];
 
-static ROUTES: [Route; 19] = [
+static ROUTES: [Route; 21] = [
     authorize_route(Method::Get, Authorize::ID, InputSource::Query, || {
         OperationDoc::of::<Authorize>(
             "Starts an authorization, and redirects the browser to the authorization page. An error is also a redirect.",
@@ -275,6 +283,38 @@ static ROUTES: [Route; 19] = [
                     &[],
                 )
                 .oauth_errors()
+            },
+        )
+    },
+    Route {
+        requires: Requirement::Anonymous,
+        ..route(
+            Method::Get,
+            "/oauth2/userinfo",
+            UserInfo::ID,
+            InputSource::None,
+            || {
+                OperationDoc::of::<UserInfo>(
+                    "Gives the claims of the user of an access token. The token must be for the issuer, with the scope openid.",
+                    &[],
+                )
+                .access_token()
+            },
+        )
+    },
+    Route {
+        requires: Requirement::Anonymous,
+        ..route(
+            Method::Post,
+            "/oauth2/userinfo",
+            UserInfoForm::ID,
+            InputSource::Form,
+            || {
+                OperationDoc::of::<UserInfoForm>(
+                    "Gives the same claims as the GET route. The form can have the access token.",
+                    &[],
+                )
+                .access_token()
             },
         )
     },
@@ -527,9 +567,13 @@ impl Feature for OAuthProviderFeature {
     }
 
     /// A client can send the browser to the endpoint with a form of its own site (OAP-7). The
-    /// endpoint reads no session. The token endpoint reads no cookie (OAP-12).
+    /// endpoint reads no session. The token endpoint and userinfo read no cookie (OAP-12,
+    /// OAP-13).
     fn accepts_each_site(&self, op: OperationId) -> bool {
-        matches!(op, Authorize::ID | AuthorizeForm::ID | Token::ID)
+        matches!(
+            op,
+            Authorize::ID | AuthorizeForm::ID | Token::ID | UserInfo::ID | UserInfoForm::ID
+        )
     }
 
     fn config_problems(&self) -> Vec<ConfigProblem> {
@@ -561,6 +605,11 @@ impl OAuthProviderFeature {
                 });
             }
             Token::ID => return reply(&service.token(cx, &decode(input)?).await?),
+            UserInfo::ID => {
+                let input = OAuthUserInfoInput::default();
+                return reply(&service.userinfo(cx, &input).await?);
+            }
+            UserInfoForm::ID => return reply(&service.userinfo(cx, &decode(input)?).await?),
             GetRequest::ID => {
                 let input: IdInput = decode(input)?;
                 return reply(&service.request_details(cx, &input.id).await?);

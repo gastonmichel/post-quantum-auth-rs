@@ -825,10 +825,10 @@ pub async fn oap_13_delete_access_token_deletes_one_token_of_the_client<S: Confo
         Ok(false)
     );
     let token = digest(12);
-    let deletes = (0..4).map(|_| store.delete_access_token(&token, client));
-    let deleted = join_all(deletes.collect()).await;
-    let wins = deleted.iter().filter(|done| **done == Ok(true)).count();
-    assert_eq!(wins, 1, "{deleted:?}");
+    let sends = (0..4).map(|_| store.delete_access_token(&token, client));
+    let results = join_all(sends.collect()).await;
+    let won = results.iter().filter(|done| **done == Ok(true)).count();
+    assert_eq!(won, 1, "{results:?}");
     assert_eq!(access_of(store, 12, 61).await, None);
     assert_eq!(grant_of(store, 11).await.unwrap().revoked_at, None);
     assert_eq!(state_of(store, 11).await, Some(unused(500)));
