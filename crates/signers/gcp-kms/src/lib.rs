@@ -30,6 +30,32 @@
 //! token, a client must sign with RSA, and pqauth never does this (POL-5). Thus the token comes
 //! from workload identity, from the metadata server or from an SDK.
 //!
+//! If the application uses the official SDK, put a source such as this one in the application.
+//! It uses `google-cloud-auth` 1.20. pqauth does not depend on this crate, and the build of
+//! pqauth does not compile this example.
+//!
+//! ```ignore
+//! use google_cloud_auth::credentials::AccessTokenCredentials;
+//! use pqauth_core::ports::BoxFuture;
+//! use pqauth_signer_gcp_kms::{AccessTokenError, AccessTokenSource};
+//! use pqauth_types::Secret;
+//!
+//! struct SdkToken(AccessTokenCredentials);
+//!
+//! impl AccessTokenSource for SdkToken {
+//!     fn access_token(&self) -> BoxFuture<'_, Result<Secret<String>, AccessTokenError>> {
+//!         Box::pin(async {
+//!             let sdk = self.0.access_token().await.map_err(|_| AccessTokenError)?;
+//!             Ok(Secret::new(sdk.token))
+//!         })
+//!     }
+//! }
+//!
+//! let credentials =
+//!     google_cloud_auth::credentials::Builder::default().build_access_token_credentials()?;
+//! let source = SdkToken(credentials);
+//! ```
+//!
 //! # Errors and secrets
 //!
 //! - [`SignerError::Unavailable`]: a rate limit, a server error, a time limit, an access token

@@ -17,6 +17,39 @@
 //!
 //! The credentials must have only the permissions `kms:GetPublicKey` and `kms:Sign`.
 //!
+//! # The credentials of the AWS SDK
+//!
+//! The application supplies the credentials through [`CredentialsSource`]. pqauth does not
+//! depend on the AWS SDK. If the application uses the SDK, put a source such as this one in the
+//! application. It uses `aws-credential-types` 1.4. The build of pqauth does not compile this
+//! example.
+//!
+//! ```ignore
+//! use aws_credential_types::provider::{ProvideCredentials, SharedCredentialsProvider};
+//! use pqauth_core::ports::BoxFuture;
+//! use pqauth_signer_aws_kms::{Credentials, CredentialsError, CredentialsSource};
+//! use pqauth_types::Secret;
+//!
+//! struct SdkCredentials(SharedCredentialsProvider);
+//!
+//! impl CredentialsSource for SdkCredentials {
+//!     fn credentials(&self) -> BoxFuture<'_, Result<Credentials, CredentialsError>> {
+//!         Box::pin(async {
+//!             let sdk = self.0.provide_credentials().await.map_err(|_| CredentialsError)?;
+//!             let secret = Secret::new(sdk.secret_access_key().to_owned());
+//!             let credentials = Credentials::new(sdk.access_key_id(), secret);
+//!             Ok(match sdk.session_token() {
+//!                 Some(token) => credentials.with_session_token(Secret::new(token.to_owned())),
+//!                 None => credentials,
+//!             })
+//!         })
+//!     }
+//! }
+//! ```
+//!
+//! The signer calls the source for each request. Thus use a provider that keeps the credentials
+//! in a cache.
+//!
 //! # The input of a signature
 //!
 //! KMS accepts a raw message of 4,096 bytes as a maximum. For a longer message, the signer
