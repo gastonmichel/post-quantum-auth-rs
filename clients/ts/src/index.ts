@@ -9,3 +9,5 @@ export type {
   ProblemFailure,
   Result,
 } from "./transport.ts";
+export { createSessionStore } from "./session.ts";
+export type { SessionState, SessionStore } from "./session.ts";
