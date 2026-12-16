@@ -17,8 +17,16 @@ serde_json.workspace = true
 
 [dev-dependencies]
 http.workspace = true
+# A test bans a user and then signs in with each method (ADM-2). A dev-dependency is not an edge
+# of the crate graph (WS-2).
+pqauth-api-keys.workspace = true
+pqauth-credentials.workspace = true
+pqauth-crypto.workspace = true
 pqauth-http = { path = "../../kernel/http" }
+pqauth-oauth-client.workspace = true
+pqauth-passwordless.workspace = true
 pqauth-testkit.workspace = true
+pqauth-two-factor.workspace = true
 
 [lints]
 workspace = true
