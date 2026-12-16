@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks the user of an approval or of a removed consent, only if the user is not deleted (OAP-7,\n-- STO-3, STO-19, STO-20). It is the first statement of the batch. The lock of the user row puts\n-- the batches of the consents of one user in a sequence. A deletion of the user waits for this\n-- batch. If the deletion came first, this statement waits, and then it gives no row.\n-- Parameters: $1 the user.\nSELECT u.id\nFROM pqauth_principals AS pr\nJOIN pqauth_users AS u ON u.id = pr.id\nWHERE pr.id = $1 AND pr.deleted_at IS NULL\nFOR SHARE OF pr FOR NO KEY UPDATE OF u\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "bc40a4579ea3012bf044293f7e77274c9ec4fa7972c7cb4fda2cf4314d93b6ed"
+}

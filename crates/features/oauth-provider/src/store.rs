@@ -1,4 +1,5 @@
-//! The repository trait of the clients and of the resources (STO-2, STO-11, OAP-11).
+//! The repository trait of the clients, the resources, the authorization requests, the codes and
+//! the consents (STO-2, STO-11, OAP-7, OAP-11).
 //!
 //! The feature holds no SQL. Each store crate implements this trait with its own SQL files.
 //! Each method is one statement or one batch (STO-3).
@@ -12,15 +13,29 @@
 //!    again, and compares the two.
 //! 3. If a value is different, the batch writes nothing and gives [`Written::Stale`]. The
 //!    feature then starts again from step 1.
+//!
+//! # The grants
+//!
+//! The token endpoint is not a part of the feature at this time. It will add the grants. Then
+//! [`OAuthProviderStore::delete_consent`] must also remove the grants of the user and the client
+//! for the resource of the consent (OAP-7).
 
 use core::fmt;
 use core::str::FromStr;
 
+use pqauth_core::challenge::Challenge;
 use pqauth_core::describe::{Describe, Schema};
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
 use pqauth_core::store::{StoreError, TokenDigest};
-use pqauth_types::{OAuthClientId, OAuthResourceId, Timestamp};
+use pqauth_types::{
+    ChallengeId, OAuthClientId, OAuthConsentId, OAuthResourceId, Timestamp, UserId,
+};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+pub use crate::flow::{
+    Approval, Approved, AuthorizationCode, AuthorizationRequest, ConsentStep, ListedConsent,
+    StoredConsent,
+};
 
 /// Defines an enum with one text for each value. The database and the API use the same text.
 macro_rules! texts {
@@ -139,6 +154,35 @@ texts! {
         RefreshToken = "refresh_token",
         /// The client credentials grant.
         ClientCredentials = "client_credentials",
+    }
+}
+
+texts! {
+    /// The prompt of an authorization request (OAP-7). The server reads `select_account` as
+    /// `login`.
+    RequestPrompt {
+        /// The answer shows no page.
+        None = "none",
+        /// The user must authenticate again.
+        Login = "login",
+        /// The user must decide again.
+        Consent = "consent",
+        /// The user must authenticate again and decide again.
+        LoginConsent = "login consent",
+    }
+}
+
+impl RequestPrompt {
+    /// Gives `true` if the user must authenticate again.
+    #[must_use]
+    pub const fn has_login(self) -> bool {
+        matches!(self, Self::Login | Self::LoginConsent)
+    }
+
+    /// Gives `true` if the user must decide again.
+    #[must_use]
+    pub const fn has_consent(self) -> bool {
+        matches!(self, Self::Consent | Self::LoginConsent)
     }
 }
 
@@ -359,4 +403,81 @@ pub trait OAuthProviderStore: MaybeSend + MaybeSync {
     /// Deletes a resource. The cascade deletes its scopes and its link to each client. One
     /// statement. Gives `false` for an unknown resource.
     fn delete_resource(&self, id: OAuthResourceId) -> BoxFuture<'_, Result<bool, StoreError>>;
+
+    /// Finds the resource with the identifier `identifier`, with its scopes. One statement
+    /// (RFC 8707). The comparison is exact.
+    fn find_resource_by_identifier<'a>(
+        &'a self,
+        identifier: &'a str,
+    ) -> BoxFuture<'a, Result<Option<StoredResource>, StoreError>>;
+
+    /// Writes the challenge of a request, its row and its scopes. One batch (OAP-7, STO-12).
+    ///
+    /// Gives [`StoreError::Constraint`], and writes nothing, if the client or the resource does
+    /// not exist.
+    fn create_authorization_request<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        request: &'a AuthorizationRequest,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
+
+    /// Finds an authorization request with its scopes. One statement (OAP-7).
+    ///
+    /// Gives the request also if it expired or a caller consumed it. A request is gone with its
+    /// client and with its resource.
+    fn find_authorization_request(
+        &self,
+        id: ChallengeId,
+    ) -> BoxFuture<'_, Result<Option<(Challenge, AuthorizationRequest)>, StoreError>>;
+
+    /// Finds the consent of the user for the client and the resource. `None` is the issuer. One
+    /// statement (OAP-7).
+    fn find_consent(
+        &self,
+        user: UserId,
+        client: OAuthClientId,
+        resource: Option<OAuthResourceId>,
+    ) -> BoxFuture<'_, Result<Option<StoredConsent>, StoreError>>;
+
+    /// Consumes a request, does the step of the consent and writes the code. One batch (OAP-7,
+    /// ARC-6, STO-3).
+    ///
+    /// The batch locks the user and consumes the request. Then it makes sure that the session is
+    /// valid, and that the client and the resource have the same time of the last change. Two
+    /// batches of one request give one code.
+    fn approve_request<'a>(
+        &'a self,
+        approval: Approval<'a>,
+    ) -> BoxFuture<'a, Result<Approved, StoreError>>;
+
+    /// Finds the row of an authorization code, with its challenge and its scopes. One statement
+    /// (OAP-7).
+    ///
+    /// Gives the code also if it expired or a caller consumed it. Thus the caller can see the
+    /// second use of a code. A code is gone with its session, its client and its resource. To
+    /// claim the code, use `claim_challenge` of the kernel.
+    fn find_authorization_code<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, AuthorizationCode)>, StoreError>>;
+
+    /// Gives a maximum of `limit` consents of the user with an identifier after `after`, in the
+    /// sequence of the identifiers. One statement (API-8).
+    fn list_consents(
+        &self,
+        user: UserId,
+        after: Option<OAuthConsentId>,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<Vec<ListedConsent>, StoreError>>;
+
+    /// Deletes the consent `id` of the user, and gives it. One batch (OAP-7).
+    ///
+    /// The batch also deletes each code of the user and the client for the same resource that no
+    /// caller consumed. Gives `None` for an unknown consent and for a consent of a different
+    /// user.
+    fn delete_consent(
+        &self,
+        user: UserId,
+        id: OAuthConsentId,
+    ) -> BoxFuture<'_, Result<Option<StoredConsent>, StoreError>>;
 }

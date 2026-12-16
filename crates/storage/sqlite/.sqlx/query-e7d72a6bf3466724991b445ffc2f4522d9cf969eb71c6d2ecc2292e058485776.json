@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds a client, only if it did not change after the feature read it (OAP-7).\n-- Parameters: ? the client, ? the time of the last change that the feature read.\nSELECT id FROM pqauth_oauth_clients WHERE id = ? AND updated_at = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e7d72a6bf3466724991b445ffc2f4522d9cf969eb71c6d2ecc2292e058485776"
+}

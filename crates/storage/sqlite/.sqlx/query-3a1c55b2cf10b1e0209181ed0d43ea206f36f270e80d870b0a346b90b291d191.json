@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Sets the time of the last change of a consent, after the batch added a scope to it (OAP-7).\n-- Parameters: ? the time now, ? the consent.\nUPDATE pqauth_oauth_consents SET updated_at = ? WHERE id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "3a1c55b2cf10b1e0209181ed0d43ea206f36f270e80d870b0a346b90b291d191"
+}

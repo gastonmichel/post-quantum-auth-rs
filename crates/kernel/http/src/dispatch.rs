@@ -42,6 +42,15 @@ impl Matched<'_> {
     }
 }
 
+impl Matched<'_> {
+    /// Returns `true` if the feature of the route accepts a request from each site for this
+    /// operation (API-5, OAP-7).
+    pub(crate) fn accepts_each_site(&self) -> bool {
+        self.feature
+            .is_some_and(|feature| feature.accepts_each_site(self.route.operation))
+    }
+}
+
 fn method_of(method: &http::Method) -> Option<Method> {
     Some(match *method {
         http::Method::GET => Method::Get,

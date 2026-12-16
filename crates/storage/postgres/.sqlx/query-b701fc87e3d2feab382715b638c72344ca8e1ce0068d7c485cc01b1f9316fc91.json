@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Sets the time of the last change of a consent, after the batch added a scope to it (OAP-7).\n-- Parameters: $1 the consent, $2 the time now.\nUPDATE pqauth_oauth_consents SET updated_at = $2 WHERE id = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b701fc87e3d2feab382715b638c72344ca8e1ce0068d7c485cc01b1f9316fc91"
+}

@@ -4,6 +4,7 @@
 //! lowercase host and no default port of `https`. Thus two parsers cannot read it in two ways.
 //! The module is not part of the supported API.
 
+use pqauth_codec::form::Form;
 use pqauth_codec::origin::Origin;
 
 /// The maximum count of bytes of a URI (OAP-11).
@@ -72,6 +73,26 @@ impl<'a> ParsedUri<'a> {
     #[must_use]
     pub fn form(&self) -> UriForm {
         self.form
+    }
+
+    /// Gives the host with no port. A private-use URI has no host.
+    #[must_use]
+    pub fn host(&self) -> Option<&'a str> {
+        (self.form != UriForm::PrivateUse).then_some(self.host)
+    }
+
+    /// Gives `true` if the query has a parameter with one of the names (OAP-11).
+    ///
+    /// The function decodes each name as a name of a form. A parameter can have no `=`.
+    #[must_use]
+    pub fn has_parameter(&self, names: &[&str]) -> bool {
+        let query = self.rest.split_once('?').map_or("", |(_, query)| query);
+        query.split('&').any(|parameter| {
+            let name = parameter.split('=').next().unwrap_or_default();
+            // The form parser refuses a field with no `=`. Thus it gets only the name.
+            let form = Form::parse(format!("{name}=").as_bytes());
+            form.is_ok_and(|form| names.iter().any(|name| form.get(name).is_some()))
+        })
     }
 }
 

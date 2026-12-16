@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks a client, only if it did not change after the feature read it (OAP-7, STO-3). No batch\n-- can change or delete the client before the transaction ends.\n-- Parameters: $1 the client, $2 the time of the last change that the feature read.\nSELECT id FROM pqauth_oauth_clients WHERE id = $1 AND updated_at = $2 FOR SHARE\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "bcebf5e1b2108858e3d251558b612b4bf546a4c93fd1bf577e16368c3945b0fb"
+}

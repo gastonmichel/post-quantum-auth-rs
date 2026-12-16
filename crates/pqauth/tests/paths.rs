@@ -229,7 +229,7 @@ fn ws_3_oap_11_the_facade_gives_the_oauth_provider_and_the_types_of_its_function
     use pqauth::oauth_provider::{
         ClientAuthMethod, ClientCreation, OAuthProviderConfig, ResourceCreation,
     };
-    let _ = OAuthProviderConfig::new().subject_key_version(1);
+    let _ = OAuthProviderConfig::new("/authorize").subject_key_version(1);
     let client = ClientCreation::new("Web", ClientAuthMethod::SecretBasic);
     assert_eq!(client.name, "Web");
     let resource = ResourceCreation::new("https://api.example.com", "API");

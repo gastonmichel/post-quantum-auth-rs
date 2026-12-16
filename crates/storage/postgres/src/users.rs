@@ -167,6 +167,11 @@ impl UserStore for PgStore {
                 Some(_) => crate::admin::count_purge(self, user).await?,
                 None => (0, 0),
             };
+            #[cfg(feature = "oauth-provider")]
+            let (auth_codes, auth_code_scopes, consents, consent_scopes) = match row {
+                Some(_) => crate::oauth_authorization::count_purge(self, user).await?,
+                None => (0, 0, 0, 0),
+            };
             row.map(|row| {
                 let rows = [
                     ("pqauth_principals", 1),
@@ -219,6 +224,14 @@ impl UserStore for PgStore {
                     ("pqauth_global_roles", global_roles),
                     #[cfg(feature = "admin")]
                     ("pqauth_bans", bans),
+                    #[cfg(feature = "oauth-provider")]
+                    ("pqauth_oauth_authorization_codes", auth_codes),
+                    #[cfg(feature = "oauth-provider")]
+                    ("pqauth_oauth_authorization_code_scopes", auth_code_scopes),
+                    #[cfg(feature = "oauth-provider")]
+                    ("pqauth_oauth_consents", consents),
+                    #[cfg(feature = "oauth-provider")]
+                    ("pqauth_oauth_consent_scopes", consent_scopes),
                 ];
                 rows.into_iter()
                     .map(|(table, rows)| {

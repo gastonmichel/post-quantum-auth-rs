@@ -1,0 +1,112 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Finds the resource with an identifier, with its scopes (OAP-11, RFC 8707, STO-15). Each row\n-- has one scope. The comparison is exact.\n-- Parameters: $1 the identifier.\nSELECT\n    r.id, r.identifier, r.name, r.token_format, r.token_lifetime, r.created_at, r.updated_at,\n    s.scope AS \"scope?\"\nFROM pqauth_oauth_resources AS r\nLEFT JOIN pqauth_oauth_resource_scopes AS s ON s.resource_id = r.id\nWHERE r.identifier = $1\nORDER BY s.scope COLLATE \"C\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_resources",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "identifier",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_resources",
+            "name": "identifier"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_resources",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "token_format",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_resources",
+            "name": "token_format"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "token_lifetime",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_resources",
+            "name": "token_lifetime"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_resources",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_resources",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "scope?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_resource_scopes",
+            "name": "scope"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b5612e7ea9e165a1a706496505e97fd585a00cc0ebbca28fd6bec36c9ba1a184"
+}

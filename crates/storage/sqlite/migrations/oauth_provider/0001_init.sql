@@ -1,5 +1,6 @@
 -- The tables of the OAuth provider: the clients, their URIs, scopes and resources, and the
--- resources with their scopes (OAP-11, STO-11).
+-- resources with their scopes (OAP-11, STO-11). Also the authorization requests, the codes and
+-- the consents, with their scopes (OAP-7).
 -- Each table is STRICT (STO-13).
 -- Each foreign key names its delete action, and each foreign key column has an index
 -- (STO-14).
@@ -71,3 +72,90 @@ CREATE TABLE pqauth_oauth_client_resources (
 
 CREATE INDEX pqauth_oauth_client_resources_resource_id
     ON pqauth_oauth_client_resources (resource_id);
+
+-- The flow row of an authorization request (OAP-7, STO-12). resource_id is null for the issuer.
+-- state and nonce are the values of the client, and they are null if the client gave none.
+-- code_challenge is the PKCE challenge, a SHA-256 value. prompt has one of the four results of
+-- the rules of OAP-7. max_age is in seconds. binding_digest is the digest of the cookie. A
+-- deleted client or resource deletes its requests.
+CREATE TABLE pqauth_oauth_authorization_requests (
+    challenge_id TEXT PRIMARY KEY REFERENCES pqauth_challenges (id) ON DELETE CASCADE,
+    client_id TEXT NOT NULL REFERENCES pqauth_oauth_clients (id) ON DELETE CASCADE,
+    redirect_uri TEXT NOT NULL CHECK (redirect_uri <> ''),
+    resource_id TEXT REFERENCES pqauth_oauth_resources (id) ON DELETE CASCADE,
+    state TEXT,
+    code_challenge BLOB NOT NULL CHECK (length(code_challenge) = 32),
+    nonce TEXT,
+    prompt TEXT CHECK (prompt IN ('none', 'login', 'consent', 'login consent')),
+    max_age INTEGER CHECK (max_age >= 0),
+    binding_digest BLOB NOT NULL CHECK (length(binding_digest) = 32)
+) STRICT;
+
+CREATE INDEX pqauth_oauth_authorization_requests_client_id
+    ON pqauth_oauth_authorization_requests (client_id);
+CREATE INDEX pqauth_oauth_authorization_requests_resource_id
+    ON pqauth_oauth_authorization_requests (resource_id);
+
+-- The scopes of an authorization request, one row for each scope (STO-11).
+CREATE TABLE pqauth_oauth_authorization_request_scopes (
+    challenge_id TEXT NOT NULL
+        REFERENCES pqauth_oauth_authorization_requests (challenge_id) ON DELETE CASCADE,
+    scope TEXT NOT NULL CHECK (scope <> ''),
+    PRIMARY KEY (challenge_id, scope)
+) STRICT;
+
+-- The flow row of an authorization code (OAP-7, STO-12). The digest of the code is secret_digest
+-- of the challenge, and the user is user_id of the challenge. resource_id is null for the
+-- issuer. authenticated_at is the time of the authentication of the session. A deleted session,
+-- client or resource deletes its codes.
+CREATE TABLE pqauth_oauth_authorization_codes (
+    challenge_id TEXT PRIMARY KEY REFERENCES pqauth_challenges (id) ON DELETE CASCADE,
+    client_id TEXT NOT NULL REFERENCES pqauth_oauth_clients (id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES pqauth_sessions (id) ON DELETE CASCADE,
+    redirect_uri TEXT NOT NULL CHECK (redirect_uri <> ''),
+    resource_id TEXT REFERENCES pqauth_oauth_resources (id) ON DELETE CASCADE,
+    code_challenge BLOB NOT NULL CHECK (length(code_challenge) = 32),
+    nonce TEXT,
+    authenticated_at INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX pqauth_oauth_authorization_codes_client_id
+    ON pqauth_oauth_authorization_codes (client_id);
+CREATE INDEX pqauth_oauth_authorization_codes_session_id
+    ON pqauth_oauth_authorization_codes (session_id);
+CREATE INDEX pqauth_oauth_authorization_codes_resource_id
+    ON pqauth_oauth_authorization_codes (resource_id);
+
+-- The scopes of an authorization code, one row for each scope (STO-11).
+CREATE TABLE pqauth_oauth_authorization_code_scopes (
+    challenge_id TEXT NOT NULL
+        REFERENCES pqauth_oauth_authorization_codes (challenge_id) ON DELETE CASCADE,
+    scope TEXT NOT NULL CHECK (scope <> ''),
+    PRIMARY KEY (challenge_id, scope)
+) STRICT;
+
+-- One row for each consent of a user (OAP-7). resource_id is null for the issuer. There is one
+-- row for each user, client and resource, also for the issuer.
+CREATE TABLE pqauth_oauth_consents (
+    id TEXT PRIMARY KEY CHECK (length(id) = 36),
+    user_id TEXT NOT NULL REFERENCES pqauth_users (id) ON DELETE CASCADE,
+    client_id TEXT NOT NULL REFERENCES pqauth_oauth_clients (id) ON DELETE CASCADE,
+    resource_id TEXT REFERENCES pqauth_oauth_resources (id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+) STRICT;
+
+-- A unique index of SQLite does not compare two null values. Thus the issuer has its own index.
+CREATE UNIQUE INDEX pqauth_oauth_consents_of_resource
+    ON pqauth_oauth_consents (user_id, client_id, resource_id) WHERE resource_id IS NOT NULL;
+CREATE UNIQUE INDEX pqauth_oauth_consents_of_issuer
+    ON pqauth_oauth_consents (user_id, client_id) WHERE resource_id IS NULL;
+CREATE INDEX pqauth_oauth_consents_client_id ON pqauth_oauth_consents (client_id);
+CREATE INDEX pqauth_oauth_consents_resource_id ON pqauth_oauth_consents (resource_id);
+
+-- The scopes of a consent, one row for each scope (STO-11).
+CREATE TABLE pqauth_oauth_consent_scopes (
+    consent_id TEXT NOT NULL REFERENCES pqauth_oauth_consents (id) ON DELETE CASCADE,
+    scope TEXT NOT NULL CHECK (scope <> ''),
+    PRIMARY KEY (consent_id, scope)
+) STRICT;

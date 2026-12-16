@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes one scope of an authorization request (OAP-7, STO-11).\n-- Parameters: ? the challenge, ? the scope.\nINSERT INTO pqauth_oauth_authorization_request_scopes (challenge_id, scope)\nVALUES (?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "7cb0cef191a7f6319bbf3d15ba7afe5efdcec7419e8fad17abc163fbef4bce67"
+}

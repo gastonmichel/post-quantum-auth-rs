@@ -130,7 +130,8 @@ pub use pqauth_organizations as organizations;
 #[cfg(feature = "admin")]
 pub use pqauth_admin as admin;
 
-/// The OAuth 2.1 provider: the clients and the resources (cargo feature `oauth-provider`).
+/// The OAuth 2.1 provider: the clients, the resources, the authorization requests and the
+/// consents (cargo feature `oauth-provider`).
 #[cfg(feature = "oauth-provider")]
 pub use pqauth_oauth_provider as oauth_provider;
 
@@ -387,7 +388,8 @@ where
 /// facade gives the method with this trait. [`prelude`] exports it.
 #[cfg(feature = "oauth-provider")]
 pub trait OAuthProviderExt: Sized {
-    /// Adds the clients and the resources of the OAuth provider (OAP-11).
+    /// Adds the OAuth provider: the clients and the resources (OAP-11), and the authorization
+    /// requests and the consents (OAP-7).
     ///
     /// The feature uses the store of the builder. Thus the store must also implement
     /// the repository trait of the feature (STO-2). The facade enables the SQL of the

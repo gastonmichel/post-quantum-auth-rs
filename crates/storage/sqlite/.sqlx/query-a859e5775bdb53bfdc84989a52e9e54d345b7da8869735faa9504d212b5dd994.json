@@ -1,0 +1,134 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Lists the consents of a user with their names, in the sequence of the identifiers (OAP-7,\n-- API-8). Each row has one scope. The rows of one consent are together. The limit applies to the\n-- consents, not to the rows.\n-- Parameters: ? the user, ? the last identifier of the page before or an empty text, ? the\n-- maximum count of consents.\nSELECT\n    c.id, c.user_id, c.client_id, c.resource_id, c.created_at, c.updated_at,\n    s.scope AS \"scope?\", o.name AS client_name,\n    r.identifier AS \"resource_identifier?\", r.name AS \"resource_name?\"\nFROM (\n    SELECT * FROM pqauth_oauth_consents\n    WHERE user_id = ? AND id > ?\n    ORDER BY id\n    LIMIT ?\n) AS c\nJOIN pqauth_oauth_clients AS o ON o.id = c.client_id\nLEFT JOIN pqauth_oauth_resources AS r ON r.id = c.resource_id\nLEFT JOIN pqauth_oauth_consent_scopes AS s ON s.consent_id = c.id\nORDER BY c.id, s.scope\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_consents",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "user_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_consents",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "name": "client_id",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_consents",
+            "name": "client_id"
+          }
+        }
+      },
+      {
+        "name": "resource_id",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_consents",
+            "name": "resource_id"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_consents",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_consents",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "name": "scope?",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_consent_scopes",
+            "name": "scope"
+          }
+        }
+      },
+      {
+        "name": "client_name",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "resource_identifier?",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_resources",
+            "name": "identifier"
+          }
+        }
+      },
+      {
+        "name": "resource_name?",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_resources",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "a859e5775bdb53bfdc84989a52e9e54d345b7da8869735faa9504d212b5dd994"
+}

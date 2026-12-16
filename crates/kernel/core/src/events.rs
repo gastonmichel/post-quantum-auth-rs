@@ -211,6 +211,12 @@ pub enum EventKind {
     /// A resource of the OAuth provider was deleted (OAP-11).
     #[serde(rename = "oauth_resource_deleted")]
     OAuthResourceDeleted(OAuthResourceChange),
+    /// A user gave a client of the OAuth provider a consent, or added scopes to one (OAP-7).
+    /// The subject is the user. The scopes are the scopes of the decision.
+    ConsentGranted(OAuthConsentChange),
+    /// A user removed the consent of a client of the OAuth provider (OAP-7). The subject is
+    /// the user. The scopes are the scopes of the removed consent.
+    ConsentRevoked(OAuthConsentChange),
 }
 
 /// The client of an event of the OAuth provider (OAP-11).
@@ -229,6 +235,17 @@ pub struct OAuthResourceChange {
     pub resource_id: OAuthResourceId,
     /// The names of the changed fields. The list is empty if the event is not a change.
     pub fields: Vec<&'static str>,
+}
+
+/// The consent of an event of the OAuth provider (OAP-7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OAuthConsentChange {
+    /// The identifier of the client.
+    pub client_id: OAuthClientId,
+    /// The identifier of the row of the resource. `None` if the resource is the issuer.
+    pub resource_id: Option<OAuthResourceId>,
+    /// The names of the scopes, in alphabetical sequence.
+    pub scopes: Vec<String>,
 }
 
 /// The global roles of a user before and after a change (ADM-1).

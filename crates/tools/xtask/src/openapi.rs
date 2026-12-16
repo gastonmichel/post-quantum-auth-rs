@@ -60,7 +60,7 @@ pub fn generate() -> Result<String, String> {
                     ports.store.clone(),
                 ))
                 .feature(OAuthProviderFeature::new(
-                    OAuthProviderConfig::new(),
+                    OAuthProviderConfig::new("/authorize"),
                     ports.store.clone(),
                 ))
                 .build()
