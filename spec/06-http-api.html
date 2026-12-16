@@ -245,6 +245,19 @@ Content-Type: application/problem+json
   <tr><td>Rust framework integrations</td><td>Milestone 2</td><td>Topcoat (the priority), Leptos, Dioxus and Tauri: see <a href="08-adapters.html#ADP-10">ADP-10</a> to <a href="08-adapters.html#ADP-14">ADP-14</a></td></tr>
   </tbody></table></div>
   <p class="why"><b>Why our own generator</b> The route table is already data (<a href="#API-10">API-10</a>). One generator with two outputs keeps the same names and the same error handling in the TypeScript and Rust clients. Also, it adds nothing to the dependency tree.</p>
+  <p><strong>Rules for the alpha version of the TypeScript client.</strong> We wrote these rules on 2026-12-16. You decided only the use of the TypeScript compiler.</p>
+  <ul>
+    <li><strong>The files.</strong> The package is in <code>clients/ts/</code>. <code>cargo xtask client</code> writes <code>src/generated.ts</code>, and a test fails if the committed file is different from the generated text. The transport and the session store are files that we write by hand. The package is private until its first release.</li>
+    <li><strong>The generator</strong> reads the same document as <code>openapi.json</code> (<a href="#API-10">API-10</a>). It fails for a schema that it does not know. Thus it never writes an incorrect type in silence.</li>
+    <li><strong>The names.</strong> The operation <code>credentials.sign_in</code> is <code>client.credentials.signIn()</code>. The fields keep their names from the API. Thus the client does not change a message.</li>
+    <li><strong>The operations.</strong> The client does not contain an operation that answers with a redirect or takes a form. A browser or a standard OAuth library uses those operations.</li>
+    <li><strong>The result.</strong> A call gives <code>{ code: "ok", data }</code> or an error with its <code>code</code> and its problem document. The type lists only the codes that the operation can give. A code that the client does not know becomes <code>unknown_error</code>, and the problem document keeps it. A failure of the network gives <code>network_error</code>, and an answer that is not a pqauth answer gives <code>invalid_response</code>. A call does not throw for these cases.</li>
+    <li><strong>The credentials.</strong> With the cookie transport, the browser sends the cookies, and the client never sees the token. With the bearer transport, the application gives a function that returns the token. The client does not store a token and does not write one in a log or an error.</li>
+    <li><strong>The session store</strong> has the states <code>loading</code>, <code>anonymous</code>, <code>signed_in</code> and <code>error</code>. It has the functions <code>get</code>, <code>subscribe</code> and <code>refresh</code>. It reads <code>GET /v1/session</code> again after an operation that can change the session, and after the code <code>unauthenticated</code>. An old answer never replaces a newer one.</li>
+    <li><strong>The syntax.</strong> The source uses only syntax that Node can remove. Thus the tests run with Node and no build step.</li>
+    <li><strong>The tests</strong> use the test runner of Node and a fake <code>fetch</code>. <code>tsc</code> examines the types in the strict mode. It comes from the Nix flake (you decided this on 2026-12-16, <a href="09-assurance.html#QA-13">QA-13</a>).</li>
+  </ul>
+  <p class="alt"><b>Rejected (2026-12-16)</b> The compiler as an npm package. No examination of the types.</p>
   <p class="alt"><b>Rejected</b> Framework bindings in milestone 1. <code>openapi-typescript</code> as a build-time dependency.</p>
 </article>
 
