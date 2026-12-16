@@ -719,9 +719,13 @@ pub async fn oap_7_delete_consent_deletes_the_grants_of_the_same_resource<S: Con
         .await;
     let consent = consent.unwrap().unwrap().id;
     let bob = given_user(store, 2).await.id;
+    rows.user = bob;
+    rows.session = given_session(store, 2, bob).await.id;
+    rows.given_grant(store, 3, 13, 23).await;
     assert_eq!(store.delete_consent(bob, consent).await, Ok(None));
     assert!(grant_of(store, 11).await.is_some());
     assert!(store.delete_consent(user, consent).await.unwrap().is_some());
+    assert!(grant_of(store, 13).await.is_some());
     assert_eq!(grant_of(store, 11).await, None);
     assert_eq!(access_of(store, 21, 61).await, None);
     assert!(grant_of(store, 12).await.is_some());
