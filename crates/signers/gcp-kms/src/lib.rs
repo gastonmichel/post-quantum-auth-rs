@@ -200,7 +200,8 @@ impl GcpKmsSigner {
         }
         let answer: Value =
             serde_json::from_slice(&response.body).map_err(|_| SignerError::Refused)?;
-        if text(&answer, "name") == Some(name) {
+        let key = text(&answer, "name").and_then(after_project);
+        if key.is_some() && key == after_project(name) {
             Ok(answer)
         } else {
             Err(SignerError::Refused)
@@ -288,6 +289,13 @@ fn key_name(key: SignerKey<'_>) -> Result<&str, SignerError> {
     } else {
         Err(SignerError::Refused)
     }
+}
+
+/// Gives the part of a name after `projects/<project>/`. Google can give the number of a
+/// project in place of its identifier (CRY-13). Thus the signer does not compare the project.
+fn after_project(name: &str) -> Option<&str> {
+    let (project, rest) = name.strip_prefix("projects/")?.split_once('/')?;
+    (!project.is_empty()).then_some(rest)
 }
 
 /// Reads the answer of `getPublicKey`. Gives `None` for a key with a different algorithm, and

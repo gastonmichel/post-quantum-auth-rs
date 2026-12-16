@@ -332,6 +332,56 @@ fn cry_13_google_refuses_a_signature_for_a_different_key() {
     }
 }
 
+/// Gives the errors of the two calls for an answer with the name `name`.
+fn errors_for_name(name: &str) -> [Option<SignerError>; 2] {
+    let mut body = public_key_answer();
+    body["name"] = json!(name);
+    let key = get(&answer(200, &body)).err();
+    let body = json!({"name": name, "signature": "c2lnbmF0dXJl"});
+    [key, sign(&answer(200, &body), b"m").err()]
+}
+
+#[test]
+fn cry_13_google_accepts_the_number_of_the_project_in_the_answer() {
+    let name = NAME.replace("/app-1/", "/123456789012/");
+    assert_eq!(errors_for_name(&name), [None, None]);
+}
+
+#[test]
+fn cry_13_google_accepts_the_identifier_of_the_project_for_its_number() {
+    let name = NAME.replace("/app-1/", "/123456789012/");
+    let http = FakeHttpClient::new().answer(
+        OutboundMethod::Get,
+        KEY_URL.replace("/app-1/", "/123456789012/"),
+        response(200, &public_key_answer().to_string()),
+    );
+    assert_eq!(get_with(&signer(http), &name), Ok(public_key()));
+}
+
+#[test]
+fn cry_13_google_refuses_an_answer_with_a_difference_after_the_project() {
+    let suffix = NAME.strip_prefix("projects/app-1/").unwrap();
+    for name in [
+        NAME.replace("europe-west1", "europe-west2"),
+        NAME.replace("/auth/", "/other/"),
+        NAME.replace("tokens_A", "tokens_B"),
+        NAME.replace("/12", "/11"),
+        NAME.replace("/12", "/123"),
+        NAME.replace("projects/", "folders/"),
+        NAME.replace("/app-1/", "//"),
+        NAME.replace("/app-1/", "/app-1/app-1/"),
+        NAME.replace("/app-1/", "/"),
+        format!("/{NAME}"),
+        format!("{NAME}/"),
+        suffix.to_owned(),
+        String::from("projects/app-1"),
+        String::new(),
+    ] {
+        let refused = Some(SignerError::Refused);
+        assert_eq!(errors_for_name(&name), [refused, refused], "{name:?}");
+    }
+}
+
 #[test]
 fn cry_13_google_refuses_an_answer_that_is_not_the_json_of_the_call() {
     for body in ["", "{", "[]", "null", "{}", "\u{0}"] {
