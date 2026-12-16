@@ -560,6 +560,7 @@ impl Feature for AdminFeature {
         if self.service.config.require_second_factor {
             reg.second_factor_requirement(service.clone());
         }
+        reg.examine_administrators_with(service.clone());
         reg.manage_administrators(service);
     }
 

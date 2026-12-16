@@ -352,6 +352,11 @@ async fn sign(
     Ok(token)
 }
 
+/// Gives the issuer: the base URL and the mount point (TOK-1).
+pub(crate) fn issuer(auth: &Auth, config: &TokensConfig) -> String {
+    format!("{}{}", auth.base_url().as_str(), config.mount)
+}
+
 fn payload(
     auth: &Auth,
     config: &TokensConfig,
@@ -359,7 +364,7 @@ fn payload(
     lifetime: Duration,
     jti: &str,
 ) -> Result<Vec<u8>, AuthError> {
-    let issuer = format!("{}{}", auth.base_url().as_str(), config.mount);
+    let issuer = issuer(auth, config);
     let claims = complete(claims, &issuer, now(auth)?, lifetime, jti).ok_or_else(internal)?;
     serde_json::to_vec(&claims).map_err(|_| internal())
 }

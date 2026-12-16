@@ -13,6 +13,8 @@ pub const ORGANIZATION_RESOURCES: &[(&str, &[&str])] = &[
 
 /// The resources of the admin feature, with their actions (ACC-1, ADM-1).
 ///
+/// The list also has the resources of the management routes of the OAuth provider (OAP-11).
+///
 /// Give this value to [`AccessControlBuilder::resources`](crate::AccessControlBuilder::resources).
 ///
 /// Use two different [`AccessControl`](crate::AccessControl) values: one for the global roles
@@ -43,6 +45,14 @@ pub const ADMIN_RESOURCES: &[(&str, &[&str])] = &[
     ),
     ("session", &["list", "revoke"]),
     ("organization", &["restore", "purge"]),
+    (
+        "oauth_client",
+        &["list", "get", "create", "update", "delete", "rotate_secret"],
+    ),
+    (
+        "oauth_resource",
+        &["list", "get", "create", "update", "delete"],
+    ),
 ];
 
 #[cfg(test)]
@@ -120,6 +130,17 @@ mod tests {
         assert_eq!(
             all(ADMIN_RESOURCES),
             serde_json::json!([
+                "oauth_client:create",
+                "oauth_client:delete",
+                "oauth_client:get",
+                "oauth_client:list",
+                "oauth_client:rotate_secret",
+                "oauth_client:update",
+                "oauth_resource:create",
+                "oauth_resource:delete",
+                "oauth_resource:get",
+                "oauth_resource:list",
+                "oauth_resource:update",
                 "organization:purge",
                 "organization:restore",
                 "session:list",

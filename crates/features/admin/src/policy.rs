@@ -4,8 +4,8 @@
 //! configuration.
 
 use pqauth_core::contracts::{
-    AddedAdministrator, Administrators, SecondFactorRequirement, SecondFactorRule,
-    SecondFactorSkipPolicy,
+    AddedAdministrator, AdministratorAccess, Administrators, SecondFactorRequirement,
+    SecondFactorRule, SecondFactorSkipPolicy,
 };
 use pqauth_core::events::{Event, EventKind, Outcome, record};
 use pqauth_core::mail::OutboundEmail;
@@ -14,7 +14,7 @@ use pqauth_core::users::parse_email;
 use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_types::{Email, UserId};
 
-use crate::access::{ATTEMPTS, By, busy};
+use crate::access::{ATTEMPTS, By, Rule, busy};
 use crate::creation::Creation;
 use crate::feature::Service;
 use crate::store::{ADMIN, StoredUser, Target};
@@ -89,6 +89,27 @@ impl SecondFactorRequirement for Service {
             } else {
                 SecondFactorRule::NecessaryNotMailbox
             })
+        })
+    }
+}
+
+/// The management routes of a different feature use the rules of the admin routes (OAP-11).
+impl AdministratorAccess for Service {
+    fn examine<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        permission: &'static str,
+        changes: bool,
+    ) -> BoxFuture<'a, Result<UserId, AuthError>> {
+        Box::pin(async move {
+            let rule = Rule {
+                permission,
+                changes,
+            };
+            // The kernel does not call the contract for the system, which is no administrator.
+            let by = self.access(cx, rule).await?;
+            by.id()
+                .ok_or_else(|| AuthError::new(ErrorCode::Unauthenticated))
         })
     }
 }
