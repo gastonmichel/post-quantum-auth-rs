@@ -205,7 +205,7 @@ pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
     <li><strong>No CRC32C.</strong> The server verifies each signature with the public key in the database. Thus a changed byte gives no token.</li>
     <li><strong>Errors.</strong> A limit of the service, an error with a status from 500, a time limit, and credentials that expired give <code>Unavailable</code>. Each other error gives <code>Refused</code>. The client does not try again, and it never puts the text of the service into an error or a log.</li>
     <li><strong>Credentials.</strong> The client calls the callback for each request and keeps no credentials.</li>
-    <li><strong>The command.</strong> <code>auth keys add --kms &lt;identifier&gt;</code> calls <code>register_key</code>. If the signer refuses the key, the output says so.</li>
+    <li><strong>The command.</strong> <code>auth keys add --kms &lt;identifier&gt;</code> calls <code>register_key</code>. If the signer refuses the key, the output says so. It tells the operator to examine the identifier, the algorithm and the permissions of the key. If the signer is not available, the output gives a different text. The two texts do not contain the identifier or a text of the service.</li>
   </ul>
   <p><strong>Not confirmed.</strong> No test used the two real services. The documentation of AWS does not give the encoding of an ML-DSA signature. Its example shows the raw bytes of FIPS 204. If the service gives a different form, the server issues no token.</p>
   <p class="alt"><b>Rejected</b> (2026-12-16) Two opt-in crates for the credential providers of the SDKs (the earlier draft). Only the crate for AWS. We can add a crate later if users ask for it.</p>

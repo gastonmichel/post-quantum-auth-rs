@@ -6,7 +6,8 @@ use std::io::{self, Write};
 use pqauth_core::contracts::{AddedAdministrator, SigningKeys};
 use pqauth_core::keys::{SigningKeyInfo, SigningKeyState};
 use pqauth_core::ports::Entropy;
-use pqauth_core::{Auth, Cx};
+use pqauth_core::signer::SignerError;
+use pqauth_core::{Auth, AuthError, Cx};
 use pqauth_store_sql::{Migration, MigrationDriver, MigrationError};
 use pqauth_types::{Email, Timestamp};
 
@@ -33,8 +34,9 @@ pub enum CliError {
     /// The account with the address of the command `admin create` did not verify it, and the
     /// command cannot send the link to set a first password (ADM-4).
     AddressNotVerified,
-    /// The kernel failed.
-    Auth(pqauth_core::AuthError),
+    /// The kernel failed. If the external signer refused the key of `keys add`, or did not
+    /// answer, the text says so (CRY-13).
+    Auth(AuthError),
     /// The migration runner failed (STO-7).
     Migration(MigrationError),
     /// The clock port gave a time that is not valid.
@@ -67,7 +69,18 @@ impl fmt::Display for CliError {
                 "an account has this address, but the address is not verified: the command wrote \
                  nothing, because a different person can have this account",
             ),
-            Self::Auth(error) => write!(f, "the auth command failed: {error}"),
+            // Only `keys add` gives an error of the signer (CRY-13).
+            Self::Auth(error) => match signer_error(error) {
+                Some(SignerError::Refused) => f.write_str(
+                    "the signer refused the key: the command wrote nothing. Examine the \
+                     identifier, the algorithm and the permissions of the key",
+                ),
+                Some(SignerError::Unavailable) => f.write_str(
+                    "the signer is not available: the command wrote nothing. Examine the \
+                     connection and the credentials of the signer, and run the command again",
+                ),
+                _ => write!(f, "the auth command failed: {error}"),
+            },
             Self::Migration(error) => fmt::Display::fmt(error, f),
             Self::Clock => f.write_str("the clock gave a time that is not valid"),
         }
@@ -83,6 +96,11 @@ impl std::error::Error for CliError {
             _ => None,
         }
     }
+}
+
+/// Gives the error of the external signer, if it is the source of `error` (CRY-13).
+fn signer_error(error: &AuthError) -> Option<&SignerError> {
+    std::error::Error::source(error)?.downcast_ref()
 }
 
 impl From<io::Error> for CliError {

@@ -55,6 +55,7 @@
 //! example AWS KMS or Google Cloud KMS, and prints its `kid` (CRY-13). The operator makes the
 //! key first. The new key follows the rotation of TOK-2. With no external signer in the
 //! configuration of the tokens feature, the command gives [`CliError::NoExternalSigner`].
+//! If the signer refuses the key, or if it does not answer, the text of the error says so.
 //!
 //! `auth admin create` gives the role `admin` to an account that exists (ADM-4). If no account
 //! has the address, it creates a user with this role and sends the link to set a password. With

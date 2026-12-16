@@ -29,6 +29,17 @@ fn auth(ports: &TestPorts) -> Auth {
         .unwrap()
 }
 
+/// The same with the external signer [`OneKey`].
+fn auth_with_signer(ports: &TestPorts) -> Auth {
+    let mut config = TokensConfig::new([Audience::new("https://api.example.com")]);
+    config.signer = Some(Arc::new(OneKey));
+    builder(ports)
+        .unwrap()
+        .feature(TokensFeature::new(config, ports.store.clone()))
+        .build()
+        .unwrap()
+}
+
 /// Parses `words` after the prefix, runs the command, and gives its output.
 fn run(auth: &Auth, words: &[&str]) -> Result<String, CliError> {
     let args = ["auth", "keys"].iter().chain(words);
@@ -200,4 +211,44 @@ fn cry_13_keys_add_with_no_external_signer_says_so_and_writes_nothing() {
     assert!(matches!(error, CliError::NoExternalSigner), "{error:?}");
     assert!(error.to_string().contains("no external signer"), "{error}");
     assert_eq!(keys(&auth), []);
+}
+
+#[test]
+fn cry_13_keys_add_says_that_the_signer_refused_the_key() {
+    let ports = TestPorts::new();
+    let auth = auth_with_signer(&ports);
+    let error = run(&auth, &["add", "--kms", "alias/tokens"]).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the signer refused the key: the command wrote nothing. Examine the identifier, the \
+         algorithm and the permissions of the key"
+    );
+    assert_eq!(keys(&auth), []);
+}
+
+#[test]
+fn cry_13_keys_add_says_that_the_signer_is_not_available() {
+    let ports = TestPorts::new();
+    let auth = auth_with_signer(&ports);
+    let error = run(&auth, &["add", "--kms", "down"]).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the signer is not available: the command wrote nothing. Examine the connection and the \
+         credentials of the signer, and run the command again"
+    );
+    assert_eq!(keys(&auth), []);
+}
+
+#[test]
+fn cry_13_keys_add_with_a_rotation_in_progress_is_a_conflict_and_writes_nothing() {
+    let ports = TestPorts::new();
+    let sealed = auth(&ports);
+    run(&sealed, &["rotate"]).unwrap();
+    run(&sealed, &["rotate"]).unwrap();
+    let before = keys(&sealed);
+    assert_eq!(before[1].state, SigningKeyState::Published);
+    let auth = auth_with_signer(&ports);
+    let error = run(&auth, &["add", "--kms", "key-1"]).unwrap_err();
+    assert_eq!(error.to_string(), "the auth command failed: conflict");
+    assert_eq!(keys(&auth), before);
 }
