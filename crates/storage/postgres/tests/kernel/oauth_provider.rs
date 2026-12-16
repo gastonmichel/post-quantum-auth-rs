@@ -209,7 +209,8 @@ fn oap_11_a_change_of_the_name_that_waits_for_the_removal_of_a_resource_changes_
         let store = PgStore::new(pool.clone());
         let ports = TestPorts::new();
         let tokens = TokensFeature::new(TokensConfig::new([]), ports.store.clone());
-        let provider = OAuthProviderFeature::new(OAuthProviderConfig::new(), store.clone());
+        let provider =
+            OAuthProviderFeature::new(OAuthProviderConfig::new("/authorize"), store.clone());
         let auth = pqauth_testkit::builder(&ports)
             .unwrap()
             .feature(tokens)
