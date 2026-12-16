@@ -1360,6 +1360,7 @@ dependencies = [
  "pqauth-crypto",
  "pqauth-http",
  "pqauth-oauth-client",
+ "pqauth-oauth-provider",
  "pqauth-organizations",
  "pqauth-passwordless",
  "pqauth-store-postgres",
