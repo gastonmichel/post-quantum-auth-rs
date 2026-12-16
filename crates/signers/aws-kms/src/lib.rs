@@ -423,8 +423,8 @@ fn service_error(response: &OutboundResponse) -> SignerError {
 }
 
 /// Gives the name of the error in a response, with the rules of the AWS JSON 1.1 protocol.
-/// The name is in the header `x-amzn-errortype`, or in the field `__type` of the body. A
-/// namespace can come before the name with `#`, and a URL after it with `:`.
+/// The name is in the header `x-amzn-errortype`, or in the field `__type` or `code` of the
+/// body. A namespace can come before the name with `#`, and a URL after it with `:`.
 fn error_type(response: &OutboundResponse) -> Option<String> {
     let header = response
         .headers
@@ -433,7 +433,8 @@ fn error_type(response: &OutboundResponse) -> Option<String> {
         .map(|(_, value)| value.clone());
     let value = header.or_else(|| {
         let body: Value = serde_json::from_slice(&response.body).ok()?;
-        Some(body.get("__type")?.as_str()?.to_owned())
+        let field = body.get("__type").or_else(|| body.get("code"))?;
+        field.as_str().map(str::to_owned)
     })?;
     let name = value.split(':').next()?;
     let name = name.split_once('#').map_or(name, |(_, name)| name);

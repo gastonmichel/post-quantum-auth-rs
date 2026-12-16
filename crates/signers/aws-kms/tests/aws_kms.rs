@@ -528,6 +528,40 @@ fn cry_13_a_temporary_error_of_aws_kms_is_unavailable() {
 }
 
 #[test]
+fn cry_13_aws_reads_the_name_of_an_error_from_the_field_code() {
+    for name in [
+        "ThrottlingException",
+        "com.amazonaws.kms#ThrottlingException",
+        "ThrottlingException:http://internal.example/",
+        "com.amazonaws.kms#ThrottlingException:http://internal.example/",
+    ] {
+        let http = answer(400, &[], &json!({"code": name}));
+        assert_eq!(error_of(&http), SignerError::Unavailable, "{name}");
+    }
+    let http = answer(400, &[], &json!({"code": "AccessDeniedException"}));
+    assert_eq!(error_of(&http), SignerError::Refused);
+}
+
+#[test]
+fn cry_13_the_field_type_of_aws_kms_has_priority_over_the_field_code() {
+    for (kind, code, expected) in [
+        (
+            "AccessDeniedException",
+            "ThrottlingException",
+            SignerError::Refused,
+        ),
+        (
+            "ThrottlingException",
+            "AccessDeniedException",
+            SignerError::Unavailable,
+        ),
+    ] {
+        let http = answer(400, &[], &json!({"__type": kind, "code": code}));
+        assert_eq!(error_of(&http), expected, "{kind}");
+    }
+}
+
+#[test]
 fn cry_13_each_other_error_of_aws_kms_is_refused() {
     for name in [
         "AccessDeniedException",
