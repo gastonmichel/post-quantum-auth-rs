@@ -114,6 +114,7 @@ Router::new()
     <p><strong>More details</strong> (decided on 2026-12-15):</p>
   <ul>
     <li>The logo URL has only visible ASCII characters, with no quotation mark, angle bracket, backslash or backquote. It has a host and no user name.</li>
+    <li>The host is a name or an IPv6 address in brackets, and a port can follow it (a detail of the implementation, 2026-12-16). <a href="../06-http-api.html#API-9">API-9</a> has the same rule for the image of a user.</li>
     <li>The source of a member is <code>manual</code> or <code>invitation</code> in milestone 1.</li>
     <li>Each list has a cursor (<a href="../06-http-api.html#API-8">API-8</a>). An organization in a response also has the roles of the caller.</li>
     <li>The server examines the permission before the fields. Thus a member without the permission gets no problem of a field.</li>
