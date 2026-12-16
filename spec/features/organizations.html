@@ -306,14 +306,14 @@ Router::new()
   </ul>
   <p><strong>The user list</strong> (decided on 2026-12-16):</p>
   <ul>
-    <li>The filters are <code>email</code> (the start of the address), <code>role</code>, <code>banned</code> and <code>deleted</code>. The sequence of the list is the identifier. The count accepts the same filters.</li>
+    <li>The filters are <code>email</code> (the start of the address), <code>role</code>, <code>banned</code> and <code>deleted</code>. The sequence of the list is the identifier. The count accepts the same filters. If the domain in the filter <code>email</code> has characters that are not ASCII, the server first makes its ASCII form (<a href="credentials.html#CRD-1">CRD-1</a>). Such a domain must be complete.</li>
     <li>With no filter <code>deleted</code>, the list has only the users who are not deleted. The filter <code>deleted=true</code> gives only the deleted users.</li>
     <li>A route that changes a user gives <code>not_found</code> for a deleted user.</li>
     <li>A user in a response has the identifier, the name, the address and the time of its verification. It also has the times of creation and deletion, the global roles and the ban. The route for one user also shows if the user has a second factor.</li>
   </ul>
-  <p><strong>Events</strong> (decided on 2026-12-16, <a href="platform.html#PLT-2">PLT-2</a>). The actor is the administrator, and the subject is the user. A role change has the roles before and after it. A ban has its end time, but not its reason. A change of a user has only the names of the changed fields, because the values are personal data.</p>
-  <p><strong>The change of a user</strong> (decided on 2026-12-16). The route accepts the name and the address. A change of the address uses the function <code>auth.users().set_email</code> and has the same effects. It must have the permission <code>user:set_email</code>. This permission is separate, because a person who can change the address and send a reset link can take the account. Give it only to roles that examine the identity of users.</p>
-  <p>A request with an address must also have <code>user:update</code>. A name has 1 to 100 characters, and <code>null</code> removes it. A value that is equal to the stored value causes no write and no event.</p>
+  <p><strong>Events</strong> (decided on 2026-12-16, <a href="platform.html#PLT-2">PLT-2</a>). Each action that changes state emits an event. A route that only reads emits no event. The actor is the administrator, and the subject is the user. A role change has the roles before and after it. A ban has its end time, but not its reason. A change of a user has only the names of the changed fields, because the values are personal data.</p>
+  <p><strong>The change of a user</strong> (decided on 2026-12-16). The route accepts the name and the address. A change of the address uses the function <code>auth.users().set_email</code> and has the same effects. The administrator must have the permission <code>user:set_email</code>. This permission is separate, because a person who can change the address and send a reset link can take the account. Give it only to roles that examine the identity of users.</p>
+  <p>A request with an address must also have <code>user:update</code>. A name has 1 to 100 characters, and <code>null</code> removes it. A value that is equal to the stored value causes no write and no event. The batch examines the stored values again. If a different request changed them, the server compares the request with the new values.</p>
   <p class="alt"><b>Rejected</b> (2026-12-09) A fresh session for each admin route (the earlier draft). A fresh session only for a purge. A stolen administrator session can then ban users and change roles for its full life.</p>
 </article>
 
@@ -324,7 +324,7 @@ Router::new()
     <p><strong>Details</strong> (decided on 2026-12-16):</p>
   <ul>
     <li>The reason is necessary and has a maximum of 500 characters. The end time is in the future. A second ban replaces the first one. If no ban is in effect, the end of a ban gives <code>not_found</code>.</li>
-    <li>The gate of the ban runs after a correct first factor and before a second factor.</li>
+    <li>The gate of the ban runs after a correct first factor and before a second factor. On an unknown browser, the confirmation of the device (<a href="sessions.html#SES-11">SES-11</a>) comes before the gate. Thus a person who has only the password does not learn about the ban, and the user learns that a different person has the password.</li>
     <li>The ban examines the time at each check. Thus a ban ends with no maintenance call.</li>
     <li>One batch writes the ban, deletes the sessions of the user and ends the open sign-ins. The known devices stay.</li>
     <li>A sign-in at the same time as the ban gives no session that stays. The kernel examines the ban again after the write of the session, and then removes the session.</li>
@@ -353,7 +353,8 @@ Router::new()
     <li>The credentials feature makes the two links, through a contract of the kernel. Thus the admin feature does not depend on it. Without the credentials feature, the reset route gives <code>unavailable</code>, and the creation of a user sends no message.</li>
     <li>The creation of a user takes an address, a name and global roles. The address is not verified before the user opens the link. An address that has an account gives <code>already_exists</code>, because an administrator can see the users.</li>
     <li>The link to set a first password is valid for 7 days. The reset link has the life of a usual reset link.</li>
-    <li>The command <code>auth admin create</code> takes the address. It creates the user with the role <code>admin</code> and sends the link. If the address has an account, the command adds the role to this account. The address of this account must be verified. If it is not, the command gives an error and writes nothing, because a different person can have this account. The command ignores the sign-up mode (<a href="../05-architecture.html#ARC-13">ARC-13</a>).</li>
+    <li>The command <code>auth admin create</code> takes the address. It creates the user with the role <code>admin</code> and sends the link. If the address has an account, the command adds the role to this account. The command ignores the sign-up mode (<a href="../05-architecture.html#ARC-13">ARC-13</a>).</li>
+    <li>For an account that exists, the address must be verified. If it is not, the command gives an error and writes nothing, because a different person can have this account. The batch that writes the role examines the address and its verification again.</li>
     <li>The first sign-in of this administrator starts the enrollment of TOTP (<a href="two-factor.html#TFA-8">TFA-8</a>).</li>
   </ul>
 </article>
