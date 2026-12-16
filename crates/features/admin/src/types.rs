@@ -2,6 +2,7 @@
 
 use core::fmt;
 
+use pqauth_core::deletion::CountedPlan;
 use pqauth_core::describe::{Describe, Schema};
 use pqauth_core::described;
 use pqauth_types::{Timestamp, UserId};
@@ -294,5 +295,105 @@ described! {
     pub struct UserCount {
         /// The count.
         pub count: u64,
+    }
+}
+
+/// The default of `send_link`.
+const fn yes() -> bool {
+    true
+}
+
+described! {
+    /// The input of `POST /v1/admin/users` (ADM-4).
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct CreateUserInput {
+        /// The address. It is not verified before the user opens the link.
+        pub email: String,
+        /// The display name: 1 to 100 characters.
+        #[serde(default)]
+        pub name: Option<String>,
+        /// The global roles. With a role, the caller must also have `user:set_role`.
+        #[serde(default)]
+        pub roles: Vec<String>,
+        /// `false` for a user who must not have a password. The server then sends no link. The
+        /// default is `true`.
+        #[serde(default = "yes")]
+        pub send_link: bool,
+    }
+}
+
+described! {
+    /// The output of `POST /v1/admin/users` (ADM-4).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct CreatedUser {
+        /// The identifier of the user.
+        pub id: UserId,
+    }
+}
+
+described! {
+    /// The path of one organization.
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct OrganizationInput {
+        /// The identifier of the organization.
+        pub id: String,
+    }
+}
+
+described! {
+    /// The count of the rows that a purge removes from one table (ADM-4, STO-19).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct PlannedTable {
+        /// The name of the table.
+        pub table: String,
+        /// The count of the rows.
+        pub rows: u64,
+    }
+}
+
+described! {
+    /// The plan of a purge (ADM-4, STO-19). Show it to the administrator, and then send it back.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct PlanOutput {
+        /// The time of the plan. The server refuses the plan 5 minutes after it.
+        pub made_at: Timestamp,
+        /// The count of the rows in each table.
+        pub rows: Vec<PlannedTable>,
+    }
+}
+
+impl From<CountedPlan> for PlanOutput {
+    fn from(plan: CountedPlan) -> Self {
+        let rows = plan.rows.into_iter();
+        Self {
+            made_at: plan.made_at,
+            rows: rows
+                .map(|(table, rows)| PlannedTable { table, rows })
+                .collect(),
+        }
+    }
+}
+
+described! {
+    /// The input of a purge: the plan that the plan route gave (ADM-4, STO-19).
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct PurgeInput {
+        /// The identifier of the user or of the organization.
+        pub id: String,
+        /// The time of the plan.
+        pub made_at: Timestamp,
+        /// The count of the rows in each table.
+        pub rows: Vec<PlannedTable>,
+    }
+}
+
+impl PurgeInput {
+    /// Gives the plan of the request.
+    pub(crate) fn plan(self) -> CountedPlan {
+        let rows = self.rows.into_iter();
+        CountedPlan {
+            made_at: self.made_at,
+            rows: rows.map(|row| (row.table, row.rows)).collect(),
+        }
     }
 }

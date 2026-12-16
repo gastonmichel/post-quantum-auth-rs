@@ -92,11 +92,7 @@ impl Service {
     }
 
     /// Purges a deleted organization. The caller examined the plan.
-    async fn purge_now(
-        &self,
-        cx: &Cx<'_>,
-        organization: OrganizationId,
-    ) -> Result<(), AuthError> {
+    async fn purge_now(&self, cx: &Cx<'_>, organization: OrganizationId) -> Result<(), AuthError> {
         match self.purge_one(cx, organization, None).await {
             Ok(true) => Ok(()),
             Ok(false) => Err(not_found()),

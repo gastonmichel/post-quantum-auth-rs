@@ -1,7 +1,8 @@
 //! The cases of `AdminStore` (ADM-1, ADM-2).
 
 use pqauth_admin::store::{
-    AdminStore, Authority, NewAccount, StoredBan, StoredUser, Target, UserFilter, UserUpdate, Written,
+    AdminStore, Authority, NewAccount, StoredBan, StoredUser, Target, UserFilter, UserUpdate,
+    Written,
 };
 use pqauth_core::challenge::{ChallengePurpose, ChallengeStore};
 use pqauth_core::device::DeviceStore as _;
@@ -844,7 +845,10 @@ pub async fn adm_4_create_account_writes_the_user_the_roles_and_the_link<
         link: Some(&link),
         ..account(&ada)
     };
-    assert_eq!(store.create_account(new, at(3)).await, Ok(Written::Done(())));
+    assert_eq!(
+        store.create_account(new, at(3)).await,
+        Ok(Written::Done(()))
+    );
     let found = find(store, ada.id, at(5)).await;
     let expected = StoredUser {
         user: ada.clone(),
@@ -965,7 +969,9 @@ pub async fn adm_4_two_create_accounts_at_the_same_time_write_one_user<
     let written = join_all(writes.collect()).await;
     let done = written.iter().filter(|w| **w == Ok(Written::Done(())));
     assert_eq!(done.count(), 1, "{written:?}");
-    let refused = written.iter().filter(|w| **w == Err(StoreError::Constraint));
+    let refused = written
+        .iter()
+        .filter(|w| **w == Err(StoreError::Constraint));
     assert_eq!(refused.count(), 7, "{written:?}");
     let filter = UserFilter::default();
     assert_eq!(store.count_users(&filter, at(1)).await, Ok(1));

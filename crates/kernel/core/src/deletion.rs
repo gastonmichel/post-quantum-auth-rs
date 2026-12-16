@@ -268,7 +268,8 @@ impl CountedPlan {
     /// Returns `conflict` for a plan that is older than [`PLAN_LIFETIME`], for a time in the
     /// future, and for a number that is different.
     pub fn check(&self, current: &Self) -> Result<(), AuthError> {
-        let conflict = |detail: &'static str| AuthError::new(ErrorCode::Conflict).with_detail(detail);
+        let conflict =
+            |detail: &'static str| AuthError::new(ErrorCode::Conflict).with_detail(detail);
         if self.made_at > current.made_at {
             return Err(conflict("the time of the plan is in the future"));
         }
@@ -295,11 +296,7 @@ impl CountedPlan {
 /// # Errors
 ///
 /// The errors of [`Users::plan_purge`], [`CountedPlan::check`] and [`Users::purge`].
-pub async fn purge_user(
-    cx: &Cx<'_>,
-    user: UserId,
-    plan: &CountedPlan,
-) -> Result<(), AuthError> {
+pub async fn purge_user(cx: &Cx<'_>, user: UserId, plan: &CountedPlan) -> Result<(), AuthError> {
     let current = cx.auth().users().plan_purge(user).await?;
     plan.check(&CountedPlan::from(&current))?;
     let purged = purge_deleted(cx, user, None).await;

@@ -908,7 +908,7 @@ pub async fn get_session(cx: &Cx<'_>) -> Result<Reply<CurrentSession>, AuthError
 
 crate::described! {
     /// One session in the list of the sessions of the user (SES-6). It never contains the token.
-    #[derive(Debug, Serialize)]
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
     pub struct SessionSummary {
         /// The identifier.
         pub id: SessionId,
@@ -923,17 +923,17 @@ crate::described! {
         /// The methods of the session.
         pub methods: Vec<AuthMethod>,
         /// The truncated `User-Agent` text, if the kernel recorded it.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         pub user_agent: Option<String>,
         /// The client address, if the kernel recorded it.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         pub ip: Option<String>,
     }
 }
 
 crate::described! {
     /// The sessions of the user (SES-6).
-    #[derive(Debug, Serialize)]
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
     pub struct SessionList {
         /// The sessions.
         pub items: Vec<SessionSummary>,
@@ -947,17 +947,30 @@ crate::described! {
 /// Returns the error of a fresh-session requirement, or an internal error.
 pub async fn list_sessions(cx: &Cx<'_>) -> Result<Reply<SessionList>, AuthError> {
     let resolved = session_for(cx, Requirement::FreshSession)?;
+    let list = list_sessions_of(cx, resolved.user.id, Some(resolved.session.id)).await?;
+    Ok(Reply::new(list))
+}
+
+/// Lists the sessions of `user`, as the route of the user does (SES-6, ADM-4). `current` is the
+/// session of the request.
+///
+/// The function examines no permission. The admin feature calls it for an administrator.
+///
+/// # Errors
+///
+/// Returns an internal error if the store fails.
+pub async fn list_sessions_of(
+    cx: &Cx<'_>,
+    user: UserId,
+    current: Option<SessionId>,
+) -> Result<SessionList, AuthError> {
     let now = now(cx.auth())?;
-    let rows = cx
-        .auth()
-        .store()
-        .list_sessions(resolved.user.id, now)
-        .await?;
+    let rows = cx.auth().store().list_sessions(user, now).await?;
     let items = rows
         .into_iter()
         .map(|(session, methods)| SessionSummary {
             id: session.id,
-            current: session.id == resolved.session.id,
+            current: Some(session.id) == current,
             created_at: session.created_at,
             last_seen_at: session.last_seen_at,
             expires_at: session.expires_at(),
@@ -966,7 +979,7 @@ pub async fn list_sessions(cx: &Cx<'_>) -> Result<Reply<SessionList>, AuthError>
             ip: session.ip.map(|ip| ip.to_string()),
         })
         .collect();
-    Ok(Reply::new(SessionList { items }))
+    Ok(SessionList { items })
 }
 
 /// Revokes one session of the user by identifier: `DELETE /v1/sessions/{id}` (SES-6).

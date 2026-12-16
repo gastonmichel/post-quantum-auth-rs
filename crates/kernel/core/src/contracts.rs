@@ -15,10 +15,10 @@ use pqauth_types::{
 pub use crate::bearer::{
     API_KEY_PREFIX, ActiveKeys, Bearer, KeyAction, KeyOwner, KeyOwnerPolicy, active_key_count,
 };
+use crate::challenge::Challenge;
 use crate::context::Cx;
 use crate::deletion::CountedPlan;
 use crate::describe::{Describe, Schema};
-use crate::challenge::Challenge;
 use crate::error::{AuthError, ErrorCode};
 use crate::feature::{FeatureId, RawInput};
 use crate::keys::SigningKeyInfo;

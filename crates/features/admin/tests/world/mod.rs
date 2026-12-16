@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 use http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE};
 use http::{Method, Request, Response};
 use pqauth_access::RoleBuilder;
-use pqauth_admin::store::{AdminStore as _, StoredBan, StoredUser, Target, Written};
-use pqauth_admin::{AccessControl, AdminConfig, AdminFeature};
+use pqauth_admin::store::{AdminStore, StoredBan, StoredUser, Target, Written};
+use pqauth_admin::{AccessControl, AdminConfig, AdminFeature, AuthAdmin as _};
 use pqauth_api_keys::{ApiKeysConfig, ApiKeysFeature, PermissionSet};
 use pqauth_core::device::{DEVICE_COOKIE, DeviceStore as _, KnownDevice};
 use pqauth_core::events::{AuditEvent, EventKind};
@@ -23,7 +23,7 @@ use pqauth_core::session::{
     AuthMethod, MethodRecord, SESSION_COOKIE, Session, SessionRows, SessionStore as _, Strength,
 };
 use pqauth_core::user::{User, UserStore as _};
-use pqauth_core::{Auth, AuthBuilder, BaseUrl, WithStore};
+use pqauth_core::{Auth, AuthBuilder, BaseUrl, ErrorCode, WithStore};
 use pqauth_credentials::store::{CredentialStore as _, StoredPassword};
 use pqauth_credentials::{Credentials, CredentialsConfig};
 use pqauth_crypto::password::{self, Argon2Params};
@@ -31,12 +31,16 @@ use pqauth_crypto::token::{self, TokenKind};
 use pqauth_http::{AuthService, Buffered, ClientAddressSource, PeerAddress};
 use pqauth_oauth_client::store::{Identity, LinkGuard, OAuthClientStore as _};
 use pqauth_oauth_client::{GITHUB, OAuthClient, OAuthClientConfig, ProviderConfig};
+use pqauth_organizations::store::{OrganizationStore as _, StoredOrganization};
+use pqauth_organizations::{AuthOrganizations as _, OrganizationsConfig, OrganizationsFeature};
 use pqauth_passwordless::{Passwordless, PasswordlessConfig};
 use pqauth_testkit::{
     FakeEntropy, FakeHttpClient, MemoryEventSink, MemoryStore, TestPorts, fixtures, now_or_never,
 };
-use pqauth_two_factor::{TwoFactor, TwoFactorConfig};
-use pqauth_types::{DeviceId, Email, IdentityId, Secret, SessionId, Timestamp, UserId};
+use pqauth_two_factor::{TwoFactor, TwoFactorConfig, base32, totp};
+use pqauth_types::{
+    DeviceId, Email, IdentityId, OrganizationId, Secret, SessionId, Timestamp, UserId,
+};
 use serde_json::{Value, json};
 
 pub use racing::Racing;
@@ -53,14 +57,30 @@ const SMALL: Argon2Params = Argon2Params {
 pub const PASSWORD: &str = "correct horse battery staple";
 pub const REASON: &str = "a private note about spam";
 
-/// The global roles of the tests: `admin` with each permission, `support` with five user actions
-/// but not the address, and two small roles.
+/// The global roles of the tests: `admin` with each permission, `support` with the user actions of
+/// part 1 but not the address, `desk` with each action on a user and a session, and two small
+/// roles.
 pub fn roles() -> AccessControl {
     AccessControl::builder()
         .resources(pqauth_admin::ADMIN_RESOURCES)
         .role("admin", RoleBuilder::all)
         .role("support", |r| {
             r.allow("user", ["list", "get", "update", "ban", "set_role"])
+        })
+        .role("desk", |r| {
+            let user = [
+                "list",
+                "get",
+                "create",
+                "update",
+                "delete",
+                "restore",
+                "purge",
+                "ban",
+                "reset_password",
+                "reset_factors",
+            ];
+            r.allow("user", user).allow("session", ["list", "revoke"])
         })
         .role("identity", |r| r.allow("user", ["update", "set_email"]))
         .role("sessions", |r| r.allow("session", ["list"]))
@@ -75,6 +95,7 @@ pub struct World {
     pub events: MemoryEventSink,
     pub racing: Racing,
     sessions: Cell<u8>,
+    created: Cell<u8>,
 }
 
 fn answer(body: &Value) -> OutboundResponse {
@@ -126,6 +147,19 @@ impl World {
 
     /// Makes a world where the email code is a second factor of each user (TFA-6).
     pub fn with_codes(codes: bool, change: impl FnOnce(&mut AdminConfig)) -> Self {
+        Self::build(codes, change, |builder| builder)
+    }
+
+    /// Makes a world with a change of the builder, for example a hook or a listener.
+    pub fn with_builder(builder: impl FnOnce(Builder) -> Builder) -> Self {
+        Self::build(false, |_| {}, builder)
+    }
+
+    fn build(
+        codes: bool,
+        change: impl FnOnce(&mut AdminConfig),
+        builder: impl FnOnce(Builder) -> Builder,
+    ) -> Self {
         let mut config = AdminConfig::default();
         config.access = roles();
         change(&mut config);
@@ -142,8 +176,7 @@ impl World {
         let keys = ApiKeysConfig::with_fixed_permissions(scopes);
         let mut passwordless = PasswordlessConfig::default();
         passwordless.second_factor = codes || config.accept_email_code;
-        let auth = pqauth_testkit::builder(&ports)
-            .unwrap()
+        let auth = builder(pqauth_testkit::builder(&ports).unwrap())
             .entropy(FakeEntropy::with_seed(1))
             .event_sink(events.clone())
             .http_client(github())
@@ -163,7 +196,11 @@ impl World {
                 store.clone(),
             ))
             .feature(TwoFactor::new(TwoFactorConfig::default(), store.clone()))
-            .feature(ApiKeysFeature::new(keys, store))
+            .feature(ApiKeysFeature::new(keys, store.clone()))
+            .feature(OrganizationsFeature::new(
+                OrganizationsConfig::default(),
+                store,
+            ))
             .build()
             .unwrap();
         let service = AuthService::builder(auth.clone())
@@ -177,6 +214,7 @@ impl World {
             events,
             racing,
             sessions: Cell::new(0),
+            created: Cell::new(0),
         }
     }
 
@@ -258,6 +296,132 @@ impl World {
     pub fn delete(&self, user: UserId) {
         let deleted = self.ports.store.delete_user(user, self.now());
         assert_eq!(now_or_never(deleted).unwrap(), Ok(true));
+    }
+
+    /// Writes the organization of the tests with the owner `owner`.
+    pub fn organization(&self, owner: UserId) -> OrganizationId {
+        let row = StoredOrganization {
+            id: organization_id(),
+            name: String::from("Example"),
+            slug: String::from("example"),
+            logo_url: None,
+            created_at: self.now(),
+            updated_at: self.now(),
+        };
+        let written = self.ports.store.create_organization(&row, owner, 1);
+        assert!(now_or_never(written).unwrap().is_ok());
+        row.id
+    }
+
+    pub fn delete_organization(&self, organization: OrganizationId) {
+        let organizations = self.auth.organizations();
+        let _ = now_or_never(organizations.delete(organization)).unwrap();
+    }
+
+    pub fn restore(&self, user: UserId) {
+        let restored = self.ports.store.restore_user(user);
+        assert_eq!(now_or_never(restored).unwrap(), Ok(true));
+    }
+
+    /// Enrolls TOTP for `user`, with a new session of the user.
+    pub fn enroll(&self, user: UserId) {
+        let mut browser = self.session(user, Proof::One);
+        let start = browser.post(self, "/v1/two-factor/totp/enroll", &json!({}));
+        assert_eq!(start.status, 200, "{start:?}");
+        let code = self.totp(start.body["secret"].as_str().unwrap());
+        let body = json!({"code": code});
+        let done = browser.post(self, "/v1/two-factor/totp/confirm", &body);
+        assert_eq!(done.status, 200, "{done:?}");
+    }
+
+    /// Gives the TOTP code of the base32 text `secret` at this time.
+    pub fn totp(&self, secret: &str) -> String {
+        let seconds = u64::try_from(self.now().unix_micros() / 1_000_000).unwrap();
+        let key = base32::decode(secret).unwrap();
+        let code = totp::code(&key, totp::step_at(seconds), totp::DIGITS).unwrap();
+        code.expose_secret().clone()
+    }
+
+    /// Gives the active user with the address `email`.
+    pub fn owner_of(&self, email: &str) -> UserId {
+        self.find(email).expect("a user has the address")
+    }
+
+    /// Gives the active user with the address `email`, if there is one.
+    pub fn find(&self, email: &str) -> Option<UserId> {
+        let email = Email::new(email);
+        let found = AdminStore::find_user_id_by_email(&self.ports.store, &email);
+        now_or_never(found).unwrap().unwrap()
+    }
+
+    fn any(&self, user: UserId) -> Option<StoredUser> {
+        let found = self.ports.store.find_any_user(user, self.now());
+        now_or_never(found).unwrap().unwrap()
+    }
+
+    /// Brings the target of `route` into the state in which the route operates, and gives a
+    /// correct body.
+    pub fn ready(&self, route: &AdminRoute) -> Value {
+        let user = fixtures::user_id(2);
+        if self.any(user).is_none() {
+            self.user(2);
+        }
+        let deleted = self.any(user).unwrap().deleted_at.is_some();
+        match route.state {
+            State::Any => {}
+            State::Active if deleted => self.restore(user),
+            State::Deleted if !deleted => self.delete(user),
+            State::Banned => self.ban(user, None),
+            State::Enrolled if !self.has_factor(user) => self.enroll(user),
+            State::Organization => {
+                if self.any(fixtures::user_id(50)).is_none() {
+                    self.user(50);
+                }
+                let organizations = self.auth.organizations();
+                let plan = now_or_never(organizations.plan_purge(organization_id())).unwrap();
+                if plan.is_err_and(|error| error.code() == ErrorCode::NotFound) {
+                    self.organization(fixtures::user_id(50));
+                }
+                self.delete_organization(organization_id());
+            }
+            _ => {}
+        }
+        self.body(route)
+    }
+
+    fn has_factor(&self, user: UserId) -> bool {
+        let details = now_or_never(self.auth.admin().get(user)).unwrap();
+        details.unwrap().second_factor
+    }
+
+    /// Gives a correct body of `route` for the state of this moment.
+    pub fn body(&self, route: &AdminRoute) -> Value {
+        if route.permission == "create" {
+            let n = self.created.get();
+            self.created.set(n + 1);
+            return json!({"email": format!("new{n}@example.com")});
+        }
+        if !route.path.ends_with("/purge") {
+            return route.body.clone();
+        }
+        let plan = if route.state == State::Organization {
+            let organizations = self.auth.organizations();
+            let plan = now_or_never(organizations.plan_purge(organization_id())).unwrap();
+            plan.ok().map(|plan| {
+                let rows = plan.rows().iter();
+                let rows = rows.map(|row| json!({"table": row.table, "rows": row.rows}));
+                (plan.made_at(), rows.collect())
+            })
+        } else {
+            let plan = now_or_never(self.auth.users().plan_purge(fixtures::user_id(2))).unwrap();
+            plan.ok().map(|plan| {
+                let rows = plan.rows().iter();
+                let rows = rows.map(|row| json!({"table": row.table, "rows": row.rows}));
+                (plan.made_at(), rows.collect())
+            })
+        };
+        let (made_at, rows): (_, Vec<Value>) = plan.unwrap_or_else(|| (self.now(), Vec::new()));
+        json!({"made_at": made_at, "rows": rows})
     }
 
     /// Writes the user `n` with `roles`, and gives a browser with a fresh TOTP proof.
@@ -392,6 +556,7 @@ impl World {
                     | EventKind::UserChanged(_)
                     | EventKind::UserBanned(_)
                     | EventKind::UserUnbanned
+                    | EventKind::PasswordResetSent
             )
         });
         events
@@ -583,39 +748,190 @@ pub const REAUTHENTICATE: (u16, &str) = (403, "reauthentication_required");
 pub const DISABLED: (u16, &str) = (403, "account_disabled");
 pub const DONE: (u16, &str) = (204, "");
 
+/// The organization of the tests.
+pub fn organization_id() -> OrganizationId {
+    let micros = i64::try_from(fixtures::START.as_micros()).unwrap();
+    OrganizationId::new(Timestamp::from_unix_micros(micros).unwrap(), [77; 10]).unwrap()
+}
+
+/// The state of the target in which a route operates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    /// The route has no target, or it operates in each state.
+    Any,
+    /// An active user.
+    Active,
+    /// An active user with a ban.
+    Banned,
+    /// An active user with a second factor.
+    Enrolled,
+    /// A deleted user.
+    Deleted,
+    /// A deleted organization.
+    Organization,
+}
+
 /// One admin route.
 pub struct AdminRoute {
     pub method: Method,
     pub path: String,
-    /// A correct body.
+    /// A correct body. [`World::body`] gives the body of a purge and of a creation.
     pub body: Value,
+    /// The resource of the permission.
+    pub resource: &'static str,
+    /// The action of the permission.
     pub permission: &'static str,
     /// `true` for a route that changes state.
     pub changes: bool,
-    /// `true` for a route that names a user.
-    pub target: bool,
+    /// The identifier of the user or of the organization in the path, if there is one.
+    pub target: Option<String>,
+    pub state: State,
+    /// The status of a correct request.
+    pub status: u16,
 }
 
-/// Each admin route, with the user `user` as the target.
+/// Each admin route, with the user `user` as the target. The routes that write in a batch of the
+/// admin feature are the first routes that change an active user.
 pub fn routes(user: UserId) -> Vec<AdminRoute> {
     let one = user_path(user);
-    let route = |method, path: &str, body, permission, changes| AdminRoute {
-        method,
-        path: path.to_owned(),
-        body,
-        permission,
-        changes,
-        target: path.starts_with(&one),
+    let organization = format!("/v1/admin/organizations/{}", organization_id());
+    let route = |method, path: &str, body, permission: (&'static str, &'static str), state| {
+        let changes = method != Method::GET;
+        let target = if path.starts_with(&one) {
+            Some(user.to_string())
+        } else {
+            path.starts_with(&organization)
+                .then(|| organization_id().to_string())
+        };
+        let output = !changes || path.ends_with("/purge-plan") || permission.1 == "create";
+        AdminRoute {
+            method,
+            path: path.to_owned(),
+            body,
+            resource: permission.0,
+            permission: permission.1,
+            changes,
+            target,
+            state,
+            status: if output { 200 } else { 204 },
+        }
     };
-    let (roles, ban) = (format!("{one}/roles"), format!("{one}/ban"));
+    let of = |rest: &str| format!("{one}/{rest}");
+    let org = |rest: &str| format!("{organization}/{rest}");
     let none = || json!({});
+    let list = "/v1/admin/users";
+    let (name, reason) = (json!({"name": "New"}), json!({"reason": "r"}));
+    let (get, post, delete) = (Method::GET, Method::POST, Method::DELETE);
+    let user = |action| ("user", action);
     vec![
-        route(Method::GET, "/v1/admin/users", none(), "list", false),
-        route(Method::GET, "/v1/admin/users/count", none(), "list", false),
-        route(Method::GET, &one, none(), "get", false),
-        route(Method::PATCH, &one, json!({"name": "New"}), "update", true),
-        route(Method::PUT, &roles, json!({"roles": []}), "set_role", true),
-        route(Method::POST, &ban, json!({"reason": "r"}), "ban", true),
-        route(Method::DELETE, &ban, none(), "ban", true),
+        route(get.clone(), list, none(), user("list"), State::Any),
+        route(
+            get.clone(),
+            "/v1/admin/users/count",
+            none(),
+            user("list"),
+            State::Any,
+        ),
+        route(get.clone(), &one, none(), user("get"), State::Any),
+        route(Method::PATCH, &one, name, user("update"), State::Active),
+        route(
+            Method::PUT,
+            &of("roles"),
+            json!({"roles": []}),
+            user("set_role"),
+            State::Active,
+        ),
+        route(post.clone(), &of("ban"), reason, user("ban"), State::Active),
+        route(
+            delete.clone(),
+            &of("ban"),
+            none(),
+            user("ban"),
+            State::Banned,
+        ),
+        route(
+            post.clone(),
+            list,
+            json!({"email": "new@example.com"}),
+            user("create"),
+            State::Any,
+        ),
+        route(
+            post.clone(),
+            &of("password-reset"),
+            none(),
+            user("reset_password"),
+            State::Active,
+        ),
+        route(
+            delete.clone(),
+            &of("factors"),
+            none(),
+            user("reset_factors"),
+            State::Enrolled,
+        ),
+        route(
+            get,
+            &of("sessions"),
+            none(),
+            ("session", "list"),
+            State::Any,
+        ),
+        route(
+            delete.clone(),
+            &of("sessions"),
+            none(),
+            ("session", "revoke"),
+            State::Active,
+        ),
+        route(delete, &one, none(), user("delete"), State::Active),
+        route(
+            post.clone(),
+            &of("restore"),
+            none(),
+            user("restore"),
+            State::Deleted,
+        ),
+        route(
+            post.clone(),
+            &of("purge-plan"),
+            none(),
+            user("purge"),
+            State::Deleted,
+        ),
+        route(
+            post.clone(),
+            &of("purge"),
+            none(),
+            user("purge"),
+            State::Deleted,
+        ),
+        route(
+            post.clone(),
+            &org("restore"),
+            none(),
+            ("organization", "restore"),
+            State::Organization,
+        ),
+        route(
+            post.clone(),
+            &org("purge-plan"),
+            none(),
+            ("organization", "purge"),
+            State::Organization,
+        ),
+        route(
+            post,
+            &org("purge"),
+            none(),
+            ("organization", "purge"),
+            State::Organization,
+        ),
     ]
+}
+
+/// Gives `true` for a route that changes an active user.
+pub fn on_active_user(route: &AdminRoute) -> bool {
+    let active = matches!(route.state, State::Active | State::Banned | State::Enrolled);
+    route.changes && active
 }

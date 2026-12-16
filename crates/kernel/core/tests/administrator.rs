@@ -291,7 +291,9 @@ fn adm_4_plt_2_the_actions_of_an_administrator_on_a_user_have_the_administrator_
     let cx = world.resolve(request(&token)).unwrap();
     let action = Cx::administrator(&cx, admin);
     let before = sink.events().len();
-    now_or_never(remove_factors(&action, user)).unwrap().unwrap();
+    now_or_never(remove_factors(&action, user))
+        .unwrap()
+        .unwrap();
     now_or_never(delete_user(&action, user)).unwrap().unwrap();
     now_or_never(restore_user(&action, user)).unwrap().unwrap();
     now_or_never(delete_user(&action, user)).unwrap().unwrap();

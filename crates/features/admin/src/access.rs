@@ -164,6 +164,23 @@ impl Service {
         }
     }
 
+    /// Examines the roles of a new user (ADM-1, ADM-4). The administrator must have
+    /// `user:set_role` and each permission of `roles`. No role needs no permission.
+    pub(crate) fn examine_new_roles(&self, by: &By, roles: &[String]) -> Result<(), AuthError> {
+        let By::Administrator { roles: own, .. } = by else {
+            return Ok(());
+        };
+        if roles.is_empty() {
+            return Ok(());
+        }
+        self.need(by, "user:set_role")?;
+        if self.held(roles).is_subset(&self.held(own)) {
+            Ok(())
+        } else {
+            Err(denied())
+        }
+    }
+
     fn held(&self, roles: &[String]) -> PermissionSet {
         self.config.access.held_permissions(roles)
     }

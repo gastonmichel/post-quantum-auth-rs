@@ -72,7 +72,11 @@ fn token(link: &str) -> String {
     token.to_owned()
 }
 
-fn set_password(world: &World, token: &str, password: &str) -> http::Response<pqauth_http::Buffered> {
+fn set_password(
+    world: &World,
+    token: &str,
+    password: &str,
+) -> http::Response<pqauth_http::Buffered> {
     let body = serde_json::json!({"token": token, "password": password});
     Browser::default().post(world, RESET, &body.to_string())
 }
@@ -203,9 +207,10 @@ fn adm_4_a_change_of_the_address_or_a_deletion_at_the_same_time_stops_the_link()
         assert_eq!(code(send(&world, &ada)), Err(expected));
         assert!(world.messages().is_empty());
         let now = world.now();
-        let open = world.ports.store.challenges().into_iter().filter(|row| {
-            row.purpose == ChallengePurpose::PasswordReset && row.expires_at > now
-        });
+        let open =
+            world.ports.store.challenges().into_iter().filter(|row| {
+                row.purpose == ChallengePurpose::PasswordReset && row.expires_at > now
+            });
         assert_eq!(open.count(), 0);
     }
 }

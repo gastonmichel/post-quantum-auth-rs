@@ -4,9 +4,10 @@ use std::sync::Arc;
 
 use pqauth_core::contracts::{Contracts, FactorKind};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
-use pqauth_core::operation::{Effects, Operation, OperationId};
+use pqauth_core::operation::{Effects, Operation, OperationId, SessionEffect};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
+use pqauth_core::sessions::SessionList;
 use pqauth_core::{AuthError, ConfigProblem, ConfigWarning, Cx, ErrorCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -16,8 +17,9 @@ use crate::config::AdminConfig;
 use crate::store::AdminStore;
 use crate::support::internal;
 use crate::types::{
-    BanUserInput, ChangeUserInput, CountUsersInput, ListUsersInput, SetRolesInput, UserCount,
-    UserDetails, UserInput, UserList,
+    BanUserInput, ChangeUserInput, CountUsersInput, CreateUserInput, CreatedUser, ListUsersInput,
+    OrganizationInput, PlanOutput, PurgeInput, SetRolesInput, UserCount, UserDetails, UserInput,
+    UserList,
 };
 
 /// The store and the configuration of the feature. A clone shares them.
@@ -27,7 +29,7 @@ pub(crate) struct Service {
     pub(crate) config: Arc<AdminConfig>,
 }
 
-/// The admin feature (ADM-1, ADM-2).
+/// The admin feature (ADM-1, ADM-2, ADM-4).
 pub struct AdminFeature {
     service: Service,
 }
@@ -87,6 +89,54 @@ operation! {
     /// The operation of `DELETE /v1/admin/users/{id}/ban`.
     UnbanUser = "admin.unban_user": UserInput => ()
 }
+operation! {
+    /// The operation of `POST /v1/admin/users`.
+    CreateUser = "admin.create_user": CreateUserInput => CreatedUser
+}
+operation! {
+    /// The operation of `POST /v1/admin/users/{id}/password-reset`.
+    ResetPassword = "admin.reset_password": UserInput => ()
+}
+operation! {
+    /// The operation of `DELETE /v1/admin/users/{id}/factors`.
+    ResetFactors = "admin.reset_factors": UserInput => ()
+}
+operation! {
+    /// The operation of `GET /v1/admin/users/{id}/sessions`.
+    ListUserSessions = "admin.list_user_sessions": UserInput => SessionList
+}
+operation! {
+    /// The operation of `DELETE /v1/admin/users/{id}/sessions`.
+    RevokeUserSessions = "admin.revoke_user_sessions": UserInput => ()
+}
+operation! {
+    /// The operation of `DELETE /v1/admin/users/{id}`.
+    DeleteUser = "admin.delete_user": UserInput => ()
+}
+operation! {
+    /// The operation of `POST /v1/admin/users/{id}/restore`.
+    RestoreUser = "admin.restore_user": UserInput => ()
+}
+operation! {
+    /// The operation of `POST /v1/admin/users/{id}/purge-plan`.
+    PlanUserPurge = "admin.plan_user_purge": UserInput => PlanOutput
+}
+operation! {
+    /// The operation of `POST /v1/admin/users/{id}/purge`.
+    PurgeUser = "admin.purge_user": PurgeInput => ()
+}
+operation! {
+    /// The operation of `POST /v1/admin/organizations/{id}/restore`.
+    RestoreOrganization = "admin.restore_organization": OrganizationInput => ()
+}
+operation! {
+    /// The operation of `POST /v1/admin/organizations/{id}/purge-plan`.
+    PlanOrganizationPurge = "admin.plan_organization_purge": OrganizationInput => PlanOutput
+}
+operation! {
+    /// The operation of `POST /v1/admin/organizations/{id}/purge`.
+    PurgeOrganization = "admin.purge_organization": PurgeInput => ()
+}
 
 /// Gives what each operation must have (ADM-1). An operation that is not in the list has no
 /// access.
@@ -97,6 +147,16 @@ fn rule(op: OperationId) -> Option<Rule> {
         ChangeUser::ID => ("user:update", true),
         SetGlobalRoles::ID => ("user:set_role", true),
         BanUser::ID | UnbanUser::ID => ("user:ban", true),
+        CreateUser::ID => ("user:create", true),
+        ResetPassword::ID => ("user:reset_password", true),
+        ResetFactors::ID => ("user:reset_factors", true),
+        ListUserSessions::ID => ("session:list", false),
+        RevokeUserSessions::ID => ("session:revoke", true),
+        DeleteUser::ID => ("user:delete", true),
+        RestoreUser::ID => ("user:restore", true),
+        PlanUserPurge::ID | PurgeUser::ID => ("user:purge", true),
+        RestoreOrganization::ID => ("organization:restore", true),
+        PlanOrganizationPurge::ID | PurgeOrganization::ID => ("organization:purge", true),
         _ => return None,
     };
     Some(Rule {
@@ -126,7 +186,7 @@ const fn route(
     }
 }
 
-static ROUTES: [Route; 7] = [
+static ROUTES: [Route; 19] = [
     route(
         Method::Get,
         "/v1/admin/users",
@@ -236,6 +296,241 @@ static ROUTES: [Route; 7] = [
             )
         },
     ),
+    Route {
+        // ARC-7: the operation sends a message.
+        rate_class: RateClass::Send,
+        ..route(
+            Method::Post,
+            "/v1/admin/users",
+            CreateUser::ID,
+            InputSource::Json,
+            || {
+                OperationDoc::of::<CreateUser>(
+                    "Creates a user and sends the link to set a first password. The caller must have user:create, and also user:set_role to give roles.",
+                    &[
+                        ErrorCode::ReauthenticationRequired,
+                        ErrorCode::AccountDisabled,
+                        ErrorCode::MalformedRequest,
+                        ErrorCode::ValidationFailed,
+                        ErrorCode::AlreadyExists,
+                        ErrorCode::RateLimited,
+                        ErrorCode::HookUnavailable,
+                        ErrorCode::Unavailable,
+                        ErrorCode::Conflict,
+                    ],
+                )
+            },
+        )
+    },
+    Route {
+        // ARC-7: the operation sends a message.
+        rate_class: RateClass::Send,
+        ..route(
+            Method::Post,
+            "/v1/admin/users/{id}/password-reset",
+            ResetPassword::ID,
+            InputSource::Path,
+            || {
+                OperationDoc::of::<ResetPassword>(
+                    "Sends a link to set a password to a user. The caller must have user:reset_password.",
+                    &[
+                        ErrorCode::ReauthenticationRequired,
+                        ErrorCode::AccountDisabled,
+                        ErrorCode::MalformedRequest,
+                        ErrorCode::NotFound,
+                        ErrorCode::Conflict,
+                        ErrorCode::RateLimited,
+                        ErrorCode::Unavailable,
+                    ],
+                )
+            },
+        )
+    },
+    route(
+        Method::Delete,
+        "/v1/admin/users/{id}/factors",
+        ResetFactors::ID,
+        InputSource::Path,
+        || {
+            OperationDoc::of::<ResetFactors>(
+                "Removes the second factors of a user. The caller must have user:reset_factors.",
+                &[
+                    ErrorCode::ReauthenticationRequired,
+                    ErrorCode::AccountDisabled,
+                    ErrorCode::MalformedRequest,
+                    ErrorCode::NotFound,
+                    ErrorCode::Conflict,
+                    ErrorCode::Unavailable,
+                ],
+            )
+        },
+    ),
+    route(
+        Method::Get,
+        "/v1/admin/users/{id}/sessions",
+        ListUserSessions::ID,
+        InputSource::Path,
+        || {
+            OperationDoc::of::<ListUserSessions>(
+                "Lists the sessions of a user. The caller must have session:list.",
+                &[
+                    ErrorCode::ReauthenticationRequired,
+                    ErrorCode::MalformedRequest,
+                    ErrorCode::NotFound,
+                ],
+            )
+        },
+    ),
+    route(
+        Method::Delete,
+        "/v1/admin/users/{id}/sessions",
+        RevokeUserSessions::ID,
+        InputSource::Path,
+        || {
+            OperationDoc::of::<RevokeUserSessions>(
+                "Revokes the sessions of a user and ends the open sign-ins. The caller must have session:revoke.",
+                &[
+                    ErrorCode::ReauthenticationRequired,
+                    ErrorCode::AccountDisabled,
+                    ErrorCode::MalformedRequest,
+                    ErrorCode::NotFound,
+                ],
+            )
+        },
+    ),
+    route(
+        Method::Delete,
+        "/v1/admin/users/{id}",
+        DeleteUser::ID,
+        InputSource::Path,
+        || {
+            OperationDoc::of::<DeleteUser>(
+                "Deletes a user. A restore is possible. The caller must have user:delete.",
+                &[
+                    ErrorCode::ReauthenticationRequired,
+                    ErrorCode::AccountDisabled,
+                    ErrorCode::MalformedRequest,
+                    ErrorCode::NotFound,
+                    ErrorCode::Conflict,
+                    ErrorCode::HookUnavailable,
+                ],
+            )
+        },
+    ),
+    route(
+        Method::Post,
+        "/v1/admin/users/{id}/restore",
+        RestoreUser::ID,
+        InputSource::Path,
+        || {
+            OperationDoc::of::<RestoreUser>(
+                "Restores a deleted user. The caller must have user:restore.",
+                &[
+                    ErrorCode::ReauthenticationRequired,
+                    ErrorCode::AccountDisabled,
+                    ErrorCode::MalformedRequest,
+                    ErrorCode::NotFound,
+                    ErrorCode::Conflict,
+                ],
+            )
+        },
+    ),
+    route(
+        Method::Post,
+        "/v1/admin/users/{id}/purge-plan",
+        PlanUserPurge::ID,
+        InputSource::Path,
+        || {
+            OperationDoc::of::<PlanUserPurge>(
+                "Gives the number of rows that a purge of a deleted user removes. The caller must have user:purge.",
+                &[
+                    ErrorCode::ReauthenticationRequired,
+                    ErrorCode::AccountDisabled,
+                    ErrorCode::MalformedRequest,
+                    ErrorCode::NotFound,
+                    ErrorCode::Conflict,
+                ],
+            )
+        },
+    ),
+    route(
+        Method::Post,
+        "/v1/admin/users/{id}/purge",
+        PurgeUser::ID,
+        InputSource::Json,
+        || {
+            OperationDoc::of::<PurgeUser>(
+                "Removes a deleted user and all owned data with the plan of the plan route. No restore is possible. The caller must have user:purge.",
+                &[
+                    ErrorCode::ReauthenticationRequired,
+                    ErrorCode::AccountDisabled,
+                    ErrorCode::MalformedRequest,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::NotFound,
+                    ErrorCode::Conflict,
+                    ErrorCode::HookUnavailable,
+                ],
+            )
+        },
+    ),
+    route(
+        Method::Post,
+        "/v1/admin/organizations/{id}/restore",
+        RestoreOrganization::ID,
+        InputSource::Path,
+        || {
+            OperationDoc::of::<RestoreOrganization>(
+                "Restores a deleted organization. The caller must have organization:restore.",
+                &[
+                    ErrorCode::ReauthenticationRequired,
+                    ErrorCode::AccountDisabled,
+                    ErrorCode::MalformedRequest,
+                    ErrorCode::NotFound,
+                    ErrorCode::Conflict,
+                    ErrorCode::Unavailable,
+                ],
+            )
+        },
+    ),
+    route(
+        Method::Post,
+        "/v1/admin/organizations/{id}/purge-plan",
+        PlanOrganizationPurge::ID,
+        InputSource::Path,
+        || {
+            OperationDoc::of::<PlanOrganizationPurge>(
+                "Gives the number of rows that a purge of a deleted organization removes. The caller must have organization:purge.",
+                &[
+                    ErrorCode::ReauthenticationRequired,
+                    ErrorCode::AccountDisabled,
+                    ErrorCode::MalformedRequest,
+                    ErrorCode::NotFound,
+                    ErrorCode::Conflict,
+                    ErrorCode::Unavailable,
+                ],
+            )
+        },
+    ),
+    route(
+        Method::Post,
+        "/v1/admin/organizations/{id}/purge",
+        PurgeOrganization::ID,
+        InputSource::Json,
+        || {
+            OperationDoc::of::<PurgeOrganization>(
+                "Removes a deleted organization and all owned data with the plan of the plan route. No restore is possible. The caller must have organization:purge.",
+                &[
+                    ErrorCode::ReauthenticationRequired,
+                    ErrorCode::AccountDisabled,
+                    ErrorCode::MalformedRequest,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::NotFound,
+                    ErrorCode::Conflict,
+                    ErrorCode::Unavailable,
+                ],
+            )
+        },
+    ),
 ];
 
 /// The errors of a change with a JSON body.
@@ -310,6 +605,35 @@ impl AdminFeature {
             SetGlobalRoles::ID => reply(&service.set_roles(cx, by, decode(input)?).await?),
             BanUser::ID => reply(&service.ban_user(cx, by, decode(input)?).await?),
             UnbanUser::ID => reply(&service.unban_user(cx, by, &decode(input)?).await?),
+            CreateUser::ID => reply(&service.create_user(cx, by, decode(input)?).await?),
+            ResetPassword::ID => reply(&service.reset_password(cx, &by, &decode(input)?).await?),
+            ResetFactors::ID => reply(&service.reset_factors(cx, &by, &decode(input)?).await?),
+            ListUserSessions::ID => reply(&service.list_sessions(cx, &decode(input)?).await?),
+            RevokeUserSessions::ID => {
+                let own = service.revoke_sessions(cx, &by, &decode(input)?).await?;
+                let mut reply = reply(&())?;
+                if own {
+                    // SES-6: the session of the request is gone.
+                    reply.effects.session = SessionEffect::Clear;
+                }
+                Ok(reply)
+            }
+            DeleteUser::ID => reply(&service.delete_user(cx, &by, &decode(input)?).await?),
+            RestoreUser::ID => reply(&service.restore_user(cx, &by, &decode(input)?).await?),
+            PlanUserPurge::ID => reply(&service.plan_user_purge(cx, &by, &decode(input)?).await?),
+            PurgeUser::ID => reply(&service.purge_user(cx, &by, decode(input)?).await?),
+            RestoreOrganization::ID => {
+                let input = decode(input)?;
+                reply(&service.restore_organization(cx, &by, &input).await?)
+            }
+            PlanOrganizationPurge::ID => {
+                let input = decode(input)?;
+                reply(&service.plan_organization_purge(cx, &by, &input).await?)
+            }
+            PurgeOrganization::ID => {
+                let input = decode(input)?;
+                reply(&service.purge_organization(cx, &by, input).await?)
+            }
             _ => Err(AuthError::new(ErrorCode::NotFound)),
         }
     }

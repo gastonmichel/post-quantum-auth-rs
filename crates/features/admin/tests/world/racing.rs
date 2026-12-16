@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use pqauth_admin::store::{
-    AdminStore, StoredBan, StoredUser, Target, UserFilter, UserUpdate, Written,
+    AdminStore, NewAccount, StoredBan, StoredUser, Target, UserFilter, UserUpdate, Written,
 };
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
@@ -99,6 +99,10 @@ impl AdminStore for Racing {
             change(&self.store);
         }
         Box::pin(async move { found })
+    }
+    fn create_account<'a>(&'a self, new: NewAccount<'a>, at: Timestamp) -> Stored<'a, Written<()>> {
+        self.run_change();
+        self.store.create_account(new, at)
     }
     fn set_global_roles<'a>(
         &'a self,

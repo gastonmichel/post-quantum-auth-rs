@@ -139,7 +139,10 @@ fn adm_4_the_contract_restores_and_purges_an_organization_with_a_returned_plan()
     };
     let purge = |plan: &CountedPlan| run(contract.purge(&cx, id(&org), plan));
     assert_eq!(purge(&empty), Err(ErrorCode::Conflict));
-    assert_eq!(run(contract.restore(&cx, id(&org))), Err(ErrorCode::NotFound));
+    assert_eq!(
+        run(contract.restore(&cx, id(&org))),
+        Err(ErrorCode::NotFound)
+    );
     let delete = || run(world.auth.organizations().delete(id(&org)));
     assert_eq!(delete(), Ok(()));
     assert_eq!(run(contract.restore(&cx, id(&org))), Ok(()));

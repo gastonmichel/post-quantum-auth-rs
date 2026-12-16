@@ -433,14 +433,17 @@ fn adm_1_a_change_of_an_unknown_or_a_deleted_user_gives_not_found() {
     let (world, mut admin, _, user) = team();
     world.delete(user);
     for target in [user, fixtures::user_id(99)] {
-        for route in world::routes(target).into_iter().filter(|r| r.changes) {
+        for route in world::routes(target)
+            .into_iter()
+            .filter(world::on_active_user)
+        {
             let answer = admin.send(&world, &route.method, &route.path, &route.body);
             assert_eq!(answer.code(), NOT_FOUND, "{} {}", route.method, route.path);
         }
     }
     for route in world::routes(fixtures::user_id(1)) {
         let path = route.path.replace(&fixtures::user_id(1).to_string(), "x");
-        if route.changes {
+        if world::on_active_user(&route) {
             let answer = admin.send(&world, &route.method, &path, &route.body);
             assert_eq!(answer.code(), (400, "malformed_request"), "{path}");
         }
@@ -450,7 +453,11 @@ fn adm_1_a_change_of_an_unknown_or_a_deleted_user_gives_not_found() {
 /// Each change of the user `target` by `browser`: the name, the roles, the ban and its end.
 fn changes(world: &World, browser: &mut Browser, target: UserId) -> Vec<(u16, String)> {
     let mut answers = Vec::new();
-    for route in world::routes(target).into_iter().filter(|r| r.changes) {
+    for route in world::routes(target)
+        .into_iter()
+        .filter(world::on_active_user)
+        .take(4)
+    {
         let answer = browser.send(world, &route.method, &route.path, &route.body);
         answers.push((answer.status, answer.code().1.to_owned()));
     }
@@ -519,7 +526,7 @@ fn adm_1_the_batch_examines_the_roles_of_the_user_again() {
             .before_write(move |store| give(store, user, &["admin"], now));
         let route = world::routes(user)
             .into_iter()
-            .filter(|r| r.changes)
+            .filter(world::on_active_user)
             .nth(n)
             .unwrap();
         let body = if route.method == Method::PUT {
@@ -553,7 +560,7 @@ fn adm_1_the_batch_examines_the_roles_and_the_ban_of_the_administrator_again() {
             });
             let route = world::routes(user)
                 .into_iter()
-                .filter(|r| r.changes)
+                .filter(world::on_active_user)
                 .nth(n)
                 .unwrap();
             let body = if route.method == Method::PUT {

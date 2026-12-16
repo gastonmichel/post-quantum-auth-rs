@@ -70,7 +70,7 @@ fn filter(input: CountUsersInput) -> Result<UserFilter, AuthError> {
 }
 
 /// Examines a new name: 1 to 100 characters, not blank, and no control character (ADM-1).
-fn checked_name(name: String) -> Result<String, AuthError> {
+pub(crate) fn checked_name(name: String) -> Result<String, AuthError> {
     if name.trim().is_empty() {
         return Err(invalid("name", "required"));
     }
@@ -220,6 +220,17 @@ impl Service {
         Err(busy())
     }
 
+    /// Gives `roles` in alphabetical sequence with no duplicate. Each role must be in the
+    /// configuration (ADM-1).
+    pub(crate) fn checked_roles(&self, mut roles: Vec<String>) -> Result<Vec<String>, AuthError> {
+        roles.sort_unstable();
+        roles.dedup();
+        if self.config.access.grant_permissions(&roles).is_err() {
+            return Err(invalid("roles", "unknown"));
+        }
+        Ok(roles)
+    }
+
     /// Replaces the global roles of a user (ADM-1).
     pub(crate) async fn set_roles(
         &self,
@@ -228,12 +239,7 @@ impl Service {
         input: SetRolesInput,
     ) -> Result<(), AuthError> {
         let user = user_id(&input.id)?;
-        let mut roles = input.roles;
-        roles.sort_unstable();
-        roles.dedup();
-        if self.config.access.grant_permissions(&roles).is_err() {
-            return Err(invalid("roles", "unknown"));
-        }
+        let roles = self.checked_roles(input.roles)?;
         for _ in 0..ATTEMPTS {
             let found = self.active(cx, user).await?;
             self.examine(&by, &found, &roles, OwnAccount::Refused)?;

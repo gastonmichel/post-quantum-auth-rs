@@ -1,8 +1,9 @@
 //! Small helpers of the feature: the time and the errors. The kernel has the same helpers, but
 //! they are not public.
 
+use pqauth_core::mail::OutboundEmail;
 use pqauth_core::{Auth, AuthError, ErrorCode, FieldError};
-use pqauth_types::{Timestamp, UserId};
+use pqauth_types::{OrganizationId, Timestamp, UserId};
 
 pub(crate) fn internal() -> AuthError {
     AuthError::new(ErrorCode::Internal)
@@ -24,6 +25,29 @@ pub(crate) fn invalid(field: &'static str, code: &'static str) -> AuthError {
 pub(crate) fn user_id(text: &str) -> Result<UserId, AuthError> {
     text.parse()
         .map_err(|_| AuthError::new(ErrorCode::MalformedRequest))
+}
+
+/// Reads the identifier of an organization in a path (API-2).
+pub(crate) fn organization_id(text: &str) -> Result<OrganizationId, AuthError> {
+    text.parse()
+        .map_err(|_| AuthError::new(ErrorCode::MalformedRequest))
+}
+
+/// Sends `message` after the response, through the spawner (ARC-11).
+pub(crate) fn send_later(auth: &Auth, message: OutboundEmail) {
+    let auth = auth.clone();
+    auth.clone().spawner().spawn(Box::pin(async move {
+        // ARC-11: a message has no delivery guarantee.
+        let _ = send_now(&auth, &message).await;
+    }));
+}
+
+/// Sends `message`, and waits for the mailer. Gives `false` if the mailer failed.
+pub(crate) async fn send_now(auth: &Auth, message: &OutboundEmail) -> bool {
+    match auth.mailer() {
+        Some(mailer) => mailer.send(message).await.is_ok(),
+        None => false,
+    }
 }
 
 /// Gives the time of the clock port.

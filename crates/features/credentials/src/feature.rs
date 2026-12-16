@@ -16,10 +16,10 @@ use serde::de::DeserializeOwned;
 
 use crate::change::{ChangePassword, SetPassword, change_password, set_password};
 use crate::config::CredentialsConfig;
-use crate::links::AdministratorLinks;
 use crate::email_change::{
     ConfirmEmailChange, RequestEmailChange, confirm_email_change, request_email_change,
 };
+use crate::links::AdministratorLinks;
 use crate::reset::{
     CheckReset, RequestReset, ResetPassword, check_reset, request_reset, reset_password,
 };

@@ -246,9 +246,9 @@ fn adm_4_the_contract_adds_the_role_admin_to_an_account_that_exists() {
     assert_eq!(add("user2@example.com"), Ok(AddedAdministrator::Done));
     assert_eq!(world.admin_events().len(), 1);
     assert_eq!(world.admin_events()[0].actor, Actor::System);
-    assert_eq!(add("user3@example.com"), Ok(AddedAdministrator::NoAccount));
-    assert_eq!(add("nobody@example.com"), Ok(AddedAdministrator::NoAccount));
+    assert_eq!(add("user3@example.com"), Ok(AddedAdministrator::Deleted));
     assert_eq!(world.roles(deleted), [""; 0]);
+    assert_eq!(world.admin_events().len(), 1);
 }
 
 /// Writes `email` as the verified address of `user`, as a different request does.
@@ -282,9 +282,10 @@ fn adm_4_the_role_admin_does_not_go_to_a_user_who_lost_the_address() {
             assert_eq!(added, Ok(AddedAdministrator::Done));
             assert_eq!(world.roles(second), ["admin"]);
         } else {
-            assert_eq!(added, Ok(AddedAdministrator::NoAccount));
+            // No user has the address. Thus the command creates a user.
+            assert_eq!(added, Ok(AddedAdministrator::Created { link_sent: true }));
             assert_eq!(world.roles(second), [""; 0]);
-            assert_eq!(world.admin_events().len(), 0);
+            assert_eq!(world.roles(world.owner_of("user2@example.com")), ["admin"]);
         }
     }
 }
@@ -300,7 +301,7 @@ fn adm_4_a_change_of_the_address_after_the_search_gives_no_role() {
     let administrators = world.auth.contracts().administrators().unwrap();
     let cx = Cx::system(&world.auth);
     let added = run(administrators.add(&cx, &Email::new("user2@example.com")));
-    assert_eq!(added, Ok(AddedAdministrator::NoAccount));
+    assert_eq!(added, Ok(AddedAdministrator::Created { link_sent: true }));
     assert_eq!(world.roles(user), [""; 0]);
 }
 
