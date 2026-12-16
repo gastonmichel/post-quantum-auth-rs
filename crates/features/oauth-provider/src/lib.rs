@@ -1,7 +1,9 @@
 //! The `OAuth` 2.1 and `OpenID` Connect provider: the clients, the resources and their
-//! management (OAP-11), and the authorization requests and the consents (OAP-7).
+//! management (OAP-11), the authorization requests and the consents (OAP-7), and the token
+//! endpoint (OAP-12).
 //!
-//! The token endpoint is not in this version. Thus a client cannot exchange a code for a token.
+//! The userinfo endpoint, the discovery document, the introspection and the revocation endpoint
+//! are not in this version.
 //!
 //! # The setup
 //!
@@ -65,7 +67,38 @@
 //!
 //! A consent belongs to one user, one client and one resource. `GET /v1/oauth/consents` lists
 //! the consents of the user, and `DELETE /v1/oauth/consents/{id}` removes one. A first-party
-//! client has a consent only for `offline_access`.
+//! client has a consent only for `offline_access`. The removal also deletes the grants of the user
+//! and the client for the resource. Thus their refresh tokens and opaque access tokens stop.
+//!
+//! # The tokens
+//!
+//! `POST /oauth2/token` has three grants: `authorization_code`, `refresh_token` and
+//! `client_credentials`. The body is a form, and the errors have the form of RFC 6749. The client
+//! authenticates with the method of its registration. The endpoint reads no cookie and no session.
+//!
+//! - An access token is a JWT for 5 minutes by default. A resource server verifies it with
+//!   `pqauth-jose`, with the type `at+jwt` and its own identifier as the audience.
+//! - If the client or the resource has the format `opaque`, the token is a random text with the
+//!   prefix `pqa_`. A token for the issuer is always opaque.
+//! - With `openid`, the client also gets an ID token. It is a JWT with the type `JWT`, and its
+//!   audience is the client.
+//! - A client with the refresh grant gets a refresh token. Each use gives a new one. A client can
+//!   repeat a request one time in 10 seconds, for example after a network error.
+//!
+//! Without `offline_access`, a refresh token stops with the session of the user. With it, the
+//! token lives 30 days from its issue, and the grant has a limit of 90 days.
+//!
+//! # The revocation
+//!
+//! These events revoke all grants of a user: a change or a reset of the password, a deletion, a
+//! ban, and a deny of a sign-in. The application can do the same with
+//! [`OAuthProvider::revoke_user_grants`]. A JWT access token operates until its expiry.
+//!
+//! A client that uses an old refresh token again revokes the grant, because two persons can have
+//! the token. The audit log then has the event `refresh_token_reused`. Such an event can show a
+//! stolen token. It can also show a client that does not store the new token.
+//!
+//! The maintenance call deletes the expired tokens and the grants that ended.
 //!
 //! # Who manages the clients and the resources
 //!
@@ -97,6 +130,7 @@
 )]
 
 mod api;
+mod authenticate;
 mod authorize;
 mod clients;
 mod config;
@@ -105,10 +139,13 @@ mod feature;
 mod flow;
 mod grants;
 mod interaction;
+mod issue;
 mod page;
 mod resources;
+mod revocation;
 pub mod store;
 mod support;
+mod token;
 mod types;
 #[doc(hidden)]
 pub mod uri;
@@ -123,12 +160,13 @@ pub use feature::{
     Authorize, AuthorizeForm, ChangeClient, ChangeResource, ContinueRequest, CreateClient,
     CreateResource, DecideRequest, DeleteClient, DeleteConsent, DeleteResource, GetClient,
     GetRequest, GetResource, ListClients, ListConsents, ListResources, OAuthProviderFeature,
-    RotateClientSecret,
+    RotateClientSecret, Token,
 };
 pub use store::{ClientAuthMethod, ConsentPolicy, GrantType, SubjectType, TokenFormat};
 pub use types::{
     AuthorizeInput, Change, ChangeClientInput, ChangeResourceInput, ClientList, ClientOutput,
     ClientSecret, ConsentList, ConsentOutput, CreateClientInput, CreateResourceInput,
     CreatedClient, DecisionInput, Given, IdInput, InteractionOutput, InteractionStatus, Limit,
-    ListInput, Param, RedirectUrl, RequestOutput, ResourceList, ResourceOutput, RotatedSecret,
+    ListInput, OAuthTokenInput, OAuthTokenOutput, Param, RedirectUrl, RequestOutput, ResourceList,
+    ResourceOutput, RotatedSecret,
 };

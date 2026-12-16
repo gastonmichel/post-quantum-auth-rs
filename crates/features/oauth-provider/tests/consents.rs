@@ -158,6 +158,7 @@ fn second_client(world: &World, first: &Client) -> Client {
     let body = with(confidential(), "scopes", json!(["openid"]));
     let (path, created) = first.admin.client(world, &body);
     Client {
+        secret: String::new(),
         id: created["client"]["client_id"].as_str().unwrap().to_owned(),
         path,
         resource: first.resource.clone(),

@@ -40,6 +40,8 @@ pub struct Client {
     pub path: String,
     pub resource: String,
     pub resource_path: String,
+    /// The secret. It is empty for a public client.
+    pub secret: String,
     pub admin: Browser,
 }
 
@@ -61,6 +63,10 @@ impl World {
         let (path, created) = admin.client(self, &body);
         Client {
             id: created["client"]["client_id"].as_str().unwrap().to_owned(),
+            secret: created["client_secret"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
             path,
             resource,
             resource_path,
@@ -267,7 +273,7 @@ impl Visitor {
         *self.session.borrow_mut() = Some(secret.expose_secret().to_owned());
     }
 
-    fn send(&self, world: &World, mut request: Request<Buffered>) -> Response<Buffered> {
+    pub fn send(&self, world: &World, mut request: Request<Buffered>) -> Response<Buffered> {
         let mut jar = Vec::new();
         if let Some(token) = &*self.session.borrow() {
             jar.push(format!("{SESSION_COOKIE}={token}"));
