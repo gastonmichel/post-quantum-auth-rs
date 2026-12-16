@@ -38,6 +38,10 @@ pub enum Change<T> {
 
 impl<T> Change<T> {
     /// Gives the new value of the field, or `None` if the value stays.
+    #[expect(
+        clippy::option_option,
+        reason = "the store function takes this form: keep, remove or write"
+    )]
     fn given(self) -> Option<Option<T>> {
         match self {
             Self::Keep => None,
