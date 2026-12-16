@@ -26,9 +26,8 @@ pub enum CliError {
     NoSigningKeys,
     /// The command needs the admin feature, but the application does not have it (ADM-4).
     NoAdministrators,
-    /// The command cannot create an account in this release. The value is its name. No account
-    /// has the address of the command `admin create` (ADM-4).
-    NotAvailable(&'static str),
+    /// A deleted account has the address of the command `admin create` (ADM-4).
+    AccountDeleted,
     /// The account with the address of the command `admin create` did not verify it (ADM-4).
     AddressNotVerified,
     /// The kernel failed.
@@ -53,10 +52,9 @@ impl fmt::Display for CliError {
             Self::NoAdministrators => f.write_str(
                 "the auth command is not available: the application has no admin feature",
             ),
-            Self::NotAvailable(name) => write!(
-                f,
-                "no account has this address, and the auth command {name} cannot create an \
-                 account: this function is not available in this release"
+            Self::AccountDeleted => f.write_str(
+                "a deleted account has this address: the command wrote nothing. Restore the \
+                 account, or purge it, and run the command again",
             ),
             Self::AddressNotVerified => f.write_str(
                 "an account has this address, but the address is not verified: the command wrote \
@@ -248,7 +246,23 @@ pub async fn run_with(
                     writeln!(out, "the account has the role admin")?;
                     Ok(())
                 }
-                AddedAdministrator::NoAccount => Err(CliError::NotAvailable("admin create")),
+                AddedAdministrator::Created { link_sent: true } => {
+                    writeln!(
+                        out,
+                        "created the account with the role admin, and sent the link to set a \
+                         password"
+                    )?;
+                    Ok(())
+                }
+                AddedAdministrator::Created { link_sent: false } => {
+                    writeln!(
+                        out,
+                        "created the account with the role admin, but no message was sent: the \
+                         application has no credentials feature, or its mailer failed"
+                    )?;
+                    Ok(())
+                }
+                AddedAdministrator::Deleted => Err(CliError::AccountDeleted),
                 AddedAdministrator::NotVerified => Err(CliError::AddressNotVerified),
             }
         }

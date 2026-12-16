@@ -37,7 +37,7 @@ pub enum Command {
     /// `auth keys revoke <kid>`: revoke a signing key in an emergency (TOK-2).
     RevokeSigningKey(KeyId),
     /// `auth admin create <email>`: give the role `admin` to the account with this address
-    /// (ADM-4). This release does not create an account.
+    /// (ADM-4). If no account has the address, create one and send the link to set a password.
     CreateAdministrator(AccountEmail),
 }
 

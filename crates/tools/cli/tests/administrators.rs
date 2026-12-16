@@ -6,10 +6,13 @@
     clippy::indexing_slicing
 )]
 
-use pqauth_admin::{AdminConfig, AdminFeature, AuthAdmin as _};
+use pqauth_admin::{AdminConfig, AdminFeature, AuthAdmin as _, UserQuery};
 use pqauth_cli::{CliError, Command};
 use pqauth_core::Auth;
+use pqauth_core::mail::OutboundEmail;
 use pqauth_core::user::{User, UserStore as _};
+use pqauth_core::users::SignUpMode;
+use pqauth_credentials::{Credentials, CredentialsConfig};
 use pqauth_testkit::{TestPorts, builder, fixtures, now_or_never};
 use pqauth_types::{Email, Timestamp, UserId};
 
@@ -80,18 +83,70 @@ fn adm_4_admin_create_refuses_an_address_that_is_not_verified() {
 }
 
 #[test]
-fn plt_3_adm_4_admin_create_for_an_unknown_address_is_not_available_yet() {
+fn plt_3_adm_4_admin_create_for_an_unknown_address_creates_the_user() {
     let ports = TestPorts::new();
-    let (auth, user, _) = auth(&ports);
-    let error = create(&auth, "unknown@example.com").unwrap_err();
-    assert!(
-        matches!(error, CliError::NotAvailable("admin create")),
-        "{error:?}"
-    );
-    let text = error.to_string();
-    assert!(text.contains("not available"), "{text}");
-    assert!(text.contains("no account has this address"), "{text}");
+    // The test has no credentials feature. Thus the output must say that no message was sent.
+    let (auth, _, _) = auth(&ports);
+    let text = create(&auth, "unknown@example.com").unwrap();
+    assert!(text.contains("created the account"), "{text}");
+    assert!(text.contains("no message was sent"), "{text}");
     assert!(!text.contains("unknown@example.com"), "{text}");
+    assert_eq!(administrators(&auth), 1);
+    assert_eq!(ports.outbox.messages().len(), 0);
+}
+
+#[test]
+fn adm_4_arc_13_admin_create_sends_the_link_also_with_a_closed_sign_up_mode() {
+    let ports = TestPorts::new();
+    let mut config = AdminConfig::default();
+    config.require_second_factor = false;
+    let auth = builder(&ports)
+        .unwrap()
+        .sign_up_mode(SignUpMode::Closed)
+        .no_breach_check()
+        .feature(AdminFeature::new(config, ports.store.clone()))
+        .feature(Credentials::new(
+            CredentialsConfig::default(),
+            ports.store.clone(),
+        ))
+        .build()
+        .unwrap();
+    let text = create(&auth, "first@example.com").unwrap();
+    assert!(text.contains("sent the link"), "{text}");
+    assert!(!text.contains("no message"), "{text}");
+    assert_eq!(administrators(&auth), 1);
+    // The command waits for the mailer. No task stays for a process that stops.
+    let messages = ports.outbox.messages();
+    let [OutboundEmail::SetPasswordInvitation(mail)] = messages.as_slice() else {
+        panic!("{messages:?}");
+    };
+    assert_eq!(mail.to.as_str(), "first@example.com");
+    let (_, token) = mail.link.split_once("?token=").unwrap();
+    assert!(!text.contains(token));
+}
+
+/// Gives the count of the users with the role `admin`.
+fn administrators(auth: &Auth) -> u64 {
+    let query = UserQuery {
+        role: Some(String::from("admin")),
+        ..UserQuery::default()
+    };
+    now_or_never(auth.admin().count(&query)).unwrap().unwrap()
+}
+
+#[test]
+fn adm_4_admin_create_refuses_the_address_of_a_deleted_account() {
+    let ports = TestPorts::new();
+    let (auth, user, email) = auth(&ports);
+    now_or_never(auth.users().delete(user)).unwrap().unwrap();
+    let error = create(&auth, email.as_str()).unwrap_err();
+    assert!(matches!(error, CliError::AccountDeleted), "{error:?}");
+    let text = error.to_string();
+    assert!(
+        text.contains("a deleted account has this address"),
+        "{text}"
+    );
+    assert!(!text.contains("ada@example.com"), "{text}");
     let shown = now_or_never(auth.admin().get(user)).unwrap().unwrap();
     assert_eq!(shown.user.roles, Vec::<String>::new());
 }
