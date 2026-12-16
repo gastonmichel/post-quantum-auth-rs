@@ -365,17 +365,18 @@ Router::new()
     <li>For a user with no password, the reset route sends the link to set a first password. Thus an administrator can send an invitation again after its expiry time.</li>
     <li>A user can have an address that is not verified and also a method to sign in. For this user, the reset route gives <code>conflict</code>. The owner of the mailbox and the person who uses the account can be two persons.</li>
     <li>For a user with no address, the reset route gives <code>conflict</code>.</li>
+    <li>The address can change while the server makes a link. Thus the server reads the address again after it writes the challenge. If the address is different, the server ends the link and sends no message. This rule applies to each link that a completed reset can use, also if the user asked for it.</li>
     <li>The message counts on the limit of the recipient (<a href="../05-architecture.html#ARC-7">ARC-7</a>). Over the limit, the route gives <code>rate_limited</code>. The creation of a user examines this limit before it writes.</li>
     <li>With no mailer, the two routes give <code>unavailable</code> and write nothing.</li>
   </ul>
-  <p><strong>The creation of a user</strong> (decided on 2026-12-16). One batch writes the user, the global roles and the challenge of the link. The <code>user_creating</code> hook runs before it. The answer has the identifier of the user. With roles, the server also emits <code>global_roles_changed</code>.</p>
+  <p><strong>The creation of a user</strong> (decided on 2026-12-16). One batch writes the user, the global roles and the challenge of the link. The <code>user_creating</code> hook runs before it. If an account has the address, also a deleted account, the server answers before the limit and the hook. The answer has the identifier of the user. With roles, the server also emits <code>global_roles_changed</code>.</p>
   <p>For a user who must not have a password, the request has the field <code>send_link</code> with the value <code>false</code>. This user signs in with an email link or a provider.</p>
   <p><strong>The other actions on a user</strong> (decided on 2026-12-16):</p>
   <ul>
     <li>Each of these actions follows the rule for the roles of the two users (<a href="#ADM-1">ADM-1</a>). They are the factor reset, the reset link, the revocation of sessions, the deletion, the restore and the purge. For a deleted user, the roles that the user had count.</li>
     <li>The batches of these actions belong to the kernel or to other features. Thus the server examines the roles immediately before the action, and the batch does not examine them again. A role change at that moment has the same result as a change after the action.</li>
     <li>Administrators can revoke their own sessions, but they cannot reset their own factors, and cannot delete, restore or purge their own account. The answer is <code>conflict</code>.</li>
-    <li>The revocation ends all sessions and each open sign-in of the user. The known devices stay. The factor reset does not end the sessions (<a href="two-factor.html#TFA-4">TFA-4</a>).</li>
+    <li>The revocation ends all sessions and each open sign-in of the user. The known devices stay. The server also emits <code>user_sessions_revoked</code> with the user as the subject, also if the user had no session. The factor reset does not end the sessions (<a href="two-factor.html#TFA-4">TFA-4</a>).</li>
     <li>The list of sessions has the data that a user sees for the own sessions (<a href="sessions.html#SES-6">SES-6</a>).</li>
     <li>The actor of each event is the administrator. The hooks of a deletion and a purge run as for a server-side call.</li>
   </ul>
