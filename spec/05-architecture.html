@@ -294,7 +294,7 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
   <ul>
     <li>An address that the provider did not verify gives <code>sign_up_not_permitted</code>.</li>
     <li>For an email link, the setting <code>allow_sign_up</code> must also be on (<a href="features/passwordless.html#PWL-3">PWL-3</a>). Without an open invitation, the server sends no message, and the answer is the same 202.</li>
-    <li>The server examines the invitation again when it creates the account.</li>
+    <li>The server examines the invitation again when it creates the account. It does this before the <code>user_creating</code> hook. An invitation that stops during the hook, or during the write, still gives an account (decided on 2026-12-16). The person is then not a member of the organization. The hook has a time limit (<a href="#ARC-8">ARC-8</a>), thus this time is short.</li>
     <li>Password sign-up always has the token in this mode.</li>
     <li>If the application does not enable the organizations feature, no invitation exists. The builder then gives a warning for this mode, because only the server-side API can create an account.</li>
   </ul>
