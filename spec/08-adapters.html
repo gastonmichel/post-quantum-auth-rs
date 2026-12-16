@@ -59,6 +59,7 @@ where
   <p>Some security checks must always run (origin validation, rate limits, size limits). These checks stay in the service. They also work when these layers are not installed.</p>
   <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 <p>Decided on 2026-12-14: the CORS layer uses the trust rule of the service (<a href="06-http-api.html#API-5">API-5</a>). Thus, if the application trusts the subdomains of a domain, the CORS layer also permits these subdomains. The layer always sends the origin of the request, and it does not send <code>*</code>.</p>
+<p>The layer exposes only the response header <code>Retry-After</code>. Thus a page on a trusted origin can read it (<a href="06-http-api.html#API-3">API-3</a>, 2026-12-16). This is a detail of the implementation that you did not decide.</p>
   <p>Decided on 2026-12-14: the outer body limit gives the same response as the service. A request body that is larger than the limit gets status <code>413</code> with the problem document of the service. This rule also applies to a body that has no <code>Content-Length</code> header. The sensitive headers layer also marks the <code>X-Pqauth-Challenge</code> header.</p>
   </article>
 

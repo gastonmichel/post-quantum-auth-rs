@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::describe::{Describe, Schema};
+use crate::describe::{Describe, Schema, SchemaField};
 use crate::error::ErrorCode;
 use crate::operation::{Operation, OperationId};
 
@@ -135,6 +135,21 @@ impl OperationDoc {
     #[must_use]
     pub fn issues_session(mut self) -> Self {
         self.issues_session = true;
+        self
+    }
+
+    /// Adds the optional field `name` to the input. Use it for a field that the type of the input
+    /// does not have, because the kernel gives the complete body to a contract (ARC-5).
+    ///
+    /// It has no effect on an input that is not an object.
+    #[must_use]
+    pub fn optional_input_field(mut self, name: &'static str, schema: Schema) -> Self {
+        if let Schema::Object { fields, .. } = &mut self.input {
+            fields.push(SchemaField {
+                name,
+                schema: Schema::Optional(Box::new(schema)),
+            });
+        }
         self
     }
 
