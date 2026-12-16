@@ -293,6 +293,12 @@
   <ul>
     <li>SQLite has no server. A test uses a database in memory, and the build check uses a file that the xtask makes.</li>
     <li>D1 uses the local Workers runtime, which is a Node package and not a container.</li>
+    <li><code>cargo xtask test-workers</code> builds the test Worker of <code>crates/tools/worker-tests</code>, starts the runtime, runs the tests and stops the runtime. An argument selects the tests that have this text in their name.</li>
+    <li>The command uses miniflare and workerd from the <code>wrangler</code> package. It does not run <code>wrangler</code>, because that command sends telemetry and looks for a new version.</li>
+    <li><code>worker-build</code> downloads <code>wasm-bindgen</code>, <code>wasm-opt</code> and <code>esbuild</code> if their variables do not name a file. The shells of the flake set the three variables. The command refuses to start if one of them is not correct.</li>
+    <li>The runtime listens on a free port of <code>127.0.0.1</code>, and each test has its own database. Each run has its own directory. Thus two runs at the same time do not collide.</li>
+    <li>The runtime stops when its standard input closes. Thus it also stops when a signal kills the xtask. In this condition, the directory of the run stays.</li>
+    <li>The CI job runs the command with <code>scripts/no-network.sh</code>, in a network namespace that has only a loopback interface. Thus a download or telemetry is not possible.</li>
     <li>In milestone 2, MySQL and the Redis reference server use the same procedure: the xtask starts their binaries with a Unix socket. We did not examine these binaries.</li>
   </ul>
   <p><strong>The conformance job</strong> (you decided this on 2026-12-16, after we read the source of the suite). A scheduled job runs the suite. The job is not a check of a pull request.</p>
