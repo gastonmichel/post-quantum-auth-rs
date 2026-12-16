@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Revokes all grants of a user (OAP-12). The user can be deleted.\n-- Parameters: ? the time now, ? the user.\nUPDATE pqauth_oauth_grants SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "b866089b08306251edd11e60a48ff70443bab9ae8626f7ec10adb14a594cda1a"
+}

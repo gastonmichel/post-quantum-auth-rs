@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes a batch of grants that cannot issue a token again (STO-9, OAP-12). Such a grant was\n-- revoked at the limit or earlier, or it is older than the limit and has no token.\n-- Parameters: ? the limit of the time, ? the same time, ? the maximum count.\nDELETE FROM pqauth_oauth_grants\nWHERE id IN (\n    SELECT g.id\n    FROM pqauth_oauth_grants AS g\n    WHERE g.created_at <= ?\n        AND (\n            g.revoked_at <= ?\n            OR (\n                NOT EXISTS (\n                    SELECT 1 FROM pqauth_oauth_refresh_tokens AS r WHERE r.grant_id = g.id\n                )\n                AND NOT EXISTS (\n                    SELECT 1 FROM pqauth_oauth_access_tokens AS a WHERE a.grant_id = g.id\n                )\n            )\n        )\n    LIMIT ?\n)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "797ee95d62ad83201e7427f7f2635f58d3706d1076eba9d1e610a625b7288549"
+}

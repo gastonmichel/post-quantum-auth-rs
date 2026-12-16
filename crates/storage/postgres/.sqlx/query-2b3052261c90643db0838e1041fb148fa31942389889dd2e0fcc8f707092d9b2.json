@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Marks the one repeated request of a refresh token in the grace window (OAP-2, OAP-12, ARC-6).\n-- It changes no row if the window ended, after a repeated request, or if a client used the\n-- successor.\n-- Parameters: $1 the digest of the token, $2 the grant, $3 the time now, $4 the first use must be\n-- after this time, $5 the digest of the successor.\nUPDATE pqauth_oauth_refresh_tokens\nSET repeated_at = $3\nWHERE digest = $1 AND grant_id = $2 AND used_at > $4 AND repeated_at IS NULL\n    AND EXISTS (\n        SELECT 1 FROM pqauth_oauth_refresh_tokens AS n\n        WHERE n.digest = $5 AND n.grant_id = $2 AND n.used_at IS NULL\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2b3052261c90643db0838e1041fb148fa31942389889dd2e0fcc8f707092d9b2"
+}

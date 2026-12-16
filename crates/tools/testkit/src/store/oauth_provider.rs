@@ -6,14 +6,16 @@ use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_oauth_provider::store::{
-    Approval, Approved, AuthorizationCode, AuthorizationRequest, ListedConsent, OAuthProviderStore,
-    StoredClient, StoredConsent, StoredResource, Written,
+    Approval, Approved, AuthorizationCode, AuthorizationRequest, Exchange, ListedConsent,
+    LiveAccessToken, NewAccessToken, OAuthProviderStore, Refresh, StoredClient, StoredConsent,
+    StoredGrant, StoredRefreshToken, StoredResource, Written,
 };
 use pqauth_types::{
-    ChallengeId, OAuthClientId, OAuthConsentId, OAuthResourceId, Timestamp, UserId,
+    ChallengeId, OAuthClientId, OAuthConsentId, OAuthGrantId, OAuthResourceId, Timestamp, UserId,
 };
 
 use super::oauth_authorization::Rows;
+use super::oauth_token;
 use super::{MemoryStore, ready};
 
 /// A row of `pqauth_oauth_clients` with its lists.
@@ -30,6 +32,8 @@ pub(super) struct Tables {
     resources: BTreeMap<OAuthResourceId, StoredResource>,
     /// The requests, the codes and the consents (OAP-7).
     pub(super) authorizations: Rows,
+    /// The grants and their tokens (OAP-12).
+    pub(super) tokens: oauth_token::Rows,
 }
 
 impl Tables {
@@ -196,6 +200,7 @@ impl OAuthProviderStore for MemoryStore {
     fn delete_client(&self, id: OAuthClientId) -> BoxFuture<'_, Result<bool, StoreError>> {
         let tables = &mut self.lock().oauth_provider;
         tables.authorizations.delete_client(id);
+        tables.tokens.delete_client(id);
         ready(Ok(tables.clients.remove(&id).is_some()))
     }
 
@@ -257,6 +262,7 @@ impl OAuthProviderStore for MemoryStore {
             row.client.resources.retain(|resource| *resource != id);
         }
         tables.authorizations.delete_resource(id);
+        tables.tokens.delete_resource(id);
         ready(Ok(tables.resources.remove(&id).is_some()))
     }
 
@@ -323,5 +329,101 @@ impl OAuthProviderStore for MemoryStore {
         id: OAuthConsentId,
     ) -> BoxFuture<'_, Result<Option<StoredConsent>, StoreError>> {
         ready(Ok(self.lock().remove_consent(user, id)))
+    }
+
+    fn exchange_code<'a>(
+        &'a self,
+        exchange: Exchange<'a>,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        ready(self.lock().exchange_code(exchange))
+    }
+
+    fn find_refresh_token<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<(StoredRefreshToken, StoredGrant)>, StoreError>> {
+        ready(Ok(self.lock().find_refresh_token(digest)))
+    }
+
+    fn refresh_grant<'a>(
+        &'a self,
+        refresh: Refresh<'a>,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        ready(self.lock().refresh_grant(refresh))
+    }
+
+    fn create_client_token<'a>(
+        &'a self,
+        client: &'a StoredClient,
+        resource: &'a StoredResource,
+        token: &'a NewAccessToken,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        ready(self.lock().create_client_token(client, resource, token))
+    }
+
+    fn find_access_token<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<LiveAccessToken>, StoreError>> {
+        ready(Ok(self.lock().find_access_token(digest, now)))
+    }
+
+    fn revoke_grant(
+        &self,
+        id: OAuthGrantId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        ready(Ok(self.lock().revoke_grant(id, now)))
+    }
+
+    fn revoke_code_grant(
+        &self,
+        code: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        ready(Ok(self.lock().revoke_code_grant(code, now)))
+    }
+
+    fn revoke_user_grants(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        ready(Ok(self.lock().revoke_user_grants(user, now)))
+    }
+
+    fn delete_expired_access_tokens(
+        &self,
+        before: Timestamp,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        ready(Ok(self.lock().delete_expired_access_tokens(before, limit)))
+    }
+
+    fn delete_expired_refresh_tokens(
+        &self,
+        before: Timestamp,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        ready(Ok(self.lock().delete_expired_refresh_tokens(before, limit)))
+    }
+
+    fn delete_ended_grants(
+        &self,
+        before: Timestamp,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        ready(Ok(self.lock().delete_ended_grants(before, limit)))
+    }
+
+    fn count_successor_key_version(
+        &self,
+        version: u32,
+        used_after: Timestamp,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        ready(Ok(self
+            .lock()
+            .count_successor_key_version(version, used_after)))
     }
 }

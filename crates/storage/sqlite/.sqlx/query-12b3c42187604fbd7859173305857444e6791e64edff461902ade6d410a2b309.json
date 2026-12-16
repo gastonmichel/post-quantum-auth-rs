@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds a grant that is not revoked (OAP-12). The transaction has the write lock.\n-- Parameters: ? the grant.\nSELECT id FROM pqauth_oauth_grants WHERE id = ? AND revoked_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_grants",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "12b3c42187604fbd7859173305857444e6791e64edff461902ade6d410a2b309"
+}

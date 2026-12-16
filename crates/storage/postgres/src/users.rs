@@ -152,6 +152,17 @@ impl UserStore for PgStore {
                 Some(_) => crate::oauth_client::count_purge(self, user).await?,
                 None => (0, 0, 0, 0),
             };
+            #[cfg(feature = "oauth-provider")]
+            let [
+                grants,
+                grant_scopes,
+                refresh_tokens,
+                access_tokens,
+                access_scopes,
+            ] = match row {
+                Some(_) => crate::oauth_token::count_purge(self, user).await?,
+                None => [0; 5],
+            };
             #[cfg(feature = "api-keys")]
             let (api_keys, api_key_scopes) = match row {
                 Some(_) => crate::api_keys::count_purge(self, user).await?,
@@ -171,6 +182,17 @@ impl UserStore for PgStore {
             let (auth_codes, auth_code_scopes, consents, consent_scopes) = match row {
                 Some(_) => crate::oauth_authorization::count_purge(self, user).await?,
                 None => (0, 0, 0, 0),
+            };
+            #[cfg(feature = "oauth-provider")]
+            let [
+                grants,
+                grant_scopes,
+                refresh_tokens,
+                access_tokens,
+                access_scopes,
+            ] = match row {
+                Some(_) => crate::oauth_token::count_purge(self, user).await?,
+                None => [0; 5],
             };
             row.map(|row| {
                 let rows = [
@@ -232,6 +254,16 @@ impl UserStore for PgStore {
                     ("pqauth_oauth_consents", consents),
                     #[cfg(feature = "oauth-provider")]
                     ("pqauth_oauth_consent_scopes", consent_scopes),
+                    #[cfg(feature = "oauth-provider")]
+                    ("pqauth_oauth_grants", grants),
+                    #[cfg(feature = "oauth-provider")]
+                    ("pqauth_oauth_grant_scopes", grant_scopes),
+                    #[cfg(feature = "oauth-provider")]
+                    ("pqauth_oauth_refresh_tokens", refresh_tokens),
+                    #[cfg(feature = "oauth-provider")]
+                    ("pqauth_oauth_access_tokens", access_tokens),
+                    #[cfg(feature = "oauth-provider")]
+                    ("pqauth_oauth_access_token_scopes", access_scopes),
                 ];
                 rows.into_iter()
                     .map(|(table, rows)| {

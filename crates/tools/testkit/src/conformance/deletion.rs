@@ -182,13 +182,18 @@ pub async fn sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user
         })
         // The case of the admin feature shows the counts of its tables (STO-2, ADM-1).
         .filter(|rows| !["pqauth_global_roles", "pqauth_bans"].contains(&rows.table))
-        // The case of the OAuth provider shows the counts of its tables (STO-2, OAP-7).
+        // The case of the OAuth provider shows the counts of its tables (STO-2, OAP-7, OAP-12).
         .filter(|rows| {
             ![
                 "pqauth_oauth_authorization_codes",
                 "pqauth_oauth_authorization_code_scopes",
                 "pqauth_oauth_consents",
                 "pqauth_oauth_consent_scopes",
+                "pqauth_oauth_grants",
+                "pqauth_oauth_grant_scopes",
+                "pqauth_oauth_refresh_tokens",
+                "pqauth_oauth_access_tokens",
+                "pqauth_oauth_access_token_scopes",
             ]
             .contains(&rows.table)
         })

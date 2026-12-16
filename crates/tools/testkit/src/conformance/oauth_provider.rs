@@ -11,7 +11,8 @@ use super::ConformanceStore;
 use super::fixtures::{at, digest};
 use super::join::join_all;
 
-/// The name of each case that uses the feature of the OAuth provider (OAP-7, OAP-11, STO-2).
+/// The name of each case that uses the feature of the OAuth provider (OAP-7, OAP-11, OAP-12,
+/// STO-2).
 pub const OAUTH_PROVIDER_CASES: &[&str] = &[
     "oap_11_create_client_then_find_client_gives_the_same_client",
     "sto_18_a_client_and_a_resource_with_null_columns_read_back_with_none",
@@ -54,6 +55,25 @@ pub const OAUTH_PROVIDER_CASES: &[&str] = &[
     "oap_7_delete_consent_deletes_the_open_codes_of_the_same_resource",
     "sto_14_delete_client_and_delete_resource_delete_the_authorizations",
     "sto_19_count_purge_counts_the_codes_and_the_consents_of_the_user",
+    "oap_12_exchange_code_writes_the_grant_and_its_tokens",
+    "oap_12_exchange_code_with_a_changed_row_writes_nothing",
+    "oap_12_exchange_code_needs_a_live_session_and_user",
+    "oap_12_a_duplicate_token_digest_writes_nothing",
+    "arc_6_exactly_one_of_n_concurrent_exchanges_of_a_code_wins",
+    "oap_2_refresh_grant_rotates_the_token",
+    "oap_12_refresh_grant_refuses_an_expired_token",
+    "oap_2_refresh_grant_accepts_one_repeated_request",
+    "arc_6_exactly_one_of_n_concurrent_uses_of_a_refresh_token_wins",
+    "oap_12_refresh_grant_with_a_changed_row_writes_nothing",
+    "oap_7_delete_consent_deletes_the_grants_of_the_same_resource",
+    "oap_12_create_client_token_writes_a_token_with_no_grant",
+    "oap_12_find_access_token_gives_only_a_token_that_operates",
+    "oap_12_a_grant_stops_with_its_session_and_with_its_user",
+    "oap_12_a_revocation_changes_only_its_grants",
+    "sto_14_delete_client_and_delete_resource_delete_the_grants",
+    "sto_9_the_cleanup_deletes_expired_tokens_and_ended_grants",
+    "cry_3_count_successor_key_version_counts_the_recent_uses",
+    "sto_19_count_purge_counts_the_grants_and_the_tokens_of_the_user",
 ];
 
 pub(super) fn client_id(n: u8) -> OAuthClientId {

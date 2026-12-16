@@ -19,7 +19,7 @@ use super::fixtures::{
 use super::join::join_all;
 use super::oauth_provider::{client, given_client, given_resource, resource_id, texts};
 
-const DONE: Result<Approved, StoreError> = Ok(Approved::Done {
+pub(super) const DONE: Result<Approved, StoreError> = Ok(Approved::Done {
     consent_changed: true,
 });
 const SAME_CONSENT: Result<Approved, StoreError> = Ok(Approved::Done {
@@ -70,7 +70,7 @@ async fn write_request<S: OAuthProviderStore>(
         .await
 }
 
-async fn given_request<S: OAuthProviderStore>(
+pub(super) async fn given_request<S: OAuthProviderStore>(
     store: &S,
     n: u8,
     client: &StoredClient,
@@ -105,7 +105,7 @@ fn assert_same_request(found: &AuthorizationRequest, expected: &AuthorizationReq
 }
 
 /// The parts of one approval: the request `n` and the code `100 + n`.
-struct Approving {
+pub(super) struct Approving {
     request: u8,
     client: StoredClient,
     resource: Option<StoredResource>,
@@ -116,7 +116,7 @@ struct Approving {
 
 impl Approving {
     /// The approval of the request `n` of `client` by `user` with `session`, at `at(60)`.
-    fn new(n: u8, client: &StoredClient, user: UserId, session: SessionId) -> Self {
+    pub(super) fn new(n: u8, client: &StoredClient, user: UserId, session: SessionId) -> Self {
         Self {
             request: n,
             client: client.clone(),
@@ -142,13 +142,13 @@ impl Approving {
         }
     }
 
-    fn resource(mut self, resource: &StoredResource) -> Self {
+    pub(super) fn resource(mut self, resource: &StoredResource) -> Self {
         self.code.resource_id = Some(resource.id);
         self.resource = Some(resource.clone());
         self
     }
 
-    fn scopes(mut self, scopes: &[&str]) -> Self {
+    pub(super) fn scopes(mut self, scopes: &[&str]) -> Self {
         self.code.scopes = texts(scopes);
         self
     }
@@ -163,7 +163,10 @@ impl Approving {
         self
     }
 
-    async fn send<S: OAuthProviderStore>(&self, store: &S) -> Result<Approved, StoreError> {
+    pub(super) async fn send<S: OAuthProviderStore>(
+        &self,
+        store: &S,
+    ) -> Result<Approved, StoreError> {
         let approval = Approval {
             request: challenge_id(self.request),
             client: &self.client,

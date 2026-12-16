@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the refresh tokens whose successor the server can derive again with a root key version\n-- (CRY-3, OAP-12).\n-- Parameters: ? the root key version, ? the first use must be after this time.\nSELECT count(*) AS \"count!: i64\"\nFROM pqauth_oauth_refresh_tokens\nWHERE successor_key_version = ? AND used_at > ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "count!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e0087903c4e9783458e35b4272a3e1871e55ad3544620be1b7ae2f948f2d4d45"
+}

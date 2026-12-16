@@ -103,6 +103,7 @@ mod config;
 mod consents;
 mod feature;
 mod flow;
+mod grants;
 mod interaction;
 mod page;
 mod resources;
