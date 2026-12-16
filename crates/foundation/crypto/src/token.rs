@@ -40,17 +40,20 @@ pub enum TokenKind {
     OAuthAccess,
     /// An opaque OAuth refresh token: `pqr_`.
     OAuthRefresh,
+    /// The secret of a confidential client of the OAuth provider (OAP-11): `pqo_`.
+    OAuthClientSecret,
 }
 
 impl TokenKind {
     /// All kinds, in the sequence of the table of CRY-5.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Session,
         Self::OneTime,
         Self::ApiKey,
         Self::KnownDevice,
         Self::OAuthAccess,
         Self::OAuthRefresh,
+        Self::OAuthClientSecret,
     ];
 
     /// Gives the prefix of the wire form.
@@ -63,6 +66,7 @@ impl TokenKind {
             Self::KnownDevice => "pqd_",
             Self::OAuthAccess => "pqa_",
             Self::OAuthRefresh => "pqr_",
+            Self::OAuthClientSecret => "pqo_",
         }
     }
 }
@@ -194,7 +198,8 @@ mod tests {
     #[test]
     fn cry_5_each_kind_has_the_prefix_of_the_table() {
         let prefixes: Vec<_> = TokenKind::ALL.iter().map(|kind| kind.prefix()).collect();
-        assert_eq!(prefixes, ["pqs_", "pqc_", "pqk_", "pqd_", "pqa_", "pqr_"]);
+        let table = ["pqs_", "pqc_", "pqk_", "pqd_", "pqa_", "pqr_", "pqo_"];
+        assert_eq!(prefixes, table);
     }
 
     #[test]
