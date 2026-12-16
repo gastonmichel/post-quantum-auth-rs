@@ -320,6 +320,8 @@ pub async fn confirm_email_change(
                 .actor(Actor::User(pending.user_id))
                 .subject(pending.user_id);
             record(cx, event).await;
+            // OAP-12: the audit event is above. This event is for the listeners.
+            emit(cx, &KernelEvent::EmailChanged(pending.user_id)).await;
             notify_email_changed(cx, pending.user_id, old, new, EmailChangeCause::User, now)
                 .await?;
             EmailChangeStatus::Changed

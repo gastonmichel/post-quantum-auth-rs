@@ -11,7 +11,7 @@ mod world;
 use core::time::Duration;
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
-use pqauth_core::contracts::Authenticated;
+use pqauth_core::contracts::{Authenticated, KernelEvent};
 use pqauth_core::deletion::PLAN_LIFETIME;
 use pqauth_core::events::{Actor, AuditEvent, EventKind, EventSink, Outcome, Principal, SinkError};
 use pqauth_core::hooks::{HookDecision, HookError, HookName, Hooks, SessionCreating};
@@ -23,7 +23,7 @@ use pqauth_core::user::{TableRows, User, UserStore as _};
 use pqauth_core::{AuthError, Caller, ErrorCode};
 use pqauth_testkit::{MemoryEventSink, MemoryStore, TestPorts, fixtures, now_or_never};
 use pqauth_types::{ChallengeId, Email, PrincipalId, UserId};
-use world::{World, caller_with_token};
+use world::{EventLog, Listening, World, caller_with_token};
 
 /// Gives the kind and the subject of each event of `sink` with the outcome success.
 fn successes(sink: &MemoryEventSink) -> Vec<(EventKind, Option<Principal>)> {
@@ -1006,4 +1006,53 @@ fn tfa_4_remove_factors_with_no_feature_for_the_factors_is_not_a_success() {
         .unwrap()
         .unwrap_err();
     assert_eq!(error.code(), ErrorCode::NotFound);
+}
+
+/// Makes a world with a log of the kernel events.
+fn listening() -> (World, std::sync::Arc<EventLog>) {
+    let log = std::sync::Arc::new(EventLog::default());
+    let feature = Listening(log.clone());
+    (World::with(|builder| builder.feature(feature)), log)
+}
+
+fn set_email(world: &World, user: UserId, email: &str) -> Result<(), ErrorCode> {
+    let users = world.auth.users();
+    let change = users.set_email(user, Email::new(email));
+    now_or_never(change).unwrap().map_err(|error| error.code())
+}
+
+/// OAP-12: the OAuth provider revokes the grants of the user after this event.
+#[test]
+fn crd_6_oap_12_set_email_gives_the_listeners_one_event_after_the_sessions() {
+    let (world, log) = listening();
+    let user = world.user(1);
+    let session = world.sign_in(user).id;
+    assert_eq!(set_email(&world, user, "new@example.com"), Ok(()));
+    assert_eq!(
+        log.events(),
+        [
+            KernelEvent::SessionRevoked(session),
+            KernelEvent::EmailChanged(user)
+        ]
+    );
+}
+
+#[test]
+fn crd_6_oap_12_set_email_with_no_change_of_the_address_gives_the_listeners_no_event() {
+    let (world, log) = listening();
+    let user = world.user(1);
+    world.user(2);
+    for (id, email, expected) in [
+        (user, "user1@example.com", Ok(())),
+        (user, "USER2@example.com", Err(ErrorCode::AlreadyExists)),
+        (user, "not an address", Err(ErrorCode::ValidationFailed)),
+        (
+            fixtures::user_id(9),
+            "new@example.com",
+            Err(ErrorCode::NotFound),
+        ),
+    ] {
+        assert_eq!(set_email(&world, id, email), expected, "{email}");
+        assert_eq!(log.events(), [], "{email}");
+    }
 }
