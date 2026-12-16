@@ -1,0 +1,28 @@
+[package]
+name = "pqauth-signer-aws-kms"
+description = "The signer of pqauth for an ML-DSA-65 key in AWS KMS."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+pqauth-aws-sigv4.workspace = true
+pqauth-codec.workspace = true
+pqauth-core.workspace = true
+pqauth-types.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+http.workspace = true
+# The fake service signs the external mu. pqauth-crypto signs only a message (CRY-13).
+ml-dsa = { workspace = true, features = ["alloc"] }
+pqauth-crypto.workspace = true
+pqauth-http = { path = "../../kernel/http" }
+pqauth-jose.workspace = true
+pqauth-testkit.workspace = true
+pqauth-tokens.workspace = true
+
+[lints]
+workspace = true

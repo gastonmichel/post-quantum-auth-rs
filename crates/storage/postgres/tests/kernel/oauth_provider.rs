@@ -158,3 +158,91 @@ fn sto_14_a_removal_that_waits_for_a_new_link_to_the_resource_deletes_the_link()
         assert_eq!(store.find_client(seen.id).await, Ok(Some(seen)));
     });
 }
+
+#[test]
+fn oap_11_an_update_that_waits_for_the_removal_of_its_own_resource_gives_stale() {
+    let database = TestDatabase::migrated("oap_11_own");
+    run(async {
+        let pool = database.pool().await;
+        let store = PgStore::new(pool.clone());
+        let resource = given_resource(&store).await;
+        let seen = client(&[resource]);
+        let created = store.create_client(&seen, Some(&digest(1))).await;
+        assert_eq!(created, Ok(true));
+        // The removal deleted the resource and the link, and it did not commit.
+        let mut first = pool.begin().await.unwrap();
+        let delete = sqlx::query(DELETE_RESOURCE).bind(uuid(resource));
+        delete.execute(&mut *first).await.unwrap();
+        let other = store.clone();
+        let before = seen.clone();
+        let batch = tokio::task::spawn(async move {
+            let new = StoredClient {
+                name: String::from("New"),
+                updated_at: at(1),
+                ..before.clone()
+            };
+            other.update_client(&before, &new).await
+        });
+        commit_when_a_connection_waits(&pool, first, &batch).await;
+        assert_eq!(batch.await.unwrap(), Ok(Written::Stale));
+        let stored = StoredClient {
+            resources: Vec::new(),
+            ..seen
+        };
+        assert_eq!(store.find_client(stored.id).await, Ok(Some(stored)));
+    });
+}
+
+// `build` refuses the provider without the tokens feature (OAP-11).
+#[cfg(feature = "tokens")]
+#[test]
+fn oap_11_a_change_of_the_name_that_waits_for_the_removal_of_a_resource_changes_the_name() {
+    use pqauth_oauth_provider::{
+        AuthOAuthProvider as _, ClientChanges, OAuthProviderConfig, OAuthProviderFeature,
+    };
+    use pqauth_testkit::TestPorts;
+    use pqauth_tokens::{TokensConfig, TokensFeature};
+
+    let database = TestDatabase::migrated("oap_11_name");
+    run(async {
+        let pool = database.pool().await;
+        let store = PgStore::new(pool.clone());
+        let ports = TestPorts::new();
+        let tokens = TokensFeature::new(TokensConfig::new([]), ports.store.clone());
+        let provider =
+            OAuthProviderFeature::new(OAuthProviderConfig::new("/authorize"), store.clone());
+        let auth = pqauth_testkit::builder(&ports)
+            .unwrap()
+            .feature(tokens)
+            .feature(provider)
+            .build()
+            .unwrap();
+        let resource = given_resource(&store).await;
+        let seen = client(&[resource]);
+        let created = store.create_client(&seen, Some(&digest(1))).await;
+        assert_eq!(created, Ok(true));
+        let mut first = pool.begin().await.unwrap();
+        let delete = sqlx::query(DELETE_RESOURCE).bind(uuid(resource));
+        delete.execute(&mut *first).await.unwrap();
+        let id = seen.id;
+        let change = tokio::task::spawn(async move {
+            let changes = ClientChanges {
+                name: Some(String::from("New")),
+                ..ClientChanges::default()
+            };
+            auth.oauth_provider().change_client(id, &changes).await
+        });
+        commit_when_a_connection_waits(&pool, first, &change).await;
+        let changed = change.await.unwrap().unwrap();
+        assert_eq!((changed.name.as_str(), changed.resources.len()), ("New", 0));
+        let found = store.find_client(id).await.unwrap().unwrap();
+        let expected = StoredClient {
+            name: String::from("New"),
+            resources: Vec::new(),
+            updated_at: found.updated_at,
+            ..seen
+        };
+        assert_eq!(found, expected);
+        assert!(found.updated_at > expected.created_at);
+    });
+}

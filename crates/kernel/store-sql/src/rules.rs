@@ -97,6 +97,8 @@ pub fn purpose_from_text(text: &str) -> Result<ChallengePurpose, StoreError> {
         ChallengePurpose::OAuthState,
         ChallengePurpose::Handoff,
         ChallengePurpose::StepUp,
+        ChallengePurpose::OAuthAuthorizationRequest,
+        ChallengePurpose::OAuthAuthorizationCode,
     ]
     .into_iter()
     .find(|purpose| purpose.as_str() == text)
@@ -278,6 +280,16 @@ mod tests {
         assert_eq!(approve.as_str(), "email_change_approve");
         assert_eq!(purpose_from_text("email_change_verify"), Ok(verify));
         assert_eq!(purpose_from_text("email_change_approve"), Ok(approve));
+    }
+
+    #[test]
+    fn oap_7_the_purposes_of_the_authorization_flow_read_back_from_their_text() {
+        let request = ChallengePurpose::OAuthAuthorizationRequest;
+        let code = ChallengePurpose::OAuthAuthorizationCode;
+        assert_eq!(request.as_str(), "oauth_authorization_request");
+        assert_eq!(code.as_str(), "oauth_authorization_code");
+        assert_eq!(purpose_from_text(request.as_str()), Ok(request));
+        assert_eq!(purpose_from_text(code.as_str()), Ok(code));
     }
 
     #[test]

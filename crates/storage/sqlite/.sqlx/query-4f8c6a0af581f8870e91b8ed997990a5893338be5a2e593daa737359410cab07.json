@@ -1,0 +1,230 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds an authorization code with its challenge, one row for each scope (OAP-7, STO-12,\n-- STO-15). The row comes back also if it expired or a caller consumed it. A code of a deleted\n-- user gives no row (STO-19).\n-- Parameters: ? the digest of the code.\nSELECT\n    c.id, c.purpose, c.user_id, c.secret_digest, c.attempts, c.max_attempts,\n    c.created_at, c.expires_at, c.consumed_at, c.denied_after_sign_in,\n    o.client_id, o.session_id, o.redirect_uri, o.resource_id, o.code_challenge, o.nonce,\n    o.authenticated_at, s.scope AS \"scope?\"\nFROM pqauth_challenges AS c\nJOIN pqauth_principals AS pr ON pr.id = c.user_id AND pr.deleted_at IS NULL\nJOIN pqauth_oauth_authorization_codes AS o ON o.challenge_id = c.id\nLEFT JOIN pqauth_oauth_authorization_code_scopes AS s ON s.challenge_id = o.challenge_id\nWHERE c.secret_digest = ?\nORDER BY s.scope\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "purpose",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "purpose"
+          }
+        }
+      },
+      {
+        "name": "user_id",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "name": "secret_digest",
+        "ordinal": 3,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "secret_digest"
+          }
+        }
+      },
+      {
+        "name": "attempts",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "name": "max_attempts",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "max_attempts"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "expires_at",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "name": "consumed_at",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "consumed_at"
+          }
+        }
+      },
+      {
+        "name": "denied_after_sign_in",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "denied_after_sign_in"
+          }
+        }
+      },
+      {
+        "name": "client_id",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_codes",
+            "name": "client_id"
+          }
+        }
+      },
+      {
+        "name": "session_id",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_codes",
+            "name": "session_id"
+          }
+        }
+      },
+      {
+        "name": "redirect_uri",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_codes",
+            "name": "redirect_uri"
+          }
+        }
+      },
+      {
+        "name": "resource_id",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_codes",
+            "name": "resource_id"
+          }
+        }
+      },
+      {
+        "name": "code_challenge",
+        "ordinal": 14,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_codes",
+            "name": "code_challenge"
+          }
+        }
+      },
+      {
+        "name": "nonce",
+        "ordinal": 15,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_codes",
+            "name": "nonce"
+          }
+        }
+      },
+      {
+        "name": "authenticated_at",
+        "ordinal": 16,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_codes",
+            "name": "authenticated_at"
+          }
+        }
+      },
+      {
+        "name": "scope?",
+        "ordinal": 17,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_code_scopes",
+            "name": "scope"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "4f8c6a0af581f8870e91b8ed997990a5893338be5a2e593daa737359410cab07"
+}

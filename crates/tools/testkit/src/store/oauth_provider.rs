@@ -2,11 +2,18 @@
 
 use std::collections::BTreeMap;
 
+use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{StoreError, TokenDigest};
-use pqauth_oauth_provider::store::{OAuthProviderStore, StoredClient, StoredResource, Written};
-use pqauth_types::{OAuthClientId, OAuthResourceId, Timestamp};
+use pqauth_oauth_provider::store::{
+    Approval, Approved, AuthorizationCode, AuthorizationRequest, ListedConsent, OAuthProviderStore,
+    StoredClient, StoredConsent, StoredResource, Written,
+};
+use pqauth_types::{
+    ChallengeId, OAuthClientId, OAuthConsentId, OAuthResourceId, Timestamp, UserId,
+};
 
+use super::oauth_authorization::Rows;
 use super::{MemoryStore, ready};
 
 /// A row of `pqauth_oauth_clients` with its lists.
@@ -21,9 +28,45 @@ struct ClientRow {
 pub(super) struct Tables {
     clients: BTreeMap<OAuthClientId, ClientRow>,
     resources: BTreeMap<OAuthResourceId, StoredResource>,
+    /// The requests, the codes and the consents (OAP-7).
+    pub(super) authorizations: Rows,
 }
 
 impl Tables {
+    pub(super) fn has_client(&self, id: OAuthClientId) -> bool {
+        self.clients.contains_key(&id)
+    }
+
+    pub(super) fn has_resource(&self, id: OAuthResourceId) -> bool {
+        self.resources.contains_key(&id)
+    }
+
+    /// Gives `true` if the two rows have the same time of the last change.
+    pub(super) fn is_same(&self, client: &StoredClient, resource: Option<&StoredResource>) -> bool {
+        let row = self.clients.get(&client.id);
+        row.is_some_and(|row| row.client.updated_at == client.updated_at)
+            && resource.is_none_or(|resource| {
+                let row = self.resources.get(&resource.id);
+                row.is_some_and(|row| row.updated_at == resource.updated_at)
+            })
+    }
+
+    /// Gives a consent with its names.
+    pub(super) fn listed(&self, consent: &StoredConsent) -> Option<ListedConsent> {
+        let resource = match consent.resource_id {
+            None => None,
+            Some(id) => {
+                let row = self.resources.get(&id)?;
+                Some((row.identifier.clone(), row.name.clone()))
+            }
+        };
+        Some(ListedConsent {
+            consent: consent.clone(),
+            client_name: self.clients.get(&consent.client_id)?.client.name.clone(),
+            resource,
+        })
+    }
+
     fn has_resources(&self, client: &StoredClient) -> bool {
         let mut resources = client.resources.iter();
         resources.all(|id| self.resources.contains_key(id))
@@ -132,20 +175,28 @@ impl OAuthProviderStore for MemoryStore {
         at: Timestamp,
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
         let tables = &mut self.lock().oauth_provider;
+        let digest = Some(*secret.as_bytes());
+        let mut rows = tables.clients.iter();
+        let same_secret = rows.any(|(id, row)| *id != seen.id && row.secret == digest);
         let row = tables.clients.get_mut(&seen.id);
         let row =
             row.filter(|row| row.secret.is_some() && row.client.updated_at == seen.updated_at);
-        ready(Ok(row
-            .map(|row| {
-                row.secret = Some(*secret.as_bytes());
-                row.client.updated_at = at;
-            })
-            .is_some()))
+        let Some(row) = row else {
+            return ready(Ok(false));
+        };
+        // The digest of a secret is unique (CRY-5).
+        if same_secret {
+            return ready(Err(StoreError::Constraint));
+        }
+        row.secret = digest;
+        row.client.updated_at = at;
+        ready(Ok(true))
     }
 
     fn delete_client(&self, id: OAuthClientId) -> BoxFuture<'_, Result<bool, StoreError>> {
-        let removed = self.lock().oauth_provider.clients.remove(&id);
-        ready(Ok(removed.is_some()))
+        let tables = &mut self.lock().oauth_provider;
+        tables.authorizations.delete_client(id);
+        ready(Ok(tables.clients.remove(&id).is_some()))
     }
 
     fn create_resource<'a>(
@@ -205,6 +256,72 @@ impl OAuthProviderStore for MemoryStore {
         for row in tables.clients.values_mut() {
             row.client.resources.retain(|resource| *resource != id);
         }
+        tables.authorizations.delete_resource(id);
         ready(Ok(tables.resources.remove(&id).is_some()))
+    }
+
+    fn find_resource_by_identifier<'a>(
+        &'a self,
+        identifier: &'a str,
+    ) -> BoxFuture<'a, Result<Option<StoredResource>, StoreError>> {
+        let state = self.lock();
+        let mut rows = state.oauth_provider.resources.values();
+        let found = rows.find(|row| row.identifier == identifier);
+        ready(Ok(found.cloned()))
+    }
+
+    fn create_authorization_request<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        request: &'a AuthorizationRequest,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        ready(self.lock().create_request(challenge, request))
+    }
+
+    fn find_authorization_request(
+        &self,
+        id: ChallengeId,
+    ) -> BoxFuture<'_, Result<Option<(Challenge, AuthorizationRequest)>, StoreError>> {
+        ready(Ok(self.lock().request(id)))
+    }
+
+    fn find_consent(
+        &self,
+        user: UserId,
+        client: OAuthClientId,
+        resource: Option<OAuthResourceId>,
+    ) -> BoxFuture<'_, Result<Option<StoredConsent>, StoreError>> {
+        ready(Ok(self.lock().consent(user, client, resource)))
+    }
+
+    fn approve_request<'a>(
+        &'a self,
+        approval: Approval<'a>,
+    ) -> BoxFuture<'a, Result<Approved, StoreError>> {
+        ready(self.lock().approve(approval))
+    }
+
+    fn find_authorization_code<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, AuthorizationCode)>, StoreError>> {
+        ready(Ok(self.lock().code(digest)))
+    }
+
+    fn list_consents(
+        &self,
+        user: UserId,
+        after: Option<OAuthConsentId>,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<Vec<ListedConsent>, StoreError>> {
+        ready(Ok(self.lock().consents(user, after, limit)))
+    }
+
+    fn delete_consent(
+        &self,
+        user: UserId,
+        id: OAuthConsentId,
+    ) -> BoxFuture<'_, Result<Option<StoredConsent>, StoreError>> {
+        ready(Ok(self.lock().remove_consent(user, id)))
     }
 }

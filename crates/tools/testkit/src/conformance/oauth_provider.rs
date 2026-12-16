@@ -11,7 +11,7 @@ use super::ConformanceStore;
 use super::fixtures::{at, digest};
 use super::join::join_all;
 
-/// The name of each case that uses the feature of the OAuth provider (OAP-11, STO-2).
+/// The name of each case that uses the feature of the OAuth provider (OAP-7, OAP-11, STO-2).
 pub const OAUTH_PROVIDER_CASES: &[&str] = &[
     "oap_11_create_client_then_find_client_gives_the_same_client",
     "sto_18_a_client_and_a_resource_with_null_columns_read_back_with_none",
@@ -22,9 +22,11 @@ pub const OAUTH_PROVIDER_CASES: &[&str] = &[
     "oap_11_update_client_replaces_each_value_and_each_list",
     "oap_11_update_client_with_a_stale_read_writes_nothing",
     "oap_11_update_client_with_an_unknown_resource_writes_nothing",
+    "oap_11_update_client_after_the_removal_of_its_resource_gives_stale",
     "arc_6_exactly_one_of_n_concurrent_updates_of_a_client_wins",
     "oap_11_rotate_client_secret_replaces_the_secret",
     "oap_11_rotate_client_secret_refuses_a_stale_read_and_a_public_client",
+    "oap_11_rotate_client_secret_refuses_the_digest_of_a_different_client",
     "arc_6_exactly_one_of_n_concurrent_rotations_wins",
     "oap_11_an_update_of_a_client_keeps_its_secret",
     "sto_14_delete_client_deletes_each_child_row_and_keeps_the_other_clients",
@@ -36,17 +38,33 @@ pub const OAUTH_PROVIDER_CASES: &[&str] = &[
     "arc_6_exactly_one_of_n_concurrent_updates_of_a_resource_wins",
     "sto_14_delete_resource_deletes_its_scopes_and_its_link_to_each_client",
     "oap_11_a_concurrent_removal_of_a_resource_leaves_no_link_to_it",
+    "oap_7_create_authorization_request_then_find_gives_the_same_request",
+    "oap_7_a_request_with_an_unknown_client_or_resource_writes_nothing",
+    "oap_7_a_consumed_request_reads_back_until_the_cleanup",
+    "oap_11_find_resource_by_identifier_compares_the_exact_text",
+    "oap_7_approve_request_consumes_the_request_and_writes_the_code",
+    "oap_7_approve_request_writes_one_consent_and_adds_scopes_to_it",
+    "oap_7_approve_request_examines_the_consent_again",
+    "oap_7_approve_request_gives_no_code_if_the_request_or_the_session_is_gone",
+    "oap_7_approve_request_with_a_stale_client_or_resource_writes_nothing",
+    "arc_6_exactly_one_of_n_concurrent_approvals_of_a_request_wins",
+    "oap_7_concurrent_decisions_give_one_consent_with_all_the_scopes",
+    "oap_7_a_code_is_gone_with_its_session_and_the_consent_stays",
+    "api_8_list_consents_gives_each_consent_of_the_user_one_time_across_pages",
+    "oap_7_delete_consent_deletes_the_open_codes_of_the_same_resource",
+    "sto_14_delete_client_and_delete_resource_delete_the_authorizations",
+    "sto_19_count_purge_counts_the_codes_and_the_consents_of_the_user",
 ];
 
-fn client_id(n: u8) -> OAuthClientId {
+pub(super) fn client_id(n: u8) -> OAuthClientId {
     OAuthClientId::new(at(0), [n; 10]).unwrap()
 }
 
-fn resource_id(n: u8) -> OAuthResourceId {
+pub(super) fn resource_id(n: u8) -> OAuthResourceId {
     OAuthResourceId::new(at(0), [n; 10]).unwrap()
 }
 
-fn texts(values: &[&str]) -> Vec<String> {
+pub(super) fn texts(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_owned()).collect()
 }
 
@@ -65,7 +83,7 @@ fn resource(n: u8) -> StoredResource {
 }
 
 /// The confidential client `n` with each column, and with `resources`.
-fn client(n: u8, resources: &[u8]) -> StoredClient {
+pub(super) fn client(n: u8, resources: &[u8]) -> StoredClient {
     StoredClient {
         id: client_id(n),
         name: format!("Client {n} é"),
@@ -106,14 +124,18 @@ fn bare(n: u8) -> StoredClient {
 }
 
 /// Writes the resource `n`.
-async fn given_resource<S: OAuthProviderStore>(store: &S, n: u8) -> StoredResource {
+pub(super) async fn given_resource<S: OAuthProviderStore>(store: &S, n: u8) -> StoredResource {
     let resource = resource(n);
     assert_eq!(store.create_resource(&resource).await, Ok(true));
     resource
 }
 
 /// Writes the client `n` with `resources` and with the secret digest `n`.
-async fn given_client<S: OAuthProviderStore>(store: &S, n: u8, resources: &[u8]) -> StoredClient {
+pub(super) async fn given_client<S: OAuthProviderStore>(
+    store: &S,
+    n: u8,
+    resources: &[u8],
+) -> StoredClient {
     let client = client(n, resources);
     let written = store.create_client(&client, Some(&digest(n))).await;
     assert_eq!(written, Ok(true));
@@ -379,6 +401,34 @@ pub async fn oap_11_update_client_with_an_unknown_resource_writes_nothing<S: Con
     assert_eq!(store.find_client(stored.id).await, Ok(Some(stored)));
 }
 
+/// OAP-11: the removal of a resource that the feature read in the client is a change of the
+/// client. Thus the result is not `UnknownResource`, also when the new list has a resource that
+/// never existed.
+pub async fn oap_11_update_client_after_the_removal_of_its_resource_gives_stale<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    given_resource(store, 1).await;
+    let seen = given_client(store, 1, &[1]).await;
+    assert_eq!(store.delete_resource(resource_id(1)).await, Ok(true));
+    for resources in [vec![resource_id(1)], vec![resource_id(1), resource_id(2)]] {
+        let new = StoredClient {
+            name: String::from("New"),
+            resources,
+            updated_at: at(50),
+            ..seen.clone()
+        };
+        let written = store.update_client(&seen, &new).await;
+        assert_eq!(written, Ok(Written::Stale));
+    }
+    let found = store.find_client(seen.id).await;
+    assert_eq!(found, Ok(Some(client(1, &[]))));
+}
+
 /// ARC-6: no change overwrites a different change at the same time.
 pub async fn arc_6_exactly_one_of_n_concurrent_updates_of_a_client_wins<S: ConformanceStore>(
     case: S,
@@ -460,6 +510,34 @@ pub async fn oap_11_rotate_client_secret_refuses_a_stale_read_and_a_public_clien
     let operates = store.has_client_secret(seen.id, &digest(1)).await;
     assert_eq!(operates, Ok(true));
     assert_eq!(store.list_clients(None, 9).await, Ok(vec![seen, public]));
+}
+
+/// STO-3, CRY-5: the digest of a secret is unique. A rotation to the digest of a different
+/// client writes nothing.
+pub async fn oap_11_rotate_client_secret_refuses_the_digest_of_a_different_client<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let seen = given_client(store, 1, &[]).await;
+    let other = given_client(store, 2, &[]).await;
+    let rotated = store.rotate_client_secret(&seen, &digest(2), at(50)).await;
+    assert_eq!(rotated, Err(StoreError::Constraint));
+    // A stale read writes nothing. Thus the digest causes no error.
+    let stale = StoredClient {
+        updated_at: at(40),
+        ..seen.clone()
+    };
+    let rotated = store.rotate_client_secret(&stale, &digest(2), at(50)).await;
+    assert_eq!(rotated, Ok(false));
+    for (id, n, expected) in [(seen.id, 1, true), (seen.id, 2, false), (other.id, 2, true)] {
+        let operates = store.has_client_secret(id, &digest(n)).await;
+        assert_eq!(operates, Ok(expected));
+    }
+    assert_eq!(store.list_clients(None, 9).await, Ok(vec![seen, other]));
 }
 
 /// ARC-6: each rotation that succeeds gives a secret that operates.
@@ -675,6 +753,8 @@ pub async fn arc_6_exactly_one_of_n_concurrent_updates_of_a_resource_wins<S: Con
         .filter(|(result, _)| **result == Ok(Written::Done))
         .collect();
     assert_eq!(won.len(), 1, "{results:?}");
+    let lost = results.iter().filter(|r| **r == Ok(Written::Stale));
+    assert_eq!(lost.count(), 7, "{results:?}");
     let found = store.find_resource(seen.id).await.unwrap();
     assert_eq!(found.as_ref(), Some(won[0].1));
 }
@@ -708,7 +788,8 @@ pub async fn sto_14_delete_resource_deletes_its_scopes_and_its_link_to_each_clie
 }
 
 /// OAP-11, ARC-6: the removal of a resource and a change that links it, at the same time. The
-/// two complete, and no client has a link to a resource that does not exist.
+/// two complete, and no client has a link to a resource that does not exist. The stored client
+/// agrees with the result of the change.
 pub async fn oap_11_a_concurrent_removal_of_a_resource_leaves_no_link_to_it<S: ConformanceStore>(
     case: S,
 ) where
@@ -721,18 +802,34 @@ pub async fn oap_11_a_concurrent_removal_of_a_resource_leaves_no_link_to_it<S: C
         given_resource(store, new).await;
         let seen = given_client(store, n, &[old]).await;
         let changed = StoredClient {
+            name: String::from("New"),
             resources: vec![resource_id(new)],
             updated_at: at(50),
             ..seen.clone()
         };
         // One removal is of the old resource, and one is of the new resource.
-        let update = async { store.update_client(&seen, &changed).await.is_ok() };
-        let remove_old = async { store.delete_resource(resource_id(old)).await == Ok(true) };
-        let remove_new = async { store.delete_resource(resource_id(new)).await == Ok(true) };
-        let calls: Vec<core::pin::Pin<Box<dyn Future<Output = bool>>>> =
-            vec![Box::pin(update), Box::pin(remove_old), Box::pin(remove_new)];
-        assert_eq!(join_all(calls).await, [true; 3]);
-        let found = store.find_client(seen.id).await.unwrap().unwrap();
-        assert_eq!(found.resources, []);
+        let update = async { Some(store.update_client(&seen, &changed).await) };
+        let remove = async |n| {
+            assert_eq!(store.delete_resource(resource_id(n)).await, Ok(true));
+            None
+        };
+        let calls: Vec<core::pin::Pin<Box<dyn Future<Output = Option<_>>>>> = vec![
+            Box::pin(update),
+            Box::pin(remove(old)),
+            Box::pin(remove(new)),
+        ];
+        let results = join_all(calls).await;
+        let expected = match results[0] {
+            Some(Ok(Written::Done)) => changed,
+            // The removal of the old resource, or of the new resource, came first.
+            Some(Ok(Written::Stale | Written::UnknownResource)) => seen,
+            ref other => panic!("the change gave {other:?}"),
+        };
+        let expected = StoredClient {
+            resources: Vec::new(),
+            ..expected
+        };
+        let found = store.find_client(expected.id).await;
+        assert_eq!(found, Ok(Some(expected)), "{results:?}");
     }
 }

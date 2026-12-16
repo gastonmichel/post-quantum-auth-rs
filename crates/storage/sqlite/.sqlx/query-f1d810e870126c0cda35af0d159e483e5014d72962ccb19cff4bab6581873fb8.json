@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds a user that is not deleted, at the start of the batch of a removed consent (OAP-7,\n-- STO-19).\n-- Parameters: ? the user.\nSELECT u.id\nFROM pqauth_principals AS pr\nJOIN pqauth_users AS u ON u.id = pr.id\nWHERE pr.id = ? AND pr.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f1d810e870126c0cda35af0d159e483e5014d72962ccb19cff4bab6581873fb8"
+}

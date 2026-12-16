@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes the scopes of an authorization request, one row for each scope of the array (OAP-7,\n-- STO-11).\n-- Parameters: $1 the challenge, $2 the scopes.\nINSERT INTO pqauth_oauth_authorization_request_scopes (challenge_id, scope)\nSELECT $1, scope FROM unnest($2::text[]) AS given (scope)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "eb3bb317b3abf2b1993f4f02609e6aab2942105c28861b433eac670cc2a7f9db"
+}

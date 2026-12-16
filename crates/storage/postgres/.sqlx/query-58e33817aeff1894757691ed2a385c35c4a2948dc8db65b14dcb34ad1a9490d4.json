@@ -1,0 +1,44 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the codes and the consents that a purge of a user removes, with their scopes (STO-2,\n-- STO-19). The kernel statement user_count_purge.sql first finds the deleted user.\n-- Parameters: $1 the user.\nWITH codes AS (\n    SELECT o.challenge_id\n    FROM pqauth_oauth_authorization_codes AS o\n    JOIN pqauth_challenges AS c ON c.id = o.challenge_id\n    WHERE c.user_id = $1\n),\nconsents AS (\n    SELECT id FROM pqauth_oauth_consents WHERE user_id = $1\n)\nSELECT\n    (SELECT count(*) FROM codes) AS \"codes!\",\n    (\n        SELECT count(*) FROM pqauth_oauth_authorization_code_scopes\n        WHERE challenge_id IN (SELECT challenge_id FROM codes)\n    ) AS \"code_scopes!\",\n    (SELECT count(*) FROM consents) AS \"consents!\",\n    (\n        SELECT count(*) FROM pqauth_oauth_consent_scopes\n        WHERE consent_id IN (SELECT id FROM consents)\n    ) AS \"consent_scopes!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "codes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "code_scopes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "consents!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "consent_scopes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "58e33817aeff1894757691ed2a385c35c4a2948dc8db65b14dcb34ad1a9490d4"
+}

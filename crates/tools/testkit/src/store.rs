@@ -28,6 +28,7 @@ use pqauth_types::{
 mod admin;
 mod api_keys;
 mod invitations;
+mod oauth_authorization;
 mod oauth_client;
 mod oauth_provider;
 mod organizations;
@@ -183,6 +184,7 @@ impl State {
         self.recovery_codes.retain(|_, row| row.user_id != user);
         self.identities
             .retain(|_, row| row.identity.user_id != user);
+        self.oauth_provider.authorizations.delete_user(user);
         let challenges = &self.challenges;
         self.skip_refused
             .retain(|challenge| challenges.contains_key(challenge));
@@ -607,6 +609,7 @@ impl UserStore for MemoryStore {
             challenges(challenge) || pending.known_device.as_ref().is_some_and(devices)
         });
         let (members, member_roles, session_organizations) = state.count_memberships_of(id);
+        let [codes, code_scopes, consents, consent_scopes] = state.count_authorizations(id);
         let identities = state
             .identities
             .values()
@@ -694,6 +697,10 @@ impl UserStore for MemoryStore {
                 "pqauth_bans",
                 count(usize::from(state.bans.contains_key(&id))),
             ),
+            ("pqauth_oauth_authorization_codes", count(codes)),
+            ("pqauth_oauth_authorization_code_scopes", count(code_scopes)),
+            ("pqauth_oauth_consents", count(consents)),
+            ("pqauth_oauth_consent_scopes", count(consent_scopes)),
         ];
         ready(Ok(Some(
             rows.map(|(table, rows)| TableRows { table, rows }).to_vec(),

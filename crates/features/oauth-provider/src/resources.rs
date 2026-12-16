@@ -20,7 +20,7 @@ use crate::values::{
 };
 
 /// The scopes of the provider. A resource cannot define them (OAP-11).
-const PROVIDER_SCOPES: [&str; 4] = ["openid", "profile", "email", "offline_access"];
+pub(crate) const PROVIDER_SCOPES: [&str; 4] = ["openid", "profile", "email", "offline_access"];
 
 impl Service {
     /// Lists the resources (API-8).

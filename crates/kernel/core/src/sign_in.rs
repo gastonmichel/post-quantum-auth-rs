@@ -47,6 +47,13 @@ pub const OAUTH_FLOW_COOKIE: &str = "__Host-pqauth.oauth";
 /// Such a provider sends a cross-site `POST`. Thus the binding makes this cookie `SameSite=None`.
 pub const OAUTH_FLOW_POST_COOKIE: &str = "__Host-pqauth.oauth-post";
 
+/// The name of the cookie that binds an authorization request of the OAuth provider to the
+/// browser (API-4, OAP-7).
+///
+/// A client sends the browser from a different site. Thus the binding makes this cookie
+/// `SameSite=Lax`.
+pub const OAUTH_AUTHORIZE_COOKIE: &str = "__Host-pqauth_authorize";
+
 /// The name of the header that carries the binding secret of a bearer client (API-7).
 pub const CHALLENGE_HEADER: &str = "X-Pqauth-Challenge";
 

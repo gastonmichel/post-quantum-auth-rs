@@ -74,6 +74,8 @@ mod error;
 mod invitations;
 mod maintenance;
 mod migrate;
+#[cfg(feature = "oauth-provider")]
+mod oauth_authorization;
 #[cfg(feature = "oauth-client")]
 mod oauth_client;
 #[cfg(feature = "oauth-provider")]

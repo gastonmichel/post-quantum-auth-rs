@@ -196,6 +196,27 @@
     <li>The list and the removal of consents must have a session. An API key cannot use them.</li>
     <li>A decision emits <code>consent_granted</code> when it changes the consent, and a removal emits <code>consent_revoked</code> (<a href="platform.html#PLT-2">PLT-2</a>). The subject is the user. The events have the client, the resource and the scopes.</li>
   </ul>
+  <p><strong>Details of the second part.</strong> We wrote these details on 2026-12-16, when we built the second part. You did not decide them one by one.</p>
+  <ul>
+    <li><strong>The setting.</strong> The authorization page is a path, for example <code>/authorize</code>. It has no query and no fragment, as the pages of the other features. <code>build</code> refuses a different value.</li>
+    <li><strong>The sequence of the checks.</strong> The server examines the client first, then the redirect URI, and then each other parameter. The first error is the answer. An error on the page comes with no <code>state</code> and no cookie.</li>
+    <li><strong>A duplicate.</strong> A second <code>client_id</code> gives <code>invalid_client</code>, and a second <code>redirect_uri</code> gives <code>invalid_redirect_uri</code>, both on the page. A second <code>resource</code> gives <code>invalid_target</code>. The comparison of the names comes after the percent-decoding.</li>
+    <li><strong>An empty parameter</strong> is the same as no parameter (RFC 6749, section 3.1). But an empty parameter counts as an occurrence.</li>
+    <li><strong>The characters.</strong> <code>state</code> and <code>nonce</code> can have only the characters from the space to the tilde. A different character gives <code>invalid_request</code>. If <code>state</code> itself is the error, or if it occurs two times, the redirect has no <code>state</code>.</li>
+    <li><strong>More error codes.</strong> A client without the authorization code grant gets <code>unauthorized_client</code>. A different <code>response_type</code> gives <code>unsupported_response_type</code>. A failure of the server gives <code>server_error</code>. Before the server knows the client, this error goes to the page.</li>
+    <li><strong>An answer that is not a redirect.</strong> The rate limit and a request that the HTTP binding cannot read give a problem document. The endpoint does not see these requests.</li>
+    <li><strong>No <code>scope</code> parameter.</strong> The default has no provider scope. Thus a request for the issuer without <code>scope</code> gives <code>invalid_scope</code>.</li>
+    <li><strong>A form from a different site.</strong> The browser does not send the <code>Lax</code> cookie with a cross-site POST. Thus the request gets a new cookie value. An older request in a different tab then gives <code>not_found</code>. We recommend <code>GET</code>.</li>
+    <li><strong>The second examination of the request.</strong> The server also examines the authorization code grant, the scopes of the resource, and the refresh grant for <code>offline_access</code>. The batch compares the client and the resource with the rows that the server read. If they are different, the server tries again. After three attempts, it gives <code>conflict</code>.</li>
+    <li><strong>The session.</strong> If the session ends before the batch, the batch writes nothing. The answer is the same as for a request with no session. A user with a disabled account is the same as a user with no session.</li>
+    <li><strong><code>prompt=none</code>.</strong> <code>decision</code> gives the same redirect with an error as <code>continue</code>. No decision can give the code when <code>continue</code> cannot.</li>
+    <li><strong>A decision that is not necessary.</strong> <code>decision</code> operates also when <code>continue</code> does not ask. A refusal then also gives <code>access_denied</code>.</li>
+    <li><strong>A first-party client with <code>prompt=consent</code>.</strong> The approval writes the consent row.</li>
+    <li><strong>The details of the request.</strong> The host of the redirect URI has no port. It is absent for a private-use scheme. For the issuer, the resource is the text of the issuer, and it has no name.</li>
+    <li><strong>An API key</strong> gets <code>permission_denied</code> on the three routes of the page and on the two routes of the consents.</li>
+    <li><strong>The events.</strong> <code>consent_granted</code> has the scopes of the decision, and <code>consent_revoked</code> has all the scopes of the removed consent. For the issuer, the resource of the event is null.</li>
+    <li><strong>The removal of a consent</strong> does not remove a code that a client used. The grant of this code controls its tokens.</li>
+  </ul>
   <p class="alt"><b>Rejected</b> A logout endpoint that ends the session from <code>id_token_hint</code> alone, with no cookie and no page. RP-initiated logout in milestone 2.</p>
 </article>
 
@@ -279,7 +300,7 @@
     <li><strong>The lifetime</strong> is in seconds, and it can be empty. If a client has a lifetime and no format, the limits of a JWT apply.</li>
     <li><strong>The rotation.</strong> It also changes the time of the last change. If a different change of the client occurs at the same time, the rotation gives <code>conflict</code>. A public client has no secret, thus its rotation gives <code>conflict</code>.</li>
     <li><strong>An update</strong> compares the row with the values that the server read. If the row is different, the server tries again. After three attempts, it gives <code>conflict</code>. An update that changes nothing writes nothing and emits no event.</li>
-    <li><strong>The errors.</strong> Each incorrect field has one field error. An unknown resource of a client is a field error of <code>resources</code>. A second resource with the same identifier gives <code>already_exists</code>. An update with a different subject type or a different identifier of a resource gives a field error.</li>
+    <li><strong>The errors.</strong> Each incorrect field has one field error. The server examines if a resource exists only when the other fields are correct. An unknown resource of a client is a field error of <code>resources</code>. A second resource with the same identifier gives <code>already_exists</code>. An update with a different subject type or a different identifier of a resource gives a field error.</li>
     <li><strong>The tokens feature</strong> is necessary. <code>build</code> refuses the provider without it.</li>
   </ul>
   <p class="why"><b>Why one contract</b> The rules of ADM-1 have four checks in a fixed sequence. A second copy of these rules in the provider can become different from the first copy.</p>

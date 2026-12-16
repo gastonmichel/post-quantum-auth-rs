@@ -4,18 +4,23 @@
 //! the client, and then the resources in the sequence of their identifiers. A deletion of a
 //! resource waits for these locks. Thus a link to a deleted resource cannot occur.
 
+use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_oauth_provider::store::{
-    Grants, OAuthProviderStore, StoredClient, StoredResource, TokenFormat, Written,
+    Approval, Approved, AuthorizationCode, AuthorizationRequest, Grants, ListedConsent,
+    OAuthProviderStore, StoredClient, StoredConsent, StoredResource, TokenFormat, Written,
 };
-use pqauth_types::{OAuthClientId, OAuthResourceId, Timestamp};
+use pqauth_types::{
+    ChallengeId, OAuthClientId, OAuthConsentId, OAuthResourceId, Timestamp, UserId,
+};
 use sqlx::types::Uuid;
 use sqlx::{PgConnection, PgExecutor};
 use time::OffsetDateTime;
 
 use crate::convert::{count, id, time as time_value, timestamp, uuid};
 use crate::error::store_error;
+use crate::oauth_authorization;
 use crate::store::PgStore;
 
 /// The value of `kind` for a redirect URI.
@@ -317,7 +322,7 @@ impl OAuthProviderStore for PgStore {
         new: &'a StoredClient,
     ) -> BoxFuture<'a, Result<Written, StoreError>> {
         Box::pin(async move {
-            // One batch: the lock, the comparison, the locks of the resources, the client, then
+            // One batch: the lock, the locks of the resources, the comparison, the client, then
             // its lists (STO-3). An early return drops the transaction.
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
             let id = uuid(seen.id)?;
@@ -325,10 +330,13 @@ impl OAuthProviderStore for PgStore {
                 .fetch_optional(&mut *transaction)
                 .await
                 .map_err(|e| store_error(&e))?;
+            // The comparison comes after the locks of the resources. Thus it sees each removal of
+            // a resource that the feature read in the client (OAP-11).
+            let known = lock_resources(&mut transaction, &new.resources).await?;
             if find_client(&mut *transaction, id).await?.as_ref() != Some(seen) {
                 return Ok(Written::Stale);
             }
-            if !lock_resources(&mut transaction, &new.resources).await? {
+            if !known {
                 return Ok(Written::UnknownResource);
             }
             sqlx::query_file!(
@@ -486,5 +494,81 @@ impl OAuthProviderStore for PgStore {
                 .map_err(|e| store_error(&e))?;
             Ok(result.rows_affected() == 1)
         })
+    }
+
+    fn find_resource_by_identifier<'a>(
+        &'a self,
+        identifier: &'a str,
+    ) -> BoxFuture<'a, Result<Option<StoredResource>, StoreError>> {
+        Box::pin(async move {
+            let rows = sqlx::query_file_as!(
+                ResourceRow,
+                "sql/oauth_provider/resource_find_by_identifier.sql",
+                identifier
+            )
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            Ok(resources(rows)?.pop())
+        })
+    }
+
+    fn create_authorization_request<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        request: &'a AuthorizationRequest,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(oauth_authorization::create_request(
+            self, challenge, request,
+        ))
+    }
+
+    fn find_authorization_request(
+        &self,
+        id: ChallengeId,
+    ) -> BoxFuture<'_, Result<Option<(Challenge, AuthorizationRequest)>, StoreError>> {
+        Box::pin(oauth_authorization::find_request(self, id))
+    }
+
+    fn find_consent(
+        &self,
+        user: UserId,
+        client: OAuthClientId,
+        resource: Option<OAuthResourceId>,
+    ) -> BoxFuture<'_, Result<Option<StoredConsent>, StoreError>> {
+        Box::pin(oauth_authorization::find_consent(
+            &self.pool, user, client, resource,
+        ))
+    }
+
+    fn approve_request<'a>(
+        &'a self,
+        approval: Approval<'a>,
+    ) -> BoxFuture<'a, Result<Approved, StoreError>> {
+        Box::pin(oauth_authorization::approve(self, approval))
+    }
+
+    fn find_authorization_code<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, AuthorizationCode)>, StoreError>> {
+        Box::pin(oauth_authorization::find_code(self, digest))
+    }
+
+    fn list_consents(
+        &self,
+        user: UserId,
+        after: Option<OAuthConsentId>,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<Vec<ListedConsent>, StoreError>> {
+        Box::pin(oauth_authorization::list_consents(self, user, after, limit))
+    }
+
+    fn delete_consent(
+        &self,
+        user: UserId,
+        id: OAuthConsentId,
+    ) -> BoxFuture<'_, Result<Option<StoredConsent>, StoreError>> {
+        Box::pin(oauth_authorization::delete_consent(self, user, id))
     }
 }

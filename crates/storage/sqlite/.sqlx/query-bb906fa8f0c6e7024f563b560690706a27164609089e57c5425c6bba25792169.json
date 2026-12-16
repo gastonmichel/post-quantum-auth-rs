@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds a resource, only if it did not change after the feature read it (OAP-7).\n-- Parameters: ? the resource, ? the time of the last change that the feature read.\nSELECT id FROM pqauth_oauth_resources WHERE id = ? AND updated_at = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_resources",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "bb906fa8f0c6e7024f563b560690706a27164609089e57c5425c6bba25792169"
+}

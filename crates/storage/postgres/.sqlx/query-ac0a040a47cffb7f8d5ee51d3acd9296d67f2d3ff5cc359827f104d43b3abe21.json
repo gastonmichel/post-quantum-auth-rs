@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks the session of an approval, only if it is a valid session of the user (OAP-7, SES-2,\n-- STO-3). The batch locks the user first. No batch can delete the session before the transaction\n-- ends. Thus a code never belongs to a session that ended.\n-- Parameters: $1 the session, $2 the user, $3 the time now.\nSELECT id\nFROM pqauth_sessions\nWHERE id = $1 AND user_id = $2 AND idle_expires_at > $3 AND absolute_expires_at > $3\nFOR KEY SHARE\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_sessions",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ac0a040a47cffb7f8d5ee51d3acd9296d67f2d3ff5cc359827f104d43b3abe21"
+}

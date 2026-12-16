@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes a consent of a user (OAP-7). The cascade deletes its scopes (STO-14).\n-- Parameters: ? the consent, ? the user.\nDELETE FROM pqauth_oauth_consents WHERE id = ? AND user_id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "4243a3a39da0ea56f757191f8caa4bc7d3ce8d30ed0cb547d59ed4e38503e5b7"
+}

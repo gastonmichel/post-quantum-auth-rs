@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes a consent (OAP-7). The batch locks the user first, and it found no consent for the same\n-- user, client and resource. It writes the scopes after it, in the same transaction.\n-- Parameters: $1 the consent, $2 the user, $3 the client, $4 the resource or null for the\n-- issuer, $5 the time now.\nINSERT INTO pqauth_oauth_consents (\n    id, user_id, client_id, resource_id, created_at, updated_at\n)\nVALUES ($1, $2, $3, $4, $5, $5)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0d1f8b312a6b829f05cb07054cf7657490db189449a291d0c9114e491a0d82cc"
+}

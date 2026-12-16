@@ -4,12 +4,15 @@ use core::fmt;
 
 use pqauth_core::describe::{Describe, Schema};
 use pqauth_core::described;
-use pqauth_types::{OAuthClientId, OAuthResourceId, Secret, Timestamp};
+use pqauth_types::{
+    ChallengeId, OAuthClientId, OAuthConsentId, OAuthResourceId, Secret, Timestamp,
+};
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::store::{
-    ClientAuthMethod, ConsentPolicy, GrantType, StoredClient, StoredResource, SubjectType,
-    TokenFormat,
+    ClientAuthMethod, ConsentPolicy, GrantType, ListedConsent, StoredClient, StoredResource,
+    SubjectType, TokenFormat,
 };
 
 /// A field of a change that the client can omit. The value cannot be null.
@@ -403,6 +406,235 @@ described! {
     pub struct ResourceList {
         /// The resources, from the oldest to the newest.
         pub resources: Vec<ResourceOutput>,
+        /// The cursor of the next page. It is absent on the last page.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub next_cursor: Option<String>,
+    }
+}
+
+/// A parameter of an authorization request (OAP-7). The HTTP binding gives a name that occurs
+/// two times as a list.
+///
+/// The `Debug` form does not show the text, because it can be a secret of the client (POL-8).
+#[derive(Clone)]
+pub enum Param {
+    /// The parameter occurs one time.
+    One(String),
+    /// The parameter occurs two times or more.
+    Many,
+}
+
+impl fmt::Debug for Param {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[REDACTED]")
+    }
+}
+
+impl<'de> Deserialize<'de> for Param {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Form {
+            One(String),
+            Many(IgnoredAny),
+        }
+        Form::deserialize(deserializer).map(|form| match form {
+            Form::One(text) => Self::One(text),
+            Form::Many(IgnoredAny) => Self::Many,
+        })
+    }
+}
+
+impl Describe for Param {
+    fn describe() -> Schema {
+        Schema::String
+    }
+}
+
+described! {
+    /// The parameters of `/oauth2/authorize` (OAP-7). The server ignores each other parameter.
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct AuthorizeInput {
+        /// The identifier of the client.
+        #[serde(default)]
+        pub client_id: Option<Param>,
+        /// A redirect URI that the client registered.
+        #[serde(default)]
+        pub redirect_uri: Option<Param>,
+        /// The value must be `code`.
+        #[serde(default)]
+        pub response_type: Option<Param>,
+        /// The value must be `query`, which is the default.
+        #[serde(default)]
+        pub response_mode: Option<Param>,
+        /// The PKCE challenge (RFC 7636).
+        #[serde(default)]
+        pub code_challenge: Option<Param>,
+        /// The value must be `S256`.
+        #[serde(default)]
+        pub code_challenge_method: Option<Param>,
+        /// The scopes with a space between them. Without it, the request has the scopes of the
+        /// resource that the client also has.
+        #[serde(default)]
+        pub scope: Option<Param>,
+        /// The identifier of a resource (RFC 8707). Without it, the resource is the issuer.
+        #[serde(default)]
+        pub resource: Option<Param>,
+        /// A value that the server gives back: a maximum of 1,024 bytes.
+        #[serde(default)]
+        pub state: Option<Param>,
+        /// A value that the ID token has: a maximum of 1,024 bytes.
+        #[serde(default)]
+        pub nonce: Option<Param>,
+        /// `none`, or one or more of `login`, `consent` and `select_account`.
+        #[serde(default)]
+        pub prompt: Option<Param>,
+        /// The maximum age of the authentication in seconds.
+        #[serde(default)]
+        pub max_age: Option<Param>,
+        /// The server does not support this parameter.
+        #[serde(default)]
+        pub request: Option<Param>,
+        /// The server does not support this parameter.
+        #[serde(default)]
+        pub request_uri: Option<Param>,
+    }
+}
+
+/// The URL that returns the browser to the client (OAP-7). It can have a code. Thus its `Debug`
+/// form does not show it (POL-8).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RedirectUrl(pub String);
+
+impl fmt::Debug for RedirectUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[REDACTED]")
+    }
+}
+
+impl Describe for RedirectUrl {
+    fn describe() -> Schema {
+        Schema::String
+    }
+}
+
+/// The next step of the authorization page (OAP-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InteractionStatus {
+    /// The user must sign in, or must authenticate again.
+    SignInRequired,
+    /// The user must accept or refuse the request.
+    ConsentRequired,
+    /// The page must send the browser to `redirect_to`.
+    Redirect,
+}
+
+impl Describe for InteractionStatus {
+    fn describe() -> Schema {
+        Schema::String
+    }
+}
+
+described! {
+    /// The details of an authorization request, for the authorization page (OAP-7).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct RequestOutput {
+        /// The identifier of the request.
+        pub request_id: ChallengeId,
+        /// The identifier of the client.
+        pub client_id: OAuthClientId,
+        /// The name of the client.
+        pub client_name: String,
+        /// The host of the redirect URI. It is absent for a private-use scheme.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub redirect_host: Option<String>,
+        /// The identifier of the resource. It is the issuer if the client named no resource.
+        pub resource: String,
+        /// The name of the resource. It is absent for the issuer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub resource_name: Option<String>,
+        /// The scopes of the request.
+        pub scopes: Vec<String>,
+    }
+}
+
+described! {
+    /// The answer of `continue` and of `decision` (OAP-7).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct InteractionOutput {
+        /// `sign_in_required`, `consent_required` or `redirect`.
+        pub status: InteractionStatus,
+        /// The details of the request. They are absent for `redirect`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub request: Option<RequestOutput>,
+        /// The URL that returns the browser to the client. Only `redirect` has it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub redirect_to: Option<RedirectUrl>,
+    }
+}
+
+described! {
+    /// The input of `POST /v1/oauth/requests/{id}/decision` (OAP-7).
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct DecisionInput {
+        /// The identifier of the request.
+        pub id: String,
+        /// `true` if the user accepts all the scopes, and `false` if the user refuses.
+        pub approve: bool,
+    }
+}
+
+described! {
+    /// A consent in a response (OAP-7).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct ConsentOutput {
+        /// The identifier.
+        pub id: OAuthConsentId,
+        /// The identifier of the client.
+        pub client_id: OAuthClientId,
+        /// The name of the client.
+        pub client_name: String,
+        /// The identifier of the resource. It is the issuer if the client named no resource.
+        pub resource: String,
+        /// The name of the resource. It is absent for the issuer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub resource_name: Option<String>,
+        /// The scopes that the user accepted.
+        pub scopes: Vec<String>,
+        /// The time of the first decision.
+        pub created_at: Timestamp,
+        /// The time of the last decision that added a scope.
+        pub updated_at: Timestamp,
+    }
+}
+
+impl ConsentOutput {
+    pub(crate) fn new(row: ListedConsent, issuer: &str) -> Self {
+        let (resource, resource_name) = match row.resource {
+            Some((identifier, name)) => (identifier, Some(name)),
+            None => (issuer.to_owned(), None),
+        };
+        Self {
+            id: row.consent.id,
+            client_id: row.consent.client_id,
+            client_name: row.client_name,
+            resource,
+            resource_name,
+            scopes: row.consent.scopes,
+            created_at: row.consent.created_at,
+            updated_at: row.consent.updated_at,
+        }
+    }
+}
+
+described! {
+    /// One page of the consents (API-8).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct ConsentList {
+        /// The consents, from the oldest to the newest.
+        pub consents: Vec<ConsentOutput>,
         /// The cursor of the next page. It is absent on the last page.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub next_cursor: Option<String>,

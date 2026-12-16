@@ -21,6 +21,8 @@ members = [
     "crates/mail/resend",
     "crates/mail/ses",
     "crates/mail/cloudflare",
+    "crates/signers/aws-kms",
+    "crates/signers/gcp-kms",
     "crates/adapters/workers",
     "crates/adapters/axum",
     "crates/adapters/actix",
