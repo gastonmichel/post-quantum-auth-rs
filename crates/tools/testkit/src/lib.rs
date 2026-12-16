@@ -32,7 +32,7 @@ mod time;
 pub use blocking::InlineBlocking;
 pub use breach::FakeBreachChecker;
 pub use builder::{FakeRuntime, TestPorts, builder, fixtures};
-pub use entropy::FakeEntropy;
+pub use entropy::{FakeEntropy, RacingEntropy};
 pub use events::MemoryEventSink;
 pub use future::now_or_never;
 pub use http::FakeHttpClient;

@@ -11,8 +11,10 @@ mod world;
 use core::time::Duration;
 
 use http::Response;
+use pqauth_core::challenge::ChallengePurpose;
 use pqauth_core::mail::{EmailChangeCause, OutboundEmail};
 use pqauth_core::user::UserStore as _;
+use pqauth_credentials::store::{CredentialStore as _, EmailChangeStep};
 use pqauth_http::Buffered;
 use pqauth_testkit::now_or_never;
 use pqauth_types::UserId;
@@ -639,4 +641,42 @@ fn api_10_ses_11_a_verification_link_that_changes_no_row_gives_a_declared_error(
     let problems = [problem(&response)];
     assert_eq!(problems[0], (401, String::from("invalid_token")));
     assert_declared(&world, "/v1/email/verify", &problems);
+}
+
+/// A session can have two requests at the same time. If the change of the first request applies
+/// during the second one, the approval must not go to the mailbox that the first change replaced.
+#[test]
+fn crd_6_a_change_of_the_address_during_a_change_request_sends_no_link() {
+    let entropy = pqauth_testkit::RacingEntropy::with_seed(1);
+    let racing = entropy.clone();
+    let world = World::with(|config| config, |builder| builder.entropy(racing));
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.session_browser(user, 1);
+    browser.post(&world, CHANGE, &email_body(NEW));
+    let (_, approve) = links(&world);
+    assert_eq!(answer(&world, &approve.unwrap()).status(), 200);
+    let sent = world.messages().len();
+    let (store, at) = (world.ports.store.clone(), world.now());
+    let verify = world
+        .ports
+        .store
+        .challenges()
+        .into_iter()
+        .find(|row| row.purpose == ChallengePurpose::EmailChangeVerify)
+        .unwrap();
+    entropy.before_next_token(move || {
+        let applied = now_or_never(store.answer_email_change(user, verify.id, at)).unwrap();
+        assert!(matches!(applied, Ok(EmailChangeStep::Applied { .. })));
+    });
+    let response = browser.post(&world, CHANGE, &email_body("third@example.com"));
+    // The answer to the client stays the same.
+    assert_eq!(response.status(), 202, "{}", world::text(&response));
+    assert_eq!(json(&response), serde_json::json!({}));
+    assert_eq!(address(&world, user), NEW);
+    let messages = world.messages();
+    assert_eq!(messages.len(), sent, "{messages:?}");
+    let now = world.now();
+    let mut open = world.ports.store.challenges();
+    open.retain(|row| row.consumed_at.is_none() && row.expires_at > now);
+    assert_eq!(open.len(), 0, "{open:?}");
 }

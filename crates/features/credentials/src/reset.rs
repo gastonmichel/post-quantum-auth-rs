@@ -13,7 +13,7 @@ use pqauth_core::mail::{
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::sessions::{emit, remember_browser};
 use pqauth_core::user::User;
-use pqauth_core::users::parse_email;
+use pqauth_core::users::{keeps_address, parse_email};
 use pqauth_core::{Auth, AuthError, Caller, Cx, ErrorCode};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
 use pqauth_types::{ChallengeId, MessageId, Timestamp, UserId};
@@ -188,6 +188,10 @@ async fn send_reset(
     };
     // CRD-5: the new link ends the earlier reset links of the user.
     store.replace_user_challenge(&challenge).await?;
+    // ADM-4: the link must go to the address that the user has now.
+    if !keeps_address(cx, &user, &[challenge.id], now).await? {
+        return Ok(());
+    }
     let message = PasswordReset {
         to,
         locale: cx.caller().locale.clone(),
