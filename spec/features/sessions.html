@@ -106,7 +106,8 @@
     <li>Unlink a provider.</li>
     <li>Create API keys.</li>
     <li>List and revoke other sessions.</li>
-    <li>Each admin route that changes state (<a href="organizations.html#ADM-1">ADM-1</a>), and all actions of an organization owner.</li>
+    <li>Each admin route that changes state (<a href="organizations.html#ADM-1">ADM-1</a>).</li>
+    <li>Delete an organization, and each change that gives or removes the role <code>owner</code> (<a href="organizations.html#ORG-4">ORG-4</a>, you decided this on 2026-12-15). The other changes of an organization do not have this rule.</li>
   </ul>
   <p>Upstream applies freshness only when the user lists sessions or unlinks a provider.</p>
   <p><strong>The list of methods</strong> (decided on 2026-12-15). The <code>reauthentication_required</code> response has the member <code>methods</code>. The values are <code>password</code>, <code>totp</code>, <code>recovery_code</code>, <code>email_code</code>, <code>email_link</code> and <code>provider</code>. The list has only the methods that the account can use at this time. The last two values show only for an account with no password and no second factor.</p>

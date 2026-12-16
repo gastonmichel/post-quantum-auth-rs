@@ -111,6 +111,15 @@ Router::new()
     <li>A route of an organization must have a session. An API key gets <code>permission_denied</code> in milestone 1.</li>
     <li>The events are in <a href="platform.html#PLT-2">PLT-2</a>. A change of the name, the slug or the logo emits <code>organization_changed</code>.</li>
   </ul>
+    <p><strong>More details</strong> (decided on 2026-12-15):</p>
+  <ul>
+    <li>The logo URL has only visible ASCII characters, with no quotation mark, angle bracket, backslash or backquote. It has a host and no user name.</li>
+    <li>The source of a member is <code>manual</code> or <code>invitation</code> in milestone 1.</li>
+    <li>Each list has a cursor (<a href="../06-http-api.html#API-8">API-8</a>). An organization in a response also has the roles of the caller.</li>
+    <li>The server examines the permission before the fields. Thus a member without the permission gets no problem of a field.</li>
+    <li>The creation of an organization emits <code>organization_created</code> and <code>member_added</code>. A change to the same values writes nothing and emits no event.</li>
+    <li>A check of permissions accepts a maximum of 100 permissions. The answer has <code>granted</code>, the list of the permissions that the caller has, and <code>allowed</code>, which is true if the caller has all of them.</li>
+  </ul>
   </article>
 
 <article class="decision" id="ORG-2">
@@ -118,6 +127,7 @@ Router::new()
   <p>Each organization route contains the organization id: <code>/v1/organizations/{org}/members</code>. Authorization never depends on hidden session state. Thus each request contains all of its context. It is also safe to send requests from several tabs that operate in different organizations.</p>
   <p>A session can still keep a preferred organization (<code>PUT /v1/session/organization</code>). The feature stores it in its own side table and returns it with the session. User interfaces use it as a default, and tokens use it as a source of claims. Permission checks on organization routes do not use it as an input.</p>
   <p><strong>Details</strong> (decided on 2026-12-15). Only a member can select an organization as the preferred organization of a session. <code>GET /v1/session</code> gives it only while the membership is active. The tokens feature adds no claim for it. The <code>ClaimsProvider</code> of the application can read it and add a claim.</p>
+    <p><strong>The preference in a response</strong> (decided on 2026-12-15). Only <code>GET /v1/session</code> gives <code>preferred_organization_id</code>, beside <code>session</code> and <code>user</code>. The server function <code>preferred()</code> gives it to a <code>ClaimsProvider</code>. If the server cannot read the preference, it refuses the request.</p>
   <p class="alt"><b>Rejected</b> The same routes with no preferred organization in pqauth. Routes that use the active organization of the session, as upstream does. With that design, a second tab can change the organization of a request.</p>
 </article>
 
@@ -160,6 +170,17 @@ Router::new()
     <li>The slug of a deleted organization stays reserved until the purge. <code>slug-check</code> must have a session, and it tells only if the slug is free.</li>
     <li>The application calls <code>auth.organizations()</code> for a deletion, a restore, a purge plan and a purge, as it does for a user (<a href="../07-storage.html#STO-19">STO-19</a>).</li>
   </ul>
+    <p><strong>More details</strong> (decided on 2026-12-15):</p>
+  <ul>
+    <li>Only an owner can give or remove the role <code>owner</code>, or change a member who is an owner. This also applies when a different role has all permissions. Each owner can leave, if a different owner stays.</li>
+    <li>To change the roles of a different member, the caller must also have <code>member:read</code>, because the answer has the member row.</li>
+    <li>The first and the last character of a slug is a letter or a digit. By default, the reserved slugs are names of pages, routes and services, for example <code>admin</code>, <code>api</code> and <code>login</code>. The application can replace the list. <code>slug-check</code> gives <code>free</code>.</li>
+    <li>A refused creation gives <code>email_not_verified</code> for an address that is not verified, and <code>conflict</code> for the maximum count. It gives <code>already_exists</code> for a slug in use, and <code>validation_failed</code> for a reserved slug.</li>
+    <li>For a global permission, the server calls a function of the application. If this function fails or is too slow, the answer is <code>unavailable</code>.</li>
+    <li>If the roles change during a request, the server reads and examines them again. After three attempts, the answer is <code>conflict</code>.</li>
+    <li>The store does not examine the list of the new roles. The feature gives it a sorted list with no duplicate and a minimum of one role.</li>
+  </ul>
+  <p><strong>Limit: the feature is disabled and then enabled again.</strong> A build without the organizations feature does not read its tables (<a href="../07-storage.html#STO-2">STO-2</a>). Thus it does not stop the deletion of a last owner, and it does not change <code>owner_count</code>. Do not delete or restore users with such a build if the database has organizations. An organization without an active owner can be the result.</p>
   </article>
 
 <article class="decision" id="ORG-5">
