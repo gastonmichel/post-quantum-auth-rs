@@ -662,6 +662,9 @@ impl<T: Store> AuthBuilder<BaseUrl, WithStore<T>> {
         if sets_passwords && self.breach_checker.is_none() && !self.no_breach_check {
             warnings.push(ConfigWarning::NoBreachChecker);
         }
+        if self.sign_up_mode == SignUpMode::InvitationOnly && contracts.invitations().is_none() {
+            warnings.push(ConfigWarning::NoInvitations);
+        }
         warnings.extend(self.features.iter().flat_map(|f| f.config_warnings()));
         let key_value = self.key_value.or_else(|| {
             self.counters_sql
@@ -850,6 +853,9 @@ pub enum ConfigWarning {
         /// The feature that accepts the code.
         feature: FeatureId,
     },
+    /// The sign-up mode is [`SignUpMode::InvitationOnly`], but no feature has invitations. Thus
+    /// only the server-side API can create an account (ARC-13).
+    NoInvitations,
 }
 
 impl fmt::Display for ConfigWarning {
@@ -865,6 +871,9 @@ impl fmt::Display for ConfigWarning {
                 f,
                 "the feature {} accepts a typed code, and a phishing page can relay a typed code",
                 feature.as_str()
+            ),
+            Self::NoInvitations => f.write_str(
+                "the sign-up mode is invitation only, but no feature has invitations, thus only the server-side API can create an account",
             ),
         }
     }
