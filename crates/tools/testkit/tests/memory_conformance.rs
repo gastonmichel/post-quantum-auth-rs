@@ -423,6 +423,7 @@ pqauth_testkit::oauth_provider_conformance! { harness;
     #[test] fn oap_11_update_client_replaces_each_value_and_each_list;
     #[test] fn oap_11_update_client_with_a_stale_read_writes_nothing;
     #[test] fn oap_11_update_client_with_an_unknown_resource_writes_nothing;
+    #[test] fn oap_11_update_client_after_the_removal_of_its_resource_gives_stale;
     #[test] fn arc_6_exactly_one_of_n_concurrent_updates_of_a_client_wins;
     #[test] fn oap_11_rotate_client_secret_replaces_the_secret;
     #[test] fn oap_11_rotate_client_secret_refuses_a_stale_read_and_a_public_client;

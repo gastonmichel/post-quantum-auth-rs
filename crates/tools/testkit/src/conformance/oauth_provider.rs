@@ -22,6 +22,7 @@ pub const OAUTH_PROVIDER_CASES: &[&str] = &[
     "oap_11_update_client_replaces_each_value_and_each_list",
     "oap_11_update_client_with_a_stale_read_writes_nothing",
     "oap_11_update_client_with_an_unknown_resource_writes_nothing",
+    "oap_11_update_client_after_the_removal_of_its_resource_gives_stale",
     "arc_6_exactly_one_of_n_concurrent_updates_of_a_client_wins",
     "oap_11_rotate_client_secret_replaces_the_secret",
     "oap_11_rotate_client_secret_refuses_a_stale_read_and_a_public_client",
@@ -377,6 +378,34 @@ pub async fn oap_11_update_client_with_an_unknown_resource_writes_nothing<S: Con
     let written = store.update_client(&stored, &new).await;
     assert_eq!(written, Ok(Written::UnknownResource));
     assert_eq!(store.find_client(stored.id).await, Ok(Some(stored)));
+}
+
+/// OAP-11: the removal of a resource that the feature read in the client is a change of the
+/// client. Thus the result is not `UnknownResource`, also when the new list has a resource that
+/// never existed.
+pub async fn oap_11_update_client_after_the_removal_of_its_resource_gives_stale<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    given_resource(store, 1).await;
+    let seen = given_client(store, 1, &[1]).await;
+    assert_eq!(store.delete_resource(resource_id(1)).await, Ok(true));
+    for resources in [vec![resource_id(1)], vec![resource_id(1), resource_id(2)]] {
+        let new = StoredClient {
+            name: String::from("New"),
+            resources,
+            updated_at: at(50),
+            ..seen.clone()
+        };
+        let written = store.update_client(&seen, &new).await;
+        assert_eq!(written, Ok(Written::Stale));
+    }
+    let found = store.find_client(seen.id).await;
+    assert_eq!(found, Ok(Some(client(1, &[]))));
 }
 
 /// ARC-6: no change overwrites a different change at the same time.
