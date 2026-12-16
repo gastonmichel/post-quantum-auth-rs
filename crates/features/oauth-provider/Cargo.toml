@@ -1,0 +1,29 @@
+[package]
+name = "pqauth-oauth-provider"
+description = "The OAuth 2.1 and OpenID Connect provider of pqauth."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+pqauth-codec.workspace = true
+pqauth-core.workspace = true
+pqauth-crypto.workspace = true
+pqauth-tokens.workspace = true
+pqauth-types.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+http.workspace = true
+pqauth-access.workspace = true
+pqauth-admin.workspace = true
+pqauth-api-keys.workspace = true
+pqauth-http = { path = "../../kernel/http" }
+pqauth-testkit.workspace = true
+pqauth-two-factor.workspace = true
+
+[lints]
+workspace = true

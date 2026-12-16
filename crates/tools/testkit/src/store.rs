@@ -29,6 +29,7 @@ mod admin;
 mod api_keys;
 mod invitations;
 mod oauth_client;
+mod oauth_provider;
 mod organizations;
 mod passwordless;
 mod tokens;
@@ -116,6 +117,8 @@ struct State {
     /// The preferred organization of each session (ORG-2). A row with a session that does not
     /// exist is not used, as a row of `handoffs`.
     session_organizations: BTreeMap<SessionId, pqauth_types::OrganizationId>,
+    /// The clients and the resources of the OAuth provider (OAP-11).
+    oauth_provider: oauth_provider::Tables,
 }
 
 impl State {
