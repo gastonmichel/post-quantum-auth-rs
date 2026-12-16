@@ -758,6 +758,30 @@ fn crd_6_oap_12_only_the_last_answer_gives_the_listeners_an_event_for_the_addres
     assert_eq!(seen().len(), 2);
 }
 
+/// CRD-6: if the current address was never verified, the change has only one link.
+#[test]
+fn crd_6_oap_12_the_answer_of_the_new_address_alone_gives_the_listeners_one_event() {
+    let (world, events) = listening();
+    let seen = || events.lock().unwrap().clone();
+    let user = world.unverified_password_user(1, GOOD);
+    world.user(2);
+    let mut browser = world.session_browser(user, 1);
+    // A different user has the address. The write fails, thus there is no event.
+    browser.post(&world, CHANGE, &email_body("user2@example.com"));
+    let (verify, approve) = links(&world);
+    assert_eq!(approve, None);
+    assert_eq!(answer(&world, &verify).status(), 409);
+    assert_eq!(seen(), []);
+    browser.post(&world, CHANGE, &email_body(NEW));
+    let (verify, approve) = links(&world);
+    assert_eq!(approve, None);
+    assert_eq!(seen(), []);
+    let response = answer(&world, &verify);
+    assert_eq!(json(&response), serde_json::json!({"status": "changed"}));
+    assert_eq!(address(&world, user), NEW);
+    assert_eq!(seen(), [KernelEvent::EmailChanged(user)]);
+}
+
 #[test]
 fn crd_6_oap_12_a_change_that_does_not_apply_gives_the_listeners_no_event() {
     let (world, events) = listening();
