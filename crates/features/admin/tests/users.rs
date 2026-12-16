@@ -181,6 +181,25 @@ fn api_8_a_query_that_is_not_valid_gives_the_field() {
 }
 
 #[test]
+fn adm_1_plt_2_the_list_the_count_and_the_read_of_one_user_emit_no_event() {
+    let (world, mut admin, _, user) = team();
+    let reads = |admin: &mut Browser| {
+        for route in world::routes(user).into_iter().filter(|r| !r.changes) {
+            let answer = admin.send(&world, &route.method, &route.path, &route.body);
+            assert_eq!(answer.status, 200, "{} {}", route.method, route.path);
+        }
+        world.events.events().len()
+    };
+    let before = world.events.events().len();
+    assert_eq!(reads(&mut admin), before);
+    // The same sink gets the event of a change.
+    let body = json!({"name": "New"});
+    assert_eq!(admin.patch(&world, user, &body).code(), DONE);
+    assert_eq!(world.events.events().len(), before + 1);
+    assert_eq!(reads(&mut admin), before + 1);
+}
+
+#[test]
 fn adm_1_a_user_in_a_response_has_the_fields_of_the_record_and_no_secret() {
     let (world, mut admin, _, user) = team();
     world.give(user, &["support", "sessions"]);
