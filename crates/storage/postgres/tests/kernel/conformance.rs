@@ -464,6 +464,7 @@ pqauth_testkit::oauth_provider_conformance! { harness;
     #[test] fn arc_6_exactly_one_of_n_concurrent_updates_of_a_client_wins;
     #[test] fn oap_11_rotate_client_secret_replaces_the_secret;
     #[test] fn oap_11_rotate_client_secret_refuses_a_stale_read_and_a_public_client;
+    #[test] fn oap_11_rotate_client_secret_refuses_the_digest_of_a_different_client;
     #[test] fn arc_6_exactly_one_of_n_concurrent_rotations_wins;
     #[test] fn oap_11_an_update_of_a_client_keeps_its_secret;
     #[test] fn sto_14_delete_client_deletes_each_child_row_and_keeps_the_other_clients;

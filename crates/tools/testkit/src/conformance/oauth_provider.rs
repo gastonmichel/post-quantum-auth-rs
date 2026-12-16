@@ -26,6 +26,7 @@ pub const OAUTH_PROVIDER_CASES: &[&str] = &[
     "arc_6_exactly_one_of_n_concurrent_updates_of_a_client_wins",
     "oap_11_rotate_client_secret_replaces_the_secret",
     "oap_11_rotate_client_secret_refuses_a_stale_read_and_a_public_client",
+    "oap_11_rotate_client_secret_refuses_the_digest_of_a_different_client",
     "arc_6_exactly_one_of_n_concurrent_rotations_wins",
     "oap_11_an_update_of_a_client_keeps_its_secret",
     "sto_14_delete_client_deletes_each_child_row_and_keeps_the_other_clients",
@@ -489,6 +490,34 @@ pub async fn oap_11_rotate_client_secret_refuses_a_stale_read_and_a_public_clien
     let operates = store.has_client_secret(seen.id, &digest(1)).await;
     assert_eq!(operates, Ok(true));
     assert_eq!(store.list_clients(None, 9).await, Ok(vec![seen, public]));
+}
+
+/// STO-3, CRY-5: the digest of a secret is unique. A rotation to the digest of a different
+/// client writes nothing.
+pub async fn oap_11_rotate_client_secret_refuses_the_digest_of_a_different_client<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let seen = given_client(store, 1, &[]).await;
+    let other = given_client(store, 2, &[]).await;
+    let rotated = store.rotate_client_secret(&seen, &digest(2), at(50)).await;
+    assert_eq!(rotated, Err(StoreError::Constraint));
+    // A stale read writes nothing. Thus the digest causes no error.
+    let stale = StoredClient {
+        updated_at: at(40),
+        ..seen.clone()
+    };
+    let rotated = store.rotate_client_secret(&stale, &digest(2), at(50)).await;
+    assert_eq!(rotated, Ok(false));
+    for (id, n, expected) in [(seen.id, 1, true), (seen.id, 2, false), (other.id, 2, true)] {
+        let operates = store.has_client_secret(id, &digest(n)).await;
+        assert_eq!(operates, Ok(expected));
+    }
+    assert_eq!(store.list_clients(None, 9).await, Ok(vec![seen, other]));
 }
 
 /// ARC-6: each rotation that succeeds gives a secret that operates.
