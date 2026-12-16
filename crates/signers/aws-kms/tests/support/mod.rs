@@ -114,6 +114,11 @@ fn private_key() -> SigningKey<MlDsa65> {
     SigningKey::from_seed(&[7; 32].into())
 }
 
+/// An example of a signature with `length` bytes, in the base64 text of the service.
+pub fn signature_text(length: usize) -> String {
+    base64::encode(&vec![7; length])
+}
+
 /// The public key of the fake KMS.
 pub fn public_key() -> VerifyingKey {
     VerifyingKey::from_bytes(private_key().verifying_key().encode().as_slice()).unwrap()

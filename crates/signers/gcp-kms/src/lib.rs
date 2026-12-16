@@ -66,6 +66,9 @@ const ALGORITHM: &str = "PQ_SIGN_ML_DSA_65";
 /// The form of the public key: the raw bytes of FIPS 204.
 const PUBLIC_KEY_FORMAT: &str = "NIST_PQC";
 
+/// The length of an ML-DSA-65 signature, in bytes.
+const SIGNATURE_LEN: usize = 3_309;
+
 /// The longest message that the service accepts, in bytes.
 const MAX_MESSAGE: usize = 64 * 1024;
 
@@ -249,6 +252,9 @@ impl Signer for GcpKmsSigner {
             let answer = self.call(name, ":asymmetricSign", Some(&body)).await?;
             let signature = text(&answer, "signature").ok_or(SignerError::Refused)?;
             let signature = base64::decode(signature).map_err(|_| SignerError::Refused)?;
+            if signature.len() != SIGNATURE_LEN {
+                return Err(SignerError::Refused);
+            }
             Ok(Signature::from_bytes(&signature))
         })
     }

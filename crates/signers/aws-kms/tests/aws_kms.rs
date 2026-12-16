@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use support::{
     FailingClient, HOST, KEY_ID, ListedCredentials, SECRET_KEY, SESSION_TOKEN, answer, clock,
-    public_key, public_key_answer, signer, signer_with,
+    public_key, public_key_answer, signature_text, signer, signer_with,
 };
 
 fn header(name: &str, value: &str) -> (String, String) {
@@ -54,7 +54,7 @@ fn signing() -> FakeHttpClient {
     answer(
         200,
         &[],
-        &json!({"KeyId": KEY_ID, "Signature": "c2lnbmF0dXJl"}),
+        &json!({"KeyId": KEY_ID, "Signature": signature_text(3_309)}),
     )
 }
 
@@ -96,7 +96,7 @@ fn cry_13_aws_gets_one_signed_request_for_a_signature_with_the_session_token() {
     let key = public_key();
     let input = SignInput::new(&key, SigContext::Jws, b"header.payload");
     let signature = now_or_never(signer.sign(SignerKey::External(KEY_ID), input)).unwrap();
-    assert_eq!(signature, Ok(Signature::from_bytes(b"signature")));
+    assert_eq!(signature, Ok(Signature::from_bytes(&[7; 3_309])));
     let requests = http.requests();
     let [request] = requests.as_slice() else {
         panic!("the signer sent {} requests", requests.len());
@@ -471,6 +471,19 @@ fn cry_13_aws_refuses_an_answer_that_is_not_the_json_of_the_call() {
             Err(SignerError::Refused),
             "{signature}"
         );
+    }
+}
+
+#[test]
+fn cry_13_aws_refuses_a_signature_that_does_not_have_3309_bytes() {
+    for (length, expected) in [
+        (0, Err(SignerError::Refused)),
+        (3_308, Err(SignerError::Refused)),
+        (3_309, Ok(Signature::from_bytes(&[7; 3_309]))),
+        (3_310, Err(SignerError::Refused)),
+    ] {
+        let http = answer(200, &[], &json!({"Signature": signature_text(length)}));
+        assert!(sign(&http, KEY_ID, b"m") == expected, "{length}");
     }
 }
 

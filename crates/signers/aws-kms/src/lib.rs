@@ -65,6 +65,9 @@ const ALGORITHM: &str = "ML_DSA_SHAKE_256";
 /// The key spec of the only suite of pqauth (CRY-2).
 const KEY_SPEC: &str = "ML_DSA_65";
 
+/// The length of an ML-DSA-65 signature, in bytes.
+const SIGNATURE_LEN: usize = 3_309;
+
 /// The longest raw message that KMS accepts, in bytes.
 const MAX_RAW_MESSAGE: usize = 4_096;
 
@@ -332,6 +335,9 @@ impl Signer for AwsKmsSigner {
             let signature = answer.get("Signature").and_then(Value::as_str);
             let signature = signature.ok_or(SignerError::Refused)?;
             let signature = base64::decode(signature).map_err(|_| SignerError::Refused)?;
+            if signature.len() != SIGNATURE_LEN {
+                return Err(SignerError::Refused);
+            }
             Ok(Signature::from_bytes(&signature))
         })
     }

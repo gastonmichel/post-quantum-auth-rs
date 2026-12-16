@@ -84,6 +84,11 @@ fn private_key() -> SigningKey {
     sig::generate(&FakeEntropy::with_seed(7)).unwrap()
 }
 
+/// An example of a signature with `length` bytes, in the base64 text of the service.
+pub fn signature_text(length: usize) -> String {
+    base64::encode(&vec![7; length])
+}
+
 /// The public key of the fake KMS.
 pub fn public_key() -> VerifyingKey {
     private_key().verifying_key()

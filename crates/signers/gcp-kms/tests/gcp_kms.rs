@@ -24,7 +24,7 @@ use serde_json::json;
 
 use support::{
     FailingClient, KEY_URL, ListedTokens, NAME, SIGN_URL, TOKEN, answer, answer_text, public_key,
-    public_key_answer, response, signer, signer_with,
+    public_key_answer, response, signature_text, signer, signer_with,
 };
 
 fn header(name: &str, value: &str) -> (String, String) {
@@ -50,7 +50,10 @@ fn sign(http: &FakeHttpClient, message: &[u8]) -> Result<Signature, SignerError>
 }
 
 fn signing() -> FakeHttpClient {
-    answer(200, &json!({"name": NAME, "signature": "c2lnbmF0dXJl"}))
+    answer(
+        200,
+        &json!({"name": NAME, "signature": signature_text(3_309)}),
+    )
 }
 
 // The requests
@@ -74,7 +77,7 @@ fn cry_13_google_gets_one_request_for_the_public_key() {
 fn cry_13_google_gets_one_request_for_a_signature() {
     let http = signing();
     let signature = sign(&http, b"header.payload");
-    assert_eq!(signature, Ok(Signature::from_bytes(b"signature")));
+    assert_eq!(signature, Ok(Signature::from_bytes(&[7; 3_309])));
     let requests = http.requests();
     let [request] = requests.as_slice() else {
         panic!("the signer sent {} requests", requests.len());
@@ -327,7 +330,10 @@ fn cry_13_google_refuses_a_key_with_a_different_name_algorithm_or_format() {
 #[test]
 fn cry_13_google_refuses_a_signature_for_a_different_key() {
     for name in [json!(NAME.replace("/12", "/11")), json!(null)] {
-        let http = answer(200, &json!({"name": name, "signature": "c2lnbmF0dXJl"}));
+        let http = answer(
+            200,
+            &json!({"name": name, "signature": signature_text(3_309)}),
+        );
         assert_eq!(sign(&http, b"m"), Err(SignerError::Refused), "{name}");
     }
 }
@@ -337,7 +343,7 @@ fn errors_for_name(name: &str) -> [Option<SignerError>; 2] {
     let mut body = public_key_answer();
     body["name"] = json!(name);
     let key = get(&answer(200, &body)).err();
-    let body = json!({"name": name, "signature": "c2lnbmF0dXJl"});
+    let body = json!({"name": name, "signature": signature_text(3_309)});
     [key, sign(&answer(200, &body), b"m").err()]
 }
 
@@ -395,6 +401,22 @@ fn cry_13_google_refuses_an_answer_that_is_not_the_json_of_the_call() {
     }
 }
 
+#[test]
+fn cry_13_google_refuses_a_signature_that_does_not_have_3309_bytes() {
+    for (length, expected) in [
+        (0, Err(SignerError::Refused)),
+        (3_308, Err(SignerError::Refused)),
+        (3_309, Ok(Signature::from_bytes(&[7; 3_309]))),
+        (3_310, Err(SignerError::Refused)),
+    ] {
+        let http = answer(
+            200,
+            &json!({"name": NAME, "signature": signature_text(length)}),
+        );
+        assert!(sign(&http, b"m") == expected, "{length}");
+    }
+}
+
 // The errors
 
 #[test]
@@ -415,7 +437,10 @@ fn cry_13_the_status_of_google_tells_if_a_later_call_can_succeed() {
     ] {
         let http = answer(status, &public_key_answer());
         assert_eq!(get(&http), Err(expected), "{status}");
-        let http = answer(status, &json!({"name": NAME, "signature": "c2lnbmF0dXJl"}));
+        let http = answer(
+            status,
+            &json!({"name": NAME, "signature": signature_text(3_309)}),
+        );
         assert_eq!(sign(&http, b"m"), Err(expected), "{status}");
     }
 }
