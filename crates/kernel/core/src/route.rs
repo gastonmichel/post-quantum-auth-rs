@@ -96,6 +96,8 @@ pub enum RateClass {
 
 /// The description of the operation of a route (API-10).
 #[derive(Debug, Clone, PartialEq, Eq)]
+// Each flag is an independent declaration.
+#[allow(clippy::struct_excessive_bools)]
 pub struct OperationDoc {
     /// A short summary in English.
     pub summary: &'static str,
@@ -114,6 +116,8 @@ pub struct OperationDoc {
     pub redirects: bool,
     /// `true` when each error of the operation has the OAuth form (OAP-12).
     pub oauth_errors: bool,
+    /// `true` when the client sends an access token of the OAuth provider (OAP-13).
+    pub access_token: bool,
 }
 
 impl OperationDoc {
@@ -128,6 +132,7 @@ impl OperationDoc {
             issues_session: false,
             redirects: false,
             oauth_errors: false,
+            access_token: false,
         }
     }
 
@@ -156,6 +161,18 @@ impl OperationDoc {
     pub fn oauth_errors(mut self) -> Self {
         self.oauth_errors = true;
         self
+    }
+
+    /// Declares that the client sends an access token of the OAuth provider, not its own
+    /// credentials (RFC 6750, OAP-13). It also declares [`oauth_errors`](Self::oauth_errors).
+    ///
+    /// The binding puts the header `Authorization: Bearer` in
+    /// [`Caller::access_token`](crate::Caller::access_token). For a request with no token, the
+    /// operation gives `unauthenticated`.
+    #[must_use]
+    pub fn access_token(mut self) -> Self {
+        self.access_token = true;
+        self.oauth_errors()
     }
 }
 

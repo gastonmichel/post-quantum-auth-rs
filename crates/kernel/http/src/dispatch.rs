@@ -54,6 +54,11 @@ impl Matched<'_> {
     pub(crate) fn has_oauth_errors(&self) -> bool {
         self.accepts_each_site() && (self.route.describe)().oauth_errors
     }
+
+    /// Returns `true` if the client of the operation sends an access token (OAP-13).
+    pub(crate) fn has_access_token(&self) -> bool {
+        self.has_oauth_errors() && (self.route.describe)().access_token
+    }
 }
 
 fn method_of(method: &http::Method) -> Option<Method> {
