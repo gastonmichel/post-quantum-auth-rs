@@ -504,7 +504,7 @@ fn oap_7_a_valid_cookie_stays_and_an_invalid_one_gets_a_new_value() {
     let header = format!(
         "__Host-pqauth_authorize={value}; Path=/; Max-Age=1800; Secure; HttpOnly; SameSite=Lax"
     );
-    assert_eq!(first.cookies, [header.clone()]);
+    assert_eq!(first.cookies, core::slice::from_ref(&header));
     let second = visitor.authorize(&world, &params);
     // The same value. The life of the cookie starts again.
     assert_eq!(second.cookies, [header]);
@@ -594,6 +594,6 @@ fn oap_7_the_build_refuses_an_incorrect_authorization_page() {
         "/a\\b",
         "/caf\u{e9}",
     ] {
-        assert_eq!(problems(page), [expected.clone()], "{page}");
+        assert_eq!(problems(page), core::slice::from_ref(&expected), "{page}");
     }
 }

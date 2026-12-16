@@ -16,8 +16,8 @@ use crate::store::OAuthProviderStore;
 use crate::support::internal;
 use crate::types::{
     AuthorizeInput, ChangeClientInput, ChangeResourceInput, ClientList, ClientOutput,
-    CreateClientInput, CreateResourceInput, CreatedClient, IdInput, ListInput, ResourceList,
-    ResourceOutput, RotatedSecret,
+    CreateClientInput, CreateResourceInput, CreatedClient, DecisionInput, IdInput,
+    InteractionOutput, ListInput, RequestOutput, ResourceList, ResourceOutput, RotatedSecret,
 };
 
 /// The store and the configuration of the feature.
@@ -64,6 +64,18 @@ operation! {
 operation! {
     /// The operation of `POST /oauth2/authorize`.
     AuthorizeForm = "oauth_provider.authorize_form": AuthorizeInput => ()
+}
+operation! {
+    /// The operation of `GET /v1/oauth/requests/{id}`.
+    GetRequest = "oauth_provider.get_request": IdInput => RequestOutput
+}
+operation! {
+    /// The operation of `POST /v1/oauth/requests/{id}/continue`.
+    ContinueRequest = "oauth_provider.continue_request": IdInput => InteractionOutput
+}
+operation! {
+    /// The operation of `POST /v1/oauth/requests/{id}/decision`.
+    DecideRequest = "oauth_provider.decide_request": DecisionInput => InteractionOutput
 }
 operation! {
     /// The operation of `GET /v1/oauth/clients`.
@@ -164,6 +176,38 @@ const fn authorize_route(
     }
 }
 
+/// Makes a route of the authorization page (OAP-7). The operation reads the session, because a
+/// request with no session is not an error.
+const fn page_route(
+    method: Method,
+    path: &'static str,
+    operation: OperationId,
+    input: InputSource,
+    describe: fn() -> OperationDoc,
+) -> Route {
+    Route {
+        requires: Requirement::Anonymous,
+        browser_only: true,
+        ..route(method, path, operation, input, describe)
+    }
+}
+
+/// The errors of the authorization page.
+const PAGE: &[ErrorCode] = &[
+    ErrorCode::MalformedRequest,
+    ErrorCode::PermissionDenied,
+    ErrorCode::NotFound,
+    ErrorCode::Unavailable,
+];
+/// The errors of the two routes that can write a code.
+const ADVANCE: &[ErrorCode] = &[
+    ErrorCode::MalformedRequest,
+    ErrorCode::ValidationFailed,
+    ErrorCode::PermissionDenied,
+    ErrorCode::NotFound,
+    ErrorCode::Conflict,
+    ErrorCode::Unavailable,
+];
 /// The errors of a list.
 const LIST: &[ErrorCode] = &[
     ErrorCode::ReauthenticationRequired,
@@ -187,7 +231,7 @@ const CHANGE: &[ErrorCode] = &[
     ErrorCode::Unavailable,
 ];
 
-static ROUTES: [Route; 13] = [
+static ROUTES: [Route; 16] = [
     authorize_route(Method::Get, Authorize::ID, InputSource::Query, || {
         OperationDoc::of::<Authorize>(
             "Starts an authorization, and redirects the browser to the authorization page. An error is also a redirect.",
@@ -202,6 +246,42 @@ static ROUTES: [Route; 13] = [
         )
         .redirects()
     }),
+    page_route(
+        Method::Get,
+        "/v1/oauth/requests/{id}",
+        GetRequest::ID,
+        InputSource::Path,
+        || {
+            OperationDoc::of::<GetRequest>(
+                "Gives the details of an authorization request. The browser must have the cookie of the request.",
+                PAGE,
+            )
+        },
+    ),
+    page_route(
+        Method::Post,
+        "/v1/oauth/requests/{id}/continue",
+        ContinueRequest::ID,
+        InputSource::Path,
+        || {
+            OperationDoc::of::<ContinueRequest>(
+                "Gives the next step of an authorization request: sign_in_required, consent_required or redirect.",
+                ADVANCE,
+            )
+        },
+    ),
+    page_route(
+        Method::Post,
+        "/v1/oauth/requests/{id}/decision",
+        DecideRequest::ID,
+        InputSource::Json,
+        || {
+            OperationDoc::of::<DecideRequest>(
+                "Accepts or refuses an authorization request. The answer is redirect or sign_in_required.",
+                ADVANCE,
+            )
+        },
+    ),
     route(
         Method::Get,
         "/v1/oauth/clients",
@@ -406,11 +486,26 @@ impl OAuthProviderFeature {
         input: RawInput<'_>,
     ) -> Result<RawReply, AuthError> {
         let service = &self.service;
-        if matches!(op, Authorize::ID | AuthorizeForm::ID) {
-            return Ok(RawReply {
-                effects: service.authorize(cx, &decode(input)?).await?,
-                ..reply(&())?
-            });
+        match op {
+            Authorize::ID | AuthorizeForm::ID => {
+                return Ok(RawReply {
+                    effects: service.authorize(cx, &decode(input)?).await?,
+                    ..reply(&())?
+                });
+            }
+            GetRequest::ID => {
+                let input: IdInput = decode(input)?;
+                return reply(&service.request_details(cx, &input.id).await?);
+            }
+            ContinueRequest::ID => {
+                let input: IdInput = decode(input)?;
+                return reply(&service.advance(cx, &input.id, None).await?);
+            }
+            DecideRequest::ID => {
+                let input: DecisionInput = decode(input)?;
+                return reply(&service.advance(cx, &input.id, Some(input.approve)).await?);
+            }
+            _ => {}
         }
         let (permission, changes) = rule(op).ok_or_else(|| AuthError::new(ErrorCode::NotFound))?;
         // The access comes before the input. Thus a person with no permission gets the same

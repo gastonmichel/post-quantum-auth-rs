@@ -73,6 +73,12 @@ impl<'a> ParsedUri<'a> {
     pub fn form(&self) -> UriForm {
         self.form
     }
+
+    /// Gives the host with no port. A private-use URI has no host.
+    #[must_use]
+    pub fn host(&self) -> Option<&'a str> {
+        (self.form != UriForm::PrivateUse).then_some(self.host)
+    }
 }
 
 /// Gives `true` if the redirect URI `requested` of a request is the registered URI (OAP-11).

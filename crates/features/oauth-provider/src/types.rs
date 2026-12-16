@@ -4,7 +4,7 @@ use core::fmt;
 
 use pqauth_core::describe::{Describe, Schema};
 use pqauth_core::described;
-use pqauth_types::{OAuthClientId, OAuthResourceId, Secret, Timestamp};
+use pqauth_types::{ChallengeId, OAuthClientId, OAuthResourceId, Secret, Timestamp};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -496,5 +496,90 @@ described! {
         /// The server does not support this parameter.
         #[serde(default)]
         pub request_uri: Option<Param>,
+    }
+}
+
+/// The URL that returns the browser to the client (OAP-7). It can have a code. Thus its `Debug`
+/// form does not show it (POL-8).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RedirectUrl(pub String);
+
+impl fmt::Debug for RedirectUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[REDACTED]")
+    }
+}
+
+impl Describe for RedirectUrl {
+    fn describe() -> Schema {
+        Schema::String
+    }
+}
+
+/// The next step of the authorization page (OAP-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InteractionStatus {
+    /// The user must sign in, or must authenticate again.
+    SignInRequired,
+    /// The user must accept or refuse the request.
+    ConsentRequired,
+    /// The page must send the browser to `redirect_to`.
+    Redirect,
+}
+
+impl Describe for InteractionStatus {
+    fn describe() -> Schema {
+        Schema::String
+    }
+}
+
+described! {
+    /// The details of an authorization request, for the authorization page (OAP-7).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct RequestOutput {
+        /// The identifier of the request.
+        pub request_id: ChallengeId,
+        /// The identifier of the client.
+        pub client_id: OAuthClientId,
+        /// The name of the client.
+        pub client_name: String,
+        /// The host of the redirect URI. It is absent for a private-use scheme.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub redirect_host: Option<String>,
+        /// The identifier of the resource. It is the issuer if the client named no resource.
+        pub resource: String,
+        /// The name of the resource. It is absent for the issuer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub resource_name: Option<String>,
+        /// The scopes of the request.
+        pub scopes: Vec<String>,
+    }
+}
+
+described! {
+    /// The answer of `continue` and of `decision` (OAP-7).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct InteractionOutput {
+        /// `sign_in_required`, `consent_required` or `redirect`.
+        pub status: InteractionStatus,
+        /// The details of the request. They are absent for `redirect`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub request: Option<RequestOutput>,
+        /// The URL that returns the browser to the client. Only `redirect` has it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub redirect_to: Option<RedirectUrl>,
+    }
+}
+
+described! {
+    /// The input of `POST /v1/oauth/requests/{id}/decision` (OAP-7).
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct DecisionInput {
+        /// The identifier of the request.
+        pub id: String,
+        /// `true` if the user accepts all the scopes, and `false` if the user refuses.
+        pub approve: bool,
     }
 }

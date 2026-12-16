@@ -227,6 +227,13 @@ impl Visitor {
         Self::default()
     }
 
+    /// Writes an API key of `user`, and gives a script that sends it.
+    pub fn with_key(world: &World, user: UserId) -> Self {
+        let visitor = Self::new();
+        *visitor.key.borrow_mut() = world.script(user).key;
+        visitor
+    }
+
     /// Writes a new session of `user`. The time of the authentication is now.
     pub fn sign_in(&self, world: &World, user: UserId) {
         *self.session.borrow_mut() = world.session(user, false).cookie;
