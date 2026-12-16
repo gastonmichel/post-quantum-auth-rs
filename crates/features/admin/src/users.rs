@@ -162,7 +162,11 @@ impl Service {
                 name: name.map(Option::as_deref),
                 email: None,
             };
-            let target = by.target(&found);
+            // The request drops an equal value. Thus the batch compares the stored values again.
+            let target = Target {
+                seen: Some(&found.user),
+                ..by.target(&found)
+            };
             let action = by.cx(cx);
             let written = if let Some(email) = email {
                 let store = &self.store;

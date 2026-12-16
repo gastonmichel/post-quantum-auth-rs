@@ -9,11 +9,12 @@
 mod world;
 
 use http::Method;
+use pqauth_admin::store::{AdminStore as _, Target, UserUpdate, Written};
 use pqauth_core::events::{Actor, EventKind, Principal};
 use pqauth_core::mail::OutboundEmail;
 use pqauth_core::user::User;
-use pqauth_testkit::fixtures;
-use pqauth_types::{Email, UserId};
+use pqauth_testkit::{MemoryStore, fixtures, now_or_never};
+use pqauth_types::{Email, Timestamp, UserId};
 use serde_json::{Value, json};
 use world::{Browser, CONFLICT, DENIED, DONE, NOT_FOUND, Proof, REASON, World, give, user_path};
 
@@ -567,6 +568,69 @@ fn adm_1_a_permitted_change_of_the_roles_at_the_same_time_does_not_stop_the_writ
     };
     // The event has the roles that the batch replaced, not the roles of the first read.
     assert_eq!(change.before, ["support"]);
+}
+
+/// Writes `name` and the verified address `email` of `user`, as a different request does.
+fn rewrite(store: &MemoryStore, user: UserId, name: &str, email: &str, at: Timestamp) {
+    let target = Target {
+        user,
+        roles: &[],
+        authority: None,
+        seen: None,
+    };
+    let email = Email::new(email);
+    let update = UserUpdate {
+        name: Some(Some(name)),
+        email: Some(&email),
+    };
+    let written = now_or_never(store.update_user(target, update, at)).unwrap();
+    assert!(matches!(written, Ok(Written::Done(_))), "{written:?}");
+}
+
+/// The first value of the request is equal to the stored value. Before the write, a different
+/// request changes the two values. The result must be the result of one of the two requests.
+#[test]
+fn adm_1_a_change_compares_the_request_with_the_values_of_a_different_request_again() {
+    let same_name = json!({"name": "User 3", "email": "b@example.com"});
+    let same_email = json!({"name": "New", "email": "user3@example.com"});
+    for body in [same_name, same_email] {
+        let (world, mut admin, _, user) = team();
+        let now = world.now();
+        let mut open = true;
+        world.racing.before_write(move |store| {
+            if core::mem::take(&mut open) {
+                rewrite(store, user, "Carol", "c@example.com", now);
+            }
+        });
+        assert_eq!(admin.patch(&world, user, &body).code(), DONE);
+        let found = world.stored(user).user;
+        let after = json!({"name": found.name, "email": found.email.unwrap().as_str()});
+        assert_eq!(after, body);
+        let events = world.admin_events();
+        assert_eq!(events.len(), 1);
+        let EventKind::UserChanged(change) = &events[0].kind else {
+            panic!("{events:?}");
+        };
+        assert_eq!(change.fields, ["name", "email"]);
+    }
+}
+
+#[test]
+fn adm_1_a_change_that_a_different_request_already_did_writes_nothing() {
+    let (world, mut admin, _, user) = team();
+    let (before, body) = (
+        world.now(),
+        json!({"name": "Bob", "email": "b@example.com"}),
+    );
+    world.advance(5);
+    world
+        .racing
+        .before_write(move |store| rewrite(store, user, "Bob", "b@example.com", before));
+    assert_eq!(admin.patch(&world, user, &body).code(), DONE);
+    let found = world.stored(user).user;
+    assert_eq!(found.name.as_deref(), Some("Bob"));
+    assert_eq!(found.email_verified_at, Some(before));
+    assert_eq!(world.admin_events().len(), 0);
 }
 
 #[test]
