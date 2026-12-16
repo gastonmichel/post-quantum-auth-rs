@@ -8,3 +8,4 @@ pub mod records;
 pub mod records_files;
 pub mod sqlite;
 pub mod store_package;
+pub mod workers;

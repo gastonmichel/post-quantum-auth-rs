@@ -1932,6 +1932,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqauth-worker-tests"
+version = "0.0.0"
+dependencies = [
+ "pqauth-store-sqlite",
+ "serde",
+ "serde_json",
+ "worker",
+]
+
+[[package]]
 name = "pqauth-workers"
 version = "0.0.0"
 

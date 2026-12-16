@@ -7,12 +7,14 @@
 //! - `check-records`: each Agreed decision record has a test with its name (QA-15).
 //! - `test` and `db prepare`: start the Postgres server of the tests (QA-16, STO-18).
 //! - `check-store-package`: builds an application from the packed store crate (QA-12).
+//! - `test-workers`: runs the tests of the Cloudflare code in the local Workers runtime (QA-16).
 //! - `openapi`: writes `openapi.json` again from the route table (API-10).
 
 mod openapi_command;
 mod postgres_commands;
 mod records_command;
 mod store_package_command;
+mod workers_command;
 
 use std::path::Path;
 use std::process::{Command, ExitCode};
@@ -25,6 +27,9 @@ fn main() -> ExitCode {
         return code;
     }
     if let Some(code) = store_package_command::dispatch() {
+        return code;
+    }
+    if let Some(code) = workers_command::dispatch() {
         return code;
     }
     if let Some(code) = openapi_command::dispatch() {

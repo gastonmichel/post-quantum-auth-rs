@@ -158,6 +158,27 @@ jobs:
       # The facade with its features that have no store crate (WS-3, WS-6).
       - run: nix develop path:.#${{ matrix.shell }} -c cargo build -p pqauth --features credentials,passwordless,two-factor,oauth-client,tokens,api-keys,organizations,admin,oauth-provider --target wasm32-unknown-unknown --locked
 
+  # The tests of the Cloudflare code in the local Workers runtime (QA-3, QA-16). The command runs
+  # in a network namespace with no access. Thus no tool can download a file or send telemetry.
+  workers:
+    name: Workers runtime (cargo xtask test-workers)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
+      - run: nix develop path:. -c cargo fetch --locked
+      - run: nix develop path:. -c cargo clippy -p pqauth-worker-tests -p pqauth-store-d1 --target wasm32-unknown-unknown --locked -- -D warnings
+      # Ubuntu 24.04 does not let a user make a network namespace without this setting.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # bash gives the failure of the command also when tee completes.
+      - shell: bash
+        run: nix develop path:. -c scripts/no-network.sh cargo xtask test-workers 2>&1 | tee "$RUNNER_TEMP/workers.txt"
+      # The compressed size of the test Worker.
+      - run: grep "bytes with gzip" "$RUNNER_TEMP/workers.txt" >> "$GITHUB_STEP_SUMMARY"
+
   # The tests of the foundation crates run on wasm32-wasip1 in wasmtime (QA-1). The tests read
   # their corpus files with absolute paths. Thus the runner gives the guest the checkout directory.
   # The command enables the password feature of pqauth-crypto, thus the password tests also run (WS-3).
