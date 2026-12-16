@@ -77,6 +77,8 @@ hyper = { version = "1.13.1", default-features = false }
 hyper-util = { version = "0.1.22", default-features = false }
 hyper-rustls = { version = "0.27.10", default-features = false }
 rustls = { version = "0.23.46", default-features = false, features = ["std"] }
+# The SDK of Cloudflare Workers (ADP-5). Only a crate for Workers links it, and only for wasm32.
+worker = { version = "0.9", default-features = false }
 # NFC for passwords (CRD-3). Only pqauth-credentials links it.
 unicode-normalization = { version = "0.1", default-features = false }
 # The internal crates (WS-1). A crate that can be published must give a version.
