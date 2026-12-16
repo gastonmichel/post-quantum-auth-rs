@@ -4,7 +4,8 @@
 //! configuration.
 
 use pqauth_core::contracts::{
-    Administrators, SecondFactorRequirement, SecondFactorRule, SecondFactorSkipPolicy,
+    AddedAdministrator, Administrators, SecondFactorRequirement, SecondFactorRule,
+    SecondFactorSkipPolicy,
 };
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::{AuthError, Cx};
@@ -53,11 +54,20 @@ impl Administrators for Service {
         &'a self,
         cx: &'a Cx<'a>,
         email: &'a Email,
-    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+    ) -> BoxFuture<'a, Result<AddedAdministrator, AuthError>> {
         Box::pin(async move {
             let Some(user) = self.store.find_user_id_by_email(email).await? else {
-                return Ok(false);
+                return Ok(AddedAdministrator::NoAccount);
             };
+            if self
+                .active(cx, user)
+                .await?
+                .user
+                .email_verified_at
+                .is_none()
+            {
+                return Ok(AddedAdministrator::NotVerified);
+            }
             let with_admin = |roles: &[String]| {
                 let mut roles = roles.to_vec();
                 roles.push(ADMIN.to_owned());
@@ -66,7 +76,7 @@ impl Administrators for Service {
                 roles
             };
             self.replace_roles(cx, By::System, user, with_admin).await?;
-            Ok(true)
+            Ok(AddedAdministrator::Done)
         })
     }
 }

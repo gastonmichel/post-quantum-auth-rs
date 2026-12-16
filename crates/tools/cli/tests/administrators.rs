@@ -60,6 +60,26 @@ fn plt_3_adm_4_admin_create_adds_the_role_admin_to_an_account_that_exists() {
 }
 
 #[test]
+fn adm_4_admin_create_refuses_an_address_that_is_not_verified() {
+    let ports = TestPorts::new();
+    let (auth, _, _) = auth(&ports);
+    let user = fixtures::user_id(2);
+    ports.store.insert_user(User {
+        id: user,
+        email: Some(Email::new("eve@example.com")),
+        email_verified_at: None,
+        name: None,
+    });
+    let error = create(&auth, "eve@example.com").unwrap_err();
+    assert!(matches!(error, CliError::AddressNotVerified), "{error:?}");
+    let text = error.to_string();
+    assert!(text.contains("the address is not verified"), "{text}");
+    assert!(!text.contains("eve@example.com"), "{text}");
+    let shown = now_or_never(auth.admin().get(user)).unwrap().unwrap();
+    assert_eq!(shown.user.roles, Vec::<String>::new());
+}
+
+#[test]
 fn plt_3_adm_4_admin_create_for_an_unknown_address_is_not_available_yet() {
     let ports = TestPorts::new();
     let (auth, user, _) = auth(&ports);

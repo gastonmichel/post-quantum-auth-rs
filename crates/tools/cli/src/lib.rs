@@ -53,7 +53,8 @@
 //!
 //! `auth admin create` gives the role `admin` to an account that exists (ADM-4). With no admin
 //! feature, it gives [`CliError::NoAdministrators`]. If no account has the address, it gives
-//! [`CliError::NotAvailable`], because this release does not create an account.
+//! [`CliError::NotAvailable`], because this release does not create an account. If the address is
+//! not verified, it gives [`CliError::AddressNotVerified`].
 //!
 //! Only `auth keys generate-root` prints a secret: the new root key.
 #![cfg_attr(

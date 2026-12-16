@@ -584,12 +584,24 @@ pub trait Invitations: MaybeSend + MaybeSync {
     ) -> BoxFuture<'a, Result<OrganizationId, AuthError>>;
 }
 
+/// The result of [`Administrators::add`] (ADM-4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddedAdministrator {
+    /// The user has the role `admin`.
+    Done,
+    /// No user who is not deleted has the address. The call wrote nothing.
+    NoAccount,
+    /// The address of the user is not verified. The call wrote nothing, because a different
+    /// person can have this account.
+    NotVerified,
+}
+
 /// The management of the administrators (ADM-1, ADM-4). The admin feature implements it.
 ///
 /// The command `admin create` of the command line uses it (PLT-3).
 pub trait Administrators: MaybeSend + MaybeSync {
-    /// Gives the role `admin` to the user with the address `email`. The other global roles of the
-    /// user stay. Gives `false` if no user who is not deleted has the address.
+    /// Gives the role `admin` to the user with the verified address `email`. The other global
+    /// roles of the user stay.
     ///
     /// # Errors
     ///
@@ -598,7 +610,7 @@ pub trait Administrators: MaybeSend + MaybeSync {
         &'a self,
         cx: &'a Cx<'a>,
         email: &'a Email,
-    ) -> BoxFuture<'a, Result<bool, AuthError>>;
+    ) -> BoxFuture<'a, Result<AddedAdministrator, AuthError>>;
 }
 
 /// The contracts that the features register (ARC-5).

@@ -3,7 +3,7 @@
 use core::fmt;
 use std::io::{self, Write};
 
-use pqauth_core::contracts::SigningKeys;
+use pqauth_core::contracts::{AddedAdministrator, SigningKeys};
 use pqauth_core::keys::{SigningKeyInfo, SigningKeyState};
 use pqauth_core::ports::Entropy;
 use pqauth_core::{Auth, Cx};
@@ -29,6 +29,8 @@ pub enum CliError {
     /// The command cannot create an account in this release. The value is its name. No account
     /// has the address of the command `admin create` (ADM-4).
     NotAvailable(&'static str),
+    /// The account with the address of the command `admin create` did not verify it (ADM-4).
+    AddressNotVerified,
     /// The kernel failed.
     Auth(pqauth_core::AuthError),
     /// The migration runner failed (STO-7).
@@ -55,6 +57,10 @@ impl fmt::Display for CliError {
                 f,
                 "no account has this address, and the auth command {name} cannot create an \
                  account: this function is not available in this release"
+            ),
+            Self::AddressNotVerified => f.write_str(
+                "an account has this address, but the address is not verified: the command wrote \
+                 nothing, because a different person can have this account",
             ),
             Self::Auth(error) => write!(f, "the auth command failed: {error}"),
             Self::Migration(error) => fmt::Display::fmt(error, f),
@@ -233,15 +239,18 @@ pub async fn run_with(
                 .contracts()
                 .administrators()
                 .ok_or(CliError::NoAdministrators)?;
-            if !administrators
+            let added = administrators
                 .add(&cx, &Email::new(email.as_str()))
                 .await
-                .map_err(CliError::Auth)?
-            {
-                return Err(CliError::NotAvailable("admin create"));
+                .map_err(CliError::Auth)?;
+            match added {
+                AddedAdministrator::Done => {
+                    writeln!(out, "the account has the role admin")?;
+                    Ok(())
+                }
+                AddedAdministrator::NoAccount => Err(CliError::NotAvailable("admin create")),
+                AddedAdministrator::NotVerified => Err(CliError::AddressNotVerified),
             }
-            writeln!(out, "the account has the role admin")?;
-            Ok(())
         }
     }
 }

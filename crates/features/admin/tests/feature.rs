@@ -13,7 +13,7 @@ use pqauth_admin::{
     ADMIN_RESOURCES, AccessControl, AdminConfig, AdminFeature, AuthAdmin as _, BanOutput,
     BanUserInput, Change, UserChanges, UserQuery,
 };
-use pqauth_core::contracts::FactorKind;
+use pqauth_core::contracts::{AddedAdministrator, FactorKind};
 use pqauth_core::events::{Actor, EventKind};
 use pqauth_core::feature::FeatureId;
 use pqauth_core::{AuthError, ConfigProblem, ConfigWarning, Cx, ErrorCode};
@@ -239,14 +239,14 @@ fn adm_4_the_contract_adds_the_role_admin_to_an_account_that_exists() {
     let administrators = world.auth.contracts().administrators().unwrap();
     let cx = Cx::system(&world.auth);
     let add = |email: &str| run(administrators.add(&cx, &Email::new(email)));
-    assert_eq!(add("USER2@example.com"), Ok(true));
+    assert_eq!(add("USER2@example.com"), Ok(AddedAdministrator::Done));
     assert_eq!(world.roles(user), ["admin", "support"]);
     // The second call changes nothing.
-    assert_eq!(add("user2@example.com"), Ok(true));
+    assert_eq!(add("user2@example.com"), Ok(AddedAdministrator::Done));
     assert_eq!(world.admin_events().len(), 1);
     assert_eq!(world.admin_events()[0].actor, Actor::System);
-    assert_eq!(add("user3@example.com"), Ok(false));
-    assert_eq!(add("nobody@example.com"), Ok(false));
+    assert_eq!(add("user3@example.com"), Ok(AddedAdministrator::NoAccount));
+    assert_eq!(add("nobody@example.com"), Ok(AddedAdministrator::NoAccount));
     assert_eq!(world.roles(deleted), [""; 0]);
 }
 
