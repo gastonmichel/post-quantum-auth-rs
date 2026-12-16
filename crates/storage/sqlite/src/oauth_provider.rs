@@ -7,18 +7,19 @@ use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_oauth_provider::store::{
-    Approval, Approved, AuthorizationCode, AuthorizationRequest, Grants, ListedConsent,
-    OAuthProviderStore, StoredClient, StoredConsent, StoredResource, TokenFormat, Written,
+    Approval, Approved, AuthorizationCode, AuthorizationRequest, Exchange, Grants, ListedConsent,
+    LiveAccessToken, NewAccessToken, OAuthProviderStore, Refresh, StoredClient, StoredConsent,
+    StoredGrant, StoredRefreshToken, StoredResource, TokenFormat, Written,
 };
 use pqauth_types::{
-    ChallengeId, OAuthClientId, OAuthConsentId, OAuthResourceId, Timestamp, UserId,
+    ChallengeId, OAuthClientId, OAuthConsentId, OAuthGrantId, OAuthResourceId, Timestamp, UserId,
 };
 use sqlx::{SqliteConnection, SqliteExecutor};
 
 use crate::convert::{count, flag, id, text, timestamp};
 use crate::error::store_error;
-use crate::oauth_authorization;
 use crate::store::SqliteStore;
+use crate::{oauth_authorization, oauth_token};
 
 /// The value of `kind` for a redirect URI.
 const REDIRECT: &str = "redirect";
@@ -548,5 +549,107 @@ impl OAuthProviderStore for SqliteStore {
         id: OAuthConsentId,
     ) -> BoxFuture<'_, Result<Option<StoredConsent>, StoreError>> {
         Box::pin(oauth_authorization::delete_consent(self, user, id))
+    }
+
+    fn exchange_code<'a>(
+        &'a self,
+        exchange: Exchange<'a>,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        Box::pin(oauth_token::exchange_code(self, exchange))
+    }
+
+    fn find_refresh_token<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<(StoredRefreshToken, StoredGrant)>, StoreError>> {
+        Box::pin(oauth_token::find_refresh_token(self, digest))
+    }
+
+    fn refresh_grant<'a>(
+        &'a self,
+        refresh: Refresh<'a>,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        Box::pin(oauth_token::refresh_grant(self, refresh))
+    }
+
+    fn create_client_token<'a>(
+        &'a self,
+        client: &'a StoredClient,
+        resource: &'a StoredResource,
+        token: Option<&'a NewAccessToken>,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        Box::pin(oauth_token::create_client_token(
+            self, client, resource, token,
+        ))
+    }
+
+    fn find_access_token<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<LiveAccessToken>, StoreError>> {
+        Box::pin(oauth_token::find_access_token(self, digest, now))
+    }
+
+    fn revoke_grant(
+        &self,
+        id: OAuthGrantId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(oauth_token::revoke_grant(self, id, now))
+    }
+
+    fn revoke_code_grant(
+        &self,
+        code: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(oauth_token::revoke_code_grant(self, code, now))
+    }
+
+    fn revoke_user_grants(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        Box::pin(oauth_token::revoke_user_grants(self, user, now))
+    }
+
+    fn delete_expired_access_tokens(
+        &self,
+        before: Timestamp,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        Box::pin(oauth_token::delete_expired_access_tokens(
+            self, before, limit,
+        ))
+    }
+
+    fn delete_expired_refresh_tokens(
+        &self,
+        before: Timestamp,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        Box::pin(oauth_token::delete_expired_refresh_tokens(
+            self, before, limit,
+        ))
+    }
+
+    fn delete_ended_grants(
+        &self,
+        before: Timestamp,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        Box::pin(oauth_token::delete_ended_grants(self, before, limit))
+    }
+
+    fn count_successor_key_version(
+        &self,
+        version: u32,
+        used_after: Timestamp,
+    ) -> BoxFuture<'_, Result<u64, StoreError>> {
+        Box::pin(oauth_token::count_successor_key_version(
+            self, version, used_after,
+        ))
     }
 }

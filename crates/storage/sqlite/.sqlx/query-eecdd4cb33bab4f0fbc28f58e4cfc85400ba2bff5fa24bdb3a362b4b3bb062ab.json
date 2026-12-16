@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes one scope of an opaque access token (OAP-12, STO-11).\n-- Parameters: ? the digest of the token, ? the scope.\nINSERT INTO pqauth_oauth_access_token_scopes (token_digest, scope) VALUES (?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "eecdd4cb33bab4f0fbc28f58e4cfc85400ba2bff5fa24bdb3a362b4b3bb062ab"
+}

@@ -14,7 +14,8 @@ use std::sync::{Arc, Mutex};
 
 use pqauth_core::contracts::{AdministratorAccess, Contracts, administrator_access};
 use pqauth_core::events::{
-    Actor, Event, EventKind, OAuthClientChange, OAuthConsentChange, OAuthResourceChange,
+    Actor, Event, EventKind, OAuthClientChange, OAuthConsentChange, OAuthGrantChange,
+    OAuthResourceChange,
 };
 use pqauth_core::events::{Outcome, record};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
@@ -264,6 +265,18 @@ fn plt_2_oap_11_the_events_of_the_oauth_provider_have_their_stable_names() {
     for (kind, expected) in table {
         assert_eq!(serde_json::to_value(&kind).unwrap(), expected);
     }
+}
+
+#[test]
+fn plt_2_oap_12_the_event_of_a_reused_refresh_token_has_its_stable_name() {
+    let reused = EventKind::RefreshTokenReused(OAuthGrantChange {
+        client_id: client(),
+        grant_id: ID.parse().unwrap(),
+    });
+    assert_eq!(
+        serde_json::to_value(reused).unwrap(),
+        json!({"refresh_token_reused": {"client_id": ID, "grant_id": ID}})
+    );
 }
 
 #[test]

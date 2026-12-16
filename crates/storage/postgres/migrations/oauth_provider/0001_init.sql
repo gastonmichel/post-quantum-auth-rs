@@ -1,6 +1,6 @@
 -- The tables of the OAuth provider: the clients, their URIs, scopes and resources, and the
 -- resources with their scopes (OAP-11, STO-11). Also the authorization requests, the codes and
--- the consents, with their scopes (OAP-7).
+-- the consents, with their scopes (OAP-7), and the grants with their tokens (OAP-12).
 -- Each foreign key names its delete action, and each foreign key column has an index
 -- (STO-14).
 
@@ -153,4 +153,78 @@ CREATE TABLE pqauth_oauth_consent_scopes (
     consent_id uuid NOT NULL REFERENCES pqauth_oauth_consents (id) ON DELETE CASCADE,
     scope text NOT NULL CHECK (scope <> ''),
     PRIMARY KEY (consent_id, scope)
+);
+
+-- One row for each code that a client exchanged (OAP-12). resource_id is null for the issuer.
+-- session_id is null for a grant with the scope offline_access. code_id is the challenge of the
+-- code. It is no foreign key, because maintenance deletes the challenge before the grant.
+-- authenticated_at is the time of the authentication of the user. A deleted user, client,
+-- resource or session deletes its grants.
+CREATE TABLE pqauth_oauth_grants (
+    id uuid PRIMARY KEY,
+    user_id uuid NOT NULL REFERENCES pqauth_users (id) ON DELETE CASCADE,
+    client_id uuid NOT NULL REFERENCES pqauth_oauth_clients (id) ON DELETE CASCADE,
+    resource_id uuid REFERENCES pqauth_oauth_resources (id) ON DELETE CASCADE,
+    session_id uuid REFERENCES pqauth_sessions (id) ON DELETE CASCADE,
+    code_id uuid NOT NULL UNIQUE,
+    authenticated_at timestamptz NOT NULL,
+    created_at timestamptz NOT NULL,
+    revoked_at timestamptz
+);
+
+CREATE INDEX pqauth_oauth_grants_user_id ON pqauth_oauth_grants (user_id);
+CREATE INDEX pqauth_oauth_grants_client_id ON pqauth_oauth_grants (client_id);
+CREATE INDEX pqauth_oauth_grants_resource_id ON pqauth_oauth_grants (resource_id);
+CREATE INDEX pqauth_oauth_grants_session_id ON pqauth_oauth_grants (session_id);
+CREATE INDEX pqauth_oauth_grants_created_at ON pqauth_oauth_grants (created_at);
+
+-- The scopes of a grant, one row for each scope (STO-11).
+CREATE TABLE pqauth_oauth_grant_scopes (
+    grant_id uuid NOT NULL REFERENCES pqauth_oauth_grants (id) ON DELETE CASCADE,
+    scope text NOT NULL CHECK (scope <> ''),
+    PRIMARY KEY (grant_id, scope)
+);
+
+-- One row for each refresh token (OAP-2, OAP-12). digest is the digest of the token. The token
+-- itself is not in the database (CRY-5). used_at is the time of the first use. repeated_at is the
+-- time of the repeated request in the grace window. successor_key_version is the root key version
+-- of the successor (CRY-3). The table has no successor column, because the server derives it.
+CREATE TABLE pqauth_oauth_refresh_tokens (
+    digest bytea PRIMARY KEY CHECK (octet_length(digest) = 32),
+    grant_id uuid NOT NULL REFERENCES pqauth_oauth_grants (id) ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL,
+    used_at timestamptz,
+    repeated_at timestamptz,
+    successor_key_version bigint CHECK (successor_key_version >= 0),
+    CHECK ((used_at IS NULL) = (successor_key_version IS NULL)),
+    CHECK (repeated_at IS NULL OR used_at IS NOT NULL)
+);
+
+CREATE INDEX pqauth_oauth_refresh_tokens_grant_id ON pqauth_oauth_refresh_tokens (grant_id);
+CREATE INDEX pqauth_oauth_refresh_tokens_expires_at ON pqauth_oauth_refresh_tokens (expires_at);
+CREATE INDEX pqauth_oauth_refresh_tokens_successor_key_version
+    ON pqauth_oauth_refresh_tokens (successor_key_version);
+
+-- One row for each opaque access token (OAP-12). digest is the digest of the token. grant_id is
+-- null for a token of the client credentials grant. resource_id is null for the issuer. A JWT
+-- access token has no row.
+CREATE TABLE pqauth_oauth_access_tokens (
+    digest bytea PRIMARY KEY CHECK (octet_length(digest) = 32),
+    client_id uuid NOT NULL REFERENCES pqauth_oauth_clients (id) ON DELETE CASCADE,
+    grant_id uuid REFERENCES pqauth_oauth_grants (id) ON DELETE CASCADE,
+    resource_id uuid REFERENCES pqauth_oauth_resources (id) ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL
+);
+
+CREATE INDEX pqauth_oauth_access_tokens_client_id ON pqauth_oauth_access_tokens (client_id);
+CREATE INDEX pqauth_oauth_access_tokens_grant_id ON pqauth_oauth_access_tokens (grant_id);
+CREATE INDEX pqauth_oauth_access_tokens_resource_id ON pqauth_oauth_access_tokens (resource_id);
+CREATE INDEX pqauth_oauth_access_tokens_expires_at ON pqauth_oauth_access_tokens (expires_at);
+
+-- The scopes of an opaque access token, one row for each scope (STO-11).
+CREATE TABLE pqauth_oauth_access_token_scopes (
+    token_digest bytea NOT NULL
+        REFERENCES pqauth_oauth_access_tokens (digest) ON DELETE CASCADE,
+    scope text NOT NULL CHECK (scope <> ''),
+    PRIMARY KEY (token_digest, scope)
 );

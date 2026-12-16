@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Revokes the grant of a code that a client sent again (OAP-12). It changes no row if the grant\n-- is revoked.\n-- Parameters: ? the time now, ? the challenge of the code.\nUPDATE pqauth_oauth_grants SET revoked_at = ? WHERE code_id = ? AND revoked_at IS NULL\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "569aec8f66db00bcdedac1e3bb83c7c852bfbd043ce363eb56ee8f399039bb42"
+}

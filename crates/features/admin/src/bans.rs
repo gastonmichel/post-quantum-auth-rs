@@ -67,6 +67,8 @@ impl Service {
                 for session in sessions {
                     emit(&action, &KernelEvent::SessionRevoked(session)).await;
                 }
+                // OAP-12: the audit event of the ban is above. This event is for the listeners.
+                emit(&action, &KernelEvent::UserBanned(user)).await;
                 return Ok(());
             }
             by = self.again(cx, by).await?;

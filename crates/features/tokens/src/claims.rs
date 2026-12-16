@@ -68,14 +68,16 @@ pub(crate) fn complete(
     issuer: &str,
     at: Timestamp,
     lifetime: Duration,
-    jti: &str,
+    jti: Option<&str>,
 ) -> Option<Map<String, Value>> {
     let iat = u64::try_from(at.unix_micros()).ok()? / 1_000_000;
     let exp = iat.checked_add(lifetime.as_secs())?;
     claims.insert("iss".into(), issuer.into());
     claims.insert("iat".into(), iat.into());
     claims.insert("exp".into(), exp.into());
-    claims.insert("jti".into(), jti.into());
+    if let Some(jti) = jti {
+        claims.insert("jti".into(), jti.into());
+    }
     Some(claims)
 }
 
@@ -84,7 +86,7 @@ pub(crate) fn complete(
 /// The values `pwd` (a password) and `otp` (a TOTP code) are from RFC 8176. For each other
 /// method, the value is the name of the method in pqauth. Thus an email code gives
 /// `email_code`, and a resource server can refuse this weaker factor.
-pub(crate) fn amr(methods: impl IntoIterator<Item = AuthMethod>) -> Vec<Value> {
+pub fn amr(methods: impl IntoIterator<Item = AuthMethod>) -> Vec<Value> {
     let mut values = Vec::new();
     for method in methods {
         let value = match method {
@@ -97,6 +99,12 @@ pub(crate) fn amr(methods: impl IntoIterator<Item = AuthMethod>) -> Vec<Value> {
         }
     }
     values
+}
+
+/// Gives the `acr` claim: the assurance of the session as a text (TOK-1, SES-4).
+#[must_use]
+pub fn acr(assurance: u8) -> Value {
+    assurance.to_string().into()
 }
 
 #[cfg(test)]

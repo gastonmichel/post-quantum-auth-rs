@@ -9,10 +9,12 @@ use pqauth_core::challenge::Challenge;
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_oauth_provider::store::{
     Approval, Approved, AuthorizationCode, AuthorizationRequest, ConsentStep, ListedConsent,
-    RequestPrompt, StoredConsent,
+    RequestPrompt, StoredClient, StoredConsent, StoredResource,
 };
 use pqauth_store_sql::rules::purpose_from_text;
-use pqauth_types::{ChallengeId, OAuthClientId, OAuthConsentId, OAuthResourceId, UserId};
+use pqauth_types::{
+    ChallengeId, OAuthClientId, OAuthConsentId, OAuthResourceId, SessionId, Timestamp, UserId,
+};
 use sqlx::types::Uuid;
 use sqlx::{PgConnection, PgExecutor};
 use time::OffsetDateTime;
@@ -199,7 +201,10 @@ pub(crate) async fn find_consent(
 }
 
 /// Locks the user. Gives `false` for a deleted user.
-async fn lock_user(transaction: &mut PgConnection, user: UserId) -> Result<bool, StoreError> {
+pub(crate) async fn lock_user(
+    transaction: &mut PgConnection,
+    user: UserId,
+) -> Result<bool, StoreError> {
     let row = sqlx::query_file!("sql/oauth_provider/approval_user_lock.sql", uuid(user)?)
         .fetch_optional(transaction)
         .await
@@ -207,16 +212,36 @@ async fn lock_user(transaction: &mut PgConnection, user: UserId) -> Result<bool,
     Ok(row.is_some())
 }
 
+/// Locks the session. Gives `false` if it is not a valid session of the user.
+pub(crate) async fn lock_session(
+    transaction: &mut PgConnection,
+    session: SessionId,
+    user: UserId,
+    now: Timestamp,
+) -> Result<bool, StoreError> {
+    let row = sqlx::query_file!(
+        "sql/oauth_provider/approval_session_lock.sql",
+        uuid(session)?,
+        uuid(user)?,
+        time(now)?,
+    )
+    .fetch_optional(transaction)
+    .await
+    .map_err(|e| store_error(&e))?;
+    Ok(row.is_some())
+}
+
 /// Locks the client and the resource. Gives `false` if one of them is not the row that the
 /// feature read.
-async fn lock_parents(
+pub(crate) async fn lock_parents(
     transaction: &mut PgConnection,
-    approval: &Approval<'_>,
+    client: &StoredClient,
+    resource: Option<&StoredResource>,
 ) -> Result<bool, StoreError> {
     let client = sqlx::query_file!(
         "sql/oauth_provider/approval_client_lock.sql",
-        uuid(approval.client.id)?,
-        time(approval.client.updated_at)?,
+        uuid(client.id)?,
+        time(client.updated_at)?,
     )
     .fetch_optional(&mut *transaction)
     .await
@@ -224,7 +249,7 @@ async fn lock_parents(
     if client.is_none() {
         return Ok(false);
     }
-    let Some(resource) = approval.resource else {
+    let Some(resource) = resource else {
         return Ok(true);
     };
     let resource = sqlx::query_file!(
@@ -327,19 +352,10 @@ pub(crate) async fn approve(
     {
         return Ok(Approved::Gone);
     }
-    let session = sqlx::query_file!(
-        "sql/oauth_provider/approval_session_lock.sql",
-        uuid(code.session_id)?,
-        uuid(user)?,
-        time(now)?,
-    )
-    .fetch_optional(&mut *transaction)
-    .await
-    .map_err(|e| store_error(&e))?;
-    if session.is_none() {
+    if !lock_session(&mut transaction, code.session_id, user, now).await? {
         return Ok(Approved::Gone);
     }
-    if !lock_parents(&mut transaction, &approval).await? {
+    if !lock_parents(&mut transaction, approval.client, approval.resource).await? {
         return Ok(Approved::Stale);
     }
     let mut consent_changed = false;
@@ -407,7 +423,7 @@ pub(crate) async fn delete_consent(
     consent_id: OAuthConsentId,
 ) -> Result<Option<StoredConsent>, StoreError> {
     let (key, owner) = (uuid(consent_id)?, uuid(user)?);
-    // One batch: the user, the open codes, then the consent (STO-3). An early return drops the
+    // One batch: the user, the open codes, the grants, then the consent (STO-3). An early return drops the
     // transaction.
     let mut transaction = store.pool.begin().await.map_err(|e| store_error(&e))?;
     if !lock_user(&mut transaction, user).await? {
@@ -427,6 +443,15 @@ pub(crate) async fn delete_consent(
     };
     sqlx::query_file!(
         "sql/oauth_provider/codes_delete_open.sql",
+        owner,
+        uuid(consent.client_id)?,
+        consent.resource_id.map(uuid).transpose()?,
+    )
+    .execute(&mut *transaction)
+    .await
+    .map_err(|e| store_error(&e))?;
+    sqlx::query_file!(
+        "sql/oauth_provider/grants_delete_consented.sql",
         owner,
         uuid(consent.client_id)?,
         consent.resource_id.map(uuid).transpose()?,

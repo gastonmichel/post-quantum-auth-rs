@@ -1,4 +1,5 @@
-//! The races of the authorization code and the consents on Postgres (OAP-7, ARC-6, STO-3).
+//! The races of the authorization code, the consents, the grants and the refresh tokens on Postgres
+//! (OAP-7, OAP-12, ARC-6, STO-3).
 //!
 //! Each test starts a change in a transaction, and then it starts a decision. The decision waits
 //! for the lock of the change. After the commit, the decision must see the change.
@@ -9,12 +10,14 @@ use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::{User, UserStore as _};
 use pqauth_oauth_provider::store::{
     Approval, Approved, AuthorizationCode, AuthorizationRequest, ClientAuthMethod, ConsentPolicy,
-    ConsentStep, Grants, OAuthProviderStore as _, StoredClient, StoredConsent, StoredResource,
-    SubjectType, TokenFormat,
+    ConsentStep, Exchange, Grants, NewRefreshToken, OAuthProviderStore as _, Parents, Refresh,
+    RefreshStep, StoredClient, StoredConsent, StoredGrant, StoredResource, SubjectType,
+    TokenFormat,
 };
 use pqauth_store_postgres::PgStore;
 use pqauth_types::{
-    ChallengeId, OAuthClientId, OAuthConsentId, OAuthResourceId, SessionId, Timestamp, UserId,
+    ChallengeId, OAuthClientId, OAuthConsentId, OAuthGrantId, OAuthResourceId, SessionId,
+    Timestamp, UserId,
 };
 use sqlx::types::Uuid;
 use sqlx::types::time::OffsetDateTime;
@@ -31,6 +34,7 @@ const DELETE_SESSION: &str = include_str!("../../sql/kernel/session_delete.sql")
 const DELETE_CLIENT: &str = include_str!("../../sql/oauth_provider/client_delete.sql");
 const ROTATE: &str = include_str!("../../sql/oauth_provider/client_secret_rotate.sql");
 const DELETE_RESOURCE: &str = include_str!("../../sql/oauth_provider/resource_delete.sql");
+const REVOKE: &str = include_str!("../../sql/oauth_provider/grant_revoke.sql");
 const UPDATE_RESOURCE: &str = include_str!("../../sql/oauth_provider/resource_update.sql");
 const LOCK_USER: &str = include_str!("../../sql/oauth_provider/approval_user_lock.sql");
 const DELETE_CONSENT: &str = include_str!("../../sql/oauth_provider/consent_delete.sql");
@@ -392,5 +396,191 @@ fn oap_7_a_request_that_waits_for_the_removal_of_the_consent_gives_no_code() {
         commit_when_a_connection_waits(&world.pool, first, &decision).await;
         assert_eq!(decision.await.unwrap(), Ok(Approved::Stale));
         assert!(!world.has_code(2).await);
+    });
+}
+
+impl World {
+    /// The grant of the code `n`. It has the identifier `id`.
+    fn grant(&self, n: u8, id: u8) -> StoredGrant {
+        StoredGrant {
+            id: OAuthGrantId::new(at(0), [id; 10]).unwrap(),
+            user_id: self.user,
+            client_id: self.client.id,
+            resource_id: Some(self.resource.id),
+            session_id: Some(self.session),
+            code_id: ChallengeId::new(at(0), [10 + n; 10]).unwrap(),
+            scopes: scopes(),
+            authenticated_at: at(0),
+            created_at: at(61),
+            revoked_at: None,
+        }
+    }
+
+    /// Starts the exchange of the code `n` on a different connection, with the grant `id` and the
+    /// refresh token `20 + id`.
+    fn exchange(&self, n: u8, id: u8) -> JoinHandle<Result<bool, StoreError>> {
+        let store = self.store.clone();
+        let (client, resource) = (self.client.clone(), self.resource.clone());
+        let (grant, session) = (self.grant(n, id), self.session);
+        tokio::task::spawn(async move {
+            let exchange = Exchange {
+                parents: Parents {
+                    client: &client,
+                    resource: Some(&resource),
+                    session: Some(session),
+                    consent: true,
+                },
+                grant: &grant,
+                refresh: Some(&NewRefreshToken {
+                    digest: digest(20 + id),
+                    expires_at: at(600),
+                }),
+                access: None,
+            };
+            store.exchange_code(exchange).await
+        })
+    }
+
+    /// Starts a request with the refresh token `21` on a different connection.
+    fn refresh(&self, step: RefreshStep) -> JoinHandle<Result<bool, StoreError>> {
+        let store = self.store.clone();
+        let (client, resource) = (self.client.clone(), self.resource.clone());
+        let (grant, session) = (self.grant(1, 1), self.session);
+        tokio::task::spawn(async move {
+            let refresh = Refresh {
+                parents: Parents {
+                    client: &client,
+                    resource: Some(&resource),
+                    session: Some(session),
+                    consent: true,
+                },
+                grant: &grant,
+                token: &digest(21),
+                step,
+                successor: &NewRefreshToken {
+                    digest: digest(31),
+                    expires_at: at(600),
+                },
+                access: None,
+                now: at(62),
+            };
+            store.refresh_grant(refresh).await
+        })
+    }
+
+    async fn has_refresh_token(&self, n: u8) -> bool {
+        let found = self.store.find_refresh_token(&digest(n)).await;
+        found.unwrap().is_some()
+    }
+
+    /// Makes the code 1 and its consent.
+    async fn given_code(&self) {
+        let done = self.approve(1, write(1)).await.unwrap().unwrap();
+        assert!(matches!(done, Approved::Done { .. }));
+    }
+}
+
+#[test]
+fn oap_12_two_exchanges_of_one_code_at_the_same_time_give_one_grant() {
+    let database = TestDatabase::migrated("oap_12_two_codes");
+    run(async {
+        let world = World::new(&database).await;
+        world.given_code().await;
+        let mut first = world.pool.begin().await.unwrap();
+        let lock = sqlx::query(LOCK_USER).bind(uuid(world.user));
+        lock.execute(&mut *first).await.unwrap();
+        let exchanges = [world.exchange(1, 1), world.exchange(1, 2)];
+        commit_when_connections_wait(&world.pool, first, 2, &exchanges).await;
+        let mut results = Vec::new();
+        for exchange in exchanges {
+            results.push(exchange.await.unwrap().unwrap());
+        }
+        results.sort_unstable();
+        assert_eq!(results, [false, true]);
+        assert_ne!(
+            world.has_refresh_token(21).await,
+            world.has_refresh_token(22).await
+        );
+    });
+}
+
+#[test]
+fn oap_12_an_exchange_that_waits_for_the_end_of_the_session_gives_no_grant() {
+    let database = TestDatabase::migrated("oap_12_session");
+    run(async {
+        let world = World::new(&database).await;
+        world.given_code().await;
+        let mut first = world.pool.begin().await.unwrap();
+        let delete = sqlx::query(DELETE_SESSION).bind(uuid(world.user));
+        let delete = delete.bind(uuid(world.session));
+        delete.execute(&mut *first).await.unwrap();
+        let exchange = world.exchange(1, 1);
+        commit_when_a_connection_waits(&world.pool, first, &exchange).await;
+        assert_eq!(exchange.await.unwrap(), Ok(false));
+        assert!(!world.has_refresh_token(21).await);
+    });
+}
+
+#[test]
+fn oap_12_an_exchange_that_waits_for_the_removal_of_the_consent_gives_no_grant() {
+    let database = TestDatabase::migrated("oap_12_removal");
+    run(async {
+        let world = World::new(&database).await;
+        world.given_code().await;
+        let consent = world.consent().await.unwrap();
+        let mut first = world.pool.begin().await.unwrap();
+        let lock = sqlx::query(LOCK_USER).bind(uuid(world.user));
+        lock.execute(&mut *first).await.unwrap();
+        let delete = sqlx::query(DELETE_CONSENT).bind(uuid(consent.id));
+        let delete = delete.bind(uuid(world.user));
+        delete.execute(&mut *first).await.unwrap();
+        let exchange = world.exchange(1, 1);
+        commit_when_a_connection_waits(&world.pool, first, &exchange).await;
+        assert_eq!(exchange.await.unwrap(), Ok(false));
+        assert!(!world.has_refresh_token(21).await);
+    });
+}
+
+#[test]
+fn oap_12_two_uses_of_one_refresh_token_at_the_same_time_give_one_successor() {
+    let database = TestDatabase::migrated("oap_12_two_uses");
+    run(async {
+        let world = World::new(&database).await;
+        world.given_code().await;
+        assert_eq!(world.exchange(1, 1).await.unwrap(), Ok(true));
+        let repeat = RefreshStep::Repeat { used_after: at(52) };
+        // The second round is the repeated request. One of two wins also there.
+        for step in [RefreshStep::Use { key_version: 1 }, repeat] {
+            let mut first = world.pool.begin().await.unwrap();
+            let lock = sqlx::query(LOCK_USER).bind(uuid(world.user));
+            lock.execute(&mut *first).await.unwrap();
+            let uses = [world.refresh(step), world.refresh(step)];
+            commit_when_connections_wait(&world.pool, first, 2, &uses).await;
+            let mut results = Vec::new();
+            for refresh in uses {
+                results.push(refresh.await.unwrap().unwrap());
+            }
+            results.sort_unstable();
+            assert_eq!(results, [false, true], "{step:?}");
+        }
+        assert!(world.has_refresh_token(31).await);
+    });
+}
+
+#[test]
+fn oap_12_a_refresh_that_waits_for_the_revocation_of_the_grant_gives_no_token() {
+    let database = TestDatabase::migrated("oap_12_revocation");
+    run(async {
+        let world = World::new(&database).await;
+        world.given_code().await;
+        assert_eq!(world.exchange(1, 1).await.unwrap(), Ok(true));
+        let mut first = world.pool.begin().await.unwrap();
+        let revoke = sqlx::query(REVOKE).bind(uuid(world.grant(1, 1).id));
+        let revoke = revoke.bind(time(62));
+        revoke.execute(&mut *first).await.unwrap();
+        let refresh = world.refresh(RefreshStep::Use { key_version: 1 });
+        commit_when_a_connection_waits(&world.pool, first, &refresh).await;
+        assert_eq!(refresh.await.unwrap(), Ok(false));
+        assert!(!world.has_refresh_token(31).await);
     });
 }

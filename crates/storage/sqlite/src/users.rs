@@ -173,6 +173,17 @@ impl UserStore for SqliteStore {
                 Some(_) => crate::oauth_authorization::count_purge(self, user).await?,
                 None => (0, 0, 0, 0),
             };
+            #[cfg(feature = "oauth-provider")]
+            let [
+                grants,
+                grant_scopes,
+                refresh_tokens,
+                access_tokens,
+                access_scopes,
+            ] = match row {
+                Some(_) => crate::oauth_token::count_purge(self, user).await?,
+                None => [0; 5],
+            };
             row.map(|row| {
                 let rows = [
                     ("pqauth_principals", 1),
@@ -233,6 +244,16 @@ impl UserStore for SqliteStore {
                     ("pqauth_oauth_consents", consents),
                     #[cfg(feature = "oauth-provider")]
                     ("pqauth_oauth_consent_scopes", consent_scopes),
+                    #[cfg(feature = "oauth-provider")]
+                    ("pqauth_oauth_grants", grants),
+                    #[cfg(feature = "oauth-provider")]
+                    ("pqauth_oauth_grant_scopes", grant_scopes),
+                    #[cfg(feature = "oauth-provider")]
+                    ("pqauth_oauth_refresh_tokens", refresh_tokens),
+                    #[cfg(feature = "oauth-provider")]
+                    ("pqauth_oauth_access_tokens", access_tokens),
+                    #[cfg(feature = "oauth-provider")]
+                    ("pqauth_oauth_access_token_scopes", access_scopes),
                 ];
                 rows.into_iter()
                     .map(|(table, rows)| {

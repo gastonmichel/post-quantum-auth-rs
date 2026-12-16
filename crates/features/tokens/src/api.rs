@@ -164,7 +164,7 @@ pub trait SignToken {
     /// Signs `claims` as a token of the type `typ`, with the active key.
     ///
     /// The caller gives each claim, but not `iss`, `iat`, `exp` and `jti`. The server writes
-    /// these four claims. `claims` must have an `aud`. Each kind of token must have a
+    /// these four claims. An ID token has no `jti` (OAP-12). `claims` must have an `aud`. Each kind of token must have a
     /// different `typ` (TOK-3). `lifetime` is from 1 minute to 1 hour, because the key stays
     /// in the key set for that time after it stops signing (CRY-4).
     ///

@@ -12,6 +12,7 @@ use crate::body::Buffered;
 use crate::config::Settings;
 use crate::cookies;
 use crate::headers::REQUEST_ID;
+use crate::oauth;
 use crate::problem;
 
 /// The name of the field that holds the session token for a bearer client (API-4).
@@ -28,6 +29,9 @@ pub(crate) struct ReplyContext<'a> {
     pub(crate) refresh_until: Option<Timestamp>,
     /// `true` when the session cookie of the request gave no session: the response clears the cookie (SES-1).
     pub(crate) clear_stale: bool,
+    /// The operation has the OAuth error form (OAP-12). The value is `true` if the client sent the
+    /// header `Authorization: Basic`.
+    pub(crate) oauth: Option<bool>,
 }
 
 impl ReplyContext<'_> {
@@ -102,6 +106,9 @@ impl ReplyContext<'_> {
     ) -> Response<Buffered> {
         let mut response =
             problem::with_status(error, status, &self.settings.problem_base, self.request_id);
+        if let Some(has_basic) = self.oauth {
+            oauth::convert(&mut response, error, has_basic);
+        }
         match (self.refresh_until, self.cookie_credential) {
             (Some(until), Some(token)) if self.browser() => {
                 let max_age = self.seconds_until(until);

@@ -4,6 +4,7 @@
 
 pub mod flow;
 pub mod racing;
+pub mod tokens;
 
 use core::cell::Cell;
 use core::time::Duration;
@@ -22,7 +23,7 @@ use pqauth_core::session::{
     AuthMethod, MethodRecord, SESSION_COOKIE, Session, SessionRows, SessionStore as _, Strength,
 };
 use pqauth_core::user::{User, UserStore as _};
-use pqauth_core::{Auth, AuthBuilder, BaseUrl, WithStore};
+use pqauth_core::{Auth, AuthBuilder, BaseUrl, Keyring, WithStore};
 use pqauth_crypto::token::{self, TokenKind};
 use pqauth_http::{AuthService, Buffered, ClientAddressSource, PeerAddress};
 use pqauth_oauth_provider::{OAuthProviderConfig, OAuthProviderFeature};
@@ -53,6 +54,12 @@ pub const UNAVAILABLE: (u16, &str) = (503, "unavailable");
 pub struct Parts {
     pub admin: bool,
     pub config: OAuthProviderConfig,
+    pub tokens: TokensConfig,
+    pub keyring: Keyring,
+    /// The limit of the requests to the token routes of one address.
+    pub token_limit: u64,
+    /// The seed of the entropy.
+    pub seed: u64,
 }
 
 pub struct World {
@@ -106,30 +113,39 @@ impl World {
     }
 
     pub fn with(change: impl FnOnce(&mut Parts)) -> Self {
+        Self::on(TestPorts::new(), change)
+    }
+
+    /// Makes a world with the rows and the clock of `ports`.
+    pub fn on(ports: TestPorts, change: impl FnOnce(&mut Parts)) -> Self {
+        let mut tokens = TokensConfig::new([]);
+        tokens.mount = String::from("/auth");
         let mut setup = Parts {
             admin: true,
             config: OAuthProviderConfig::new("/authorize"),
+            tokens,
+            keyring: fixtures::keyring(),
+            token_limit: 10_000,
+            seed: 1,
         };
         change(&mut setup);
-        let ports = TestPorts::new();
         let store = ports.store.clone();
         let events = MemoryEventSink::new();
         let racing = Racing::new(store.clone());
         let many = Limit::new(10_000, Duration::from_mins(1));
-        let mut tokens = TokensConfig::new([]);
-        tokens.mount = String::from("/auth");
         let scopes: PermissionSet = ["oauth_client:list".parse().unwrap()].into_iter().collect();
         let mut builder = pqauth_testkit::builder(&ports)
             .unwrap()
-            .entropy(FakeEntropy::with_seed(1))
+            .entropy(FakeEntropy::with_seed(setup.seed))
+            .keyring(setup.keyring)
             .event_sink(events.clone())
             .rate_limits(RateLimits {
                 default: many,
-                token: many,
+                token: Limit::new(setup.token_limit, Duration::from_mins(1)),
                 ..RateLimits::default()
             })
             .feature(TwoFactor::new(TwoFactorConfig::default(), store.clone()))
-            .feature(TokensFeature::new(tokens, store.clone()))
+            .feature(TokensFeature::new(setup.tokens, store.clone()))
             .feature(ApiKeysFeature::new(
                 ApiKeysConfig::with_fixed_permissions(scopes),
                 store.clone(),

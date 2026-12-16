@@ -18,12 +18,12 @@ use pqauth_types::{SessionId, UserId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::ACCESS_TOKEN_TYPE;
-use crate::claims::{ClaimsError, ClaimsRequest, REGISTERED_CLAIMS, amr, complete, reserved};
+use crate::claims::{ClaimsError, ClaimsRequest, REGISTERED_CLAIMS, acr, amr, complete, reserved};
 use crate::config::{DEFAULT_LIFETIME, TokensConfig, is_lifetime};
 use crate::keys::{KEY_SET_LIFETIME, Keys};
 use crate::store::StoredSigningKey;
 use crate::support::{internal, invalid, now};
+use crate::{ACCESS_TOKEN_TYPE, ID_TOKEN_TYPE};
 
 /// The maximum length of the subject of a token for a service, in bytes.
 const MAX_SUBJECT_LEN: usize = 255;
@@ -248,7 +248,7 @@ fn session_claims(
         ("aud".into(), audience.into()),
         ("sid".into(), session.to_string().into()),
         ("amr".into(), amr.into()),
-        ("acr".into(), assurance.to_string().into()),
+        ("acr".into(), acr(assurance)),
     ]
 }
 
@@ -333,15 +333,15 @@ async fn sign(
         return Err(invalid("claims", "reserved"));
     }
     let auth = cx.auth();
-    let mut jti = [0; 16];
-    auth.entropy().fill(&mut jti).map_err(|_| internal())?;
-    let payload = payload(
-        auth,
-        &keys.config,
-        claims,
-        lifetime,
-        &base64url::encode(&jti),
-    )?;
+    // OAP-12: an ID token has no identifier.
+    let jti = if typ == ID_TOKEN_TYPE {
+        None
+    } else {
+        let mut jti = [0; 16];
+        auth.entropy().fill(&mut jti).map_err(|_| internal())?;
+        Some(base64url::encode(&jti))
+    };
+    let payload = payload(auth, &keys.config, claims, lifetime, jti.as_deref())?;
     let unsigned = Unsigned::new(&key.kid, Some(typ), &payload);
     let signature = keys.sign(auth, key, unsigned.signing_input()).await?;
     let token = unsigned.finish(&signature);
@@ -362,7 +362,7 @@ fn payload(
     config: &TokensConfig,
     claims: Map<String, Value>,
     lifetime: Duration,
-    jti: &str,
+    jti: Option<&str>,
 ) -> Result<Vec<u8>, AuthError> {
     let issuer = issuer(auth, config);
     let claims = complete(claims, &issuer, now(auth)?, lifetime, jti).ok_or_else(internal)?;
@@ -390,6 +390,6 @@ pub(crate) fn sample_claims(auth: &Auth, config: &TokensConfig) -> Result<Vec<u8
         config,
         claims.into_iter().collect(),
         DEFAULT_LIFETIME,
-        &jti,
+        Some(&jti),
     )
 }

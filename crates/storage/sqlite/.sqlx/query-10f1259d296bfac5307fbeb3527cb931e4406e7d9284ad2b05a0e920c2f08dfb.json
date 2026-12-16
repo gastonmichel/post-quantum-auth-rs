@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes one scope of a grant (OAP-12, STO-11).\n-- Parameters: ? the grant, ? the scope.\nINSERT INTO pqauth_oauth_grant_scopes (grant_id, scope) VALUES (?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "10f1259d296bfac5307fbeb3527cb931e4406e7d9284ad2b05a0e920c2f08dfb"
+}
