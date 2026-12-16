@@ -193,7 +193,7 @@
     <li>A first-party client asks for no consent. If its request has <code>offline_access</code>, the server writes the consent row itself. Thus the user can see this access and stop it.</li>
     <li><code>DELETE /v1/oauth/consents/{id}</code> removes the consent. The same batch removes the open codes and the grants of this user and client for this resource. The next request of a third-party client asks again.</li>
     <li>The list and the removal of consents must have a session. An API key cannot use them.</li>
-    <li>A decision emits <code>oauth_consent_given</code> when it changes the consent, and a removal emits <code>oauth_consent_revoked</code>. The subject is the user. The events have the client, the resource and the scopes.</li>
+    <li>A decision emits <code>consent_granted</code> when it changes the consent, and a removal emits <code>consent_revoked</code> (<a href="platform.html#PLT-2">PLT-2</a>). The subject is the user. The events have the client, the resource and the scopes.</li>
   </ul>
   <p class="alt"><b>Rejected</b> A logout endpoint that ends the session from <code>id_token_hint</code> alone, with no cookie and no page. RP-initiated logout in milestone 2.</p>
 </article>
