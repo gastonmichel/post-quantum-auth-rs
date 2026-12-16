@@ -162,6 +162,88 @@ fn adm_2_the_password_sign_in_gives_account_disabled_only_for_the_correct_passwo
     assert_eq!(world.ports.store.session_count(user), 0);
 }
 
+/// Gives the challenge and the token of the last message that confirms a device (SES-11).
+fn confirmation(world: &World) -> (String, String) {
+    let messages = world.messages();
+    let Some(OutboundEmail::DeviceConfirmation(message)) = messages.last() else {
+        panic!("{messages:?}");
+    };
+    let query = message.link.split_once('?').unwrap().1;
+    let value = |name: &str| {
+        let mut pairs = query.split('&').filter_map(|pair| pair.split_once('='));
+        pairs.find(|(key, _)| *key == name).unwrap().1.to_owned()
+    };
+    (value("challenge"), value("token"))
+}
+
+/// Opens the link that confirms the device.
+fn confirm(world: &World, browser: &mut Browser, challenge: &str, token: &str) -> Answer {
+    let path = format!("/v1/challenges/{challenge}/verify");
+    let body = json!({"method": "device_confirmation", "token": token});
+    browser.post(world, &path, &body)
+}
+
+/// The gate of the ban comes after the confirmation of the device (SES-11). Thus a person who has
+/// only the password does not learn about the ban.
+#[test]
+fn adm_2_on_an_unknown_browser_a_banned_user_first_confirms_the_device() {
+    let world = World::new();
+    let (user, banned) = (world.user(2), world.user(3));
+    let end = world.at(60);
+    world.ban(banned, Some(end));
+    let mut answers = Vec::new();
+    for (n, id) in [(2, user), (3, banned)] {
+        let mut browser = Browser::new(id);
+        let started = password(&world, &mut browser, n, PASSWORD);
+        assert_eq!(started.status, 200, "{started:?}");
+        assert_eq!(started.body["status"], "challenge_required", "{started:?}");
+        assert_eq!(world.ports.store.session_count(id), 0);
+        let (challenge, token) = confirmation(&world);
+        let confirmed = confirm(&world, &mut browser, &challenge, &token);
+        let mut first = started.body;
+        assert_eq!(first["challenge"]["id"].take(), json!(challenge));
+        answers.push((first, confirmed));
+    }
+    let [(usual, signed_in), (first, refused)] = answers.as_slice() else {
+        panic!("{answers:?}");
+    };
+    // The first answer does not show the ban.
+    assert_eq!(first, usual);
+    assert_eq!(signed_in.status, 200, "{signed_in:?}");
+    assert_eq!(signed_in.body["status"], "complete", "{signed_in:?}");
+    assert_disabled(refused, Some(&json!(end)));
+    assert_eq!(world.ports.store.session_count(user), 1);
+    assert_eq!(world.ports.store.session_count(banned), 0);
+}
+
+/// With no ban, the same request completes the sign-in. The end of the ban does not open the
+/// confirmation again (SES-11).
+#[test]
+fn adm_2_a_ban_ends_an_open_confirmation_of_the_device() {
+    for banned in [false, true] {
+        let world = World::new();
+        let mut admin = world.administrator(1, &["admin"]);
+        let user = world.user(2);
+        let mut browser = Browser::new(user);
+        let started = password(&world, &mut browser, 2, PASSWORD);
+        assert_eq!(started.status, 200, "{started:?}");
+        let (challenge, token) = confirmation(&world);
+        if banned {
+            assert_eq!(admin.ban(&world, user, &reason()).code(), DONE);
+            assert_eq!(admin.unban(&world, user).code(), DONE);
+        }
+        let confirmed = confirm(&world, &mut browser, &challenge, &token);
+        let expected = if banned {
+            (410, "challenge_consumed")
+        } else {
+            (200, "")
+        };
+        assert_eq!(confirmed.code(), expected, "{confirmed:?}");
+        let sessions = world.ports.store.session_count(user);
+        assert_eq!(sessions, usize::from(!banned));
+    }
+}
+
 /// Makes sure that the answer has the end time of the ban, and that it does not have the reason.
 fn assert_disabled(answer: &Answer, until: Option<&Value>) {
     assert_eq!(answer.code(), DISABLED, "{answer:?}");
