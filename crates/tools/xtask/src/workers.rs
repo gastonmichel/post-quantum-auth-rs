@@ -305,7 +305,9 @@ mod tests {
         };
         let report = |events: Vec<Event>| {
             let mut report = Report::default();
-            events.iter().for_each(|event| report.add(event));
+            for event in &events {
+                report.add(event);
+            }
             report.passed()
         };
         assert!(report(vec![test(None), Event::End]));
