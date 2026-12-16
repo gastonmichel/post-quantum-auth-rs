@@ -640,3 +640,108 @@ described! {
         pub next_cursor: Option<String>,
     }
 }
+
+described! {
+    /// The parameters of `POST /oauth2/token` (OAP-12). The server ignores each other parameter.
+    ///
+    /// The `Debug` form shows no value (POL-8).
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct OAuthTokenInput {
+        /// `authorization_code`, `refresh_token` or `client_credentials`.
+        #[serde(default)]
+        pub grant_type: Option<Param>,
+        /// The code of the redirect. Only the grant `authorization_code` uses it.
+        #[serde(default)]
+        pub code: Option<Param>,
+        /// The PKCE verifier: 43 to 128 characters (RFC 7636).
+        #[serde(default)]
+        pub code_verifier: Option<Param>,
+        /// The redirect URI of the authorization request. It is optional.
+        #[serde(default)]
+        pub redirect_uri: Option<Param>,
+        /// The refresh token. Only the grant `refresh_token` uses it.
+        #[serde(default)]
+        pub refresh_token: Option<Param>,
+        /// The scopes of the access token, with a space between them.
+        #[serde(default)]
+        pub scope: Option<Param>,
+        /// The identifier of a resource (RFC 8707).
+        #[serde(default)]
+        pub resource: Option<Param>,
+        /// The identifier of the client, if the header `Authorization: Basic` does not have it.
+        #[serde(default)]
+        pub client_id: Option<Param>,
+        /// The secret of a client with the method `client_secret_post`.
+        #[serde(default)]
+        pub client_secret: Option<Param>,
+        /// The server does not support this method (OAP-4).
+        #[serde(default)]
+        pub client_assertion: Option<Param>,
+    }
+}
+
+impl OAuthTokenInput {
+    /// Gives `true` if a parameter occurs two times, also if the grant type does not use it
+    /// (OAP-12).
+    pub(crate) fn has_repeated(&self) -> bool {
+        // The pattern has each field and no `..`. Thus a new field that is not here does not
+        // compile.
+        let Self {
+            grant_type,
+            code,
+            code_verifier,
+            redirect_uri,
+            refresh_token,
+            scope,
+            resource,
+            client_id,
+            client_secret,
+            client_assertion,
+        } = self;
+        [
+            grant_type,
+            code,
+            code_verifier,
+            redirect_uri,
+            refresh_token,
+            scope,
+            resource,
+            client_id,
+            client_secret,
+            client_assertion,
+        ]
+        .into_iter()
+        .any(|param| matches!(param, Some(Param::Many)))
+    }
+}
+
+described! {
+    /// The answer of `POST /oauth2/token` (RFC 6749, OAP-12).
+    #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct OAuthTokenOutput {
+        /// The access token: a JWT, or an opaque token with the prefix `pqa_`.
+        pub access_token: String,
+        /// The value is always `Bearer`.
+        pub token_type: String,
+        /// The life of the access token in seconds.
+        pub expires_in: u64,
+        /// The refresh token, if the client can have one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub refresh_token: Option<String>,
+        /// The ID token, if the access token has the scope `openid`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub id_token: Option<String>,
+        /// The scopes of the access token, with a space between them.
+        pub scope: String,
+    }
+}
+
+/// The `Debug` form does not show the tokens (POL-8).
+impl fmt::Debug for OAuthTokenOutput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OAuthTokenOutput")
+            .field("expires_in", &self.expires_in)
+            .field("scope", &self.scope)
+            .finish_non_exhaustive()
+    }
+}

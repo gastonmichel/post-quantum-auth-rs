@@ -13,6 +13,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use http::Method;
+use pqauth_codec::base64url;
 use pqauth_core::events::EventKind;
 use pqauth_core::limits::LimitScope;
 use pqauth_core::ports::{BoxFuture, Counted, KeyValue, KvError};
@@ -132,6 +133,25 @@ fn tok_3_a_token_of_a_different_kind_is_not_an_access_token() {
         let error = sign("at+jwt", life, claims).unwrap_err();
         assert_eq!(error.code(), ErrorCode::ValidationFailed);
     }
+}
+
+#[test]
+fn oap_12_an_id_token_has_the_type_jwt_and_no_identifier() {
+    use pqauth_tokens::{ID_TOKEN_TYPE, SignToken as _};
+    let world = World::new();
+    let claims = Map::from_iter([("aud".to_owned(), json!(API)), ("sub".into(), json!("u"))]);
+    let call = world
+        .auth
+        .sign_token(ID_TOKEN_TYPE, Duration::from_mins(10), claims);
+    let token = now_or_never(call).unwrap().unwrap();
+    let token = token.expose_secret();
+    // No verifier of an access token accepts it (TOK-3).
+    assert_eq!(world.verify(token), Err(JoseError::WrongType));
+    let part = |n| base64url::decode(token.split('.').nth(n).unwrap()).unwrap();
+    let json = |n| serde_json::from_slice::<Value>(&part(n)).unwrap();
+    assert_eq!(json(0)["typ"], "JWT");
+    let names: Vec<String> = json(1).as_object().unwrap().keys().cloned().collect();
+    assert_eq!(names, ["aud", "exp", "iat", "iss", "sub"]);
 }
 
 #[test]

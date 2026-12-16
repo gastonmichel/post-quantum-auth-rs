@@ -71,6 +71,13 @@ pub(crate) fn after(at: Timestamp, by: Duration) -> Result<Timestamp, AuthError>
     Timestamp::from_unix_micros(micros).map_err(|_| internal())
 }
 
+/// Gives `at` minus `by`.
+pub(crate) fn before(at: Timestamp, by: Duration) -> Result<Timestamp, AuthError> {
+    let by = i64::try_from(by.as_micros()).map_err(|_| internal())?;
+    let micros = at.unix_micros().checked_sub(by).ok_or_else(internal)?;
+    Timestamp::from_unix_micros(micros).map_err(|_| internal())
+}
+
 /// Makes a new single-use `pqc_` token from the entropy port (CRY-5).
 pub(crate) fn new_token(auth: &Auth) -> Result<SecretToken, AuthError> {
     token::generate(TokenKind::OneTime, auth.entropy()).map_err(|_| internal())

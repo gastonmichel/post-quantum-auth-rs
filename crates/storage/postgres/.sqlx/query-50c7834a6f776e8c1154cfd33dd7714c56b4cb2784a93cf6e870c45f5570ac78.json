@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes an opaque access token (OAP-12, CRY-5).\n-- Parameters: $1 the digest, $2 the client, $3 the grant or null, $4 the resource or null for the\n-- issuer, $5 the expiry.\nINSERT INTO pqauth_oauth_access_tokens (digest, client_id, grant_id, resource_id, expires_at)\nVALUES ($1, $2, $3, $4, $5)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "50c7834a6f776e8c1154cfd33dd7714c56b4cb2784a93cf6e870c45f5570ac78"
+}

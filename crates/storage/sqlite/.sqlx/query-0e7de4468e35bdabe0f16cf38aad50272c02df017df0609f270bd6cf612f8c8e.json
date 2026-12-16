@@ -1,0 +1,49 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the grants that a purge of a user removes, with their scopes and their tokens (STO-2,\n-- STO-19). The kernel statement user_count_purge.sql first finds the deleted user.\n-- Parameters: ? the user.\nWITH grants AS (\n    SELECT id FROM pqauth_oauth_grants WHERE user_id = ?\n),\ntokens AS (\n    SELECT digest FROM pqauth_oauth_access_tokens WHERE grant_id IN (SELECT id FROM grants)\n)\nSELECT\n    (SELECT count(*) FROM grants) AS \"grants!: i64\",\n    (\n        SELECT count(*) FROM pqauth_oauth_grant_scopes\n        WHERE grant_id IN (SELECT id FROM grants)\n    ) AS \"grant_scopes!: i64\",\n    (\n        SELECT count(*) FROM pqauth_oauth_refresh_tokens\n        WHERE grant_id IN (SELECT id FROM grants)\n    ) AS \"refresh_tokens!: i64\",\n    (SELECT count(*) FROM tokens) AS \"access_tokens!: i64\",\n    (\n        SELECT count(*) FROM pqauth_oauth_access_token_scopes\n        WHERE token_digest IN (SELECT digest FROM tokens)\n    ) AS \"access_token_scopes!: i64\"\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "grants!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "grant_scopes!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "refresh_tokens!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "access_tokens!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "access_token_scopes!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "0e7de4468e35bdabe0f16cf38aad50272c02df017df0609f270bd6cf612f8c8e"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Marks the first use of a refresh token (OAP-2, OAP-12, ARC-6). It changes no row if a client\n-- used the token or if the token expired.\n-- Parameters: ? the time now, ? the root key version of the successor, ? the digest of the token,\n-- ? the grant, ? the time now.\nUPDATE pqauth_oauth_refresh_tokens\nSET used_at = ?, successor_key_version = ?\nWHERE digest = ? AND grant_id = ? AND used_at IS NULL AND expires_at > ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "9865977a8b58d4472f5c4ae083a36b06e534047306d1f1603a2bc4188179092b"
+}

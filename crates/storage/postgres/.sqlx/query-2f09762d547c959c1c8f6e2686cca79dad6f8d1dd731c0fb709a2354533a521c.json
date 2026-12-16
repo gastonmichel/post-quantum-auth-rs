@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes the scopes of an opaque access token (OAP-12, STO-11).\n-- Parameters: $1 the digest of the token, $2 the scopes.\nINSERT INTO pqauth_oauth_access_token_scopes (token_digest, scope)\nSELECT $1, scope FROM unnest($2::text[]) AS t (scope)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2f09762d547c959c1c8f6e2686cca79dad6f8d1dd731c0fb709a2354533a521c"
+}

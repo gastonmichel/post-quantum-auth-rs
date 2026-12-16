@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes a batch of grants that cannot issue a token again (STO-9, OAP-12). Such a grant was\n-- revoked at the limit or earlier, or it is older than the limit and has no token.\n-- Parameters: $1 the limit of the time, $2 the maximum count.\nDELETE FROM pqauth_oauth_grants\nWHERE id IN (\n    SELECT g.id\n    FROM pqauth_oauth_grants AS g\n    WHERE g.created_at <= $1\n        AND (\n            g.revoked_at <= $1\n            OR (\n                NOT EXISTS (\n                    SELECT 1 FROM pqauth_oauth_refresh_tokens AS r WHERE r.grant_id = g.id\n                )\n                AND NOT EXISTS (\n                    SELECT 1 FROM pqauth_oauth_access_tokens AS a WHERE a.grant_id = g.id\n                )\n            )\n        )\n    LIMIT $2\n    FOR UPDATE SKIP LOCKED\n)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "52f22b75e16b1e7e4e7dc70a692036ed8a9dcc388f23d8ee9f669a5f44bb26e0"
+}

@@ -527,6 +527,8 @@ pub enum KernelEvent {
     /// A different person knows the password (SES-11) or controls an account of the user at a
     /// provider (SES-12). This is a security event.
     SignInDenied(UserId),
+    /// An administrator banned a user (ADM-2). The end of the ban gives no event.
+    UserBanned(UserId),
 }
 
 /// Work of a feature that the maintenance call does (STO-9).

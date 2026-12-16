@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes a batch of refresh tokens that expired (STO-9, OAP-12).\n-- Parameters: ? the limit of the expiry, ? the maximum count.\nDELETE FROM pqauth_oauth_refresh_tokens\nWHERE digest IN (\n    SELECT digest FROM pqauth_oauth_refresh_tokens WHERE expires_at <= ? ORDER BY expires_at LIMIT ?\n)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "743fd622cff06bac872754dffd96b25b98d2e25be6bb48700e799c3c7216d55a"
+}

@@ -206,6 +206,9 @@ impl State {
             }
             !is_removed
         });
+        let (client, resource) = (consent.client_id, consent.resource_id);
+        let tokens = &mut self.oauth_provider.tokens;
+        tokens.delete_consented(user, client, resource);
         Some(consent)
     }
 

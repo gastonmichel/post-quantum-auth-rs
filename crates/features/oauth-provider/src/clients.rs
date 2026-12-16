@@ -368,7 +368,7 @@ fn is_private_use(uri: &str) -> bool {
     ParsedUri::parse(uri).is_some_and(|uri| uri.form() == UriForm::PrivateUse)
 }
 
-fn sector_of(client: &StoredClient) -> Option<&str> {
+pub(crate) fn sector_of(client: &StoredClient) -> Option<&str> {
     sector(client.redirect_uris.iter().map(String::as_str))
 }
 

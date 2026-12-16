@@ -8,10 +8,18 @@
 
 mod world;
 
+use std::sync::{Arc, Mutex};
+
 use http::Method;
+use pqauth_core::contracts::{Contracts, KernelEvent, Listener};
 use pqauth_core::events::{Actor, EventKind, Principal};
+use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::mail::OutboundEmail;
+use pqauth_core::operation::OperationId;
+use pqauth_core::ports::BoxFuture;
+use pqauth_core::route::Route;
 use pqauth_core::user::UserStore as _;
+use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_testkit::now_or_never;
 use serde_json::{Value, json};
 use world::{Answer, Browser, CONFLICT, DISABLED, DONE, NOT_FOUND, PASSWORD, Proof, REASON, World};
@@ -98,6 +106,64 @@ fn adm_2_a_ban_deletes_the_sessions_and_emits_its_end_time_but_not_the_reason() 
     let last = world.admin_events().pop().unwrap();
     assert_eq!(last.kind, EventKind::UserUnbanned);
     assert_eq!(last.subject, Some(Principal::from(user)));
+}
+
+/// A feature that keeps each kernel event.
+struct Listening(Arc<Mutex<Vec<KernelEvent>>>);
+
+impl Listener for Listening {
+    fn on<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        event: &'a KernelEvent,
+    ) -> BoxFuture<'a, Result<(), AuthError>> {
+        self.0.lock().unwrap().push(event.clone());
+        Box::pin(async { Ok(()) })
+    }
+}
+
+impl Feature for Listening {
+    fn id(&self) -> FeatureId {
+        FeatureId::Tokens
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.listener(Arc::new(Listening(self.0.clone())));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+/// OAP-12: the OAuth provider revokes the grants of the user after this event.
+#[test]
+fn adm_2_oap_12_a_ban_gives_the_listeners_an_event_and_one_audit_event() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let log = events.clone();
+    let world = World::with_builder(move |builder| builder.feature(Listening(log)));
+    let mut admin = world.administrator(1, &["admin"]);
+    let user = world.user(2);
+    world.session(user, Proof::One);
+    events.lock().unwrap().clear();
+    assert_eq!(admin.ban(&world, user, &reason()).code(), DONE);
+    let seen = events.lock().unwrap().clone();
+    assert!(
+        matches!(seen[..], [KernelEvent::SessionRevoked(_), KernelEvent::UserBanned(banned)] if banned == user),
+        "{seen:?}"
+    );
+    assert_eq!(world.admin_events().len(), 1);
+    assert_eq!(admin.unban(&world, user).code(), DONE);
+    assert_eq!(events.lock().unwrap().len(), 2);
 }
 
 #[test]

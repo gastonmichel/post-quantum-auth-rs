@@ -26,6 +26,7 @@ pub struct AuthError {
     methods: Option<Vec<StepUpMethod>>,
     /// The box keeps the error small, because each result has its size.
     disabled_until: Option<Box<Timestamp>>,
+    oauth: Option<OAuthError>,
 }
 
 impl AuthError {
@@ -40,6 +41,7 @@ impl AuthError {
             retry_after: None,
             methods: None,
             disabled_until: None,
+            oauth: None,
         }
     }
 
@@ -107,6 +109,12 @@ impl AuthError {
         self.disabled_until.as_deref().copied()
     }
 
+    /// Gives the code of the OAuth form, if an OAuth endpoint made the error (OAP-12).
+    #[must_use]
+    pub fn oauth_error(&self) -> Option<OAuthError> {
+        self.oauth
+    }
+
     /// Gives the stable code.
     #[must_use]
     pub fn code(&self) -> ErrorCode {
@@ -135,6 +143,58 @@ impl AuthError {
 impl From<ErrorCode> for AuthError {
     fn from(code: ErrorCode) -> Self {
         Self::new(code)
+    }
+}
+
+/// The error of an OAuth endpoint, as a client sees it (RFC 6749, RFC 8707, OAP-12).
+///
+/// Make an [`AuthError`] from it. The binding writes the code for an operation that declares
+/// [`oauth_errors`](crate::route::OperationDoc::oauth_errors).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OAuthError {
+    /// A parameter is missing, occurs two times or is not well formed.
+    InvalidRequest,
+    /// The authentication of the client failed.
+    InvalidClient,
+    /// The code or the refresh token is not valid for this request.
+    InvalidGrant,
+    /// The client cannot use this grant type.
+    UnauthorizedClient,
+    /// The server does not know this grant type.
+    UnsupportedGrantType,
+    /// A scope is not permitted.
+    InvalidScope,
+    /// A resource is not permitted (RFC 8707).
+    InvalidTarget,
+}
+
+impl OAuthError {
+    /// Gives the code of the OAuth form.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::InvalidRequest => "invalid_request",
+            Self::InvalidClient => "invalid_client",
+            Self::InvalidGrant => "invalid_grant",
+            Self::UnauthorizedClient => "unauthorized_client",
+            Self::UnsupportedGrantType => "unsupported_grant_type",
+            Self::InvalidScope => "invalid_scope",
+            Self::InvalidTarget => "invalid_target",
+        }
+    }
+}
+
+impl From<OAuthError> for AuthError {
+    fn from(error: OAuthError) -> Self {
+        let code = match error {
+            OAuthError::InvalidClient => ErrorCode::Unauthenticated,
+            _ => ErrorCode::MalformedRequest,
+        };
+        Self {
+            oauth: Some(error),
+            ..Self::new(code)
+        }
     }
 }
 

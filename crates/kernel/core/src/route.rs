@@ -112,6 +112,8 @@ pub struct OperationDoc {
     pub issues_session: bool,
     /// `true` when each answer of the operation is a redirect of a browser flow (ARC-2).
     pub redirects: bool,
+    /// `true` when each error of the operation has the OAuth form (OAP-12).
+    pub oauth_errors: bool,
 }
 
 impl OperationDoc {
@@ -125,6 +127,7 @@ impl OperationDoc {
             errors,
             issues_session: false,
             redirects: false,
+            oauth_errors: false,
         }
     }
 
@@ -154,6 +157,19 @@ impl OperationDoc {
     #[must_use]
     pub fn redirects(mut self) -> Self {
         self.redirects = true;
+        self
+    }
+
+    /// Declares that each error of the operation has the OAuth form, not the form of a problem
+    /// document (RFC 6749, OAP-12). The client of the operation authenticates in the request.
+    ///
+    /// The feature must also give `true` from
+    /// [`accepts_each_site`](crate::feature::Feature::accepts_each_site) for the operation. The
+    /// binding then reads no cookie, and it puts the header `Authorization: Basic` in
+    /// [`Caller::client_credentials`](crate::Caller::client_credentials).
+    #[must_use]
+    pub fn oauth_errors(mut self) -> Self {
+        self.oauth_errors = true;
         self
     }
 }

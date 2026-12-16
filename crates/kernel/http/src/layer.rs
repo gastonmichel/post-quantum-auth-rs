@@ -173,6 +173,7 @@ where
                             cookie_credential: None,
                             refresh_until: None,
                             clear_stale: false,
+                            oauth: None,
                         };
                         let problem = reply.problem(&error);
                         return Ok(
@@ -189,6 +190,7 @@ where
                 cookie_credential: cookie_credential.as_ref(),
                 refresh_until,
                 clear_stale,
+                oauth: None,
             };
             // An auth route behind the layer can set the session cookie. Its cookie stays the last one.
             let name = cookies::name(SESSION_COOKIE, settings.local);

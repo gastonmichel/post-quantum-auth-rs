@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Marks the first use of a refresh token (OAP-2, OAP-12, ARC-6). It changes no row if a client\n-- used the token or if the token expired.\n-- Parameters: $1 the digest of the token, $2 the grant, $3 the time now, $4 the root key version\n-- of the successor.\nUPDATE pqauth_oauth_refresh_tokens\nSET used_at = $3, successor_key_version = $4\nWHERE digest = $1 AND grant_id = $2 AND used_at IS NULL AND expires_at > $3\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bc9fcbd102b14075902abf4d5d75ba52a6e2b337a7fcbc17e24180969fd76348"
+}
