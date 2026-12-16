@@ -1,9 +1,13 @@
-//! The data of the current user: `GET /v1/user` and `PATCH /v1/user` (API-9).
+//! The data of the current user: `GET /v1/user`, `PATCH /v1/user` and
+//! `GET /v1/user/sign-in-methods` (API-9, OAC-5).
 
 use pqauth_types::UserId;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::context::Cx;
+use crate::contracts::{
+    FactorKind, ProviderView, StepUpMethod, has_second_factor, linked_providers, step_up_offers,
+};
 use crate::describe::{Describe, Schema};
 use crate::error::{AuthError, ErrorCode, FieldError};
 use crate::events::{Event, EventKind, Outcome, UserChange, record};
@@ -195,4 +199,49 @@ pub async fn change_user(
     let change = EventKind::UserChanged(UserChange { fields });
     record(cx, Event::new(change, Outcome::Success).subject(user)).await;
     Ok(Reply::new(UserOutput::from(profile)))
+}
+
+crate::described! {
+    /// The methods that the current user has for a sign-in. It has no secret and no subject of
+    /// a provider.
+    #[derive(Debug, Serialize)]
+    pub struct SignInMethods {
+        /// `true` if the account has a password, also if the password waits for a reset (SES-11).
+        pub password: bool,
+        /// The linked providers, each one time (OAC-5).
+        pub providers: Vec<ProviderView>,
+        /// The second factors that the user enrolled, for example `totp` and `recovery_code`.
+        pub factors: Vec<FactorKind>,
+    }
+}
+
+/// Gives the sign-in methods of the current user: `GET /v1/user/sign-in-methods` (OAC-5).
+///
+/// The kernel gets each value from the contracts of the features. Thus it reads no table of a
+/// feature (ARC-5).
+///
+/// # Errors
+///
+/// Returns `unauthenticated` with no session, `permission_denied` for an API key (AKY-1), or
+/// the error of a feature.
+pub async fn sign_in_methods(cx: &Cx<'_>) -> Result<Reply<SignInMethods>, AuthError> {
+    let user = session_for(cx, Requirement::Session)?.user.id;
+    let offers = step_up_offers(cx, user).await?;
+    let mut factors = Vec::new();
+    if has_second_factor(cx, user).await? {
+        for verifier in cx.auth().contracts().factor_verifiers() {
+            // TFA-6: an email code is not a factor that the user enrolls.
+            let enrolled = matches!(verifier.kind(), FactorKind::Totp | FactorKind::RecoveryCode);
+            if enrolled && verifier.available(cx, user).await? {
+                factors.push(verifier.kind());
+            }
+        }
+    }
+    Ok(Reply::new(SignInMethods {
+        password: offers
+            .iter()
+            .any(|offer| offer.method == StepUpMethod::Password),
+        providers: linked_providers(cx, user).await?,
+        factors,
+    }))
 }

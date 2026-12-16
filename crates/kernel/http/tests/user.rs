@@ -9,13 +9,24 @@
 
 mod world;
 
+use std::sync::Arc;
+
 use http::header::CONTENT_TYPE;
 use http::{Method, Request, Response};
+use pqauth_core::contracts::{
+    Contracts, FactorKind, FactorVerifier, FirstFactorStatus, ProviderView, SecondFactorStatus,
+    StepUpMethod, StepUpOffer,
+};
 use pqauth_core::events::{Actor, EventKind};
+use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
+use pqauth_core::operation::OperationId;
+use pqauth_core::ports::BoxFuture;
+use pqauth_core::route::Route;
 use pqauth_core::user::UserStore as _;
+use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_http::{AuthService, Buffered, ClientAddressSource};
 use pqauth_testkit::{MemoryEventSink, TestPorts, now_or_never};
-use pqauth_types::UserId;
+use pqauth_types::{ChallengeId, UserId};
 use serde_json::{Value, json};
 use world::{Browser, TestFeature, World, json as body, plain, problem, text};
 
@@ -232,6 +243,8 @@ fn ses_1_the_user_routes_refuse_a_request_with_no_session() {
     let world = World::new();
     let response = Browser::default().send(&world, Method::GET, USER, "");
     expect_problem(&response, 401, "unauthenticated");
+    let response = Browser::default().send(&world, Method::GET, METHODS, "");
+    expect_problem(&response, 401, "unauthenticated");
     let response = patch(&world, &mut Browser::default(), &json!({ "name": "Ada" }));
     expect_problem(&response, 401, "unauthenticated");
 }
@@ -253,6 +266,8 @@ fn api_4_the_user_routes_accept_a_bearer_session() {
     };
     let response = bearer(plain(Method::GET, USER, ""));
     assert_eq!(body(&response)["id"], user.to_string());
+    let response = bearer(plain(Method::GET, METHODS, ""));
+    assert_eq!(body(&response)["password"], false);
     let change = json_body(plain(Method::PATCH, USER, r#"{"name":"Ada"}"#));
     assert_eq!(body(&bearer(change))["name"], "Ada");
 }
@@ -266,9 +281,196 @@ fn sto_19_the_user_routes_refuse_the_session_of_a_deleted_account() {
         now_or_never(world.ports.store.delete_user(user, at)),
         Some(Ok(true))
     );
-    let mut other = browser.clone();
+    let (mut other, mut third) = (browser.clone(), browser.clone());
+    let response = third.send(&world, Method::GET, METHODS, "");
+    expect_problem(&response, 401, "unauthenticated");
     let response = browser.send(&world, Method::GET, USER, "");
     expect_problem(&response, 401, "unauthenticated");
     let response = patch(&world, &mut other, &json!({ "name": "Ada" }));
     expect_problem(&response, 401, "unauthenticated");
+}
+
+// GET /v1/user/sign-in-methods
+
+const METHODS: &str = "/v1/user/sign-in-methods";
+
+/// The sign-in methods that a feature gives for each user.
+#[derive(Clone, Copy, Default)]
+struct Methods {
+    /// `Some(false)` is a password that waits for a reset.
+    password: Option<bool>,
+    provider: bool,
+    second_factor: bool,
+    recovery_codes: bool,
+}
+
+impl FirstFactorStatus for Methods {
+    fn feature(&self) -> FeatureId {
+        FeatureId::OAuthClient
+    }
+
+    fn has_first_factor<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async { Ok(true) })
+    }
+
+    fn linked_providers<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+    ) -> BoxFuture<'a, Result<Vec<ProviderView>, AuthError>> {
+        let github = ProviderView {
+            id: String::from("github"),
+            name: String::from("GitHub"),
+        };
+        Box::pin(async { Ok(self.provider.then_some(github).into_iter().collect()) })
+    }
+
+    fn step_up<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+    ) -> BoxFuture<'a, Result<Option<StepUpOffer>, AuthError>> {
+        let method = StepUpMethod::Password;
+        let offer = self.password.map(|usable| StepUpOffer { method, usable });
+        Box::pin(async move { Ok(offer) })
+    }
+}
+
+impl SecondFactorStatus for Methods {
+    fn has_second_factor<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async { Ok(self.second_factor) })
+    }
+}
+
+/// The verifier of the recovery codes, and of the email codes.
+struct Verifier(FactorKind, bool);
+
+impl FactorVerifier for Verifier {
+    fn kind(&self) -> FactorKind {
+        self.0
+    }
+
+    fn verify<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+        _challenge: Option<ChallengeId>,
+        _answer: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<(), AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::InvalidCredentials)) })
+    }
+
+    fn available<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async { Ok(self.1) })
+    }
+}
+
+impl Feature for Methods {
+    fn id(&self) -> FeatureId {
+        FeatureId::OAuthClient
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        let codes = Verifier(FactorKind::RecoveryCode, self.recovery_codes);
+        reg.first_factor_status(Arc::new(*self));
+        reg.second_factor_status(Arc::new(*self));
+        reg.factor_verifier(Arc::new(codes));
+        reg.factor_verifier(Arc::new(Verifier(FactorKind::EmailCode, true)));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+/// Gives the answer of the route for an account with `methods`.
+fn sign_in_methods(methods: Methods) -> Value {
+    let ports = TestPorts::new();
+    let auth = pqauth_testkit::builder(&ports)
+        .unwrap()
+        .feature(TestFeature { two_factor: false })
+        .feature(methods)
+        .build()
+        .unwrap();
+    let service = AuthService::builder(auth.clone())
+        .client_address(ClientAddressSource::Socket)
+        .build()
+        .unwrap();
+    let world = World {
+        ports,
+        auth,
+        service,
+    };
+    let (_, mut browser) = signed_in(&world);
+    let response = browser.send(&world, Method::GET, METHODS, "");
+    assert_eq!(response.status(), 200, "{}", text(&response));
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    body(&response)
+}
+
+#[test]
+fn oac_5_the_sign_in_methods_have_the_password_the_providers_and_the_factors() {
+    let all = Methods {
+        password: Some(true),
+        provider: true,
+        second_factor: true,
+        recovery_codes: true,
+    };
+    assert_eq!(
+        sign_in_methods(all),
+        json!({
+            "password": true,
+            "providers": [{ "id": "github", "name": "GitHub" }],
+            "factors": ["totp", "recovery_code"],
+        })
+    );
+}
+
+#[test]
+fn oac_5_the_sign_in_methods_of_an_account_with_no_method_are_empty() {
+    // An email code is not an enrolled factor (TFA-6), and with no second factor the account
+    // has no recovery code.
+    let codes = Methods {
+        recovery_codes: true,
+        ..Methods::default()
+    };
+    assert_eq!(
+        sign_in_methods(codes),
+        json!({ "password": false, "providers": [], "factors": [] })
+    );
+}
+
+#[test]
+fn ses_11_a_password_that_waits_for_a_reset_is_a_password_of_the_account() {
+    let locked = Methods {
+        password: Some(false),
+        second_factor: true,
+        ..Methods::default()
+    };
+    // The last recovery code was used. Thus the list does not have it.
+    assert_eq!(
+        sign_in_methods(locked),
+        json!({ "password": true, "providers": [], "factors": ["totp"] })
+    );
 }

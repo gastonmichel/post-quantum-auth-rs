@@ -8,7 +8,7 @@
 use crate::devices::{DenySignInInput, DeviceList};
 use crate::error::ErrorCode;
 use crate::operation::{Operation, OperationId};
-use crate::profile::{ChangeUserInput, UserOutput};
+use crate::profile::{ChangeUserInput, SignInMethods, UserOutput};
 use crate::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
 use crate::sessions::{CurrentSession, RevokeSessionsInput, SessionList, StepUpInput};
 use crate::sign_in::{SignInOutput, VerifyChallengeInput};
@@ -52,6 +52,8 @@ operations! {
     GetUser = "kernel.get_user", () => UserOutput;
     /// `PATCH /v1/user` (API-9).
     ChangeUser = "kernel.change_user", ChangeUserInput => UserOutput;
+    /// `GET /v1/user/sign-in-methods` (OAC-5).
+    GetSignInMethods = "kernel.get_sign_in_methods", () => SignInMethods;
 }
 
 const fn route<O: Operation>(
@@ -96,7 +98,7 @@ const VERIFY_ERRORS: &[ErrorCode] = &[
 ];
 
 /// The kernel routes (the HTTP API page). The verify route checks the binding secret itself (API-7).
-pub static KERNEL_ROUTES: [Route; 12] = [
+pub static KERNEL_ROUTES: [Route; 13] = [
     route::<GetSession>(
         Method::Get,
         "/v1/session",
@@ -223,6 +225,19 @@ pub static KERNEL_ROUTES: [Route; 12] = [
             OperationDoc::of::<ChangeUser>(
                 "Changes the name and the image of the current user. Null removes a value.",
                 &[ErrorCode::Unauthenticated, ErrorCode::ValidationFailed],
+            )
+        },
+    ),
+    route::<GetSignInMethods>(
+        Method::Get,
+        "/v1/user/sign-in-methods",
+        InputSource::None,
+        Requirement::Session,
+        RateClass::Default,
+        || {
+            OperationDoc::of::<GetSignInMethods>(
+                "Shows the password, the linked providers and the second factors of the current user.",
+                SESSION_ERRORS,
             )
         },
     ),
