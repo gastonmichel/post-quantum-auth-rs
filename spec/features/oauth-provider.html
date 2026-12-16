@@ -357,6 +357,8 @@
   <ul>
     <li>The server examines the session and the account at each use of a refresh token and of an opaque access token. Thus the end of a session or a ban has an immediate effect.</li>
     <li>A listener also revokes all grants of a user after a change or a reset of the password, after a deletion and after a ban. It does the same after a deny of a sign-in (<a href="sessions.html#SES-11">SES-11</a>). Thus the end of a ban does not bring a grant back. The kernel gets an event for a ban for this purpose.</li>
+    <li>You decided on 2026-12-16 that two more operations revoke all grants of a user. These are a change of the address, and the end of all sessions by an administrator. Each grant with <code>offline_access</code> also stops. The kernel gets an event for each of the two operations.</li>
+    <li>If the user ends the sessions, a grant with <code>offline_access</code> continues. To stop it, the user removes the consent.</li>
     <li>If the listener fails, the kernel emits its alert event, as for each listener. The grants without a session then continue until the user or the application revokes them.</li>
     <li>Maintenance removes the expired tokens and the grants that cannot issue a token again (<a href="../07-storage.html#STO-9">STO-9</a>).</li>
   </ul>
