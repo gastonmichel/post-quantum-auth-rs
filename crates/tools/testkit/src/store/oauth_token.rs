@@ -268,7 +268,8 @@ impl State {
             None => None,
             Some(id) => {
                 let grant = self.grant(id).filter(|row| row.revoked_at.is_none())?;
-                let is_live = |id| live(&self.sessions[&id].session, now);
+                let rows = &self.sessions;
+                let is_live = |id| rows.get(&id).is_some_and(|row| live(&row.session, now));
                 if !grant.session_id.is_none_or(is_live) {
                     return None;
                 }

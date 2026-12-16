@@ -152,17 +152,6 @@ impl UserStore for PgStore {
                 Some(_) => crate::oauth_client::count_purge(self, user).await?,
                 None => (0, 0, 0, 0),
             };
-            #[cfg(feature = "oauth-provider")]
-            let [
-                grants,
-                grant_scopes,
-                refresh_tokens,
-                access_tokens,
-                access_scopes,
-            ] = match row {
-                Some(_) => crate::oauth_token::count_purge(self, user).await?,
-                None => [0; 5],
-            };
             #[cfg(feature = "api-keys")]
             let (api_keys, api_key_scopes) = match row {
                 Some(_) => crate::api_keys::count_purge(self, user).await?,
