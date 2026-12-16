@@ -27,6 +27,7 @@ use crate::config::{AuthServiceBuilder, Settings};
 use crate::cross_site;
 use crate::dispatch::{self, Matched};
 use crate::headers::REQUEST_ID;
+use crate::oauth;
 use crate::reply::ReplyContext;
 
 /// The HTTP service of pqauth (ADP-1).
@@ -83,6 +84,7 @@ impl AuthService {
             cookie_credential: None,
             refresh_until: None,
             clear_stale: false,
+            oauth: self.oauth_form(parts),
         };
         reply.problem(error)
     }
@@ -100,10 +102,24 @@ impl AuthService {
             cookie_credential: None,
             refresh_until: None,
             clear_stale: false,
+            oauth: self.oauth_form(parts),
         };
         let error = AuthError::new(ErrorCode::MalformedRequest)
             .with_detail("The body is larger than the limit.");
         reply.problem_with_status(&error, http::StatusCode::PAYLOAD_TOO_LARGE)
+    }
+
+    /// Gives a value if the request goes to an operation with the OAuth error form (OAP-12).
+    ///
+    /// An outer layer of an adapter also sees the prefix of the path that the router removes
+    /// later. Thus each end of the path can be the path of the route.
+    fn oauth_form(&self, parts: &Parts) -> Option<bool> {
+        let path = parts.uri.path();
+        path.match_indices('/')
+            .filter_map(|(start, _)| path.get(start..))
+            .filter_map(|path| dispatch::find(&self.settings.auth, &parts.method, path).ok())
+            .any(|matched| matched.has_oauth_errors())
+            .then_some(false)
     }
 
     /// Gives the client address of the request `parts`, with the source of the configuration (ADP-8).
@@ -355,7 +371,7 @@ where
     B: Body,
     B::Error: Into<BoxError>,
 {
-    let (parts, body) = request.into_parts();
+    let (mut parts, body) = request.into_parts();
     let request_id = request_id(settings, &parts);
     let mut reply = ReplyContext {
         settings,
@@ -364,6 +380,7 @@ where
         cookie_credential: None,
         refresh_until: None,
         clear_stale: false,
+        oauth: None,
     };
     let path = parts.uri.path();
     let Some(path) = path.strip_prefix(settings.mount.as_str()) else {
@@ -386,6 +403,16 @@ where
             return response;
         }
     };
+    // OAP-12: the client of such a route authenticates in the request, and the route reads no cookie.
+    let mut client_credentials = None;
+    if matched.has_oauth_errors() {
+        reply.oauth = Some(false);
+        client_credentials = match oauth::take_credentials(&mut parts) {
+            Ok(credentials) => credentials,
+            Err(error) => return reply.problem(&error),
+        };
+        reply.oauth = Some(client_credentials.is_some());
+    }
     // ARC-7: the media-type check comes after the route match (decided on 2026-12-12).
     if let Err(error) = media_type(&parts, matched.route) {
         return reply.problem_with_status(&error, http::StatusCode::UNSUPPORTED_MEDIA_TYPE);
@@ -394,6 +421,7 @@ where
         Ok(incoming) => incoming,
         Err(error) => return reply.problem(&error),
     };
+    incoming.caller.client_credentials = client_credentials;
     // API-5: a browser does not add a key to a request. Thus a key is exempt, as a bearer token.
     // An anonymous route does not use the key, and it can set a cookie. It keeps the check.
     let keyed =

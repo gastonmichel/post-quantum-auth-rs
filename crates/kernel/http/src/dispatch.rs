@@ -49,6 +49,11 @@ impl Matched<'_> {
         self.feature
             .is_some_and(|feature| feature.accepts_each_site(self.route.operation))
     }
+
+    /// Returns `true` if each error of the operation has the OAuth form (OAP-12).
+    pub(crate) fn has_oauth_errors(&self) -> bool {
+        self.accepts_each_site() && (self.route.describe)().oauth_errors
+    }
 }
 
 fn method_of(method: &http::Method) -> Option<Method> {
