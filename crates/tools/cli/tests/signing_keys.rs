@@ -8,8 +8,11 @@
 )]
 
 use core::time::Duration;
+use std::sync::Arc;
 
 use pqauth_cli::{CliError, Command};
+use pqauth_core::ports::BoxFuture;
+use pqauth_core::signer::{SignInput, Signature, Signer, SignerError, SignerKey, VerifyingKey};
 use pqauth_core::{Auth, ErrorCode};
 use pqauth_testkit::{TestPorts, builder, now_or_never};
 use pqauth_tokens::{
@@ -108,7 +111,11 @@ fn plt_3_tok_2_the_signing_key_commands_are_not_available_with_no_tokens_feature
     let ports = TestPorts::new();
     let auth = builder(&ports).unwrap().build().unwrap();
     let kid = "A".repeat(43);
-    for words in [&["rotate"][..], &["revoke", &kid][..]] {
+    for words in [
+        &["rotate"][..],
+        &["revoke", &kid][..],
+        &["add", "--kms", "key-1"][..],
+    ] {
         let error = run(&auth, words).unwrap_err();
         assert!(matches!(error, CliError::NoSigningKeys), "{error:?}");
         assert!(error.to_string().contains("not available"), "{error}");
@@ -122,4 +129,75 @@ fn plt_3_cry_3_keys_status_counts_the_sealed_seeds() {
     run(&auth, &["rotate"]).unwrap();
     let text = run(&auth, &["status"]).unwrap();
     assert_eq!(text, "version 1 (current): 1 row\n");
+}
+
+/// A signer that has only the key `key-1`. It is not available for the key `down`.
+struct OneKey;
+
+impl Signer for OneKey {
+    fn public_key<'a>(
+        &'a self,
+        key: SignerKey<'a>,
+    ) -> BoxFuture<'a, Result<VerifyingKey, SignerError>> {
+        Box::pin(async move {
+            match key {
+                SignerKey::External("key-1") => Ok(VerifyingKey::from_bytes(&[7; 1952]).unwrap()),
+                SignerKey::External("down") => Err(SignerError::Unavailable),
+                _ => Err(SignerError::Refused),
+            }
+        })
+    }
+
+    fn sign<'a>(
+        &'a self,
+        _key: SignerKey<'a>,
+        _input: SignInput<'a>,
+    ) -> BoxFuture<'a, Result<Signature, SignerError>> {
+        Box::pin(async { Err(SignerError::Refused) })
+    }
+}
+
+#[test]
+fn cry_13_keys_add_registers_the_external_key_and_prints_its_kid() {
+    let ports = TestPorts::new();
+    let mut config = TokensConfig::new([Audience::new("https://api.example.com")]);
+    config.signer = Some(Arc::new(OneKey));
+    let auth = builder(&ports)
+        .unwrap()
+        .feature(TokensFeature::new(config, ports.store.clone()))
+        .build()
+        .unwrap();
+    let text = run(&auth, &["add", "--kms", "key-1"]).unwrap();
+    let [key] = &keys(&auth)[..] else {
+        panic!("the database must have one key");
+    };
+    assert!(key.external);
+    assert_eq!(
+        text,
+        format!(
+            "signing key {}: active, signs from {}\n",
+            key.kid, key.activate_at
+        )
+    );
+    for (name, code) in [
+        ("key-1", ErrorCode::AlreadyExists),
+        ("down", ErrorCode::Unavailable),
+        ("unknown", ErrorCode::Internal),
+    ] {
+        let error = run(&auth, &["add", "--kms", name]).unwrap_err();
+        let CliError::Auth(error) = error else {
+            panic!("{error:?}");
+        };
+        assert_eq!(error.code(), code);
+    }
+}
+
+#[test]
+fn cry_13_keys_add_with_no_external_signer_says_so_and_writes_nothing() {
+    let ports = TestPorts::new();
+    let auth = auth(&ports);
+    let error = run(&auth, &["add", "--kms", "key-1"]).unwrap_err();
+    assert!(matches!(error, CliError::NoExternalSigner), "{error:?}");
+    assert!(error.to_string().contains("no external signer"), "{error}");
+    assert_eq!(keys(&auth), []);
 }

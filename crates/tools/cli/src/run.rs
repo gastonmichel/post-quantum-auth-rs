@@ -24,6 +24,8 @@ pub enum CliError {
     NoMigrations,
     /// The command needs signing keys, but the application has no tokens feature (TOK-2).
     NoSigningKeys,
+    /// The command `keys add` needs an external signer, but the tokens feature has none (CRY-13).
+    NoExternalSigner,
     /// The command needs the admin feature, but the application does not have it (ADM-4).
     NoAdministrators,
     /// A deleted account has the address of the command `admin create` (ADM-4).
@@ -49,6 +51,10 @@ impl fmt::Display for CliError {
             ),
             Self::NoSigningKeys => f.write_str(
                 "the auth command is not available: the application has no tokens feature",
+            ),
+            Self::NoExternalSigner => f.write_str(
+                "the auth command keys add is not available: the tokens feature has no external \
+                 signer. Set the signer in the configuration of the tokens feature",
             ),
             Self::NoAdministrators => f.write_str(
                 "the auth command is not available: the application has no admin feature",
@@ -214,6 +220,15 @@ pub async fn run_with(
                 )?;
             }
             Ok(())
+        }
+        Command::AddSigningKey(name) => {
+            let cx = Cx::system(auth);
+            let key = signing_keys(auth)?
+                .register(&cx, name.as_str())
+                .await
+                .map_err(CliError::Auth)?
+                .ok_or(CliError::NoExternalSigner)?;
+            print_signing_key(&key, out)
         }
         Command::RotateSigningKey => {
             let cx = Cx::system(auth);

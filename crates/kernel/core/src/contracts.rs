@@ -550,6 +550,15 @@ pub trait SigningKeys: MaybeSend + MaybeSync {
     /// If a rotation is in progress, the function gives the key that is published already.
     fn rotate<'a>(&'a self, cx: &'a Cx<'a>) -> BoxFuture<'a, Result<SigningKeyInfo, AuthError>>;
 
+    /// Registers the key `name` of the external signer, and starts a rotation to it (CRY-13).
+    ///
+    /// Gives `None` if the configuration has no external signer.
+    fn register<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<Option<SigningKeyInfo>, AuthError>>;
+
     /// Revokes the key `kid` in an emergency. The key leaves the key set immediately.
     fn revoke<'a>(&'a self, cx: &'a Cx<'a>, kid: &'a str) -> BoxFuture<'a, Result<(), AuthError>>;
 

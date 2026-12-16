@@ -42,14 +42,19 @@
 //! ```
 //!
 //! The commands of this release are `auth migrate [--plan]`, `auth keys generate-root`,
-//! `auth keys list`, `auth keys status`, `auth keys rotate`, `auth keys revoke <kid>` and
-//! `auth admin create <email>`.
+//! `auth keys list`, `auth keys status`, `auth keys add --kms <identifier>`,
+//! `auth keys rotate`, `auth keys revoke <kid>` and `auth admin create <email>`.
 //! The parser gives [`ParseError::NotAvailable`] for the other commands of PLT-3.
 //!
-//! `auth keys rotate` and `auth keys revoke` operate on the signing keys of the tokens
-//! feature (TOK-2). With no tokens feature, they give [`CliError::NoSigningKeys`]. With this
-//! feature, `auth keys list` also prints each signing key and the exact size of a sample
+//! `auth keys add`, `auth keys rotate` and `auth keys revoke` operate on the signing keys of
+//! the tokens feature (TOK-2). With no tokens feature, they give
+//! [`CliError::NoSigningKeys`]. With this feature, `auth keys list` also prints each signing key and the exact size of a sample
 //! access token. Compare this size with the limit of each proxy (TOK-5).
+//!
+//! `auth keys add --kms <identifier>` registers a key that an external signer holds, for
+//! example AWS KMS or Google Cloud KMS, and prints its `kid` (CRY-13). The operator makes the
+//! key first. The new key follows the rotation of TOK-2. With no external signer in the
+//! configuration of the tokens feature, the command gives [`CliError::NoExternalSigner`].
 //!
 //! `auth admin create` gives the role `admin` to an account that exists (ADM-4). If no account
 //! has the address, it creates a user with this role and sends the link to set a password. With
@@ -75,7 +80,7 @@
 mod command;
 mod run;
 
-pub use command::{AccountEmail, Command, KeyId, ParseError};
+pub use command::{AccountEmail, Command, ExternalKeyName, KeyId, ParseError};
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use run::generate_root_key;
 pub use run::{CliError, Migrations, generate_root_key_to, run, run_with};
