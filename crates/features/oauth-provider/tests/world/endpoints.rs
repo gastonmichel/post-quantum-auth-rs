@@ -6,9 +6,9 @@ use http::{Method, Request};
 use pqauth_http::Buffered;
 use serde_json::{Value, json};
 
-use super::World;
+use super::{Browser, World};
 use super::flow::{Client, Params};
-use super::tokens::{SCOPES, Tokens, code_form, request};
+use super::tokens::{SCOPES, Tokens, basic, code_form, form, request};
 
 pub const USERINFO: &str = "/oauth2/userinfo";
 /// The challenge with no code of RFC 6750.
@@ -74,5 +74,44 @@ impl World {
         }
         let body = form.map_or_default(Params::encode);
         self.send_token(request.body(Buffered::from(body.into_bytes())).unwrap())
+    }
+}
+
+pub const INTROSPECT: &str = "/oauth2/introspect";
+
+impl World {
+    /// Sends the form to `path` as `client` does: with its secret, or with its `client_id`.
+    pub fn post_as(&self, client: &Client, path: &str, params: &Params) -> Tokens {
+        if client.secret.is_empty() {
+            let params = params.clone().set("client_id", &client.id);
+            return self.userinfo_with(&Method::POST, path, None, Some(&params));
+        }
+        let header = basic(&client.id, &client.secret);
+        self.userinfo_with(&Method::POST, path, Some(&header), Some(params))
+    }
+
+    /// Makes a resource server: a confidential client with the client credentials grant and the
+    /// resources `resources`.
+    pub fn resource_server(&self, admin: &Browser, resources: &[&str]) -> Client {
+        let body = json!({
+            "name": "Server",
+            "token_endpoint_auth_method": "client_secret_basic",
+            "grant_types": ["client_credentials"],
+            "resources": resources,
+            "scopes": ["project:read"],
+        });
+        let (path, created) = admin.client(self, &body);
+        Client {
+            id: created["client"]["client_id"].as_str().unwrap().to_owned(),
+            secret: created["client_secret"].as_str().unwrap().to_owned(),
+            path,
+            resource: String::new(),
+            resource_path: String::new(),
+            admin: self.session(admin.user, true),
+        }
+    }
+
+    pub fn introspect(&self, client: &Client, token: &str) -> Tokens {
+        self.post_as(client, INTROSPECT, &form(&[("token", token)]))
     }
 }

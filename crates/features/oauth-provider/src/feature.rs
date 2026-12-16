@@ -18,8 +18,9 @@ use crate::support::internal;
 use crate::types::{
     AuthorizeInput, ChangeClientInput, ChangeResourceInput, ClientList, ClientOutput, ConsentList,
     CreateClientInput, CreateResourceInput, CreatedClient, DecisionInput, IdInput,
-    InteractionOutput, ListInput, OAuthTokenInput, OAuthTokenOutput, OAuthUserInfoInput,
-    OAuthUserInfoOutput, RequestOutput, ResourceList, ResourceOutput, RotatedSecret,
+    InteractionOutput, ListInput, OAuthIntrospectionOutput, OAuthTokenInput, OAuthTokenOutput,
+    OAuthTokenReference, OAuthUserInfoInput, OAuthUserInfoOutput, RequestOutput, ResourceList,
+    ResourceOutput, RotatedSecret,
 };
 
 /// The store and the configuration of the feature.
@@ -79,6 +80,10 @@ operation! {
 operation! {
     /// The operation of `POST /oauth2/userinfo`.
     UserInfoForm = "oauth_provider.userinfo_form": OAuthUserInfoInput => OAuthUserInfoOutput
+}
+operation! {
+    /// The operation of `POST /oauth2/introspect`.
+    Introspect = "oauth_provider.introspect": OAuthTokenReference => OAuthIntrospectionOutput
 }
 operation! {
     /// The operation of `GET /v1/oauth/requests/{id}`.
@@ -254,7 +259,7 @@ const CHANGE: &[ErrorCode] = &[
     ErrorCode::Unavailable,
 ];
 
-static ROUTES: [Route; 21] = [
+static ROUTES: [Route; 22] = [
     authorize_route(Method::Get, Authorize::ID, InputSource::Query, || {
         OperationDoc::of::<Authorize>(
             "Starts an authorization, and redirects the browser to the authorization page. An error is also a redirect.",
@@ -315,6 +320,22 @@ static ROUTES: [Route; 21] = [
                     &[],
                 )
                 .access_token()
+            },
+        )
+    },
+    Route {
+        requires: Requirement::Anonymous,
+        ..route(
+            Method::Post,
+            "/oauth2/introspect",
+            Introspect::ID,
+            InputSource::Form,
+            || {
+                OperationDoc::of::<Introspect>(
+                    "Gives the state of a token (RFC 7662). Only a confidential client can use it. A token that it cannot see gives only active: false.",
+                    &[],
+                )
+                .oauth_errors()
             },
         )
     },
@@ -567,12 +588,17 @@ impl Feature for OAuthProviderFeature {
     }
 
     /// A client can send the browser to the endpoint with a form of its own site (OAP-7). The
-    /// endpoint reads no session. The token endpoint and userinfo read no cookie (OAP-12,
-    /// OAP-13).
+    /// endpoint reads no session. The endpoints of a client and userinfo read no cookie
+    /// (OAP-12, OAP-13).
     fn accepts_each_site(&self, op: OperationId) -> bool {
         matches!(
             op,
-            Authorize::ID | AuthorizeForm::ID | Token::ID | UserInfo::ID | UserInfoForm::ID
+            Authorize::ID
+                | AuthorizeForm::ID
+                | Token::ID
+                | UserInfo::ID
+                | UserInfoForm::ID
+                | Introspect::ID
         )
     }
 
@@ -610,6 +636,7 @@ impl OAuthProviderFeature {
                 return reply(&service.userinfo(cx, &input).await?);
             }
             UserInfoForm::ID => return reply(&service.userinfo(cx, &decode(input)?).await?),
+            Introspect::ID => return reply(&service.introspect(cx, &decode(input)?).await?),
             GetRequest::ID => {
                 let input: IdInput = decode(input)?;
                 return reply(&service.request_details(cx, &input.id).await?);

@@ -645,7 +645,7 @@ described! {
     /// The parameters of `POST /oauth2/token` (OAP-12). The server ignores each other parameter.
     ///
     /// The `Debug` form shows no value (POL-8).
-    #[derive(Debug, Clone, Deserialize)]
+    #[derive(Debug, Clone, Default, Deserialize)]
     pub struct OAuthTokenInput {
         /// `authorization_code`, `refresh_token` or `client_credentials`.
         #[serde(default)]
@@ -752,5 +752,62 @@ impl fmt::Debug for OAuthUserInfoOutput {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OAuthUserInfoOutput")
             .finish_non_exhaustive()
+    }
+}
+
+described! {
+    /// The parameters of `POST /oauth2/introspect` and of `POST /oauth2/revoke` (OAP-13). The
+    /// server ignores each other parameter, also `token_type_hint`.
+    ///
+    /// The `Debug` form shows no value (POL-8).
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct OAuthTokenReference {
+        /// The token.
+        #[serde(default)]
+        pub token: Option<Param>,
+        /// The identifier of the client, if the header `Authorization: Basic` does not have it.
+        #[serde(default)]
+        pub client_id: Option<Param>,
+        /// The secret of a client with the method `client_secret_post`.
+        #[serde(default)]
+        pub client_secret: Option<Param>,
+        /// The server does not support this method (OAP-4).
+        #[serde(default)]
+        pub client_assertion: Option<Param>,
+    }
+}
+
+described! {
+    /// The answer of `POST /oauth2/introspect` (RFC 7662, OAP-13). An answer with
+    /// `active: false` has no other field.
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct OAuthIntrospectionOutput {
+        /// `true` if the token operates now and the client can see it.
+        pub active: bool,
+        /// The scopes of the token, with a space between them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub scope: Option<String>,
+        /// The client of the token.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub client_id: Option<String>,
+        /// The value is `Bearer`. A refresh token has no value.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub token_type: Option<String>,
+        /// The identifier of the user for the client of the token, or the identifier of the
+        /// client for its own token.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub sub: Option<String>,
+        /// The identifier of the resource, or the issuer. A refresh token has no value.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub aud: Option<String>,
+        /// The issuer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub iss: Option<String>,
+        /// The time of the creation of the token, in Unix seconds.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub iat: Option<u64>,
+        /// The time at which the token stops, in Unix seconds.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub exp: Option<u64>,
     }
 }

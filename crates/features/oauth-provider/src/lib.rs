@@ -140,6 +140,7 @@ mod feature;
 mod flow;
 mod grants;
 mod interaction;
+mod introspection;
 mod issue;
 mod page;
 mod resources;
@@ -161,14 +162,15 @@ pub use config::OAuthProviderConfig;
 pub use feature::{
     Authorize, AuthorizeForm, ChangeClient, ChangeResource, ContinueRequest, CreateClient,
     CreateResource, DecideRequest, DeleteClient, DeleteConsent, DeleteResource, GetClient,
-    GetRequest, GetResource, ListClients, ListConsents, ListResources, OAuthProviderFeature,
-    RotateClientSecret, Token, UserInfo, UserInfoForm,
+    GetRequest, GetResource, Introspect, ListClients, ListConsents, ListResources,
+    OAuthProviderFeature, RotateClientSecret, Token, UserInfo, UserInfoForm,
 };
 pub use store::{ClientAuthMethod, ConsentPolicy, GrantType, SubjectType, TokenFormat};
 pub use types::{
     AuthorizeInput, Change, ChangeClientInput, ChangeResourceInput, ClientList, ClientOutput,
     ClientSecret, ConsentList, ConsentOutput, CreateClientInput, CreateResourceInput,
     CreatedClient, DecisionInput, Given, IdInput, InteractionOutput, InteractionStatus, Limit,
-    ListInput, OAuthTokenInput, OAuthTokenOutput, OAuthUserInfoInput, OAuthUserInfoOutput, Param,
-    RedirectUrl, RequestOutput, ResourceList, ResourceOutput, RotatedSecret,
+    ListInput, OAuthIntrospectionOutput, OAuthTokenInput, OAuthTokenOutput, OAuthTokenReference,
+    OAuthUserInfoInput, OAuthUserInfoOutput, Param, RedirectUrl, RequestOutput, ResourceList,
+    ResourceOutput, RotatedSecret,
 };
