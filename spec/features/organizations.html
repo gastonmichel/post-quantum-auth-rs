@@ -353,7 +353,7 @@ Router::new()
     <li>The credentials feature makes the two links, through a contract of the kernel. Thus the admin feature does not depend on it. Without the credentials feature, the reset route gives <code>unavailable</code>, and the creation of a user sends no message.</li>
     <li>The creation of a user takes an address, a name and global roles. The address is not verified before the user opens the link. An address that has an account gives <code>already_exists</code>, because an administrator can see the users.</li>
     <li>The link to set a first password is valid for 7 days. The reset link has the life of a usual reset link.</li>
-    <li>The command <code>auth admin create</code> takes the address. It creates the user with the role <code>admin</code> and sends the link. If the address has an account, the command adds the role to this account. The command ignores the sign-up mode (<a href="../05-architecture.html#ARC-13">ARC-13</a>).</li>
+    <li>The command <code>auth admin create</code> takes the address. It creates the user with the role <code>admin</code> and sends the link. If the address has an account, the command adds the role to this account. The address of this account must be verified. If it is not, the command gives an error and writes nothing, because a different person can have this account. The command ignores the sign-up mode (<a href="../05-architecture.html#ARC-13">ARC-13</a>).</li>
     <li>The first sign-in of this administrator starts the enrollment of TOTP (<a href="two-factor.html#TFA-8">TFA-8</a>).</li>
   </ul>
 </article>
