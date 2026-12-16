@@ -8,16 +8,23 @@
 
 mod world;
 
+use core::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use pqauth_core::contracts::{Contracts, Invitations};
+use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::hooks::{HookDecision, HookError, Hooks, UserCreating, UserCreatingChanges};
+use pqauth_core::operation::OperationId;
 use pqauth_core::ports::BoxFuture;
+use pqauth_core::route::Route;
+use pqauth_core::store::TokenDigest;
 use pqauth_core::user::User;
 use pqauth_core::users::{SignUpMode, SignUpSource};
+use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_organizations::{OrganizationsConfig, OrganizationsFeature};
 use pqauth_passwordless::store::PasswordlessStore as _;
 use pqauth_testkit::{Invited, now_or_never};
-use pqauth_types::Email;
+use pqauth_types::{Email, OrganizationId};
 use world::{Browser, World, json, problem};
 
 const ADA: &str = "ada@example.com";
@@ -172,4 +179,87 @@ fn arc_13_the_open_mode_does_not_use_the_invitation() {
         assert_eq!(browser.open_link(&team.world, &token).status(), 200);
     }
     assert_eq!(team.sources.seen(), [SignUpSource::SignUp; 2]);
+}
+
+/// A feature with an invitation to each address. The search fails while the value is `true`.
+#[derive(Clone, Default)]
+struct Search(Arc<AtomicBool>);
+
+impl Invitations for Search {
+    fn operates<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _email: &'a Email,
+        _token: Option<&'a TokenDigest>,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        let fails = self.0.load(Ordering::SeqCst);
+        Box::pin(async move {
+            if fails {
+                return Err(AuthError::new(ErrorCode::Internal));
+            }
+            Ok(true)
+        })
+    }
+
+    fn accept<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: &'a User,
+        _token: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<OrganizationId, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::Internal)) })
+    }
+}
+
+impl Feature for Search {
+    fn id(&self) -> FeatureId {
+        FeatureId::Organizations
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.manage_invitations(Arc::new(self.clone()));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+#[test]
+fn pwl_1_the_earlier_link_operates_after_a_request_whose_search_failed() {
+    // QA-7: the sequence is the same for a known address and for an unknown address.
+    for email in ["user1@example.com", ADA] {
+        let search = Search::default();
+        let world = World::with(
+            |mut config| {
+                config.allow_sign_up = true;
+                config
+            },
+            |builder| {
+                builder
+                    .sign_up_mode(SignUpMode::InvitationOnly)
+                    .feature(search.clone())
+            },
+        );
+        world.user(1);
+        let mut browser = Browser::default();
+        assert_eq!(browser.ask(&world, email).status(), 202);
+        let token = world.link_token();
+        search.0.store(true, Ordering::SeqCst);
+        let failed = browser.ask(&world, email);
+        assert_eq!(problem(&failed), (500, String::from("internal")), "{email}");
+        search.0.store(false, Ordering::SeqCst);
+        let response = browser.open_link(&world, &token);
+        assert_eq!(response.status(), 200, "{email}: {:?}", json(&response));
+        assert!(browser.cookie(SESSION).is_some());
+    }
 }

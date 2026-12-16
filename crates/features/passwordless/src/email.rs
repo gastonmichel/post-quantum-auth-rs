@@ -160,6 +160,13 @@ pub async fn request_email_sign_in(
         // PWL-2: the code is available only when the application relaxes `same_device`.
         code: (!config.same_device).then_some(tag),
     };
+    // PWL-3, ARC-13: an unknown address gets a message only when sign-up is possible.
+    // QA-7: the server looks for an invitation also for a known address.
+    // PWL-1: the search is before the write. If it fails, the earlier link still operates.
+    let sign_up = config.allow_sign_up
+        && auth
+            .sign_up_mode()
+            .permits(sign_up_source(cx, &email).await?);
     // PWL-1: the same batch makes the earlier challenge of the address invalid.
     let written = permitted
         && match store.replace_email_sign_in(&challenge, &pending).await {
@@ -169,12 +176,6 @@ pub async fn request_email_sign_in(
             Err(StoreError::Constraint) => false,
             Err(error) => return Err(error.into()),
         };
-    // PWL-3, ARC-13: an unknown address gets a message only when sign-up is possible.
-    // QA-7: the server looks for an invitation also for a known address.
-    let sign_up = config.allow_sign_up
-        && auth
-            .sign_up_mode()
-            .permits(sign_up_source(cx, &email).await?);
     // CRD-1, PWL-3: the link for the address of a deleted account cannot complete. Thus
     // the server sends no message, and one event tells the application.
     if let Some(user) = deleted.filter(|_| sign_up) {
