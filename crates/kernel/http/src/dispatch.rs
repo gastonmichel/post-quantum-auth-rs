@@ -4,9 +4,8 @@ use pqauth_codec::origin::Origin;
 use pqauth_core::devices::{DenySignInInput, deny_sign_in, list_devices, revoke_device};
 use pqauth_core::feature::{Feature, RawInput};
 use pqauth_core::kernel_routes::{
-    ChangeUser, DenySignIn, GetSession, GetSignInMethods, GetUser, KERNEL_ROUTES, ListDevices,
-    ListSessions, Reauthenticate, RevokeDevice, RevokeSession, RevokeSessions, SignOut,
-    VerifyChallenge,
+    ChangeUser, DenySignIn, GetSession, GetSignInMethods, GetUser, ListDevices, ListSessions,
+    Reauthenticate, RevokeDevice, RevokeSession, RevokeSessions, SignOut, VerifyChallenge,
 };
 use pqauth_core::operation::{Effects, Operation, Reply};
 use pqauth_core::profile::{ChangeUserInput, change_user, get_user, sign_in_methods};
@@ -99,7 +98,7 @@ pub(crate) fn find<'a>(
 ) -> Result<Matched<'a>, AuthError> {
     let not_found = || AuthError::new(ErrorCode::NotFound);
     let method = method_of(method).ok_or_else(not_found)?;
-    let kernel = KERNEL_ROUTES.iter().map(|route| (route, None));
+    let kernel = auth.kernel_routes().map(|route| (route, None));
     let features = auth.features().flat_map(|feature| {
         feature
             .routes()
@@ -124,8 +123,7 @@ pub(crate) fn find<'a>(
 /// An empty result means that the path is unknown.
 pub(crate) fn allowed(auth: &Auth, path: &str) -> Vec<&'static str> {
     let features = auth.features().flat_map(|feature| feature.routes().iter());
-    KERNEL_ROUTES
-        .iter()
+    auth.kernel_routes()
         .chain(features)
         .filter(|route| matches(route.path, path).is_some())
         .map(|route| match route.method {

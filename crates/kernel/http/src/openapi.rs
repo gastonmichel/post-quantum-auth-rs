@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 
 use pqauth_core::describe::{Schema, SchemaField};
-use pqauth_core::kernel_routes::KERNEL_ROUTES;
 use pqauth_core::route::{
     InputSource, Method, OperationDoc, Requirement, Route, RouteProblem, check_routes,
 };
@@ -464,7 +463,8 @@ fn is_required(schema: &Schema) -> bool {
 ///
 /// Returns an [`OpenApiError`] when the route table has a problem.
 pub fn for_auth(auth: &Auth) -> Result<String, OpenApiError> {
-    document(KERNEL_ROUTES.iter().chain(auth.routes()))
+    let kernel: Vec<&Route> = auth.kernel_routes().collect();
+    document(kernel.into_iter().chain(auth.routes()))
 }
 
 /// Gives the security requirement of a route that needs a session (API-4).

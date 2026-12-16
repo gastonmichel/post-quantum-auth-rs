@@ -11,7 +11,7 @@ use http::request::Parts;
 use http::{Request, Response};
 use http_body::Body;
 use pqauth_core::deployment::health;
-use pqauth_core::kernel_routes::GetHealth;
+use pqauth_core::kernel_routes::{GetHealth, GetOpenApi};
 use pqauth_core::limits::limit_address;
 use pqauth_core::operation::{Effects, Operation as _, SessionEffect};
 use pqauth_core::ports::{BoxFuture, MaybeSend};
@@ -493,6 +493,13 @@ where
     reply.refresh_until = cx
         .session()
         .and_then(|session| session.refresh_cookie_until);
+    // API-10: the binding makes the document, because the kernel does not know HTTP.
+    if matched.route.operation == GetOpenApi::ID {
+        return match settings.openapi() {
+            Ok(document) => reply.success(document.as_bytes().to_vec(), &Effects::default()),
+            Err(error) => reply.problem(&error),
+        };
+    }
     match call(&cx, &matched, &body, parts.uri.query()).await {
         Ok((_, effects)) if undeclared_session(&matched, reply.transport, &effects) => {
             reply.problem(&AuthError::new(ErrorCode::Internal))

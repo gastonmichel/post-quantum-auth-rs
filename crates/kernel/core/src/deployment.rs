@@ -1,4 +1,5 @@
-//! The data of the deployment that each client can read: `GET /v1/health` (API-9).
+//! The data of the deployment that each client can read: `GET /v1/health` and
+//! `GET /v1/openapi.json` (API-9, API-10).
 
 use serde::Serialize;
 
@@ -19,5 +20,17 @@ crate::described! {
 pub fn health() -> Health {
     Health {
         status: String::from("ok"),
+    }
+}
+
+crate::described! {
+    /// The answer of `GET /v1/openapi.json`: an `OpenAPI` document (API-10).
+    ///
+    /// The HTTP binding makes the document from the route table. Thus the type has only the one
+    /// field that a client reads before the other fields.
+    #[derive(Debug, Serialize)]
+    pub struct OpenApiDocument {
+        /// The version of the `OpenAPI` specification.
+        pub openapi: String,
     }
 }
