@@ -240,7 +240,9 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
     /// SES-6, SES-11). One batch (STO-3).
     ///
     /// The batch claims the challenge at `now`, as `claim_challenge` does. Then it replaces
-    /// the password of the user with `password`, or it writes a first password. Then it
+    /// the password of the user with `password`, or it writes a first password. If the address
+    /// of the user was not verified, the batch marks it as verified at `now`, because the link
+    /// went to this address (ADM-4). It keeps an earlier time of verification. Then it
     /// writes the deny mark on each sign-in challenge of the user, as `deny_sign_ins` does,
     /// and it ends each other open reset link of the user. Last, it deletes each session and
     /// each known device of the user.
