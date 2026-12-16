@@ -191,6 +191,13 @@ Router::new()
     <li>For an address that has an account, the server sends the usual message <code>AccountExists</code>. The person signs in and accepts the invitation.</li>
     <li>A sign-up through a provider or an email link has no token (<a href="../05-architecture.html#ARC-13">ARC-13</a>).</li>
   </ul>
+    <p><strong>More details of the sign-up</strong> (decided on 2026-12-16):</p>
+  <ul>
+    <li>In the invitation-only mode, a sign-up with no valid token does the same work, but it does not end the earlier link of the address. Thus a person with no token cannot end the link of the invited person. It also emits no <code>sign_up_for_deleted_account</code>.</li>
+    <li>Such a sign-up counts on the limit of the recipient (<a href="../05-architecture.html#ARC-7">ARC-7</a>). Three requests can thus stop the messages to one address for one hour. This is also true in the open mode (<a href="credentials.html#CRD-1">CRD-1</a>). We accepted this limit.</li>
+    <li>If the mode refuses the account at the verification, the link stays open until its expiry time.</li>
+    <li>A response with the status <code>challenge_required</code> can also have <code>organization_id</code>.</li>
+  </ul>
   <p class="alt"><b>Rejected</b> An invitation token that also verifies the address, with no second email. A link that each signed-in user can accept. An option that lets the inviter open one invitation to all persons with the link.</p>
 </article>
 
