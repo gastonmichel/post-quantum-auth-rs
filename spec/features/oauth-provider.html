@@ -364,9 +364,11 @@
   <ul>
     <li><strong>The request.</strong>
       <ul>
-        <li>The server examines the grant type before the client. A missing parameter and a parameter that occurs two times give <code>invalid_request</code>. The server ignores each parameter that it does not know.</li>
+        <li>The server examines the grant type before the client. A missing parameter and a parameter that occurs two times give <code>invalid_request</code>. This applies to each parameter that the endpoint knows, also if the grant type does not use it. The server ignores each parameter that it does not know.</li>
         <li>An empty value is the same as no value.</li>
         <li>An error before the operation has the same form: a rate limit, a body that is too large or an incorrect media type.</li>
+        <li>An adapter can nest the routes below a prefix that the service does not know. Thus, for an error of the adapter, the service examines if the end of the path is the path of the route. This applies only to the form of the error.</li>
+        <li>The response has <code>Cache-Control: no-store</code>. It does not have <code>Pragma: no-cache</code>, because OAuth 2.1 and RFC 9111 do not use this header in a response.</li>
       </ul>
     </li>
     <li><strong>The client.</strong>
@@ -381,6 +383,7 @@
       <ul>
         <li>A missing verifier gives <code>invalid_request</code>. A verifier with an incorrect form gives <code>invalid_grant</code>.</li>
         <li>The server examines the second use after the client and the verifier, and before the redirect URI, the resource and the expiry.</li>
+        <li>The code row stops with its session. If the session ended before the second use, the server does not find the code. The answer is <code>invalid_grant</code>, and a grant with <code>offline_access</code> continues. We accept this limit, because the second use never gives a token.</li>
         <li>The grant gets the scopes of the code that the client and the resource still have. If no scope stays, or if the client lost the resource, the answer is <code>invalid_grant</code>.</li>
       </ul>
     </li>
@@ -388,6 +391,7 @@
       <ul>
         <li>The successor is <code>HMAC(mac/refresh-successor, text of the old token)</code>. The text has the prefix <code>pqr_</code>.</li>
         <li>A repeated request at exactly 10 seconds after the first use is too late.</li>
+        <li>A repeated request gives <code>invalid_grant</code> if the successor expired. Thus the limit of 90 days applies also in the grace window. This request does not show a copy of the token, thus it emits no event.</li>
         <li>The server examines the second use before the expiry, the session and the account. The event <code>refresh_token_reused</code> occurs only one time for a grant.</li>
         <li>A grant without a session stops if the client loses the scope <code>offline_access</code>.</li>
         <li>A <code>scope</code> with a value that the list does not have gives <code>invalid_scope</code>.</li>
@@ -404,7 +408,7 @@
       </ul>
     </li>
     <li><strong>Client credentials.</strong> Without <code>scope</code>, the token has each scope that the client and the resource have. If there is none, the answer is <code>invalid_scope</code>. The issuer as the resource gives <code>invalid_target</code>.</li>
-    <li><strong>A change at the same time.</strong> If the batch writes nothing, the full examination starts again, also the authentication of the client. After three attempts, the answer is 503 with <code>temporarily_unavailable</code>.</li>
+    <li><strong>A change at the same time.</strong> If the batch writes nothing, the full examination starts again, also the authentication of the client. After three attempts, the answer is 503 with <code>temporarily_unavailable</code>. This applies also to client credentials with a JWT: after the signature, the server examines the client and the resource again.</li>
     <li><strong>The revocation.</strong>
       <ul>
         <li>The removal of a consent deletes the grants of the user and the client for the same resource. It does this in the same batch (OAP-7).</li>
