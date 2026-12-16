@@ -3,6 +3,7 @@
 
 use http::header::{AUTHORIZATION, CONTENT_TYPE, WWW_AUTHENTICATE};
 use http::{Method, Request};
+use pqauth_core::events::AuditEvent;
 use pqauth_http::Buffered;
 use serde_json::{Value, json};
 
@@ -78,6 +79,7 @@ impl World {
 }
 
 pub const INTROSPECT: &str = "/oauth2/introspect";
+pub const REVOKE: &str = "/oauth2/revoke";
 
 impl World {
     /// Sends the form to `path` as `client` does: with its secret, or with its `client_id`.
@@ -109,6 +111,20 @@ impl World {
             resource_path: String::new(),
             admin: self.session(admin.user, true),
         }
+    }
+
+    pub fn revoke(&self, client: &Client, token: &str) -> Tokens {
+        self.post_as(client, REVOKE, &form(&[("token", token)]))
+    }
+
+    /// Gives the events of a revoked grant.
+    pub fn revoke_events(&self) -> Vec<AuditEvent> {
+        let mut events = self.events.events();
+        events.retain(|event| {
+            let kind = serde_json::to_value(&event.kind).unwrap();
+            kind.get("oauth_grant_revoked").is_some()
+        });
+        events
     }
 
     pub fn introspect(&self, client: &Client, token: &str) -> Tokens {

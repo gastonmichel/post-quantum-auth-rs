@@ -18,9 +18,9 @@ use crate::support::internal;
 use crate::types::{
     AuthorizeInput, ChangeClientInput, ChangeResourceInput, ClientList, ClientOutput, ConsentList,
     CreateClientInput, CreateResourceInput, CreatedClient, DecisionInput, IdInput,
-    InteractionOutput, ListInput, OAuthIntrospectionOutput, OAuthTokenInput, OAuthTokenOutput,
-    OAuthTokenReference, OAuthUserInfoInput, OAuthUserInfoOutput, RequestOutput, ResourceList,
-    ResourceOutput, RotatedSecret,
+    InteractionOutput, ListInput, OAuthIntrospectionOutput, OAuthRevocationOutput, OAuthTokenInput,
+    OAuthTokenOutput, OAuthTokenReference, OAuthUserInfoInput, OAuthUserInfoOutput, RequestOutput,
+    ResourceList, ResourceOutput, RotatedSecret,
 };
 
 /// The store and the configuration of the feature.
@@ -84,6 +84,10 @@ operation! {
 operation! {
     /// The operation of `POST /oauth2/introspect`.
     Introspect = "oauth_provider.introspect": OAuthTokenReference => OAuthIntrospectionOutput
+}
+operation! {
+    /// The operation of `POST /oauth2/revoke`.
+    Revoke = "oauth_provider.revoke": OAuthTokenReference => OAuthRevocationOutput
 }
 operation! {
     /// The operation of `GET /v1/oauth/requests/{id}`.
@@ -259,7 +263,7 @@ const CHANGE: &[ErrorCode] = &[
     ErrorCode::Unavailable,
 ];
 
-static ROUTES: [Route; 22] = [
+static ROUTES: [Route; 23] = [
     authorize_route(Method::Get, Authorize::ID, InputSource::Query, || {
         OperationDoc::of::<Authorize>(
             "Starts an authorization, and redirects the browser to the authorization page. An error is also a redirect.",
@@ -333,6 +337,23 @@ static ROUTES: [Route; 22] = [
             || {
                 OperationDoc::of::<Introspect>(
                     "Gives the state of a token (RFC 7662). Only a confidential client can use it. A token that it cannot see gives only active: false.",
+                    &[],
+                )
+                .oauth_errors()
+            },
+        )
+    },
+    Route {
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Token,
+        ..route(
+            Method::Post,
+            "/oauth2/revoke",
+            Revoke::ID,
+            InputSource::Form,
+            || {
+                OperationDoc::of::<Revoke>(
+                    "Revokes a token (RFC 7009). A refresh token stops its grant. An unknown token is not an error.",
                     &[],
                 )
                 .oauth_errors()
@@ -599,6 +620,7 @@ impl Feature for OAuthProviderFeature {
                 | UserInfo::ID
                 | UserInfoForm::ID
                 | Introspect::ID
+                | Revoke::ID
         )
     }
 
@@ -637,6 +659,7 @@ impl OAuthProviderFeature {
             }
             UserInfoForm::ID => return reply(&service.userinfo(cx, &decode(input)?).await?),
             Introspect::ID => return reply(&service.introspect(cx, &decode(input)?).await?),
+            Revoke::ID => return reply(&service.revoke(cx, &decode(input)?).await?),
             GetRequest::ID => {
                 let input: IdInput = decode(input)?;
                 return reply(&service.request_details(cx, &input.id).await?);

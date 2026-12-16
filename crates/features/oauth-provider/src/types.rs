@@ -811,3 +811,9 @@ described! {
         pub exp: Option<u64>,
     }
 }
+
+described! {
+    /// The answer of `POST /oauth2/revoke`: an empty object (RFC 7009, OAP-13).
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct OAuthRevocationOutput {}
+}

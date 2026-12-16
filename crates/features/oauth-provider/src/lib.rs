@@ -148,6 +148,7 @@ mod revocation;
 pub mod store;
 mod support;
 mod token;
+mod token_revocation;
 mod types;
 #[doc(hidden)]
 pub mod uri;
@@ -163,14 +164,14 @@ pub use feature::{
     Authorize, AuthorizeForm, ChangeClient, ChangeResource, ContinueRequest, CreateClient,
     CreateResource, DecideRequest, DeleteClient, DeleteConsent, DeleteResource, GetClient,
     GetRequest, GetResource, Introspect, ListClients, ListConsents, ListResources,
-    OAuthProviderFeature, RotateClientSecret, Token, UserInfo, UserInfoForm,
+    OAuthProviderFeature, Revoke, RotateClientSecret, Token, UserInfo, UserInfoForm,
 };
 pub use store::{ClientAuthMethod, ConsentPolicy, GrantType, SubjectType, TokenFormat};
 pub use types::{
     AuthorizeInput, Change, ChangeClientInput, ChangeResourceInput, ClientList, ClientOutput,
     ClientSecret, ConsentList, ConsentOutput, CreateClientInput, CreateResourceInput,
     CreatedClient, DecisionInput, Given, IdInput, InteractionOutput, InteractionStatus, Limit,
-    ListInput, OAuthIntrospectionOutput, OAuthTokenInput, OAuthTokenOutput, OAuthTokenReference,
-    OAuthUserInfoInput, OAuthUserInfoOutput, Param, RedirectUrl, RequestOutput, ResourceList,
-    ResourceOutput, RotatedSecret,
+    ListInput, OAuthIntrospectionOutput, OAuthRevocationOutput, OAuthTokenInput, OAuthTokenOutput,
+    OAuthTokenReference, OAuthUserInfoInput, OAuthUserInfoOutput, Param, RedirectUrl,
+    RequestOutput, ResourceList, ResourceOutput, RotatedSecret,
 };
