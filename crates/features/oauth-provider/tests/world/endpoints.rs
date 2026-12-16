@@ -6,9 +6,9 @@ use http::{Method, Request};
 use pqauth_http::Buffered;
 use serde_json::{Value, json};
 
-use super::{Browser, World};
 use super::flow::{Client, Params};
 use super::tokens::{SCOPES, Tokens, basic, code_form, form, request};
+use super::{Browser, World};
 
 pub const USERINFO: &str = "/oauth2/userinfo";
 /// The challenge with no code of RFC 6750.

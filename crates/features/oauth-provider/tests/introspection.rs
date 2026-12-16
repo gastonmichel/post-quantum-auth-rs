@@ -8,11 +8,17 @@
 
 mod world;
 
+use std::sync::Arc;
+
 use http::header::CACHE_CONTROL;
+use pqauth_codec::base64url;
+use pqauth_core::contracts::KernelEvent;
+use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::SessionStore as _;
 use pqauth_oauth_provider::store::OAuthProviderStore as _;
 use pqauth_testkit::{fixtures, now_or_never};
-use serde_json::json;
+use pqauth_tokens::{Audience, ClaimsError, ClaimsProvider, ClaimsRequest};
+use serde_json::{Map, Value, json};
 use world::endpoints::INTROSPECT;
 use world::flow::{API, Client};
 use world::tokens::*;
@@ -126,7 +132,7 @@ fn oap_13_a_used_refresh_token_is_not_active() {
         world.advance(20);
     }
     assert!(!world.is_revoked(first.refresh()));
-    assert!(world.reuse_events().is_empty());
+    assert_eq!(world.reuse_events().len(), 0);
     let answer = world.introspect(&client, second.refresh()).ok();
     assert_eq!(answer.body["active"], true);
     world.refresh(&client, second.refresh()).ok();
@@ -232,4 +238,152 @@ fn oap_13_introspection_must_have_one_token() {
         let answer = world.post_as(&client, INTROSPECT, &params);
         assert_eq!(answer.error(), INVALID_REQUEST);
     }
+}
+
+#[test]
+fn oap_13_a_jwt_of_the_provider_is_active_until_it_expires() {
+    let world = World::new();
+    let client = world.client();
+    let (_, other) = client.admin.resource(&world, "https://other.example.com");
+    let server = world.resource_server(&client.admin, &[&client.resource]);
+    let different = world.resource_server(&client.admin, &[&other]);
+    let tokens = world.tokens(&client, SCOPES);
+    let machine = world.token(&client, &credentials_form()).ok();
+    for (tokens, scope, sub) in [
+        (
+            &tokens,
+            "email openid project:read",
+            json!(fixtures::user_id(2)),
+        ),
+        (&machine, "project:read", json!(client.id)),
+    ] {
+        let claims = world.access_claims(tokens.access(), API);
+        let expected = json!({
+            "active": true,
+            "scope": scope,
+            "client_id": client.id,
+            "token_type": "Bearer",
+            "sub": sub,
+            "aud": API,
+            "iss": ISSUER,
+            "iat": claims["iat"],
+            "exp": claims["exp"],
+        });
+        for reader in [&client, &server] {
+            let answer = world.introspect(reader, tokens.access()).ok();
+            assert_eq!(answer.body, expected);
+        }
+        assert_inactive(&world.introspect(&different, tokens.access()), "other");
+    }
+    // pqauth cannot revoke a JWT (OAP-2).
+    world.emit(&KernelEvent::PasswordChanged(fixtures::user_id(2)));
+    world.advance(299);
+    let answer = world.introspect(&server, tokens.access());
+    assert_eq!(answer.body["active"], true);
+    world.advance(1);
+    assert_inactive(&world.introspect(&server, tokens.access()), "expired");
+}
+
+/// Claims of the application that make a token of a session similar to a token of the provider.
+struct SameClaims;
+
+impl ClaimsProvider for SameClaims {
+    fn claims<'a>(
+        &'a self,
+        request: &'a ClaimsRequest<'a>,
+    ) -> BoxFuture<'a, Result<Map<String, Value>, ClaimsError>> {
+        let at = request.session.authenticated_at.unix_micros() / 1_000_000;
+        let claims = json!({
+            "client_id": request.user.name,
+            "scope": "project:read",
+            "auth_time": at,
+        });
+        let claims = claims.as_object().unwrap().clone();
+        Box::pin(async move { Ok(claims) })
+    }
+}
+
+#[test]
+fn oap_13_a_jwt_of_the_tokens_feature_is_not_active() {
+    for has_claims in [false, true] {
+        let world = World::with(|parts| {
+            parts.tokens.audiences = vec![Audience::new(API)];
+            if has_claims {
+                parts.tokens.claims = Some(Arc::new(SameClaims));
+            }
+        });
+        let client = world.client();
+        let user = world.user(2, &[]);
+        let name = json!({ "name": client.id });
+        let path = format!("/v1/admin/users/{user}");
+        assert_eq!(client.admin.patch(&world, &path, &name).status, 204);
+        let browser = world.session(user, false);
+        let body = json!({ "audience": API });
+        let answer = browser.post(&world, "/v1/token", &body);
+        let token = answer.body["token"].as_str().unwrap();
+        // The token is correct for the resource, and it has the same type and issuer.
+        let claims = world.access_claims(token, API);
+        assert_eq!(claims.get("client_id").is_some(), has_claims);
+        assert!(claims.get("sid").is_some());
+        assert_inactive(&world.introspect(&client, token), "session");
+    }
+}
+
+#[test]
+fn oap_13_each_other_text_is_not_active() {
+    let world = World::new();
+    let client = world.client();
+    let tokens = world.tokens(&client, SCOPES);
+    let token = tokens.access();
+    let signature = token.rfind('.').unwrap() + 1;
+    let changed = |at: usize| {
+        let new = if token.as_bytes()[at] == b'A' {
+            "B"
+        } else {
+            "A"
+        };
+        format!("{}{new}{}", &token[..at], &token[at + 1..])
+    };
+    let payload = token.find('.').unwrap() + 1;
+    let (first, last) = token.split_at(signature);
+    let long = "a".repeat(5_000);
+    let aud = |aud: &str| {
+        let payload = json!({ "aud": aud }).to_string();
+        format!("a.{}.a", base64url::encode(payload.as_bytes()))
+    };
+    for text in [
+        tokens.id(),
+        &changed(signature),
+        &changed(payload + 40),
+        first,
+        last,
+        &token[1..],
+        &format!("{token}.a"),
+        &format!("pqa_{}", "A".repeat(43)),
+        &format!("pqr_{}", "A".repeat(43)),
+        "pqa_",
+        "pqr_",
+        "a",
+        "..",
+        " ",
+        "\u{0}",
+        &long,
+        &aud(API),
+        &aud("https://unknown.example.com"),
+        &aud("\u{0}"),
+        &aud(&long),
+    ] {
+        assert_inactive(&world.introspect(&client, text), text);
+    }
+    assert_eq!(world.introspect(&client, token).body["active"], true);
+}
+
+#[test]
+fn oap_13_a_jwt_for_a_resource_that_is_gone_is_not_active() {
+    let world = World::new();
+    let client = world.client();
+    let tokens = world.tokens(&client, SCOPES);
+    let deleted = client.admin.delete(&world, &client.resource_path);
+    assert_eq!(deleted.status, 204);
+    assert_inactive(&world.introspect(&client, tokens.access()), "resource");
 }

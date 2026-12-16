@@ -1,9 +1,17 @@
 //! `POST /oauth2/introspect` (OAP-13, RFC 7662).
 
+use core::time::Duration;
+use std::sync::Arc;
+
+use pqauth_codec::base64url;
+use pqauth_core::ports::Clock;
 use pqauth_core::{AuthError, Cx, OAuthError};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
-use pqauth_tokens::SignToken as _;
+use pqauth_tokens::jose::Verifier;
+use pqauth_tokens::{ACCESS_TOKEN_TYPE, SignToken as _};
 use pqauth_types::{OAuthResourceId, Timestamp};
+use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 use crate::access::Access;
 use crate::authenticate::required;
@@ -12,6 +20,7 @@ use crate::store::StoredClient;
 use crate::support::{internal, now};
 use crate::token::Held;
 use crate::types::{OAuthIntrospectionOutput, OAuthTokenReference};
+use crate::uri::MAX_URI_LEN;
 
 impl Service {
     /// Gives the state of a token to a client (OAP-13).
@@ -35,7 +44,7 @@ impl Service {
         } else if let Some(access) = self.access(cx, text, now).await? {
             self.opaque(cx, &client, access).await?
         } else {
-            None
+            self.jwt(cx, &client, text).await?
         };
         Ok(found.unwrap_or_default())
     }
@@ -85,6 +94,59 @@ impl Service {
         }))
     }
 
+    /// Gives the answer for a JWT access token of the provider. The token is active until it
+    /// expires, because pqauth cannot revoke it (OAP-2).
+    async fn jwt(
+        &self,
+        cx: &Cx<'_>,
+        client: &StoredClient,
+        text: &str,
+    ) -> Result<Option<OAuthIntrospectionOutput>, AuthError> {
+        let Some(audience) = audience(text) else {
+            return Ok(None);
+        };
+        let resource = self.store.find_resource_by_identifier(&audience).await?;
+        let Some(resource) = resource else {
+            return Ok(None);
+        };
+        let auth = cx.auth();
+        let now = auth.clock().now();
+        let verifier = Verifier::builder()
+            .issuer(auth.issuer().await?)
+            .audience(&audience)
+            .token_type(ACCESS_TOKEN_TYPE)
+            .keys(auth.key_set().await?)
+            .clock(Arc::new(At(now)))
+            .build()
+            .map_err(|_| internal())?;
+        let Ok(claims) = verifier.verify::<ProviderClaims>(text) else {
+            return Ok(None);
+        };
+        // The verifier permits a small difference between the clocks of two servers. The answer
+        // gives the exact expiry.
+        if claims.expires_at <= now.as_secs() {
+            return Ok(None);
+        }
+        let own = claims.custom;
+        if !own.are_of_provider(claims.subject.as_deref()) {
+            return Ok(None);
+        }
+        if own.client_id != client.id.to_string() && !client.resources.contains(&resource.id) {
+            return Ok(None);
+        }
+        Ok(Some(OAuthIntrospectionOutput {
+            active: true,
+            scope: Some(own.scope),
+            client_id: Some(own.client_id),
+            token_type: Some(String::from("Bearer")),
+            sub: claims.subject,
+            aud: Some(audience),
+            iss: Some(claims.issuer),
+            iat: claims.issued_at,
+            exp: Some(claims.expires_at),
+        }))
+    }
+
     /// Gives the answer for an opaque access token.
     async fn opaque(
         &self,
@@ -118,6 +180,53 @@ impl Service {
             iat: Some(unix_seconds(token.created_at)?),
             exp: Some(unix_seconds(token.expires_at)?),
         }))
+    }
+}
+
+/// The audience of a JWT, before its verification.
+#[derive(Deserialize)]
+struct Audience {
+    aud: String,
+}
+
+/// The claims that each JWT access token of the provider has, and that a token of the tokens
+/// feature does not have (OAP-12).
+#[derive(Deserialize)]
+struct ProviderClaims {
+    client_id: String,
+    scope: String,
+    /// The time of the authentication of the user. A token of a client has no value.
+    auth_time: Option<u64>,
+    // A token of the provider never has these claims. A token for a session always has them, also
+    // if the application added the other claims (TOK-1).
+    sid: Option<IgnoredAny>,
+    amr: Option<IgnoredAny>,
+    acr: Option<IgnoredAny>,
+}
+
+impl ProviderClaims {
+    fn are_of_provider(&self, subject: Option<&str>) -> bool {
+        let of_session = self.sid.is_some() || self.amr.is_some() || self.acr.is_some();
+        !of_session && (self.auth_time.is_some() || subject == Some(self.client_id.as_str()))
+    }
+}
+
+/// Reads the audience of a JWT. The value is not verified. It only selects the resource.
+fn audience(text: &str) -> Option<String> {
+    let payload = text.split('.').nth(1)?;
+    let payload = base64url::decode(payload).ok()?;
+    let Audience { aud } = serde_json::from_slice(&payload).ok()?;
+    // No resource has a different identifier. The database does not accept each text.
+    let is_identifier = aud.len() <= MAX_URI_LEN && aud.bytes().all(|byte| byte.is_ascii_graphic());
+    is_identifier.then_some(aud)
+}
+
+/// A clock with one time, for a verifier that examines one token.
+struct At(Duration);
+
+impl Clock for At {
+    fn now(&self) -> Duration {
+        self.0
     }
 }
 
