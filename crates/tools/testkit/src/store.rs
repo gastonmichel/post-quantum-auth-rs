@@ -31,6 +31,7 @@ mod invitations;
 mod oauth_authorization;
 mod oauth_client;
 mod oauth_provider;
+mod oauth_token;
 mod organizations;
 mod passwordless;
 mod tokens;
@@ -185,6 +186,7 @@ impl State {
         self.identities
             .retain(|_, row| row.identity.user_id != user);
         self.oauth_provider.authorizations.delete_user(user);
+        self.oauth_provider.tokens.delete_user(user);
         let challenges = &self.challenges;
         self.skip_refused
             .retain(|challenge| challenges.contains_key(challenge));
@@ -198,6 +200,8 @@ impl State {
             .retain(|challenge, _| challenges.contains_key(challenge));
         self.second_factor_codes
             .retain(|challenge, _| challenges.contains_key(challenge));
+        let authorizations = &mut self.oauth_provider.authorizations;
+        authorizations.retain_challenges(|challenge| challenges.contains_key(challenge));
         let (challenges, devices) = (&self.challenges, &self.devices);
         self.pending.retain(|challenge, pending| {
             challenges.contains_key(challenge)
@@ -610,6 +614,13 @@ impl UserStore for MemoryStore {
         });
         let (members, member_roles, session_organizations) = state.count_memberships_of(id);
         let [codes, code_scopes, consents, consent_scopes] = state.count_authorizations(id);
+        let [
+            grants,
+            grant_scopes,
+            refresh_tokens,
+            access_tokens,
+            access_scopes,
+        ] = state.count_grants(id);
         let identities = state
             .identities
             .values()
@@ -701,6 +712,11 @@ impl UserStore for MemoryStore {
             ("pqauth_oauth_authorization_code_scopes", count(code_scopes)),
             ("pqauth_oauth_consents", count(consents)),
             ("pqauth_oauth_consent_scopes", count(consent_scopes)),
+            ("pqauth_oauth_grants", count(grants)),
+            ("pqauth_oauth_grant_scopes", count(grant_scopes)),
+            ("pqauth_oauth_refresh_tokens", count(refresh_tokens)),
+            ("pqauth_oauth_access_tokens", count(access_tokens)),
+            ("pqauth_oauth_access_token_scopes", count(access_scopes)),
         ];
         ready(Ok(Some(
             rows.map(|(table, rows)| TableRows { table, rows }).to_vec(),
@@ -1913,6 +1929,8 @@ impl MaintenanceStore for MemoryStore {
                 .email_changes
                 .retain(|_, row| row.verify != *id && row.approve != Some(*id));
         }
+        let authorizations = &mut state.oauth_provider.authorizations;
+        authorizations.retain_challenges(|id| !expired.contains(id));
         ready(Ok(count(expired.len())))
     }
 

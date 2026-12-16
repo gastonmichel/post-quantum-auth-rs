@@ -1,5 +1,5 @@
-//! The repository trait of the clients, the resources, the authorization requests, the codes and
-//! the consents (STO-2, STO-11, OAP-7, OAP-11).
+//! The repository trait of the clients, the resources, the authorization requests, the codes, the
+//! consents, the grants and the tokens (STO-2, STO-11, OAP-7, OAP-11, OAP-12).
 //!
 //! The feature holds no SQL. Each store crate implements this trait with its own SQL files.
 //! Each method is one statement or one batch (STO-3).
@@ -16,9 +16,13 @@
 //!
 //! # The grants
 //!
-//! The token endpoint is not a part of the feature at this time. It will add the grants. Then
-//! [`OAuthProviderStore::delete_consent`] must also remove the grants of the user and the client
-//! for the resource of the consent (OAP-7).
+//! The token endpoint examines the rows, signs the tokens, and then calls one batch (OAP-12). The
+//! batch examines the same rows again. If one of them changed, the batch writes nothing and gives
+//! `false`. The feature then starts again with the first read. Thus no token goes to a client
+//! without its row.
+//!
+//! Each batch takes its locks in this sequence: the principal and the user, the challenge of the
+//! code, the session, the client, the resource, the grant and then the tokens.
 
 use core::fmt;
 use core::str::FromStr;
@@ -28,13 +32,17 @@ use pqauth_core::describe::{Describe, Schema};
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_types::{
-    ChallengeId, OAuthClientId, OAuthConsentId, OAuthResourceId, Timestamp, UserId,
+    ChallengeId, OAuthClientId, OAuthConsentId, OAuthGrantId, OAuthResourceId, Timestamp, UserId,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub use crate::flow::{
     Approval, Approved, AuthorizationCode, AuthorizationRequest, ConsentStep, ListedConsent,
     StoredConsent,
+};
+pub use crate::grants::{
+    Exchange, LiveAccessToken, NewAccessToken, NewRefreshToken, Parents, Refresh, RefreshStep,
+    StoredGrant, StoredRefreshToken, TokenGrant,
 };
 
 /// Defines an enum with one text for each value. The database and the API use the same text.
@@ -473,11 +481,121 @@ pub trait OAuthProviderStore: MaybeSend + MaybeSync {
     /// Deletes the consent `id` of the user, and gives it. One batch (OAP-7).
     ///
     /// The batch also deletes each code of the user and the client for the same resource that no
-    /// caller consumed. Gives `None` for an unknown consent and for a consent of a different
-    /// user.
+    /// caller consumed, and each grant of the user and the client for the same resource with its
+    /// tokens (OAP-12). Gives `None` for an unknown consent and for a consent of a different user.
     fn delete_consent(
         &self,
         user: UserId,
         id: OAuthConsentId,
     ) -> BoxFuture<'_, Result<Option<StoredConsent>, StoreError>>;
+
+    /// Consumes a code, and writes its grant, its scopes and its tokens. One batch (OAP-12, ARC-6,
+    /// STO-3).
+    ///
+    /// Gives `false`, and writes nothing, if a caller consumed the code, if it expired, if the
+    /// user is deleted, or if a row of the parents is not the same.
+    fn exchange_code<'a>(
+        &'a self,
+        exchange: Exchange<'a>,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
+    /// Finds a refresh token with its grant. One statement (OAP-12).
+    ///
+    /// Gives the token also if it expired, if a client used it or if its grant is revoked. A
+    /// token is gone with its user, its session, its client and its resource. A deleted user gives
+    /// no token.
+    fn find_refresh_token<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<(StoredRefreshToken, StoredGrant)>, StoreError>>;
+
+    /// Does the step of the old refresh token, and writes the new tokens. One batch (OAP-2,
+    /// OAP-12, ARC-6, STO-3).
+    ///
+    /// Gives `false`, and writes nothing, if the step does not apply to the token, if the token
+    /// expired before its first use, if the grant is revoked, if the user is deleted, or if a row
+    /// of the parents is not the same.
+    fn refresh_grant<'a>(&'a self, refresh: Refresh<'a>)
+    -> BoxFuture<'a, Result<bool, StoreError>>;
+
+    /// Writes an opaque access token of the client credentials grant. One batch (OAP-12).
+    ///
+    /// Gives `false`, and writes nothing, if the client or the resource is not the row that the
+    /// feature read.
+    fn create_client_token<'a>(
+        &'a self,
+        client: &'a StoredClient,
+        resource: &'a StoredResource,
+        token: &'a NewAccessToken,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
+    /// Finds an opaque access token that operates at `now`. One statement (OAP-12).
+    ///
+    /// The token must not be expired. Its grant must not be revoked. Its session, if it has one,
+    /// must be valid. Its user must not be deleted. The store does not know the bans. Thus the
+    /// caller must also call [`check_account`](pqauth_core::contracts::check_account) with the user
+    /// of the grant (ADM-2).
+    fn find_access_token<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<LiveAccessToken>, StoreError>>;
+
+    /// Revokes a grant. One statement (OAP-12). Gives `false` if it is gone or revoked.
+    fn revoke_grant(
+        &self,
+        id: OAuthGrantId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
+
+    /// Revokes the grant of a code. One statement (OAP-12). Gives `false` if it is gone or
+    /// revoked.
+    fn revoke_code_grant(
+        &self,
+        code: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
+
+    /// Revokes all grants of a user, also of a deleted user. One statement (OAP-12). Gives the
+    /// count of the grants that it revoked.
+    fn revoke_user_grants(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<u64, StoreError>>;
+
+    /// Deletes a maximum of `limit` opaque access tokens that expired at `before` or earlier. One
+    /// statement (STO-9). Gives the count.
+    fn delete_expired_access_tokens(
+        &self,
+        before: Timestamp,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>>;
+
+    /// Deletes a maximum of `limit` refresh tokens that expired at `before` or earlier. One
+    /// statement (STO-9). Gives the count.
+    fn delete_expired_refresh_tokens(
+        &self,
+        before: Timestamp,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>>;
+
+    /// Deletes a maximum of `limit` grants that cannot issue a token again. One statement (STO-9).
+    /// Gives the count.
+    ///
+    /// Such a grant was revoked at `before` or earlier. Or it was created at `before` or earlier,
+    /// and it has no token. The cascade deletes the tokens of a revoked grant.
+    fn delete_ended_grants(
+        &self,
+        before: Timestamp,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<u64, StoreError>>;
+
+    /// Counts the refresh tokens that a client used after `used_after`, and whose successor has the
+    /// root key `version`. One statement (CRY-3).
+    fn count_successor_key_version(
+        &self,
+        version: u32,
+        used_after: Timestamp,
+    ) -> BoxFuture<'_, Result<u64, StoreError>>;
 }

@@ -465,6 +465,8 @@ pqauth_testkit::oauth_provider_conformance! { harness;
     #[test] fn oap_7_create_authorization_request_then_find_gives_the_same_request;
     #[test] fn oap_7_a_request_with_an_unknown_client_or_resource_writes_nothing;
     #[test] fn oap_7_a_consumed_request_reads_back_until_the_cleanup;
+    #[test] fn oap_7_the_cleanup_deletes_the_request_and_the_code_of_a_challenge;
+    #[test] fn oap_7_the_purge_of_a_user_deletes_the_codes_of_its_challenges;
     #[test] fn oap_11_find_resource_by_identifier_compares_the_exact_text;
     #[test] fn oap_7_approve_request_consumes_the_request_and_writes_the_code;
     #[test] fn oap_7_approve_request_writes_one_consent_and_adds_scopes_to_it;
@@ -478,6 +480,25 @@ pqauth_testkit::oauth_provider_conformance! { harness;
     #[test] fn oap_7_delete_consent_deletes_the_open_codes_of_the_same_resource;
     #[test] fn sto_14_delete_client_and_delete_resource_delete_the_authorizations;
     #[test] fn sto_19_count_purge_counts_the_codes_and_the_consents_of_the_user;
+    #[test] fn oap_12_exchange_code_writes_the_grant_and_its_tokens;
+    #[test] fn oap_12_exchange_code_with_a_changed_row_writes_nothing;
+    #[test] fn oap_12_exchange_code_needs_a_live_session_and_user;
+    #[test] fn oap_12_a_duplicate_token_digest_writes_nothing;
+    #[test] fn arc_6_exactly_one_of_n_concurrent_exchanges_of_a_code_wins;
+    #[test] fn oap_2_refresh_grant_rotates_the_token;
+    #[test] fn oap_12_refresh_grant_refuses_an_expired_token;
+    #[test] fn oap_2_refresh_grant_accepts_one_repeated_request;
+    #[test] fn arc_6_exactly_one_of_n_concurrent_uses_of_a_refresh_token_wins;
+    #[test] fn oap_12_refresh_grant_with_a_changed_row_writes_nothing;
+    #[test] fn oap_7_delete_consent_deletes_the_grants_of_the_same_resource;
+    #[test] fn oap_12_create_client_token_writes_a_token_with_no_grant;
+    #[test] fn oap_12_find_access_token_gives_only_a_token_that_operates;
+    #[test] fn oap_12_a_grant_stops_with_its_session_and_with_its_user;
+    #[test] fn oap_12_a_revocation_changes_only_its_grants;
+    #[test] fn sto_14_delete_client_and_delete_resource_delete_the_grants;
+    #[test] fn sto_9_the_cleanup_deletes_expired_tokens_and_ended_grants;
+    #[test] fn cry_3_count_successor_key_version_counts_the_recent_uses;
+    #[test] fn sto_19_count_purge_counts_the_grants_and_the_tokens_of_the_user;
 }
 
 #[cfg(feature = "api-keys")]

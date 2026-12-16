@@ -1,0 +1,182 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds a refresh token with its grant, one row for each scope (OAP-12, STO-15). The row comes\n-- back also if the token expired, if a client used it or if the grant is revoked. A grant of a\n-- deleted user gives no row (STO-19).\n-- Parameters: ? the digest of the token.\nSELECT\n    t.expires_at, t.used_at, t.repeated_at, t.successor_key_version,\n    g.id, g.user_id, g.client_id, g.resource_id, g.session_id, g.code_id,\n    g.authenticated_at, g.created_at, g.revoked_at, s.scope AS \"scope?\"\nFROM pqauth_oauth_refresh_tokens AS t\nJOIN pqauth_oauth_grants AS g ON g.id = t.grant_id\nJOIN pqauth_principals AS pr ON pr.id = g.user_id AND pr.deleted_at IS NULL\nLEFT JOIN pqauth_oauth_grant_scopes AS s ON s.grant_id = g.id\nWHERE t.digest = ?\nORDER BY s.scope\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "expires_at",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_refresh_tokens",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "name": "used_at",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_refresh_tokens",
+            "name": "used_at"
+          }
+        }
+      },
+      {
+        "name": "repeated_at",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_refresh_tokens",
+            "name": "repeated_at"
+          }
+        }
+      },
+      {
+        "name": "successor_key_version",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_refresh_tokens",
+            "name": "successor_key_version"
+          }
+        }
+      },
+      {
+        "name": "id",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_grants",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "user_id",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_grants",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "name": "client_id",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_grants",
+            "name": "client_id"
+          }
+        }
+      },
+      {
+        "name": "resource_id",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_grants",
+            "name": "resource_id"
+          }
+        }
+      },
+      {
+        "name": "session_id",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_grants",
+            "name": "session_id"
+          }
+        }
+      },
+      {
+        "name": "code_id",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_grants",
+            "name": "code_id"
+          }
+        }
+      },
+      {
+        "name": "authenticated_at",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_grants",
+            "name": "authenticated_at"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_grants",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "revoked_at",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_grants",
+            "name": "revoked_at"
+          }
+        }
+      },
+      {
+        "name": "scope?",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_grant_scopes",
+            "name": "scope"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "267cc754cb060575b02b08e720f65908469cf3c5555f83775c8f8b70a630f416"
+}

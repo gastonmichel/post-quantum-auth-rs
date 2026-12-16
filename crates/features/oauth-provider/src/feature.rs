@@ -11,16 +11,19 @@ use pqauth_core::{AuthError, ConfigProblem, Cx, ErrorCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::api::REVOKE_USER_GRANTS;
 use crate::config::OAuthProviderConfig;
 use crate::store::OAuthProviderStore;
 use crate::support::internal;
 use crate::types::{
     AuthorizeInput, ChangeClientInput, ChangeResourceInput, ClientList, ClientOutput, ConsentList,
     CreateClientInput, CreateResourceInput, CreatedClient, DecisionInput, IdInput,
-    InteractionOutput, ListInput, RequestOutput, ResourceList, ResourceOutput, RotatedSecret,
+    InteractionOutput, ListInput, OAuthTokenInput, OAuthTokenOutput, RequestOutput, ResourceList,
+    ResourceOutput, RotatedSecret,
 };
 
 /// The store and the configuration of the feature.
+#[derive(Clone)]
 pub(crate) struct Service {
     pub(crate) store: Arc<dyn OAuthProviderStore>,
     pub(crate) config: OAuthProviderConfig,
@@ -64,6 +67,10 @@ operation! {
 operation! {
     /// The operation of `POST /oauth2/authorize`.
     AuthorizeForm = "oauth_provider.authorize_form": AuthorizeInput => ()
+}
+operation! {
+    /// The operation of `POST /oauth2/token`.
+    Token = "oauth_provider.token": OAuthTokenInput => OAuthTokenOutput
 }
 operation! {
     /// The operation of `GET /v1/oauth/requests/{id}`.
@@ -239,7 +246,7 @@ const CHANGE: &[ErrorCode] = &[
     ErrorCode::Unavailable,
 ];
 
-static ROUTES: [Route; 18] = [
+static ROUTES: [Route; 19] = [
     authorize_route(Method::Get, Authorize::ID, InputSource::Query, || {
         OperationDoc::of::<Authorize>(
             "Starts an authorization, and redirects the browser to the authorization page. An error is also a redirect.",
@@ -254,6 +261,23 @@ static ROUTES: [Route; 18] = [
         )
         .redirects()
     }),
+    Route {
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Token,
+        ..route(
+            Method::Post,
+            "/oauth2/token",
+            Token::ID,
+            InputSource::Form,
+            || {
+                OperationDoc::of::<Token>(
+                    "Gives tokens for a code, for a refresh token or for the client itself. The client authenticates with its method.",
+                    &[],
+                )
+                .oauth_errors()
+            },
+        )
+    },
     page_route(
         Method::Get,
         "/v1/oauth/requests/{id}",
@@ -478,7 +502,14 @@ impl Feature for OAuthProviderFeature {
         &ROUTES
     }
 
-    fn contracts(&self, _reg: &mut Contracts) {}
+    fn contracts(&self, reg: &mut Contracts) {
+        let service = Arc::new(self.service.clone());
+        // OAP-12: a password change, a deletion, a ban and a deny of a sign-in.
+        reg.listener(service.clone());
+        reg.maintenance_task(service.clone());
+        // CRY-3: the successors of the refresh tokens.
+        reg.key_use(service);
+    }
 
     fn call<'a>(
         &'a self,
@@ -496,9 +527,9 @@ impl Feature for OAuthProviderFeature {
     }
 
     /// A client can send the browser to the endpoint with a form of its own site (OAP-7). The
-    /// endpoint reads no session.
+    /// endpoint reads no session. The token endpoint reads no cookie (OAP-12).
     fn accepts_each_site(&self, op: OperationId) -> bool {
-        matches!(op, Authorize::ID | AuthorizeForm::ID)
+        matches!(op, Authorize::ID | AuthorizeForm::ID | Token::ID)
     }
 
     fn config_problems(&self) -> Vec<ConfigProblem> {
@@ -529,6 +560,7 @@ impl OAuthProviderFeature {
                     ..reply(&())?
                 });
             }
+            Token::ID => return reply(&service.token(cx, &decode(input)?).await?),
             GetRequest::ID => {
                 let input: IdInput = decode(input)?;
                 return reply(&service.request_details(cx, &input.id).await?);
@@ -543,6 +575,9 @@ impl OAuthProviderFeature {
             }
             ListConsents::ID => return reply(&service.list_consents(cx, &decode(input)?).await?),
             DeleteConsent::ID => return reply(&service.delete_consent(cx, &decode(input)?).await?),
+            REVOKE_USER_GRANTS => {
+                return reply(&service.revoke_user_grants(cx, &decode(input)?).await?);
+            }
             _ => {}
         }
         let (permission, changes) = rule(op).ok_or_else(|| AuthError::new(ErrorCode::NotFound))?;

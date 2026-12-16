@@ -122,6 +122,8 @@ identifiers! {
     OAuthResourceId;
     /// The identifier of a consent of a user for a client of the OAuth provider (OAP-7).
     OAuthConsentId;
+    /// The identifier of a grant of the OAuth provider: the tokens of one code (OAP-12).
+    OAuthGrantId;
 }
 
 /// The identifier of a user is the identifier of its principal (STO-20).
@@ -308,6 +310,12 @@ mod tests {
     fn oap_7_the_identifier_of_a_consent_has_a_text_form() {
         assert_text_round_trip(0x5EED_7005, OAuthConsentId::new);
         assert_json_round_trip(0x5EED_7006, OAuthConsentId::new);
+    }
+
+    #[test]
+    fn oap_12_the_identifier_of_a_grant_has_a_text_form() {
+        assert_text_round_trip(0x5EED_7007, OAuthGrantId::new);
+        assert_json_round_trip(0x5EED_7008, OAuthGrantId::new);
     }
 
     #[test]

@@ -47,6 +47,10 @@ pub fn document<'a>(routes: impl IntoIterator<Item = &'a Route>) -> Result<Strin
     let mut schemas = Map::new();
     schemas.insert("Problem".into(), problem());
     let mut paths = Map::new();
+    let mut shared = shared_responses();
+    if routes.iter().any(|route| (route.describe)().oauth_errors) {
+        shared.insert(OAUTH_ERROR.into(), oauth_error());
+    }
     for route in routes {
         let operation = operation(route, &mut schemas)?;
         let item = paths
@@ -62,7 +66,7 @@ pub fn document<'a>(routes: impl IntoIterator<Item = &'a Route>) -> Result<Strin
         "paths": paths,
         "components": {
             "schemas": schemas,
-            "responses": shared_responses(),
+            "responses": shared,
             "securitySchemes": {
                 "session_cookie": { "type": "apiKey", "in": "cookie", "name": SESSION_COOKIE },
                 "bearer": { "type": "http", "scheme": "bearer" },
@@ -256,11 +260,40 @@ fn body_schema(
     }
 }
 
+/// The name of the shared response with the OAuth error form (OAP-12).
+const OAUTH_ERROR: &str = "OAuthError";
+
+/// The statuses of an operation with the OAuth error form (OAP-12).
+const OAUTH_STATUSES: [&str; 7] = ["400", "401", "413", "415", "429", "500", "503"];
+
+/// Gives the response with the OAuth error form (RFC 6749, OAP-12).
+fn oauth_error() -> Value {
+    json!({
+        "description": "An error of an OAuth endpoint (RFC 6749).",
+        "content": { "application/json": { "schema": {
+            "type": "object",
+            "properties": {
+                "error": { "type": "string" },
+                "error_description": { "type": "string" },
+            },
+            "required": ["error", "error_description"],
+        } } },
+    })
+}
+
 /// Adds a problem response to `responses` for each status that the operation of `route` can give (API-3).
 ///
 /// The list has the errors that `doc` declares and the errors of the HTTP layer.
 /// Codes with the same status go in one response.
 fn errors(route: &Route, doc: &OperationDoc, has_body: bool, responses: &mut Map<String, Value>) {
+    // OAP-12: such an operation gives no problem document.
+    if doc.oauth_errors {
+        for status in OAUTH_STATUSES {
+            let reference = format!("#/components/responses/{OAUTH_ERROR}");
+            responses.insert(status.into(), json!({ "$ref": reference }));
+        }
+        return;
+    }
     let mut errors: BTreeMap<u16, Vec<ErrorCode>> = BTreeMap::new();
     let declared = doc
         .errors
@@ -738,6 +771,40 @@ mod tests {
             } } })
         );
         assert_eq!(responses["2XX"], Value::Null);
+    }
+
+    #[test]
+    fn oap_12_an_operation_with_the_oauth_error_form_shows_it_for_each_error() {
+        let token = Route {
+            input: InputSource::Form,
+            describe: || sign_in_doc().oauth_errors(),
+            ..SIGN_IN
+        };
+        let doc = parse(&document(&[token]).unwrap());
+        let post = &doc["paths"]["/v1/sign-in"]["post"];
+        let statuses: Vec<&String> = post["responses"].as_object().unwrap().keys().collect();
+        assert_eq!(
+            statuses,
+            ["2XX", "400", "401", "413", "415", "429", "500", "503"]
+        );
+        for status in &statuses[1..] {
+            let reference = json!({ "$ref": "#/components/responses/OAuthError" });
+            assert_eq!(post["responses"][*status], reference, "{status}");
+        }
+        let shared = &doc["components"]["responses"]["OAuthError"]["content"];
+        assert_eq!(
+            shared["application/json"]["schema"],
+            json!({
+                "type": "object",
+                "properties": {
+                    "error": { "type": "string" },
+                    "error_description": { "type": "string" },
+                },
+                "required": ["error", "error_description"],
+            })
+        );
+        let plain = parse(&document(&[SIGN_IN]).unwrap());
+        assert_eq!(plain["components"]["responses"]["OAuthError"], Value::Null);
     }
 
     fn codes(response: &Value) -> Value {

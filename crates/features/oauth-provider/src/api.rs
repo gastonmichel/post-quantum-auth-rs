@@ -5,7 +5,7 @@ use core::fmt;
 use pqauth_core::feature::{FeatureId, RawInput};
 use pqauth_core::operation::{Operation, OperationId};
 use pqauth_core::{Auth, AuthError, Cx, ErrorCode};
-use pqauth_types::{OAuthClientId, OAuthResourceId, Secret};
+use pqauth_types::{OAuthClientId, OAuthResourceId, Secret, UserId};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -19,6 +19,10 @@ use crate::support::internal;
 use crate::types::{
     Change, ClientList, ClientOutput, CreatedClient, ResourceList, ResourceOutput, RotatedSecret,
 };
+
+/// The operation behind [`OAuthProvider::revoke_user_grants`]. No route has it.
+pub(crate) const REVOKE_USER_GRANTS: OperationId =
+    OperationId::new("oauth_provider.revoke_user_grants");
 
 /// The values of a new client (OAP-11).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -323,6 +327,18 @@ impl OAuthProvider<'_> {
     /// Returns `not_found` for an unknown resource, or an internal error.
     pub async fn delete_resource(&self, id: OAuthResourceId) -> Result<(), AuthError> {
         self.call(DeleteResource::ID, json!({"id": id})).await
+    }
+
+    /// Revokes all grants of a user for the OAuth clients, and gives the count (OAP-12).
+    ///
+    /// The refresh tokens and the opaque access tokens of the grants stop at once. A JWT access
+    /// token operates until its expiry. The consents and the sessions of the user stay.
+    ///
+    /// # Errors
+    ///
+    /// Returns an internal error if the store fails.
+    pub async fn revoke_user_grants(&self, user: UserId) -> Result<u64, AuthError> {
+        self.call(REVOKE_USER_GRANTS, json!({"id": user})).await
     }
 
     /// Calls the operation `op` of the feature as the system (PLT-2).

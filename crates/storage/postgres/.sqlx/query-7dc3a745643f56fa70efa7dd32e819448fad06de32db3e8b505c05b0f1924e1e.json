@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Revokes all grants of a user (OAP-12). The user can be deleted.\n-- Parameters: $1 the user, $2 the time now.\nUPDATE pqauth_oauth_grants SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7dc3a745643f56fa70efa7dd32e819448fad06de32db3e8b505c05b0f1924e1e"
+}

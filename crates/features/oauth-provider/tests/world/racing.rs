@@ -7,12 +7,13 @@ use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_oauth_provider::store::{
-    Approval, Approved, AuthorizationCode, AuthorizationRequest, ListedConsent, OAuthProviderStore,
-    StoredClient, StoredConsent, StoredResource, Written,
+    Approval, Approved, AuthorizationCode, AuthorizationRequest, Exchange, ListedConsent,
+    LiveAccessToken, NewAccessToken, OAuthProviderStore, Refresh, StoredClient, StoredConsent,
+    StoredGrant, StoredRefreshToken, StoredResource, Written,
 };
 use pqauth_testkit::MemoryStore;
 use pqauth_types::{
-    ChallengeId, OAuthClientId, OAuthConsentId, OAuthResourceId, Timestamp, UserId,
+    ChallengeId, OAuthClientId, OAuthConsentId, OAuthGrantId, OAuthResourceId, Timestamp, UserId,
 };
 
 type Change = Box<dyn FnMut(&MemoryStore) + Send>;
@@ -192,5 +193,65 @@ impl OAuthProviderStore for Racing {
         id: OAuthConsentId,
     ) -> Stored<'_, Option<StoredConsent>> {
         self.write(|store| store.delete_consent(user, id))
+    }
+
+    fn exchange_code<'a>(&'a self, exchange: Exchange<'a>) -> Stored<'a, bool> {
+        self.write(|store| store.exchange_code(exchange))
+    }
+
+    fn find_refresh_token<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> Stored<'a, Option<(StoredRefreshToken, StoredGrant)>> {
+        self.store.find_refresh_token(digest)
+    }
+
+    fn refresh_grant<'a>(&'a self, refresh: Refresh<'a>) -> Stored<'a, bool> {
+        self.write(|store| store.refresh_grant(refresh))
+    }
+
+    fn create_client_token<'a>(
+        &'a self,
+        client: &'a StoredClient,
+        resource: &'a StoredResource,
+        token: &'a NewAccessToken,
+    ) -> Stored<'a, bool> {
+        self.write(|store| store.create_client_token(client, resource, token))
+    }
+
+    fn find_access_token<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        now: Timestamp,
+    ) -> Stored<'a, Option<LiveAccessToken>> {
+        self.store.find_access_token(digest, now)
+    }
+
+    fn revoke_grant(&self, id: OAuthGrantId, now: Timestamp) -> Stored<'_, bool> {
+        self.write(|store| store.revoke_grant(id, now))
+    }
+
+    fn revoke_code_grant(&self, code: ChallengeId, now: Timestamp) -> Stored<'_, bool> {
+        self.write(|store| store.revoke_code_grant(code, now))
+    }
+
+    fn revoke_user_grants(&self, user: UserId, now: Timestamp) -> Stored<'_, u64> {
+        self.write(|store| store.revoke_user_grants(user, now))
+    }
+
+    fn delete_expired_access_tokens(&self, before: Timestamp, limit: u32) -> Stored<'_, u64> {
+        self.write(|store| store.delete_expired_access_tokens(before, limit))
+    }
+
+    fn delete_expired_refresh_tokens(&self, before: Timestamp, limit: u32) -> Stored<'_, u64> {
+        self.write(|store| store.delete_expired_refresh_tokens(before, limit))
+    }
+
+    fn delete_ended_grants(&self, before: Timestamp, limit: u32) -> Stored<'_, u64> {
+        self.write(|store| store.delete_ended_grants(before, limit))
+    }
+
+    fn count_successor_key_version(&self, version: u32, used_after: Timestamp) -> Stored<'_, u64> {
+        self.store.count_successor_key_version(version, used_after)
     }
 }

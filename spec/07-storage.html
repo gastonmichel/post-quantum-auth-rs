@@ -120,7 +120,7 @@ impl SessionStore for PgStore {
   <ul>
     <li>In milestone 2, MySQL uses <code>DATETIME(6)</code> in UTC, not an integer (from the rule of 2026-12-08). The range of the MySQL <code>TIMESTAMP</code> type stops in the year 2038. <code>DATETIME</code> keeps no time zone, and pqauth always writes UTC.</li>
     <li>The kernel removes the digits below one microsecond before it stores a time. Thus a value that the kernel reads back is equal to the value that it stored.</li>
-    <li>pqauth never uses the clock of the database. Each time in a statement is a parameter from the <code>Clock</code> port. Thus the statements are the same for all databases, and only the type of the parameter is different.</li>
+    <li>pqauth never uses the clock of the database. Each time in a statement is a parameter from the <code>Clock</code> port. Thus the statements are the same for all databases, and only the type of the parameter is different. The request reads this time before its batch, and the time does not change if the batch waits for a lock. Thus all the rows of one batch get one value of the time.</li>
     <li><code>pqauth-store-postgres</code> enables the <code>time</code> feature of sqlx for the Postgres type (decided on 2026-12-10). The crate converts between <code>time::OffsetDateTime</code> and the count of microseconds of the core. The core has no date-time crate (<a href="03-dependencies.html#DEP-2">DEP-2</a>).</li>
     <li>The MySQL store of milestone 2 uses the same feature for <code>DATETIME(6)</code>. The SQLite and D1 stores read an integer and do not use <code>time</code>.</li>
     <li>The clock of Workers gives milliseconds. On D1, the three last digits of a stored value are thus zero.</li>

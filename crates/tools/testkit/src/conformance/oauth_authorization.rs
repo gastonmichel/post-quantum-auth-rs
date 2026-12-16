@@ -1,6 +1,6 @@
 //! The cases of the requests, the codes and the consents of `OAuthProviderStore` (OAP-7).
 
-use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
+use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore};
 use pqauth_core::maintenance::MaintenanceStore as _;
 use pqauth_core::session::SessionStore as _;
 use pqauth_core::store::StoreError;
@@ -19,7 +19,7 @@ use super::fixtures::{
 use super::join::join_all;
 use super::oauth_provider::{client, given_client, given_resource, resource_id, texts};
 
-const DONE: Result<Approved, StoreError> = Ok(Approved::Done {
+pub(super) const DONE: Result<Approved, StoreError> = Ok(Approved::Done {
     consent_changed: true,
 });
 const SAME_CONSENT: Result<Approved, StoreError> = Ok(Approved::Done {
@@ -70,7 +70,7 @@ async fn write_request<S: OAuthProviderStore>(
         .await
 }
 
-async fn given_request<S: OAuthProviderStore>(
+pub(super) async fn given_request<S: OAuthProviderStore>(
     store: &S,
     n: u8,
     client: &StoredClient,
@@ -105,7 +105,7 @@ fn assert_same_request(found: &AuthorizationRequest, expected: &AuthorizationReq
 }
 
 /// The parts of one approval: the request `n` and the code `100 + n`.
-struct Approving {
+pub(super) struct Approving {
     request: u8,
     client: StoredClient,
     resource: Option<StoredResource>,
@@ -116,7 +116,7 @@ struct Approving {
 
 impl Approving {
     /// The approval of the request `n` of `client` by `user` with `session`, at `at(60)`.
-    fn new(n: u8, client: &StoredClient, user: UserId, session: SessionId) -> Self {
+    pub(super) fn new(n: u8, client: &StoredClient, user: UserId, session: SessionId) -> Self {
         Self {
             request: n,
             client: client.clone(),
@@ -142,13 +142,13 @@ impl Approving {
         }
     }
 
-    fn resource(mut self, resource: &StoredResource) -> Self {
+    pub(super) fn resource(mut self, resource: &StoredResource) -> Self {
         self.code.resource_id = Some(resource.id);
         self.resource = Some(resource.clone());
         self
     }
 
-    fn scopes(mut self, scopes: &[&str]) -> Self {
+    pub(super) fn scopes(mut self, scopes: &[&str]) -> Self {
         self.code.scopes = texts(scopes);
         self
     }
@@ -163,7 +163,10 @@ impl Approving {
         self
     }
 
-    async fn send<S: OAuthProviderStore>(&self, store: &S) -> Result<Approved, StoreError> {
+    pub(super) async fn send<S: OAuthProviderStore>(
+        &self,
+        store: &S,
+    ) -> Result<Approved, StoreError> {
         let approval = Approval {
             request: challenge_id(self.request),
             client: &self.client,
@@ -294,6 +297,63 @@ where
     store.delete_expired_challenges(at(601), 10).await.unwrap();
     let found = store.find_authorization_request(id).await.unwrap();
     assert!(found.is_none());
+}
+
+/// Writes the challenge of the code again, with no row of the provider. Makes sure that the
+/// store does not connect it to the earlier code.
+async fn assert_no_earlier_code<S>(store: &S, approving: &Approving)
+where
+    S: OAuthProviderStore + ChallengeStore,
+{
+    let written = store.create_challenge(&approving.challenge).await;
+    assert_eq!(written, Ok(()));
+    assert!(!approving.has_code(store).await);
+}
+
+/// OAP-7, STO-9, STO-14: the cleanup of a challenge deletes its request and its code. A new
+/// challenge with the same identifier has none of them.
+pub async fn oap_7_the_cleanup_deletes_the_request_and_the_code_of_a_challenge<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let client = given_client(store, 1, &[]).await;
+    let user = given_user(store, 1).await;
+    let session = given_session(store, 1, user.id).await.id;
+    given_request(store, 1, &client, None).await;
+    let approving = Approving::new(1, &client, user.id, session);
+    assert_eq!(approving.send(store).await, DONE);
+    let deleted = store.delete_expired_challenges(at(601), 10).await;
+    assert_eq!(deleted, Ok(2));
+    let written = store.create_challenge(&request_challenge(1)).await;
+    assert_eq!(written, Ok(()));
+    let found = store.find_authorization_request(challenge_id(1)).await;
+    assert!(found.unwrap().is_none());
+    assert_no_earlier_code(store, &approving).await;
+}
+
+/// OAP-7, STO-14, STO-19: the purge of a user deletes its codes. A new challenge with the same
+/// identifier has no code.
+pub async fn oap_7_the_purge_of_a_user_deletes_the_codes_of_its_challenges<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let client = given_client(store, 1, &[]).await;
+    let user = given_user(store, 1).await;
+    let session = given_session(store, 1, user.id).await.id;
+    given_request(store, 1, &client, None).await;
+    let approving = Approving::new(1, &client, user.id, session);
+    assert_eq!(approving.send(store).await, DONE);
+    case.mark_user_deleted(user.id, at(61)).await;
+    case.delete_principal(PrincipalId::from(user.id)).await;
+    given_user(store, 1).await;
+    given_session(store, 1, user.id).await;
+    assert_no_earlier_code(store, &approving).await;
 }
 
 /// RFC 8707, OAP-11: the comparison of the identifier is exact.

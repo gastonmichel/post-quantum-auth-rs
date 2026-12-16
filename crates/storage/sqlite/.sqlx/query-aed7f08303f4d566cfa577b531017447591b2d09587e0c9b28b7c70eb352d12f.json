@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes a grant in the batch that consumed its code (OAP-12, STO-3).\n-- Parameters: ? the identifier, ? the user, ? the client, ? the resource or null for the issuer,\n-- ? the session or null, ? the challenge of the code, ? the time of the authentication, ? the\n-- time now.\nINSERT INTO pqauth_oauth_grants (\n    id, user_id, client_id, resource_id, session_id, code_id, authenticated_at, created_at\n)\nVALUES (?, ?, ?, ?, ?, ?, ?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "aed7f08303f4d566cfa577b531017447591b2d09587e0c9b28b7c70eb352d12f"
+}

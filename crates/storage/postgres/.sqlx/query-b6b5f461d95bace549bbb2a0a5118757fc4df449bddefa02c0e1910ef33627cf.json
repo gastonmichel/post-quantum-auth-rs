@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the refresh tokens whose successor the server can derive again with a root key version\n-- (CRY-3, OAP-12).\n-- Parameters: $1 the root key version, $2 the first use must be after this time.\nSELECT count(*) AS \"count!\"\nFROM pqauth_oauth_refresh_tokens\nWHERE successor_key_version = $1 AND used_at > $2\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "b6b5f461d95bace549bbb2a0a5118757fc4df449bddefa02c0e1910ef33627cf"
+}

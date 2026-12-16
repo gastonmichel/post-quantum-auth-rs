@@ -332,7 +332,7 @@ Router::new()
     <li>The API keys of a banned user do not operate during the ban. The server does not delete them. The keys of an organization continue to operate.</li>
     <li>An access token that the server issued before the ban stays valid until its expiry time (<a href="tokens.html#TOK-1">TOK-1</a>).</li>
     <li>If the server cannot read the ban, it refuses the sign-in.</li>
-    <li>The events are <code>user_banned</code> and <code>user_unbanned</code>.</li>
+    <li>The events are <code>user_banned</code> and <code>user_unbanned</code>. The kernel also gets an event for a ban. Thus the OAuth provider revokes the grants of the user (<a href="oauth-provider.html#OAP-12">OAP-12</a>).</li>
   </ul>
   <p class="alt"><b>Rejected</b> A banned user always gets <code>invalid_credentials</code>. A setting with which the application selects the behavior.</p>
 </article>

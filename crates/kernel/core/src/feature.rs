@@ -53,9 +53,9 @@ pub trait Feature: MaybeSend + MaybeSync + 'static {
 
     /// Gives `true` if the operation `op` accepts a request from each site (API-5).
     ///
-    /// Only the authorization endpoint of the OAuth provider uses this exception: each client
-    /// can send a form to it (OAP-7). The binding removes the session token and the API key
-    /// from such a request. Thus a different site cannot use the session of the user.
+    /// Only the endpoints of the OAuth provider use this exception: each client can send a form to
+    /// them (OAP-7, OAP-12). The binding removes the session token and the API key from such a
+    /// request. Thus a different site cannot use the session of the user.
     fn accepts_each_site(&self, op: OperationId) -> bool {
         let _ = op;
         false

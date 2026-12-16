@@ -271,6 +271,13 @@
     <li>A URI with a private-use scheme that contains a period, for example <code>com.example.app:/callback</code>. Only a public client can have it (RFC 8252).</li>
   </ul>
   <p>A post-logout URI obeys the same rules, but the comparison never ignores the port.</p>
+  <p><strong>The query of these URIs.</strong> A parameter must occur only one time in a redirect (RFC 6749, section 3.1). Thus the server refuses a URI with a parameter that the server itself adds.</p>
+  <ul>
+    <li>The query of a redirect URI cannot have <code>code</code>, <code>state</code>, <code>iss</code>, <code>error</code> or <code>error_description</code>.</li>
+    <li>The query of a post-logout URI cannot have <code>state</code>.</li>
+    <li>The server decodes each name as in a form before it compares the name. A parameter without the character <code>=</code> also counts.</li>
+    <li>The creation or the update of the client gives a field error with the code <code>not_permitted</code>.</li>
+  </ul>
   <p><strong>The subject type</strong> is <code>public</code> or <code>pairwise</code>. The default is <code>public</code>, and no update can change it.</p>
   <ul>
     <li>All the redirect URIs of a pair-wise client must be <code>https</code> URIs with the same host. This host is the sector. Milestone 1 has no <code>sector_identifier_uri</code>.</li>
@@ -352,6 +359,59 @@
     <li>A listener also revokes all grants of a user after a change or a reset of the password, after a deletion and after a ban. It does the same after a deny of a sign-in (<a href="sessions.html#SES-11">SES-11</a>). Thus the end of a ban does not bring a grant back. The kernel gets an event for a ban for this purpose.</li>
     <li>If the listener fails, the kernel emits its alert event, as for each listener. The grants without a session then continue until the user or the application revokes them.</li>
     <li>Maintenance removes the expired tokens and the grants that cannot issue a token again (<a href="../07-storage.html#STO-9">STO-9</a>).</li>
+  </ul>
+  <p><strong>Details.</strong> We wrote these details on 2026-12-16, when we built the endpoint.</p>
+  <ul>
+    <li><strong>The request.</strong>
+      <ul>
+        <li>The server examines the grant type before the client. A missing parameter and a parameter that occurs two times give <code>invalid_request</code>. The server ignores each parameter that it does not know.</li>
+        <li>An empty value is the same as no value.</li>
+        <li>An error before the operation has the same form: a rate limit, a body that is too large or an incorrect media type.</li>
+      </ul>
+    </li>
+    <li><strong>The client.</strong>
+      <ul>
+        <li>With <code>client_secret_basic</code>, the body can also have the same <code>client_id</code>. A different <code>client_id</code> gives <code>invalid_request</code>.</li>
+        <li>Two <code>Authorization</code> headers give <code>invalid_request</code>. The server ignores a scheme that is not <code>Basic</code>. Thus a session token or an API key has no effect.</li>
+        <li>A <code>client_assertion</code> is a method that the server does not support (OAP-4). Alone it gives <code>invalid_client</code>.</li>
+        <li>A client without the grant type gets <code>unauthorized_client</code>.</li>
+      </ul>
+    </li>
+    <li><strong>The code.</strong>
+      <ul>
+        <li>A missing verifier gives <code>invalid_request</code>. A verifier with an incorrect form gives <code>invalid_grant</code>.</li>
+        <li>The server examines the second use after the client and the verifier, and before the redirect URI, the resource and the expiry.</li>
+        <li>The grant gets the scopes of the code that the client and the resource still have. If no scope stays, or if the client lost the resource, the answer is <code>invalid_grant</code>.</li>
+      </ul>
+    </li>
+    <li><strong>The refresh token.</strong>
+      <ul>
+        <li>The successor is <code>HMAC(mac/refresh-successor, text of the old token)</code>. The text has the prefix <code>pqr_</code>.</li>
+        <li>A repeated request at exactly 10 seconds after the first use is too late.</li>
+        <li>The server examines the second use before the expiry, the session and the account. The event <code>refresh_token_reused</code> occurs only one time for a grant.</li>
+        <li>A grant without a session stops if the client loses the scope <code>offline_access</code>.</li>
+        <li>A <code>scope</code> with a value that the list does not have gives <code>invalid_scope</code>.</li>
+        <li>The command <code>auth keys status</code> counts the tokens that a client used in the last 10 seconds. Only their successors can be necessary again (<a href="../04-cryptography.html#CRY-3">CRY-3</a>).</li>
+      </ul>
+    </li>
+    <li><strong>The tokens.</strong>
+      <ul>
+        <li>The subject of a pair-wise client is <code>HMAC(mac/pairwise-subject, sector ":" user_id)</code> in base64url. The text of a <code>user_id</code> always has 36 characters. Thus two different pairs never give the same input.</li>
+        <li>An ID token has no <code>jti</code>. A response has an ID token only if its access token has the scope <code>openid</code>.</li>
+        <li>With <code>offline_access</code>, the grant has no session. Thus only the first ID token has <code>sid</code>.</li>
+        <li>The issuer has a life of one hour. Thus a token for the issuer has the life of the client only if that life is shorter.</li>
+        <li>A token for a resource keeps the provider scopes of the grant in <code>scope</code>.</li>
+      </ul>
+    </li>
+    <li><strong>Client credentials.</strong> Without <code>scope</code>, the token has each scope that the client and the resource have. If there is none, the answer is <code>invalid_scope</code>. The issuer as the resource gives <code>invalid_target</code>.</li>
+    <li><strong>A change at the same time.</strong> If the batch writes nothing, the full examination starts again, also the authentication of the client. After three attempts, the answer is 503 with <code>temporarily_unavailable</code>.</li>
+    <li><strong>The revocation.</strong>
+      <ul>
+        <li>The removal of a consent deletes the grants of the user and the client for the same resource. It does this in the same batch (OAP-7).</li>
+        <li>The application can revoke all grants of a user with <code>auth.oauth_provider().revoke_user_grants()</code>.</li>
+        <li>Maintenance removes a row one hour after its end. Thus a request at the same time can still find it.</li>
+      </ul>
+    </li>
   </ul>
   <p class="why"><b>Why the signature comes first</b> A KMS signer can fail. If the batch comes first, a failure of the signer uses the only refresh token of the client, and the user must sign in again.</p>
   <p class="alt"><b>Rejected</b> A code that stops after one incorrect verifier. Then a person who sees only the code can stop the sign-in of the user. A family identifier that is different from the grant. Two resources in one access token.</p>

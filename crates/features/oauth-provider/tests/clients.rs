@@ -223,6 +223,61 @@ fn oap_11_a_uri_obeys_the_rules_of_the_forms() {
     }
 }
 
+/// RFC 6749, section 3.1: a parameter occurs one time only.
+#[test]
+fn oap_11_a_redirect_uri_has_no_parameter_that_the_server_adds() {
+    let (world, admin) = world();
+    let (path, _) = admin.client(&world, &public());
+    let assert_refused = |field: &str, query: &str| {
+        for start in [
+            "https://app.example.com/cb",
+            "http://localhost:3000",
+            "com.example.app:/cb",
+        ] {
+            let uri = format!("{start}?{query}");
+            let body = json!({field: ["https://ok.example.com", uri]});
+            let answer = admin.patch(&world, &path, &body);
+            assert_eq!(answer.fields(), [(field, "not_permitted")], "{uri}");
+            let body = with(public(), field, body[field].clone());
+            let expected = one(field, "not_permitted");
+            assert_eq!(refused(&world, &admin, &body), expected, "{uri}");
+        }
+    };
+    for query in [
+        "code=1",
+        "state=1",
+        "iss=1",
+        "error=1",
+        "error_description=1",
+        "code",
+        "code=",
+        "x=1&state=a&y=2",
+        "&&iss",
+        "%63ode=1",
+        "error%5Fdescription=1",
+        "error%5fdescription",
+        // An incorrect field does not hide a different field.
+        "%FF=1&x&state=1",
+    ] {
+        assert_refused("redirect_uris", query);
+    }
+    for query in ["state=1", "state", "x=1&st%61te=2"] {
+        assert_refused("post_logout_redirect_uris", query);
+    }
+    let permitted = json!([
+        "https://app.example.com/code?tenant=1",
+        "https://app.example.com/cb?",
+        "https://app.example.com/cb?Code=1&codes=1&x=code&my_state=1",
+        // A plus sign is a space, and the server decodes a name one time.
+        "https://app.example.com/cb?+code=1&state+=1",
+        "https://app.example.com/cb?%2563ode=1",
+    ]);
+    admin.client(&world, &with(public(), "redirect_uris", permitted));
+    // The redirect after a logout has only the state.
+    let logout = json!(["https://app.example.com/bye?code=1&iss=2&error=3&error_description=4"]);
+    admin.client(&world, &with(public(), "post_logout_redirect_uris", logout));
+}
+
 #[test]
 fn oap_11_only_a_public_client_can_have_a_private_use_uri() {
     let (world, admin) = world();
