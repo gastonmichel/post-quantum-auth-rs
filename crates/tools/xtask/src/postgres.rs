@@ -220,6 +220,7 @@ pub fn migration_directories(workspace: &Path) -> Vec<PathBuf> {
         workspace.join("crates/storage/postgres/migrations/tokens"),
         workspace.join("crates/storage/postgres/migrations/api_keys"),
         workspace.join("crates/storage/postgres/migrations/organizations"),
+        workspace.join("crates/storage/postgres/migrations/admin"),
     ]
 }
 
@@ -787,6 +788,7 @@ mod tests {
                 PathBuf::from("/w/crates/storage/postgres/migrations/tokens"),
                 PathBuf::from("/w/crates/storage/postgres/migrations/api_keys"),
                 PathBuf::from("/w/crates/storage/postgres/migrations/organizations"),
+                PathBuf::from("/w/crates/storage/postgres/migrations/admin"),
             ]
         );
     }

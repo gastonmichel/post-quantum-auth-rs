@@ -32,6 +32,9 @@
 //! The cargo feature `organizations` adds the SQL of the organizations in the same way: the
 //! `OrganizationStore` implementation and the migration namespace `organizations`. The
 //! deletion and the restore of a user then also change the count of the owners (ORG-4).
+//!
+//! The cargo feature `admin` adds the SQL of the administrators in the same way: the
+//! `AdminStore` implementation and the migration namespace `admin`.
 #![cfg_attr(
     test,
     allow(
@@ -42,6 +45,8 @@
     )
 )]
 
+#[cfg(feature = "admin")]
+mod admin;
 #[cfg(feature = "api-keys")]
 mod api_keys;
 mod challenges;

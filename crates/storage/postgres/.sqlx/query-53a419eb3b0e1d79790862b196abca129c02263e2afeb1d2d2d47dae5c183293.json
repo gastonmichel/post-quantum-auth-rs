@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes the ban of a user (ADM-2). A new ban replaces the ban before.\n-- Parameters: $1 the user, $2 the reason, $3 the administrator or null, $4 the time of the\n-- ban, $5 the end time or null.\nINSERT INTO pqauth_bans (user_id, reason, banned_by, created_at, expires_at)\nVALUES ($1, $2, $3, $4, $5)\nON CONFLICT (user_id) DO UPDATE SET\n    reason = excluded.reason,\n    banned_by = excluded.banned_by,\n    created_at = excluded.created_at,\n    expires_at = excluded.expires_at\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "53a419eb3b0e1d79790862b196abca129c02263e2afeb1d2d2d47dae5c183293"
+}

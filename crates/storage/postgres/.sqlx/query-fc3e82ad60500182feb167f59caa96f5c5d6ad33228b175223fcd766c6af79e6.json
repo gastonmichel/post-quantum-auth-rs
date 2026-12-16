@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes each global role of a user, before the batch writes the new roles (ADM-1).\n-- Parameters: $1 the user.\nDELETE FROM pqauth_global_roles WHERE user_id = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fc3e82ad60500182feb167f59caa96f5c5d6ad33228b175223fcd766c6af79e6"
+}

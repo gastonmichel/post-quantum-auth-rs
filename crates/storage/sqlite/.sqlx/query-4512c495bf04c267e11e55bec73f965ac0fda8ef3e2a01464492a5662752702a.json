@@ -1,0 +1,28 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the rows of this feature that a purge of a user removes (STO-2, STO-19). A ban that the\n-- user gave to a different user stays.\n-- The kernel statement user_count_purge.sql first finds the deleted user.\n-- Parameters: ? the identifier of the user, two times.\nSELECT\n    (SELECT count(*) FROM pqauth_global_roles WHERE user_id = ?) AS \"global_roles!: i64\",\n    (SELECT count(*) FROM pqauth_bans WHERE user_id = ?) AS \"bans!: i64\"\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "global_roles!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "bans!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "4512c495bf04c267e11e55bec73f965ac0fda8ef3e2a01464492a5662752702a"
+}

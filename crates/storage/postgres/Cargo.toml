@@ -11,6 +11,7 @@ repository.workspace = true
 include = ["/src", "/sql", "/migrations", "/.sqlx", "/sqlx.toml"]
 
 [dependencies]
+pqauth-admin = { workspace = true, optional = true }
 pqauth-api-keys = { workspace = true, optional = true }
 pqauth-core.workspace = true
 pqauth-credentials = { workspace = true, optional = true }
@@ -28,6 +29,7 @@ sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio
 # One cargo feature for each feature crate (STO-2, WS-3). It gates the dependency, the SQL
 # files, the trait implementation and the migration namespace. No feature is on by default.
 [features]
+admin = ["dep:pqauth-admin"]
 api-keys = ["dep:pqauth-api-keys"]
 credentials = ["dep:pqauth-credentials"]
 oauth-client = ["dep:pqauth-oauth-client"]

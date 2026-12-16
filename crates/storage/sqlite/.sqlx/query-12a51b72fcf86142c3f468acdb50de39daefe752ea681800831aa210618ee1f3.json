@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the ban of a user (ADM-2). A new ban replaces the ban before.\n-- Parameters: ? the user, ? the reason, ? the administrator or null, ? the time of the\n-- ban, ? the end time or null.\nINSERT INTO pqauth_bans (user_id, reason, banned_by, created_at, expires_at)\nVALUES (?, ?, ?, ?, ?)\nON CONFLICT (user_id) DO UPDATE SET\n    reason = excluded.reason,\n    banned_by = excluded.banned_by,\n    created_at = excluded.created_at,\n    expires_at = excluded.expires_at\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "12a51b72fcf86142c3f468acdb50de39daefe752ea681800831aa210618ee1f3"
+}

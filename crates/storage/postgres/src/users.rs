@@ -162,6 +162,11 @@ impl UserStore for PgStore {
                 Some(_) => crate::organizations::count_purge(self, user).await?,
                 None => (0, 0, 0),
             };
+            #[cfg(feature = "admin")]
+            let (global_roles, bans) = match row {
+                Some(_) => crate::admin::count_purge(self, user).await?,
+                None => (0, 0),
+            };
             row.map(|row| {
                 let rows = [
                     ("pqauth_principals", 1),
@@ -210,6 +215,10 @@ impl UserStore for PgStore {
                     ("pqauth_invitations", 0),
                     #[cfg(feature = "organizations")]
                     ("pqauth_invitation_roles", 0),
+                    #[cfg(feature = "admin")]
+                    ("pqauth_global_roles", global_roles),
+                    #[cfg(feature = "admin")]
+                    ("pqauth_bans", bans),
                 ];
                 rows.into_iter()
                     .map(|(table, rows)| {
@@ -242,35 +251,50 @@ impl UserStore for PgStore {
             // change and the reset links, then delete the sessions and the devices. An error or a write that does not
             // apply drops the transaction. Then no row changes.
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
-            // CRD-6: the address that the write replaces. On Postgres the read locks the user
-            // row. Thus a second batch at the same time waits, and then reads this write.
-            let current =
-                sqlx::query_file_scalar!("sql/kernel/user_email_current.sql", uuid(user)?)
-                    .fetch_optional(&mut *transaction)
-                    .await
-                    .map_err(|e| store_error(&e))?;
-            let Some(replaced) = current else {
-                return Ok(None);
-            };
-            if !write_user_email(&mut *transaction, user, email, at).await? {
-                return Ok(None);
+            let written = replace_user_email(&mut transaction, user, email, at).await?;
+            if written.is_some() {
+                transaction.commit().await.map_err(|e| store_error(&e))?;
             }
-            sqlx::query_file!(
-                "sql/kernel/user_email_links_expire.sql",
-                time(at)?,
-                uuid(user)?
-            )
-            .execute(&mut *transaction)
-            .await
-            .map_err(|e| store_error(&e))?;
-            // SES-11: a pending sign-in or device confirmation stops in the same batch.
-            deny_user_sign_ins(&mut *transaction, user, at).await?;
-            let revoked = delete_user_sessions(&mut *transaction, user, None).await?;
-            delete_user_devices(&mut *transaction, user).await?;
-            transaction.commit().await.map_err(|e| store_error(&e))?;
-            Ok(Some((replaced.map(Email::new), revoked)))
+            Ok(written)
         })
     }
+}
+
+/// Does the statements of `set_user_email` in the transaction of the caller (CRD-5, CRD-6). A
+/// batch of a feature that also writes the address calls it (STO-2).
+///
+/// For `None`, the caller must not commit the transaction.
+pub(crate) async fn replace_user_email(
+    transaction: &mut sqlx::PgConnection,
+    user: UserId,
+    email: &Email,
+    at: Timestamp,
+) -> Result<Option<pqauth_core::user::EmailReplaced>, StoreError> {
+    // CRD-6: the address that the write replaces. On Postgres the read locks the user
+    // row. Thus a second batch at the same time waits, and then reads this write.
+    let current = sqlx::query_file_scalar!("sql/kernel/user_email_current.sql", uuid(user)?)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(|e| store_error(&e))?;
+    let Some(replaced) = current else {
+        return Ok(None);
+    };
+    if !write_user_email(&mut *transaction, user, email, at).await? {
+        return Ok(None);
+    }
+    sqlx::query_file!(
+        "sql/kernel/user_email_links_expire.sql",
+        time(at)?,
+        uuid(user)?
+    )
+    .execute(&mut *transaction)
+    .await
+    .map_err(|e| store_error(&e))?;
+    // SES-11: a pending sign-in or device confirmation stops in the same batch.
+    deny_user_sign_ins(&mut *transaction, user, at).await?;
+    let revoked = delete_user_sessions(&mut *transaction, user, None).await?;
+    delete_user_devices(&mut *transaction, user).await?;
+    Ok(Some((replaced.map(Email::new), revoked)))
 }
 
 /// Clears the soft delete of `user`. Gives `false` if no deleted user `user` exists (STO-19).

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Gives the global roles of a user who is not deleted, in alphabetical sequence (ADM-1,\n-- STO-19). Each access to an admin route and each batch of an administrator uses it.\n-- Parameters: $1 the user.\nSELECT r.role\nFROM pqauth_global_roles AS r\nJOIN pqauth_principals AS pr ON pr.id = r.user_id\nWHERE r.user_id = $1 AND pr.deleted_at IS NULL\nORDER BY r.role COLLATE \"C\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_global_roles",
+            "name": "role"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9c0b663b7a4ed094a9ed4794d5e1f5eda67a22857412990daf721b8b6c2b13af"
+}

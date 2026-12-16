@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes the ban of a user, if the ban is in effect (ADM-2).\n-- Parameters: ? the user, ? the time now.\nDELETE FROM pqauth_bans\nWHERE user_id = ? AND (expires_at IS NULL OR expires_at > ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "ba03c1dbd5e2c1f708f30610c806903cd51b28f8c8377bb1bce3862b62b402b2"
+}

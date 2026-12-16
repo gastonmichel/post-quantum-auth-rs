@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes one global role of a user (ADM-1, STO-11).\n-- Parameters: ? the user, ? the role.\nINSERT INTO pqauth_global_roles (user_id, role) VALUES (?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "18d8c0c3d42cf842b988a07ca991606aa810223d998183153ef9ca693c328ada"
+}

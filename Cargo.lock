@@ -1395,6 +1395,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqauth-admin"
+version = "0.0.0"
+dependencies = [
+ "http 1.6.0",
+ "pqauth-access",
+ "pqauth-codec",
+ "pqauth-core",
+ "pqauth-http",
+ "pqauth-testkit",
+ "pqauth-types",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pqauth-api-keys"
 version = "0.0.0"
 dependencies = [
@@ -1672,6 +1687,7 @@ version = "0.0.0"
 name = "pqauth-store-postgres"
 version = "0.0.0"
 dependencies = [
+ "pqauth-admin",
  "pqauth-api-keys",
  "pqauth-core",
  "pqauth-credentials",
@@ -1705,6 +1721,7 @@ dependencies = [
 name = "pqauth-store-sqlite"
 version = "0.0.0"
 dependencies = [
+ "pqauth-admin",
  "pqauth-api-keys",
  "pqauth-core",
  "pqauth-credentials",
@@ -1725,6 +1742,7 @@ dependencies = [
 name = "pqauth-testkit"
 version = "0.0.0"
 dependencies = [
+ "pqauth-admin",
  "pqauth-api-keys",
  "pqauth-core",
  "pqauth-credentials",

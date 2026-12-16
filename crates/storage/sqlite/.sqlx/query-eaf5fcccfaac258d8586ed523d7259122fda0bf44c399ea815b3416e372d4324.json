@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Gives the global roles of a user who is not deleted, in alphabetical sequence (ADM-1,\n-- STO-19). Each access to an admin route and each batch of an administrator uses it.\n-- Parameters: ? the user.\nSELECT r.role\nFROM pqauth_global_roles AS r\nJOIN pqauth_principals AS pr ON pr.id = r.user_id\nWHERE r.user_id = ? AND pr.deleted_at IS NULL\nORDER BY r.role\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "role",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_global_roles",
+            "name": "role"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "eaf5fcccfaac258d8586ed523d7259122fda0bf44c399ea815b3416e372d4324"
+}

@@ -33,6 +33,7 @@ members = [
     "crates/features/tokens",
     "crates/features/access",
     "crates/features/api-keys",
+    "crates/features/admin",
     "crates/features/organizations",
 ]
 
@@ -94,6 +95,7 @@ pqauth-testkit = { path = "crates/tools/testkit", version = "0.0.0" }
 pqauth-two-factor = { path = "crates/features/two-factor", version = "0.0.0" }
 pqauth-jose = { path = "crates/foundation/jose", version = "0.0.0" }
 pqauth-access = { path = "crates/features/access", version = "0.0.0" }
+pqauth-admin = { path = "crates/features/admin", version = "0.0.0" }
 pqauth-organizations = { path = "crates/features/organizations", version = "0.0.0" }
 pqauth-api-keys = { path = "crates/features/api-keys", version = "0.0.0" }
 pqauth-tokens = { path = "crates/features/tokens", version = "0.0.0" }

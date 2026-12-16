@@ -584,6 +584,23 @@ pub trait Invitations: MaybeSend + MaybeSync {
     ) -> BoxFuture<'a, Result<OrganizationId, AuthError>>;
 }
 
+/// The management of the administrators (ADM-1, ADM-4). The admin feature implements it.
+///
+/// The command `admin create` of the command line uses it (PLT-3).
+pub trait Administrators: MaybeSend + MaybeSync {
+    /// Gives the role `admin` to the user with the address `email`. The other global roles of the
+    /// user stay. Gives `false` if no user who is not deleted has the address.
+    ///
+    /// # Errors
+    ///
+    /// Returns an internal error if the store fails.
+    fn add<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<bool, AuthError>>;
+}
+
 /// The contracts that the features register (ARC-5).
 #[derive(Default)]
 pub struct Contracts {
@@ -607,6 +624,7 @@ pub struct Contracts {
     active_keys: Option<Arc<dyn ActiveKeys>>,
     invitations: Option<Arc<dyn Invitations>>,
     account_statuses: Vec<Arc<dyn AccountStatus>>,
+    administrators: Option<Arc<dyn Administrators>>,
 }
 
 impl Contracts {
@@ -820,6 +838,17 @@ impl Contracts {
     #[must_use]
     pub fn invitations(&self) -> Option<&dyn Invitations> {
         self.invitations.as_deref()
+    }
+
+    /// Registers the management of the administrators (ADM-4). Only the admin feature has it.
+    pub fn manage_administrators(&mut self, administrators: Arc<dyn Administrators>) {
+        self.administrators = Some(administrators);
+    }
+
+    /// Gives the management of the administrators, or `None` with no admin feature.
+    #[must_use]
+    pub fn administrators(&self) -> Option<&dyn Administrators> {
+        self.administrators.as_deref()
     }
 
     /// Registers the value "the account of the user is disabled" of a feature (ADM-2).
