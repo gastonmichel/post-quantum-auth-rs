@@ -89,6 +89,10 @@ fn plt_2_the_events_of_the_admin_feature_have_their_stable_names() {
         ),
         (EventKind::UserUnbanned, json!("user_unbanned")),
         (EventKind::PasswordResetSent, json!("password_reset_sent")),
+        (
+            EventKind::UserSessionsRevoked,
+            json!("user_sessions_revoked"),
+        ),
     ];
     for (kind, expected) in table {
         assert_eq!(serde_json::to_value(&kind).unwrap(), expected);

@@ -211,6 +211,9 @@ fn adm_4_the_revocation_ends_the_sessions_and_the_open_sign_ins_and_keeps_the_de
     assert_eq!(delete(&world, &mut admin, user, "/sessions").code(), DONE);
     assert!(!is_signed_in(&world, &mut session));
     let events = events_of(&world, before, admin.user);
+    // PLT-2: one event for each session, and then one event for the action.
+    let (last, events) = events.split_last().unwrap();
+    assert_eq!(last.kind, EventKind::UserSessionsRevoked);
     assert_eq!(events.len(), sessions);
     let revoked = |event: &AuditEvent| matches!(event.kind, EventKind::SessionRevoked(_));
     assert!(events.iter().all(revoked), "{events:?}");
@@ -452,8 +455,9 @@ fn adm_4_auth_admin_lists_and_revokes_the_sessions_with_the_actor_system() {
     run(world.auth.admin().revoke_sessions(user)).unwrap();
     assert!(!is_signed_in(&world, &mut browser));
     let events = world.events.events().split_off(before);
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].actor, Actor::System);
+    // PLT-2: one event for the session and one event for the action.
+    assert_eq!(events.len(), 2);
+    assert!(events.iter().all(|event| event.actor == Actor::System));
     let unknown = run(world.auth.admin().revoke_sessions(fixtures::user_id(99)));
     assert_eq!(unknown, Err(ErrorCode::NotFound));
 }
@@ -501,4 +505,28 @@ fn adm_4_arc_7_only_the_routes_that_send_a_message_have_the_class_send() {
         found,
         ["/v1/admin/users", "/v1/admin/users/{id}/password-reset"]
     );
+}
+
+#[test]
+fn adm_4_plt_2_the_revocation_emits_one_event_for_the_user_also_with_no_session() {
+    for sessions in [0, 2] {
+        let (world, mut admin, user) = admin();
+        for _ in 0..sessions {
+            world.session(user, Proof::One);
+        }
+        let before = world.events.events().len();
+        let answer = delete(&world, &mut admin, user, "/sessions");
+        assert_eq!(answer.code(), DONE);
+        let events = events_of(&world, before, admin.user);
+        let revoked = |event: &&AuditEvent| matches!(event.kind, EventKind::SessionRevoked(_));
+        assert_eq!(events.iter().filter(revoked).count(), sessions);
+        let all: Vec<_> = events
+            .iter()
+            .filter(|event| event.kind == EventKind::UserSessionsRevoked)
+            .collect();
+        assert_eq!(all.len(), 1, "{events:?}");
+        assert_eq!(all[0].subject, Some(user.into()));
+        assert_eq!(all[0].actor, Actor::Administrator(admin.user));
+        assert_eq!(events.len(), sessions + 1, "{events:?}");
+    }
 }

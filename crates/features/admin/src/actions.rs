@@ -7,6 +7,7 @@
 
 use pqauth_core::contracts::{DeletedOrganizations, KernelEvent};
 use pqauth_core::deletion::{CountedPlan, delete_user, purge_user, remove_factors, restore_user};
+use pqauth_core::events::{Event, EventKind, Outcome, record};
 use pqauth_core::sessions::{SessionList, emit, list_sessions_of};
 use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_types::UserId;
@@ -64,6 +65,9 @@ impl Service {
         for session in store.delete_sessions(user, None).await? {
             emit(&action, &KernelEvent::SessionRevoked(session)).await;
         }
+        // PLT-2: one event for the action, also for a user with no session.
+        let event = Event::new(EventKind::UserSessionsRevoked, Outcome::Success);
+        record(&action, event.subject(user)).await;
         Ok(by.id() == Some(user))
     }
 
