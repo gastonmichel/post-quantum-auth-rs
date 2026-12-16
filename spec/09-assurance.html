@@ -106,6 +106,7 @@
   <tr><td>The kernel and the features build without HTTP, tokio or sqlx</td><td>A build for each crate with minimal features, native and wasm32</td></tr>
   <tr><td>No secret in logs or errors</td><td><code>Secret&lt;T&gt;</code> has no <code>Display</code> or <code>Serialize</code>. A test serializes each public error type and event type, and searches the output for token prefixes.</td></tr>
   <tr><td>The OpenAPI document and the client agree with the server</td><td>CI compares the generated files with the committed files</td></tr>
+  <tr><td>The route tables of this spec agree with the server</td><td><code>xtask check-routes</code> compares them with the route table of the code (<a href="#QA-15">QA-15</a>)</td></tr>
   <tr><td>Each decision in this spec that gives a default is a constant with a test</td><td>We examine this at each milestone</td></tr>
   </tbody></table></div>
   <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
@@ -242,6 +243,14 @@
     <li>The report shows the tests of each record. Thus a reviewer can start from a decision and find its tests.</li>
     <li>This check replaces the last row of the table in <a href="#QA-6">QA-6</a>, which we examined by hand.</li>
   </ul>
+  <p><strong>The routes follow the same rule</strong> (decided on 2026-12-16). <code>cargo xtask check-routes</code> reads each route table of this spec and the route table of the code with all the features. CI fails in these cases:</p>
+  <ul>
+    <li>The code has a route that no table has.</li>
+    <li>A table has a route for milestone 1 that the code does not have. The only exception is a route in a committed list, with the issue that adds the route.</li>
+    <li>The code has a route that is in the list, or that has a mark for a later milestone.</li>
+    <li>A row of a route table has a form that the check cannot read.</li>
+  </ul>
+  <p>The mark for a later milestone is in the cell of the route or in the cell of the access. It can also be the full text of a different cell. The page can also have the mark. Other text about a milestone is not a mark.</p>
   <p class="alt"><b>Rejected</b> A report that does not stop CI. A naming rule that no tool reads.</p>
 </article>
 

@@ -43,7 +43,6 @@ QA-1 no behavior
 # Records that a later issue implements.
 CRY-10 not yet implemented: issue 40
 API-6 not yet implemented: issue 21
-API-9 not yet implemented: issue 21
 API-11 not yet implemented: issue 39
 ADP-5 not yet implemented: issue 39
 ADP-10 not yet implemented: issue 44

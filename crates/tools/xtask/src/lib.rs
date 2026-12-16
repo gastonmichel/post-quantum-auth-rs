@@ -6,5 +6,6 @@ pub mod openapi;
 pub mod postgres;
 pub mod records;
 pub mod records_files;
+pub mod routes;
 pub mod sqlite;
 pub mod store_package;
