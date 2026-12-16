@@ -264,7 +264,7 @@
   <ul>
     <li>The files <code>flake.nix</code> and <code>flake.lock</code> at the root of the repository give the exact build of PostgreSQL. Thus a contributor and CI run the same binary.</li>
     <li>The flake has one development shell for each supported major version of Postgres. On 2026-12-08, nixpkgs had the versions 15 to 19.</li>
-    <li>The same flake pins the other tools of the tests: Node, Go, <code>sqlx-cli</code> and the local Workers runtime. We did not confirm that nixpkgs has a package for the Workers runtime.</li>
+    <li>The same flake pins the other tools of the tests: Node, Go, <code>sqlx-cli</code> and the local Workers runtime. The pinned nixpkgs has the package <code>wrangler</code>, which contains the local Workers runtime. It also has <code>worker-build</code> and <code>wasm-bindgen-cli</code> (read on 2026-12-16).</li>
     <li>CI installs the tools only from the flake. A change of a version is a change of <code>flake.lock</code>, and a review examines it.</li>
     <li>The flake is for the tests and the tools only. An application that uses pqauth does not use it, and the crates build without Nix.</li>
   </ul>
