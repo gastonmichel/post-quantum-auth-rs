@@ -18,6 +18,9 @@ serde_json.workspace = true
 [dev-dependencies]
 http.workspace = true
 pqauth-http = { path = "../../kernel/http" }
+# The tests of a sign-up with an invitation run the organizations feature (ORG-3). A
+# dev-dependency is not an edge of the crate graph (WS-2).
+pqauth-organizations.workspace = true
 pqauth-testkit.workspace = true
 # The tests run the gate of a second factor and the other sign-in methods. A
 # dev-dependency is not an edge of the crate graph (WS-2).

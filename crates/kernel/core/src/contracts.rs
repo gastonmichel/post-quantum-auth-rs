@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use pqauth_types::{
-    ChallengeId, IdentityId, OrganizationId, PrincipalKind, Secret, SessionId, UserId,
+    ChallengeId, Email, IdentityId, OrganizationId, PrincipalKind, Secret, SessionId, UserId,
 };
 
 pub use crate::bearer::{
@@ -21,7 +21,9 @@ use crate::feature::{FeatureId, RawInput};
 use crate::keys::SigningKeyInfo;
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
 use crate::session::{AuthMethod, Strength};
+use crate::store::TokenDigest;
 use crate::user::User;
+use crate::users::{SignUpMode, SignUpSource};
 use serde::{Deserialize, Serialize};
 
 /// A check that runs after a first factor was successful (ARC-5).
@@ -528,6 +530,34 @@ pub trait SigningKeys: MaybeSend + MaybeSync {
     fn sample_token_len<'a>(&'a self, cx: &'a Cx<'a>) -> BoxFuture<'a, Result<usize, AuthError>>;
 }
 
+/// The invitations that let a person create an account (ORG-3, ARC-13).
+///
+/// The feature that holds the invitations registers this contract. Thus a sign-up method does
+/// not read the tables of the invitations.
+pub trait Invitations: MaybeSend + MaybeSync {
+    /// Gives `true` if an invitation to the address `email` operates at this time.
+    ///
+    /// With `token`, the invitation must have this token. The sign-up method made sure, or makes
+    /// sure before it creates the account, that the person controls the address.
+    fn operates<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        email: &'a Email,
+        token: Option<&'a TokenDigest>,
+    ) -> BoxFuture<'a, Result<bool, AuthError>>;
+
+    /// Accepts the invitation with the token `token` for `user`, and gives the organization.
+    ///
+    /// The verified address of `user` must be the invited address. The function examines the
+    /// invitation again.
+    fn accept<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: &'a User,
+        token: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<OrganizationId, AuthError>>;
+}
+
 /// The contracts that the features register (ARC-5).
 #[derive(Default)]
 pub struct Contracts {
@@ -549,6 +579,7 @@ pub struct Contracts {
     signing_keys: Option<Arc<dyn SigningKeys>>,
     key_owner_policies: Vec<Arc<dyn KeyOwnerPolicy>>,
     active_keys: Option<Arc<dyn ActiveKeys>>,
+    invitations: Option<Arc<dyn Invitations>>,
 }
 
 impl Contracts {
@@ -753,6 +784,17 @@ impl Contracts {
         self.active_keys.as_deref()
     }
 
+    /// Registers the invitations (ORG-3). Only the organizations feature has invitations.
+    pub fn manage_invitations(&mut self, invitations: Arc<dyn Invitations>) {
+        self.invitations = Some(invitations);
+    }
+
+    /// Gives the invitations, or `None` if no feature has invitations.
+    #[must_use]
+    pub fn invitations(&self) -> Option<&dyn Invitations> {
+        self.invitations.as_deref()
+    }
+
     /// Gives the key uses, in the sequence of registration.
     #[must_use]
     pub fn key_uses(&self) -> &[Arc<dyn KeyUse>] {
@@ -823,4 +865,62 @@ pub async fn has_first_factor_outside(
         }
     }
     Ok(false)
+}
+
+/// Gives `true` if an invitation to the address `email` operates at this time (ORG-3).
+///
+/// With `token`, the invitation must have this token. With no feature that has invitations, no
+/// invitation exists.
+///
+/// # Errors
+///
+/// Returns the error of the feature, for example an internal error of its store.
+pub async fn invitation_operates(
+    cx: &Cx<'_>,
+    email: &Email,
+    token: Option<&TokenDigest>,
+) -> Result<bool, AuthError> {
+    match cx.auth().contracts().invitations() {
+        Some(invitations) => invitations.operates(cx, email, token).await,
+        None => Ok(false),
+    }
+}
+
+/// Accepts the invitation with the token `token` for `user`, and gives the organization (ORG-3).
+///
+/// Gives `None` with no feature that has invitations.
+///
+/// # Errors
+///
+/// Returns the error of the feature, for example `invalid_token` for an invitation that does not
+/// operate.
+pub async fn accept_invitation(
+    cx: &Cx<'_>,
+    user: &User,
+    token: &TokenDigest,
+) -> Result<Option<OrganizationId>, AuthError> {
+    match cx.auth().contracts().invitations() {
+        Some(invitations) => invitations.accept(cx, user, token).await.map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Gives the source of a sign-up that has no invitation token (ARC-13): a first sign-in through
+/// a provider, or an email link that creates accounts.
+///
+/// The caller must make sure that the person controls the address `email` before it creates the
+/// account. In the invitation-only mode, an open invitation to the address gives
+/// [`SignUpSource::Invitation`]. In each other case, the source is [`SignUpSource::SignUp`].
+///
+/// # Errors
+///
+/// Returns the error of [`invitation_operates`].
+pub async fn sign_up_source(cx: &Cx<'_>, email: &Email) -> Result<SignUpSource, AuthError> {
+    let invited = cx.auth().sign_up_mode() == SignUpMode::InvitationOnly
+        && invitation_operates(cx, email, None).await?;
+    Ok(if invited {
+        SignUpSource::Invitation
+    } else {
+        SignUpSource::SignUp
+    })
 }

@@ -180,6 +180,24 @@ Router::new()
     <li>The purge of a user keeps the invitations of that inviter. Thus its plan has zero rows for the two tables.</li>
     <li>The feature must have a mailer (<a href="../05-architecture.html#ARC-10">ARC-10</a>).</li>
   </ul>
+    <p><strong>Sign-up with an invitation</strong> (decided on 2026-12-15):</p>
+  <ul>
+    <li><code>POST /v1/sign-up/password</code> has the optional field <code>invitation</code> with the token. The kernel has a contract for invitations (<a href="../05-architecture.html#ARC-5">ARC-5</a>). The organizations feature implements it, and no other feature reads the invitation tables.</li>
+    <li>The token is valid only if the invitation operates and is for the address of the sign-up. The answer is always the same 202 (<a href="credentials.html#CRD-1">CRD-1</a>).</li>
+    <li>In the open mode, a sign-up with a token that is not valid continues as a sign-up with no token. In the invitation-only mode, the server sends no message. In the closed mode, a token has no effect.</li>
+    <li>The pending sign-up has the digest of the token. At the verification, the server examines the invitation again, before it uses the link. In the invitation-only mode, an invitation that does not operate gives <code>sign_up_not_permitted</code>.</li>
+    <li>After the server creates the user, it accepts the invitation for this user, and then it starts the sign-in. The response then has <code>organization_id</code>. In a different browser, the server also accepts the invitation, but it creates no session.</li>
+    <li>If the acceptance fails at this moment, the account stays and the response has no <code>organization_id</code>. The user can accept a different invitation later.</li>
+    <li>For an address that has an account, the server sends the usual message <code>AccountExists</code>. The person signs in and accepts the invitation.</li>
+    <li>A sign-up through a provider or an email link has no token (<a href="../05-architecture.html#ARC-13">ARC-13</a>).</li>
+  </ul>
+    <p><strong>More details of the sign-up</strong> (decided on 2026-12-16):</p>
+  <ul>
+    <li>In the invitation-only mode, a sign-up with no valid token does the same work, but it does not end the earlier link of the address. Thus a person with no token cannot end the link of the invited person. It also emits no <code>sign_up_for_deleted_account</code>.</li>
+    <li>Such a sign-up counts on the limit of the recipient (<a href="../05-architecture.html#ARC-7">ARC-7</a>). Three requests can thus stop the messages to one address for one hour. This is also true in the open mode (<a href="credentials.html#CRD-1">CRD-1</a>). We accepted this limit.</li>
+    <li>If the mode refuses the account at the verification, the link stays open until its expiry time.</li>
+    <li>A response with the status <code>challenge_required</code> can also have <code>organization_id</code>.</li>
+  </ul>
   <p class="alt"><b>Rejected</b> An invitation token that also verifies the address, with no second email. A link that each signed-in user can accept. An option that lets the inviter open one invitation to all persons with the link.</p>
 </article>
 

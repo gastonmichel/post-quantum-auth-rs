@@ -567,6 +567,8 @@ impl Feature for OrganizationsFeature {
         reg.session_enricher(service.clone());
         reg.maintenance_task(service.clone());
         reg.maintenance_task(Arc::new(ExpiredInvitations(self.service.clone())));
+        // ORG-3: a sign-up with an invitation.
+        reg.manage_invitations(service.clone());
         // AKY-3: the policy of the kind `organization`.
         reg.key_owner_policy(service);
     }

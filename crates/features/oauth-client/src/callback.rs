@@ -9,7 +9,7 @@ use core::time::Duration;
 
 use pqauth_codec::origin::{RedirectPolicy, RedirectTarget};
 use pqauth_core::challenge::ChallengePurpose;
-use pqauth_core::contracts::{Authenticated, KernelEvent};
+use pqauth_core::contracts::{Authenticated, KernelEvent, sign_up_source};
 use pqauth_core::events::{Actor, Event, EventKind, Outcome, record};
 use pqauth_core::mail::LinkedProviderChange;
 use pqauth_core::operation::{ClientState, Operation, OperationId, Reply};
@@ -18,7 +18,7 @@ use pqauth_core::sessions::{emit, find_session, step_up_reply, step_up_session};
 use pqauth_core::sign_in::{SignInOutcome, complete_sign_in, sign_in_reply};
 use pqauth_core::step_up::check_weak_step_up;
 use pqauth_core::store::StoreError;
-use pqauth_core::users::{NewUser, SignUpSource, create_user_with, parse_email};
+use pqauth_core::users::{NewUser, SignUpMode, SignUpSource, create_user_with, parse_email};
 use pqauth_core::{AuthError, Cx, ErrorCode, Transport};
 use pqauth_crypto::seal::{self, SealPurpose};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
@@ -471,7 +471,8 @@ impl Flow<'_> {
         }
     }
 
-    /// Creates the user and the identity in one batch (ARC-13, OAC-8).
+    /// Creates the user and the identity in one batch (ARC-13, OAC-8). In the invitation-only
+    /// mode, an open invitation to the verified address is necessary (ORG-3).
     async fn sign_up(
         &self,
         provider: &ProviderConfig,
@@ -481,6 +482,9 @@ impl Flow<'_> {
         if provider.require_email && !person.verified {
             let code = if person.email.is_none() {
                 ErrorCode::EmailRequired
+            } else if self.cx.auth().sign_up_mode() == SignUpMode::InvitationOnly {
+                // ARC-13: the provider did not prove that the person has the invited address.
+                ErrorCode::SignUpNotPermitted
             } else {
                 ErrorCode::EmailNotVerified
             };
@@ -496,10 +500,15 @@ impl Flow<'_> {
             email_verified: person.verified,
             name: person.name.clone(),
         };
+        // ARC-13: without a verified address, no invitation has an effect.
+        let source = match &new.email {
+            Some(email) => sign_up_source(self.cx, email).await?,
+            None => SignUpSource::SignUp,
+        };
         // The seal of the tokens does not depend on the user. Thus it can fail before the write.
         let row = self.identity(provider, person, id, placeholder_user(at)?, at)?;
         let store = self.store;
-        let created = create_user_with(self.cx, new, SignUpSource::SignUp, |user, at| async move {
+        let created = create_user_with(self.cx, new, source, |user, at| async move {
             let row = Identity {
                 user_id: user.id,
                 ..row
@@ -520,6 +529,11 @@ impl Flow<'_> {
             Err(error) if error.code() == ErrorCode::AlreadyExists => {
                 let code = ErrorCode::AccountLinkRequired;
                 self.returning_or(provider, person, code, None).await
+            }
+            // OAC-5: a callback of the same person at the same time can create the account. Its
+            // invitation can then close before this callback looks for one.
+            Err(error) if error.code() == ErrorCode::SignUpNotPermitted => {
+                self.returning(provider, person).await?.ok_or(error)
             }
             Err(error) => Err(error),
         }

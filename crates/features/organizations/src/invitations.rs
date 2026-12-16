@@ -6,7 +6,7 @@
 
 use core::time::Duration;
 
-use pqauth_core::contracts::MaintenanceTask;
+use pqauth_core::contracts::{Invitations, MaintenanceTask};
 use pqauth_core::events::{
     Actor, Event, EventKind, InvitationChange, MemberChange, Outcome, record,
 };
@@ -40,6 +40,9 @@ use crate::types::{
 
 /// The time between the expiry of an invitation and its deletion: 30 days (ORG-3, STO-9).
 const KEEP_AFTER_EXPIRY: Duration = Duration::from_hours(30 * 24);
+
+/// The count of the open invitations that the contract reads at one time (ORG-3).
+const OPEN_ROWS: u32 = 50;
 
 /// The value of the invited person that names an invitation: the digest of the token, or the
 /// identifier.
@@ -392,6 +395,43 @@ impl Service {
         Ok(open.filter(|open| self.can_invite(&open.inviter_roles, &open.roles)))
     }
 
+    /// Gives `true` if an invitation to the address `email` operates at this time (ORG-3). With
+    /// `token`, the invitation must have this token.
+    async fn has_invitation(
+        &self,
+        cx: &Cx<'_>,
+        email: &Email,
+        token: Option<&TokenDigest>,
+    ) -> Result<bool, AuthError> {
+        let at = now(cx.auth())?;
+        if let Some(token) = token {
+            let open = self
+                .open_invitation(InvitationKey::Token(token), at)
+                .await?;
+            let address = email.as_str().to_lowercase();
+            return Ok(open.is_some_and(|open| open.email.as_str() == address));
+        }
+        let mut after = None;
+        loop {
+            let rows = self
+                .store
+                .list_open_invitations(email, at, after, OPEN_ROWS)
+                .await?;
+            if rows
+                .iter()
+                .any(|open| self.can_invite(&open.inviter_roles, &open.roles))
+            {
+                return Ok(true);
+            }
+            // QA-7: a page that is not full is the last page. Thus the count of the store calls
+            // is the same as for an address with no invitation.
+            if rows.len() < OPEN_ROWS as usize {
+                return Ok(false);
+            }
+            after = rows.last().map(|open| open.id);
+        }
+    }
+
     /// Finds an invitation that operates, and makes sure that it is for `user` (ORG-3).
     async fn invitation_to(
         &self,
@@ -441,6 +481,30 @@ fn has_owner(roles: &[String]) -> bool {
 async fn record_for(cx: &Cx<'_>, kind: EventKind, organization: OrganizationId, user: UserId) {
     let event = Event::new(kind, Outcome::Success).subject(organization);
     record(cx, event.actor(Actor::User(user))).await;
+}
+
+/// The contract of the kernel for a sign-up with an invitation (ARC-5, ARC-13).
+impl Invitations for Service {
+    fn operates<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        email: &'a Email,
+        token: Option<&'a TokenDigest>,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(self.has_invitation(cx, email, token))
+    }
+
+    fn accept<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: &'a User,
+        token: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<OrganizationId, AuthError>> {
+        Box::pin(async move {
+            let key = InvitationKey::Token(token);
+            Ok(self.accept_for(cx, user, key).await?.id)
+        })
+    }
 }
 
 /// The maintenance task of the invitations (ORG-3, STO-9).

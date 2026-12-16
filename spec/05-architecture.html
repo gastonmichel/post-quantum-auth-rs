@@ -146,6 +146,7 @@ pub trait Feature: MaybeSend + MaybeSync + 'static {
   <tr><td><code>CredentialLock</code></td><td>credentials, and each feature that holds a first factor</td><td>A user denies a sign-in (<a href="features/sessions.html#SES-11">SES-11</a>). The kernel tells the feature to make the first factor of the user unusable until a reset.</td></tr>
   <tr><td><code>IdentityUnlink</code></td><td>oauth-client</td><td>A user denies a sign-in through a provider (<a href="features/sessions.html#SES-12">SES-12</a>). The feature unlinks the identity of that sign-in. The kernel calls it in place of <code>CredentialLock</code>.</td></tr>
   <tr><td><code>KeyOwnerPolicy</code></td><td>api-keys (kind <code>user</code>), organizations (kind <code>organization</code>)</td><td>A caller manages the API keys of a principal, or a key of that principal expires soon (<a href="features/tokens.html#AKY-3">AKY-3</a>). The policy says if the caller can manage the keys, which scopes the key can have, and who gets the expiry notice.</td></tr>
+  <tr><td><code>Invitations</code></td><td>organizations</td><td>A person signs up with an invitation (<a href="features/organizations.html#ORG-3">ORG-3</a>). The contract says if an invitation to an address operates, and it accepts an invitation for a new user. With no registered contract, no invitation exists.</td></tr>
   <tr><td><code>Listener</code></td><td>any</td><td>A kernel event occurs: user created, user deleted, user restored, user purged, email verified, session revoked, password changed.</td></tr>
   </tbody></table></div>
   <p>Each sign-in method ends with a call to one kernel function. This function runs the gates. Then it issues a session or returns a challenge:</p>
@@ -289,6 +290,15 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
     <li>You decided these two points on 2026-12-08. The server-side API and the CLI command <code>auth admin create</code> ignore the mode. A first sign-in through a provider that the mode does not permit stops with <code>sign_up_not_permitted</code>.</li>
   </ul>
   <p class="why"><b>Why</b> Internal tools, products for companies and private tests do not have open registration. With only a hook, each application writes its own rule and can forget one sign-in method.</p>
+    <p><strong>The invitation-only mode without a token</strong> (you decided this on 2026-12-15). An invitation token is not necessary for a first sign-in through a provider, or for an email link that creates accounts. The provider or the link proves the address. If an open invitation exists for this verified address, pqauth creates the account. The person then sees the invitation after the sign-in and accepts it (<a href="features/organizations.html#ORG-3">ORG-3</a>).</p>
+  <ul>
+    <li>An address that the provider did not verify gives <code>sign_up_not_permitted</code>.</li>
+    <li>For an email link, the setting <code>allow_sign_up</code> must also be on (<a href="features/passwordless.html#PWL-3">PWL-3</a>). Without an open invitation, the server sends no message, and the answer is the same 202.</li>
+    <li>The server examines the invitation again when it creates the account. It does this before the <code>user_creating</code> hook. An invitation that stops during the hook, or during the write, still gives an account (decided on 2026-12-16). The person is then not a member of the organization. The hook has a time limit (<a href="#ARC-8">ARC-8</a>), thus this time is short.</li>
+    <li>Password sign-up always has the token in this mode.</li>
+    <li>If the application does not enable the organizations feature, no invitation exists. The builder then gives a warning for this mode, because only the server-side API can create an account.</li>
+  </ul>
+  <p class="why"><b>Why</b> The acceptance of an invitation has the same condition: the verified address is the invited address. A token in the round trip to a provider gives no more protection.</p>
   <p class="alt"><b>Rejected</b> The same setting with Closed as the default. No setting, and the application uses the <code>user_creating</code> hook.</p>
 </article>
 

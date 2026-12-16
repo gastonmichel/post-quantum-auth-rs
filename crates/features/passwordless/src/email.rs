@@ -2,7 +2,7 @@
 //! email link or an email code (PWL-1, PWL-2, PWL-3).
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
-use pqauth_core::contracts::{Authenticated, KernelEvent};
+use pqauth_core::contracts::{Authenticated, KernelEvent, sign_up_source};
 use pqauth_core::describe::{Describe, Schema};
 use pqauth_core::events::{Event, EventKind, Outcome, record};
 use pqauth_core::limits;
@@ -14,7 +14,7 @@ use pqauth_core::sign_in::{
     CHALLENGE_COOKIE, SignInOutput, complete_sign_in, sign_in_reply, undo_sign_in,
 };
 use pqauth_core::store::StoreError;
-use pqauth_core::users::{NewUser, SignUpMode, SignUpSource, create_user, parse_email};
+use pqauth_core::users::{NewUser, create_user, parse_email};
 use pqauth_core::{AuthError, Cx, ErrorCode, Transport};
 use pqauth_crypto::mac::{self, MacPurpose};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
@@ -108,7 +108,8 @@ impl Describe for RequestStatus {
 /// the address invalid. Each path does the same store calls and uses the same entropy,
 /// and each path gives the same reply (QA-7). The server sends a `SignInLink` message
 /// only to a known address, or to an unknown address when the application lets
-/// passwordless sign-in create accounts (PWL-3, ARC-13). Over the limit of the recipient,
+/// passwordless sign-in create accounts (PWL-3, ARC-13). In the invitation-only mode, an open
+/// invitation to the unknown address is also necessary. Over the limit of the recipient,
 /// the server writes no challenge, sends no message and sets no cookie (ARC-7, PWL-1).
 ///
 /// # Errors
@@ -159,6 +160,13 @@ pub async fn request_email_sign_in(
         // PWL-2: the code is available only when the application relaxes `same_device`.
         code: (!config.same_device).then_some(tag),
     };
+    // PWL-3, ARC-13: an unknown address gets a message only when sign-up is possible.
+    // QA-7: the server looks for an invitation also for a known address.
+    // PWL-1: the search is before the write. If it fails, the earlier link still operates.
+    let sign_up = config.allow_sign_up
+        && auth
+            .sign_up_mode()
+            .permits(sign_up_source(cx, &email).await?);
     // PWL-1: the same batch makes the earlier challenge of the address invalid.
     let written = permitted
         && match store.replace_email_sign_in(&challenge, &pending).await {
@@ -168,8 +176,6 @@ pub async fn request_email_sign_in(
             Err(StoreError::Constraint) => false,
             Err(error) => return Err(error.into()),
         };
-    // PWL-3, ARC-13: an unknown address gets a message only when sign-up is possible.
-    let sign_up = config.allow_sign_up && auth.sign_up_mode() == SignUpMode::Open;
     // CRD-1, PWL-3: the link for the address of a deleted account cannot complete. Thus
     // the server sends no message, and one event tells the application.
     if let Some(user) = deleted.filter(|_| sign_up) {
@@ -440,7 +446,9 @@ async fn finish(
             email_verified: true,
             name: pending.name.clone(),
         };
-        let user = create_user(cx, new, SignUpSource::SignUp).await?;
+        // ARC-13: the invitation can stop between the request and this sign-in.
+        let source = sign_up_source(cx, &pending.email).await?;
+        let user = create_user(cx, new, source).await?;
         emit(cx, &KernelEvent::EmailVerified(user.id)).await;
         user.id
     };

@@ -24,7 +24,7 @@ pub enum SignUpMode {
     /// Each person, through each enabled sign-up method.
     #[default]
     Open,
-    /// Only a person who accepts an invitation.
+    /// Only a person with an invitation that operates for the address (ORG-3).
     InvitationOnly,
     /// Only administrators and the server-side API.
     Closed,
@@ -37,8 +37,10 @@ pub enum SignUpSource {
     /// A person signs up: password sign-up, a first sign-in through a
     /// provider, or an email link that creates accounts.
     SignUp,
-    /// A person accepts an invitation. The feature that calls
-    /// [`create_user`] verified a valid invitation token for the address.
+    /// A person with an invitation signs up. The feature that calls [`create_user`] made sure
+    /// that the invitation operates for the address, with
+    /// [`invitation_operates`](crate::contracts::invitation_operates) or
+    /// [`sign_up_source`](crate::contracts::sign_up_source).
     Invitation,
     /// The server-side API or the CLI command `auth admin create`. This path ignores the mode.
     ServerApi,
@@ -46,7 +48,8 @@ pub enum SignUpSource {
 
 impl SignUpMode {
     /// Gives `true` if the mode lets `source` create an account.
-    fn permits(self, source: SignUpSource) -> bool {
+    #[must_use]
+    pub fn permits(self, source: SignUpSource) -> bool {
         match (self, source) {
             (_, SignUpSource::ServerApi)
             | (Self::Open, _)

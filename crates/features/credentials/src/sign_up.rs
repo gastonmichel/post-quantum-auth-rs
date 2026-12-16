@@ -4,22 +4,23 @@
 use core::time::Duration;
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
+use pqauth_core::contracts::invitation_operates;
 use pqauth_core::describe::{Describe, Schema};
 use pqauth_core::events::{Event, EventKind, Outcome, record};
 use pqauth_core::limits;
 use pqauth_core::mail::{AccountExists, OutboundEmail, VerifyEmail};
 use pqauth_core::operation::{ClientState, Operation, OperationId, Reply};
 use pqauth_core::sign_in::CHALLENGE_COOKIE;
-use pqauth_core::store::StoreError;
+use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::users::{SignUpMode, parse_email};
 use pqauth_core::{AuthError, Cx, Transport};
-use pqauth_crypto::token;
-use pqauth_types::{ChallengeId, MessageId};
+use pqauth_crypto::token::{self, SecretToken, TokenKind};
+use pqauth_types::{ChallengeId, Email, MessageId};
 use serde::{Deserialize, Serialize};
 
 use crate::config::CredentialsConfig;
 use crate::store::{CredentialStore, PendingSignUp};
-use crate::support::{after, new_id, new_token, now, send_mail};
+use crate::support::{SecretText, after, new_id, new_token, now, send_mail};
 
 /// The lifetime of a verification token: one hour (CRD-4).
 pub const VERIFICATION_LIFETIME: Duration = Duration::from_hours(1);
@@ -44,6 +45,10 @@ pqauth_core::described! {
         /// The display name.
         #[serde(default)]
         pub name: Option<String>,
+        /// The `pqc_` token of an invitation to this address (ORG-3). The answer does not show
+        /// if the token is valid.
+        #[serde(default)]
+        pub invitation: Option<SecretText>,
     }
 }
 
@@ -74,11 +79,12 @@ impl Describe for SignUpStatus {
 ///
 /// A new address gets a `VerifyEmail` message. An address that has an account gets an
 /// `AccountExists` message. Both paths do the same store calls and use the same
-/// entropy, and they give the same reply (QA-7). In a mode other than `Open`, sign-up
-/// sends no message, but it gives the same reply (ARC-13). For the address of a deleted
-/// account, sign-up sends no message and emits `sign_up_for_deleted_account` (CRD-1). Over
-/// the limit of the recipient (ARC-7), sign-up does not write the pending sign-up and sends
-/// no message, but it gives the same reply (CRD-1).
+/// entropy, and they give the same reply (QA-7). In the closed mode, and in the invitation-only
+/// mode without a valid invitation to the address, sign-up sends no message, but it gives the
+/// same reply (ARC-13, ORG-3). In the open mode, an invitation that is not valid has no effect.
+/// For the address of a deleted account, sign-up sends no message and emits
+/// `sign_up_for_deleted_account` (CRD-1). Over the limit of the recipient (ARC-7), sign-up does
+/// not write the pending sign-up and sends no message, but it gives the same reply (CRD-1).
 ///
 /// # Errors
 ///
@@ -96,10 +102,13 @@ pub async fn sign_up(
     });
     reply.effects.accepted = true;
     let auth = cx.auth();
-    // ARC-13: an invitation is not supported yet. Thus only the open mode sends a message.
-    if auth.sign_up_mode() != SignUpMode::Open {
+    // ARC-13: in the closed mode, an invitation has no effect.
+    if auth.sign_up_mode() == SignUpMode::Closed {
         return Ok(reply);
     }
+    let invitation = valid_invitation(cx, &email, input.invitation.as_ref()).await?;
+    // ORG-3: the invitation-only mode sends a message only to the address of a valid invitation.
+    let can_sign_up = auth.sign_up_mode() == SignUpMode::Open || invitation.is_some();
     // CRD-1, ARC-7: over the limit of the recipient, the server sends no message and
     // keeps the earlier link. The reply and the other work stay the same.
     let permitted = limits::limit_recipient(cx, email.as_str()).await;
@@ -126,13 +135,19 @@ pub async fn sign_up(
     let pending = PendingSignUp {
         email: email.clone(),
         name: input.name,
-        invitation_digest: None,
+        invitation_digest: invitation,
         binding_digest: token::digest(&binding),
     };
     // QA-7: the path of a registered address also writes a row. Its token never leaves the server.
     // CRD-4: the same batch makes the earlier tokens of the address invalid.
     if permitted {
-        match store.replace_pending_sign_up(&challenge, &pending).await {
+        let written = if can_sign_up {
+            store.replace_pending_sign_up(&challenge, &pending).await
+        } else {
+            // CRD-1: a person with no invitation cannot end the link of the invited person.
+            store.create_pending_sign_up(&challenge, &pending).await
+        };
+        match written {
             // CRD-1: a concurrent sign-up for the address wrote first, and its link stays the
             // only valid link. The reply and the work stay the same as for the winner.
             Ok(()) | Err(StoreError::Constraint) => {}
@@ -162,10 +177,10 @@ pub async fn sign_up(
             expires_at,
         }),
     };
-    if let Some(user) = deleted {
+    if let Some(user) = deleted.filter(|_| can_sign_up) {
         let event = Event::new(EventKind::SignUpForDeletedAccount, Outcome::Failure).subject(user);
         record(cx, event).await;
-    } else if permitted {
+    } else if permitted && can_sign_up {
         send_mail(cx, message)?;
     }
     // CRD-4: the cookie proves later that the verification occurs in the same browser.
@@ -177,6 +192,27 @@ pub async fn sign_up(
         });
     }
     Ok(reply)
+}
+
+/// Gives the digest of the token `invitation`, if an invitation to `email` with this token
+/// operates (ORG-3).
+///
+/// A text that is not a token is the same as a token that is not valid. Thus the answer of the
+/// sign-up stays the same (CRD-1).
+async fn valid_invitation(
+    cx: &Cx<'_>,
+    email: &Email,
+    invitation: Option<&SecretText>,
+) -> Result<Option<TokenDigest>, AuthError> {
+    let parse = |text: &SecretText| {
+        let token = SecretToken::parse(TokenKind::OneTime, text.0.expose_secret());
+        token.ok().map(|token| token::digest(&token))
+    };
+    let Some(digest) = invitation.and_then(parse) else {
+        return Ok(None);
+    };
+    let operates = invitation_operates(cx, email, Some(&digest)).await?;
+    Ok(operates.then_some(digest))
 }
 
 #[cfg(test)]

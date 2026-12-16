@@ -4,6 +4,7 @@
 
 use core::cell::Cell;
 use core::net::IpAddr;
+use core::sync::atomic::{AtomicUsize, Ordering};
 use core::time::Duration;
 use std::sync::{Arc, Mutex};
 
@@ -44,6 +45,8 @@ pub const DAY: u64 = 86_400;
 pub struct Racing {
     store: MemoryStore,
     before_write: Arc<Mutex<Option<Change>>>,
+    /// The count of the searches for the open invitations to an address.
+    open_searches: Arc<AtomicUsize>,
 }
 
 impl Racing {
@@ -215,6 +218,7 @@ impl InvitationStore for Racing {
         after: Option<InvitationId>,
         limit: u32,
     ) -> Stored<'a, Vec<OpenInvitation>> {
+        self.open_searches.fetch_add(1, Ordering::SeqCst);
         self.store.list_open_invitations(email, now, after, limit)
     }
     fn accept_invitation<'a>(&'a self, acceptance: &'a Acceptance<'a>) -> Stored<'a, Answered> {
@@ -262,6 +266,7 @@ impl World {
         let racing = Racing {
             store: ports.store.clone(),
             before_write: Arc::default(),
+            open_searches: Arc::default(),
         };
         let many = Limit::new(1_000, Duration::from_mins(1));
         let builder = pqauth_testkit::builder(&ports)
@@ -293,6 +298,11 @@ impl World {
     /// Runs `change` before each change of an organization or a member, after its read.
     pub fn before_write(&self, change: impl FnMut(&MemoryStore) + Send + 'static) {
         *self.racing.before_write.lock().unwrap() = Some(Box::new(change));
+    }
+
+    /// Gives the count of the searches for the open invitations to an address (QA-7).
+    pub fn open_searches(&self) -> usize {
+        self.racing.open_searches.load(Ordering::SeqCst)
     }
 
     pub fn now(&self) -> Timestamp {
