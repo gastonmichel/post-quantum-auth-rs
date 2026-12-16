@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_oauth_provider::store::{
     Exchange, LiveAccessToken, NewAccessToken, NewRefreshToken, Parents, Refresh, RefreshStep,
-    StoredClient, StoredGrant, StoredRefreshToken, StoredResource, TokenGrant,
+    StoredClient, StoredGrant, StoredRefreshToken, StoredResource, TokenGrant, UserProfile,
 };
 use pqauth_types::{ChallengeId, OAuthClientId, OAuthGrantId, OAuthResourceId, Timestamp, UserId};
 
@@ -291,6 +291,19 @@ impl State {
             created_at: row.created_at,
             expires_at: row.expires_at,
             grant,
+        })
+    }
+
+    pub(super) fn find_user_profile(&self, id: UserId) -> Option<UserProfile> {
+        let user = self.live_user(id)?;
+        let updated_at = self.user_updated_at.get(&id).copied();
+        let updated_at = updated_at.or_else(|| Timestamp::from_unix_micros(0).ok())?;
+        Some(UserProfile {
+            email: user.email.clone(),
+            email_verified: user.email_verified_at.is_some(),
+            name: user.name.clone(),
+            image_url: self.user_images.get(&id).cloned(),
+            updated_at,
         })
     }
 

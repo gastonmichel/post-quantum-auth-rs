@@ -471,6 +471,7 @@ pqauth_testkit::oauth_provider_conformance! { harness;
     #[test] fn oap_12_create_client_token_writes_a_token_with_no_grant;
     #[test] fn oap_13_each_token_keeps_the_time_of_its_creation;
     #[test] fn oap_13_delete_access_token_deletes_one_token_of_the_client;
+    #[test] fn oap_13_find_user_profile_gives_the_columns_of_a_live_user;
     #[test] fn oap_12_find_access_token_gives_only_a_token_that_operates;
     #[test] fn oap_12_a_grant_stops_with_its_session_and_with_its_user;
     #[test] fn oap_12_a_revocation_changes_only_its_grants;

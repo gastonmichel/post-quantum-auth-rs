@@ -35,6 +35,19 @@ impl ConformanceStore for Case {
         })
     }
 
+    fn set_user_image<'a>(&'a self, id: UserId, url: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let id = id.to_string();
+            let result = sqlx::query(include_str!("../sql/user_set_image.sql"))
+                .bind(url)
+                .bind(id)
+                .execute(&self.pool)
+                .await
+                .unwrap();
+            assert_eq!(result.rows_affected(), 1);
+        })
+    }
+
     fn challenge_attempts(&self, id: ChallengeId) -> BoxFuture<'_, Option<u32>> {
         Box::pin(async move {
             let attempts: Option<i64> =
@@ -494,6 +507,7 @@ pqauth_testkit::oauth_provider_conformance! { harness;
     #[test] fn oap_12_create_client_token_writes_a_token_with_no_grant;
     #[test] fn oap_13_each_token_keeps_the_time_of_its_creation;
     #[test] fn oap_13_delete_access_token_deletes_one_token_of_the_client;
+    #[test] fn oap_13_find_user_profile_gives_the_columns_of_a_live_user;
     #[test] fn oap_12_find_access_token_gives_only_a_token_that_operates;
     #[test] fn oap_12_a_grant_stops_with_its_session_and_with_its_user;
     #[test] fn oap_12_a_revocation_changes_only_its_grants;

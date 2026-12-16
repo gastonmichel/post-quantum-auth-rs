@@ -4,7 +4,7 @@ use core::time::Duration;
 
 use pqauth_core::store::TokenDigest;
 use pqauth_types::{
-    ChallengeId, OAuthClientId, OAuthGrantId, OAuthResourceId, SessionId, Timestamp, UserId,
+    ChallengeId, Email, OAuthClientId, OAuthGrantId, OAuthResourceId, SessionId, Timestamp, UserId,
 };
 
 use crate::store::{StoredClient, StoredResource};
@@ -53,6 +53,21 @@ pub struct StoredRefreshToken {
     pub repeated_at: Option<Timestamp>,
     /// The root key version of the successor. It has a value only after the first use.
     pub successor_key_version: Option<u32>,
+}
+
+/// The data of a user that userinfo can give (OAP-13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserProfile {
+    /// The email address, if the user has one.
+    pub email: Option<Email>,
+    /// `true` if the address is verified.
+    pub email_verified: bool,
+    /// The display name, if the user has one.
+    pub name: Option<String>,
+    /// The URL of the picture, if the user has one.
+    pub image_url: Option<String>,
+    /// The time of the last change of the user row.
+    pub updated_at: Timestamp,
 }
 
 /// A refresh token that a batch writes.

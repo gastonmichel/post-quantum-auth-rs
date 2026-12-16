@@ -4,18 +4,20 @@ use pqauth_core::Store;
 use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
 use pqauth_core::session::SessionStore as _;
 use pqauth_core::store::StoreError;
-use pqauth_core::user::{TableRows, UserStore as _};
+use pqauth_core::user::{TableRows, User, UserStore as _};
 use pqauth_oauth_provider::store::{
     ConsentPolicy, Exchange, LiveAccessToken, NewAccessToken, NewRefreshToken, OAuthProviderStore,
     Parents, Refresh, RefreshStep, StoredClient, StoredGrant, StoredRefreshToken, StoredResource,
-    TokenGrant,
+    TokenGrant, UserProfile,
 };
-use pqauth_types::{ChallengeId, OAuthGrantId, OAuthResourceId, PrincipalId, SessionId, UserId};
+use pqauth_types::{
+    ChallengeId, Email, OAuthGrantId, OAuthResourceId, PrincipalId, SessionId, UserId,
+};
 
 use super::ConformanceStore;
 use super::fixtures::{
     at, challenge, challenge_id, digest, given_session, given_user, pending, read_challenge,
-    session_id,
+    session_id, user_id,
 };
 use super::join::join_all;
 use super::oauth_authorization::{Approving, DONE, given_request};
@@ -831,6 +833,52 @@ pub async fn oap_13_delete_access_token_deletes_one_token_of_the_client<S: Confo
     assert_eq!(grant_of(store, 11).await.unwrap().revoked_at, None);
     assert_eq!(state_of(store, 11).await, Some(unused(500)));
     assert!(access_of(store, 22, 61).await.is_some());
+}
+
+/// OAP-13, STO-19: the profile has the columns of a user that is not deleted, also a column with
+/// no value.
+pub async fn oap_13_find_user_profile_gives_the_columns_of_a_live_user<S: ConformanceStore>(case: S)
+where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let bare = User {
+        id: user_id(1),
+        email: None,
+        email_verified_at: None,
+        name: None,
+    };
+    let full = User {
+        id: user_id(2),
+        email: Some(Email::new("Ada@example.com")),
+        email_verified_at: Some(at(1)),
+        name: Some(String::from("Ada")),
+    };
+    store.create_user(&bare, at(3)).await.unwrap();
+    store.create_user(&full, at(4)).await.unwrap();
+    let image = "https://example.com/ada.png";
+    case.set_user_image(full.id, image).await;
+    let found = store.find_user_profile(bare.id).await;
+    let expected = UserProfile {
+        email: None,
+        email_verified: false,
+        name: None,
+        image_url: None,
+        updated_at: at(3),
+    };
+    assert_eq!(found, Ok(Some(expected)));
+    let found = store.find_user_profile(full.id).await;
+    let expected = UserProfile {
+        email: full.email.clone(),
+        email_verified: true,
+        name: full.name.clone(),
+        image_url: Some(image.to_owned()),
+        updated_at: at(4),
+    };
+    assert_eq!(found, Ok(Some(expected)));
+    case.mark_user_deleted(full.id, at(5)).await;
+    assert_eq!(store.find_user_profile(full.id).await, Ok(None));
+    assert_eq!(store.find_user_profile(user_id(9)).await, Ok(None));
 }
 
 /// OAP-12: an access token stops at its expiry, at the end of its session, and with its grant.

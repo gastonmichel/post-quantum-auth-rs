@@ -6,9 +6,9 @@
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_oauth_provider::store::{
     Exchange, LiveAccessToken, NewAccessToken, NewRefreshToken, Parents, Refresh, RefreshStep,
-    StoredClient, StoredGrant, StoredRefreshToken, StoredResource, TokenGrant,
+    StoredClient, StoredGrant, StoredRefreshToken, StoredResource, TokenGrant, UserProfile,
 };
-use pqauth_types::{ChallengeId, OAuthClientId, OAuthGrantId, Timestamp, UserId};
+use pqauth_types::{ChallengeId, Email, OAuthClientId, OAuthGrantId, Timestamp, UserId};
 use sqlx::SqliteConnection;
 
 use crate::challenges::claim;
@@ -292,6 +292,26 @@ pub(crate) async fn find_access_token(
         created_at: timestamp(row.created_at)?,
         expires_at: timestamp(row.expires_at)?,
         grant,
+    }))
+}
+
+pub(crate) async fn find_user_profile(
+    store: &SqliteStore,
+    user: UserId,
+) -> Result<Option<UserProfile>, StoreError> {
+    let row = sqlx::query_file!("sql/oauth_provider/user_profile_find.sql", text(user))
+        .fetch_optional(&store.pool)
+        .await
+        .map_err(|e| store_error(&e))?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    Ok(Some(UserProfile {
+        email: row.email.map(Email::new),
+        email_verified: row.email_verified_at.is_some(),
+        name: row.name,
+        image_url: row.image_url,
+        updated_at: timestamp(row.updated_at)?,
     }))
 }
 

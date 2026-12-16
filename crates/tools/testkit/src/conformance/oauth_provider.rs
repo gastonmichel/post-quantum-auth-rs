@@ -71,6 +71,7 @@ pub const OAUTH_PROVIDER_CASES: &[&str] = &[
     "oap_12_create_client_token_writes_a_token_with_no_grant",
     "oap_13_each_token_keeps_the_time_of_its_creation",
     "oap_13_delete_access_token_deletes_one_token_of_the_client",
+    "oap_13_find_user_profile_gives_the_columns_of_a_live_user",
     "oap_12_find_access_token_gives_only_a_token_that_operates",
     "oap_12_a_grant_stops_with_its_session_and_with_its_user",
     "oap_12_a_revocation_changes_only_its_grants",
