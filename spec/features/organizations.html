@@ -291,12 +291,15 @@ Router::new()
     <li>The session has assurance 2 with a second factor that the rule accepts (<a href="two-factor.html#TFA-8">TFA-8</a>). For a route that changes state, the proof of this factor must also be fresh. If not, the answer is <code>reauthentication_required</code> with only the accepted second factors (<a href="sessions.html#SES-5">SES-5</a>).</li>
   </ol>
   <p>With <code>admin.require_second_factor(false)</code>, point 4 accepts a session at assurance 1. A route that changes state continues to have a fresh session.</p>
+  <p>The setting <code>accept_email_code</code> adds the email code to the accepted second factors. TOTP and, with this setting, the email code must each have a feature that supplies them. If not, the builder gives an error.</p>
   <p><strong>Global roles</strong> (decided on 2026-12-16):</p>
   <ul>
     <li>The default has one role, <code>admin</code>, with all the permissions of the admin list (<a href="#ACC-1">ACC-1</a>). The application can define other roles, for example for support staff.</li>
     <li>An administrator can change a different user only if the administrator holds each global permission of that user. Thus support staff cannot reset the factors of an administrator with more permissions. The answer is <code>permission_denied</code>.</li>
     <li>For a role change, the administrator must also hold each permission of the new roles. An empty list removes all the roles. A creation of a user with roles must also have the permission <code>user:set_role</code>.</li>
     <li>An administrator cannot change the roles of that same administrator, and cannot ban or delete that account. The answer is <code>conflict</code>. Thus the last administrator cannot lock all persons out.</li>
+    <li>The role <code>admin</code> must exist, because the command line gives this role. If it does not exist, the builder gives an error.</li>
+    <li>A role in the database that the configuration does not have gives no permission. The user continues to be an administrator for <a href="two-factor.html#TFA-5">TFA-5</a> and <a href="two-factor.html#TFA-8">TFA-8</a>.</li>
     <li>The batch that writes examines the roles of the two users again, as for a member of an organization (<a href="#ORG-4">ORG-4</a>).</li>
     <li>A user with a global role cannot use "do not ask again on this device" (<a href="two-factor.html#TFA-5">TFA-5</a>).</li>
     <li>The application can call the functions of the feature with <code>auth.admin()</code>. These calls do not examine a permission.</li>
@@ -304,11 +307,13 @@ Router::new()
   <p><strong>The user list</strong> (decided on 2026-12-16):</p>
   <ul>
     <li>The filters are <code>email</code> (the start of the address), <code>role</code>, <code>banned</code> and <code>deleted</code>. The sequence of the list is the identifier. The count accepts the same filters.</li>
-    <li>With no filter <code>deleted</code>, the list has only the users who are not deleted.</li>
+    <li>With no filter <code>deleted</code>, the list has only the users who are not deleted. The filter <code>deleted=true</code> gives only the deleted users.</li>
+    <li>A route that changes a user gives <code>not_found</code> for a deleted user.</li>
     <li>A user in a response has the identifier, the name, the address and the time of its verification. It also has the times of creation and deletion, the global roles and the ban. The route for one user also shows if the user has a second factor.</li>
   </ul>
   <p><strong>Events</strong> (decided on 2026-12-16, <a href="platform.html#PLT-2">PLT-2</a>). The actor is the administrator, and the subject is the user. A role change has the roles before and after it. A ban has its end time, but not its reason. A change of a user has only the names of the changed fields, because the values are personal data.</p>
   <p><strong>The change of a user</strong> (decided on 2026-12-16). The route accepts the name and the address. A change of the address uses the function <code>auth.users().set_email</code> and has the same effects. It must have the permission <code>user:set_email</code>. This permission is separate, because a person who can change the address and send a reset link can take the account. Give it only to roles that examine the identity of users.</p>
+  <p>A request with an address must also have <code>user:update</code>. A name has 1 to 100 characters, and <code>null</code> removes it. A value that is equal to the stored value causes no write and no event.</p>
   <p class="alt"><b>Rejected</b> (2026-12-09) A fresh session for each admin route (the earlier draft). A fresh session only for a purge. A stolen administrator session can then ban users and change roles for its full life.</p>
 </article>
 
@@ -318,7 +323,8 @@ Router::new()
   <p>Decided on 2026-12-07. The <code>account_disabled</code> response contains the end time of the ban, if the ban has one. It does not contain the reason, because the reason is a note for administrators.</p>
     <p><strong>Details</strong> (decided on 2026-12-16):</p>
   <ul>
-    <li>The reason has a maximum of 500 characters. The end time is in the future. A second ban replaces the first one.</li>
+    <li>The reason is necessary and has a maximum of 500 characters. The end time is in the future. A second ban replaces the first one. If no ban is in effect, the end of a ban gives <code>not_found</code>.</li>
+    <li>The gate of the ban runs after a correct first factor and before a second factor.</li>
     <li>The ban examines the time at each check. Thus a ban ends with no maintenance call.</li>
     <li>One batch writes the ban, deletes the sessions of the user and ends the open sign-ins. The known devices stay.</li>
     <li>A sign-in at the same time as the ban gives no session that stays. The kernel examines the ban again after the write of the session, and then removes the session.</li>
