@@ -1,13 +1,14 @@
 //! The operations and the route table of the kernel (API-10, the kernel routes of the HTTP API page).
 //!
 //! The HTTP binding maps each route to the typed function of its operation:
-//! [`sessions`](crate::sessions), [`devices`](crate::devices) and
+//! [`sessions`](crate::sessions), [`devices`](crate::devices), [`profile`](crate::profile) and
 //! [`sign_in`](crate::sign_in). Each function also examines the requirement
 //! of its route itself.
 
 use crate::devices::{DenySignInInput, DeviceList};
 use crate::error::ErrorCode;
 use crate::operation::{Operation, OperationId};
+use crate::profile::{ChangeUserInput, UserOutput};
 use crate::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
 use crate::sessions::{CurrentSession, RevokeSessionsInput, SessionList, StepUpInput};
 use crate::sign_in::{SignInOutput, VerifyChallengeInput};
@@ -47,6 +48,10 @@ operations! {
     VerifyChallenge = "kernel.verify_challenge", VerifyChallengeInput => SignInOutput;
     /// `POST /v1/challenges/{id}/deny`: the "this was not me" option (SES-11).
     DenySignIn = "kernel.deny_sign_in", DenySignInInput => ();
+    /// `GET /v1/user` (API-9).
+    GetUser = "kernel.get_user", () => UserOutput;
+    /// `PATCH /v1/user` (API-9).
+    ChangeUser = "kernel.change_user", ChangeUserInput => UserOutput;
 }
 
 const fn route<O: Operation>(
@@ -91,7 +96,7 @@ const VERIFY_ERRORS: &[ErrorCode] = &[
 ];
 
 /// The kernel routes (the HTTP API page). The verify route checks the binding secret itself (API-7).
-pub static KERNEL_ROUTES: [Route; 10] = [
+pub static KERNEL_ROUTES: [Route; 12] = [
     route::<GetSession>(
         Method::Get,
         "/v1/session",
@@ -197,6 +202,27 @@ pub static KERNEL_ROUTES: [Route; 10] = [
             OperationDoc::of::<DenySignIn>(
                 "Cancels a sign-in that the user did not start, and stops the first factor of this sign-in.",
                 &[ErrorCode::NotFound, ErrorCode::ChallengeExpired],
+            )
+        },
+    ),
+    route::<GetUser>(
+        Method::Get,
+        "/v1/user",
+        InputSource::None,
+        Requirement::Session,
+        RateClass::Default,
+        || OperationDoc::of::<GetUser>("Gives the current user.", SESSION_ERRORS),
+    ),
+    route::<ChangeUser>(
+        Method::Patch,
+        "/v1/user",
+        InputSource::Json,
+        Requirement::Session,
+        RateClass::Default,
+        || {
+            OperationDoc::of::<ChangeUser>(
+                "Changes the name and the image of the current user. Null removes a value.",
+                &[ErrorCode::Unauthenticated, ErrorCode::ValidationFailed],
             )
         },
     ),

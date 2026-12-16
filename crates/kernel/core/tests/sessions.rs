@@ -319,6 +319,22 @@ mod touch_fails {
     pub(super) struct TouchFails(pub(super) MemoryStore);
 
     impl UserStore for TouchFails {
+        fn find_user_profile(
+            &self,
+            id: UserId,
+        ) -> BoxFuture<'_, Result<Option<pqauth_core::user::UserProfile>, StoreError>> {
+            self.0.find_user_profile(id)
+        }
+
+        fn update_user_profile<'a>(
+            &'a self,
+            id: UserId,
+            update: pqauth_core::user::ProfileUpdate<'a>,
+            at: Timestamp,
+        ) -> BoxFuture<'a, Result<Option<pqauth_core::user::UserProfile>, StoreError>> {
+            self.0.update_user_profile(id, update, at)
+        }
+
         fn find_user(&self, id: UserId) -> BoxFuture<'_, Result<Option<User>, StoreError>> {
             self.0.find_user(id)
         }

@@ -18,6 +18,25 @@ pub struct User {
     pub name: Option<String>,
 }
 
+/// A user and the data that only the user routes give (API-9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserProfile {
+    /// The user.
+    pub user: User,
+    /// The address of the image, if the user has one.
+    pub image_url: Option<String>,
+}
+
+/// The new data of a user that the user changes (API-9). `None` keeps the value, and
+/// `Some(None)` removes it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProfileUpdate<'a> {
+    /// The new name.
+    pub name: Option<Option<&'a str>>,
+    /// The new address of the image.
+    pub image_url: Option<Option<&'a str>>,
+}
+
 /// The count of rows in one table that a purge removes (STO-19).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableRows {
@@ -94,4 +113,22 @@ pub trait UserStore: MaybeSend + MaybeSync {
         email: &'a Email,
         at: Timestamp,
     ) -> BoxFuture<'a, Result<Option<EmailReplaced>, StoreError>>;
+
+    /// Finds the user `id` with its image (API-9). One statement. Gives `None` for a deleted
+    /// user (STO-19).
+    fn find_user_profile(
+        &self,
+        id: UserId,
+    ) -> BoxFuture<'_, Result<Option<UserProfile>, StoreError>>;
+
+    /// Writes the fields of `update` at `at`, and gives the new data of the user `id` (API-9).
+    /// One statement (STO-3).
+    ///
+    /// Gives `None`, and writes nothing, if no user `id` that is not deleted exists.
+    fn update_user_profile<'a>(
+        &'a self,
+        id: UserId,
+        update: ProfileUpdate<'a>,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<UserProfile>, StoreError>>;
 }

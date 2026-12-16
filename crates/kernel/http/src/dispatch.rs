@@ -4,10 +4,11 @@ use pqauth_codec::origin::Origin;
 use pqauth_core::devices::{DenySignInInput, deny_sign_in, list_devices, revoke_device};
 use pqauth_core::feature::{Feature, RawInput};
 use pqauth_core::kernel_routes::{
-    DenySignIn, GetSession, KERNEL_ROUTES, ListDevices, ListSessions, Reauthenticate, RevokeDevice,
-    RevokeSession, RevokeSessions, SignOut, VerifyChallenge,
+    ChangeUser, DenySignIn, GetSession, GetUser, KERNEL_ROUTES, ListDevices, ListSessions,
+    Reauthenticate, RevokeDevice, RevokeSession, RevokeSessions, SignOut, VerifyChallenge,
 };
 use pqauth_core::operation::{Effects, Operation, Reply};
+use pqauth_core::profile::{ChangeUserInput, change_user, get_user};
 use pqauth_core::route::{InputSource, Method, Route};
 use pqauth_core::sessions::{
     RevokeSessionsInput, StepUpInput, get_session, list_sessions, reauthenticate_with,
@@ -269,6 +270,11 @@ pub(crate) async fn call(
         DenySignIn::ID => {
             let input: DenySignInInput = json(body)?;
             encode(deny_sign_in(cx, id(matched)?, &input).await?)
+        }
+        GetUser::ID => encode(get_user(cx).await?),
+        ChangeUser::ID => {
+            let input: ChangeUserInput = json(body)?;
+            encode(change_user(cx, input).await?)
         }
         _ => Err(AuthError::new(ErrorCode::NotFound)),
     }

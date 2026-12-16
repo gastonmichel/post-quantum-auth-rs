@@ -2,7 +2,7 @@
 
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
-use pqauth_core::user::{TableRows, User, UserStore};
+use pqauth_core::user::{ProfileUpdate, TableRows, User, UserProfile, UserStore};
 use pqauth_store_sql::rules::normalized_email;
 use pqauth_types::{Email, Timestamp, UserId};
 use sqlx::{SqliteConnection, SqliteExecutor};
@@ -15,6 +15,64 @@ use crate::sessions::delete_user_sessions;
 use crate::store::SqliteStore;
 
 impl UserStore for SqliteStore {
+    fn find_user_profile(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<Option<UserProfile>, StoreError>> {
+        Box::pin(async move {
+            let row = sqlx::query_file!("sql/kernel/user_profile_find.sql", text(user))
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| store_error(&e))?;
+            row.map(|row| {
+                Ok(UserProfile {
+                    user: User {
+                        id: id(&row.id)?,
+                        email: row.email.map(Email::new),
+                        email_verified_at: optional_timestamp(row.email_verified_at)?,
+                        name: row.name,
+                    },
+                    image_url: row.image_url,
+                })
+            })
+            .transpose()
+        })
+    }
+
+    fn update_user_profile<'a>(
+        &'a self,
+        user: UserId,
+        update: ProfileUpdate<'a>,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<UserProfile>, StoreError>> {
+        Box::pin(async move {
+            let row = sqlx::query_file!(
+                "sql/kernel/user_profile_update.sql",
+                update.name.is_some(),
+                update.name.flatten(),
+                update.image_url.is_some(),
+                update.image_url.flatten(),
+                at.unix_micros(),
+                text(user),
+            )
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            row.map(|row| {
+                Ok(UserProfile {
+                    user: User {
+                        id: id(&row.id)?,
+                        email: row.email.map(Email::new),
+                        email_verified_at: optional_timestamp(row.email_verified_at)?,
+                        name: row.name,
+                    },
+                    image_url: row.image_url,
+                })
+            })
+            .transpose()
+        })
+    }
+
     fn find_user(&self, user: UserId) -> BoxFuture<'_, Result<Option<User>, StoreError>> {
         Box::pin(async move {
             let row = sqlx::query_file!("sql/kernel/user_find.sql", text(user))

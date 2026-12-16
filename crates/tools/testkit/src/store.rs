@@ -15,7 +15,7 @@ use pqauth_core::maintenance::MaintenanceStore;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, SessionStore};
 use pqauth_core::store::{StoreError, TokenDigest};
-use pqauth_core::user::{TableRows, User, UserStore};
+use pqauth_core::user::{ProfileUpdate, TableRows, User, UserProfile, UserStore};
 use pqauth_credentials::store::{
     CompletedReset, CredentialStore, EmailChangeStep, PendingEmailChange, PendingSignUp,
     StoredPassword,
@@ -64,6 +64,8 @@ struct State {
     users: BTreeMap<UserId, UserRow>,
     /// The column `created_at` of `pqauth_users`. A user of a test fixture has no entry.
     user_created_at: BTreeMap<UserId, Timestamp>,
+    /// The column `image_url` of `pqauth_users` (API-9). A user with no image has no entry.
+    user_images: BTreeMap<UserId, String>,
     /// The global roles, in alphabetical sequence (ADM-1).
     global_roles: BTreeMap<UserId, Vec<String>>,
     /// The bans (ADM-2).
@@ -135,6 +137,14 @@ impl State {
             .map(|row| &row.user)
     }
 
+    /// Gives the user `id` with its image, if the user is not deleted (API-9).
+    fn user_profile(&self, id: UserId) -> Option<UserProfile> {
+        self.live_user(id).map(|user| UserProfile {
+            user: user.clone(),
+            image_url: self.user_images.get(&id).cloned(),
+        })
+    }
+
     /// Gives `true` if the principal of `id` has the mark of a soft delete (STO-19).
     /// A store refuses a session or a known device for this user, with no row written.
     fn user_is_deleted(&self, id: UserId) -> bool {
@@ -171,6 +181,7 @@ impl State {
             return;
         };
         self.users.remove(&user);
+        self.user_images.remove(&user);
         self.delete_admin_rows_of(user);
         self.clear_key_creator(user);
         self.delete_memberships_of(user);
@@ -493,6 +504,38 @@ impl crate::conformance::ConformanceStore for MemoryStore {
 }
 
 impl UserStore for MemoryStore {
+    fn find_user_profile(
+        &self,
+        id: UserId,
+    ) -> BoxFuture<'_, Result<Option<UserProfile>, StoreError>> {
+        ready(Ok(self.lock().user_profile(id)))
+    }
+
+    fn update_user_profile<'a>(
+        &'a self,
+        id: UserId,
+        update: ProfileUpdate<'a>,
+        _at: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<UserProfile>, StoreError>> {
+        let mut state = self.lock();
+        if state.live_user(id).is_none() {
+            return ready(Ok(None));
+        }
+        if let (Some(name), Some(row)) = (update.name, state.users.get_mut(&id)) {
+            row.user.name = name.map(str::to_owned);
+        }
+        match update.image_url {
+            Some(Some(url)) => {
+                state.user_images.insert(id, url.to_owned());
+            }
+            Some(None) => {
+                state.user_images.remove(&id);
+            }
+            None => {}
+        }
+        ready(Ok(state.user_profile(id)))
+    }
+
     fn find_user(&self, id: UserId) -> BoxFuture<'_, Result<Option<User>, StoreError>> {
         ready(Ok(self.lock().live_user(id).cloned()))
     }

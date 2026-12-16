@@ -33,6 +33,7 @@ pub mod mail;
 pub mod maintenance;
 pub mod operation;
 pub mod ports;
+pub mod profile;
 mod required_factor;
 pub mod route;
 pub mod session;
