@@ -141,6 +141,20 @@ jobs:
       - run: nix develop path:. -c npm ci --prefix tests/interop/node
       - run: nix develop path:. -c tests/interop/run.sh
 
+  # The types and the tests of the TypeScript client (API-11, QA-13). No step uses npm. The
+  # "stable" job compares the generated file with the route table.
+  typescript-client:
+    name: TypeScript client
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: nix develop path:. -c sh -c 'node --version && tsc --version'
+      - run: nix develop path:. -c tsc --project clients/ts
+      - run: nix develop path:. -c node --test "clients/ts/tests/*.test.ts"
+
   wasm32:
     name: wasm32-unknown-unknown (${{ matrix.shell }})
     runs-on: ubuntu-24.04

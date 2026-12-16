@@ -5,6 +5,7 @@
 //! [`sign_in`](crate::sign_in). Each function also examines the requirement
 //! of its route itself.
 
+use crate::describe::Schema;
 use crate::devices::{DenySignInInput, DeviceList};
 use crate::error::ErrorCode;
 use crate::operation::{Operation, OperationId};
@@ -170,6 +171,8 @@ pub static KERNEL_ROUTES: [Route; 10] = [
                     ErrorCode::RateLimited,
                 ],
             )
+            // SES-5, API-7: the verifier of the factor reads the code from the complete body.
+            .optional_input_field("code", Schema::String)
             .issues_session()
         },
     ),
@@ -184,6 +187,8 @@ pub static KERNEL_ROUTES: [Route; 10] = [
                 "Answers a pending challenge with a factor.",
                 VERIFY_ERRORS,
             )
+            // SES-5, API-7: the verifier of the factor reads the code from the complete body.
+            .optional_input_field("code", Schema::String)
             .issues_session()
         },
     ),

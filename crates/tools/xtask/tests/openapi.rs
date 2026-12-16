@@ -30,3 +30,20 @@ fn api_10_the_openapi_document_has_the_routes_of_the_passwordless_feature() {
         assert!(document["paths"][path].is_object(), "{path}");
     }
 }
+
+/// The kernel gives the complete body to the verifier of the factor (ARC-5). Thus the types of the
+/// kernel do not have the field `code`, but a client must send it.
+#[test]
+fn api_10_api_7_the_document_shows_the_code_of_a_factor_in_the_two_routes_that_take_it() {
+    let generated = xtask::openapi::generate().unwrap();
+    let document: serde_json::Value = serde_json::from_str(&generated).unwrap();
+    for name in ["VerifyChallengeInput", "StepUpInput"] {
+        let schema = &document["components"]["schemas"][name];
+        assert_eq!(
+            schema["properties"]["code"],
+            serde_json::json!({ "anyOf": [{ "type": "string" }, { "type": "null" }] }),
+            "{name}"
+        );
+        assert_eq!(schema["required"], serde_json::json!(["method"]), "{name}");
+    }
+}

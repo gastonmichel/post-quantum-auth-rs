@@ -2954,6 +2954,16 @@
       },
       "StepUpInput": {
         "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "method": {
             "type": "string"
           },
@@ -3201,6 +3211,16 @@
       },
       "VerifyChallengeInput": {
         "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "method": {
             "type": "string"
           },

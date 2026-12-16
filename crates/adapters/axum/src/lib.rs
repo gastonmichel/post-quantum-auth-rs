@@ -283,11 +283,12 @@ fn copy_peer(extensions: &mut Extensions) {
 /// the exact origin in `Access-Control-Allow-Origin`. It permits credentials
 /// only for these origins, because the browser sends the session cookie
 /// (API-4). It permits the methods of the auth routes and the request
-/// headers that the service reads.
+/// headers that the service reads. It exposes only the response header
+/// `Retry-After` to the page (API-3).
 #[cfg(feature = "tower-http")]
 pub fn cors(service: &AuthService) -> tower_http::cors::CorsLayer {
     use axum::http::Method;
-    use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
+    use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, RETRY_AFTER};
     use pqauth_http::{CHALLENGE_BINDING, REQUEST_ID};
     use tower_http::cors::{AllowCredentials, AllowOrigin, CorsLayer};
 
@@ -309,6 +310,7 @@ pub fn cors(service: &AuthService) -> tower_http::cors::CorsLayer {
             Method::DELETE,
         ])
         .allow_headers([CONTENT_TYPE, AUTHORIZATION, REQUEST_ID, CHALLENGE_BINDING])
+        .expose_headers([RETRY_AFTER])
 }
 
 /// Gives the outer body limit layer, with the body limit of `service` (ADP-2).

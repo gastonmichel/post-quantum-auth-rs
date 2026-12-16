@@ -132,6 +132,23 @@ fn adp_2_the_cors_layer_permits_the_request_headers_that_the_service_reads() {
 }
 
 #[test]
+fn api_3_the_cors_layer_exposes_only_the_header_retry_after() {
+    let app = cors_app(&service());
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/api/me")
+        .header("origin", TRUSTED)
+        .body(Body::empty())
+        .unwrap();
+    let response = send(&app, request);
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        list(&response, "access-control-expose-headers"),
+        ["retry-after"]
+    );
+}
+
+#[test]
 fn adp_3_an_application_adds_the_cors_layer_with_one_call() {
     let auth = service();
     let app = Router::new()

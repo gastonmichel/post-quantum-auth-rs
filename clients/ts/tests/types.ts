@@ -1,0 +1,126 @@
+// `tsc` examines this file. No test runs it. Each `@ts-expect-error` fails the examination if the
+// next line has no error.
+import { createClient, createSessionStore } from "../src/index.ts";
+
+const client = createClient({ baseUrl: "/auth" });
+
+export async function api_11_a_result_has_only_the_codes_of_the_operation(): Promise<string> {
+  const result = await client.credentials.signIn({ email: "a", password: "b" });
+  // @ts-expect-error The operation does not have this code.
+  if (result.code === "last_sign_in_method") return "";
+  // @ts-expect-error The data exists only after a test of the code.
+  void result.data;
+  // @ts-expect-error A failure of the network has no problem document.
+  if (result.code === "network_error") void result.problem;
+  switch (result.code) {
+    case "ok":
+      return result.data.status;
+    case "invalid_credentials":
+    case "unknown_error":
+      return result.problem.code;
+    case "rate_limited":
+      return String(result.retryAfter ?? 0);
+    case "invalid_response":
+      return String(result.status);
+    case "request_not_sent":
+      return result.reason;
+    case "network_error":
+    case "aborted":
+      return result.code;
+    case "account_disabled":
+      return result.problem.disabled_until ?? "";
+    default:
+      // Each code that remains is a code of the operation.
+      result.code satisfies
+        | "email_not_verified"
+        | "handoff_required"
+        | "internal"
+        | "malformed_request"
+        | "origin_not_allowed"
+        | "unavailable"
+        | "validation_failed";
+      return result.problem.title;
+  }
+}
+
+export function api_11_an_input_has_the_correct_fields(): void {
+  void client.credentials.signIn({ email: "a", password: "b", remember_me: true });
+  // @ts-expect-error The field `password` is missing.
+  void client.credentials.signIn({ email: "a" });
+  // @ts-expect-error The operation must have an input.
+  void client.credentials.signIn();
+  // @ts-expect-error The type of a field is not correct.
+  void client.credentials.signIn({ email: "a", password: 1 });
+  // @ts-expect-error The operation does not have this field.
+  void client.credentials.signIn({ email: "a", password: "b", remember: true });
+  // @ts-expect-error The transport of the client selects the transport of the token.
+  void client.credentials.signIn({ email: "a", password: "b", token_transport: "body" });
+  // @ts-expect-error The path parameter `id` is missing.
+  void client.kernel.verifyChallenge({ method: "totp" });
+  void client.admin.listUsers();
+  void client.admin.listUsers({ limit: 50, cursor: null });
+  // @ts-expect-error The type of a query parameter is not correct.
+  void client.admin.listUsers({ limit: "50" });
+  void client.kernel.signOut({ signal: new AbortController().signal });
+  // @ts-expect-error The operation has no input.
+  void client.kernel.signOut({ id: "a" });
+}
+
+export function api_11_the_client_has_no_operation_of_a_browser_flow(): void {
+  // @ts-expect-error A browser uses this operation.
+  void client.oauthProvider.authorize;
+  // @ts-expect-error The provider sends the browser to this operation.
+  void client.oauthClient.callback;
+}
+
+export function api_11_the_bearer_transport_must_have_its_two_functions(): void {
+  // @ts-expect-error A rotated token is lost without `saveToken`.
+  createClient({ baseUrl: "/auth", bearer: { token: () => "a" } });
+}
+
+export function api_11_the_state_tells_which_members_it_has(): string {
+  const state = createSessionStore(client).get();
+  // @ts-expect-error Only the state `signed_in` has a user.
+  void state.user;
+  // @ts-expect-error There is no state with this name.
+  if (state.status === "signed_out") return "";
+  return state.status === "signed_in" ? state.user.id : state.status;
+}
+
+// The examples of the README.
+
+type Answer = { method: string; code: string } | { method: string; token: string };
+type Proof = { method: string; code: string } | { method: string; password: string };
+
+export async function api_7_the_example_for_a_challenge_is_correct(
+  askUser: (methods: string[]) => Promise<Answer>,
+): Promise<void> {
+  const first = await client.credentials.signIn({ email: "a", password: "b" });
+  let challenge = first.code === "ok" ? first.data.challenge : undefined;
+  while (challenge) {
+    const { id, methods, binding } = challenge;
+    const answer = await askUser(methods);
+    const next = await client.kernel.verifyChallenge(
+      { id, ...answer },
+      { challengeBinding: binding },
+    );
+    if (next.code === "ok") {
+      challenge = next.data.challenge;
+    } else if (next.code !== "invalid_credentials") {
+      break;
+    }
+  }
+}
+
+export async function ses_5_the_example_for_a_step_up_is_correct(
+  askUser: (methods: string[]) => Promise<Proof>,
+): Promise<void> {
+  let result = await client.kernel.listSessions();
+  if (result.code === "reauthentication_required") {
+    const answer = await askUser(result.problem.methods ?? []);
+    const proof = await client.kernel.reauthenticate(answer);
+    if (proof.code === "ok") {
+      result = await client.kernel.listSessions();
+    }
+  }
+}
