@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks the resources that a client names, in the sequence of their identifiers (OAP-11, STO-3).\n-- No batch can delete one of them before the transaction ends. An unknown resource has no row.\n-- Parameters: $1 the resources.\nSELECT id FROM pqauth_oauth_resources WHERE id = ANY($1::uuid[]) ORDER BY id FOR KEY SHARE\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_resources",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d711d6c3e3bf336f26a49ea873e2ec783625e536009d0e2282bb304ee719fc8e"
+}

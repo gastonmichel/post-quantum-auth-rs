@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes the scopes of a client (OAP-11). The batch then writes the new list.\n-- Parameters: $1 the client.\nDELETE FROM pqauth_oauth_client_scopes WHERE client_id = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6c532dde999275d58726c9eeea7242ef8dd6e30c5380e673bc7627015e60acb8"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes one scope of a client (OAP-11, STO-11).\n-- Parameters: ? the client, ? the scope.\nINSERT INTO pqauth_oauth_client_scopes (client_id, scope) VALUES (?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "aef4d5f8f1a6cde3606025c4ebb38629dfe898457c075e883f0d88d90be6c73f"
+}

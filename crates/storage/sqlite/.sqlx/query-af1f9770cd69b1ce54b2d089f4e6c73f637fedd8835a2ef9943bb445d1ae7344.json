@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes one scope of a resource (OAP-11, STO-11).\n-- Parameters: ? the resource, ? the scope.\nINSERT INTO pqauth_oauth_resource_scopes (resource_id, scope) VALUES (?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "af1f9770cd69b1ce54b2d089f4e6c73f637fedd8835a2ef9943bb445d1ae7344"
+}

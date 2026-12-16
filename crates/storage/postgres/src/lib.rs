@@ -35,6 +35,10 @@
 //!
 //! The cargo feature `admin` adds the SQL of the administrators in the same way: the
 //! `AdminStore` implementation and the migration namespace `admin`.
+//!
+//! The cargo feature `oauth-provider` adds the SQL of the clients and the resources of the OAuth
+//! provider in the same way: the `OAuthProviderStore` implementation and the migration
+//! namespace `oauth_provider`.
 #![cfg_attr(
     test,
     allow(
@@ -62,6 +66,8 @@ mod maintenance;
 mod migrate;
 #[cfg(feature = "oauth-client")]
 mod oauth_client;
+#[cfg(feature = "oauth-provider")]
+mod oauth_provider;
 #[cfg(feature = "organizations")]
 mod organizations;
 #[cfg(feature = "passwordless")]

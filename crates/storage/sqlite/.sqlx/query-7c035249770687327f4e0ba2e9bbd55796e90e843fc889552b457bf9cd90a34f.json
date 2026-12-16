@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the link of a client to one resource (OAP-11). It writes no row for an unknown resource.\n-- Parameters: ? the client, ? the resource.\nINSERT INTO pqauth_oauth_client_resources (client_id, resource_id)\nSELECT ?, id FROM pqauth_oauth_resources WHERE id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "7c035249770687327f4e0ba2e9bbd55796e90e843fc889552b457bf9cd90a34f"
+}

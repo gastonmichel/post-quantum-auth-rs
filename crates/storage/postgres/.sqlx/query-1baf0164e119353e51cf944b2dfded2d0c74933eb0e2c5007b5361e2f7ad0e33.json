@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes a resource if no resource has the identifier (OAP-11). The batch writes its scopes\n-- after it, in the same transaction.\n-- Parameters: $1 the resource, $2 the identifier, $3 the name, $4 the token format, $5 the token\n-- lifetime or null, $6 the time of creation, $7 the time of the last change.\nINSERT INTO pqauth_oauth_resources (\n    id, identifier, name, token_format, token_lifetime, created_at, updated_at\n)\nVALUES ($1, $2, $3, $4, $5, $6, $7)\nON CONFLICT (identifier) DO NOTHING\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1baf0164e119353e51cf944b2dfded2d0c74933eb0e2c5007b5361e2f7ad0e33"
+}

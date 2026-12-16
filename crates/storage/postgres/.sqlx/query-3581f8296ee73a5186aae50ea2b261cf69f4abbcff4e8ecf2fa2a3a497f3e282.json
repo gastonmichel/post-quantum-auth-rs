@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes the scopes of a resource, one row for each scope of the array (OAP-11, STO-11).\n-- Parameters: $1 the resource, $2 the scopes.\nINSERT INTO pqauth_oauth_resource_scopes (resource_id, scope)\nSELECT $1, scope FROM unnest($2::text[]) AS given (scope)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3581f8296ee73a5186aae50ea2b261cf69f4abbcff4e8ecf2fa2a3a497f3e282"
+}

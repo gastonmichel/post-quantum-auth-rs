@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks the row of a client (OAP-11, STO-3). The statements after the lock see each change that\n-- committed before.\n-- Parameters: $1 the client.\nSELECT id FROM pqauth_oauth_clients WHERE id = $1 FOR UPDATE\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "0a7e3b29edff80cd2313728f355f4574cca71444f993702f7cc7bb6f00374f2d"
+}

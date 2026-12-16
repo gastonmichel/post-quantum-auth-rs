@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Changes the values of a client (OAP-11). The batch locks the client and compares it first.\n-- The secret, the subject type and the time of creation do not change.\n-- Parameters: $1 the client, $2 the name, $3 the authentication method, $4 the authorization\n-- code grant, $5 the refresh grant, $6 the client credentials grant, $7 the consent policy,\n-- $8 the token format or null, $9 the token lifetime or null, $10 the time now.\nUPDATE pqauth_oauth_clients\nSET\n    name = $2,\n    auth_method = $3,\n    grant_authorization_code = $4,\n    grant_refresh_token = $5,\n    grant_client_credentials = $6,\n    consent_policy = $7,\n    token_format = $8,\n    token_lifetime = $9,\n    updated_at = $10\nWHERE id = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Text",
+        "Text",
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8d6ff5bf3363e1540478a81697efa9f79ae9a4b242fa8888b0f16c83b78c9ea3"
+}

@@ -1,0 +1,175 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Lists the clients with their lists, in the sequence of the identifiers (OAP-11, API-8). Each\n-- row has one entry of one list, and kind names the list. The rows of one client are together.\n-- The limit applies to the clients, not to the rows.\n-- Parameters: $1 the last identifier of the page before or null, $2 the maximum count of\n-- clients.\nSELECT\n    c.id, c.name, c.auth_method, c.grant_authorization_code, c.grant_refresh_token,\n    c.grant_client_credentials, c.consent_policy, c.subject_type, c.token_format,\n    c.token_lifetime, c.created_at, c.updated_at,\n    l.kind AS \"kind?\", l.value AS \"value?\"\nFROM (\n    SELECT * FROM pqauth_oauth_clients\n    WHERE $1::uuid IS NULL OR id > $1\n    ORDER BY id\n    LIMIT $2\n) AS c\nLEFT JOIN LATERAL (\n    SELECT u.kind, u.uri AS value FROM pqauth_oauth_client_uris AS u WHERE u.client_id = c.id\n    UNION ALL\n    SELECT 'scope', s.scope FROM pqauth_oauth_client_scopes AS s WHERE s.client_id = c.id\n    UNION ALL\n    SELECT 'resource', r.resource_id::text\n    FROM pqauth_oauth_client_resources AS r WHERE r.client_id = c.id\n) AS l ON true\nORDER BY c.id, l.kind, l.value COLLATE \"C\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "auth_method",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "auth_method"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "grant_authorization_code",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "grant_authorization_code"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "grant_refresh_token",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "grant_refresh_token"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "grant_client_credentials",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "grant_client_credentials"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "consent_policy",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "consent_policy"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "subject_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "subject_type"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "token_format",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "token_format"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "token_lifetime",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "token_lifetime"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_clients",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "kind?",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 13,
+        "name": "value?",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "f7f0a853aa23470d663e03ef991dba1874a74b0618cd5ad9b9f7ba007eedf567"
+}

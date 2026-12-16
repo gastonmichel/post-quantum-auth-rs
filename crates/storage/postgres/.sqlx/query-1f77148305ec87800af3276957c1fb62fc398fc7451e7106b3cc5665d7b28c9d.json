@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Replaces the digest of the secret of a confidential client (OAP-11). It writes nothing if the\n-- last change of the client is not the change that the feature read (ARC-6).\n-- Parameters: $1 the client, $2 the time of the last change that the feature read, $3 the new\n-- digest, $4 the time now.\nUPDATE pqauth_oauth_clients\nSET secret_digest = $3, updated_at = $4\nWHERE id = $1 AND updated_at = $2 AND auth_method <> 'none'\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Bytea",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1f77148305ec87800af3276957c1fb62fc398fc7451e7106b3cc5665d7b28c9d"
+}

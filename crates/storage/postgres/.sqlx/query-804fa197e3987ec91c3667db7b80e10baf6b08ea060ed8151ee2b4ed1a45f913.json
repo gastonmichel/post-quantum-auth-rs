@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Examines if a digest is the digest of the secret of a client (OAP-11, CRY-5).\n-- Parameters: $1 the client, $2 the digest.\nSELECT EXISTS (\n    SELECT 1 FROM pqauth_oauth_clients WHERE id = $1 AND secret_digest = $2\n) AS \"exists!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "804fa197e3987ec91c3667db7b80e10baf6b08ea060ed8151ee2b4ed1a45f913"
+}
