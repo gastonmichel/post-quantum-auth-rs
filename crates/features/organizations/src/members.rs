@@ -179,7 +179,7 @@ impl Service {
     }
 
     /// Gives the new roles in alphabetical sequence, one time each (ACC-1, ORG-4).
-    fn checked_roles(&self, asked: &[String]) -> Result<Vec<String>, AuthError> {
+    pub(crate) fn checked_roles(&self, asked: &[String]) -> Result<Vec<String>, AuthError> {
         if asked.is_empty() {
             return Err(invalid("roles", "required"));
         }

@@ -51,6 +51,8 @@ mod counters;
 mod credentials;
 mod devices;
 mod error;
+#[cfg(feature = "organizations")]
+mod invitations;
 mod maintenance;
 mod migrate;
 #[cfg(feature = "oauth-client")]

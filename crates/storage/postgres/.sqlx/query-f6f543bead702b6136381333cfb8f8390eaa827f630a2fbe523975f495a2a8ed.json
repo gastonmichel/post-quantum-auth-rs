@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes a new pending invitation (ORG-3). The batch then writes the roles.\n-- Parameters: $1 the identifier, $2 the organization, $3 the lowercase form of the address, $4 the\n-- inviter, $5 the digest of the token, $6 the time of creation, $7 the expiry time.\nINSERT INTO pqauth_invitations (\n    id, organization_id, email_normalized, inviter_id, token_digest, status, created_at,\n    expires_at\n)\nVALUES ($1, $2, $3, $4, $5, 'pending', $6, $7)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Bytea",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f6f543bead702b6136381333cfb8f8390eaa827f630a2fbe523975f495a2a8ed"
+}

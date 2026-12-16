@@ -81,7 +81,7 @@ fn members(rows: Vec<MemberRow>) -> Result<Vec<StoredMember>, StoreError> {
 
 /// Gives `true` if the organization is active and each user of `expected` is a member with
 /// exactly the roles that the feature examined (ORG-4).
-async fn has_roles(
+pub(crate) async fn has_roles(
     transaction: &mut SqliteConnection,
     organization: OrganizationId,
     expected: &[(UserId, &[String])],
@@ -103,7 +103,19 @@ async fn has_roles(
     Ok(true)
 }
 
-async fn insert_roles(
+/// Adds one owner to the count of an organization (ORG-4).
+pub(crate) async fn add_one_owner(
+    transaction: &mut SqliteConnection,
+    organization: &str,
+) -> Result<(), StoreError> {
+    sqlx::query_file!("sql/organizations/owner_count_increase.sql", organization)
+        .execute(transaction)
+        .await
+        .map_err(|e| store_error(&e))?;
+    Ok(())
+}
+
+pub(crate) async fn insert_roles(
     transaction: &mut SqliteConnection,
     organization: OrganizationId,
     user: UserId,
@@ -123,7 +135,7 @@ async fn insert_roles(
     Ok(())
 }
 
-async fn commit(transaction: Transaction<'static, Sqlite>) -> Result<(), StoreError> {
+pub(crate) async fn commit(transaction: Transaction<'static, Sqlite>) -> Result<(), StoreError> {
     transaction.commit().await.map_err(|e| store_error(&e))
 }
 
@@ -373,10 +385,7 @@ impl OrganizationStore for SqliteStore {
             match update.owner_change() {
                 0 => {}
                 1.. => {
-                    sqlx::query_file!("sql/organizations/owner_count_increase.sql", organization)
-                        .execute(&mut *transaction)
-                        .await
-                        .map_err(|e| store_error(&e))?;
+                    add_one_owner(&mut transaction, &organization).await?;
                 }
                 ..0 => {
                     let decreased = sqlx::query_file!(
@@ -510,6 +519,8 @@ impl OrganizationStore for SqliteStore {
                 ("pqauth_memberships", row.memberships),
                 ("pqauth_membership_roles", row.membership_roles),
                 ("pqauth_session_organizations", row.session_organizations),
+                ("pqauth_invitations", row.invitations),
+                ("pqauth_invitation_roles", row.invitation_roles),
                 #[cfg(feature = "api-keys")]
                 ("pqauth_api_keys", api_keys),
                 #[cfg(feature = "api-keys")]

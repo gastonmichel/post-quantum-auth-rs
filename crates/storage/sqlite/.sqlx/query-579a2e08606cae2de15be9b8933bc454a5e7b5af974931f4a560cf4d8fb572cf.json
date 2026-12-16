@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes a new pending invitation (ORG-3). The batch then writes the roles.\n-- Parameters: ? the identifier, ? the organization, ? the lowercase form of the address, ? the\n-- inviter, ? the digest of the token, ? the time of creation, ? the expiry time.\nINSERT INTO pqauth_invitations (\n    id, organization_id, email_normalized, inviter_id, token_digest, status, created_at,\n    expires_at\n)\nVALUES (?, ?, ?, ?, ?, 'pending', ?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "579a2e08606cae2de15be9b8933bc454a5e7b5af974931f4a560cf4d8fb572cf"
+}

@@ -25,6 +25,7 @@ use pqauth_types::{
 };
 
 mod api_keys;
+mod invitations;
 mod oauth_client;
 mod organizations;
 mod passwordless;
@@ -102,6 +103,8 @@ struct State {
     organizations: BTreeMap<pqauth_types::OrganizationId, organizations::OrganizationRow>,
     /// The memberships with their roles (ORG-1).
     members: BTreeMap<(pqauth_types::OrganizationId, UserId), organizations::MemberRow>,
+    /// The invitations with their roles (ORG-3).
+    invitations: BTreeMap<pqauth_types::InvitationId, invitations::InvitationRow>,
     /// The preferred organization of each session (ORG-2). A row with a session that does not
     /// exist is not used, as a row of `handoffs`.
     session_organizations: BTreeMap<SessionId, pqauth_types::OrganizationId>,
@@ -157,6 +160,7 @@ impl State {
         self.users.remove(&user);
         self.clear_key_creator(user);
         self.delete_memberships_of(user);
+        self.clear_inviter(user);
         self.sessions.retain(|_, row| row.session.user_id != user);
         self.challenges
             .retain(|_, challenge| challenge.user_id != Some(user));
@@ -669,6 +673,9 @@ impl UserStore for MemoryStore {
             ("pqauth_memberships", count(members)),
             ("pqauth_membership_roles", count(member_roles)),
             ("pqauth_session_organizations", count(session_organizations)),
+            // The purge keeps the invitations of the user, with no inviter (ORG-3).
+            ("pqauth_invitations", 0),
+            ("pqauth_invitation_roles", 0),
         ];
         ready(Ok(Some(
             rows.map(|(table, rows)| TableRows { table, rows }).to_vec(),

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use pqauth_core::contracts::Contracts;
-use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
+use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Effects, Operation, OperationId};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
@@ -13,14 +13,17 @@ use serde::de::DeserializeOwned;
 
 use crate::api::{DELETE, PLAN_PURGE, PREFERRED, PURGE, RESTORE};
 use crate::config::OrganizationsConfig;
+use crate::invitations::ExpiredInvitations;
 use crate::organizations::Service;
 use crate::store::OrganizationStore;
 use crate::support::internal;
 use crate::types::{
-    ChangeMemberInput, ChangeOrganizationInput, CreateOrganizationInput, ListInput, MemberCount,
-    MemberInput, MemberList, MemberListInput, MemberOutput, OrganizationInput, OrganizationList,
-    OrganizationOutput, PermissionsInput, PermissionsOutput, PreferredOrganizationInput,
-    SlugCheckInput, SlugCheckOutput,
+    AnswerInvitationInput, ChangeMemberInput, ChangeOrganizationInput, CreateInvitationInput,
+    CreateOrganizationInput, InvitationInput, InvitationList, InvitationListInput,
+    InvitationOutput, ListInput, MemberCount, MemberInput, MemberList, MemberListInput,
+    MemberOutput, OrganizationInput, OrganizationList, OrganizationOutput, PermissionsInput,
+    PermissionsOutput, PreferredOrganizationInput, ReceivedInvitationList, SlugCheckInput,
+    SlugCheckOutput,
 };
 
 /// The organizations feature (ORG-1, ORG-2, ORG-4).
@@ -116,9 +119,38 @@ operation! {
     ClearPreferredOrganization = "organizations.prefer_none": () => ()
 }
 
+operation! {
+    /// The operation of `POST /v1/organizations/{org}/invitations`.
+    CreateInvitation = "organizations.create_invitation": CreateInvitationInput => InvitationOutput
+}
+operation! {
+    /// The operation of `GET /v1/organizations/{org}/invitations`.
+    ListInvitations = "organizations.list_invitations": InvitationListInput => InvitationList
+}
+operation! {
+    /// The operation of `GET /v1/organizations/{org}/invitations/{id}`.
+    GetInvitation = "organizations.get_invitation": InvitationInput => InvitationOutput
+}
+operation! {
+    /// The operation of `DELETE /v1/organizations/{org}/invitations/{id}`.
+    CancelInvitation = "organizations.cancel_invitation": InvitationInput => ()
+}
+operation! {
+    /// The operation of `GET /v1/invitations`.
+    ListReceivedInvitations = "organizations.list_received_invitations": ListInput => ReceivedInvitationList
+}
+operation! {
+    /// The operation of `POST /v1/invitations/accept`.
+    AcceptInvitation = "organizations.accept_invitation": AnswerInvitationInput => OrganizationOutput
+}
+operation! {
+    /// The operation of `POST /v1/invitations/reject`.
+    RejectInvitation = "organizations.reject_invitation": AnswerInvitationInput => ()
+}
+
 /// A route with a fixed name comes before a route with a parameter at the same place, because
 /// the first route that agrees gets the request.
-static ROUTES: [Route; 15] = [
+static ROUTES: [Route; 22] = [
     Route {
         method: Method::Post,
         path: "/v1/organizations",
@@ -384,6 +416,141 @@ static ROUTES: [Route; 15] = [
             )
         },
     },
+    Route {
+        method: Method::Post,
+        path: "/v1/organizations/{org}/invitations",
+        operation: CreateInvitation::ID,
+        input: InputSource::Json,
+        requires: Requirement::Session,
+        rate_class: RateClass::Send,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<CreateInvitation>(
+                "Invites a person to the organization and sends a message to the address. The caller must have invitation:create and each permission of the roles. Only an owner can invite an owner, and with a fresh session. The invitation replaces the pending invitation to the same address.",
+                &[
+                    ErrorCode::MalformedRequest,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::ReauthenticationRequired,
+                    ErrorCode::NotFound,
+                    ErrorCode::AlreadyExists,
+                    ErrorCode::Conflict,
+                    ErrorCode::Unavailable,
+                ],
+            )
+        },
+    },
+    Route {
+        method: Method::Get,
+        path: "/v1/organizations/{org}/invitations",
+        operation: ListInvitations::ID,
+        input: InputSource::Query,
+        requires: Requirement::Session,
+        rate_class: RateClass::Default,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<ListInvitations>(
+                "Lists the invitations of the organization with each state. The caller must have invitation:read.",
+                &[
+                    ErrorCode::MalformedRequest,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::NotFound,
+                ],
+            )
+        },
+    },
+    Route {
+        method: Method::Get,
+        path: "/v1/organizations/{org}/invitations/{id}",
+        operation: GetInvitation::ID,
+        input: InputSource::Path,
+        requires: Requirement::Session,
+        rate_class: RateClass::Default,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<GetInvitation>(
+                "Gives one invitation. The caller must have invitation:read.",
+                &[ErrorCode::MalformedRequest, ErrorCode::NotFound],
+            )
+        },
+    },
+    Route {
+        method: Method::Delete,
+        path: "/v1/organizations/{org}/invitations/{id}",
+        operation: CancelInvitation::ID,
+        input: InputSource::Path,
+        requires: Requirement::Session,
+        rate_class: RateClass::Default,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<CancelInvitation>(
+                "Cancels a pending invitation. The caller must have invitation:cancel.",
+                &[
+                    ErrorCode::MalformedRequest,
+                    ErrorCode::NotFound,
+                    ErrorCode::Conflict,
+                ],
+            )
+        },
+    },
+    Route {
+        method: Method::Get,
+        path: "/v1/invitations",
+        operation: ListReceivedInvitations::ID,
+        input: InputSource::Query,
+        requires: Requirement::Session,
+        rate_class: RateClass::Default,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<ListReceivedInvitations>(
+                "Lists the open invitations to the verified address of the caller.",
+                &[ErrorCode::ValidationFailed],
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/invitations/accept",
+        operation: AcceptInvitation::ID,
+        input: InputSource::Json,
+        requires: Requirement::Session,
+        rate_class: RateClass::Token,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<AcceptInvitation>(
+                "Accepts an invitation with the token of the link or with the identifier. The verified address of the caller must be the invited address. Gives the organization.",
+                &[
+                    ErrorCode::MalformedRequest,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::InvalidToken,
+                    ErrorCode::EmailNotVerified,
+                    ErrorCode::NotFound,
+                    ErrorCode::AlreadyExists,
+                    ErrorCode::Conflict,
+                ],
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/invitations/reject",
+        operation: RejectInvitation::ID,
+        input: InputSource::Json,
+        requires: Requirement::Session,
+        rate_class: RateClass::Token,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<RejectInvitation>(
+                "Rejects an invitation with the token of the link or with the identifier. The verified address of the caller must be the invited address.",
+                &[
+                    ErrorCode::MalformedRequest,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::InvalidToken,
+                    ErrorCode::EmailNotVerified,
+                    ErrorCode::NotFound,
+                ],
+            )
+        },
+    },
 ];
 
 impl Feature for OrganizationsFeature {
@@ -399,6 +566,7 @@ impl Feature for OrganizationsFeature {
         let service = Arc::new(self.service.clone());
         reg.session_enricher(service.clone());
         reg.maintenance_task(service.clone());
+        reg.maintenance_task(Arc::new(ExpiredInvitations(self.service.clone())));
         // AKY-3: the policy of the kind `organization`.
         reg.key_owner_policy(service);
     }
@@ -410,6 +578,11 @@ impl Feature for OrganizationsFeature {
         input: RawInput<'a>,
     ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
         Box::pin(self.run(cx, op, input))
+    }
+
+    // ORG-3: the message of an invitation.
+    fn required_ports(&self) -> &'static [RequiredPort] {
+        &[RequiredPort::Mailer]
     }
 
     fn config_problems(&self) -> Vec<ConfigProblem> {
@@ -453,6 +626,15 @@ impl OrganizationsFeature {
             CheckPermissions::ID => reply(&service.check_permissions(cx, &decode(input)?).await?),
             SetPreferredOrganization::ID => reply(&service.prefer(cx, &decode(input)?).await?),
             ClearPreferredOrganization::ID => reply(&service.prefer_none(cx).await?),
+            CreateInvitation::ID => reply(&service.invite(cx, &decode(input)?).await?),
+            ListInvitations::ID => reply(&service.list_invitations(cx, &decode(input)?).await?),
+            GetInvitation::ID => reply(&service.get_invitation(cx, &decode(input)?).await?),
+            CancelInvitation::ID => reply(&service.cancel_invitation(cx, &decode(input)?).await?),
+            ListReceivedInvitations::ID => {
+                reply(&service.list_received(cx, &decode(input)?).await?)
+            }
+            AcceptInvitation::ID => reply(&service.accept(cx, &decode(input)?).await?),
+            RejectInvitation::ID => reply(&service.reject(cx, &decode(input)?).await?),
             // No route has these operations. Only the server-side functions call them.
             DELETE if cx.is_system() => {
                 let id = decode(input)?;

@@ -23,6 +23,8 @@ mod handoff;
 mod maintenance;
 mod migrations;
 // The scenarios of the passwordless feature run only with that feature (STO-2).
+#[cfg(feature = "organizations")]
+mod invitations;
 #[cfg(feature = "oauth-client")]
 mod oauth_client_scenarios;
 #[cfg(feature = "organizations")]

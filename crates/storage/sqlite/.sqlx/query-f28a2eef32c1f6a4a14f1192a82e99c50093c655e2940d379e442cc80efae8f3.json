@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the rows that a purge of a deleted organization removes, in each table of this\n-- feature (STO-14, STO-19). The feature of the API keys counts its own tables (STO-2).\n-- This statement reads a deleted organization. Thus it is in the list of exceptions.\n-- Parameters: ? the organization.\n-- Returns one row, or no row if no deleted organization exists.\nSELECT\n    (SELECT count(*) FROM pqauth_organizations AS o WHERE o.id = pr.id) AS \"organizations!: i64\",\n    (\n        SELECT count(*) FROM pqauth_memberships AS m WHERE m.organization_id = pr.id\n    ) AS \"memberships!: i64\",\n    (\n        SELECT count(*) FROM pqauth_membership_roles AS r WHERE r.organization_id = pr.id\n    ) AS \"membership_roles!: i64\",\n    (\n        SELECT count(*) FROM pqauth_session_organizations AS s WHERE s.organization_id = pr.id\n    ) AS \"session_organizations!: i64\",\n    (\n        SELECT count(*) FROM pqauth_invitations AS i WHERE i.organization_id = pr.id\n    ) AS \"invitations!: i64\",\n    (\n        SELECT count(*) FROM pqauth_invitation_roles AS r\n        JOIN pqauth_invitations AS i ON i.id = r.invitation_id\n        WHERE i.organization_id = pr.id\n    ) AS \"invitation_roles!: i64\"\nFROM pqauth_principals AS pr\nWHERE pr.id = ? AND pr.kind = 'organization' AND pr.deleted_at IS NOT NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "organizations!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "memberships!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "membership_roles!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "session_organizations!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "invitations!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "invitation_roles!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f28a2eef32c1f6a4a14f1192a82e99c50093c655e2940d379e442cc80efae8f3"
+}

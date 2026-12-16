@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Lists the invitations of an active organization with each state and their roles, in the\n-- sequence of the identifiers (ORG-3, API-8). Each row has one role. The limit applies to the\n-- invitations, not to the rows.\n-- Parameters: ? the organization, ? the last invitation of the page before, or an empty text, ?\n-- the maximum count of invitations.\nSELECT\n    page.id, page.organization_id, page.email_normalized, page.inviter_id, page.status,\n    page.created_at, page.expires_at, r.role AS \"role?\"\nFROM (\n    SELECT\n        i.id, i.organization_id, i.email_normalized, i.inviter_id, i.status, i.created_at,\n        i.expires_at\n    FROM pqauth_invitations AS i\n    JOIN pqauth_principals AS op ON op.id = i.organization_id\n    WHERE i.organization_id = ? AND i.id > ? AND op.deleted_at IS NULL\n    ORDER BY i.id\n    LIMIT ?\n) AS page\nLEFT JOIN pqauth_invitation_roles AS r ON r.invitation_id = page.id\nORDER BY page.id, r.role\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_invitations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "organization_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_invitations",
+            "name": "organization_id"
+          }
+        }
+      },
+      {
+        "name": "email_normalized",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_invitations",
+            "name": "email_normalized"
+          }
+        }
+      },
+      {
+        "name": "inviter_id",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_invitations",
+            "name": "inviter_id"
+          }
+        }
+      },
+      {
+        "name": "status",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_invitations",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_invitations",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "expires_at",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_invitations",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "name": "role?",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_invitation_roles",
+            "name": "role"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "6840ddee8dfdd54290ca73c465acf948a40bc1f989dcc4406ce37803ccb73ba2"
+}

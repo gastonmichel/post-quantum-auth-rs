@@ -1,5 +1,5 @@
--- The tables of the organizations: the organizations, the members and their roles, and the
--- preferred organization of a session (ORG-1, ORG-2, ORG-4, STO-11).
+-- The tables of the organizations: the organizations, the members and their roles, the
+-- preferred organization of a session, and the invitations (ORG-1, ORG-2, ORG-3, ORG-4, STO-11).
 -- Each table is STRICT (STO-13).
 -- Each foreign key names its delete action, and each foreign key column has an index
 -- (STO-14).
@@ -57,3 +57,37 @@ CREATE TABLE pqauth_session_organizations (
 
 CREATE INDEX pqauth_session_organizations_organization_id
     ON pqauth_session_organizations (organization_id);
+
+-- One row for each invitation (ORG-3). The store has only the digest of the token (CRY-5). The
+-- expiry is not a state. inviter_id is null after the purge of the inviter, and the invitation
+-- then does not operate.
+CREATE TABLE pqauth_invitations (
+    id TEXT PRIMARY KEY CHECK (length(id) = 36),
+    organization_id TEXT NOT NULL REFERENCES pqauth_organizations (id) ON DELETE CASCADE,
+    email_normalized TEXT NOT NULL CHECK (email_normalized <> ''),
+    inviter_id TEXT REFERENCES pqauth_users (id) ON DELETE SET NULL,
+    token_digest BLOB NOT NULL UNIQUE CHECK (length(token_digest) = 32),
+    status TEXT NOT NULL CHECK (status IN ('pending', 'accepted', 'rejected', 'canceled')),
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+) STRICT;
+
+-- One pending invitation for each organization and address.
+CREATE UNIQUE INDEX pqauth_invitations_pending
+    ON pqauth_invitations (organization_id, email_normalized) WHERE status = 'pending';
+-- The pages of the list of an organization use this sequence (API-8).
+CREATE INDEX pqauth_invitations_position ON pqauth_invitations (organization_id, id);
+CREATE INDEX pqauth_invitations_inviter_id ON pqauth_invitations (inviter_id);
+-- The pages of the invitations to an address use this sequence (API-8).
+CREATE INDEX pqauth_invitations_email
+    ON pqauth_invitations (email_normalized, id) WHERE status = 'pending';
+-- The maintenance call uses this sequence (STO-9).
+CREATE INDEX pqauth_invitations_expires_at ON pqauth_invitations (expires_at);
+
+-- The roles of an invitation, one row for each role (STO-11, ACC-1). The primary key starts with
+-- the column of the foreign key. Thus it is also its index.
+CREATE TABLE pqauth_invitation_roles (
+    invitation_id TEXT NOT NULL REFERENCES pqauth_invitations (id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role <> ''),
+    PRIMARY KEY (invitation_id, role)
+) STRICT;

@@ -2,10 +2,11 @@
 
 use pqauth_core::describe::{Describe, Schema};
 use pqauth_core::described;
-use pqauth_types::{OrganizationId, Timestamp, UserId};
+use pqauth_types::{InvitationId, OrganizationId, Timestamp, UserId};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::store::{Membership, StoredMember};
+use crate::store::{InvitationStatus, Membership, OpenInvitation, StoredInvitation, StoredMember};
+use crate::support::SecretText;
 
 /// A field of a change that the client can omit. The value cannot be null.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -306,5 +307,176 @@ described! {
     pub struct MemberCount {
         /// The count.
         pub count: u64,
+    }
+}
+
+described! {
+    /// The input of `POST /v1/organizations/{org}/invitations` (ORG-3).
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct CreateInvitationInput {
+        /// The identifier of the organization.
+        pub org: String,
+        /// The address of the person.
+        pub email: String,
+        /// The roles that the person gets. One role is the minimum.
+        pub roles: Vec<String>,
+    }
+}
+
+described! {
+    /// The path and the query of `GET /v1/organizations/{org}/invitations` (ORG-3, API-8).
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct InvitationListInput {
+        /// The identifier of the organization.
+        pub org: String,
+        /// The maximum count of items: 1 to 200. The default is 50.
+        #[serde(default)]
+        pub limit: Option<Limit>,
+        /// The `next_cursor` of the page before.
+        #[serde(default)]
+        pub cursor: Option<String>,
+    }
+}
+
+described! {
+    /// The path of one invitation of an organization (ORG-3).
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct InvitationInput {
+        /// The identifier of the organization.
+        pub org: String,
+        /// The identifier of the invitation.
+        pub id: String,
+    }
+}
+
+described! {
+    /// The input of `POST /v1/invitations/accept` and `POST /v1/invitations/reject` (ORG-3). It
+    /// has exactly one of the two fields.
+    #[derive(Debug, Deserialize)]
+    pub struct AnswerInvitationInput {
+        /// The `pqc_` token of the link.
+        #[serde(default)]
+        pub token: Option<SecretText>,
+        /// The identifier of the invitation.
+        #[serde(default)]
+        pub id: Option<String>,
+    }
+}
+
+described! {
+    /// An invitation in a response to a member (ORG-3). It never has the token.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+    pub struct InvitationOutput {
+        /// The identifier.
+        pub id: InvitationId,
+        /// The invited address in its lowercase form.
+        pub email: String,
+        /// The roles, in alphabetical sequence.
+        pub roles: Vec<String>,
+        /// The state: `pending`, `accepted`, `rejected` or `canceled`.
+        pub status: InvitationStatus,
+        /// `true` for a pending invitation after its expiry time.
+        pub expired: bool,
+        /// The member who invited the person. The field is absent after the purge of that user.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub inviter_id: Option<UserId>,
+        /// The time of creation.
+        pub created_at: Timestamp,
+        /// The expiry time.
+        pub expires_at: Timestamp,
+    }
+}
+
+impl InvitationOutput {
+    pub(crate) fn new(invitation: StoredInvitation, now: Timestamp) -> Self {
+        Self {
+            id: invitation.id,
+            email: invitation.email.as_str().to_owned(),
+            roles: invitation.roles,
+            status: invitation.status,
+            expired: invitation.status == InvitationStatus::Pending && invitation.expires_at <= now,
+            inviter_id: invitation.inviter_id,
+            created_at: invitation.created_at,
+            expires_at: invitation.expires_at,
+        }
+    }
+}
+
+described! {
+    /// One page of the invitations of an organization (ORG-3, API-8).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+    pub struct InvitationList {
+        /// The invitations, from the oldest to the newest.
+        pub items: Vec<InvitationOutput>,
+        /// The cursor of the next page, if there is one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub next_cursor: Option<String>,
+    }
+}
+
+described! {
+    /// The organization of an invitation in a response to the invited person (ORG-3).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+    pub struct InvitingOrganization {
+        /// The identifier.
+        pub id: OrganizationId,
+        /// The name.
+        pub name: String,
+        /// The slug.
+        pub slug: String,
+        /// The address of the logo.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub logo_url: Option<String>,
+    }
+}
+
+described! {
+    /// An open invitation in a response to the invited person (ORG-3).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+    pub struct ReceivedInvitation {
+        /// The identifier.
+        pub id: InvitationId,
+        /// The organization.
+        pub organization: InvitingOrganization,
+        /// The roles, in alphabetical sequence.
+        pub roles: Vec<String>,
+        /// The display name of the inviter.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub inviter_name: Option<String>,
+        /// The time of creation.
+        pub created_at: Timestamp,
+        /// The expiry time.
+        pub expires_at: Timestamp,
+    }
+}
+
+impl From<OpenInvitation> for ReceivedInvitation {
+    fn from(open: OpenInvitation) -> Self {
+        Self {
+            id: open.id,
+            organization: InvitingOrganization {
+                id: open.organization.id,
+                name: open.organization.name,
+                slug: open.organization.slug,
+                logo_url: open.organization.logo_url,
+            },
+            roles: open.roles,
+            inviter_name: open.inviter_name,
+            created_at: open.created_at,
+            expires_at: open.expires_at,
+        }
+    }
+}
+
+described! {
+    /// One page of the invitations to the caller (ORG-3, API-8).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+    pub struct ReceivedInvitationList {
+        /// The open invitations, from the oldest to the newest. A page can have fewer items than
+        /// the limit, also if there is a next page.
+        pub items: Vec<ReceivedInvitation>,
+        /// The cursor of the next page, if there is one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub next_cursor: Option<String>,
     }
 }

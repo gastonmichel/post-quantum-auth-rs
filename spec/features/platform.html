@@ -73,6 +73,7 @@
   <ul>
     <li>Organizations: <code>organization_created</code>, <code>organization_changed</code>, <code>organization_deleted</code>, <code>organization_restored</code> and <code>organization_purged</code>.</li>
     <li>Members: <code>member_added</code>, <code>member_removed</code> and <code>member_roles_changed</code>.</li>
+    <li>Invitations (<a href="organizations.html#ORG-3">ORG-3</a>): <code>invitation_created</code>, <code>invitation_canceled</code>, <code>invitation_accepted</code> and <code>invitation_rejected</code>. The organization is the subject, and the event has the identifier of the invitation. An acceptance also emits <code>member_added</code>.</li>
     <li>Consent: <code>consent_granted</code> and <code>consent_revoked</code>. The payload has the client and the scopes.</li>
     <li>OAuth clients: <code>oauth_client_created</code>, <code>oauth_client_changed</code> and <code>oauth_client_deleted</code>. A new client secret is a change.</li>
   </ul>

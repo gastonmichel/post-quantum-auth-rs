@@ -175,6 +175,8 @@ pub async fn sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user
                 "pqauth_memberships",
                 "pqauth_membership_roles",
                 "pqauth_session_organizations",
+                "pqauth_invitations",
+                "pqauth_invitation_roles",
             ]
             .contains(&rows.table)
         })

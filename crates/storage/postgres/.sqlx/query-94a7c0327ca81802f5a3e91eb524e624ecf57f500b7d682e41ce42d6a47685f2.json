@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Cancels a pending invitation (ORG-3). It changes no row for a different state.\n-- Parameters: $1 the organization, $2 the invitation.\nUPDATE pqauth_invitations SET status = 'canceled'\nWHERE organization_id = $1 AND id = $2 AND status = 'pending'\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "94a7c0327ca81802f5a3e91eb524e624ecf57f500b7d682e41ce42d6a47685f2"
+}

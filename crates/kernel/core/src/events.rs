@@ -10,7 +10,7 @@ use core::net::IpAddr;
 use core::task::Poll;
 use core::time::Duration;
 
-use pqauth_types::{ApiKeyId, ChallengeId, SessionId, Timestamp, UserId};
+use pqauth_types::{ApiKeyId, ChallengeId, InvitationId, SessionId, Timestamp, UserId};
 use serde::Serialize;
 
 use crate::bearer::Bearer;
@@ -161,6 +161,22 @@ pub enum EventKind {
     MemberRemoved(MemberChange),
     /// The roles of a member changed (ORG-4).
     MemberRolesChanged(MemberChange),
+    /// A member invited a person to an organization (ORG-3). The event never has the address
+    /// or the token.
+    InvitationCreated(InvitationChange),
+    /// A member canceled an invitation, or a new invitation replaced it (ORG-3).
+    InvitationCanceled(InvitationChange),
+    /// The invited person accepted an invitation (ORG-3). pqauth also emits `MemberAdded`.
+    InvitationAccepted(InvitationChange),
+    /// The invited person rejected an invitation (ORG-3).
+    InvitationRejected(InvitationChange),
+}
+
+/// The invitation of an event (ORG-3). The organization is the subject of the event (PLT-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct InvitationChange {
+    /// The identifier of the invitation.
+    pub invitation_id: InvitationId,
 }
 
 /// The member of an event (ORG-1). The organization is the subject of the event (PLT-2).

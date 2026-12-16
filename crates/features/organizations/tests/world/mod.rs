@@ -2,6 +2,8 @@
 //! HTTP service, and clients with a session.
 #![allow(dead_code, unreachable_pub)]
 
+use core::cell::Cell;
+use core::net::IpAddr;
 use core::time::Duration;
 use std::sync::{Arc, Mutex};
 
@@ -19,14 +21,15 @@ use pqauth_core::{Auth, AuthBuilder, BaseUrl, WithStore};
 use pqauth_crypto::token::{self, TokenKind};
 use pqauth_http::{AuthService, Buffered, ClientAddressSource, PeerAddress};
 use pqauth_organizations::store::{
-    Authority, Created, MemberPosition, MemberUpdate, Membership, OrganizationChanges,
-    OrganizationStore, StoredMember, StoredOrganization, Written,
+    Acceptance, Answered, Authority, Created, InvitationKey, InvitationStore, Invited,
+    MemberPosition, MemberUpdate, Membership, NewInvitation, OpenInvitation, OrganizationChanges,
+    OrganizationStore, StoredInvitation, StoredMember, StoredOrganization, Written,
 };
 use pqauth_organizations::{OrganizationsConfig, OrganizationsFeature};
 use pqauth_testkit::{
     FakeEntropy, MemoryEventSink, MemoryStore, TestPorts, fixtures, now_or_never,
 };
-use pqauth_types::{Email, OrganizationId, SessionId, Timestamp, UserId};
+use pqauth_types::{Email, InvitationId, OrganizationId, SessionId, Timestamp, UserId};
 use serde_json::{Value, json};
 
 pub type Builder = AuthBuilder<BaseUrl, WithStore<MemoryStore>>;
@@ -168,11 +171,77 @@ impl OrganizationStore for Racing {
     }
 }
 
+impl InvitationStore for Racing {
+    fn create_invitation<'a>(&'a self, new: &'a NewInvitation<'a>) -> Stored<'a, Invited> {
+        self.run_change();
+        self.store.create_invitation(new)
+    }
+    fn list_invitations(
+        &self,
+        organization: OrganizationId,
+        after: Option<InvitationId>,
+        limit: u32,
+    ) -> Stored<'_, Vec<StoredInvitation>> {
+        self.store.list_invitations(organization, after, limit)
+    }
+    fn find_invitation(
+        &self,
+        organization: OrganizationId,
+        invitation: InvitationId,
+    ) -> Stored<'_, Option<StoredInvitation>> {
+        self.store.find_invitation(organization, invitation)
+    }
+    fn cancel_invitation<'a>(
+        &'a self,
+        organization: OrganizationId,
+        invitation: InvitationId,
+        authority: Authority<'a>,
+    ) -> Stored<'a, Answered> {
+        self.run_change();
+        self.store
+            .cancel_invitation(organization, invitation, authority)
+    }
+    fn find_open_invitation<'a>(
+        &'a self,
+        key: InvitationKey<'a>,
+        now: Timestamp,
+    ) -> Stored<'a, Option<OpenInvitation>> {
+        self.store.find_open_invitation(key, now)
+    }
+    fn list_open_invitations<'a>(
+        &'a self,
+        email: &'a Email,
+        now: Timestamp,
+        after: Option<InvitationId>,
+        limit: u32,
+    ) -> Stored<'a, Vec<OpenInvitation>> {
+        self.store.list_open_invitations(email, now, after, limit)
+    }
+    fn accept_invitation<'a>(&'a self, acceptance: &'a Acceptance<'a>) -> Stored<'a, Answered> {
+        self.run_change();
+        self.store.accept_invitation(acceptance)
+    }
+    fn reject_invitation(
+        &self,
+        invitation: InvitationId,
+        user: UserId,
+        now: Timestamp,
+    ) -> Stored<'_, bool> {
+        self.run_change();
+        self.store.reject_invitation(invitation, user, now)
+    }
+    fn delete_expired_invitations(&self, before: Timestamp, limit: u32) -> Stored<'_, u64> {
+        self.store.delete_expired_invitations(before, limit)
+    }
+}
+
 pub struct World {
     pub ports: TestPorts,
     pub auth: Auth,
     pub service: AuthService,
     pub events: MemoryEventSink,
+    /// The client address of each request.
+    pub address: Cell<IpAddr>,
     racing: Racing,
 }
 
@@ -216,6 +285,7 @@ impl World {
             auth,
             service,
             events,
+            address: Cell::new("192.0.2.10".parse().unwrap()),
             racing,
         }
     }
@@ -316,7 +386,7 @@ impl World {
     pub fn send(&self, mut request: Request<Buffered>) -> Response<Buffered> {
         request
             .extensions_mut()
-            .insert(PeerAddress("192.0.2.10".parse().unwrap()));
+            .insert(PeerAddress(self.address.get()));
         now_or_never(self.service.handle(request)).expect("the request waits for nothing")
     }
 
@@ -353,6 +423,10 @@ impl World {
                     | EventKind::MemberAdded(_)
                     | EventKind::MemberRemoved(_)
                     | EventKind::MemberRolesChanged(_)
+                    | EventKind::InvitationCreated(_)
+                    | EventKind::InvitationCanceled(_)
+                    | EventKind::InvitationAccepted(_)
+                    | EventKind::InvitationRejected(_)
             )
         });
         events
@@ -470,6 +544,10 @@ pub const REAUTHENTICATE: (u16, &str) = (403, "reauthentication_required");
 pub fn organization_routes(org: &str, member: &Client) -> Vec<(Method, String, Value)> {
     let path = |rest: &str| format!("/v1/organizations/{org}{rest}");
     let one = format!("/members/{}", member.user);
+    // No organization of a test has this identifier.
+    let at = Timestamp::from_unix_micros(0).unwrap();
+    let invitation = InvitationId::new(at, [9; 10]).unwrap();
+    let invitation = format!("/invitations/{invitation}");
     vec![
         (Method::GET, path(""), json!({})),
         (Method::PATCH, path(""), json!({"name": "New"})),
@@ -489,6 +567,14 @@ pub fn organization_routes(org: &str, member: &Client) -> Vec<(Method, String, V
             String::from("/v1/session/organization"),
             json!({"organization_id": org}),
         ),
+        (
+            Method::POST,
+            path("/invitations"),
+            json!({"email": "new@example.com", "roles": ["member"]}),
+        ),
+        (Method::GET, path("/invitations"), json!({})),
+        (Method::GET, path(&invitation), json!({})),
+        (Method::DELETE, path(&invitation), json!({})),
         (Method::DELETE, path(""), json!({})),
     ]
 }

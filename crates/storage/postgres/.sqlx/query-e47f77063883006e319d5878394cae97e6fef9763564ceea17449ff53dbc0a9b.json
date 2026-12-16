@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Cancels the pending invitation of an organization to an address, before a new one (ORG-3).\n-- The partial unique index permits one. An invitation that expired is also pending.\n-- Parameters: $1 the organization, $2 the lowercase form of the address.\nUPDATE pqauth_invitations SET status = 'canceled'\nWHERE organization_id = $1 AND email_normalized = $2 AND status = 'pending'\nRETURNING id\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_invitations",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e47f77063883006e319d5878394cae97e6fef9763564ceea17449ff53dbc0a9b"
+}

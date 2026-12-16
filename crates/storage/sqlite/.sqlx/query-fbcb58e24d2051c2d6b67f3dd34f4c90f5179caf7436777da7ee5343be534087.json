@@ -1,0 +1,182 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds an open invitation by its identifier or by the digest of its token, with its active\n-- organization and its inviter, who is an active member (ORG-3, STO-15). Each row has one role of\n-- the invitation and one role of the inviter.\n-- Parameters: ? the invitation or null, ? the digest or null, ? the time now.\nSELECT\n    i.id, i.email_normalized, i.created_at, i.expires_at, o.id AS organization_id,\n    o.name AS organization_name, o.slug, o.logo_url, o.created_at AS organization_created_at,\n    o.updated_at AS organization_updated_at, u.id AS inviter_id, u.name AS inviter_name,\n    r.role AS \"role?\", ir.role AS \"inviter_role?\"\nFROM pqauth_invitations AS i\nJOIN pqauth_memberships AS m\n    ON m.organization_id = i.organization_id AND m.user_id = i.inviter_id\nJOIN pqauth_principals AS op ON op.id = i.organization_id\nJOIN pqauth_principals AS up ON up.id = i.inviter_id\nJOIN pqauth_organizations AS o ON o.id = i.organization_id\nJOIN pqauth_users AS u ON u.id = i.inviter_id\nLEFT JOIN pqauth_invitation_roles AS r ON r.invitation_id = i.id\nLEFT JOIN pqauth_membership_roles AS ir\n    ON ir.organization_id = i.organization_id AND ir.user_id = i.inviter_id\nWHERE (i.id = ? OR i.token_digest = ?) AND i.status = 'pending' AND i.expires_at > ?\n    AND op.deleted_at IS NULL AND up.deleted_at IS NULL\nORDER BY i.id, r.role, ir.role\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_invitations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "email_normalized",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_invitations",
+            "name": "email_normalized"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_invitations",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "expires_at",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_invitations",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "name": "organization_id",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_organizations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "organization_name",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_organizations",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "slug",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_organizations",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "name": "logo_url",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_organizations",
+            "name": "logo_url"
+          }
+        }
+      },
+      {
+        "name": "organization_created_at",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_organizations",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "organization_updated_at",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_organizations",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "name": "inviter_id",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "inviter_name",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "role?",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_invitation_roles",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "name": "inviter_role?",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_membership_roles",
+            "name": "role"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "fbcb58e24d2051c2d6b67f3dd34f4c90f5179caf7436777da7ee5343be534087"
+}

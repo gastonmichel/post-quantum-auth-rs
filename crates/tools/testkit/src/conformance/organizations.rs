@@ -953,6 +953,8 @@ pub async fn sto_19_count_organization_purge_counts_each_table_of_a_deleted_orga
         ("pqauth_memberships", 2),
         ("pqauth_membership_roles", 3),
         ("pqauth_session_organizations", 1),
+        ("pqauth_invitations", 0),
+        ("pqauth_invitation_roles", 0),
     ];
     let expected = expected.map(|(table, rows)| TableRows { table, rows });
     // A store with the feature of the API keys also counts its tables (STO-2, AKY-3).

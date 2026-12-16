@@ -142,6 +142,44 @@ Router::new()
     <li>An inviter cannot give a role with permissions that the inviter does not have.</li>
   </ul>
   <p><strong>Email.</strong> This record sends the message type <code>OrganizationInvitation</code> (<a href="../08-adapters.html#ADP-20">ADP-20</a>).</p>
+    <p><strong>Details of an invitation</strong> (decided on 2026-12-15):</p>
+  <ul>
+    <li>To create an invitation, the caller must have <code>invitation:create</code> and each permission of the roles. Only an owner can invite a person with the role <code>owner</code>, and the session must then be fresh (<a href="#ORG-4">ORG-4</a>).</li>
+    <li>An invitation has a minimum of one role. Its life is 7 days, and the application can change it.</li>
+    <li>A new invitation to the same address replaces the open one of the same organization. The earlier link stops.</li>
+    <li>An organization can have a maximum of 100 open invitations. Over this limit, the answer is <code>conflict</code>. The application can change the limit.</li>
+    <li>If the address is the verified address of a member, a caller with <code>member:read</code> gets <code>already_exists</code>. A caller without this permission gets the usual answer. The answer never tells that a person who is not a member has an account.</li>
+    <li>The limit of the recipient applies to the message (<a href="../05-architecture.html#ARC-7">ARC-7</a>). Over the limit, the answer is the same, and the server sends nothing.</li>
+    <li>The states are <code>pending</code>, <code>accepted</code>, <code>rejected</code> and <code>canceled</code>. A response also shows if a pending invitation expired. The list is for a caller with <code>invitation:read</code>, and it never has the token.</li>
+    <li>To cancel, the caller must have <code>invitation:cancel</code>. Only a pending invitation can be canceled. For a different state, the answer is <code>conflict</code>.</li>
+  </ul>
+  <p><strong>Details of the answer to an invitation</strong> (decided on 2026-12-15):</p>
+  <ul>
+    <li>To accept or reject, the user sends the token or the identifier. The verified address of the user must be the invited address. Without a verified address, the answer is <code>email_not_verified</code>.</li>
+    <li>With an identifier, an invitation to a different address gives <code>not_found</code>. With a correct token and a different address, the answer is <code>permission_denied</code>. Thus the page can ask the user to use the correct account.</li>
+    <li>An invitation that expired, or that is not pending, gives <code>invalid_token</code> for a token and <code>not_found</code> for an identifier.</li>
+    <li>At the acceptance, the server examines the inviter again. The inviter must be an active member who has <code>invitation:create</code> and each permission of the roles, and who is an owner for the role <code>owner</code>. If not, the invitation does not operate. The answer is the answer for an expired invitation.</li>
+    <li>One batch makes these examinations, claims the invitation, writes the member with the source <code>invitation</code>, and increases <code>owner_count</code> for an owner. Two acceptances at the same time give one member.</li>
+    <li>If the user is a member, the answer is <code>already_exists</code> and the roles do not change.</li>
+    <li><code>GET /v1/invitations</code> gives the open invitations to the verified address of the caller. Each one has the name, the slug and the logo of the organization, the roles and the name of the inviter. With no verified address, the list is empty.</li>
+    <li>An invitation of a deleted organization does not operate. After the purge of the inviter, the column <code>inviter_id</code> is empty, and the invitation also does not operate.</li>
+    <li>The maintenance deletes an invitation 30 days after its expiry time.</li>
+  </ul>
+  <p class="why"><b>Why</b> A person who leaves an organization, or who loses a role, must not keep a way to add members with an earlier invitation.</p>
+    <p><strong>More details</strong> (decided on 2026-12-15):</p>
+  <ul>
+    <li>Each creation counts on two limits with the numbers of the class <code>send</code>: one for the client address and one for the inviter. Over a limit, the answer is <code>rate_limited</code> (<a href="../05-architecture.html#ARC-7">ARC-7</a>).</li>
+    <li>If the limit of the recipient stops the message, the new invitation still replaces the earlier one. The person sees it in <code>GET /v1/invitations</code> after the sign-in.</li>
+    <li>The batch that writes the invitation also examines if the address belongs to a member. Thus an acceptance at the same time cannot leave an open invitation to a member.</li>
+    <li>If an invitation stops to operate during the request of the person, the answer is the answer for an invitation that is not pending. A rejection then changes nothing and emits no event.</li>
+    <li>The life is from 1 hour to 90 days. The default page is <code>/invitations/accept</code>. The message has no language, because the server does not know the language of the person.</li>
+    <li>The store and the responses have the address in lowercase.</li>
+    <li>A replaced invitation emits <code>invitation_canceled</code>. An expired invitation that is pending can be canceled.</li>
+    <li>The routes to accept and to reject have the rate class <code>token</code>. The answer to an acceptance is the organization with the new roles.</li>
+    <li><code>GET /v1/invitations</code> does not show an invitation that does not operate. Thus a page can have fewer items than the limit.</li>
+    <li>The purge of a user keeps the invitations of that inviter. Thus its plan has zero rows for the two tables.</li>
+    <li>The feature must have a mailer (<a href="../05-architecture.html#ARC-10">ARC-10</a>).</li>
+  </ul>
   <p class="alt"><b>Rejected</b> An invitation token that also verifies the address, with no second email. A link that each signed-in user can accept. An option that lets the inviter open one invitation to all persons with the link.</p>
 </article>
 
@@ -274,7 +312,7 @@ Router::new()
 <tr><td><code>pqauth_organizations</code></td><td><code>id</code>, <code>name</code>, <code>slug</code> (unique), <code>logo_url</code>, <code>owner_count</code> (<a href="#ORG-4">ORG-4</a>), <code>created_at</code>, <code>updated_at</code>. The <code>id</code> is the identifier of its principal, and <code>kind</code> is always <code>organization</code> (<a href="../07-storage.html#STO-20">STO-20</a>). The time of the soft delete is on the principal (<a href="../07-storage.html#STO-19">STO-19</a>).</td></tr>
 <tr><td><code>pqauth_memberships</code></td><td><code>organization_id</code>, <code>user_id</code> (composite primary key, both cascade), <code>source</code> (manual, invitation, and later SSO or SCIM), <code>created_at</code></td></tr>
 <tr><td><code>pqauth_membership_roles</code></td><td><code>organization_id</code>, <code>user_id</code>, <code>role</code> (composite primary key)</td></tr>
-<tr><td><code>pqauth_invitations</code></td><td><code>id</code>, <code>organization_id</code>, <code>email_normalized</code>, <code>inviter_id</code>, <code>token_digest</code> (unique), <code>status</code>, <code>expires_at</code>, <code>created_at</code></td></tr>
+<tr><td><code>pqauth_invitations</code></td><td><code>id</code>, <code>organization_id</code>, <code>email_normalized</code>, <code>inviter_id (nullable, set null)</code>, <code>token_digest</code> (unique), <code>status</code>, <code>expires_at</code>, <code>created_at</code></td></tr>
 <tr><td><code>pqauth_invitation_roles</code></td><td><code>invitation_id</code> (cascade), <code>role</code> (composite primary key)</td></tr>
 <tr><td><code>pqauth_teams</code>, <code>pqauth_team_members</code></td><td>Milestone 2. Teams: team id, organization, name. Team members: team, user.</td></tr>
 <tr><td><code>pqauth_session_organizations</code></td><td><code>session_id</code> (primary key, cascade), <code>organization_id</code></td></tr>

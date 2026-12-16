@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes the membership of a person who accepted an invitation (ORG-3). It writes no row for a\n-- person who is a member. The batch then writes the roles.\n-- Parameters: $1 the organization, $2 the user, $3 the time.\nINSERT INTO pqauth_memberships (organization_id, user_id, source, created_at)\nVALUES ($1, $2, 'invitation', $3)\nON CONFLICT (organization_id, user_id) DO NOTHING\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c48aa329ece8424431205c8bf762c4714c7868687e974e7a0c5d1857501b2fe3"
+}

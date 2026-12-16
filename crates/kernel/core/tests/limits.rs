@@ -18,7 +18,7 @@ use pqauth_core::device::{DeviceStore, KnownDevice};
 use pqauth_core::events::{Actor, EventKind, Outcome};
 use pqauth_core::limits::{
     Limit, LimitScope, LockPolicy, RateLimits, check_password_lock, count_password_failure,
-    forget_token, limit_address, limit_identifier, limit_recipient, limit_token,
+    forget_token, limit_address, limit_identifier, limit_recipient, limit_sender, limit_token,
 };
 use pqauth_core::mail::{OutboundEmail, SignInLocked};
 use pqauth_core::maintenance::MaintenanceStore;
@@ -336,6 +336,45 @@ fn sto_8_when_the_store_is_not_available_the_recipient_limit_uses_the_local_coun
         .map(|_| recipient(&world, "ada@example.com"))
         .collect();
     assert_eq!(results, [true, true, true, false]);
+}
+
+fn sender(world: &World, caller: Caller, user: u8) -> Result<(), AuthError> {
+    now_or_never(limit_sender(&world.cx(caller), fixtures::user_id(user))).unwrap()
+}
+
+#[test]
+fn arc_7_the_sender_limit_permits_the_count_of_the_class_send_for_each_user() {
+    let (world, sink) = with_sink(|sink| World::with(|builder| builder.event_sink(sink.clone())));
+    for n in 0..3 {
+        let caller = from(&format!("192.0.2.{n}"));
+        assert!(sender(&world, caller, 1).is_ok());
+    }
+    world.advance(MINUTE / 4);
+    let error = sender(&world, from("198.51.100.1"), 1).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::RateLimited);
+    assert_eq!(error.retry_after(), Some(MINUTE / 4 * 3));
+    let event = sink.events().pop().unwrap();
+    assert_eq!(event.kind, EventKind::RateLimited(LimitScope::Send));
+    assert_eq!(event.outcome, Outcome::Failure);
+    // A different user has a different counter, and the address also has its own counter.
+    assert!(sender(&world, from("198.51.100.1"), 2).is_ok());
+    assert!(address(&world, from("198.51.100.1"), RateClass::Send).is_ok());
+    world.advance(MINUTE / 4 * 3);
+    assert!(sender(&world, from("198.51.100.1"), 1).is_ok());
+}
+
+#[test]
+fn arc_7_the_sender_limit_applies_to_a_call_from_the_application() {
+    let send = Limit::new(1, MINUTE);
+    let world = World::with(|builder| {
+        builder.rate_limits(RateLimits {
+            send,
+            ..RateLimits::default()
+        })
+    });
+    assert!(sender(&world, Caller::default(), 1).is_ok());
+    let error = sender(&world, Caller::default(), 1).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::RateLimited);
 }
 
 fn identifier(world: &World, caller: &str, name: &str) -> Result<(), ErrorCode> {

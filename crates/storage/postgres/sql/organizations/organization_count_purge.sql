@@ -13,6 +13,14 @@ SELECT
     ) AS "membership_roles!",
     (
         SELECT count(*) FROM pqauth_session_organizations AS s WHERE s.organization_id = pr.id
-    ) AS "session_organizations!"
+    ) AS "session_organizations!",
+    (
+        SELECT count(*) FROM pqauth_invitations AS i WHERE i.organization_id = pr.id
+    ) AS "invitations!",
+    (
+        SELECT count(*) FROM pqauth_invitation_roles AS r
+        JOIN pqauth_invitations AS i ON i.id = r.invitation_id
+        WHERE i.organization_id = pr.id
+    ) AS "invitation_roles!"
 FROM pqauth_principals AS pr
 WHERE pr.id = $1 AND pr.kind = 'organization' AND pr.deleted_at IS NOT NULL
