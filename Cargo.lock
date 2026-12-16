@@ -1690,6 +1690,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqauth-signer-aws-kms"
+version = "0.0.0"
+dependencies = [
+ "http 1.6.0",
+ "ml-dsa",
+ "pqauth-aws-sigv4",
+ "pqauth-codec",
+ "pqauth-core",
+ "pqauth-crypto",
+ "pqauth-http",
+ "pqauth-jose",
+ "pqauth-testkit",
+ "pqauth-tokens",
+ "pqauth-types",
+ "serde_json",
+]
+
+[[package]]
+name = "pqauth-signer-gcp-kms"
+version = "0.0.0"
+dependencies = [
+ "http 1.6.0",
+ "pqauth-codec",
+ "pqauth-core",
+ "pqauth-crypto",
+ "pqauth-http",
+ "pqauth-jose",
+ "pqauth-testkit",
+ "pqauth-tokens",
+ "pqauth-types",
+ "serde_json",
+]
+
+[[package]]
 name = "pqauth-store-d1"
 version = "0.0.0"
 
