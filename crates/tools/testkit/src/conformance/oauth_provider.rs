@@ -733,6 +733,8 @@ pub async fn arc_6_exactly_one_of_n_concurrent_updates_of_a_resource_wins<S: Con
         .filter(|(result, _)| **result == Ok(Written::Done))
         .collect();
     assert_eq!(won.len(), 1, "{results:?}");
+    let lost = results.iter().filter(|r| **r == Ok(Written::Stale));
+    assert_eq!(lost.count(), 7, "{results:?}");
     let found = store.find_resource(seen.id).await.unwrap();
     assert_eq!(found.as_ref(), Some(won[0].1));
 }
@@ -766,7 +768,8 @@ pub async fn sto_14_delete_resource_deletes_its_scopes_and_its_link_to_each_clie
 }
 
 /// OAP-11, ARC-6: the removal of a resource and a change that links it, at the same time. The
-/// two complete, and no client has a link to a resource that does not exist.
+/// two complete, and no client has a link to a resource that does not exist. The stored client
+/// agrees with the result of the change.
 pub async fn oap_11_a_concurrent_removal_of_a_resource_leaves_no_link_to_it<S: ConformanceStore>(
     case: S,
 ) where
@@ -779,18 +782,34 @@ pub async fn oap_11_a_concurrent_removal_of_a_resource_leaves_no_link_to_it<S: C
         given_resource(store, new).await;
         let seen = given_client(store, n, &[old]).await;
         let changed = StoredClient {
+            name: String::from("New"),
             resources: vec![resource_id(new)],
             updated_at: at(50),
             ..seen.clone()
         };
         // One removal is of the old resource, and one is of the new resource.
-        let update = async { store.update_client(&seen, &changed).await.is_ok() };
-        let remove_old = async { store.delete_resource(resource_id(old)).await == Ok(true) };
-        let remove_new = async { store.delete_resource(resource_id(new)).await == Ok(true) };
-        let calls: Vec<core::pin::Pin<Box<dyn Future<Output = bool>>>> =
-            vec![Box::pin(update), Box::pin(remove_old), Box::pin(remove_new)];
-        assert_eq!(join_all(calls).await, [true; 3]);
-        let found = store.find_client(seen.id).await.unwrap().unwrap();
-        assert_eq!(found.resources, []);
+        let update = async { Some(store.update_client(&seen, &changed).await) };
+        let remove = async |n| {
+            assert_eq!(store.delete_resource(resource_id(n)).await, Ok(true));
+            None
+        };
+        let calls: Vec<core::pin::Pin<Box<dyn Future<Output = Option<_>>>>> = vec![
+            Box::pin(update),
+            Box::pin(remove(old)),
+            Box::pin(remove(new)),
+        ];
+        let results = join_all(calls).await;
+        let expected = match results[0] {
+            Some(Ok(Written::Done)) => changed,
+            // The removal of the old resource, or of the new resource, came first.
+            Some(Ok(Written::Stale | Written::UnknownResource)) => seen,
+            ref other => panic!("the change gave {other:?}"),
+        };
+        let expected = StoredClient {
+            resources: Vec::new(),
+            ..expected
+        };
+        let found = store.find_client(expected.id).await;
+        assert_eq!(found, Ok(Some(expected)), "{results:?}");
     }
 }
