@@ -409,6 +409,8 @@
       <ul>
         <li>The removal of a consent deletes the grants of the user and the client for the same resource. It does this in the same batch (OAP-7).</li>
         <li>The application can revoke all grants of a user with <code>auth.oauth_provider().revoke_user_grants()</code>.</li>
+        <li>A change of the address and the end of all sessions by an administrator do not revoke a grant with <code>offline_access</code>. Such a grant is independent of the sessions. To stop it, the application calls <code>revoke_user_grants()</code>, or the administrator bans the user. The password reset also stops it.</li>
+        <li>After a password change, the current session stays. Thus an open code of this session stays valid, because the user knows the password.</li>
         <li>Maintenance removes a row one hour after its end. Thus a request at the same time can still find it.</li>
       </ul>
     </li>
