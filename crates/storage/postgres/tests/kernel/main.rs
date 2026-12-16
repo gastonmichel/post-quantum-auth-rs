@@ -9,6 +9,10 @@
     missing_docs
 )]
 
+#[cfg(feature = "admin")]
+mod admin;
+#[cfg(feature = "admin")]
+mod admin_conformance;
 #[cfg(feature = "api-keys")]
 mod api_keys;
 // The conformance suite runs the cases of `CredentialStore` only with the credentials

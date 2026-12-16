@@ -17,6 +17,7 @@ pqauth-oauth-client.workspace = true
 pqauth-passwordless.workspace = true
 pqauth-tokens.workspace = true
 pqauth-api-keys.workspace = true
+pqauth-admin.workspace = true
 pqauth-organizations.workspace = true
 pqauth-types.workspace = true
 pqauth-two-factor.workspace = true

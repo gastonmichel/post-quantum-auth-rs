@@ -1,9 +1,9 @@
 //! The resolution of a key at each request, and the count of the active keys (AKY-1, ARC-5).
 
-use pqauth_core::contracts::{ActiveKeys, Bearer, CredentialResolver};
+use pqauth_core::contracts::{ActiveKeys, Bearer, CredentialResolver, check_account};
 use pqauth_core::limits::limit_api_key;
 use pqauth_core::ports::BoxFuture;
-use pqauth_core::{AuthError, Cx};
+use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
 use pqauth_types::UserId;
 
@@ -14,8 +14,9 @@ impl Keys {
     /// Gives the bearer of the key `text`.
     ///
     /// Each key that the server does not accept gives the same `None`: a malformed key, an
-    /// unknown key, an expired key, a revoked key and a key of a deleted owner (AKY-1). An
-    /// error of the policy refuses the request. It never gives a bearer with more scopes.
+    /// unknown key, an expired key, a revoked key, a key of a deleted owner (AKY-1) and a key of
+    /// a disabled user (ADM-2). An error of the policy or of the account status refuses the
+    /// request. It never gives a bearer with more scopes.
     async fn bearer(&self, cx: &Cx<'_>, text: &str) -> Result<Option<Bearer>, AuthError> {
         let Ok(secret) = SecretToken::parse(TokenKind::ApiKey, text) else {
             return Ok(None);
@@ -32,6 +33,15 @@ impl Keys {
         let Some(policy) = cx.auth().contracts().policy_of(&owner.kind) else {
             return Ok(None);
         };
+        if let Some(user) = owner.user() {
+            match check_account(cx, user).await {
+                Ok(()) => {}
+                // ADM-2: the key does not operate while the account is disabled. The server
+                // does not delete it.
+                Err(error) if error.code() == ErrorCode::AccountDisabled => return Ok(None),
+                Err(error) => return Err(error),
+            }
+        }
         if let Some(max) = key.rate_limit {
             limit_api_key(cx, key.id, u64::from(max)).await?;
         }

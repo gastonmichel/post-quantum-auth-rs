@@ -13,8 +13,10 @@ use http::header::SET_COOKIE;
 use pqauth_api_keys::BearerPermissions as _;
 use pqauth_core::ErrorCode;
 use pqauth_core::contracts::{Bearer, KeyOwner};
+use pqauth_testkit::fixtures;
 use serde_json::json;
-use world::{Answer, DAY, State, World};
+use world::accounts::{Accounts, Read};
+use world::{Answer, DAY, Organizations, State, World};
 
 const UNAUTHENTICATED: (u16, &str) = (401, "unauthenticated");
 
@@ -286,4 +288,40 @@ fn aky_1_the_count_of_the_active_keys_has_no_expired_key() {
     assert_eq!(count(), Some(2));
     world.advance(90 * DAY);
     assert_eq!(count(), Some(0));
+}
+
+#[test]
+fn adm_2_a_key_of_a_disabled_user_does_not_operate_while_the_account_is_disabled() {
+    let accounts = Accounts::default();
+    let world = World::with(|_| {}, |builder| builder.feature(accounts.clone()));
+    let key = world.client(1).key(&world);
+    accounts.next(&[Read::Disabled]);
+    let refused = Answer::of(&world.identity(&key.secret));
+    assert_eq!(refused.code(), UNAUTHENTICATED);
+    // The server did not delete the key.
+    assert_eq!(world.identity(&key.secret).status(), 200);
+    accounts.next(&[Read::Failed]);
+    let refused = Answer::of(&world.identity(&key.secret));
+    assert_eq!(refused.code(), (503, "unavailable"));
+}
+
+#[test]
+fn adm_2_a_key_of_an_organization_operates_also_when_its_creator_is_disabled() {
+    let accounts = Accounts::default();
+    let manager = fixtures::user_id(1);
+    let world = World::with(
+        |_| {},
+        |builder| {
+            let builder = builder.feature(Organizations { manager });
+            builder.feature(accounts.clone())
+        },
+    );
+    let path = format!("/v1/principals/{}/api-keys", world.organization(8));
+    let body = json!({"name": "ci", "scopes": ["project:read"]});
+    let key = world
+        .client(1)
+        .send(&world, Method::POST, &path, &body)
+        .key();
+    accounts.next(&[Read::Disabled; 4]);
+    assert_eq!(world.identity(&key.secret).status(), 200);
 }

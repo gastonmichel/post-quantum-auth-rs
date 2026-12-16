@@ -24,6 +24,7 @@ use pqauth_types::{
     ChallengeId, DeviceId, Email, PrincipalId, PrincipalKind, SessionId, Timestamp, UserId,
 };
 
+mod admin;
 mod api_keys;
 mod invitations;
 mod oauth_client;
@@ -57,6 +58,12 @@ struct SessionRow {
 struct State {
     principals: BTreeMap<PrincipalId, PrincipalRow>,
     users: BTreeMap<UserId, UserRow>,
+    /// The column `created_at` of `pqauth_users`. A user of a test fixture has no entry.
+    user_created_at: BTreeMap<UserId, Timestamp>,
+    /// The global roles, in alphabetical sequence (ADM-1).
+    global_roles: BTreeMap<UserId, Vec<String>>,
+    /// The bans (ADM-2).
+    bans: BTreeMap<UserId, pqauth_admin::store::StoredBan>,
     sessions: BTreeMap<SessionId, SessionRow>,
     challenges: BTreeMap<ChallengeId, Challenge>,
     pending: BTreeMap<ChallengeId, PendingSignIn>,
@@ -158,6 +165,7 @@ impl State {
             return;
         };
         self.users.remove(&user);
+        self.delete_admin_rows_of(user);
         self.clear_key_creator(user);
         self.delete_memberships_of(user);
         self.clear_inviter(user);
@@ -478,7 +486,7 @@ impl UserStore for MemoryStore {
     fn create_user<'a>(
         &'a self,
         user: &'a User,
-        _created_at: Timestamp,
+        created_at: Timestamp,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         let mut state = self.lock();
         // The schema keeps the lowercase form of the address in the unique column `email_normalized`.
@@ -494,6 +502,7 @@ impl UserStore for MemoryStore {
             return ready(Err(StoreError::Constraint));
         }
         state.insert_user_rows(user.clone());
+        state.user_created_at.insert(user.id, created_at);
         ready(Ok(()))
     }
 
@@ -676,6 +685,11 @@ impl UserStore for MemoryStore {
             // The purge keeps the invitations of the user, with no inviter (ORG-3).
             ("pqauth_invitations", 0),
             ("pqauth_invitation_roles", 0),
+            ("pqauth_global_roles", count(state.global_role_count(id))),
+            (
+                "pqauth_bans",
+                count(usize::from(state.bans.contains_key(&id))),
+            ),
         ];
         ready(Ok(Some(
             rows.map(|(table, rows)| TableRows { table, rows }).to_vec(),
@@ -704,53 +718,7 @@ impl UserStore for MemoryStore {
         email: &'a Email,
         at: Timestamp,
     ) -> BoxFuture<'a, Result<Option<pqauth_core::user::EmailReplaced>, StoreError>> {
-        let mut guard = self.lock();
-        let state = &mut *guard;
-        if state.live_user(id).is_none() {
-            return ready(Ok(None));
-        }
-        // CRD-6, STO-3: the check of the unique address comes before the first write.
-        let wanted = Some(email.as_str().to_lowercase());
-        let taken = state
-            .users
-            .values()
-            .any(|other| other.user.id != id && normalized(other.user.email.as_ref()) == wanted);
-        if taken {
-            return ready(Err(StoreError::Constraint));
-        }
-        let mut replaced = None;
-        if let Some(row) = state.users.get_mut(&id) {
-            replaced = row.user.email.replace(email.clone());
-            row.user.email_verified_at = Some(at);
-        }
-        // CRD-5: the batch also ends each open reset link of the user.
-        for link in [
-            ChallengePurpose::EmailChangeVerify,
-            ChallengePurpose::EmailChangeApprove,
-            ChallengePurpose::PasswordReset,
-            ChallengePurpose::EmailVerification,
-        ] {
-            expire_user_challenges(state, id, link, at);
-        }
-        // SES-11: the batch also marks each pending sign-in of the user.
-        deny_user_sign_ins(state, id, at);
-        let revoked: Vec<SessionId> = state
-            .sessions
-            .values()
-            .filter(|row| row.session.user_id == id)
-            .map(|row| row.session.id)
-            .collect();
-        for session in &revoked {
-            state.sessions.remove(session);
-        }
-        state.devices.retain(|_, device| device.user_id != id);
-        let devices = &state.devices;
-        state.pending.retain(|_, pending| {
-            pending
-                .known_device
-                .is_none_or(|device| devices.contains_key(&device))
-        });
-        ready(Ok(Some((replaced, revoked))))
+        ready(replace_user_email(&mut self.lock(), id, email, at))
     }
 }
 
@@ -872,13 +840,14 @@ impl CredentialStore for MemoryStore {
         &'a self,
         user: &'a User,
         password: &'a StoredPassword,
-        _created_at: Timestamp,
+        created_at: Timestamp,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         let mut state = self.lock();
         if state.user_is_duplicate(user) {
             return ready(Err(StoreError::Constraint));
         }
         state.insert_user_rows(user.clone());
+        state.user_created_at.insert(user.id, created_at);
         state.passwords.insert(user.id, password.clone());
         ready(Ok(()))
     }
@@ -1308,6 +1277,61 @@ impl CredentialStore for MemoryStore {
             revoked,
         }))
     }
+}
+
+/// Does the work of `set_user_email` in one lock (CRD-6). A batch of a feature that also writes
+/// the address uses it.
+fn replace_user_email(
+    state: &mut State,
+    id: UserId,
+    email: &Email,
+    at: Timestamp,
+) -> Result<Option<pqauth_core::user::EmailReplaced>, StoreError> {
+    if state.live_user(id).is_none() {
+        return Ok(None);
+    }
+    // CRD-6, STO-3: the check of the unique address comes before the first write.
+    let wanted = Some(email.as_str().to_lowercase());
+    let taken = state
+        .users
+        .values()
+        .any(|other| other.user.id != id && normalized(other.user.email.as_ref()) == wanted);
+    if taken {
+        return Err(StoreError::Constraint);
+    }
+    let mut replaced = None;
+    if let Some(row) = state.users.get_mut(&id) {
+        replaced = row.user.email.replace(email.clone());
+        row.user.email_verified_at = Some(at);
+    }
+    // CRD-5: the batch also ends each open reset link of the user.
+    for link in [
+        ChallengePurpose::EmailChangeVerify,
+        ChallengePurpose::EmailChangeApprove,
+        ChallengePurpose::PasswordReset,
+        ChallengePurpose::EmailVerification,
+    ] {
+        expire_user_challenges(state, id, link, at);
+    }
+    // SES-11: the batch also marks each pending sign-in of the user.
+    deny_user_sign_ins(state, id, at);
+    let revoked: Vec<SessionId> = state
+        .sessions
+        .values()
+        .filter(|row| row.session.user_id == id)
+        .map(|row| row.session.id)
+        .collect();
+    for session in &revoked {
+        state.sessions.remove(session);
+    }
+    state.devices.retain(|_, device| device.user_id != id);
+    let devices = &state.devices;
+    state.pending.retain(|_, pending| {
+        pending
+            .known_device
+            .is_none_or(|device| devices.contains_key(&device))
+    });
+    Ok(Some((replaced, revoked)))
 }
 
 /// Writes the deny mark on each sign-in challenge of `user` at `now`, as the statement

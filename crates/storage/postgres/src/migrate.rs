@@ -68,6 +68,12 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 1,
         sql: include_str!("../migrations/organizations/0001_init.sql"),
     },
+    #[cfg(feature = "admin")]
+    Migration {
+        namespace: "admin",
+        version: 1,
+        sql: include_str!("../migrations/admin/0001_init.sql"),
+    },
 ];
 
 /// The namespace of each feature of this crate, also when its cargo feature is off (STO-2, STO-7).
@@ -79,6 +85,7 @@ const FEATURE_NAMESPACES: &[&str] = &[
     "tokens",
     "api_keys",
     "organizations",
+    "admin",
 ];
 
 /// Gives `true` if this crate knows `namespace` but its cargo feature is off. The runner
@@ -433,6 +440,8 @@ mod tests {
         "api_keys",
         #[cfg(feature = "organizations")]
         "organizations",
+        #[cfg(feature = "admin")]
+        "admin",
     ];
 
     #[test]
@@ -477,6 +486,7 @@ mod tests {
         assert_eq!(disabled("tokens"), !cfg!(feature = "tokens"));
         assert_eq!(disabled("api_keys"), !cfg!(feature = "api-keys"));
         assert_eq!(disabled("organizations"), !cfg!(feature = "organizations"));
+        assert_eq!(disabled("admin"), !cfg!(feature = "admin"));
     }
 
     #[test]

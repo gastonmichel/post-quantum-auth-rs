@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds the ban of a user that is in effect (ADM-2).\n-- Parameters: ? the user, ? the time now.\nSELECT reason, banned_by, created_at, expires_at\nFROM pqauth_bans\nWHERE user_id = ? AND (expires_at IS NULL OR expires_at > ?)\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "reason",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_bans",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "name": "banned_by",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_bans",
+            "name": "banned_by"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_bans",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "expires_at",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_bans",
+            "name": "expires_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "f903fac8b1dfd82ed910f7a530d9b1aaca7d9fb7ace7db3f362ec472d55d3d3c"
+}

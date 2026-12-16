@@ -3,12 +3,12 @@
 use core::fmt;
 use std::io::{self, Write};
 
-use pqauth_core::contracts::SigningKeys;
+use pqauth_core::contracts::{AddedAdministrator, SigningKeys};
 use pqauth_core::keys::{SigningKeyInfo, SigningKeyState};
 use pqauth_core::ports::Entropy;
 use pqauth_core::{Auth, Cx};
 use pqauth_store_sql::{Migration, MigrationDriver, MigrationError};
-use pqauth_types::Timestamp;
+use pqauth_types::{Email, Timestamp};
 
 use crate::command::Command;
 
@@ -24,6 +24,13 @@ pub enum CliError {
     NoMigrations,
     /// The command needs signing keys, but the application has no tokens feature (TOK-2).
     NoSigningKeys,
+    /// The command needs the admin feature, but the application does not have it (ADM-4).
+    NoAdministrators,
+    /// The command cannot create an account in this release. The value is its name. No account
+    /// has the address of the command `admin create` (ADM-4).
+    NotAvailable(&'static str),
+    /// The account with the address of the command `admin create` did not verify it (ADM-4).
+    AddressNotVerified,
     /// The kernel failed.
     Auth(pqauth_core::AuthError),
     /// The migration runner failed (STO-7).
@@ -42,6 +49,18 @@ impl fmt::Display for CliError {
             ),
             Self::NoSigningKeys => f.write_str(
                 "the auth command is not available: the application has no tokens feature",
+            ),
+            Self::NoAdministrators => f.write_str(
+                "the auth command is not available: the application has no admin feature",
+            ),
+            Self::NotAvailable(name) => write!(
+                f,
+                "no account has this address, and the auth command {name} cannot create an \
+                 account: this function is not available in this release"
+            ),
+            Self::AddressNotVerified => f.write_str(
+                "an account has this address, but the address is not verified: the command wrote \
+                 nothing, because a different person can have this account",
             ),
             Self::Auth(error) => write!(f, "the auth command failed: {error}"),
             Self::Migration(error) => fmt::Display::fmt(error, f),
@@ -213,6 +232,25 @@ pub async fn run_with(
                 .map_err(CliError::Auth)?;
             writeln!(out, "revoked signing key {}", kid.as_str())?;
             Ok(())
+        }
+        Command::CreateAdministrator(email) => {
+            let cx = Cx::system(auth);
+            let administrators = auth
+                .contracts()
+                .administrators()
+                .ok_or(CliError::NoAdministrators)?;
+            let added = administrators
+                .add(&cx, &Email::new(email.as_str()))
+                .await
+                .map_err(CliError::Auth)?;
+            match added {
+                AddedAdministrator::Done => {
+                    writeln!(out, "the account has the role admin")?;
+                    Ok(())
+                }
+                AddedAdministrator::NoAccount => Err(CliError::NotAvailable("admin create")),
+                AddedAdministrator::NotVerified => Err(CliError::AddressNotVerified),
+            }
         }
     }
 }

@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the rows of this feature that a purge of a user removes (STO-2, STO-19). A ban that the\n-- user gave to a different user stays.\n-- The kernel statement user_count_purge.sql first finds the deleted user.\n-- Parameters: $1 the identifier of the user.\nSELECT\n    (SELECT count(*) FROM pqauth_global_roles WHERE user_id = $1) AS \"global_roles!\",\n    (SELECT count(*) FROM pqauth_bans WHERE user_id = $1) AS \"bans!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "global_roles!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "bans!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "c3b693c4eb1d80c7fee48c77847ef6869156655bea7a2b0cfc72711f9d0be5f8"
+}

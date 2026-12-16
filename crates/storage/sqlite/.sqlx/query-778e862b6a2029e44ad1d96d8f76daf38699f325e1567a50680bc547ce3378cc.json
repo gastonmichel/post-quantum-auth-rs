@@ -1,0 +1,146 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Lists the users of the filters in the sequence of the identifiers, with the global roles and\n-- the ban in effect (ADM-1, API-8). Each row has one role. The rows of one user are together.\n-- The limit applies to the users, not to the rows. users_count.sql has the same filters. An\n-- administrator can list the deleted users. Thus the statement is in the list of exceptions\n-- (STO-19).\n-- Parameters: ? 1 for the deleted users, ? the start of the address or null, three times, ? a role\n-- or null, two times, ? 1 for the users with a ban in effect, 0 for the others, or null, two\n-- times, ? the time now, ? the last user of the page before or an empty text,\n-- ? the maximum count of users, ? the time now again.\nSELECT\n    u.id, u.email, u.email_verified_at, u.name, u.created_at, pr.deleted_at,\n    r.role AS \"role?\", b.reason AS \"reason?\", b.banned_by, b.created_at AS \"banned_at?\",\n    b.expires_at\nFROM (\n    SELECT u.id\n    FROM pqauth_users AS u\n    JOIN pqauth_principals AS pr ON pr.id = u.id\n    WHERE (pr.deleted_at IS NOT NULL) = ?\n        AND (? IS NULL OR substr(u.email_normalized, 1, length(?)) = ?)\n        AND (? IS NULL OR EXISTS (\n            SELECT 1 FROM pqauth_global_roles AS g WHERE g.user_id = u.id AND g.role = ?\n        ))\n        AND (? IS NULL OR ? = EXISTS (\n            SELECT 1 FROM pqauth_bans AS g\n            WHERE g.user_id = u.id AND (g.expires_at IS NULL OR g.expires_at > ?)\n        ))\n        AND u.id > ?\n    ORDER BY u.id\n    LIMIT ?\n) AS page\nJOIN pqauth_users AS u ON u.id = page.id\nJOIN pqauth_principals AS pr ON pr.id = page.id\nLEFT JOIN pqauth_global_roles AS r ON r.user_id = page.id\nLEFT JOIN pqauth_bans AS b\n    ON b.user_id = page.id AND (b.expires_at IS NULL OR b.expires_at > ?)\nORDER BY u.id, r.role\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "email",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "name": "email_verified_at",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "email_verified_at"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "deleted_at",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_principals",
+            "name": "deleted_at"
+          }
+        }
+      },
+      {
+        "name": "role?",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_global_roles",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "name": "reason?",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_bans",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "name": "banned_by",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_bans",
+            "name": "banned_by"
+          }
+        }
+      },
+      {
+        "name": "banned_at?",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_bans",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "expires_at",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_bans",
+            "name": "expires_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 12
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "778e862b6a2029e44ad1d96d8f76daf38699f325e1567a50680bc547ce3378cc"
+}

@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the users of the filters (ADM-1, API-8). users_list.sql has the same filters. An\n-- administrator can count the deleted users. Thus the statement is in the list of exceptions\n-- (STO-19).\n-- Parameters: $1 true for the deleted users, $2 the start of the address or null, $3 a role or\n-- null, $4 true for the users with a ban in effect, false for the others, or null, $5 the time\n-- now.\nSELECT count(*) AS \"users!\"\nFROM pqauth_users AS u\nJOIN pqauth_principals AS pr ON pr.id = u.id\nWHERE (pr.deleted_at IS NOT NULL) = $1\n    AND ($2::text IS NULL OR starts_with(u.email_normalized, $2))\n    AND ($3::text IS NULL OR EXISTS (\n        SELECT 1 FROM pqauth_global_roles AS g WHERE g.user_id = u.id AND g.role = $3\n    ))\n    AND ($4::boolean IS NULL OR $4 = EXISTS (\n        SELECT 1 FROM pqauth_bans AS g\n        WHERE g.user_id = u.id AND (g.expires_at IS NULL OR g.expires_at > $5)\n    ))\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "users!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bool",
+        "Text",
+        "Text",
+        "Bool",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a197a8aa75a404b68beb4b9c8d1019bfa3ea06cf8345abe53406696bc851c600"
+}

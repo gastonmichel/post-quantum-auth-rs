@@ -11,6 +11,11 @@ column pqauth_api_keys.last_used_at timestamp with time zone null default none
 column pqauth_api_keys.name text not null default none
 column pqauth_api_keys.owner_id uuid not null default none
 column pqauth_api_keys.rate_limit bigint null default none
+column pqauth_bans.banned_by uuid null default none
+column pqauth_bans.created_at timestamp with time zone not null default none
+column pqauth_bans.expires_at timestamp with time zone null default none
+column pqauth_bans.reason text not null default none
+column pqauth_bans.user_id uuid not null default none
 column pqauth_challenges.attempts bigint not null default none
 column pqauth_challenges.code_mac bytea null default none
 column pqauth_challenges.consumed_at timestamp with time zone null default none
@@ -37,6 +42,8 @@ column pqauth_devices.last_used_at timestamp with time zone not null default non
 column pqauth_devices.skip_second_factor_until timestamp with time zone null default none
 column pqauth_devices.token_digest bytea not null default none
 column pqauth_devices.user_id uuid not null default none
+column pqauth_global_roles.role text not null default none
+column pqauth_global_roles.user_id uuid not null default none
 column pqauth_identities.access_expires_at timestamp with time zone null default none
 column pqauth_identities.access_token_sealed bytea null default none
 column pqauth_identities.created_at timestamp with time zone not null default none
@@ -172,6 +179,11 @@ constraint pqauth_api_keys.pqauth_api_keys_name_check CHECK ((name <> ''::text))
 constraint pqauth_api_keys.pqauth_api_keys_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES pqauth_principals(id) ON DELETE CASCADE
 constraint pqauth_api_keys.pqauth_api_keys_pkey PRIMARY KEY (id)
 constraint pqauth_api_keys.pqauth_api_keys_rate_limit_check CHECK ((rate_limit > 0))
+constraint pqauth_bans.pqauth_bans_banned_by_fkey FOREIGN KEY (banned_by) REFERENCES pqauth_users(id) ON DELETE SET NULL
+constraint pqauth_bans.pqauth_bans_check CHECK ((expires_at > created_at))
+constraint pqauth_bans.pqauth_bans_pkey PRIMARY KEY (user_id)
+constraint pqauth_bans.pqauth_bans_reason_check CHECK ((reason <> ''::text))
+constraint pqauth_bans.pqauth_bans_user_id_fkey FOREIGN KEY (user_id) REFERENCES pqauth_users(id) ON DELETE CASCADE
 constraint pqauth_challenges.pqauth_challenges_attempts_check CHECK ((attempts >= 0))
 constraint pqauth_challenges.pqauth_challenges_max_attempts_check CHECK ((max_attempts >= 0))
 constraint pqauth_challenges.pqauth_challenges_pkey PRIMARY KEY (id)
@@ -183,6 +195,9 @@ constraint pqauth_devices.pqauth_devices_pkey PRIMARY KEY (id)
 constraint pqauth_devices.pqauth_devices_token_digest_check CHECK ((octet_length(token_digest) = 32))
 constraint pqauth_devices.pqauth_devices_token_digest_key UNIQUE (token_digest)
 constraint pqauth_devices.pqauth_devices_user_id_fkey FOREIGN KEY (user_id) REFERENCES pqauth_users(id) ON DELETE CASCADE
+constraint pqauth_global_roles.pqauth_global_roles_pkey PRIMARY KEY (user_id, role)
+constraint pqauth_global_roles.pqauth_global_roles_role_check CHECK ((role <> ''::text))
+constraint pqauth_global_roles.pqauth_global_roles_user_id_fkey FOREIGN KEY (user_id) REFERENCES pqauth_users(id) ON DELETE CASCADE
 constraint pqauth_identities.pqauth_identities_check CHECK (((access_token_sealed IS NULL) = (sealed_key_version IS NULL)))
 constraint pqauth_identities.pqauth_identities_check1 CHECK (((access_token_sealed IS NOT NULL) OR ((refresh_token_sealed IS NULL) AND (access_expires_at IS NULL))))
 constraint pqauth_identities.pqauth_identities_pkey PRIMARY KEY (id)
@@ -283,10 +298,12 @@ constraint pqauth_users.pqauth_users_pkey PRIMARY KEY (id)
 index CREATE INDEX pqauth_api_keys_created_by ON pqauth_api_keys USING btree (created_by)
 index CREATE INDEX pqauth_api_keys_expires_at ON pqauth_api_keys USING btree (expires_at)
 index CREATE INDEX pqauth_api_keys_owner_id ON pqauth_api_keys USING btree (owner_id)
+index CREATE INDEX pqauth_bans_banned_by ON pqauth_bans USING btree (banned_by)
 index CREATE INDEX pqauth_challenges_subject_digest ON pqauth_challenges USING btree (subject_digest)
 index CREATE INDEX pqauth_challenges_user_id ON pqauth_challenges USING btree (user_id)
 index CREATE INDEX pqauth_counters_window_end ON pqauth_counters USING btree (window_end)
 index CREATE INDEX pqauth_devices_user_id ON pqauth_devices USING btree (user_id)
+index CREATE INDEX pqauth_global_roles_role ON pqauth_global_roles USING btree (role, user_id)
 index CREATE INDEX pqauth_identities_sealed_key_version ON pqauth_identities USING btree (sealed_key_version)
 index CREATE INDEX pqauth_identities_user_id ON pqauth_identities USING btree (user_id)
 index CREATE INDEX pqauth_invitations_email ON pqauth_invitations USING btree (email_normalized, id) WHERE (status = 'pending'::text)
@@ -310,11 +327,13 @@ index CREATE INDEX pqauth_users_id_kind ON pqauth_users USING btree (id, kind)
 index CREATE UNIQUE INDEX pqauth_api_key_scopes_pkey ON pqauth_api_key_scopes USING btree (api_key_id, scope)
 index CREATE UNIQUE INDEX pqauth_api_keys_key_digest_key ON pqauth_api_keys USING btree (key_digest)
 index CREATE UNIQUE INDEX pqauth_api_keys_pkey ON pqauth_api_keys USING btree (id)
+index CREATE UNIQUE INDEX pqauth_bans_pkey ON pqauth_bans USING btree (user_id)
 index CREATE UNIQUE INDEX pqauth_challenges_pkey ON pqauth_challenges USING btree (id)
 index CREATE UNIQUE INDEX pqauth_challenges_secret_digest_key ON pqauth_challenges USING btree (secret_digest)
 index CREATE UNIQUE INDEX pqauth_counters_pkey ON pqauth_counters USING btree (key)
 index CREATE UNIQUE INDEX pqauth_devices_pkey ON pqauth_devices USING btree (id)
 index CREATE UNIQUE INDEX pqauth_devices_token_digest_key ON pqauth_devices USING btree (token_digest)
+index CREATE UNIQUE INDEX pqauth_global_roles_pkey ON pqauth_global_roles USING btree (user_id, role)
 index CREATE UNIQUE INDEX pqauth_identities_pkey ON pqauth_identities USING btree (id)
 index CREATE UNIQUE INDEX pqauth_identities_provider_subject_key ON pqauth_identities USING btree (provider, subject)
 index CREATE UNIQUE INDEX pqauth_identity_scopes_pkey ON pqauth_identity_scopes USING btree (identity_id, scope)

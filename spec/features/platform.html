@@ -75,6 +75,7 @@
     <li>Members: <code>member_added</code>, <code>member_removed</code> and <code>member_roles_changed</code>.</li>
     <li>Invitations (<a href="organizations.html#ORG-3">ORG-3</a>): <code>invitation_created</code>, <code>invitation_canceled</code>, <code>invitation_accepted</code> and <code>invitation_rejected</code>. The organization is the subject, and the event has the identifier of the invitation. An acceptance also emits <code>member_added</code>.</li>
     <li>Consent: <code>consent_granted</code> and <code>consent_revoked</code>. The payload has the client and the scopes.</li>
+    <li>Administrators (<a href="organizations.html#ADM-1">ADM-1</a>): <code>global_roles_changed</code>, <code>user_changed</code>, <code>user_banned</code>, <code>user_unbanned</code> and <code>password_reset_sent</code>. The other admin actions use the events that exist, with the administrator as the actor.</li>
     <li>OAuth clients: <code>oauth_client_created</code>, <code>oauth_client_changed</code> and <code>oauth_client_deleted</code>. A new client secret is a change.</li>
   </ul>
   <p class="why"><b>Why</b> An organization can own API keys and other data. If the subject can be only a user, an event about an organization has no subject. No version is released, thus we can change this public type now.</p>
@@ -115,7 +116,7 @@ if let Some(command) = command {
     <li><code>migrate</code> gets the migrations of the store from the application, in a <code>Migrations</code> value, because the kernel does not depend on a store crate. The application calls <code>run_with</code> for this command.</li>
     <li><code>migrate --plan</code> prints all the statements that <code>migrate</code> runs. These include the statements of the transaction, the schema statements of Postgres (<a href="../07-storage.html#STO-16">STO-16</a>) and the rows of <code>pqauth_migrations</code>. Thus a database that an external tool migrates with the plan passes the check at startup.</li>
     <li>An error of the parser does not contain the text of an argument, because an argument can be a secret. The error gives the position of the argument.</li>
-    <li>A command that is not built gives the error "not available". <code>keys rotate</code> and <code>keys revoke</code> operate on the signing keys of the tokens feature (<a href="tokens.html#TOK-2">TOK-2</a>). With no tokens feature, they give the error <code>NoSigningKeys</code>.</li>
+    <li>A command that is not built gives the error "not available". <code>keys rotate</code> and <code>keys revoke</code> operate on the signing keys of the tokens feature (<a href="tokens.html#TOK-2">TOK-2</a>). With no tokens feature, they give the error <code>NoSigningKeys</code>. With no admin feature, <code>admin create</code> gives the error <code>NoAdministrators</code>.</li>
     <li>Each feature that stores a key version registers a count for <code>keys status</code> (<a href="../04-cryptography.html#CRY-3">CRY-3</a>).</li>
   </ul>
   <p class="alt"><b>Rejected</b> A separate <code>pqauth</code> binary that gets the database URL and the feature list as flags (the earlier draft). The embedded library and also a small separate binary. No command-line code, with only library calls.</p>

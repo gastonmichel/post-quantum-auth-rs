@@ -16,3 +16,6 @@ organizations/organization_restore.sql a restore reads only a deleted organizati
 organizations/organization_count_purge.sql the plan of a purge reads only a deleted organization (STO-19)
 organizations/organization_purge.sql a purge reads only a deleted organization (STO-9, STO-19)
 organizations/organizations_list_deleted.sql the maintenance call lists only deleted organizations (STO-9, STO-19)
+admin/user_find_any.sql an administrator can read a deleted user (ADM-1, STO-19)
+admin/users_list.sql an administrator can list the deleted users (ADM-1, STO-19)
+admin/users_count.sql an administrator can count the deleted users (ADM-1, STO-19)

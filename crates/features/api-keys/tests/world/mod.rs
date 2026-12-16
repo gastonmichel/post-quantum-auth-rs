@@ -2,6 +2,8 @@
 //! service, clients with a session and clients with a key.
 #![allow(dead_code, unreachable_pub)]
 
+pub mod accounts;
+
 use core::time::Duration;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};

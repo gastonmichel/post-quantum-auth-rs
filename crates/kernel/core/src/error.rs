@@ -6,6 +6,7 @@ use std::fmt;
 
 use crate::contracts::StepUpMethod;
 
+use pqauth_types::Timestamp;
 pub use pqauth_types::{ErrorCategory, ErrorCode};
 
 /// A boxed error that the kernel keeps as the source of an [`AuthError`].
@@ -23,6 +24,8 @@ pub struct AuthError {
     source: Option<BoxError>,
     retry_after: Option<Duration>,
     methods: Option<Vec<StepUpMethod>>,
+    /// The box keeps the error small, because each result has its size.
+    disabled_until: Option<Box<Timestamp>>,
 }
 
 impl AuthError {
@@ -36,6 +39,7 @@ impl AuthError {
             source: None,
             retry_after: None,
             methods: None,
+            disabled_until: None,
         }
     }
 
@@ -88,6 +92,19 @@ impl AuthError {
     #[must_use]
     pub fn methods(&self) -> Option<&[StepUpMethod]> {
         self.methods.as_deref()
+    }
+
+    /// Sets the end time of the ban of an `account_disabled` error (ADM-2).
+    #[must_use]
+    pub fn with_disabled_until(mut self, until: Timestamp) -> Self {
+        self.disabled_until = Some(Box::new(until));
+        self
+    }
+
+    /// Gives the end time of the ban, if the error has one (ADM-2).
+    #[must_use]
+    pub fn disabled_until(&self) -> Option<Timestamp> {
+        self.disabled_until.as_deref().copied()
     }
 
     /// Gives the stable code.

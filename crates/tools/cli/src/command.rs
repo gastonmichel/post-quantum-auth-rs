@@ -3,12 +3,18 @@
 use core::fmt;
 use std::ffi::OsString;
 
+use pqauth_core::users::parse_email;
+
 /// The prefix of each auth command (PLT-3).
 const PREFIX: &str = "auth";
 
 /// An auth command (PLT-3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "the command is Copy, and the application has one value of it"
+)]
 pub enum Command {
     /// `auth migrate`: apply the migrations. `auth migrate --plan`: print all the
     /// statements that `auth migrate` runs for the migrations that the database did not
@@ -30,6 +36,50 @@ pub enum Command {
     RotateSigningKey,
     /// `auth keys revoke <kid>`: revoke a signing key in an emergency (TOK-2).
     RevokeSigningKey(KeyId),
+    /// `auth admin create <email>`: give the role `admin` to the account with this address
+    /// (ADM-4). This release does not create an account.
+    CreateAdministrator(AccountEmail),
+}
+
+/// The maximum length of an address (CRD-1).
+const EMAIL_LENGTH: usize = 254;
+
+/// The email address of an account, in the form that pqauth stores (CRD-1).
+///
+/// The `Debug` form does not show the text.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct AccountEmail {
+    bytes: [u8; EMAIL_LENGTH],
+    length: u8,
+}
+
+impl AccountEmail {
+    /// Reads an address. Gives `None` for a text that CRD-1 does not permit.
+    fn from_text(text: &str) -> Option<Self> {
+        let email = parse_email(text).ok()?;
+        let text = email.as_str().as_bytes();
+        let mut bytes = [0; EMAIL_LENGTH];
+        bytes.get_mut(..text.len())?.copy_from_slice(text);
+        let length = u8::try_from(text.len()).ok()?;
+        Some(Self { bytes, length })
+    }
+
+    /// Gives the text of the address.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        // The bytes come from a text, thus the empty text never occurs.
+        let text = self
+            .bytes
+            .get(..usize::from(self.length))
+            .unwrap_or_default();
+        core::str::from_utf8(text).unwrap_or_default()
+    }
+}
+
+impl fmt::Debug for AccountEmail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("AccountEmail([REDACTED])")
+    }
 }
 
 /// The length of a `kid`: the base64url text of a SHA-256 digest (CRY-4).
@@ -205,7 +255,18 @@ fn parse_words(words: &[&str]) -> Result<Command, ParseError> {
             })?;
             (Command::RevokeSigningKey(kid), "keys revoke", rest)
         }
-        ["admin", "create", ..] => return Err(ParseError::NotAvailable("admin create")),
+        ["admin", "create"] => {
+            return Err(ParseError::MissingArgument {
+                command: "admin create",
+            });
+        }
+        ["admin", "create", email, rest @ ..] => {
+            let email = AccountEmail::from_text(email).ok_or(ParseError::InvalidArgument {
+                command: "admin create",
+                position: 4,
+            })?;
+            (Command::CreateAdministrator(email), "admin create", rest)
+        }
         ["openapi", ..] => return Err(ParseError::NotAvailable("openapi")),
         ["doctor", ..] => return Err(ParseError::NotAvailable("doctor")),
         ["keys" | "admin", _, ..] => return Err(ParseError::UnknownCommand { position: 3 }),
@@ -376,7 +437,6 @@ mod tests {
         for (args, name) in [
             (&["auth", "keys", "add"][..], "keys add"),
             (&["auth", "keys", "add", "--kms", "arn"][..], "keys add"),
-            (&["auth", "admin", "create"][..], "admin create"),
             (&["auth", "openapi"][..], "openapi"),
             (&["auth", "doctor"][..], "doctor"),
         ] {
@@ -431,6 +491,39 @@ mod tests {
                 position: 5
             })
         );
+    }
+
+    #[test]
+    fn plt_3_adm_4_admin_create_gets_one_email_address() {
+        let Ok(Some(Command::CreateAdministrator(email))) =
+            parse(&["auth", "admin", "create", " ada@example.com "])
+        else {
+            panic!("the command must parse");
+        };
+        assert_eq!(email.as_str(), "ada@example.com");
+        assert!(!format!("{email:?}").contains("ada"), "{email:?}");
+        assert_eq!(
+            parse(&["auth", "admin", "create"]),
+            Err(ParseError::MissingArgument {
+                command: "admin create"
+            })
+        );
+        assert_eq!(
+            parse(&["auth", "admin", "create", "ada@example.com", "x"]),
+            Err(ParseError::UnknownArgument {
+                command: "admin create",
+                position: 5
+            })
+        );
+        let error = parse(&["auth", "admin", "create", SECRET]).unwrap_err();
+        assert_eq!(
+            error,
+            ParseError::InvalidArgument {
+                command: "admin create",
+                position: 4
+            }
+        );
+        assert!(!shows_the_secret(&error), "{error:?}");
     }
 
     #[cfg(unix)]

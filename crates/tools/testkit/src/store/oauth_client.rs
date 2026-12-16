@@ -158,7 +158,7 @@ impl OAuthClientStore for MemoryStore {
         user: &'a User,
         identity: &'a Identity,
         scopes: &'a [String],
-        _created_at: Timestamp,
+        created_at: Timestamp,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         let mut state = self.lock();
         let valid = identity.user_id == user.id
@@ -168,6 +168,7 @@ impl OAuthClientStore for MemoryStore {
             return ready(Err(StoreError::Constraint));
         }
         state.insert_user_rows(user.clone());
+        state.user_created_at.insert(user.id, created_at);
         let row = IdentityRow::new(identity, scopes);
         state.identities.insert(identity.id, row);
         ready(Ok(()))

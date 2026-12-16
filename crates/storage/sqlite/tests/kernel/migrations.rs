@@ -177,14 +177,15 @@ fn sto_7_a_new_database_and_a_database_that_got_each_migration_in_sequence_have_
         assert_eq!(schema, describe(&in_sequence).await);
         // Each set of the cargo features `credentials` and `passwordless` compares its own
         // committed file (STO-2). The file is the schema with the features two-factor,
-        // oauth-client, tokens, api-keys and organizations on. A build with one of them off has
+        // oauth-client, tokens, api-keys, organizations and admin on. A build with one of them off has
         // the same schema with no table of that feature.
         let two_factor = cfg!(feature = "two-factor");
         let oauth_client = cfg!(feature = "oauth-client");
         let tokens = cfg!(feature = "tokens");
         let api_keys = cfg!(feature = "api-keys");
         let organizations = cfg!(feature = "organizations");
-        let each = two_factor && oauth_client && tokens && api_keys && organizations;
+        let admin = cfg!(feature = "admin");
+        let each = two_factor && oauth_client && tokens && api_keys && organizations && admin;
         if each && std::env::var_os("PQAUTH_WRITE_SCHEMA").is_some() {
             std::fs::write(SCHEMA_FILE, &schema).unwrap();
         }
@@ -203,6 +204,9 @@ fn sto_7_a_new_database_and_a_database_that_got_each_migration_in_sequence_have_
         }
         if !organizations {
             committed = without_tables(&committed, &tables_of("organizations"));
+        }
+        if !admin {
+            committed = without_tables(&committed, &tables_of("admin"));
         }
         assert_eq!(
             schema, committed,
@@ -516,6 +520,43 @@ fn sto_2_a_database_with_the_disabled_organizations_namespace_passes_the_migrati
             sql: include_str!("../../migrations/organizations/0001_init.sql"),
         };
         record(&pool, "organizations", &organizations.checksum()).await;
+        assert_eq!(store.check().await, Ok(()));
+        assert_eq!(store.migrate(now()).await, Ok(0));
+        assert_eq!(store.check().await, Ok(()));
+    });
+}
+
+#[cfg(not(feature = "admin"))]
+#[test]
+fn sto_2_a_store_without_the_admin_feature_creates_no_admin_table() {
+    run(async {
+        let pool = memory_pool().await;
+        SqliteStore::new(pool.clone()).migrate(now()).await.unwrap();
+        let schema = describe(&pool).await;
+        assert!(schema.contains("table pqauth_users "));
+        let tables = tables_of("admin");
+        assert!(tables.contains(&"pqauth_bans".to_owned()));
+        for table in tables {
+            assert!(!schema.contains(&format!("table {table} ")), "{table}");
+        }
+        assert!(MIGRATIONS.iter().all(|m| m.namespace != "admin"));
+    });
+}
+
+#[cfg(not(feature = "admin"))]
+#[test]
+fn sto_2_a_database_with_the_disabled_admin_namespace_passes_the_migration_check() {
+    run(async {
+        let pool = memory_pool().await;
+        let store = SqliteStore::new(pool.clone());
+        store.migrate(now()).await.unwrap();
+        // A build with the admin feature on applied this file earlier.
+        let admin = Migration {
+            namespace: "admin",
+            version: 1,
+            sql: include_str!("../../migrations/admin/0001_init.sql"),
+        };
+        record(&pool, "admin", &admin.checksum()).await;
         assert_eq!(store.check().await, Ok(()));
         assert_eq!(store.migrate(now()).await, Ok(0));
         assert_eq!(store.check().await, Ok(()));

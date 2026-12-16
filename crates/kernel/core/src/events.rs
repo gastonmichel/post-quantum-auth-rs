@@ -170,6 +170,39 @@ pub enum EventKind {
     InvitationAccepted(InvitationChange),
     /// The invited person rejected an invitation (ORG-3).
     InvitationRejected(InvitationChange),
+    /// The global roles of a user changed (ADM-1).
+    GlobalRolesChanged(GlobalRolesChange),
+    /// An administrator changed the data of a user (ADM-1). The event has only the names of
+    /// the fields.
+    UserChanged(UserChange),
+    /// An administrator disabled the account of a user (ADM-2). The event never has the reason.
+    UserBanned(UserBan),
+    /// An administrator ended the ban of a user (ADM-2).
+    UserUnbanned,
+}
+
+/// The global roles of a user before and after a change (ADM-1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GlobalRolesChange {
+    /// The names of the roles before the change, in alphabetical sequence.
+    pub before: Vec<String>,
+    /// The names of the roles after the change, in alphabetical sequence.
+    pub after: Vec<String>,
+}
+
+/// The change of the data of a user (ADM-1). The values are personal data, thus they are not
+/// here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UserChange {
+    /// The names of the changed fields.
+    pub fields: Vec<&'static str>,
+}
+
+/// The ban of an event (ADM-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct UserBan {
+    /// The end time of the ban, or `None` with no end time.
+    pub expires_at: Option<Timestamp>,
 }
 
 /// The invitation of an event (ORG-3). The organization is the subject of the event (PLT-2).
@@ -235,7 +268,7 @@ impl Event {
     ///
     /// The default actor is [`Actor::System`] for a server-side call (PLT-2). Else it is
     /// the user of the session of the request or its API key, or [`Actor::Anonymous`] with
-    /// no credential.
+    /// no credential. In a context of [`Cx::administrator`], it is the administrator.
     #[must_use]
     pub fn new(kind: EventKind, outcome: Outcome) -> Self {
         Self {
@@ -285,6 +318,9 @@ pub async fn record(cx: &Cx<'_>, event: Event) {
     let actor = event.actor.unwrap_or_else(|| {
         if cx.is_system() {
             return Actor::System;
+        }
+        if let Some(administrator) = cx.administrator_id() {
+            return Actor::Administrator(administrator);
         }
         if let Some(Bearer::ApiKey { key_id, .. }) = cx.bearer() {
             return Actor::ApiKey(*key_id);

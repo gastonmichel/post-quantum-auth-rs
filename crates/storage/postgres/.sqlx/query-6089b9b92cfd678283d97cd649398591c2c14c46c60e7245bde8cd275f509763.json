@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks the principals of the user and of the administrator, in the sequence of their\n-- identifiers (ADM-1, STO-19). Each batch of an administrator runs it first. Thus a different\n-- change of the roles or of the ban, a deletion, and the write of a session (session_create.sql)\n-- wait for the batch.\n-- Parameters: $1 the principals.\nSELECT id FROM pqauth_principals\nWHERE id = ANY($1) AND deleted_at IS NULL\nORDER BY id\nFOR NO KEY UPDATE\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_principals",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6089b9b92cfd678283d97cd649398591c2c14c46c60e7245bde8cd275f509763"
+}

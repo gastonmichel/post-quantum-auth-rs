@@ -6,7 +6,7 @@
 use core::net::IpAddr;
 
 use pqauth_codec::origin::Origin;
-use pqauth_types::Secret;
+use pqauth_types::{Secret, UserId};
 
 use crate::auth::Auth;
 use crate::bearer::Bearer;
@@ -19,6 +19,7 @@ pub struct Cx<'a> {
     session: Option<ResolvedSession>,
     bearer: Option<Bearer>,
     system: bool,
+    administrator: Option<UserId>,
 }
 
 impl<'a> Cx<'a> {
@@ -33,6 +34,7 @@ impl<'a> Cx<'a> {
             session: None,
             bearer: None,
             system: false,
+            administrator: None,
         }
     }
 
@@ -48,6 +50,30 @@ impl<'a> Cx<'a> {
             session: None,
             bearer: None,
             system: true,
+            administrator: None,
+        }
+    }
+
+    /// Makes the context of an action of the administrator `user` on a different account, from
+    /// the context of the request (PLT-2, ADM-1). An event of this context has the actor
+    /// [`Actor::Administrator`].
+    ///
+    /// The context has the client address, the `User-Agent` text and the identifier of the
+    /// request. It has no session, no credential and no locale: the messages go to a different
+    /// person. The caller must make sure that the user has the permission.
+    ///
+    /// [`Actor::Administrator`]: crate::events::Actor::Administrator
+    #[must_use]
+    pub fn administrator(request: &Cx<'a>, user: UserId) -> Self {
+        let caller = Caller {
+            client_address: request.caller.client_address,
+            user_agent: request.caller.user_agent.clone(),
+            request_id: request.caller.request_id.clone(),
+            ..Caller::default()
+        };
+        Self {
+            administrator: Some(user),
+            ..Self::new(request.auth, caller)
         }
     }
 
@@ -63,6 +89,7 @@ impl<'a> Cx<'a> {
             session,
             bearer: None,
             system: false,
+            administrator: None,
         }
     }
 
@@ -105,6 +132,11 @@ impl<'a> Cx<'a> {
     #[must_use]
     pub fn is_system(&self) -> bool {
         self.system
+    }
+
+    /// Gives the administrator of an action on a different account (PLT-2).
+    pub(crate) fn administrator_id(&self) -> Option<UserId> {
+        self.administrator
     }
 
     /// Gives the data of the caller.

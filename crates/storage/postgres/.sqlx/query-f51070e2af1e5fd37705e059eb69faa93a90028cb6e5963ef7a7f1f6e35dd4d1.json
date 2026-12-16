@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes the global roles of a user, one row for each role of the array (ADM-1, STO-11).\n-- Parameters: $1 the user, $2 the roles.\nINSERT INTO pqauth_global_roles (user_id, role)\nSELECT $1, role FROM unnest($2::text[]) AS given (role)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f51070e2af1e5fd37705e059eb69faa93a90028cb6e5963ef7a7f1f6e35dd4d1"
+}

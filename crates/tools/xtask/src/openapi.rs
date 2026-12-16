@@ -3,6 +3,7 @@
 //! The document comes from an `Auth` value with each feature. The fake ports of
 //! `pqauth-testkit` make this value. The ports have no effect on the route table.
 
+use pqauth_admin::{AdminConfig, AdminFeature};
 use pqauth_api_keys::{ApiKeysConfig, ApiKeysFeature, PermissionSet};
 use pqauth_credentials::{Credentials, CredentialsConfig};
 use pqauth_oauth_client::{
@@ -51,6 +52,10 @@ pub fn generate() -> Result<String, String> {
                 ))
                 .feature(OrganizationsFeature::new(
                     OrganizationsConfig::default(),
+                    ports.store.clone(),
+                ))
+                .feature(AdminFeature::new(
+                    AdminConfig::default(),
                     ports.store.clone(),
                 ))
                 .build()

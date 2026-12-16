@@ -15,7 +15,7 @@ use std::path::Path;
 use std::process::Command;
 
 /// The facade features that enable one feature crate.
-const FEATURES: [&str; 7] = [
+const FEATURES: [&str; 8] = [
     "credentials",
     "passwordless",
     "two-factor",
@@ -23,6 +23,7 @@ const FEATURES: [&str; 7] = [
     "tokens",
     "api-keys",
     "organizations",
+    "admin",
 ];
 
 /// Gives the cargo features of `pqauth-store-{store}` when the facade has `features`. The
@@ -60,7 +61,7 @@ fn store_features(store: &str, features: &str) -> BTreeSet<String> {
 #[test]
 fn ws_3_sto_2_the_store_has_the_sql_of_exactly_the_enabled_facade_features() {
     for store in ["postgres", "sqlite"] {
-        for set in 0..1_u8 << FEATURES.len() {
+        for set in 0..1_u16 << FEATURES.len() {
             let enabled: BTreeSet<String> = FEATURES
                 .iter()
                 .enumerate()

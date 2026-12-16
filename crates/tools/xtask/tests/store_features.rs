@@ -53,3 +53,11 @@ fn sto_2_the_workspace_tests_run_the_store_crates_with_the_organizations_feature
     assert!(postgres.iter().any(|m| m.namespace == "organizations"));
     assert!(sqlite.iter().any(|m| m.namespace == "organizations"));
 }
+
+#[test]
+fn sto_2_the_workspace_tests_run_the_store_crates_with_the_admin_feature() {
+    let postgres = pqauth_store_postgres::MIGRATIONS;
+    let sqlite = pqauth_store_sqlite::MIGRATIONS;
+    assert!(postgres.iter().any(|m| m.namespace == "admin"));
+    assert!(sqlite.iter().any(|m| m.namespace == "admin"));
+}

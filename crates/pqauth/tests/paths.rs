@@ -116,6 +116,16 @@ fn organizations_methods<
 >() {
 }
 
+/// Names the trait of the method `admin` on the builder and the trait that gives the
+/// server-side functions, in the crate and in the prelude (ARC-4, ADM-1).
+#[cfg(feature = "admin")]
+#[allow(dead_code, reason = "the function only names the traits")]
+fn admin_methods<
+    B: pqauth::AdminExt + pqauth::prelude::AdminExt,
+    A: pqauth::admin::AuthAdmin + pqauth::prelude::AuthAdmin,
+>() {
+}
+
 #[test]
 fn ws_3_the_facade_gives_the_kernel_store_items_in_pqauth_store() {
     let error: AuthError = StoreError::Unavailable.into();
@@ -187,6 +197,20 @@ fn ws_3_org_4_the_facade_gives_the_organizations_and_the_types_of_their_configur
     config.access = AccessControl::for_organizations();
     config.creators = Creators::AnyUser;
     assert!(config.access.grant_permissions(["owner"]).is_ok());
+}
+
+#[cfg(feature = "admin")]
+#[test]
+fn ws_3_adm_1_the_facade_gives_the_admin_feature_and_the_types_of_its_configuration() {
+    use pqauth::admin::{ADMIN_RESOURCES, AccessControl, AdminConfig};
+    let mut config = AdminConfig::default();
+    assert!(config.require_second_factor);
+    config.access = AccessControl::builder()
+        .resources(ADMIN_RESOURCES)
+        .role("admin", |r| r.allow("user", ["list"]))
+        .build()
+        .unwrap();
+    assert!(config.access.grant_permissions(["admin"]).is_ok());
 }
 
 #[cfg(feature = "postgres")]

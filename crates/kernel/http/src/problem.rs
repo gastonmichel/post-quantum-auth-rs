@@ -3,6 +3,7 @@
 use http::header::{CACHE_CONTROL, CONTENT_TYPE, RETRY_AFTER};
 use http::{HeaderValue, Response, StatusCode};
 use pqauth_core::{AuthError, ErrorCategory, ErrorCode};
+use pqauth_types::Timestamp;
 use serde::Serialize;
 
 use crate::body::Buffered;
@@ -44,6 +45,7 @@ pub(crate) fn title(code: ErrorCode) -> &'static str {
         ErrorCode::EmailRequired => "The provider gave no email address.",
         ErrorCode::WrongBrowser => "This browser did not start the sign-in.",
         ErrorCode::HandoffRequired => "Sign in through the system browser.",
+        ErrorCode::AccountDisabled => "The account is disabled.",
         ErrorCode::NotFound => "The item does not exist.",
         ErrorCode::AlreadyExists => "The item exists already.",
         ErrorCode::AccountLinkRequired => "Sign in, and then link the provider to the account.",
@@ -78,6 +80,8 @@ struct Problem<'a> {
     errors: Vec<FieldProblem<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     methods: Option<Vec<&'static str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    disabled_until: Option<Timestamp>,
     request_id: &'a str,
 }
 
@@ -116,6 +120,8 @@ pub(crate) fn with_status(
         methods: error
             .methods()
             .map(|methods| methods.iter().map(|method| method.as_str()).collect()),
+        // ADM-2: the end time of the ban, and never its reason.
+        disabled_until: error.disabled_until(),
         request_id,
     };
     let body = serde_json::to_vec(&problem).unwrap_or_default();
@@ -188,6 +194,28 @@ mod tests {
                 "errors": [{ "field": "password", "code": "too_short" }],
                 "request_id": "req_1",
             })
+        );
+    }
+
+    #[test]
+    fn adm_2_the_problem_of_a_disabled_account_has_the_end_time_if_there_is_one() {
+        let until = Timestamp::from_unix_micros(1_796_479_391_000_001).unwrap();
+        let error = AuthError::new(ErrorCode::AccountDisabled);
+        let base = "https://app.example/problems/";
+        let with_no_end = response(&error, base, "req_1");
+        assert_eq!(with_no_end.status(), StatusCode::FORBIDDEN);
+        let expected = serde_json::json!({
+            "type": "https://app.example/problems/account_disabled",
+            "title": "The account is disabled.",
+            "status": 403,
+            "code": "account_disabled",
+            "request_id": "req_1",
+        });
+        assert_eq!(json(&with_no_end), expected);
+        let with_end = response(&error.with_disabled_until(until), base, "req_1");
+        assert_eq!(
+            json(&with_end)["disabled_until"],
+            serde_json::to_value(until).unwrap()
         );
     }
 

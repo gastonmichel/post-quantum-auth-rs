@@ -20,7 +20,7 @@ use pqauth_types::PrincipalKind;
 
 use crate::breach::BreachChecker;
 use crate::challenge::ChallengeStore;
-use crate::contracts::Contracts;
+use crate::contracts::{Contracts, FactorKind};
 use crate::counters::Counters;
 use crate::device::DeviceStore;
 use crate::events::EventSink;
@@ -596,6 +596,8 @@ impl<T: Store> AuthBuilder<BaseUrl, WithStore<T>> {
     /// # Errors
     ///
     /// Returns a [`ConfigError`] with each problem that the builder found, not only the first.
+    // The function has one step for each check of the configuration.
+    #[allow(clippy::too_many_lines)]
     pub fn build(self) -> Result<Auth, ConfigError> {
         let mut problems = Vec::new();
         if self.keyring.is_none() {
@@ -649,6 +651,7 @@ impl<T: Store> AuthBuilder<BaseUrl, WithStore<T>> {
         // ARC-5, AKY-3: a second policy must not replace the rules of a kind with no message.
         let duplicates = contracts.duplicate_policy_kinds().into_iter();
         problems.extend(duplicates.map(|kind| ConfigProblem::DuplicateKeyOwnerPolicy { kind }));
+        problems.extend(missing_factors(&self.features, &contracts));
         let (Some(runtime), Some(entropy), Some(keyring), true) =
             (self.runtime, entropy, self.keyring, problems.is_empty())
         else {
@@ -709,6 +712,22 @@ fn registered(features: &[Arc<dyn Feature>]) -> Contracts {
         feature.contracts(&mut contracts);
     }
     contracts
+}
+
+/// Gives a problem for each factor that a feature must have and no feature verifies (TFA-8).
+fn missing_factors(features: &[Arc<dyn Feature>], contracts: &Contracts) -> Vec<ConfigProblem> {
+    let verifies = |factor| {
+        let mut verifiers = contracts.factor_verifiers().iter();
+        verifiers.any(|verifier| verifier.kind() == factor)
+    };
+    let necessary = features.iter().flat_map(|feature| {
+        let factors = feature.required_factors().into_iter();
+        factors.map(|factor| (feature.id(), factor))
+    });
+    necessary
+        .filter(|(_, factor)| !verifies(*factor))
+        .map(|(feature, factor)| ConfigProblem::MissingFactor { feature, factor })
+        .collect()
 }
 
 /// Gives a warning if only a person with an invitation can sign up, but no feature has
@@ -775,6 +794,13 @@ pub enum ConfigProblem {
         /// The name of the limit.
         limit: &'static str,
     },
+    /// A feature must have a second factor, but no feature verifies this factor (TFA-8).
+    MissingFactor {
+        /// The feature that must have the factor.
+        feature: FeatureId,
+        /// The factor.
+        factor: FactorKind,
+    },
     /// Two features register a `KeyOwnerPolicy` for the same kind of principal (ARC-5, AKY-3).
     DuplicateKeyOwnerPolicy {
         /// The kind of principal.
@@ -811,6 +837,12 @@ impl fmt::Display for ConfigProblem {
                     "the limit {limit} has a maximum of 0, a window of 0 or a lock duration of 0"
                 )
             }
+            Self::MissingFactor { feature, factor } => write!(
+                f,
+                "the feature {} must have the second factor {}, but no feature verifies it",
+                feature.as_str(),
+                factor.as_str()
+            ),
             Self::DuplicateKeyOwnerPolicy { kind } => write!(
                 f,
                 "two policies have the rules for the API keys of the kind {kind}"
@@ -861,6 +893,11 @@ pub enum ConfigWarning {
     /// The sign-up mode is [`SignUpMode::InvitationOnly`], but no feature has invitations. Thus
     /// only the server-side API can create an account (ARC-13).
     NoInvitations,
+    /// A second factor is not necessary for an administrator (ADM-1, TFA-8).
+    AdministratorsWithoutSecondFactor,
+    /// An email code is sufficient as the second factor of an administrator. A person who
+    /// controls the mailbox can also reset the password (TFA-8).
+    AdministratorEmailCode,
 }
 
 impl fmt::Display for ConfigWarning {
@@ -876,6 +913,12 @@ impl fmt::Display for ConfigWarning {
                 f,
                 "the feature {} accepts a typed code, and a phishing page can relay a typed code",
                 feature.as_str()
+            ),
+            Self::AdministratorsWithoutSecondFactor => f.write_str(
+                "a second factor is not necessary for an administrator, thus one stolen factor opens the admin routes",
+            ),
+            Self::AdministratorEmailCode => f.write_str(
+                "an email code is sufficient as the second factor of an administrator, and a person who controls the mailbox can also reset the password",
             ),
             Self::NoInvitations => f.write_str(
                 "the sign-up mode is invitation only, but no feature has invitations, thus only the server-side API can create an account",

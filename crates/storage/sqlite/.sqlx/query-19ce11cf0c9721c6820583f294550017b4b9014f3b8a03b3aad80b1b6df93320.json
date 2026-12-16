@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the users of the filters (ADM-1, API-8). users_list.sql has the same filters. An\n-- administrator can count the deleted users. Thus the statement is in the list of exceptions\n-- (STO-19).\n-- Parameters: ? 1 for the deleted users, ? the start of the address or null, three times, ? a role\n-- or null, two times, ? 1 for the users with a ban in effect, 0 for the others, or null, two\n-- times, ? the time now.\nSELECT count(*) AS \"users!: i64\"\nFROM pqauth_users AS u\nJOIN pqauth_principals AS pr ON pr.id = u.id\nWHERE (pr.deleted_at IS NOT NULL) = ?\n    AND (? IS NULL OR substr(u.email_normalized, 1, length(?)) = ?)\n    AND (? IS NULL OR EXISTS (\n        SELECT 1 FROM pqauth_global_roles AS g WHERE g.user_id = u.id AND g.role = ?\n    ))\n    AND (? IS NULL OR ? = EXISTS (\n        SELECT 1 FROM pqauth_bans AS g\n        WHERE g.user_id = u.id AND (g.expires_at IS NULL OR g.expires_at > ?)\n    ))\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "users!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "19ce11cf0c9721c6820583f294550017b4b9014f3b8a03b3aad80b1b6df93320"
+}

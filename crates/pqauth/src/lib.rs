@@ -14,7 +14,7 @@
 //! ```
 //!
 //! At this time, the facade has these features. The other features of WS-3, for example
-//! `webauthn` and `admin`, come in a later change.
+//! `webauthn`, come in a later change.
 //!
 //! | Feature | Adds | Path |
 //! |---|---|---|
@@ -25,6 +25,7 @@
 //! | `tokens` | `pqauth-tokens` | `pqauth::tokens` |
 //! | `api-keys` | `pqauth-api-keys` | `pqauth::api_keys` |
 //! | `organizations` | `pqauth-organizations` | `pqauth::organizations` |
+//! | `admin` | `pqauth-admin` | `pqauth::admin` |
 //! | `postgres` | `pqauth-store-postgres`, with the SQL of each enabled feature | `pqauth::store::postgres` |
 //! | `sqlite` | `pqauth-store-sqlite`, with the SQL of each enabled feature | `pqauth::store::sqlite` |
 //!
@@ -123,6 +124,10 @@ pub use pqauth_api_keys as api_keys;
 /// The organizations, the members, the roles and the invitations (cargo feature `organizations`).
 #[cfg(feature = "organizations")]
 pub use pqauth_organizations as organizations;
+
+/// The global roles, the user list and the bans (cargo feature `admin`).
+#[cfg(feature = "admin")]
+pub use pqauth_admin as admin;
 
 /// The error of the repository traits, and the store crates (STO-2, WS-3).
 ///
@@ -341,11 +346,43 @@ where
     }
 }
 
+/// The method of the admin feature on the builder (cargo feature `admin`, ARC-4).
+///
+/// Rust does not let the facade add a method to the builder of the kernel. Thus the
+/// facade gives the method with this trait. [`prelude`] exports it.
+#[cfg(feature = "admin")]
+pub trait AdminExt: Sized {
+    /// Adds the global roles, the admin routes and the bans (ADM-1, ADM-2).
+    ///
+    /// The feature uses the store of the builder. Thus the store must also implement
+    /// the repository trait of the feature (STO-2). The facade enables the SQL of the
+    /// feature in the selected store crate (WS-3).
+    ///
+    /// With the default configuration, an administrator must have a second factor (TFA-8).
+    /// Thus the application must also add the two-factor feature. The admin feature has no
+    /// sign-in method. Thus the application must also add a feature of [`SIGN_IN_FEATURES`].
+    #[must_use]
+    fn admin(self, config: admin::AdminConfig) -> Self;
+}
+
+#[cfg(feature = "admin")]
+impl<U, T> AdminExt for AuthBuilder<U, WithStore<T>>
+where
+    T: admin::store::AdminStore + Clone + 'static,
+{
+    fn admin(self, config: admin::AdminConfig) -> Self {
+        let store = self.store_value().clone();
+        self.feature(admin::AdminFeature::new(config, store))
+    }
+}
+
 /// The traits that give the method of each feature on the builder (ARC-4).
 ///
 /// Add `use pqauth::prelude::*;` to call the method of a feature, for example
 /// `.credentials(config)`.
 pub mod prelude {
+    #[cfg(feature = "admin")]
+    pub use crate::AdminExt;
     #[cfg(feature = "api-keys")]
     pub use crate::ApiKeysExt;
     #[cfg(feature = "credentials")]
@@ -360,6 +397,8 @@ pub mod prelude {
     pub use crate::TokensExt;
     #[cfg(feature = "two-factor")]
     pub use crate::TwoFactorExt;
+    #[cfg(feature = "admin")]
+    pub use crate::admin::AuthAdmin;
     #[cfg(feature = "api-keys")]
     pub use crate::api_keys::BearerPermissions;
     #[cfg(feature = "oauth-client")]

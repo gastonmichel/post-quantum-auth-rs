@@ -34,6 +34,7 @@ pub const ADMIN_RESOURCES: &[(&str, &[&str])] = &[
             "delete",
             "restore",
             "purge",
+            "set_email",
             "set_role",
             "ban",
             "reset_password",
@@ -132,10 +133,21 @@ mod tests {
                 "user:reset_factors",
                 "user:reset_password",
                 "user:restore",
+                "user:set_email",
                 "user:set_role",
                 "user:update",
             ])
         );
+    }
+
+    #[test]
+    fn adm_1_the_default_global_role_admin_has_each_permission_of_the_list() {
+        let ac = AccessControl::for_administrators();
+        let roles = serde_json::to_value(ac.roles()).unwrap();
+        let expected = serde_json::json!([
+            {"name": "admin", "permissions": all(ADMIN_RESOURCES)}
+        ]);
+        assert_eq!(roles, expected);
     }
 
     #[test]
