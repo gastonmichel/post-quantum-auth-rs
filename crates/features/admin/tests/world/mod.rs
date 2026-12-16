@@ -368,7 +368,6 @@ impl World {
         }
         let deleted = self.any(user).unwrap().deleted_at.is_some();
         match route.state {
-            State::Any => {}
             State::Active if deleted => self.restore(user),
             State::Deleted if !deleted => self.delete(user),
             State::Banned => self.ban(user, None),
@@ -384,6 +383,7 @@ impl World {
                 }
                 self.delete_organization(organization_id());
             }
+            // The target is already in the correct state, or each state is correct.
             _ => {}
         }
         self.body(route)
@@ -792,6 +792,7 @@ pub struct AdminRoute {
 
 /// Each admin route, with the user `user` as the target. The routes that write in a batch of the
 /// admin feature are the first routes that change an active user.
+#[allow(clippy::too_many_lines)] // It is a table of data.
 pub fn routes(user: UserId) -> Vec<AdminRoute> {
     let one = user_path(user);
     let organization = format!("/v1/admin/organizations/{}", organization_id());

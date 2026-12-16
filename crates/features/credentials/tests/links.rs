@@ -118,7 +118,10 @@ fn adm_4_a_user_with_no_password_gets_the_link_to_set_a_first_password_for_7_day
         let until = world.now().unix_micros() + week;
         assert_eq!(message.expires_at.unix_micros(), until);
         let token = token(&message.link);
-        world.ports.clock.advance(WEEK - Duration::from_secs(1));
+        world
+            .ports
+            .clock
+            .advance(WEEK.checked_sub(Duration::from_secs(1)).unwrap());
         if late {
             world.ports.clock.advance(Duration::from_secs(1));
             let response = set_password(&world, &token, NEW);
@@ -165,7 +168,7 @@ fn adm_4_a_user_who_cannot_get_a_link_gives_conflict_and_the_server_writes_nothi
         assert_eq!(code(send(&world, &ada)), Err(ErrorCode::Conflict));
     }
     assert!(world.ports.store.challenges().is_empty());
-    assert!(world.messages().is_empty());
+    assert_eq!(world.messages().len(), 0);
 }
 
 #[test]
@@ -205,7 +208,7 @@ fn adm_4_a_change_of_the_address_or_a_deletion_at_the_same_time_stops_the_link()
             ErrorCode::Conflict
         };
         assert_eq!(code(send(&world, &ada)), Err(expected));
-        assert!(world.messages().is_empty());
+        assert_eq!(world.messages().len(), 0);
         let now = world.now();
         let open =
             world.ports.store.challenges().into_iter().filter(|row| {
@@ -228,7 +231,7 @@ fn adm_4_the_invitation_of_a_new_user_writes_nothing_and_shows_no_token_in_its_d
     };
     let made = links.invitation(&cx, &ada, world.now()).unwrap();
     assert!(world.ports.store.challenges().is_empty());
-    assert!(world.messages().is_empty());
+    assert_eq!(world.messages().len(), 0);
     let OutboundEmail::SetPasswordInvitation(message) = &made.message else {
         panic!("{:?}", made.message);
     };

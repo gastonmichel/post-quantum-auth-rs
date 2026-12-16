@@ -241,32 +241,27 @@ pub async fn run_with(
                 .add(&cx, &Email::new(email.as_str()))
                 .await
                 .map_err(CliError::Auth)?;
-            match added {
-                AddedAdministrator::Done => {
-                    writeln!(out, "the account has the role admin")?;
-                    Ok(())
-                }
-                AddedAdministrator::Created { link_sent: true } => {
-                    writeln!(
-                        out,
-                        "created the account with the role admin, and sent the link to set a \
-                         password"
-                    )?;
-                    Ok(())
-                }
-                AddedAdministrator::Created { link_sent: false } => {
-                    writeln!(
-                        out,
-                        "created the account with the role admin, but no message was sent: the \
-                         application has no credentials feature, or its mailer failed"
-                    )?;
-                    Ok(())
-                }
-                AddedAdministrator::Deleted => Err(CliError::AccountDeleted),
-                AddedAdministrator::NotVerified => Err(CliError::AddressNotVerified),
-            }
+            print_administrator(added, out)
         }
     }
+}
+
+/// Prints what `admin create` did (ADM-4). The text does not have the address.
+fn print_administrator(added: AddedAdministrator, out: &mut dyn Write) -> Result<(), CliError> {
+    let text = match added {
+        AddedAdministrator::Done => "the account has the role admin",
+        AddedAdministrator::Created { link_sent: true } => {
+            "created the account with the role admin, and sent the link to set a password"
+        }
+        AddedAdministrator::Created { link_sent: false } => {
+            "created the account with the role admin, but no message was sent: the application \
+             has no credentials feature, or its mailer failed"
+        }
+        AddedAdministrator::Deleted => return Err(CliError::AccountDeleted),
+        AddedAdministrator::NotVerified => return Err(CliError::AddressNotVerified),
+    };
+    writeln!(out, "{text}")?;
+    Ok(())
 }
 
 /// Gives the management of the signing keys of the tokens feature (TOK-2).

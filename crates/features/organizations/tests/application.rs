@@ -148,7 +148,7 @@ fn adm_4_the_contract_restores_and_purges_an_organization_with_a_returned_plan()
     assert_eq!(run(contract.restore(&cx, id(&org))), Ok(()));
     assert_eq!(delete(), Ok(()));
     let good = plan().unwrap();
-    assert!(!good.rows.is_empty());
+    assert_ne!(good.rows.len(), 0);
     let mut changed = good.clone();
     changed.rows[0].1 += 1;
     assert_eq!(purge(&changed), Err(ErrorCode::Conflict));
