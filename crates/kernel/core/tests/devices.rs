@@ -1148,3 +1148,90 @@ fn arc_8_a_deny_with_a_failed_listener_completes_and_sends_one_message() {
     world.ports.spawner.run_until_idle();
     assert_eq!(world.ports.outbox.messages().len(), sent + 1);
 }
+
+/// Makes a world, and a function that changes the address of `user` or deletes `user` before the
+/// next token. Thus the change comes between the read of the user and the write of the link.
+fn racing_world() -> (World, impl Fn(UserId, bool)) {
+    use pqauth_core::user::UserStore as _;
+    let entropy = pqauth_testkit::RacingEntropy::with_seed(1);
+    let world = World::with({
+        let entropy = entropy.clone();
+        |builder| builder.entropy(entropy)
+    });
+    let (store, at) = (world.ports.store.clone(), world.now());
+    let race = move |user: UserId, delete: bool| {
+        let store = store.clone();
+        entropy.before_next_token(move || {
+            if delete {
+                let deleted = now_or_never(store.delete_user(user, at)).unwrap();
+                assert_eq!(deleted, Ok(true));
+            } else {
+                let email = Email::new("changed@example.com");
+                let changed = now_or_never(store.set_user_email(user, &email, at)).unwrap();
+                assert!(matches!(changed, Ok(Some(_))), "{changed:?}");
+            }
+        });
+    };
+    (world, race)
+}
+
+/// Gives the count of the open challenges of `user` with the purpose `purpose`.
+fn open_challenges(
+    world: &World,
+    user: UserId,
+    purpose: pqauth_core::challenge::ChallengePurpose,
+) -> usize {
+    let mut rows = world.ports.store.challenges();
+    rows.retain(|row| {
+        row.user_id == Some(user)
+            && row.purpose == purpose
+            && row.consumed_at.is_none()
+            && row.expires_at > world.now()
+    });
+    rows.len()
+}
+
+/// The link goes to the address that the kernel read. After a change of the address, the old
+/// mailbox must not set the password of the account (ADM-4).
+#[test]
+fn ses_11_crd_5_a_change_of_the_address_during_a_deny_sends_no_reset_link() {
+    use pqauth_core::challenge::ChallengePurpose;
+    for delete in [false, true] {
+        let (world, race) = racing_world();
+        let user = world.user(1);
+        sign_in(&world, &mut Browser::default(), user).unwrap();
+        let (id, token) = confirmation_link(&world);
+        let sent = world.ports.outbox.messages().len();
+        race(user, delete);
+        // The answer stays the same, and the link of the deny is used.
+        deny(&world, id, &token).unwrap();
+        world.ports.spawner.run_until_idle();
+        let messages = world.ports.outbox.messages();
+        assert_eq!(messages.len(), sent, "{delete}: {messages:?}");
+        let open = open_challenges(&world, user, ChallengePurpose::PasswordReset);
+        assert_eq!(open, 0, "{delete}");
+        assert!(deny(&world, id, &token).is_err());
+    }
+}
+
+/// A confirmation link in the old mailbox must not complete the sign-in, and its "this was not me"
+/// option must not lock the password.
+#[test]
+fn ses_11_a_change_of_the_address_during_a_sign_in_sends_no_confirmation_link() {
+    use pqauth_core::challenge::ChallengePurpose;
+    for delete in [false, true] {
+        let (world, race) = racing_world();
+        let user = world.user(1);
+        race(user, delete);
+        let body = sign_in(&world, &mut Browser::default(), user).unwrap();
+        // The answer to the client stays the same.
+        let body = serde_json::to_value(&body).unwrap();
+        assert_eq!(body["status"], "challenge_required");
+        let methods = serde_json::json!(["device_confirmation"]);
+        assert_eq!(body["challenge"]["methods"], methods);
+        world.ports.spawner.run_until_idle();
+        assert_eq!(world.ports.outbox.messages(), [], "{delete}");
+        let open = open_challenges(&world, user, ChallengePurpose::DeviceConfirmation);
+        assert_eq!(open, 0, "{delete}");
+    }
+}

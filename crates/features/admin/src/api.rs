@@ -4,16 +4,18 @@ use core::fmt;
 
 use pqauth_core::feature::{FeatureId, RawInput};
 use pqauth_core::operation::{Operation, OperationId};
+use pqauth_core::sessions::SessionList;
 use pqauth_core::{Auth, AuthError, Cx, ErrorCode};
 use pqauth_types::{Email, Timestamp, UserId};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use crate::feature::{
-    BanUser, ChangeUser, CountUsers, GetUser, ListUsers, SetGlobalRoles, UnbanUser,
+    BanUser, ChangeUser, CountUsers, CreateUser, GetUser, ListUserSessions, ListUsers,
+    ResetPassword, RevokeUserSessions, SetGlobalRoles, UnbanUser,
 };
 use crate::support::internal;
-use crate::types::{Change, UserCount, UserDetails, UserList};
+use crate::types::{Change, CreatedUser, UserCount, UserDetails, UserList};
 
 /// The filters and the page of [`Admin::list`] (ADM-1, API-8). A field with `None` has no effect.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -58,6 +60,33 @@ pub struct UserChanges {
     pub name: Change<String>,
     /// The new address, or `None` to keep it. It is then verified.
     pub email: Option<Email>,
+}
+
+/// The new user of [`Admin::create`] (ADM-4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserCreation {
+    /// The address. It is not verified before the user opens the link.
+    pub email: Email,
+    /// The name: 1 to 100 characters.
+    pub name: Option<String>,
+    /// The global roles.
+    pub roles: Vec<String>,
+    /// `true` to send the link to set a first password. Use `false` for a user who signs in with
+    /// an email link or a provider.
+    pub send_link: bool,
+}
+
+impl UserCreation {
+    /// Makes a creation with no name and no role. The server sends the link.
+    #[must_use]
+    pub fn new(email: Email) -> Self {
+        Self {
+            email,
+            name: None,
+            roles: Vec::new(),
+            send_link: true,
+        }
+    }
 }
 
 /// Gives the admin functions of an [`Auth`] value (ADM-1).
@@ -115,6 +144,58 @@ impl Admin<'_> {
     /// Returns `not_found` for an unknown user, or an internal error.
     pub async fn get(&self, user: UserId) -> Result<UserDetails, AuthError> {
         self.call(GetUser::ID, json!({"id": user})).await
+    }
+
+    /// Creates a user with an address that is not verified, and sends the link to set a first
+    /// password (ADM-4). The function ignores the sign-up mode (ARC-13).
+    ///
+    /// With no credentials feature, the function creates the user and sends no message.
+    ///
+    /// # Errors
+    ///
+    /// Returns `validation_failed` for a value that is not valid, `already_exists` if a user has
+    /// the address, also a deleted user, `rate_limited` at the limit of the recipient (ARC-7),
+    /// `unavailable` with no mailer, the error of the `user_creating` hook, or an internal error.
+    pub async fn create(&self, new: UserCreation) -> Result<UserId, AuthError> {
+        let body = json!({
+            "email": new.email.as_str(),
+            "name": new.name,
+            "roles": new.roles,
+            "send_link": new.send_link,
+        });
+        let CreatedUser { id } = self.call(CreateUser::ID, body).await?;
+        Ok(id)
+    }
+
+    /// Sends a link to set a password to a user (ADM-4, CRD-5). A user with no password gets the
+    /// link to set a first password.
+    ///
+    /// # Errors
+    ///
+    /// Returns `not_found` for an unknown or a deleted user. Returns `conflict` for a user with no
+    /// address, and for a user with a method to sign in and an address that is not verified.
+    /// Returns `rate_limited` at the limit of the recipient (ARC-7), `unavailable` with no mailer
+    /// or no credentials feature, or an internal error.
+    pub async fn send_password_link(&self, user: UserId) -> Result<(), AuthError> {
+        self.call(ResetPassword::ID, json!({"id": user})).await
+    }
+
+    /// Lists the sessions of a user (ADM-4, SES-6).
+    ///
+    /// # Errors
+    ///
+    /// Returns `not_found` for an unknown user, or an internal error.
+    pub async fn list_sessions(&self, user: UserId) -> Result<SessionList, AuthError> {
+        self.call(ListUserSessions::ID, json!({"id": user})).await
+    }
+
+    /// Revokes each session of a user, and ends each open sign-in (ADM-4). The known devices stay.
+    ///
+    /// # Errors
+    ///
+    /// Returns `not_found` for an unknown or a deleted user, or an internal error.
+    pub async fn revoke_sessions(&self, user: UserId) -> Result<(), AuthError> {
+        self.call(RevokeUserSessions::ID, json!({"id": user})).await
     }
 
     /// Changes the name and the address of a user (ADM-1). A new address has the effects of

@@ -14,19 +14,23 @@ use pqauth_core::route::Method as RouteMethod;
 use pqauth_core::session::AuthMethod;
 use pqauth_testkit::fixtures;
 use serde_json::json;
-use world::{AdminRoute, Answer, Browser, DENIED, Proof, REAUTHENTICATE, World, routes};
+use world::{
+    AdminRoute, Answer, Browser, DENIED, Proof, REAUTHENTICATE, World, organization_id, routes,
+};
 
 /// The age at which a proof is not fresh (SES-5).
 const OLD: u64 = 16 * 60;
 
+/// Sends a correct request for `route`, with the target in the state in which the route operates.
 fn send(world: &World, browser: &Browser, route: &AdminRoute) -> Answer {
+    let body = world.ready(route);
     browser
         .clone()
-        .send(world, &route.method, &route.path, &route.body)
+        .send(world, &route.method, &route.path, &body)
 }
 
-/// Runs `examine` for each admin route in a new world, with the user 2 as the target and a ban
-/// of this user, so that each route can operate.
+/// Runs `examine` for each admin route in a new world, with the user 2 as the target. The
+/// function `send` brings the target into the state in which the route operates.
 fn each_route(
     change: impl Fn(&mut pqauth_admin::AdminConfig),
     examine: impl Fn(&World, &AdminRoute),
@@ -35,7 +39,6 @@ fn each_route(
     for n in 0..count {
         let world = World::with(&change);
         let target = world.user(2);
-        world.ban(target, None);
         examine(&world, &routes(target)[n]);
     }
 }
@@ -61,7 +64,12 @@ fn adm_1_the_table_of_the_tests_contains_each_admin_route() {
         .routes()
         .filter(|route| route.path.starts_with("/v1/admin"))
         .map(|route| {
-            let path = route.path.replace("{id}", &user.to_string());
+            let id = if route.path.starts_with("/v1/admin/organizations") {
+                organization_id().to_string()
+            } else {
+                user.to_string()
+            };
+            let path = route.path.replace("{id}", &id);
             format!("{} {path}", method(route.method))
         })
         .collect();
@@ -80,10 +88,8 @@ fn adm_1_each_route_operates_with_its_permission_and_a_fresh_second_factor() {
                 let user = fixtures::user_id(if proof == Proof::Totp { 1 } else { 3 });
                 world.user(if proof == Proof::Totp { 1 } else { 3 });
                 world.give(user, &["admin"]);
-                world.ban(fixtures::user_id(2), None);
                 let answer = send(world, &world.session(user, proof), route);
-                let status = if route.changes { 204 } else { 200 };
-                assert_eq!(answer.status, status, "{}: {answer:?}", name(route));
+                assert_eq!(answer.status, route.status, "{}: {answer:?}", name(route));
             }
         },
     );
@@ -118,7 +124,6 @@ fn adm_1_an_api_key_of_an_administrator_gives_permission_denied() {
 
 #[test]
 fn adm_1_a_user_with_no_role_or_without_the_permission_gets_the_same_answer_for_each_target() {
-    let known = fixtures::user_id(2);
     let unknown = fixtures::user_id(200);
     each_route(
         |_| {},
@@ -127,18 +132,22 @@ fn adm_1_a_user_with_no_role_or_without_the_permission_gets_the_same_answer_for_
                 let user = world.user(1);
                 world.session(user, Proof::Totp)
             };
-            let other = world.administrator(3, &["sessions"]);
+            let role = match route.resource {
+                "session" => "identity",
+                _ => "sessions",
+            };
+            let other = world.administrator(3, &[role]);
             // A role that is no longer in the configuration gives no permission.
             let past = world.administrator(4, &["past_role"]);
             for browser in [nobody, other, past] {
                 let first = send(world, &browser, route);
                 assert_eq!(first.code(), DENIED, "{}", name(route));
                 assert_eq!(first.body.get("methods"), None);
-                if !route.target {
+                let Some(known) = &route.target else {
                     continue;
-                }
+                };
                 for target in [unknown.to_string(), String::from("x")] {
-                    let path = route.path.replace(&known.to_string(), &target);
+                    let path = route.path.replace(known, &target);
                     let mut browser = browser.clone();
                     // The answer comes before the input. A body that is not valid changes nothing.
                     let second = browser.send(world, &route.method, &path, &json!({"roles": 1}));
@@ -153,29 +162,38 @@ fn adm_1_a_user_with_no_role_or_without_the_permission_gets_the_same_answer_for_
 #[test]
 fn adm_1_each_route_needs_its_own_permission() {
     // A role with each user action but one.
-    let all = ["list", "get", "update", "set_role", "ban"];
+    let all: Vec<(&str, &str)> = {
+        let routes = routes(fixtures::user_id(2)).into_iter();
+        let mut all: Vec<_> = routes.map(|r| (r.resource, r.permission)).collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    };
+    assert_eq!(all.len(), 15);
+    let only = |(resource, action)| format!("only_{resource}_{action}");
+    let not = |(resource, action)| format!("not_{resource}_{action}");
     each_route(
         |config| {
             let mut access = AccessControl::builder()
                 .resources(pqauth_admin::ADMIN_RESOURCES)
                 .role("admin", |r| r);
-            for action in all {
-                let others = all.into_iter().filter(move |other| *other != action);
+            for pair in all.clone() {
                 access = access
-                    .role(format!("only_{action}").as_str(), |r| {
-                        r.allow("user", [action])
-                    })
-                    .role(format!("not_{action}").as_str(), |r| {
-                        r.allow("user", others)
+                    .role(only(pair).as_str(), |r| r.allow(pair.0, [pair.1]))
+                    .role(not(pair).as_str(), |r| {
+                        let others = all.iter().filter(|other| **other != pair);
+                        others.fold(r, |r, (resource, action)| r.allow(resource, [*action]))
                     });
             }
             config.access = access.build().unwrap();
         },
         |world, route| {
-            let only = world.administrator(1, &[&format!("only_{}", route.permission)]);
-            let not = world.administrator(3, &[&format!("not_{}", route.permission)]);
+            let pair = (route.resource, route.permission);
+            let only = world.administrator(1, &[&only(pair)]);
+            let not = world.administrator(3, &[&not(pair)]);
             assert_eq!(send(world, &not, route).code(), DENIED, "{}", name(route));
-            assert!(send(world, &only, route).status < 300, "{}", name(route));
+            let answer = send(world, &only, route);
+            assert_eq!(answer.status, route.status, "{}", name(route));
         },
     );
 }
@@ -280,7 +298,6 @@ fn tfa_8_accept_email_code_accepts_a_session_with_an_email_code() {
             let user = world.administrator(1, &["admin"]).user;
             let answer = send(world, &world.session(user, Proof::Email), route);
             assert!(answer.status < 300, "{}: {answer:?}", name(route));
-            world.ban(fixtures::user_id(2), None);
             let answer = send(world, &world.session(user, Proof::One), route);
             assert_eq!(answer.code(), REAUTHENTICATE, "{}", name(route));
             assert_eq!(answer.body["methods"], json!(["email_code"]));
@@ -374,7 +391,6 @@ fn adm_1_without_the_second_factor_setting_a_change_still_needs_a_fresh_session(
             let user = world.administrator(1, &["admin"]).user;
             let browser = world.session(user, Proof::One);
             assert!(send(world, &browser, route).status < 300, "{}", name(route));
-            world.ban(fixtures::user_id(2), None);
             world.advance(OLD);
             let answer = send(world, &browser, route);
             if route.changes {
@@ -421,7 +437,7 @@ fn adm_1_each_route_declares_the_errors_of_the_access() {
         .filter(|route| route.path.starts_with("/v1/admin"))
         .map(|route| (route.path, (route.describe)()))
         .collect();
-    assert_eq!(declared.len(), 7);
+    assert_eq!(declared.len(), 19);
     for (path, doc) in declared {
         let text = format!("{doc:?}");
         assert!(text.contains("ReauthenticationRequired"), "{path}: {text}");

@@ -1,6 +1,6 @@
 [package]
 name = "pqauth-admin"
-description = "Global roles, the user list, changes of a user and bans for pqauth."
+description = "Global roles and the actions of administrators on users and organizations for pqauth."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -24,6 +24,7 @@ pqauth-credentials.workspace = true
 pqauth-crypto.workspace = true
 pqauth-http = { path = "../../kernel/http" }
 pqauth-oauth-client.workspace = true
+pqauth-organizations.workspace = true
 pqauth-passwordless.workspace = true
 pqauth-testkit.workspace = true
 pqauth-two-factor.workspace = true

@@ -10,8 +10,11 @@
 
 mod world;
 
-use pqauth_core::contracts::{Contracts, FactorKind};
-use pqauth_core::deletion::set_email_with;
+use pqauth_core::contracts::{Contracts, FactorKind, SecondFactorRemoval};
+use pqauth_core::deletion::{
+    CountedPlan, PLAN_LIFETIME, delete_user, purge_user, remove_factors, restore_user,
+    set_email_with,
+};
 use pqauth_core::events::{
     Actor, Event, EventKind, GlobalRolesChange, Outcome, UserBan, UserChange, record,
 };
@@ -21,12 +24,14 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::Route;
 use pqauth_core::session::{AuthMethod, Strength};
 use pqauth_core::sessions::session_methods;
-use pqauth_core::user::UserStore as _;
+use pqauth_core::user::{User, UserStore as _};
 use pqauth_core::{AuthError, Caller, ConfigProblem, ConfigWarning, Cx, ErrorCode};
 use pqauth_testkit::{MemoryEventSink, TestPorts, now_or_never};
 use pqauth_types::{Email, Secret};
 use serde_json::json;
 use world::{TwoFactor, World};
+
+type Done<T> = Result<T, AuthError>;
 
 fn request(token: &str) -> Caller {
     Caller {
@@ -83,6 +88,11 @@ fn plt_2_the_events_of_the_admin_feature_have_their_stable_names() {
             json!({"user_banned": {"expires_at": null}}),
         ),
         (EventKind::UserUnbanned, json!("user_unbanned")),
+        (EventKind::PasswordResetSent, json!("password_reset_sent")),
+        (
+            EventKind::UserSessionsRevoked,
+            json!("user_sessions_revoked"),
+        ),
     ];
     for (kind, expected) in table {
         assert_eq!(serde_json::to_value(&kind).unwrap(), expected);
@@ -227,4 +237,132 @@ fn tfa_8_each_warning_of_the_admin_feature_has_its_text() {
     let email = ConfigWarning::AdministratorEmailCode.to_string();
     assert!(none.contains("administrator"), "{none}");
     assert!(email.contains("email code"), "{email}");
+}
+
+/// A feature that removes the factors of each user.
+struct Removes;
+
+impl SecondFactorRemoval for Removes {
+    fn remove_factors<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: &'a User,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async { Ok(true) })
+    }
+}
+
+impl Feature for Removes {
+    fn id(&self) -> FeatureId {
+        FeatureId::TwoFactor
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.second_factor_removal(std::sync::Arc::new(Self));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+fn plan(world: &World, user: pqauth_types::UserId) -> CountedPlan {
+    let made = now_or_never(world.auth.users().plan_purge(user)).unwrap();
+    CountedPlan::from(&made.unwrap())
+}
+
+fn purge(world: &World, user: pqauth_types::UserId, plan: &CountedPlan) -> Result<(), ErrorCode> {
+    let cx = Cx::system(&world.auth);
+    let purged: Done<()> = now_or_never(purge_user(&cx, user, plan)).unwrap();
+    purged.map_err(|error| error.code())
+}
+
+#[test]
+fn adm_4_plt_2_the_actions_of_an_administrator_on_a_user_have_the_administrator_as_the_actor() {
+    let sink = MemoryEventSink::new();
+    let world = World::with(|builder| builder.event_sink(sink.clone()).feature(Removes));
+    let (admin, user) = (world.user(1), world.user(2));
+    let token = world.sign_in(admin).token.expose_secret().to_owned();
+    let cx = world.resolve(request(&token)).unwrap();
+    let action = Cx::administrator(&cx, admin);
+    let before = sink.events().len();
+    now_or_never(remove_factors(&action, user))
+        .unwrap()
+        .unwrap();
+    now_or_never(delete_user(&action, user)).unwrap().unwrap();
+    now_or_never(restore_user(&action, user)).unwrap().unwrap();
+    now_or_never(delete_user(&action, user)).unwrap().unwrap();
+    let plan = plan(&world, user);
+    now_or_never(purge_user(&action, user, &plan))
+        .unwrap()
+        .unwrap();
+    let events = sink.events().split_off(before);
+    let kinds: Vec<_> = events.iter().map(|event| event.kind.clone()).collect();
+    let expected = [
+        EventKind::SecondFactorRemoved,
+        EventKind::UserDeleted,
+        EventKind::UserRestored,
+        EventKind::UserDeleted,
+        EventKind::UserPurged,
+    ];
+    assert_eq!(kinds, expected);
+    for event in events {
+        assert_eq!(event.actor, Actor::Administrator(admin));
+        assert_eq!(event.subject, Some(user.into()));
+    }
+}
+
+#[test]
+fn adm_4_sto_19_a_returned_plan_must_have_a_correct_time_and_the_same_numbers() {
+    let world = World::new();
+    let user = world.user(1);
+    let active = CountedPlan {
+        made_at: world.now(),
+        rows: Vec::new(),
+    };
+    assert_eq!(purge(&world, user, &active), Err(ErrorCode::Conflict));
+    let unknown = pqauth_testkit::fixtures::user_id(9);
+    assert_eq!(purge(&world, unknown, &active), Err(ErrorCode::NotFound));
+    now_or_never(world.auth.users().delete(user))
+        .unwrap()
+        .unwrap();
+    let mut good = plan(&world, user);
+    assert!(good.rows.iter().any(|(_, rows)| *rows > 0), "{good:?}");
+    let refused = |change: &dyn Fn(&mut CountedPlan)| {
+        let mut plan = good.clone();
+        change(&mut plan);
+        assert_eq!(purge(&world, user, &plan), Err(ErrorCode::Conflict));
+    };
+    refused(&|plan| plan.made_at = world.now_plus(core::time::Duration::from_micros(1)));
+    refused(&|plan| plan.made_at = pqauth_types::Timestamp::from_unix_micros(0).unwrap());
+    refused(&|plan| plan.rows[0].1 += 1);
+    refused(&|plan| plan.rows[0].0.push('x'));
+    refused(&|plan| drop(plan.rows.pop()));
+    refused(&|plan| plan.rows.push(plan.rows[0].clone()));
+    // The plan operates until its last moment, and the sequence of the rows has no effect.
+    world.advance(PLAN_LIFETIME);
+    good.rows.reverse();
+    assert_eq!(purge(&world, user, &good), Ok(()));
+    assert_eq!(purge(&world, user, &good), Err(ErrorCode::NotFound));
+}
+
+#[test]
+fn adm_4_sto_19_a_returned_plan_stops_after_5_minutes() {
+    let world = World::new();
+    let user = world.user(1);
+    now_or_never(world.auth.users().delete(user))
+        .unwrap()
+        .unwrap();
+    let plan = plan(&world, user);
+    world.advance(PLAN_LIFETIME + core::time::Duration::from_micros(1));
+    assert_eq!(purge(&world, user, &plan), Err(ErrorCode::Conflict));
 }

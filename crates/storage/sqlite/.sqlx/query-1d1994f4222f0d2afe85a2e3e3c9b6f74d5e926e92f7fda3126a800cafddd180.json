@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds the identifier of the deleted user who has an address (ADM-4, STO-19). A deleted user\n-- keeps the address until the purge.\n-- Parameters: ? the lowercase form of the address.\nSELECT u.id\nFROM pqauth_users AS u\nJOIN pqauth_principals AS pr ON pr.id = u.id\nWHERE u.email_normalized = ? AND pr.deleted_at IS NOT NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1d1994f4222f0d2afe85a2e3e3c9b6f74d5e926e92f7fda3126a800cafddd180"
+}

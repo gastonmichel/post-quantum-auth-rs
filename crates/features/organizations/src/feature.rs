@@ -569,6 +569,8 @@ impl Feature for OrganizationsFeature {
         reg.maintenance_task(Arc::new(ExpiredInvitations(self.service.clone())));
         // ORG-3: a sign-up with an invitation.
         reg.manage_invitations(service.clone());
+        // ADM-4: the restore and the purge by an administrator.
+        reg.manage_deleted_organizations(service.clone());
         // AKY-3: the policy of the kind `organization`.
         reg.key_owner_policy(service);
     }

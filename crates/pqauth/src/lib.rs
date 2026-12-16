@@ -125,7 +125,7 @@ pub use pqauth_api_keys as api_keys;
 #[cfg(feature = "organizations")]
 pub use pqauth_organizations as organizations;
 
-/// The global roles, the user list and the bans (cargo feature `admin`).
+/// The global roles, the admin routes and the bans (cargo feature `admin`).
 #[cfg(feature = "admin")]
 pub use pqauth_admin as admin;
 
@@ -352,7 +352,7 @@ where
 /// facade gives the method with this trait. [`prelude`] exports it.
 #[cfg(feature = "admin")]
 pub trait AdminExt: Sized {
-    /// Adds the global roles, the admin routes and the bans (ADM-1, ADM-2).
+    /// Adds the global roles, the admin routes and the bans (ADM-1, ADM-2, ADM-4).
     ///
     /// The feature uses the store of the builder. Thus the store must also implement
     /// the repository trait of the feature (STO-2). The facade enables the SQL of the

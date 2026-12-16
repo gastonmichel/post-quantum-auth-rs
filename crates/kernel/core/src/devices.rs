@@ -20,6 +20,7 @@ use crate::session::AuthMethod;
 use crate::sessions::{emit, session_for};
 use crate::sign_in::{CHALLENGE_COOKIE, digest_matches, link_digest, send_mail, skip_period};
 use crate::user::User;
+use crate::users::keeps_address;
 
 crate::described! {
     /// The input of `POST /v1/challenges/{id}/deny`: the "this was not me" option (SES-11).
@@ -158,6 +159,10 @@ async fn send_forced_reset(cx: &Cx<'_>, user: &User, now: Timestamp) -> Result<(
     // SES-11, CRD-5: the newest link is the only open link. Two denies at the same time
     // also leave one open link.
     auth.store().replace_challenge(&challenge).await?;
+    // ADM-4: the link must go to the address that the user has now.
+    if !keeps_address(cx, user, &[challenge.id], now).await? {
+        return Ok(());
+    }
     let message = ForcedPasswordReset {
         to: email.clone(),
         locale: cx.caller().locale.clone(),

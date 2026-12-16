@@ -6,7 +6,7 @@
 
 use core::future::Future;
 
-use pqauth_types::{Email, Timestamp, UserId};
+use pqauth_types::{ChallengeId, Email, Timestamp, UserId};
 
 use crate::context::Cx;
 use crate::contracts::KernelEvent;
@@ -87,6 +87,41 @@ pub fn parse_email(text: &str) -> Result<Email, AuthError> {
             AuthError::new(ErrorCode::ValidationFailed)
                 .with_field(FieldError::new("email", "invalid"))
         })
+}
+
+/// Examines the address of `user` again after the write of the challenges `links` (ADM-4).
+///
+/// A flow reads the user, writes a challenge, and then sends its secret to the address that it
+/// read. A change of the address ends only the challenges that are already in the store. Thus the
+/// flow must call this function after the write and before the message. The batch that writes the
+/// challenge and the batch that changes the address wait for each other. Thus this read finds the
+/// change, or the change ends the challenge.
+///
+/// Gives `false` if the user now has a different address or is deleted. Then the function ended
+/// `links` at `at`, and the flow must send no message.
+///
+/// # Errors
+///
+/// Returns an internal error if the store fails. Then the function also ended `links`, if the
+/// store let it.
+pub async fn keeps_address(
+    cx: &Cx<'_>,
+    user: &User,
+    links: &[ChallengeId],
+    at: Timestamp,
+) -> Result<bool, AuthError> {
+    let store = cx.auth().store();
+    let current = store.find_user(user.id).await;
+    if let Ok(Some(found)) = &current
+        && found.email == user.email
+    {
+        return Ok(true);
+    }
+    for link in links {
+        store.expire_challenge(*link, at).await?;
+    }
+    current?;
+    Ok(false)
 }
 
 /// Creates a user, if the sign-up mode lets `source` create an account (ARC-13).

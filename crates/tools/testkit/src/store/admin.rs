@@ -1,8 +1,9 @@
 //! `AdminStore` in memory (ADM-1, ADM-2).
 
 use pqauth_admin::store::{
-    AdminStore, StoredBan, StoredUser, Target, UserFilter, UserUpdate, Written,
+    AdminStore, NewAccount, StoredBan, StoredUser, Target, UserFilter, UserUpdate, Written,
 };
+use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
 use pqauth_core::user::EmailReplaced;
@@ -139,6 +140,59 @@ impl AdminStore for MemoryStore {
         let found = users.find(|row| normalized(row.user.email.as_ref()) == wanted);
         let found = found.map(|row| row.user.id);
         ready(Ok(found.filter(|id| state.live_user(*id).is_some())))
+    }
+
+    fn find_deleted_user_id_by_email<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<UserId>, StoreError>> {
+        let state = self.lock();
+        let wanted = normalized(Some(email));
+        let mut users = state.users.values();
+        let found = users.find(|row| normalized(row.user.email.as_ref()) == wanted);
+        let found = found.map(|row| row.user.id);
+        ready(Ok(found.filter(|id| state.live_user(*id).is_none())))
+    }
+
+    fn create_account<'a>(
+        &'a self,
+        new: NewAccount<'a>,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Written<()>, StoreError>> {
+        let mut state = self.lock();
+        let current = new.authority.is_none_or(|by| {
+            let caller = Target {
+                user: by.caller,
+                roles: by.roles,
+                authority: Some(by),
+                seen: None,
+            };
+            state.is_current(caller, at)
+        });
+        if !current {
+            return ready(Ok(Written::Stale));
+        }
+        // STO-3: each check comes before the first write. The user of the link is not in the
+        // store before the batch.
+        let valid = new.link.is_none_or(|link| {
+            let row = Challenge {
+                user_id: None,
+                ..link.clone()
+            };
+            link.user_id == Some(new.user.id) && state.challenge_is_valid(&row)
+        });
+        if state.user_is_duplicate(new.user) || !valid {
+            return ready(Err(StoreError::Constraint));
+        }
+        state.insert_user_rows(new.user.clone());
+        state.user_created_at.insert(new.user.id, at);
+        let mut roles = new.roles.to_vec();
+        roles.sort_unstable();
+        state.global_roles.insert(new.user.id, roles);
+        if let Some(link) = new.link {
+            state.challenges.insert(link.id, link.clone());
+        }
+        ready(Ok(Written::Done(())))
     }
 
     fn set_global_roles<'a>(

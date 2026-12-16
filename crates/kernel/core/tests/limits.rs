@@ -329,6 +329,25 @@ fn arc_7_the_recipient_limit_permits_3_messages_in_one_hour_for_each_address() {
     assert!(recipient(&world, "ada@example.com"));
 }
 
+/// ADM-4: an administrator can know that the limit stopped the message.
+#[test]
+fn arc_7_adm_4_the_recipient_limit_for_an_administrator_gives_rate_limited() {
+    let (world, sink) = with_sink(|sink| World::with(|builder| builder.event_sink(sink.clone())));
+    let check = || {
+        let cx = world.cx(Caller::default());
+        now_or_never(pqauth_core::limits::check_recipient(&cx, "Ada@example.com")).unwrap()
+    };
+    // The counter is the counter of the other messages to this address.
+    assert!(recipient(&world, "ada@example.com"));
+    assert!(check().is_ok());
+    assert!(check().is_ok());
+    let error = check().unwrap_err();
+    assert_eq!(error.code(), ErrorCode::RateLimited);
+    assert_eq!(error.retry_after(), Some(Duration::from_hours(1)));
+    let last = sink.events().pop().unwrap();
+    assert_eq!(last.kind, EventKind::RateLimited(LimitScope::Recipient));
+}
+
 #[test]
 fn sto_8_when_the_store_is_not_available_the_recipient_limit_uses_the_local_counters() {
     let world = World::with(|builder| builder.key_value(Down));

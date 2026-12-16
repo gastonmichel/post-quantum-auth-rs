@@ -132,6 +132,8 @@ pqauth_testkit::credential_conformance! { harness;
     #[test] fn crd_5_replace_user_challenge_leaves_one_open_challenge_of_the_user_and_purpose;
     #[test] fn crd_5_end_reset_links_ends_the_reset_links_of_the_user_only;
     #[test] fn crd_5_complete_password_reset_ends_each_other_reset_link_of_the_user;
+    #[test] fn adm_4_complete_password_reset_verifies_the_address;
+    #[test] fn adm_4_complete_first_password_ends_each_open_reset_link_of_the_user;
     #[test] fn crd_1_find_deleted_user_by_email_gives_only_a_deleted_user;
     #[test] fn crd_6_create_email_change_then_find_gives_the_change_from_each_link;
     #[test] fn crd_6_answer_email_change_applies_the_change_after_both_links;
@@ -404,4 +406,9 @@ pqauth_testkit::admin_conformance! { harness;
     #[test] fn sto_14_the_purge_of_a_user_deletes_the_roles_and_the_ban;
     #[test] fn sto_19_count_purge_counts_the_roles_and_the_ban;
     #[test] fn adm_4_find_user_id_by_email_gives_only_an_active_user;
+    #[test] fn adm_4_find_deleted_user_id_by_email_gives_only_a_deleted_user;
+    #[test] fn adm_4_create_account_writes_the_user_the_roles_and_the_link;
+    #[test] fn adm_4_a_create_account_that_fails_writes_nothing;
+    #[test] fn adm_4_create_account_by_an_administrator_who_changed_writes_nothing;
+    #[test] fn adm_4_two_create_accounts_at_the_same_time_write_one_user;
 }

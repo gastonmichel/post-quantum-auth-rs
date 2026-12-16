@@ -179,6 +179,12 @@ pub enum EventKind {
     UserBanned(UserBan),
     /// An administrator ended the ban of a user (ADM-2).
     UserUnbanned,
+    /// An administrator sent a link to set a password to a user (ADM-4). The event never has the
+    /// address or the token.
+    PasswordResetSent,
+    /// An administrator revoked all the sessions of a user (ADM-4). The event also occurs if the
+    /// user had no session. Each deleted session also has its event `SessionRevoked`.
+    UserSessionsRevoked,
 }
 
 /// The global roles of a user before and after a change (ADM-1).

@@ -26,4 +26,9 @@ pqauth_testkit::admin_conformance! { harness;
     #[test] fn sto_14_the_purge_of_a_user_deletes_the_roles_and_the_ban;
     #[test] fn sto_19_count_purge_counts_the_roles_and_the_ban;
     #[test] fn adm_4_find_user_id_by_email_gives_only_an_active_user;
+    #[test] fn adm_4_find_deleted_user_id_by_email_gives_only_a_deleted_user;
+    #[test] fn adm_4_create_account_writes_the_user_the_roles_and_the_link;
+    #[test] fn adm_4_a_create_account_that_fails_writes_nothing;
+    #[test] fn adm_4_create_account_by_an_administrator_who_changed_writes_nothing;
+    #[test] fn adm_4_two_create_accounts_at_the_same_time_write_one_user;
 }

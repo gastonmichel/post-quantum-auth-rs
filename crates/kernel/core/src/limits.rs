@@ -115,6 +115,8 @@ pub enum LimitScope {
     TokenAudience,
     /// The limit of requests of one API key (AKY-1).
     ApiKey,
+    /// The limit of the messages to one recipient, for an action of an administrator (ADM-4).
+    Recipient,
 }
 
 impl RateLimits {
@@ -297,6 +299,21 @@ pub async fn limit_recipient(cx: &Cx<'_>, address: &str) -> bool {
     let key = format!("pqauth:rate:recipient:{}", normalized(address));
     let counted = cx.auth().counters().increment(&key, limit.window).await;
     alert(cx, counted).await.count <= limit.max
+}
+
+/// Counts one message to the recipient `address`, as [`limit_recipient`] does, for an action of
+/// an administrator (ADM-4).
+///
+/// An administrator can see the users. Thus the route can show that the limit stopped the
+/// message.
+///
+/// # Errors
+///
+/// Returns `rate_limited` with the time for `Retry-After` when the count is over the limit.
+pub async fn check_recipient(cx: &Cx<'_>, address: &str) -> Result<(), AuthError> {
+    let limit = cx.auth().rate_limits().recipient;
+    let key = format!("pqauth:rate:recipient:{}", normalized(address));
+    count(cx, &key, limit, LimitScope::Recipient).await
 }
 
 /// Counts one message that the signed-in user `user` sends to a different person (ARC-7).

@@ -20,6 +20,7 @@ pqauth-crypto = { workspace = true, features = ["os-entropy"] }
 
 [dev-dependencies]
 pqauth-admin.workspace = true
+pqauth-credentials.workspace = true
 pqauth-testkit.workspace = true
 pqauth-tokens.workspace = true
 pqauth-store-sqlite = { path = "../../storage/sqlite" }

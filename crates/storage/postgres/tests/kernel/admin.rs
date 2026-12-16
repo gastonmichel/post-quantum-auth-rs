@@ -3,7 +3,7 @@
 //! Each call uses a different connection. A test holds a lock until the batches wait. Thus the
 //! batches always run at the same time.
 
-use pqauth_admin::store::{AdminStore as _, Authority, StoredBan, Target, Written};
+use pqauth_admin::store::{AdminStore as _, Authority, NewAccount, StoredBan, Target, Written};
 use pqauth_core::session::{
     AuthMethod, MethodRecord, Session, SessionRows, SessionStore as _, Strength,
 };
@@ -119,6 +119,44 @@ fn adm_1_a_change_that_waits_for_the_loss_of_the_role_of_the_administrator_write
         commit_when_a_connection_waits(&pool, first, &batch).await;
         assert_eq!(batch.await.unwrap(), Ok(Written::Stale));
         assert_eq!(store.find_global_roles(bob).await, Ok(vec![]));
+    });
+}
+
+#[test]
+fn adm_4_a_creation_that_waits_for_the_loss_of_the_role_of_the_administrator_writes_nothing() {
+    let database = TestDatabase::migrated("adm_4_creation");
+    run(async {
+        let pool = database.pool().await;
+        let store = PgStore::new(pool.clone());
+        let ada = given_admin(&store, 1).await;
+        // A batch took the role of ada, and it did not commit.
+        let mut first = hold(&pool, &[ada]).await;
+        let delete = sqlx::query(DELETE_ROLES).bind(uuid(ada));
+        delete.execute(&mut *first).await.unwrap();
+        let other = store.clone();
+        let batch = tokio::task::spawn(async move {
+            let roles = admin();
+            let user = User {
+                id: UserId::new(at(0), [2; 10]).unwrap(),
+                email: None,
+                email_verified_at: None,
+                name: None,
+            };
+            let new = NewAccount {
+                user: &user,
+                roles: &roles,
+                link: None,
+                authority: Some(Authority {
+                    caller: ada,
+                    roles: &roles,
+                }),
+            };
+            other.create_account(new, at(5)).await
+        });
+        commit_when_a_connection_waits(&pool, first, &batch).await;
+        assert_eq!(batch.await.unwrap(), Ok(Written::Stale));
+        let user = UserId::new(at(0), [2; 10]).unwrap();
+        assert_eq!(store.find_user(user).await, Ok(None));
     });
 }
 

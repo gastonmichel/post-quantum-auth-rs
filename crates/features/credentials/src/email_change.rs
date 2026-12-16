@@ -15,7 +15,7 @@ use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::sessions::emit;
 use pqauth_core::store::StoreError;
 use pqauth_core::user::User;
-use pqauth_core::users::parse_email;
+use pqauth_core::users::{keeps_address, parse_email};
 use pqauth_core::{AuthError, Cx, ErrorCode, FieldError};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
 use pqauth_types::{ChallengeId, Email, MessageId, Timestamp, UserId};
@@ -176,6 +176,14 @@ pub async fn request_email_change(
     store
         .create_email_change(&pending, &verify, approve.as_ref().map(|(c, _)| c))
         .await?;
+    // ADM-4: the approval must come from the address that the user has now.
+    let links: Vec<ChallengeId> = [Some(pending.verify), pending.approve]
+        .into_iter()
+        .flatten()
+        .collect();
+    if !keeps_address(cx, &user, &links, now).await? {
+        return Ok(reply);
+    }
     let link = |token: &SecretToken| {
         format!(
             "{}{}?token={}",

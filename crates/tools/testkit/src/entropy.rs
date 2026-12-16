@@ -1,6 +1,6 @@
 //! The fake entropy source with a seed.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use pqauth_core::ports::{Entropy, EntropyError};
 
@@ -37,6 +37,53 @@ impl Entropy for FakeEntropy {
             }
         }
         Ok(())
+    }
+}
+
+/// A change that a [`RacingEntropy`] runs.
+type Change = Box<dyn FnOnce() + Send>;
+
+/// A [`FakeEntropy`] that can run a change immediately before it gives the bytes of a token.
+///
+/// A flow that sends a link reads the user, then makes the token, and then writes the challenge.
+/// Thus a test can change the user between the read and the write, as a different request does.
+/// A clone shares the change.
+#[derive(Clone)]
+pub struct RacingEntropy {
+    inner: Arc<FakeEntropy>,
+    change: Arc<Mutex<Option<Change>>>,
+}
+
+impl RacingEntropy {
+    /// The number of bytes of a token (CRY-5).
+    const TOKEN: usize = 32;
+
+    /// Makes a source with `seed`, and with no change.
+    #[must_use]
+    pub fn with_seed(seed: u64) -> Self {
+        Self {
+            inner: Arc::new(FakeEntropy::with_seed(seed)),
+            change: Arc::default(),
+        }
+    }
+
+    /// Runs `change` one time, before the next token.
+    pub fn before_next_token(&self, change: impl FnOnce() + Send + 'static) {
+        *self.change.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(change));
+    }
+}
+
+impl Entropy for RacingEntropy {
+    fn fill(&self, dest: &mut [u8]) -> Result<(), EntropyError> {
+        if dest.len() == Self::TOKEN {
+            let mut slot = self.change.lock().unwrap_or_else(PoisonError::into_inner);
+            let change = slot.take();
+            drop(slot);
+            if let Some(change) = change {
+                change();
+            }
+        }
+        self.inner.fill(dest)
     }
 }
 

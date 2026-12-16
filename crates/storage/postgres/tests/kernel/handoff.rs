@@ -242,6 +242,7 @@ fn pwl_7_a_password_change_and_an_exchange_at_the_same_time_do_not_block_each_ot
                         store
                             .complete_password_reset(reset, user, &new, at(5))
                             .await?
+                            .map(|reset| reset.revoked)
                     } else {
                         store
                             .complete_password_change(user, &old.hash, &new, None)

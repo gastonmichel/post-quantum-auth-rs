@@ -13,8 +13,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use http::Response;
+use pqauth_core::challenge::ChallengePurpose;
 use pqauth_core::mail::{OutboundEmail, PasswordChangeCause};
+use pqauth_core::user::UserStore as _;
 use pqauth_http::Buffered;
+use pqauth_testkit::now_or_never;
+use pqauth_types::{Email, Timestamp};
 use world::{Browser, Hooked, World, breach_check_down, declared, json, problem};
 
 const REQUEST: &str = "/v1/password/reset-request";
@@ -466,4 +470,32 @@ fn crd_5_a_reset_link_that_expires_during_the_breach_check_gives_challenge_expir
     let mut known = world.known_browser(user, 1);
     let response = known.post(&world, SIGN_IN, &sign_in_body(GOOD));
     assert_eq!(json(&response)["status"], "complete");
+}
+
+/// The link goes to the address that the server read. After a change of the address, the old
+/// mailbox must not set the password of the account (ADM-4).
+#[test]
+fn crd_5_a_change_of_the_address_during_a_reset_request_sends_no_link() {
+    for delete in [false, true] {
+        let world = World::with_store(move |store| {
+            Hooked::new(store, move |store, user| {
+                let at = Timestamp::from_unix_micros(1).unwrap();
+                if delete {
+                    let _ = now_or_never(store.delete_user(user, at)).unwrap();
+                } else {
+                    let email = Email::new("new@example.com");
+                    let _ = now_or_never(store.set_user_email(user, &email, at)).unwrap();
+                }
+            })
+        });
+        world.password_user(1, GOOD);
+        let response = Browser::default().post(&world, REQUEST, &email("user1@example.com"));
+        assert_eq!(response.status(), 202);
+        assert_eq!(json(&response), serde_json::json!({}));
+        assert_eq!(world.messages(), [], "{delete}");
+        let now = world.now();
+        let mut open = world.ports.store.challenges();
+        open.retain(|row| row.purpose == ChallengePurpose::PasswordReset && row.expires_at > now);
+        assert_eq!(open.len(), 0, "{delete}: {open:?}");
+    }
 }

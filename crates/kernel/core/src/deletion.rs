@@ -86,17 +86,7 @@ impl Users<'_> {
     /// refuses, `hook_unavailable`, `conflict` if the user is the last owner of an active
     /// organization (ORG-4), or an internal error.
     pub async fn delete(&self, user: UserId) -> Result<(), AuthError> {
-        let cx = Cx::system(self.auth);
-        let store = self.auth.store();
-        let Some(found) = store.find_user(user).await? else {
-            return Err(AuthError::new(ErrorCode::NotFound));
-        };
-        user_deleting(&cx, &found).await?;
-        if !store.delete_user(user, now(self.auth)?).await? {
-            return Err(AuthError::new(ErrorCode::NotFound));
-        }
-        emit(&cx, &KernelEvent::UserDeleted(user)).await;
-        Ok(())
+        delete_user(&Cx::system(self.auth), user).await
     }
 
     /// Restores the deleted user `user` (STO-19, CRD-10).
@@ -109,12 +99,7 @@ impl Users<'_> {
     /// Returns `not_found` if no deleted user `user` exists, or an internal
     /// error.
     pub async fn restore(&self, user: UserId) -> Result<(), AuthError> {
-        let cx = Cx::system(self.auth);
-        if !self.auth.store().restore_user(user).await? {
-            return Err(AuthError::new(ErrorCode::NotFound));
-        }
-        emit(&cx, &KernelEvent::UserRestored(user)).await;
-        Ok(())
+        restore_user(&Cx::system(self.auth), user).await
     }
 
     /// Makes the plan of a purge of the deleted user `user` (STO-19).
@@ -175,23 +160,7 @@ impl Users<'_> {
         if now(self.auth)? > after(plan.made_at, PLAN_LIFETIME)? {
             return Err(AuthError::new(ErrorCode::Conflict).into());
         }
-        user_purging(&cx, plan.user)
-            .await
-            .map_err(PurgeStop::Refused)?;
-        let store = self.auth.store();
-        let purged = match deleted_before {
-            None => store.purge_user(plan.user).await,
-            Some(before) => store.purge_deleted_user(plan.user, before).await,
-        };
-        match purged {
-            Ok(true) => {}
-            Ok(false) => return Err(PurgeStop::Gone),
-            // A row of the application references the principal with ON DELETE RESTRICT.
-            Err(StoreError::Constraint) => return Err(PurgeStop::Held),
-            Err(error) => return Err(AuthError::from(error).into()),
-        }
-        emit(&cx, &KernelEvent::UserPurged(plan.user)).await;
-        Ok(())
+        purge_deleted(&cx, plan.user, deleted_before).await
     }
 
     /// Removes the second factors of the user `user` (TFA-4).
@@ -209,29 +178,7 @@ impl Users<'_> {
     /// second factor, `unavailable` if no feature with second factors is in the builder, or an
     /// internal error.
     pub async fn remove_factors(&self, user: UserId) -> Result<(), AuthError> {
-        let cx = Cx::system(self.auth);
-        let Some(found) = self.auth.store().find_user(user).await? else {
-            return Err(AuthError::new(ErrorCode::NotFound));
-        };
-        let removals = self.auth.contracts().second_factor_removals();
-        if removals.is_empty() {
-            // TFA-4: with no feature that removes a factor, the call must not be a success.
-            return Err(AuthError::new(ErrorCode::Unavailable)
-                .with_detail("No feature with second factors is in the builder."));
-        }
-        let mut removed = false;
-        for removal in removals {
-            removed |= removal.remove_factors(&cx, &found).await?;
-        }
-        if !removed {
-            return Err(AuthError::new(ErrorCode::NotFound));
-        }
-        record(
-            &cx,
-            Event::new(EventKind::SecondFactorRemoved, Outcome::Success).subject(user),
-        )
-        .await;
-        Ok(())
+        remove_factors(&Cx::system(self.auth), user).await
     }
 
     /// Writes `email` as the verified address of the user `user` (CRD-6).
@@ -256,6 +203,161 @@ impl Users<'_> {
         })
         .await
     }
+}
+
+/// Deletes the user `user`, as [`Users::delete`] does. The events have the actor of `cx` (ADM-4).
+///
+/// # Errors
+///
+/// The errors of [`Users::delete`].
+pub async fn delete_user(cx: &Cx<'_>, user: UserId) -> Result<(), AuthError> {
+    let store = cx.auth().store();
+    let Some(found) = store.find_user(user).await? else {
+        return Err(AuthError::new(ErrorCode::NotFound));
+    };
+    user_deleting(cx, &found).await?;
+    if !store.delete_user(user, now(cx.auth())?).await? {
+        return Err(AuthError::new(ErrorCode::NotFound));
+    }
+    emit(cx, &KernelEvent::UserDeleted(user)).await;
+    Ok(())
+}
+
+/// Restores the deleted user `user`, as [`Users::restore`] does. The event has the actor of `cx`
+/// (ADM-4).
+///
+/// # Errors
+///
+/// The errors of [`Users::restore`].
+pub async fn restore_user(cx: &Cx<'_>, user: UserId) -> Result<(), AuthError> {
+    if !cx.auth().store().restore_user(user).await? {
+        return Err(AuthError::new(ErrorCode::NotFound));
+    }
+    emit(cx, &KernelEvent::UserRestored(user)).await;
+    Ok(())
+}
+
+/// The time and the numbers of a purge plan, as an administrator gets them and sends them back
+/// (ADM-4, STO-19).
+///
+/// The plan has no signature. Thus a purge with this type always counts the rows again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CountedPlan {
+    /// The time of the plan.
+    pub made_at: Timestamp,
+    /// The name of each table and the count of rows that the purge removes from it.
+    pub rows: Vec<(String, u64)>,
+}
+
+impl From<&PurgePlan> for CountedPlan {
+    fn from(plan: &PurgePlan) -> Self {
+        let rows = plan.rows.iter();
+        Self {
+            made_at: plan.made_at,
+            rows: rows.map(|row| (row.table.to_owned(), row.rows)).collect(),
+        }
+    }
+}
+
+impl CountedPlan {
+    /// Compares this plan, which a client sent back, with the plan `current` of this moment
+    /// (ADM-4). The sequence of the tables has no effect.
+    ///
+    /// # Errors
+    ///
+    /// Returns `conflict` for a plan that is older than [`PLAN_LIFETIME`], for a time in the
+    /// future, and for a number that is different.
+    pub fn check(&self, current: &Self) -> Result<(), AuthError> {
+        let conflict =
+            |detail: &'static str| AuthError::new(ErrorCode::Conflict).with_detail(detail);
+        if self.made_at > current.made_at {
+            return Err(conflict("the time of the plan is in the future"));
+        }
+        if current.made_at > after(self.made_at, PLAN_LIFETIME)? {
+            return Err(conflict("the plan is too old"));
+        }
+        let sorted = |plan: &Self| {
+            let mut rows = plan.rows.clone();
+            rows.sort_unstable();
+            rows
+        };
+        if sorted(self) != sorted(current) {
+            return Err(conflict("the number of rows changed, make a new plan"));
+        }
+        Ok(())
+    }
+}
+
+/// Purges the deleted user `user` with a plan that an administrator sent back (ADM-4, STO-19).
+///
+/// The kernel counts the rows again and compares them with `plan`. Then it does the work of
+/// [`Users::purge`]. The events have the actor of `cx`.
+///
+/// # Errors
+///
+/// The errors of [`Users::plan_purge`], [`CountedPlan::check`] and [`Users::purge`].
+pub async fn purge_user(cx: &Cx<'_>, user: UserId, plan: &CountedPlan) -> Result<(), AuthError> {
+    let current = cx.auth().users().plan_purge(user).await?;
+    plan.check(&CountedPlan::from(&current))?;
+    let purged = purge_deleted(cx, user, None).await;
+    purged.map_err(AuthError::from)
+}
+
+/// Runs the hook, deletes the principal of the deleted user `user`, and emits the event
+/// (STO-19). [`Users::purge_with`] gives the rules of `deleted_before`.
+async fn purge_deleted(
+    cx: &Cx<'_>,
+    user: UserId,
+    deleted_before: Option<Timestamp>,
+) -> Result<(), PurgeStop> {
+    user_purging(cx, user).await.map_err(PurgeStop::Refused)?;
+    let store = cx.auth().store();
+    let purged = match deleted_before {
+        None => store.purge_user(user).await,
+        Some(before) => store.purge_deleted_user(user, before).await,
+    };
+    match purged {
+        Ok(true) => {}
+        Ok(false) => return Err(PurgeStop::Gone),
+        // A row of the application references the principal with ON DELETE RESTRICT.
+        Err(StoreError::Constraint) => return Err(PurgeStop::Held),
+        Err(error) => return Err(AuthError::from(error).into()),
+    }
+    emit(cx, &KernelEvent::UserPurged(user)).await;
+    Ok(())
+}
+
+/// Removes the second factors of `user`, as [`Users::remove_factors`] does. The event has the
+/// actor of `cx` (ADM-4).
+///
+/// # Errors
+///
+/// The errors of [`Users::remove_factors`].
+pub async fn remove_factors(cx: &Cx<'_>, user: UserId) -> Result<(), AuthError> {
+    let Some(found) = cx.auth().store().find_user(user).await? else {
+        return Err(AuthError::new(ErrorCode::NotFound));
+    };
+    let removals = cx.auth().contracts().second_factor_removals();
+    if removals.is_empty() {
+        // TFA-4: with no feature that removes a factor, the call must not be a success.
+        return Err(AuthError::new(ErrorCode::Unavailable)
+            .with_detail("No feature with second factors is in the builder."));
+    }
+    let mut removed = false;
+    // ADM-4: the notice to the user must not have the address or the browser of the administrator.
+    let system = Cx::system(cx.auth());
+    for removal in removals {
+        removed |= removal.remove_factors(&system, &found).await?;
+    }
+    if !removed {
+        return Err(AuthError::new(ErrorCode::NotFound));
+    }
+    record(
+        cx,
+        Event::new(EventKind::SecondFactorRemoved, Outcome::Success).subject(user),
+    )
+    .await;
+    Ok(())
 }
 
 /// Writes `email` as the verified address of `user`, as [`Users::set_email`] does, but `write`

@@ -13,7 +13,7 @@ use pqauth_core::mail::{
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::sessions::{emit, remember_browser};
 use pqauth_core::user::User;
-use pqauth_core::users::parse_email;
+use pqauth_core::users::{keeps_address, parse_email};
 use pqauth_core::{Auth, AuthError, Caller, Cx, ErrorCode};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
 use pqauth_types::{ChallengeId, MessageId, Timestamp, UserId};
@@ -188,6 +188,10 @@ async fn send_reset(
     };
     // CRD-5: the new link ends the earlier reset links of the user.
     store.replace_user_challenge(&challenge).await?;
+    // ADM-4: the link must go to the address that the user has now.
+    if !keeps_address(cx, &user, &[challenge.id], now).await? {
+        return Ok(());
+    }
     let message = PasswordReset {
         to,
         locale: cx.caller().locale.clone(),
@@ -263,7 +267,7 @@ pub async fn reset_password(
     // CRD-5, SES-6, SES-11, STO-3: one batch claims the link, writes the password, ends
     // each pending sign-in, and deletes each session and each known device. If a step
     // fails, no row changes and the link stays valid.
-    let Some(revoked) = store
+    let Some(completed) = store
         .complete_password_reset(challenge.id, user.id, &row, now)
         .await?
     else {
@@ -274,11 +278,17 @@ pub async fn reset_password(
             ErrorCode::ChallengeConsumed
         }));
     };
-    let mut events: Vec<KernelEvent> = revoked
+    let mut events: Vec<KernelEvent> = completed
+        .revoked
         .into_iter()
         .map(KernelEvent::SessionRevoked)
         .collect();
     events.push(KernelEvent::PasswordChanged(user.id));
+    if completed.email_verified {
+        // ADM-4: the batch verified the address, because the link went to it. If a different
+        // request verified it first, that request emits the event.
+        events.push(KernelEvent::EmailVerified(user.id));
+    }
     // ARC-8: a listener runs after the write, and its failure does not fail the request.
     for event in &events {
         emit(cx, event).await;

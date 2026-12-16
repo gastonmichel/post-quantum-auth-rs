@@ -1,4 +1,5 @@
-//! Global roles, the user list, changes of a user and bans (ADM-1, ADM-2).
+//! Global roles, the user list, bans, and the actions of administrators on users and
+//! organizations (ADM-1, ADM-2, ADM-4).
 //!
 //! A user with a global role is an administrator. The role gives permissions on the admin routes
 //! (ACC-1). The operator makes the first administrator with the command `auth admin create`.
@@ -35,8 +36,23 @@
 //!    not, the answer is `reauthentication_required` with the accepted factors.
 //!
 //! An administrator can change a different user only if the administrator holds each global
-//! permission of that user. An administrator cannot change the own roles and cannot ban the own
-//! account. The module [`store`] shows how the batch of the store protects these rules.
+//! permission of that user. An administrator cannot change the own roles, and cannot ban, delete,
+//! restore or purge the own account. The module [`store`] shows how the batch of the store
+//! protects these rules.
+//!
+//! # New users and passwords
+//!
+//! No route sets the password of a user (ADM-4). The creation of a user sends a link to set a
+//! first password, which is valid for 7 days. The reset route sends a link to set a new password.
+//! The credentials feature makes the two links. Without it, the creation sends no message, and the
+//! reset route gives `unavailable`.
+//!
+//! # The purge
+//!
+//! The plan route gives the number of rows that a purge deletes. The purge request sends this plan
+//! back (ADM-4). The server counts again, and refuses a plan that is older than 5 minutes or that
+//! has a different number. The routes for organizations use the organizations feature. Without it,
+//! they give `unavailable`.
 //!
 //! # A second factor for administrators
 //!
@@ -60,9 +76,11 @@
 )]
 
 mod access;
+mod actions;
 mod api;
 mod bans;
 mod config;
+mod creation;
 mod feature;
 mod page;
 mod policy;
@@ -71,13 +89,17 @@ mod support;
 mod types;
 mod users;
 
-pub use api::{Admin, AuthAdmin, UserChanges, UserQuery};
+pub use api::{Admin, AuthAdmin, UserChanges, UserCreation, UserQuery};
 pub use config::AdminConfig;
 pub use feature::{
-    AdminFeature, BanUser, ChangeUser, CountUsers, GetUser, ListUsers, SetGlobalRoles, UnbanUser,
+    AdminFeature, BanUser, ChangeUser, CountUsers, CreateUser, DeleteUser, GetUser,
+    ListUserSessions, ListUsers, PlanOrganizationPurge, PlanUserPurge, PurgeOrganization,
+    PurgeUser, ResetFactors, ResetPassword, RestoreOrganization, RestoreUser, RevokeUserSessions,
+    SetGlobalRoles, UnbanUser,
 };
 pub use pqauth_access::{ADMIN_RESOURCES, AccessControl, AccessError, Permission, PermissionSet};
 pub use types::{
-    BanOutput, BanUserInput, Change, ChangeUserInput, CountUsersInput, Flag, Given, Limit,
-    ListUsersInput, SetRolesInput, UserCount, UserDetails, UserInput, UserItem, UserList,
+    BanOutput, BanUserInput, Change, ChangeUserInput, CountUsersInput, CreateUserInput,
+    CreatedUser, Flag, Given, Limit, ListUsersInput, OrganizationInput, PlanOutput, PlannedTable,
+    PurgeInput, SetRolesInput, UserCount, UserDetails, UserInput, UserItem, UserList,
 };

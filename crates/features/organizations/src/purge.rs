@@ -3,8 +3,8 @@
 //!
 //! The functions of the kernel for a user are the model: `pqauth_core::deletion`.
 
-use pqauth_core::contracts::MaintenanceTask;
-use pqauth_core::deletion::PLAN_LIFETIME;
+use pqauth_core::contracts::{DeletedOrganizations, MaintenanceTask};
+use pqauth_core::deletion::{CountedPlan, PLAN_LIFETIME};
 use pqauth_core::events::{Event, EventKind, Outcome, record};
 use pqauth_core::maintenance::MAINTENANCE_BATCH;
 use pqauth_core::ports::BoxFuture;
@@ -88,7 +88,12 @@ impl Service {
         if now(cx.auth())? > after(plan.made_at, PLAN_LIFETIME)? {
             return Err(AuthError::new(ErrorCode::Conflict).with_detail("the plan is too old"));
         }
-        match self.purge_one(cx, plan.organization, None).await {
+        self.purge_now(cx, plan.organization).await
+    }
+
+    /// Purges a deleted organization. The caller examined the plan.
+    async fn purge_now(&self, cx: &Cx<'_>, organization: OrganizationId) -> Result<(), AuthError> {
+        match self.purge_one(cx, organization, None).await {
             Ok(true) => Ok(()),
             Ok(false) => Err(not_found()),
             // A row of the application references the principal with ON DELETE RESTRICT.
@@ -119,6 +124,44 @@ impl Service {
         session: SessionId,
     ) -> Result<Option<OrganizationId>, AuthError> {
         Ok(self.store.find_session_organization(session).await?)
+    }
+}
+
+/// The actions of an administrator (ADM-4). The admin feature examines the permission.
+impl DeletedOrganizations for Service {
+    fn restore<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        organization: OrganizationId,
+    ) -> BoxFuture<'a, Result<(), AuthError>> {
+        Box::pin(Self::restore(self, cx, organization))
+    }
+
+    fn plan_purge<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        organization: OrganizationId,
+    ) -> BoxFuture<'a, Result<CountedPlan, AuthError>> {
+        Box::pin(async move {
+            let plan = Self::plan_purge(self, cx, organization).await?;
+            Ok(CountedPlan {
+                made_at: plan.made_at,
+                rows: plan.rows,
+            })
+        })
+    }
+
+    fn purge<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        organization: OrganizationId,
+        plan: &'a CountedPlan,
+    ) -> BoxFuture<'a, Result<(), AuthError>> {
+        Box::pin(async move {
+            let current = DeletedOrganizations::plan_purge(self, cx, organization).await?;
+            plan.check(&current)?;
+            self.purge_now(cx, organization).await
+        })
     }
 }
 

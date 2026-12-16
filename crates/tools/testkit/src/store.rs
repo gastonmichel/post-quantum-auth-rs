@@ -17,7 +17,8 @@ use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, Session
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::{TableRows, User, UserStore};
 use pqauth_credentials::store::{
-    CredentialStore, EmailChangeStep, PendingEmailChange, PendingSignUp, StoredPassword,
+    CompletedReset, CredentialStore, EmailChangeStep, PendingEmailChange, PendingSignUp,
+    StoredPassword,
 };
 use pqauth_crypto::password::PasswordHash;
 use pqauth_types::{
@@ -979,7 +980,7 @@ impl CredentialStore for MemoryStore {
         user: UserId,
         password: &'a StoredPassword,
         now: Timestamp,
-    ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>> {
+    ) -> BoxFuture<'a, Result<Option<CompletedReset>, StoreError>> {
         let mut state = self.lock();
         // CRD-5, STO-3: the memory store runs the batch under one lock. Each check comes
         // before the first write. Thus a step that fails writes no row.
@@ -998,6 +999,14 @@ impl CredentialStore for MemoryStore {
             claimed.consumed_at = Some(now);
         }
         state.passwords.insert(user, password.clone());
+        // ADM-4: the link went to the address. The batch keeps an earlier time.
+        let mut email_verified = false;
+        if let Some(row) = state.users.get_mut(&user)
+            && row.user.email_verified_at.is_none()
+        {
+            row.user.email_verified_at = Some(now);
+            email_verified = true;
+        }
         for sign_in in state.challenges.values_mut().filter(|c| {
             c.user_id == Some(user)
                 && deniable(c, now)
@@ -1029,7 +1038,10 @@ impl CredentialStore for MemoryStore {
             devices, pending, ..
         } = &mut *state;
         pending.retain(|_, row| row.known_device.is_none_or(|id| devices.contains_key(&id)));
-        ready(Ok(Some(revoked)))
+        ready(Ok(Some(CompletedReset {
+            revoked,
+            email_verified,
+        })))
     }
 
     fn count_passwords_with_pepper_version(
@@ -1110,6 +1122,9 @@ impl CredentialStore for MemoryStore {
         state.passwords.insert(user, password.clone());
         // PWL-1: an old message in the mailbox is of no use after the first password.
         deny_user_sign_ins(&mut state, user, password.updated_at);
+        // ADM-4, CRD-5: the batch also ends each open link to set a password.
+        let now = password.updated_at;
+        expire_user_challenges(&mut state, user, ChallengePurpose::PasswordReset, now);
         let revoked: Vec<SessionId> = state
             .sessions
             .values()

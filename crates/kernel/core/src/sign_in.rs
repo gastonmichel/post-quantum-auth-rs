@@ -31,6 +31,7 @@ use crate::session::{AuthMethod, MethodRecord, Strength};
 use crate::sessions::issue_session;
 use crate::store::TokenDigest;
 use crate::user::User;
+use crate::users::keeps_address;
 
 /// The name of the cookie that binds a pending challenge to the browser (API-4, API-7).
 pub const CHALLENGE_COOKIE: &str = "__Host-pqauth.challenge";
@@ -453,6 +454,8 @@ async fn start_device_confirmation(
         expires_at,
         ..
     } = &outcome
+        // ADM-4: the link must go to the address that the user has now. The answer stays the same.
+        && keeps_address(cx, user, &[*challenge], now).await?
     {
         let link = format!(
             "{}{}?challenge={challenge}&token={}",

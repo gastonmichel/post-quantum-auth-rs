@@ -9,7 +9,8 @@
 //! of the challenge 1, the first batch locks the other rows of the user. If the second batch
 //! holds one of these rows, the two batches wait for each other.
 
-use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
+use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _, PendingSignIn};
+use pqauth_core::contracts::FactorKind;
 use pqauth_core::session::{
     AuthMethod, MethodRecord, Session, SessionRows, SessionStore as _, Strength,
 };
@@ -333,6 +334,38 @@ fn oac_5_a_link_and_a_change_of_the_address_do_not_block_each_other() {
     });
 }
 
+/// ADM-4, SES-11: the write of a device confirmation waits for a change of the address. Thus the
+/// read after the write finds the new address, and the kernel sends no link to the old one.
+#[test]
+fn ses_11_a_device_confirmation_waits_for_a_change_of_the_address() {
+    let database = TestDatabase::migrated("ses_11_confirmation_lock");
+    run(async {
+        let world = World::new(&database).await;
+        world.given(1, ChallengePurpose::PasswordReset).await;
+        let (store, user) = (world.store.clone(), world.user);
+        let confirmation = async move {
+            let row = challenge(2, user, ChallengePurpose::DeviceConfirmation);
+            let pending = PendingSignIn {
+                first: MethodRecord {
+                    method: AuthMethod::Password,
+                    strength: Strength::Symmetric,
+                    at: at(0),
+                },
+                persistent: true,
+                known_device: None,
+                binding_digest: TokenDigest::from_bytes([3; 32]),
+                factors: vec![FactorKind::DeviceConfirmation],
+                identity: None,
+            };
+            store.create_pending_sign_in(&row, &pending).await.unwrap();
+            store.find_user(user).await.unwrap().unwrap().email
+        };
+        let (changed, read) = world.race(world.set_email(), confirmation).await;
+        assert!(matches!(changed, Ok(Some(_))), "{changed:?}");
+        assert_eq!(read, Some(Email::new("new@example.com")));
+    });
+}
+
 /// A deletion of the user waits for a change of the address, and then it applies. The change
 /// writes the user row that the deletion locks.
 #[test]
@@ -459,7 +492,7 @@ mod session_write {
                 reset_required_at: None,
             };
             let done = store.complete_password_reset(link, user, &password, at(5));
-            Ok(done.await?.map(|revoked| revoked.len()))
+            Ok(done.await?.map(|reset| reset.revoked.len()))
         }
     }
 
