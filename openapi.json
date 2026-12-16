@@ -4284,7 +4284,8 @@
         "security": [
           {
             "oauth_access_token": []
-          }
+          },
+          {}
         ],
         "summary": "Gives the same claims as the GET route. The form can have the access token.",
         "x-pqauth-requires": "anonymous"

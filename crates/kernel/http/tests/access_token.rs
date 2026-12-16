@@ -155,11 +155,20 @@ fn service() -> AuthService {
 const FORM: (&str, &str) = ("content-type", "application/x-www-form-urlencoded");
 
 fn send(method: &Method, path: &str, headers: &[(&str, &str)]) -> Response<Buffered> {
+    send_body(method, path, headers, b"")
+}
+
+fn send_body(
+    method: &Method,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> Response<Buffered> {
     let mut request = Request::builder().method(method).uri(path);
     for (name, value) in headers {
         request = request.header(*name, *value);
     }
-    let mut request = request.body(Buffered::empty()).unwrap();
+    let mut request = request.body(Buffered::from(body.to_vec())).unwrap();
     let address = PeerAddress("192.0.2.10".parse().unwrap());
     request.extensions_mut().insert(address);
     now_or_never(service().handle(request)).unwrap()
@@ -242,6 +251,19 @@ fn oap_13_a_post_with_the_header_can_have_no_body_and_no_media_type() {
     let wrong = ("content-type", "application/json");
     assert_eq!(send(&Method::POST, "/read", &[bearer, wrong]).status(), 415);
     assert_eq!(send(&Method::POST, "/token", &[]).status(), 415);
+}
+
+#[test]
+fn api_3_oap_13_a_post_with_a_body_and_no_media_type_gets_415() {
+    let body = b"access_token=pqa_a";
+    let bearer = (AUTHORIZATION.as_str(), "Bearer pqa_a");
+    for headers in [&[][..], &[bearer]] {
+        let response = send_body(&Method::POST, "/read", headers, body);
+        assert_eq!(response.status(), 415);
+        assert_eq!(json_body(&response)["error"], "invalid_request");
+    }
+    let response = send_body(&Method::POST, "/read", &[FORM], body);
+    assert_eq!(response.status(), 200);
 }
 
 #[test]

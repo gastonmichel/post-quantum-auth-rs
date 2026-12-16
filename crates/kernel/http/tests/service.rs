@@ -138,6 +138,27 @@ fn oap_13_the_path_of_rfc_8414_at_the_root_of_the_host_does_not_have_the_mount_p
 }
 
 #[test]
+fn oap_13_the_path_of_rfc_8414_operates_with_a_mount_point_at_its_start() {
+    for mount in [
+        "/.well-known",
+        "/.well-known/oauth-authorization-server/.well-known",
+    ] {
+        let world = World::with(TestFeature { two_factor: false }, |builder| {
+            builder.mount(mount)
+        });
+        let path = format!("/.well-known/oauth-authorization-server{mount}");
+        let response = world.send(plain(Method::GET, &path, ""));
+        assert_eq!(response.status(), 200, "{path}");
+        let expected = format!(r#"{{"issuer":"{}"}}"#, &mount[1..]);
+        assert_eq!(text(&response), expected);
+        // Each other path below the mount point has the same result as before.
+        let path = format!("{mount}/v1/session");
+        let response = world.send(plain(Method::GET, &path, ""));
+        assert_eq!(response.status(), 200, "{path}");
+    }
+}
+
+#[test]
 fn api_1_a_mount_point_with_an_incorrect_form_is_a_configuration_error() {
     let world = World::new();
     for mount in ["auth", "/auth/"] {

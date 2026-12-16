@@ -390,7 +390,11 @@ where
     let path = parts.uri.path();
     // RFC 8414: the mount point is at the end of this path, not at its start (OAP-13).
     let at_root = || path.starts_with(ROOT_METADATA).then_some(path);
-    let relative = path.strip_prefix(settings.mount.as_str());
+    // The mount point can be the start of this path, for example `/.well-known`.
+    let mount = settings.mount.as_str();
+    let end = path.strip_prefix(ROOT_METADATA);
+    let is_document = end.is_some() && end == mount.strip_prefix('/');
+    let relative = path.strip_prefix(mount).filter(|_| !is_document);
     let Some(path) = relative.or_else(at_root) else {
         return reply.problem(&AuthError::new(ErrorCode::NotFound));
     };
@@ -433,10 +437,11 @@ where
     // ARC-7: the media-type check comes after the route match (decided on 2026-12-12).
     // OAP-13: a POST with an access token in the header can have no body, and thus no media type.
     let has_no_form = matched.has_access_token() && !parts.headers.contains_key(CONTENT_TYPE);
-    if let Err(error) = media_type(&parts, matched.route)
+    let media_type = media_type(&parts, matched.route);
+    if let Err(error) = &media_type
         && !has_no_form
     {
-        return reply.problem_with_status(&error, http::StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        return reply.problem_with_status(error, http::StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
     let mut incoming = match caller::read(&parts, settings, &request_id) {
         Ok(incoming) => incoming,
@@ -484,6 +489,12 @@ where
             return reply.problem(&AuthError::new(ErrorCode::MalformedRequest));
         }
     };
+    // API-3: a body must have its media type.
+    if let Err(error) = &media_type
+        && !body.is_empty()
+    {
+        return reply.problem_with_status(error, http::StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
     incoming.caller.transport = match transport(settings, &incoming, &matched, &body) {
         Ok(transport) => transport,
         Err(error) => return reply.problem(&error),

@@ -97,6 +97,10 @@ fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Result<Value, O
     operation.insert("summary".into(), doc.summary.into());
     // API-4: a route that needs a session accepts the session cookie or the bearer token.
     let (requires, security) = match route.requires {
+        // OAP-13: the form can have the access token, and then there is no header.
+        Requirement::Anonymous if doc.access_token && route.input == InputSource::Form => {
+            ("anonymous", json!([{ ACCESS_TOKEN: [] }, {}]))
+        }
         Requirement::Anonymous if doc.access_token => ("anonymous", json!([{ ACCESS_TOKEN: [] }])),
         Requirement::Anonymous => ("anonymous", json!([])),
         // AKY-1: a session or an API key. The scheme `bearer` is the header of each of them.
@@ -834,7 +838,9 @@ mod tests {
         let post = &doc["paths"]["/v1/sign-in"]["post"];
         let reference = json!({ "$ref": "#/components/responses/OAuthError" });
         assert_eq!(post["responses"]["403"], reference);
-        assert_eq!(post["security"], json!([{ "oauth_access_token": [] }]));
+        // The form can have the token, and then there is no header.
+        let optional = json!([{ "oauth_access_token": [] }, {}]);
+        assert_eq!(post["security"], optional);
         assert_eq!(post["requestBody"]["required"], false);
         let schemes = &doc["components"]["securitySchemes"];
         assert_eq!(
@@ -844,6 +850,19 @@ mod tests {
         let plain = parse(&document(&[SIGN_IN]).unwrap());
         let schemes = &plain["components"]["securitySchemes"];
         assert_eq!(schemes["oauth_access_token"], Value::Null);
+    }
+
+    #[test]
+    fn oap_13_an_access_token_of_a_get_is_only_in_the_header() {
+        let read = Route {
+            method: Method::Get,
+            input: InputSource::None,
+            describe: || sign_in_doc().access_token(),
+            ..SIGN_IN
+        };
+        let doc = parse(&document(&[read]).unwrap());
+        let get = &doc["paths"]["/v1/sign-in"]["get"];
+        assert_eq!(get["security"], json!([{ "oauth_access_token": [] }]));
     }
 
     fn codes(response: &Value) -> Value {
