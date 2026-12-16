@@ -2,7 +2,7 @@
 //! creates the user, and signs in the same browser (CRD-4, CRD-1, CRD-2, CRD-3, CRD-7).
 
 use pqauth_core::challenge::ChallengePurpose;
-use pqauth_core::contracts::{Authenticated, KernelEvent};
+use pqauth_core::contracts::{Authenticated, KernelEvent, accept_invitation, invitation_operates};
 use pqauth_core::describe::{Describe, Schema};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::session::{AuthMethod, Strength};
@@ -13,7 +13,7 @@ use pqauth_core::sign_in::{
 use pqauth_core::users::{NewUser, SignUpSource, create_user_with};
 use pqauth_core::{AuthError, Cx, ErrorCode, FieldError, Transport};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
-use pqauth_types::Secret;
+use pqauth_types::{OrganizationId, Secret};
 use serde::{Deserialize, Serialize};
 
 use crate::config::CredentialsConfig;
@@ -59,6 +59,9 @@ pqauth_core::described! {
         /// The challenge, for a sign-in that must have a further factor.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub challenge: Option<ChallengeView>,
+        /// The organization that the user joined with the invitation of the sign-up (ORG-3).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub organization_id: Option<OrganizationId>,
     }
 }
 
@@ -86,6 +89,11 @@ impl Describe for VerifyStatus {
 /// A password that does not obey the policy keeps the token valid. In the browser that
 /// signed up, the user is signed in (CRD-4, TFA-1). In a different browser, there is no
 /// session (SES-11).
+///
+/// With an invitation, the server examines the invitation again before it uses the link, and
+/// accepts it for the new user before the sign-in (ORG-3). If the mode does not permit the
+/// account, the link stays valid. If the acceptance fails, the account stays, and the output has
+/// no `organization_id`.
 ///
 /// # Errors
 ///
@@ -129,6 +137,22 @@ pub async fn verify_email(
     }
     check_breach(cx, config, &password).await?;
     let hash = hash_password(auth, config.argon2, &password).await?;
+    // ORG-3: the invitation can stop between the sign-up and this request.
+    let invitation = match &pending.invitation_digest {
+        Some(digest) if invitation_operates(cx, &pending.email, Some(digest)).await? => {
+            Some(digest)
+        }
+        _ => None,
+    };
+    let source = if invitation.is_some() {
+        SignUpSource::Invitation
+    } else {
+        SignUpSource::SignUp
+    };
+    // ARC-13: the link stays valid.
+    if !auth.sign_up_mode().permits(source) {
+        return Err(AuthError::new(ErrorCode::SignUpNotPermitted));
+    }
     // CRD-4: the breach check and the hash take time. Thus the claim reads the clock again.
     let claimed_at = crate::support::now(auth)?;
     if !auth
@@ -152,7 +176,7 @@ pub async fn verify_email(
         name: pending.name.clone(),
     };
     // STO-3: the user, its principal and its password are in one batch.
-    let user = create_user_with(cx, new, SignUpSource::SignUp, |user, at| async move {
+    let user = create_user_with(cx, new, source, |user, at| async move {
         let row = StoredPassword {
             hash,
             pepper_version: None,
@@ -163,6 +187,11 @@ pub async fn verify_email(
     })
     .await?;
     emit(cx, &KernelEvent::EmailVerified(user.id)).await;
+    // ORG-3: the acceptance comes before the sign-in. The account stays if the acceptance fails.
+    let organization_id = match invitation {
+        Some(digest) => accept_invitation(cx, &user, digest).await.ok().flatten(),
+        None => None,
+    };
     let binding = cx.caller().challenge_binding.as_ref();
     let same_browser = digest_matches(
         binding.map(|text| text.expose_secret().as_str()),
@@ -176,6 +205,7 @@ pub async fn verify_email(
             user: None,
             session: None,
             challenge: None,
+            organization_id,
         }));
     }
     // CRD-4: the sign-in gates still apply (TFA-1).
@@ -192,6 +222,7 @@ pub async fn verify_email(
             user: reply.body.user,
             session: reply.body.session,
             challenge: reply.body.challenge,
+            organization_id,
         },
         effects: reply.effects,
     })
@@ -238,6 +269,7 @@ async fn verify_existing(
         user: None,
         session: None,
         challenge: None,
+        organization_id: None,
     });
     if let Some(device) = remember_browser(cx, user).await? {
         reply.effects.client_state.push(device);

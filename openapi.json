@@ -1534,6 +1534,16 @@
           "email": {
             "type": "string"
           },
+          "invitation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "anyOf": [
               {
@@ -1849,6 +1859,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ChallengeView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "organization_id": {
+            "anyOf": [
+              {
+                "type": "string"
               },
               {
                 "type": "null"
