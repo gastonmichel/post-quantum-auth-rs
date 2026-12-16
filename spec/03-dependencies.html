@@ -43,7 +43,7 @@
   </ul>
   <p><strong>The check.</strong> <code>cargo xtask check-allowlist</code> reads <code>cargo metadata</code>. It fails when a workspace crate names a dependency that is not in <code>supply-chain/allowlist.json</code>. <code>cargo deny</code> does the other gates. There is no check of the owners on crates.io.</p>
   <p><strong>Two zones.</strong> Decided on 2026-12-07. The bans on this page apply to the full tree of the core zone. The core zone is the foundation crates, the kernel crates, the feature crates, the store crates, the runtime crates and the signer crates. The mail crates are also in the core zone (<a href="08-adapters.html#ADP-18">ADP-18</a>).</p>
-  <p>The second zone is the adapter crates, the integration crates and the SDK credential adapters. For such a crate, the tree of its framework or of its SDK is exempt from the bans. The application already selected that framework or SDK.</p>
+  <p>The second zone is the adapter crates and the integration crates. For such a crate, the tree of its framework is exempt from the bans. The application already selected that framework.</p>
   <p><strong>A third zone for test tools.</strong> Decided on 2026-12-08. The allowlist does not apply to a crate or a tool that only the tests use. Such a crate never comes into the build of an application (<a href="09-assurance.html#QA-13">QA-13</a>).</p>
   <p>Decided on 2026-12-14, for the adapters of slice 1.2:</p>
   <ul>
@@ -124,7 +124,7 @@
 <tr><td><code>chacha20poly1305</code></td><td class="num">0.11</td><td>crypto</td><td>Seals data with XChaCha20-Poly1305. The crate comes from a code line that NCC audited.</td></tr>
 <tr><td><code>argon2</code></td><td class="num">0.6</td><td>crypto</td><td>Argon2id password hashes and PHC strings.</td></tr>
 <tr><td><code>ctutils</code></td><td class="num">0.4</td><td>crypto</td><td>Constant-time equality. RustCrypto moves from <code>subtle</code> (no release since 2024) to this crate.</td></tr>
-<tr><td><code>base64ct</code></td><td class="num">1.8</td><td>codec</td><td>Constant-time base64url for secret material.</td></tr>
+<tr><td><code>base64ct</code></td><td class="num">1.8</td><td>codec</td><td>Constant-time base64url for secret material, and standard base64 for the KMS services.</td></tr>
 <tr><td><code>uuid</code></td><td class="num">1.29.3</td><td>types, core</td><td>UUIDv7 values. You confirmed this crate on 2026-12-09. Only the <code>std</code> feature. We do not enable <code>v7</code> or <code>rng</code>. Its minimum Rust version is 1.89.</td></tr>
 <tr><td><code>url</code></td><td class="num">2.5.9</td><td>codec</td><td>Origins and redirect targets. It adds <code>idna</code>, <code>form_urlencoded</code> and <code>percent-encoding</code>.</td></tr>
 <tr><td><code>form_urlencoded</code>, <code>percent-encoding</code></td><td class="num">1.2.3, 2.3.2</td><td>codec, http</td><td>Form bodies and percent-decoding. The <code>url</code> crate already links them.</td></tr>
