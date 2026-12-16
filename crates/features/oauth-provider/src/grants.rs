@@ -138,8 +138,8 @@ pub enum RefreshStep {
         /// The root key version of the successor (CRY-3).
         key_version: u32,
     },
-    /// The repeated request in the grace window. The batch marks it. The successor must exist,
-    /// and no client used it.
+    /// The repeated request in the grace window. The batch marks it. The successor must exist.
+    /// It must not be expired, and no client used it.
     Repeat {
         /// The first use must be after this time.
         used_after: Timestamp,

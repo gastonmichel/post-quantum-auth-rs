@@ -8,6 +8,10 @@
 
 mod world;
 
+use pqauth_core::store::TokenDigest;
+use pqauth_oauth_provider::store::OAuthProviderStore as _;
+use pqauth_testkit::{MemoryStore, now_or_never};
+use pqauth_types::{OAuthClientId, Timestamp};
 use serde_json::json;
 use world::flow::API;
 use world::tokens::*;
@@ -60,6 +64,43 @@ fn oap_12_an_opaque_token_of_a_client_has_no_grant() {
     world.racing.fail_writes();
     let answer = world.token(&client, &credentials_form());
     assert_eq!(answer.error(), SERVER_ERROR);
+}
+
+/// Rotates the secret of the client `id` in the store, as a different request does.
+fn rotate_secret(store: &MemoryStore, id: OAuthClientId) {
+    let seen = now_or_never(store.find_client(id)).unwrap();
+    let seen = seen.unwrap().unwrap();
+    let at = Timestamp::from_unix_micros(seen.updated_at.unix_micros() + 1).unwrap();
+    let secret = TokenDigest::from_bytes([7; 32]);
+    let rotated = now_or_never(store.rotate_client_secret(&seen, &secret, at));
+    assert_eq!(rotated, Some(Ok(true)));
+}
+
+#[test]
+fn oap_12_a_secret_that_rotates_during_the_signature_gives_no_jwt() {
+    let signer = FakeSigner::default();
+    let world = signer.world();
+    let client = world.client();
+    let (store, id) = (world.ports.store.clone(), client.id.parse().unwrap());
+    signer.at_next_signature(move || rotate_secret(&store, id));
+    let answer = world.token(&client, &credentials_form());
+    assert_eq!(answer.error(), INVALID_CLIENT);
+}
+
+#[test]
+fn oap_12_a_resource_that_is_removed_during_the_signature_gives_no_jwt() {
+    for form in [credentials_form(), credentials_form().set("resource", API)] {
+        let signer = FakeSigner::default();
+        let world = signer.world();
+        let client = world.client();
+        let store = world.ports.store.clone();
+        let resource = client.resource.parse().unwrap();
+        signer.at_next_signature(move || {
+            let deleted = now_or_never(store.delete_resource(resource));
+            assert_eq!(deleted, Some(Ok(true)));
+        });
+        assert_eq!(world.token(&client, &form).error(), INVALID_TARGET);
+    }
 }
 
 #[test]

@@ -83,6 +83,10 @@ impl Service {
         cx: &Cx<'_>,
         input: &OAuthTokenInput,
     ) -> Result<OAuthTokenOutput, AuthError> {
+        // This check comes before the authentication and before the use of a code (OAP-12).
+        if input.has_repeated() {
+            return Err(OAuthError::InvalidRequest.into());
+        }
         let kind = match required(input.grant_type.as_ref())? {
             "authorization_code" => GrantKind::Code,
             "refresh_token" => GrantKind::Refresh,
@@ -295,7 +299,8 @@ impl Service {
     /// Gives what the batch does with the token, and the successor of the token (OAP-2).
     ///
     /// Gives `None` for a use that shows a copy of the token: a second repeated request, a
-    /// repeated request after the grace window, or a successor that a client used.
+    /// repeated request after the grace window, or a successor that a client used. A successor that
+    /// expired shows no copy. Thus it gives only the error of the request.
     async fn step(
         &self,
         cx: &Cx<'_>,
@@ -321,8 +326,13 @@ impl Service {
         let successor = successor(&tag.map_err(|_| internal())?);
         let digest = token::digest(&successor);
         let next = self.store.find_refresh_token(&digest).await?;
-        let is_unused = next.is_some_and(|(next, _)| next.used_at.is_none());
-        Ok(is_unused.then_some((RefreshStep::Repeat { used_after }, successor)))
+        let Some((next, _)) = next.filter(|(next, _)| next.used_at.is_none()) else {
+            return Ok(None);
+        };
+        if next.expires_at <= now {
+            return Err(refused());
+        }
+        Ok(Some((RefreshStep::Repeat { used_after }, successor)))
     }
 
     /// Revokes the grant of a token that two persons can have, and emits the event one time
@@ -419,11 +429,10 @@ impl Service {
             authenticated_at: None,
         };
         let access = access_token(cx, &data, now(cx.auth())?).await?;
-        if let Some(row) = &access.row {
-            let written = self.store.create_client_token(client, &resource, row);
-            if !written.await? {
-                return Ok(None);
-            }
+        let row = access.row.as_ref();
+        let written = self.store.create_client_token(client, &resource, row);
+        if !written.await? {
+            return Ok(None);
         }
         Ok(Some(output(access, &scopes, None, None)))
     }

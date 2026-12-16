@@ -28,8 +28,8 @@ struct AccessRow {
     expires_at: Timestamp,
 }
 
-/// The rows of the token endpoint. A grant with a session that does not exist is not used, and
-/// also not its tokens.
+/// The rows of the token endpoint. [`State::delete_grants_of_ended_sessions`] deletes a grant with
+/// its session.
 #[derive(Debug, Default)]
 pub(super) struct Rows {
     grants: BTreeMap<OAuthGrantId, StoredGrant>,
@@ -120,30 +120,37 @@ impl Rows {
     }
 }
 
-/// Deletes a maximum of `limit` rows that `is_ended` selects.
+/// Deletes a maximum of `limit` rows that `is_ended` selects, in the sequence of `time`.
 fn delete_some<K: Ord + Clone, R>(
     rows: &mut BTreeMap<K, R>,
     limit: u32,
+    time: impl Fn(&R) -> Timestamp,
     is_ended: impl Fn(&K, &R) -> bool,
 ) -> u64 {
     let ended = rows.iter().filter(|(key, row)| is_ended(key, row));
-    let ended = ended.map(|(key, _)| key.clone());
-    let ended: Vec<K> = ended
-        .take(usize::try_from(limit).unwrap_or(usize::MAX))
-        .collect();
-    for key in &ended {
+    let mut ended: Vec<(Timestamp, K)> = ended.map(|(key, row)| (time(row), key.clone())).collect();
+    ended.sort_unstable();
+    ended.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    for (_, key) in &ended {
         rows.remove(key);
     }
     ended.len() as u64
 }
 
 impl State {
-    /// Gives the grant, only if its user is not deleted and its session exists.
+    /// Deletes each grant whose session does not exist, as `ON DELETE CASCADE` does (STO-14).
+    pub(super) fn delete_grants_of_ended_sessions(&mut self) {
+        let sessions = &self.sessions;
+        let rows = &mut self.oauth_provider.tokens;
+        rows.grants
+            .retain(|_, row| row.session_id.is_none_or(|id| sessions.contains_key(&id)));
+        rows.cascade();
+    }
+
+    /// Gives the grant, only if its user is not deleted.
     fn grant(&self, id: OAuthGrantId) -> Option<&StoredGrant> {
         let grant = self.oauth_provider.tokens.grants.get(&id)?;
-        let has_session = |id| self.sessions.contains_key(&id);
-        (self.live_user(grant.user_id).is_some() && grant.session_id.is_none_or(has_session))
-            .then_some(grant)
+        self.live_user(grant.user_id).is_some().then_some(grant)
     }
 
     /// Examines the rows of a batch again.
@@ -169,7 +176,11 @@ impl State {
             return Ok(false);
         }
         let rows = &mut self.oauth_provider.tokens;
-        if rows.grants.contains_key(&grant.id) || !rows.is_new(exchange.refresh, exchange.access) {
+        // The identifier and the code of each grant are unique.
+        let mut grants = rows.grants.values();
+        if grants.any(|row| row.id == grant.id || row.code_id == grant.code_id)
+            || !rows.is_new(exchange.refresh, exchange.access)
+        {
             return Err(StoreError::Constraint);
         }
         rows.grants.insert(grant.id, grant.clone());
@@ -202,8 +213,9 @@ impl State {
         }
         let rows = &mut self.oauth_provider.tokens;
         let successor = rows.refresh.get(refresh.successor.digest.as_bytes());
-        let successor_is_open =
-            successor.is_some_and(|row| row.grant_id == id && row.token.used_at.is_none());
+        let successor_is_open = successor.is_some_and(|row| {
+            row.grant_id == id && row.token.used_at.is_none() && row.token.expires_at > now
+        });
         let is_new = rows.is_new(
             matches!(refresh.step, RefreshStep::Use { .. }).then_some(refresh.successor),
             refresh.access,
@@ -244,16 +256,18 @@ impl State {
         &mut self,
         client: &StoredClient,
         resource: &StoredResource,
-        token: &NewAccessToken,
+        token: Option<&NewAccessToken>,
     ) -> Result<bool, StoreError> {
         if !self.oauth_provider.is_same(client, Some(resource)) {
             return Ok(false);
         }
         let rows = &mut self.oauth_provider.tokens;
-        if !rows.is_new(None, Some(token)) {
+        if !rows.is_new(None, token) {
             return Err(StoreError::Constraint);
         }
-        rows.insert_access(client.id, None, token);
+        if let Some(token) = token {
+            rows.insert_access(client.id, None, token);
+        }
         Ok(true)
     }
 
@@ -307,12 +321,14 @@ impl State {
 
     pub(super) fn delete_expired_access_tokens(&mut self, before: Timestamp, limit: u32) -> u64 {
         let rows = &mut self.oauth_provider.tokens.access;
-        delete_some(rows, limit, |_, row| row.expires_at <= before)
+        let time = |row: &AccessRow| row.expires_at;
+        delete_some(rows, limit, time, |_, row| row.expires_at <= before)
     }
 
     pub(super) fn delete_expired_refresh_tokens(&mut self, before: Timestamp, limit: u32) -> u64 {
         let rows = &mut self.oauth_provider.tokens.refresh;
-        delete_some(rows, limit, |_, row| row.token.expires_at <= before)
+        let time = |row: &RefreshRow| row.token.expires_at;
+        delete_some(rows, limit, time, |_, row| row.token.expires_at <= before)
     }
 
     pub(super) fn delete_ended_grants(&mut self, before: Timestamp, limit: u32) -> u64 {
@@ -322,9 +338,10 @@ impl State {
             refresh.values().any(|row| row.grant_id == id)
                 || access.values().any(|row| row.grant_id == Some(id))
         };
-        let count = delete_some(&mut rows.grants, limit, |id, row| {
-            row.revoked_at.is_some_and(|at| at <= before)
-                || (row.created_at <= before && !has_token(*id))
+        let time = |row: &StoredGrant| row.created_at;
+        let count = delete_some(&mut rows.grants, limit, time, |id, row| {
+            row.created_at <= before
+                && (row.revoked_at.is_some_and(|at| at <= before) || !has_token(*id))
         });
         rows.cascade();
         count
@@ -343,10 +360,9 @@ impl State {
     /// scopes of a user (STO-19).
     pub(super) fn count_grants(&self, user: UserId) -> [usize; 5] {
         let rows = &self.oauth_provider.tokens;
-        let has_session = |id| self.sessions.contains_key(&id);
         let is_wanted = |id: &OAuthGrantId| {
             let grant = rows.grants.get(id);
-            grant.is_some_and(|row| row.user_id == user && row.session_id.is_none_or(has_session))
+            grant.is_some_and(|row| row.user_id == user)
         };
         let grants = rows.grants.values().filter(|row| is_wanted(&row.id));
         let refresh = rows.refresh.values().filter(|row| is_wanted(&row.grant_id));
