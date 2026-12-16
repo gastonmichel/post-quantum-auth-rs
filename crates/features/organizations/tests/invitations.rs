@@ -15,12 +15,15 @@ use std::sync::Arc;
 
 use http::Method;
 use pqauth_access::RoleBuilder;
+use pqauth_core::contracts::{accept_invitation, invitation_operates};
 use pqauth_core::events::{Actor, EventKind, InvitationChange, MemberChange, Principal};
 use pqauth_core::feature::{Feature as _, RequiredPort};
 use pqauth_core::limits::{Limit, RateLimits};
 use pqauth_core::mail::{OrganizationInvitation, OutboundEmail};
+use pqauth_core::store::TokenDigest;
 use pqauth_core::user::UserStore as _;
-use pqauth_crypto::token::{self, TokenKind};
+use pqauth_core::{Caller, Cx, ErrorCode};
+use pqauth_crypto::token::{self, SecretToken, TokenKind};
 use pqauth_organizations::store::{
     Acceptance, Answered, Authority, InvitationStore as _, NewInvitation, OrganizationStore as _,
     Written,
@@ -1168,4 +1171,121 @@ fn org_3_the_routes_of_the_invited_person_need_a_session() {
         let answer = anonymous.send(&team.world, method, path, &invited.by_token());
         assert_eq!(answer.code(), (401, "unauthenticated"), "{path}");
     }
+}
+
+/// Asks the contract of the kernel if an invitation to `email` operates (ARC-5).
+fn operates(world: &World, email: &str, token: Option<&str>) -> bool {
+    let cx = Cx::new(&world.auth, Caller::default());
+    let token = token.map(digest);
+    let email = Email::new(email);
+    let found = invitation_operates(&cx, &email, token.as_ref());
+    now_or_never(found).unwrap().unwrap()
+}
+
+fn digest(token: &str) -> TokenDigest {
+    token::digest(&SecretToken::parse(TokenKind::OneTime, token).unwrap())
+}
+
+#[test]
+fn org_3_the_contract_finds_only_an_invitation_to_the_address() {
+    let team = Team::new();
+    let invited = team.invited(&team.admin, &["member"]);
+    let other = team.invite(&team.admin, "user5@example.com", &["member"]);
+    assert_eq!(other.status, 200);
+    let token = Some(invited.token.as_str());
+    let unknown = format!("pqc_{}", "A".repeat(43));
+    for (email, token, expected) in [
+        ("user4@example.com", token, true),
+        ("USER4@Example.com", token, true),
+        ("user4@example.com", None, true),
+        ("USER4@Example.com", None, true),
+        // A different person has an invitation, but not this one.
+        ("user5@example.com", token, false),
+        ("user4@example.com", Some(unknown.as_str()), false),
+        ("user6@example.com", None, false),
+        ("user6@example.com", token, false),
+    ] {
+        let found = operates(&team.world, email, token);
+        assert_eq!(found, expected, "{email} {token:?}");
+    }
+}
+
+#[test]
+fn org_3_the_contract_does_not_give_an_invitation_that_does_not_operate() {
+    let email = "user4@example.com";
+    let ends: [fn(&Team, &str); 4] = [
+        |team, id| {
+            let path = team.path(&format!("/{id}"));
+            assert_eq!(team.owner.delete(&team.world, &path).status, 204);
+        },
+        |team, _| {
+            let org = team.org.as_str();
+            let set = team
+                .owner
+                .set_roles(&team.world, org, &team.admin, &["member"]);
+            assert_eq!(set.status, 200);
+        },
+        |team, _| team.world.advance(7 * DAY),
+        |team, _| {
+            let path = format!("/v1/organizations/{}", team.org);
+            assert_eq!(team.owner.delete(&team.world, &path).status, 204);
+        },
+    ];
+    for (n, end) in ends.into_iter().enumerate() {
+        let team = Team::new();
+        let invited = team.invited(&team.admin, &["member"]);
+        assert!(operates(&team.world, email, Some(&invited.token)));
+        end(&team, &invited.id);
+        assert!(!operates(&team.world, email, Some(&invited.token)), "{n}");
+        assert!(!operates(&team.world, email, None), "{n}");
+    }
+}
+
+/// The store gives the invitations in pages. The contract continues after a page in which no
+/// invitation operates.
+#[test]
+fn org_3_the_contract_finds_an_invitation_after_many_that_do_not_operate() {
+    let team = Team::in_world(World::with(
+        |config| config.max_owned = 100,
+        |builder| builder,
+    ));
+    let mut orgs = Vec::new();
+    for n in 0..60 {
+        team.world.advance(1);
+        let org = team.owner.create(&team.world, &format!("other-{n}"));
+        team.world.join(&org, &team.admin, &["admin"]);
+        let path = format!("/v1/organizations/{org}/invitations");
+        let body = json!({"email": "user4@example.com", "roles": ["member"]});
+        assert_eq!(team.admin.post(&team.world, &path, &body).status, 200);
+        let store = &team.world.ports.store;
+        store.replace_roles(org.parse().unwrap(), team.admin.user, &["member"]);
+        orgs.push(org);
+    }
+    assert!(!operates(&team.world, "user4@example.com", None));
+    let store = &team.world.ports.store;
+    let last = orgs.last().unwrap().parse().unwrap();
+    store.replace_roles(last, team.admin.user, &["admin"]);
+    assert!(operates(&team.world, "user4@example.com", None));
+}
+
+#[test]
+fn org_3_the_contract_accepts_the_invitation_for_a_user_with_no_session() {
+    let team = Team::new();
+    let invited = team.invited(&team.admin, &["member"]);
+    let cx = Cx::new(&team.world.auth, Caller::default());
+    let token = digest(&invited.token);
+    let user = |client: &Client| {
+        let found = team.world.ports.store.find_user(client.user);
+        now_or_never(found).unwrap().unwrap().unwrap()
+    };
+    let other = team.world.client(5);
+    let refused = now_or_never(accept_invitation(&cx, &user(&other), &token)).unwrap();
+    assert_eq!(refused.unwrap_err().code(), ErrorCode::PermissionDenied);
+    assert_eq!(team.world.roles(&team.org, &other), None);
+    let accepted = now_or_never(accept_invitation(&cx, &user(&team.eve), &token)).unwrap();
+    let accepted = accepted.unwrap().unwrap();
+    assert_eq!(accepted.to_string(), team.org);
+    let roles = team.world.roles(&team.org, &team.eve).unwrap();
+    assert_eq!(roles, ["member"]);
+    assert_eq!(team.status(&invited.id), "accepted");
 }

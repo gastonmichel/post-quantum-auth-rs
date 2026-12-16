@@ -56,6 +56,10 @@
 //! each permission of the roles. The user accepts with the token of the link or with the
 //! identifier, and the verified address of the user must be the invited address.
 //!
+//! A person with no account can send the token with the password sign-up. The server then accepts
+//! the invitation after it verifies the address. In the invitation-only sign-up mode, only a person
+//! with an invitation can create an account (ARC-13).
+//!
 //! The server examines the inviter again at the acceptance. Thus an invitation does not operate
 //! after the inviter leaves or loses a role. The feature must have a mailer. The maintenance call
 //! deletes an invitation 30 days after its expiry time.
