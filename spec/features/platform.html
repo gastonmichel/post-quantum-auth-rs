@@ -77,7 +77,6 @@
     <li>Consent: <code>consent_granted</code> and <code>consent_revoked</code>. The payload has the client and the scopes.</li>
     <li>Administrators (<a href="organizations.html#ADM-1">ADM-1</a>): <code>global_roles_changed</code>, <code>user_changed</code>, <code>user_banned</code>, <code>user_unbanned</code>, <code>user_sessions_revoked</code> and <code>password_reset_sent</code>. The other admin actions use the events that exist, with the administrator as the actor.</li>
     <li>OAuth provider (<a href="oauth-provider.html#OAP-11">OAP-11</a>): <code>oauth_client_created</code>, <code>oauth_client_changed</code>, <code>oauth_client_secret_rotated</code>, <code>oauth_client_deleted</code>, <code>oauth_resource_created</code>, <code>oauth_resource_changed</code> and <code>oauth_resource_deleted</code>.</li>
-    <li>OAuth clients: <code>oauth_client_created</code>, <code>oauth_client_changed</code> and <code>oauth_client_deleted</code>. A new client secret is a change.</li>
   </ul>
   <p class="why"><b>Why</b> An organization can own API keys and other data. If the subject can be only a user, an event about an organization has no subject. No version is released, thus we can change this public type now.</p>
   <p>An event that stops a request of an API key at its limit has the key as the actor, and it has no subject (2026-12-15). The payload of a key event has the identifier of the key.</p>
