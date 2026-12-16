@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# A fake wrangler for the tests of remote.cjs (QA-16). It never connects to a server.
+# FAKE is the directory of the test. The file $FAKE/fail has the start of each command that fails.
+# The file $FAKE/signal has the start of the command that gets a signal.
+set -euo pipefail
+config=
+arguments=()
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = --config ]; then
+    config=$2
+    shift 2
+  else
+    arguments+=("$1")
+    shift
+  fi
+done
+command="${arguments[*]}"
+echo "wrangler $command" >>"$FAKE/log"
+env >>"$FAKE/environment"
+starts() { [ -f "$FAKE/$1" ] && while read -r start; do [[ "$command" == "$start"* ]] && return 0; done <"$FAKE/$1"; return 1; }
+if starts signal; then
+  # The signal goes to the process group of the script, as Ctrl-C of a terminal does.
+  kill -TERM -- "-$PPID"
+fi
+# The text of the real wrangler can have data of the account.
+echo "account $CLOUDFLARE_ACCOUNT_ID https://dash.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID person@example.com"
+if starts fail; then
+  echo "the fake wrangler failed: https://pqauth.private.workers.dev $(cat "$FAKE/secret" 2>/dev/null)" >&2
+  exit 1
+fi
+case "$command" in
+  "d1 create "*) echo '"database_id": "11111111-2222-4333-8444-555555555555"' ;;
+  "secret put "*) cat >"$FAKE/secret" ;;
+  deploy)
+    cp "$config" "$FAKE/config"
+    name=$(sed -n 's/^ *"name": "\(pqauth-test-[^"]*\)",*$/\1/p' "$config" | head -n 1)
+    echo "{\"type\":\"deploy\",\"targets\":[\"$name.private.workers.dev\"]}" >>"$WRANGLER_OUTPUT_FILE_PATH"
+    ;;
+esac

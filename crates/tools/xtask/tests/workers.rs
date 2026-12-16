@@ -36,10 +36,16 @@ impl Fake {
 
     /// Runs `xtask test-workers` with the fake tools before the usual tools.
     fn run(&self) -> Output {
+        self.run_with(&[])
+    }
+
+    fn run_with(&self, arguments: &[&str]) -> Output {
         let path = std::env::var("PATH").unwrap();
         let tool = self.0.join("bin/worker-build");
         Command::new(env!("CARGO_BIN_EXE_xtask"))
             .arg("test-workers")
+            .args(arguments)
+            .env("HOME", self.0.join("home"))
             .env("PATH", format!("{}:{path}", self.0.join("bin").display()))
             .env("TMPDIR", self.0.join("tmp"))
             .env("WASM_BINDGEN_BIN", &tool)
@@ -117,4 +123,30 @@ exit 3"#;
         text(&output)
     );
     assert!(!output.status.success(), "{}", text(&output));
+}
+
+/// `wrangler` finds the sign-in of the person in the home directory. Only the remote run uses it.
+#[test]
+fn qa_16_only_the_remote_run_uses_the_service_and_the_home_directory_of_the_person() {
+    let fake = Fake::new("remote", MINIFLARE);
+    let node = r#"echo "script $(basename "$1") filter $3 home $HOME"
+echo '{"tests": ["a"]}'
+echo '{"test": "a", "error": null}'
+echo '{"end": true}'"#;
+    fake.tool("node", node);
+    let home = fake.0.join("home").display().to_string();
+    let remote = fake.run_with(&["--remote", "some"]);
+    let expected = format!("script remote.cjs filter some home {home}\n");
+    assert!(text(&remote).contains(&expected), "{}", text(&remote));
+    assert!(remote.status.success(), "{}", text(&remote));
+    let remote = fake.run_with(&["--remote"]);
+    let expected = format!("script remote.cjs filter  home {home}\n");
+    assert!(text(&remote).contains(&expected), "{}", text(&remote));
+    let local = fake.run_with(&["some"]);
+    assert!(
+        text(&local).contains("script run.cjs filter some"),
+        "{}",
+        text(&local)
+    );
+    assert!(!text(&local).contains(&home), "{}", text(&local));
 }

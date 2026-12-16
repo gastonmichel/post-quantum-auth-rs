@@ -12,15 +12,25 @@ const SILENCE: Duration = Duration::from_secs(90);
 /// The time that the runtime has for its own stop.
 const GRACE: Duration = Duration::from_secs(10);
 
+/// The time that `remote.cjs` has for one step with no event, and for the deletion of its resources.
+/// Each command of wrangler has a limit of 2 minutes, and a deletion has 3 tries.
+const REMOTE: Duration = Duration::from_mins(15);
+
 /// Runs the command if the arguments name it. Gives `None` for other commands.
 pub(crate) fn dispatch() -> Option<ExitCode> {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    let filter = match args.as_slice() {
-        [command] if command == "test-workers" => OsString::new(),
-        [command, filter] if command == "test-workers" => filter.clone(),
+    let (remote, filter) = match args.as_slice() {
+        [command] if command == "test-workers" => (false, OsString::new()),
+        [command, option] if command == "test-workers" && option == "--remote" => {
+            (true, OsString::new())
+        }
+        [command, filter] if command == "test-workers" => (false, filter.clone()),
+        [command, option, filter] if command == "test-workers" && option == "--remote" => {
+            (true, filter.clone())
+        }
         _ => return None,
     };
-    Some(match test_workers(&filter) {
+    Some(match test_workers(remote, &filter) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(error) => {
@@ -46,7 +56,10 @@ impl Drop for RunDirectory {
 
 /// Builds the test Worker, starts the runtime, and prints the result of each test. The runtime
 /// always stops before the function gives its result.
-fn test_workers(filter: &OsString) -> Result<bool, String> {
+///
+/// If `remote` is true, `remote.cjs` runs the tests on the real service. Its first comment tells
+/// how a person uses it. CI must never use it.
+fn test_workers(remote: bool, filter: &OsString) -> Result<bool, String> {
     let text = |error: std::io::Error| error.to_string();
     workers::build_tools(|name| std::env::var_os(name))?;
     let modules = workers::node_modules(std::env::var_os("PATH").as_deref())?;
@@ -66,17 +79,24 @@ fn test_workers(filter: &OsString) -> Result<bool, String> {
     // The runtime writes only in the directory of the run.
     let home = run.0.join("home");
     std::fs::create_dir(&home).map_err(text)?;
+    let (script, silence, grace) = if remote {
+        ("runtime/remote.cjs", REMOTE, REMOTE)
+    } else {
+        ("runtime/run.cjs", SILENCE, GRACE)
+    };
     let mut command = Command::new("node");
     command
-        .arg(package.join("runtime/run.cjs"))
+        .arg(package.join(script))
         .args([build.as_os_str(), filter])
         .current_dir(&home)
         .env("NODE_PATH", modules)
-        .env("HOME", &home)
         .env("TMPDIR", &home);
-    let running = Running::start(&mut command, GRACE)
+    if !remote {
+        command.env("HOME", &home);
+    }
+    let running = Running::start(&mut command, grace)
         .map_err(|error| format!("node did not start: {error}"))?;
-    let report = report(&running);
+    let report = report(&running, silence);
     let stopped = running.stop();
     let result = if report.passed() && stopped.is_ok() {
         "ok"
@@ -98,9 +118,9 @@ fn test_workers(filter: &OsString) -> Result<bool, String> {
 }
 
 /// Prints each event and gives the counts.
-fn report(running: &Running) -> Report {
+fn report(running: &Running, silence: Duration) -> Report {
     let mut report = Report::default();
-    while let Some(line) = running.line(SILENCE) {
+    while let Some(line) = running.line(silence) {
         let Some(event) = workers::event(&line) else {
             eprintln!("{line}");
             continue;

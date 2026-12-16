@@ -19,6 +19,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const zlib = require("node:zlib");
 const { Miniflare, Response, convertV4MiniflareOptions } = require("miniflare");
+const runTests = require("./tests.cjs");
 
 // Each test has its own database, with the number of the test.
 const DATABASES = 64;
@@ -71,36 +72,22 @@ function start(directory) {
 
 async function get(runtime, route) {
   const signal = AbortSignal.timeout(MILLISECONDS);
-  const response = await runtime.dispatchFetch(`http://worker/${route}`, {
-    headers: { "x-pqauth-test-secret": SECRET },
-    signal,
-  });
-  return { ok: response.status === 200, text: await response.text() };
+  const headers = { "x-pqauth-test-secret": SECRET };
+  const response = await runtime.dispatchFetch(`http://worker/${route}`, { headers, signal });
+  return { status: response.status, text: await response.text() };
 }
 
 async function run(runtime, filter) {
   const list = await get(runtime, "tests");
   const names = list.text.split("\n");
-  if (!list.ok || names.length > DATABASES) {
+  if (list.status !== 200 || names.length > DATABASES) {
     throw new Error(`the list of the tests is not correct: ${list.text}`);
   }
-  const selected = names.filter((name) => name.includes(filter));
-  write({ tests: selected });
-  for (const name of selected) {
-    let error = null;
-    try {
-      const result = await get(runtime, `tests/${name}`);
-      if (!result.ok) {
-        throw new Error(result.text);
-      }
-      const { error: text, notes } = JSON.parse(result.text);
-      notes.forEach((note) => write({ note }));
-      error = text;
-    } catch (thrown) {
-      error = String(thrown);
-    }
-    write({ test: name, error });
-  }
+  await runTests({
+    names: names.filter((name) => name.includes(filter)),
+    get: (route) => get(runtime, route),
+    write,
+  });
   return true;
 }
 
