@@ -81,6 +81,7 @@ described! {
     #[derive(Debug, Clone, Deserialize)]
     pub struct ListUsersInput {
         /// The start of the address. No character has a special meaning.
+        /// A domain with characters that are not ASCII must be complete (CRD-1).
         #[serde(default)]
         pub email: Option<String>,
         /// A global role that the user has.
@@ -106,6 +107,7 @@ described! {
     #[derive(Debug, Clone, Deserialize)]
     pub struct CountUsersInput {
         /// The start of the address. No character has a special meaning.
+        /// A domain with characters that are not ASCII must be complete (CRD-1).
         #[serde(default)]
         pub email: Option<String>,
         /// A global role that the user has.

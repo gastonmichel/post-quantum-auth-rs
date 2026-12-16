@@ -128,6 +128,39 @@ fn adm_1_the_filter_for_the_address_has_no_special_character() {
 }
 
 #[test]
+fn adm_1_crd_1_the_filter_for_the_address_converts_an_international_domain() {
+    let (world, mut admin, _, user) = team();
+    let body = json!({"email": "Ada@bücher.example"});
+    assert_eq!(admin.patch(&world, user, &body).code(), DONE);
+    for (query, expected) in [
+        ("email=ada@b%C3%BCcher.example", &[3][..]),
+        ("email=ADA@B%C3%9CCHER.example", &[3]),
+        ("email=ada@xn--bcher-kva.example", &[3]),
+        // Only ASCII characters, or no `@`: the usual start of the address.
+        ("email=ada@xn--b", &[3]),
+        ("email=ada@", &[3]),
+        ("email=ad", &[3]),
+        ("email=b%C3%BCcher", &[]),
+        ("email=%C3%BC@example.com", &[]),
+        // The domain must be complete.
+        ("email=ada@b%C3%BC", &[]),
+        ("email=bob@b%C3%BCcher.example", &[]),
+    ] {
+        let found = pages(&world, &mut admin, query);
+        assert_eq!(found, [users(expected)], "{query}");
+        let number = u64::try_from(expected.len()).unwrap();
+        assert_eq!(count(&world, &mut admin, query), number, "{query}");
+    }
+    // These domains have no ASCII form that CRD-1 permits.
+    for query in ["email=ada@b%C3%BC%20cher", "email=ada@b%C3%BCcher..example"] {
+        for path in ["/v1/admin/users", "/v1/admin/users/count"] {
+            let answer = admin.get(&world, &format!("{path}?{query}"));
+            assert_eq!(answer.field(), ("email", "invalid"), "{path} {query}");
+        }
+    }
+}
+
+#[test]
 fn api_8_a_query_that_is_not_valid_gives_the_field() {
     let (world, mut admin, _, _) = team();
     let long = format!("email={}", "a".repeat(255));

@@ -35,6 +35,18 @@ fn flag(field: &'static str, text: Option<Flag>) -> Result<Option<bool>, AuthErr
     }
 }
 
+/// Gives the filter for the address in the form of the stored addresses (ADM-1, CRD-1).
+///
+/// An international domain gets its ASCII form. Thus it must be complete. A different text is the
+/// usual start of an address.
+fn address_start(text: &str) -> Result<String, AuthError> {
+    let domain = text.split_once('@').map(|(_, domain)| domain);
+    if domain.is_some_and(|domain| !domain.is_ascii()) {
+        return Ok(parse_email(text)?.as_str().to_lowercase());
+    }
+    Ok(text.to_lowercase())
+}
+
 fn filter(input: CountUsersInput) -> Result<UserFilter, AuthError> {
     if let Some(email) = &input.email {
         if email.is_empty() || email.chars().any(char::is_control) {
@@ -50,7 +62,7 @@ fn filter(input: CountUsersInput) -> Result<UserFilter, AuthError> {
             .map_err(|_| invalid("role", "invalid"))?;
     }
     Ok(UserFilter {
-        email: input.email.map(|email| email.to_lowercase()),
+        email: input.email.as_deref().map(address_start).transpose()?,
         role: input.role,
         banned: flag("banned", input.banned)?,
         deleted: flag("deleted", input.deleted)?.unwrap_or(false),

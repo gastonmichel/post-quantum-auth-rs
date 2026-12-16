@@ -18,7 +18,8 @@ use crate::types::{Change, UserCount, UserDetails, UserList};
 /// The filters and the page of [`Admin::list`] (ADM-1, API-8). A field with `None` has no effect.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UserQuery {
-    /// The start of the address. No character has a special meaning.
+    /// The start of the address. No character has a special meaning. A domain with characters that
+    /// are not ASCII must be complete (CRD-1).
     pub email: Option<String>,
     /// A global role that the user has.
     pub role: Option<String>,
