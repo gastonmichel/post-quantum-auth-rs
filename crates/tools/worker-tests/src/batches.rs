@@ -214,3 +214,119 @@ pub(crate) async fn oap_7_an_approval_sees_a_removed_consent(context: Context) -
     equal(&found, &Ok(Approved::Stale))?;
     equal(&count(db, "pqauth_oauth_authorization_codes").await?, &1)
 }
+
+/// A different approval adds the missing scope between the read and the batch. SQLite reads in the
+/// transaction, thus it finds the scope and gives `Done`.
+pub(crate) async fn oap_7_an_approval_sees_a_scope_that_a_different_approval_added(
+    context: Context,
+) -> Check {
+    let db = &context.db;
+    seed(db).await?;
+    for number in [30, 31, 32] {
+        open(db, number, "oauth_authorization_request").await?;
+    }
+    let written = approval(30, ConsentStep::Write, &["openid"]);
+    equal(&approve(db, &written, nothing).await, &DONE)?;
+    let examined = approval(31, ConsentStep::Examine, &["openid", "email"]);
+    let second = approval(32, ConsentStep::Write, &["email"]);
+    let mut reads = 0;
+    let found = approve(db, &examined, async || {
+        reads += 1;
+        if reads == 1 {
+            equal(&approve(db, &second, nothing).await, &DONE)?;
+        }
+        Ok(())
+    })
+    .await;
+    equal(&found, &SAME)?;
+    equal(&reads, &2)
+}
+
+/// The user removes the consent, and a different approval makes it again with the same identifier
+/// and a different scope. The code must not exist.
+pub(crate) async fn oap_7_an_approval_sees_a_consent_that_has_other_scopes(
+    context: Context,
+) -> Check {
+    let db = &context.db;
+    seed(db).await?;
+    for number in [30, 31, 32] {
+        open(db, number, "oauth_authorization_request").await?;
+    }
+    let written = approval(30, ConsentStep::Write, &["openid"]);
+    equal(&approve(db, &written, nothing).await, &DONE)?;
+    let examined = approval(31, ConsentStep::Examine, &["openid"]);
+    let mut again = approval(32, ConsentStep::Write, &["email"]);
+    again.new_consent.clone_from(&written.new_consent);
+    let mut reads = 0;
+    let found = approve(db, &examined, async || {
+        reads += 1;
+        if reads == 1 {
+            let sql = include_str!("../../../storage/sqlite/sql/oauth_provider/consent_delete.sql");
+            let values = [(&written.new_consent).into(), (&id(USER)).into()];
+            query(db, sql, values).await?;
+            equal(&approve(db, &again, nothing).await, &DONE)?;
+        }
+        Ok(())
+    })
+    .await;
+    equal(&found, &Ok(Approved::Stale))?;
+    equal(&count(db, "pqauth_oauth_authorization_codes").await?, &2)
+}
+
+/// Two approvals add the same scope. The second one inserts no row. Thus it must not change the
+/// time of the last change.
+pub(crate) async fn oap_7_an_approval_that_adds_no_scope_keeps_the_time_of_the_consent(
+    context: Context,
+) -> Check {
+    let db = &context.db;
+    seed(db).await?;
+    for number in [30, 31, 32] {
+        open(db, number, "oauth_authorization_request").await?;
+    }
+    let written = approval(30, ConsentStep::Write, &["openid"]);
+    equal(&approve(db, &written, nothing).await, &DONE)?;
+    let first = approval(31, ConsentStep::Write, &["email"]);
+    let mut second = approval(32, ConsentStep::Write, &["email"]);
+    second.now = NOW + 2;
+    let mut reads = 0;
+    let found = approve(db, &first, async || {
+        reads += 1;
+        if reads == 1 {
+            equal(&approve(db, &second, nothing).await, &DONE)?;
+        }
+        Ok(())
+    })
+    .await;
+    equal(&found, &SAME)?;
+    let rows = query(db, "SELECT updated_at FROM pqauth_oauth_consents", []).await?;
+    equal(&rows, &vec![json!({"updated_at": NOW + 2})])
+}
+
+/// Each of the other approvals of `races` can change the consent one time. The approval must
+/// accept all of these changes.
+pub(crate) async fn oap_7_an_approval_reads_the_consent_again_after_each_of_seven_changes(
+    context: Context,
+) -> Check {
+    let db = &context.db;
+    seed(db).await?;
+    open(db, 30, "oauth_authorization_request").await?;
+    open(db, 31, "oauth_authorization_request").await?;
+    let written = approval(30, ConsentStep::Write, &["openid"]);
+    equal(&approve(db, &written, nothing).await, &DONE)?;
+    let last = approval(31, ConsentStep::Write, &["email"]);
+    let mut reads = 0;
+    let found = approve(db, &last, async || {
+        reads += 1;
+        if reads > 7 {
+            return Ok(());
+        }
+        let sql =
+            include_str!("../../../storage/sqlite/sql/oauth_provider/consent_scope_create.sql");
+        let scope = format!("scope{reads}");
+        let values = [(&written.new_consent).into(), (&scope).into()];
+        query(db, sql, values).await.map(drop)
+    })
+    .await;
+    equal(&found, &DONE)?;
+    equal(&reads, &8)
+}

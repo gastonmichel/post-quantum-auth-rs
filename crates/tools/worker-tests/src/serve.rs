@@ -69,6 +69,10 @@ const TESTS: &[(&str, Run)] = tests! {
         oap_7_an_approval_that_does_not_apply_changes_nothing,
         oap_7_an_approval_reads_the_consent_again_after_a_change,
         oap_7_an_approval_sees_a_removed_consent,
+        oap_7_an_approval_sees_a_scope_that_a_different_approval_added,
+        oap_7_an_approval_sees_a_consent_that_has_other_scopes,
+        oap_7_an_approval_that_adds_no_scope_keeps_the_time_of_the_consent,
+        oap_7_an_approval_reads_the_consent_again_after_each_of_seven_changes,
     }
     races {
         pwl_7_one_of_the_exchanges_at_the_same_time_gets_the_session,

@@ -7,7 +7,7 @@
 //!
 //! Each `.sql` file is a file of the SQLite store with no change.
 
-use serde_json::Value as Json;
+use serde_json::{Value as Json, json};
 use worker::D1Database;
 
 use crate::check::Check;
@@ -23,8 +23,9 @@ macro_rules! sql {
 /// The start of the text that a guard puts in the error.
 const MARK: &str = "pqauth_guard:";
 
-/// How many times `approve` reads the consent again after a change at the same time.
-const MAXIMUM_READS: usize = 5;
+/// How many times `approve` reads the consent. A guard fails only if a different approval or the
+/// user changed the consent. Thus 8 requests at the same time cause a maximum of 8 reads.
+const MAXIMUM_READS: usize = 8;
 
 /// Why a batch wrote nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,6 +225,20 @@ struct ReadConsent {
     scopes: Vec<String>,
 }
 
+impl ReadConsent {
+    /// The identifier with each scope, in the sequence of the read. The guard makes the same text
+    /// with `json_group_array`. The text is `[]` if no consent exists.
+    fn text(&self) -> String {
+        let rows: Vec<Json> = match &self.id {
+            None => Vec::new(),
+            // `consent_find.sql` gives one row with a null scope for a consent with no scope.
+            Some(id) if self.scopes.is_empty() => vec![json!([id, null])],
+            Some(id) => self.scopes.iter().map(|scope| json!([id, scope])).collect(),
+        };
+        Json::Array(rows).to_string()
+    }
+}
+
 async fn read_consent(db: &D1Database, approval: &Approval) -> Check<ReadConsent> {
     let mut batch = Batch::default();
     let index = batch.add(
@@ -251,7 +266,8 @@ fn consent_key(approval: &Approval) -> [Value; 3] {
 /// `approve` of `oauth_authorization.rs`, the most difficult batch of the SQLite store.
 ///
 /// The function reads the consent before the batch, and a guard examines that a different batch
-/// did not create or delete it. If that occurred, the function reads the consent again.
+/// did not change it: the identifier and all the scopes are the same. If they are different, the
+/// function reads the consent again.
 /// `after_read` runs between the read and the batch. Thus a test can change the consent at that
 /// moment.
 pub(crate) async fn approve(
@@ -277,7 +293,7 @@ pub(crate) async fn approve(
             }
             Err(Failure::Guard(name)) => match name.as_str() {
                 "user" | "claim" | "session" => return Ok(Approved::Gone),
-                // A different batch created or deleted the consent after the read.
+                // A different batch created, changed or deleted the consent after the read.
                 "consent" => {}
                 _ => return Ok(Approved::Stale),
             },
@@ -336,10 +352,11 @@ fn add_consent(batch: &mut Batch, approval: &Approval, found: &ReadConsent) -> V
     if approval.consent == ConsentStep::Ignore {
         return Vec::new();
     }
-    // A batch adds scopes to a consent, and it deletes only a full consent. Thus the scopes that
-    // the read gave stay, if the consent has the same identifier.
+    // The decision and the new scopes come from the read. Thus the guard compares the identifier
+    // and the full set of scopes.
     let condition = format!(
-        "(SELECT id FROM (\n{}\n) LIMIT 1) IS ?",
+        "(SELECT json_group_array(json_array(id, \"scope?\") ORDER BY \"scope?\") \
+         FROM (\n{}\n)) = ?",
         sql!("oauth_provider/consent_find.sql")
     );
     let [user, client, resource] = consent_key(approval);
@@ -347,7 +364,7 @@ fn add_consent(batch: &mut Batch, approval: &Approval, found: &ReadConsent) -> V
         user.clone(),
         client.clone(),
         resource.clone(),
-        found.id.as_ref().into(),
+        (&found.text()).into(),
     ];
     guard(batch, "consent", &condition, values);
     let new: Vec<&String> = approval
