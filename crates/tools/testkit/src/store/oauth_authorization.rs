@@ -159,7 +159,7 @@ impl State {
             found == Some(*digest.as_bytes())
         };
         self.codes()
-            .find(|(challenge, _)| is_wanted(challenge))
+            .find(|(challenge, _)| is_wanted(challenge) && self.challenge_user_is_live(challenge))
             .map(|(challenge, code)| (challenge.clone(), code.clone()))
     }
 

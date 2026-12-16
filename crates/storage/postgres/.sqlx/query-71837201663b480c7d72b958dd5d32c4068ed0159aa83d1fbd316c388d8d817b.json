@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks a resource, only if it did not change after the feature read it (OAP-7, STO-3). The batch\n-- locks the client first. No batch can change or delete the resource before the transaction\n-- ends.\n-- Parameters: $1 the resource, $2 the time of the last change that the feature read.\nSELECT id FROM pqauth_oauth_resources WHERE id = $1 AND updated_at = $2 FOR SHARE\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_resources",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "71837201663b480c7d72b958dd5d32c4068ed0159aa83d1fbd316c388d8d817b"
+}

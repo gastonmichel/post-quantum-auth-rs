@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the flow row of an authorization request (OAP-7, STO-12). The batch writes the\n-- challenge before it, and the scopes after it, in the same transaction.\n-- Parameters: ? the challenge, ? the client, ? the redirect URI, ? the resource or null,\n-- ? the state or null, ? the PKCE challenge, ? the nonce or null, ? the prompt or null,\n-- ? the maximum age or null, ? the digest of the cookie.\nINSERT INTO pqauth_oauth_authorization_requests (\n    challenge_id, client_id, redirect_uri, resource_id, state, code_challenge, nonce, prompt,\n    max_age, binding_digest\n)\nVALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "810ace4528e7ed5267fec4f4f858c423a7f676d7e3617e2d50d045463b118081"
+}

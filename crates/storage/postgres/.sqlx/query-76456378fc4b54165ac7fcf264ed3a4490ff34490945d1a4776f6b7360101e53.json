@@ -1,0 +1,256 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Finds an authorization request with its challenge, one row for each scope (OAP-7, STO-12,\n-- STO-15). The row comes back also if it expired or a caller consumed it.\n-- Parameters: $1 the challenge.\nSELECT\n    c.id, c.purpose, c.user_id, c.secret_digest, c.attempts, c.max_attempts,\n    c.created_at, c.expires_at, c.consumed_at, c.denied_after_sign_in,\n    r.client_id, r.redirect_uri, r.resource_id, r.state, r.code_challenge, r.nonce, r.prompt,\n    r.max_age, r.binding_digest, s.scope AS \"scope?\"\nFROM pqauth_challenges AS c\nJOIN pqauth_oauth_authorization_requests AS r ON r.challenge_id = c.id\nLEFT JOIN pqauth_oauth_authorization_request_scopes AS s ON s.challenge_id = r.challenge_id\nWHERE c.id = $1\nORDER BY s.scope COLLATE \"C\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "purpose",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "purpose"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "secret_digest",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "secret_digest"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "attempts",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "max_attempts",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "max_attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "consumed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "consumed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "denied_after_sign_in",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "denied_after_sign_in"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "client_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_requests",
+            "name": "client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "redirect_uri",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_requests",
+            "name": "redirect_uri"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "resource_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_requests",
+            "name": "resource_id"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_requests",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "code_challenge",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_requests",
+            "name": "code_challenge"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "nonce",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_requests",
+            "name": "nonce"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "prompt",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_requests",
+            "name": "prompt"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "max_age",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_requests",
+            "name": "max_age"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "binding_digest",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_requests",
+            "name": "binding_digest"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "scope?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_request_scopes",
+            "name": "scope"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "76456378fc4b54165ac7fcf264ed3a4490ff34490945d1a4776f6b7360101e53"
+}

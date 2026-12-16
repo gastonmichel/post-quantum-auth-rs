@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes a consent of a user (OAP-7). The cascade deletes its scopes (STO-14).\n-- Parameters: $1 the consent, $2 the user.\nDELETE FROM pqauth_oauth_consents WHERE id = $1 AND user_id = $2\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "862ef8722d8da8c87f745882bce3731f2cd5f328a5f19c1ea587b15d26e7a595"
+}

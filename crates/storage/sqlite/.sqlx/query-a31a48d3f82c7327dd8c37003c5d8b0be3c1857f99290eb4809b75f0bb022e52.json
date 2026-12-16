@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds the session of an approval, only if it is a valid session of the user (OAP-7, SES-2). The\n-- transaction has the write lock. Thus the session cannot end before the batch completes.\n-- Parameters: ? the session, ? the user, ? the time now, ? the time now.\nSELECT id\nFROM pqauth_sessions\nWHERE id = ? AND user_id = ? AND idle_expires_at > ? AND absolute_expires_at > ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_sessions",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a31a48d3f82c7327dd8c37003c5d8b0be3c1857f99290eb4809b75f0bb022e52"
+}

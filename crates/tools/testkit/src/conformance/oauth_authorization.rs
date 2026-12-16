@@ -841,8 +841,9 @@ pub async fn sto_19_count_purge_counts_the_codes_and_the_consents_of_the_user<S:
     ] {
         assert!(plan.contains(&TableRows { table, rows }), "{plan:?}");
     }
-    case.delete_principal(PrincipalId::from(ada.id)).await;
     let [first, second, of_bob] = &approvals;
+    assert!(!first.has_code(store).await);
+    case.delete_principal(PrincipalId::from(ada.id)).await;
     assert!(!first.has_code(store).await && !second.has_code(store).await);
     of_bob.assert_written(store).await;
     let found = consent_of(store, ada.id, &client, None).await;

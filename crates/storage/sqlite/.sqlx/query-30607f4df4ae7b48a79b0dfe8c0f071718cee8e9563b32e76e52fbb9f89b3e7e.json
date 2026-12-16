@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds the consent of a user for a client and a resource, one row for each scope (OAP-7,\n-- STO-15).\n-- Parameters: ? the user, ? the client, ? the resource or null for the issuer.\nSELECT\n    c.id, c.user_id, c.client_id, c.resource_id, c.created_at, c.updated_at,\n    s.scope AS \"scope?\"\nFROM pqauth_oauth_consents AS c\nLEFT JOIN pqauth_oauth_consent_scopes AS s ON s.consent_id = c.id\nWHERE c.user_id = ? AND c.client_id = ? AND c.resource_id IS ?\nORDER BY s.scope\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_consents",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "user_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_consents",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "name": "client_id",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_consents",
+            "name": "client_id"
+          }
+        }
+      },
+      {
+        "name": "resource_id",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_consents",
+            "name": "resource_id"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_consents",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_consents",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "name": "scope?",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_consent_scopes",
+            "name": "scope"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "30607f4df4ae7b48a79b0dfe8c0f071718cee8e9563b32e76e52fbb9f89b3e7e"
+}
