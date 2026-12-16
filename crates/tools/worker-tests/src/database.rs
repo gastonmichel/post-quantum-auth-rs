@@ -154,3 +154,22 @@ pub(crate) async fn count(db: &D1Database, table: &str) -> Check<i64> {
     let count = rows.first().and_then(|row| row.get("n")?.as_i64());
     count.ok_or_else(|| "the count has no row".to_owned())
 }
+
+/// Removes each table, the last one first. A migration makes a parent before its children. Thus no
+/// foreign key refuses the removal. D1 has its own tables with the prefix `_cf_`.
+pub(crate) async fn clean(db: &D1Database) -> Check {
+    let tables =
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%'
+        ESCAPE '\\' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' ORDER BY rowid DESC";
+    let mut batch = Batch::default();
+    for row in query(db, tables, []).await? {
+        let name = row.get("name").and_then(Json::as_str);
+        let name = name.ok_or("a table has no name")?;
+        batch.add(&format!("DROP TABLE \"{name}\""), []);
+    }
+    // D1 refuses an empty batch.
+    if batch.statements.is_empty() {
+        return Ok(());
+    }
+    batch.run(db).await.map(drop)
+}

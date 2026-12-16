@@ -73,6 +73,16 @@ fn guard<const N: usize>(batch: &mut Batch, name: &str, condition: &str, values:
     batch.add(&sql, values.into_iter().chain([mark]));
 }
 
+/// Gives the text of the error of a guard that fails.
+pub(crate) async fn guard_error(db: &D1Database, name: &str) -> Check<String> {
+    let mut batch = Batch::default();
+    guard(&mut batch, name, "FALSE", []);
+    match batch.run(db).await {
+        Ok(_) => Err("the guard did not fail".to_owned()),
+        Err(error) => Ok(error),
+    }
+}
+
 async fn run(db: &D1Database, batch: &Batch) -> Result<Results, Failure> {
     batch.run(db).await.map_err(Failure::from)
 }

@@ -66,7 +66,7 @@ exports.convertV4MiniflareOptions = (options) => options;
 exports.Miniflare = class {
   async dispatchFetch(url) {
     const path = new URL(url).pathname;
-    return { status: 200, text: async () => (path === "/tests" ? "a\nb" : "ok") };
+    return { status: 200, text: async () => (path === "/tests" ? "a\nb" : JSON.stringify({ error: null, notes: [path] })) };
   }
   async dispose() { STOP }
 };
@@ -76,6 +76,11 @@ exports.Miniflare = class {
 fn qa_16_a_run_with_a_result_for_each_test_passes() {
     let fake = Fake::new("pass", &MINIFLARE.replace("STOP", ""));
     let output = fake.run();
+    assert!(
+        text(&output).contains("note: /tests/a"),
+        "{}",
+        text(&output)
+    );
     assert!(
         text(&output).contains("2 passed; 0 failed"),
         "{}",

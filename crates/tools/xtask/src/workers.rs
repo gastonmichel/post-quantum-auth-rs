@@ -91,6 +91,8 @@ pub enum Event {
     },
     /// The names of the selected tests. The event comes before the first result.
     Tests(Vec<String>),
+    /// A line that a test gives for the output.
+    Note(String),
     /// The result of one test.
     Test {
         /// The name of the test.
@@ -121,6 +123,9 @@ fn correct_event(value: &serde_json::Value) -> Option<Event> {
         let names = names.as_array()?.iter();
         let names: Option<Vec<String>> = names.map(|name| Some(name.as_str()?.into())).collect();
         return Some(Event::Tests(names?));
+    }
+    if let Some(note) = value.get("note") {
+        return Some(Event::Note(note.as_str()?.to_owned()));
     }
     if let Some(name) = value.get("test") {
         let error = match value.get("error")? {
@@ -160,7 +165,7 @@ impl Report {
     /// Adds one event. Each selected test must have exactly one result before the end.
     pub fn add(&mut self, event: &Event) {
         let correct = match event {
-            Event::Size { .. } => true,
+            Event::Size { .. } | Event::Note(_) => true,
             Event::Tests(names) => {
                 let selected: BTreeSet<String> = names.iter().cloned().collect();
                 let correct = selected.len() == names.len() && self.waiting.is_none();
@@ -369,6 +374,8 @@ mod tests {
                 error: Some("b".into())
             })
         );
+        let note = event(r#"{"note": "c"}"#);
+        assert_eq!(note, Some(Event::Note("c".into())));
         assert_eq!(event(r#"{"end": true}"#), Some(Event::End));
         assert_eq!(event("a warning"), None);
     }
@@ -403,7 +410,9 @@ mod tests {
         };
         let passed = |events: &[Event]| {
             let mut report = Report::default();
-            events.iter().for_each(|event| report.add(event));
+            for event in events {
+                report.add(event);
+            }
             report.passed()
         };
         let both = tests(&["a", "b"]);

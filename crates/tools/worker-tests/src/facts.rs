@@ -27,7 +27,7 @@ const KEEPER: &str =
     "CREATE TABLE keeper (parent TEXT NOT NULL REFERENCES parent (id) ON DELETE RESTRICT) STRICT";
 
 /// Makes the two parents `a` and `b`. The parent `a` has two children, and `b` has a keeper.
-async fn family(context: &Context) -> Check {
+pub(crate) async fn family(context: &Context) -> Check {
     for sql in [
         PARENT,
         CHILD,
@@ -197,6 +197,12 @@ pub(crate) async fn sto_13_the_count_of_d1_contains_the_rows_of_a_cascade(
     let delete = batch.add("DELETE FROM parent WHERE id = 'a'", []);
     let changes = batch.add("SELECT changes() AS n", []);
     let results = batch.run(&context.db).await?;
+    // The output has the values, because the real service can be different.
+    context.note(format!(
+        "after a cascade, the count of D1 is {:?} and the row of changes() is {:?}",
+        results.changes(delete),
+        results.rows(changes),
+    ));
     equal(&results.changes(delete)?, &3)?;
     equal(&results.rows(changes)?, &vec![json!({"n": 1})])
 }

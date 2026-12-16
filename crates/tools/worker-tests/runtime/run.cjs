@@ -8,6 +8,7 @@
 // The script writes one line of JSON for each event:
 //   {"size": <bytes>, "compressed": <bytes with gzip>}
 //   {"tests": [<name of each selected test>]}
+//   {"note": <text that the output must show>}
 //   {"test": <name>, "error": <text or null>}
 //   {"end": true}
 // The script stops the runtime after the last test, and then it writes the end. It also stops the runtime when its standard
@@ -24,6 +25,8 @@ const DATABASES = 64;
 
 // A test that has no result after this time is a failure.
 const MILLISECONDS = 60_000;
+
+const SECRET = "local";
 
 const write = (event) => fs.writeSync(1, `${JSON.stringify(event)}\n`);
 
@@ -57,6 +60,8 @@ function start(directory) {
       // Each request of the Worker to the internet fails.
       outboundService: () => new Response("the tests have no network", { status: 599 }),
       d1Databases: databases,
+      // Only this machine can send a request. Thus the secret is not random.
+      bindings: { TEST_SECRET: SECRET },
       durableObjects: { OBJECT: { className: "TestObject", useSQLite: true } },
       // The Worker sends requests to itself. Thus two requests can run at the same time.
       serviceBindings: { SELF: "tests" },
@@ -66,7 +71,10 @@ function start(directory) {
 
 async function get(runtime, route) {
   const signal = AbortSignal.timeout(MILLISECONDS);
-  const response = await runtime.dispatchFetch(`http://worker/${route}`, { signal });
+  const response = await runtime.dispatchFetch(`http://worker/${route}`, {
+    headers: { "x-pqauth-test-secret": SECRET },
+    signal,
+  });
   return { ok: response.status === 200, text: await response.text() };
 }
 
@@ -82,7 +90,12 @@ async function run(runtime, filter) {
     let error = null;
     try {
       const result = await get(runtime, `tests/${name}`);
-      error = result.ok ? null : result.text;
+      if (!result.ok) {
+        throw new Error(result.text);
+      }
+      const { error: text, notes } = JSON.parse(result.text);
+      notes.forEach((note) => write({ note }));
+      error = text;
     } catch (thrown) {
       error = String(thrown);
     }

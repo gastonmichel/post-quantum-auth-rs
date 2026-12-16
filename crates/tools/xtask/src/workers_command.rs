@@ -117,6 +117,7 @@ fn report(running: &Running) -> Report {
             } => {
                 eprintln!("test {name} ... FAILED\n    {error}");
             }
+            Event::Note(note) => eprintln!("    note: {note}"),
             Event::Tests(_) | Event::Incorrect(_) => {}
             Event::End => break,
         }

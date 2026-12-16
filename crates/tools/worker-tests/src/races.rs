@@ -13,6 +13,7 @@ use crate::object::CODE;
 use crate::prototype::{ConsentStep, approve, exchange_handoff};
 use crate::seed::{SOURCE, approval, id, open, seed, session};
 use crate::serve::Context;
+use crate::service::fetch;
 
 /// The count of the requests at the same time.
 const REQUESTS: u64 = 8;
@@ -72,8 +73,8 @@ async fn join<F: Future>(futures: impl IntoIterator<Item = F>) -> Vec<F::Output>
     found
 }
 
-async fn text(response: worker::Result<Response>) -> Check<String> {
-    let mut response = response.map_err(message)?;
+async fn text(response: Check<Response>) -> Check<String> {
+    let mut response = response?;
     let body = response.text().await.map_err(message)?;
     if response.status_code() == 200 {
         Ok(body)
@@ -84,11 +85,10 @@ async fn text(response: worker::Result<Response>) -> Check<String> {
 
 /// Sends the requests at the same time, and gives the sorted results.
 async fn race(context: &Context, operation: &str) -> Check<Vec<String>> {
-    let worker = context.env.service("SELF").map_err(message)?;
+    let secret = &context.secret()?;
     let calls = (0..REQUESTS).map(|number| {
-        let url = format!("http://worker/call/{}/{operation}/{number}", context.index);
-        let worker = &worker;
-        async move { text(worker.fetch(url, None).await).await }
+        let path = format!("call/{}/{operation}/{number}", context.index);
+        async move { text(fetch(&context.env, &path, Some(secret)).await).await }
     });
     let mut found = join(calls)
         .await
@@ -158,11 +158,8 @@ pub(crate) async fn oap_7_approvals_at_the_same_time_write_one_consent(context: 
 async fn object(env: &Env, name: &str, command: &str) -> Check<String> {
     let namespace = env.durable_object("OBJECT").map_err(message)?;
     let stub = namespace.get_by_name(name).map_err(message)?;
-    text(
-        stub.fetch_with_str(&format!("http://object/{command}"))
-            .await,
-    )
-    .await
+    let url = format!("http://object/{command}");
+    text(stub.fetch_with_str(&url).await.map_err(message)).await
 }
 
 pub(crate) async fn pwl_7_one_of_the_exchanges_in_a_durable_object_gets_the_session(
