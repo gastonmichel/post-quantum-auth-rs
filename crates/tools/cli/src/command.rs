@@ -11,10 +11,6 @@ const PREFIX: &str = "auth";
 /// An auth command (PLT-3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "the command is Copy, and the application has one value of it"
-)]
 pub enum Command {
     /// `auth migrate`: apply the migrations. `auth migrate --plan`: print all the
     /// statements that `auth migrate` runs for the migrations that the database did not
@@ -32,6 +28,9 @@ pub enum Command {
     ListKeys,
     /// `auth keys status`: print the count of rows that use each root key version (CRY-3).
     KeyStatus,
+    /// `auth keys add --kms <identifier>`: register a key of the external signer, and start a
+    /// rotation to it (CRY-13).
+    AddSigningKey(ExternalKeyName),
     /// `auth keys rotate`: start a rotation of the signing key (TOK-2).
     RotateSigningKey,
     /// `auth keys revoke <kid>`: revoke a signing key in an emergency (TOK-2).
@@ -79,6 +78,53 @@ impl AccountEmail {
 impl fmt::Debug for AccountEmail {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("AccountEmail([REDACTED])")
+    }
+}
+
+/// The maximum length of the identifier of an external key, in bytes. The full name of a key in
+/// Google Cloud KMS fits: its longest project, location, key ring and key have 240 bytes with
+/// the text between them, and 14 digits stay for the version. An ARN of AWS KMS is shorter.
+const EXTERNAL_KEY_LENGTH: usize = 254;
+
+/// The identifier of a key that an external signer holds, for example the name of a KMS key
+/// (CRY-13). The signer examines its form.
+///
+/// The `Debug` form does not show the text. An operator can put a secret in the wrong place.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ExternalKeyName {
+    bytes: [u8; EXTERNAL_KEY_LENGTH],
+    length: u8,
+}
+
+impl ExternalKeyName {
+    /// Reads an identifier. Gives `None` for an empty text and for more than 254 bytes.
+    fn from_text(text: &str) -> Option<Self> {
+        if text.is_empty() {
+            return None;
+        }
+        let mut bytes = [0; EXTERNAL_KEY_LENGTH];
+        bytes
+            .get_mut(..text.len())?
+            .copy_from_slice(text.as_bytes());
+        let length = u8::try_from(text.len()).ok()?;
+        Some(Self { bytes, length })
+    }
+
+    /// Gives the text of the identifier.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        // The bytes come from a text, thus the empty text never occurs.
+        let text = self
+            .bytes
+            .get(..usize::from(self.length))
+            .unwrap_or_default();
+        core::str::from_utf8(text).unwrap_or_default()
+    }
+}
+
+impl fmt::Debug for ExternalKeyName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ExternalKeyName([REDACTED])")
     }
 }
 
@@ -241,7 +287,24 @@ fn parse_words(words: &[&str]) -> Result<Command, ParseError> {
         }
         ["keys", "list", rest @ ..] => (Command::ListKeys, "keys list", rest),
         ["keys", "status", rest @ ..] => (Command::KeyStatus, "keys status", rest),
-        ["keys", "add", ..] => return Err(ParseError::NotAvailable("keys add")),
+        ["keys", "add"] | ["keys", "add", "--kms"] => {
+            return Err(ParseError::MissingArgument {
+                command: "keys add",
+            });
+        }
+        ["keys", "add", "--kms", name, rest @ ..] => {
+            let name = ExternalKeyName::from_text(name).ok_or(ParseError::InvalidArgument {
+                command: "keys add",
+                position: 5,
+            })?;
+            (Command::AddSigningKey(name), "keys add", rest)
+        }
+        ["keys", "add", ..] => {
+            return Err(ParseError::UnknownArgument {
+                command: "keys add",
+                position: 4,
+            });
+        }
         ["keys", "rotate", rest @ ..] => (Command::RotateSigningKey, "keys rotate", rest),
         ["keys", "revoke"] => {
             return Err(ParseError::MissingArgument {
@@ -435,8 +498,6 @@ mod tests {
     #[test]
     fn plt_3_a_command_of_a_later_issue_is_not_available_yet() {
         for (args, name) in [
-            (&["auth", "keys", "add"][..], "keys add"),
-            (&["auth", "keys", "add", "--kms", "arn"][..], "keys add"),
             (&["auth", "openapi"][..], "openapi"),
             (&["auth", "doctor"][..], "doctor"),
         ] {
@@ -491,6 +552,61 @@ mod tests {
                 position: 5
             })
         );
+    }
+
+    #[test]
+    fn cry_13_keys_add_gets_the_identifier_of_one_external_key() {
+        let longest = "a".repeat(254);
+        for text in ["arn:aws:kms:eu-west-1:111122223333:key/1234abcd", &longest] {
+            let Ok(Some(Command::AddSigningKey(name))) =
+                parse(&["auth", "keys", "add", "--kms", text])
+            else {
+                panic!("the command must parse");
+            };
+            assert_eq!(name.as_str(), text);
+            assert!(!format!("{name:?}").contains(text), "{name:?}");
+        }
+        for args in [
+            &["auth", "keys", "add"][..],
+            &["auth", "keys", "add", "--kms"][..],
+        ] {
+            assert_eq!(
+                parse(args),
+                Err(ParseError::MissingArgument {
+                    command: "keys add"
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn cry_13_keys_add_refuses_a_different_argument_and_does_not_show_its_text() {
+        let long = SECRET.repeat(10);
+        let first_refused = &long[..255];
+        for text in ["", first_refused] {
+            let error = parse(&["auth", "keys", "add", "--kms", text]).unwrap_err();
+            let invalid = ParseError::InvalidArgument {
+                command: "keys add",
+                position: 5,
+            };
+            assert_eq!(error, invalid);
+            assert!(!shows_the_secret(&error), "{error:?}");
+        }
+        let flag = format!("--kms={SECRET}");
+        for (args, position) in [
+            (&["auth", "keys", "add", SECRET][..], 4),
+            (&["auth", "keys", "add", flag.as_str()][..], 4),
+            (&["auth", "keys", "add", SECRET, "--kms"][..], 4),
+            (&["auth", "keys", "add", "--kms", "key", SECRET][..], 6),
+        ] {
+            let error = parse(args).unwrap_err();
+            let unknown = ParseError::UnknownArgument {
+                command: "keys add",
+                position,
+            };
+            assert_eq!(error, unknown);
+            assert!(!shows_the_secret(&error), "{error:?}");
+        }
     }
 
     #[test]

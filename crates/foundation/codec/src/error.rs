@@ -32,6 +32,8 @@ pub enum CodecError {
     UntrustedRedirectTarget,
     /// A text is not the canonical base64url encoding without padding.
     InvalidBase64url,
+    /// A text is not the canonical base64 encoding with padding (RFC 4648, section 4).
+    InvalidBase64,
     /// A text is not an email address that pqauth accepts (CRD-1).
     MalformedEmail,
 }
@@ -51,6 +53,7 @@ impl fmt::Display for CodecError {
             Self::MalformedRedirectTarget => "malformed redirect target",
             Self::UntrustedRedirectTarget => "redirect target origin is not trusted",
             Self::InvalidBase64url => "invalid base64url text",
+            Self::InvalidBase64 => "invalid base64 text",
             Self::MalformedEmail => "malformed email address",
         };
         f.write_str(text)

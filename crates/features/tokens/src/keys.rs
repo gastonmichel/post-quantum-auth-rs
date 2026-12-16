@@ -322,6 +322,19 @@ impl SigningKeys for Keys {
         })
     }
 
+    fn register<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<Option<SigningKeyInfo>, AuthError>> {
+        Box::pin(async move {
+            if self.config.signer.is_none() {
+                return Ok(None);
+            }
+            Keys::register(self, cx, name).await.map(Some)
+        })
+    }
+
     fn revoke<'a>(&'a self, cx: &'a Cx<'a>, kid: &'a str) -> BoxFuture<'a, Result<(), AuthError>> {
         Box::pin(async move {
             if self.store.revoke_signing_key(kid, now(cx.auth())?).await? {
