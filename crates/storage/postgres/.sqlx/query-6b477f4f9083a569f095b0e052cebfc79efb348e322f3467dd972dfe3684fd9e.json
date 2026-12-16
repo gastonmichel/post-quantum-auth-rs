@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the rows of this feature that a purge of a user removes (STO-2, STO-19).\n-- The kernel statement user_count_purge.sql first finds the deleted user.\n-- Parameters: $1 the identifier of the user.\nSELECT\n    (SELECT count(*) FROM pqauth_memberships WHERE user_id = $1) AS \"memberships!\",\n    (SELECT count(*) FROM pqauth_membership_roles WHERE user_id = $1) AS \"membership_roles!\",\n    (\n        SELECT count(*) FROM pqauth_session_organizations AS so\n        JOIN pqauth_sessions AS s ON s.id = so.session_id\n        WHERE s.user_id = $1\n    ) AS \"session_organizations!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "memberships!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "membership_roles!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "session_organizations!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "6b477f4f9083a569f095b0e052cebfc79efb348e322f3467dd972dfe3684fd9e"
+}

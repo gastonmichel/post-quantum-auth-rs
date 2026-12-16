@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the scope rows of the API keys that a purge of a user or an organization removes\n-- (STO-2, STO-19).\n-- The statement of the owner first finds the deleted owner.\n-- Parameters: ? the identifier of the owner.\nSELECT count(*) AS \"scopes!: i64\"\nFROM pqauth_api_key_scopes AS s\nJOIN pqauth_api_keys AS k ON k.id = s.api_key_id\nWHERE k.owner_id = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "scopes!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "04928213e3d151c0ee00b88ab3c0c1ecbbaead4a7ec7b92ae63ea10671d714fc"
+}

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the members of an active organization who are not deleted (API-8, STO-19).\n-- Parameters: ? the organization.\nSELECT count(*) AS \"members!: i64\"\nFROM pqauth_memberships AS m\nJOIN pqauth_principals AS op ON op.id = m.organization_id\nJOIN pqauth_principals AS up ON up.id = m.user_id\nWHERE m.organization_id = ? AND op.deleted_at IS NULL AND up.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "members!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6ea277996202806aac5f5aa2eeab0d5223dcff51bcff40674de5ac8105f3a172"
+}

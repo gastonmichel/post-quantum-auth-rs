@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the principal of a new organization (STO-20, ORG-1).\n-- Parameters: ? the organization, ? the time of creation.\nINSERT INTO pqauth_principals (id, kind, created_at)\nVALUES (?, 'organization', ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "60d946f6a2a0e40abe0144af5c4e83fc2938f3a7a5865775e61503dd71acb942"
+}

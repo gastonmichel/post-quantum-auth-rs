@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds a user who is not deleted (ORG-4, STO-19). The batch of create_organization runs it\n-- first.\n-- Parameters: ? the user.\nSELECT id FROM pqauth_principals WHERE id = ? AND kind = 'user' AND deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_principals",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "917bdb6e409c2d966a48d68baeefee85fa58fe0d823d83b484541e88d77b2474"
+}

@@ -10,12 +10,13 @@ mod world;
 
 use http::Method;
 use pqauth_core::ErrorCode;
+use pqauth_core::contracts::KeyAction;
 use pqauth_core::events::{Actor, EventKind, KeyChange, Principal};
 use pqauth_core::mail::OutboundEmail;
 use pqauth_testkit::fixtures;
 use pqauth_types::{PrincipalId, Timestamp};
 use serde_json::{Value, json};
-use world::{Answer, Client, DAY, Organizations, State, World};
+use world::{Answer, Client, DAY, ONE_ACTION, Organizations, State, World};
 
 const DENIED: (u16, &str) = (422, "validation_failed");
 const NOT_FOUND: (u16, &str) = (404, "not_found");
@@ -465,6 +466,61 @@ fn aky_3_a_policy_of_a_different_kind_gives_its_rules_to_the_same_routes() {
         204
     );
     assert_eq!(world.identity(&key.secret).status(), 401);
+}
+
+#[test]
+fn aky_3_the_policy_gets_the_action_of_each_route() {
+    let manager = fixtures::user_id(1);
+    let world = World::with(|_| {}, |builder| builder.feature(Organizations { manager }));
+    let id = world.organization(8);
+    let path = format!("/v1/principals/{id}/api-keys");
+    let client = world.client(1);
+    let key = client.send(&world, Method::POST, &path, &input(&["project:read"]));
+    let one = format!("{path}/{}", key.key().id);
+    for (n, permitted) in ONE_ACTION {
+        // One address can create only some keys in one minute (ARC-7).
+        world.advance(61);
+        let client = world.client(n);
+        let requests = [
+            (
+                KeyAction::Create,
+                Method::POST,
+                &path,
+                input(&["project:read"]),
+            ),
+            (KeyAction::Read, Method::GET, &path, json!({})),
+            (KeyAction::Read, Method::GET, &one, json!({})),
+            (
+                KeyAction::Update,
+                Method::PATCH,
+                &one,
+                json!({"name": "new"}),
+            ),
+            (KeyAction::Delete, Method::DELETE, &one, json!({})),
+        ];
+        for (action, method, path, body) in requests {
+            let answer = client.send(&world, method, path, &body);
+            if action == permitted {
+                assert!(answer.status < 300, "{action:?}: {answer:?}");
+            } else {
+                assert_eq!(answer.code(), NOT_FOUND, "{action:?} for {permitted:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn aky_3_the_policy_gets_the_action_together_with_the_scopes() {
+    let manager = fixtures::user_id(1);
+    let world = World::with(|_| {}, |builder| builder.feature(Organizations { manager }));
+    let path = format!("/v1/principals/{}/api-keys", world.organization(8));
+    // The user 41 can only create a key, and the user 43 can only change one.
+    let creator = world.client(41);
+    let key = creator.send(&world, Method::POST, &path, &input(&["project:read"]));
+    let one = format!("{path}/{}", key.key().id);
+    let body = json!({"scopes": ["project:read"]});
+    let changed = world.client(43).send(&world, Method::PATCH, &one, &body);
+    assert_eq!(changed.status, 200, "{changed:?}");
 }
 
 #[test]

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Marks an organization as deleted (ORG-4, STO-19). The mark is on the principal (STO-20). The\n-- members, the roles and the API keys stay.\n-- Parameters: $1 the organization, $2 the time of the deletion.\nUPDATE pqauth_principals SET deleted_at = $2\nWHERE id = $1 AND kind = 'organization' AND deleted_at IS NULL\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e2c383b8bec8bf1ede464461060c014ad1704f632b42957ede8cb6df611e6050"
+}

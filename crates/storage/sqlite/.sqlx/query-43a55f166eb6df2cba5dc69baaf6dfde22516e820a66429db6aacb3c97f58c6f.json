@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the active organizations where a user has the role owner (ORG-4).\n-- Parameters: ? the user.\nSELECT count(*) AS \"owned!: i64\"\nFROM pqauth_membership_roles AS r\nJOIN pqauth_principals AS pr ON pr.id = r.organization_id\nWHERE r.user_id = ? AND r.role = 'owner' AND pr.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "owned!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "43a55f166eb6df2cba5dc69baaf6dfde22516e820a66429db6aacb3c97f58c6f"
+}

@@ -8,7 +8,9 @@
 
 use std::sync::Arc;
 
-use pqauth_core::contracts::{Bearer, Contracts, CredentialResolver, SessionEnricher};
+use pqauth_core::contracts::{
+    Bearer, Contracts, CredentialResolver, SessionContext, SessionEnricher,
+};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::{AuthError, Cx};
 use pqauth_types::SessionId;
@@ -32,6 +34,7 @@ impl SessionEnricher for Enricher {
         &'a self,
         _cx: &'a Cx<'a>,
         _session: SessionId,
+        _context: &'a mut SessionContext,
     ) -> BoxFuture<'a, Result<(), AuthError>> {
         Box::pin(async { Ok(()) })
     }

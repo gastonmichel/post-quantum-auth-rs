@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Removes the preferred organization of a session (ORG-2).\n-- Parameters: $1 the session.\nDELETE FROM pqauth_session_organizations WHERE session_id = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8f3022aee275c87d762a02709b149f5f4d59412d19ab83cabe8e22c621f3ec7c"
+}

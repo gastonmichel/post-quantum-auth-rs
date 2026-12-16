@@ -106,6 +106,16 @@ fn api_keys_methods<
 >() {
 }
 
+/// Names the trait of the method `organizations` on the builder and the trait that gives the
+/// server-side functions, in the crate and in the prelude (ARC-4, ORG-4).
+#[cfg(feature = "organizations")]
+#[allow(dead_code, reason = "the function only names the traits")]
+fn organizations_methods<
+    B: pqauth::OrganizationsExt + pqauth::prelude::OrganizationsExt,
+    A: pqauth::organizations::AuthOrganizations + pqauth::prelude::AuthOrganizations,
+>() {
+}
+
 #[test]
 fn ws_3_the_facade_gives_the_kernel_store_items_in_pqauth_store() {
     let error: AuthError = StoreError::Unavailable.into();
@@ -166,6 +176,17 @@ fn ws_3_aky_1_the_facade_gives_the_api_keys_and_the_types_of_their_configuration
     assert_eq!(config.max_keys, 50);
     let bearer: Option<(Bearer, KeyOwner)> = None;
     assert!(bearer.is_none());
+}
+
+#[cfg(feature = "organizations")]
+#[test]
+fn ws_3_org_4_the_facade_gives_the_organizations_and_the_types_of_their_configuration() {
+    use pqauth::organizations::{AccessControl, Creators, OrganizationsConfig};
+    let mut config = OrganizationsConfig::default();
+    assert_eq!(config.max_owned, 5);
+    config.access = AccessControl::for_organizations();
+    config.creators = Creators::AnyUser;
+    assert!(config.access.grant_permissions(["owner"]).is_ok());
 }
 
 #[cfg(feature = "postgres")]

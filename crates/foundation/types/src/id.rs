@@ -112,12 +112,21 @@ identifiers! {
     IdentityId;
     /// The identifier of an API key (AKY-1).
     ApiKeyId;
+    /// The identifier of an organization (ORG-1).
+    OrganizationId;
 }
 
 /// The identifier of a user is the identifier of its principal (STO-20).
 impl From<UserId> for PrincipalId {
     fn from(user: UserId) -> Self {
         Self(user.0)
+    }
+}
+
+/// The identifier of an organization is the identifier of its principal (STO-20).
+impl From<OrganizationId> for PrincipalId {
+    fn from(organization: OrganizationId) -> Self {
+        Self(organization.0)
     }
 }
 
@@ -271,5 +280,19 @@ mod tests {
     fn aky_1_an_api_key_identifier_is_an_identifier_with_a_text_form() {
         assert_text_round_trip(0x5EED_4001, ApiKeyId::new);
         assert_json_round_trip(0x5EED_4002, ApiKeyId::new);
+    }
+
+    #[test]
+    fn org_1_an_organization_identifier_is_an_identifier_with_a_text_form() {
+        assert_text_round_trip(0x5EED_6001, OrganizationId::new);
+        assert_json_round_trip(0x5EED_6002, OrganizationId::new);
+    }
+
+    #[test]
+    fn sto_20_an_organization_identifier_converts_to_the_principal_identifier_with_the_same_value()
+    {
+        let text = "0193a5e2-7c3b-7d4e-8f1a-2b3c4d5e6f70";
+        let organization: OrganizationId = text.parse().unwrap();
+        assert_eq!(PrincipalId::from(organization), text.parse().unwrap());
     }
 }

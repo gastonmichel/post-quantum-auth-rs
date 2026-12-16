@@ -61,10 +61,7 @@ OAP-4 not yet implemented: issue 43
 OAP-5 not yet implemented: issue 43
 OAP-7 not yet implemented: issue 43
 OAP-9 not yet implemented: issue 43
-ORG-1 not yet implemented: issue 42
-ORG-2 not yet implemented: issue 42
 ORG-3 not yet implemented: issue 42
-ORG-4 not yet implemented: issue 42
 ADM-1 not yet implemented: issue 42
 ADM-2 not yet implemented: issue 42
 ADM-4 not yet implemented: issue 42

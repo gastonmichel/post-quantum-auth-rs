@@ -12,6 +12,7 @@ pqauth-api-keys = { workspace = true, optional = true }
 pqauth-core.workspace = true
 pqauth-credentials = { workspace = true, optional = true }
 pqauth-oauth-client = { workspace = true, optional = true }
+pqauth-organizations = { workspace = true, optional = true }
 pqauth-passwordless = { workspace = true, optional = true }
 pqauth-store-postgres = { workspace = true, optional = true }
 pqauth-store-sqlite = { workspace = true, optional = true }
@@ -50,6 +51,11 @@ api-keys = [
     "dep:pqauth-api-keys",
     "pqauth-store-postgres?/api-keys",
     "pqauth-store-sqlite?/api-keys",
+]
+organizations = [
+    "dep:pqauth-organizations",
+    "pqauth-store-postgres?/organizations",
+    "pqauth-store-sqlite?/organizations",
 ]
 # Each store feature adds one store crate (WS-3, STO-2).
 postgres = ["dep:pqauth-store-postgres"]

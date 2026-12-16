@@ -5,7 +5,7 @@
 //! feature of the API keys parses the text to a permission.
 
 use pqauth_crypto::token::TokenKind;
-use pqauth_types::{ApiKeyId, PrincipalId, PrincipalKind, UserId};
+use pqauth_types::{ApiKeyId, OrganizationId, PrincipalId, PrincipalKind, UserId};
 use serde::Serialize;
 
 use crate::context::{Caller, Cx};
@@ -73,6 +73,29 @@ impl From<UserId> for Principal {
     }
 }
 
+/// What a user wants to do with the API keys of a principal (AKY-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum KeyAction {
+    /// Make a key.
+    Create,
+    /// Read one key or the list of the keys.
+    Read,
+    /// Change a key.
+    Update,
+    /// Revoke a key.
+    Delete,
+}
+
+impl From<OrganizationId> for Principal {
+    fn from(organization: OrganizationId) -> Self {
+        Self {
+            id: organization.into(),
+            kind: PrincipalKind::ORGANIZATION,
+        }
+    }
+}
+
 /// The rules for the API keys of one kind of principal (ARC-5, AKY-3).
 ///
 /// The feature that owns the kind registers this contract. If no feature registers a policy
@@ -81,7 +104,8 @@ pub trait KeyOwnerPolicy: MaybeSend + MaybeSync {
     /// Gives the kind of principal that this policy is for.
     fn kind(&self) -> PrincipalKind;
 
-    /// Gives `true` if the user `caller`, who has a session, can manage the keys of `owner`.
+    /// Gives `true` if the user `caller`, who has a session, can do `action` with the keys of
+    /// `owner`.
     ///
     /// For `false`, the caller gets the same `not_found` as for an unknown principal.
     fn can_manage<'a>(
@@ -89,14 +113,20 @@ pub trait KeyOwnerPolicy: MaybeSend + MaybeSync {
         cx: &'a Cx<'a>,
         caller: UserId,
         owner: &'a KeyOwner,
+        action: KeyAction,
     ) -> BoxFuture<'a, Result<bool, AuthError>>;
 
-    /// Gives the scopes of `scopes` that `caller` can give to a key of `owner`.
+    /// Gives the scopes of `scopes` that `caller` can give to a key of `owner` with `action`.
+    ///
+    /// `action` is [`KeyAction::Create`] or [`KeyAction::Update`]. Examine the permission for
+    /// the action and the scopes against one read. If `caller` cannot do `action`, give no
+    /// scope. The answer of [`can_manage`](Self::can_manage) comes from an earlier read.
     fn grantable<'a>(
         &'a self,
         cx: &'a Cx<'a>,
         caller: UserId,
         owner: &'a KeyOwner,
+        action: KeyAction,
         scopes: &'a [String],
     ) -> BoxFuture<'a, Result<Vec<String>, AuthError>>;
 

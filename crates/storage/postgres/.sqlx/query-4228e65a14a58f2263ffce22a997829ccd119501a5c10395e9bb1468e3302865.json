@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks each preference of a session for an organization, in the sequence of the sessions\n-- (ORG-2, STO-19). The batch of purge_organization runs it before organization_purge.sql. The\n-- deletion of a user locks these rows and then the organization (user_owned_lock.sql). Thus the\n-- purge and the deletion do not wait for each other in a cycle.\n-- Parameters: $1 the organization.\nSELECT session_id FROM pqauth_session_organizations\nWHERE organization_id = $1\nORDER BY session_id\nFOR UPDATE\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "session_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_session_organizations",
+            "name": "session_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4228e65a14a58f2263ffce22a997829ccd119501a5c10395e9bb1468e3302865"
+}

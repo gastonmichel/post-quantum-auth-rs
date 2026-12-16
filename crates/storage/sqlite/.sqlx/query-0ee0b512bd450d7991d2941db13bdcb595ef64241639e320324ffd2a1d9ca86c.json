@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Lists the organizations that were deleted before a time, in the sequence of their\n-- identifiers (STO-9, STO-19). The partial index of the deleted principals serves this\n-- statement (STO-14).\n-- This statement reads deleted organizations. Thus it is in the list of exceptions.\n-- Parameters: ? the time, ? the last identifier of the batch before or the empty text, ? the\n-- maximum count of rows.\nSELECT id FROM pqauth_principals\nWHERE kind = 'organization' AND deleted_at < ? AND id > ?\nORDER BY id\nLIMIT ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_principals",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "0ee0b512bd450d7991d2941db13bdcb595ef64241639e320324ffd2a1d9ca86c"
+}

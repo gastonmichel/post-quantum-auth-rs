@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes the membership of a user (ORG-4). The cascade deletes the roles (STO-14).\n-- Parameters: ? the organization, ? the user.\nDELETE FROM pqauth_memberships WHERE organization_id = ? AND user_id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "38a937004542ca95caf638b4440de38ba45ab7d2556b885f592c5c41679188a4"
+}

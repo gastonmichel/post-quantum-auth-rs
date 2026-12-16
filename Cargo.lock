@@ -1359,6 +1359,7 @@ dependencies = [
  "pqauth-crypto",
  "pqauth-http",
  "pqauth-oauth-client",
+ "pqauth-organizations",
  "pqauth-passwordless",
  "pqauth-store-postgres",
  "pqauth-store-sqlite",
@@ -1614,6 +1615,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqauth-organizations"
+version = "0.0.0"
+dependencies = [
+ "http 1.6.0",
+ "pqauth-access",
+ "pqauth-codec",
+ "pqauth-core",
+ "pqauth-crypto",
+ "pqauth-http",
+ "pqauth-testkit",
+ "pqauth-types",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pqauth-passwordless"
 version = "0.0.0"
 dependencies = [
@@ -1657,6 +1674,7 @@ dependencies = [
  "pqauth-credentials",
  "pqauth-crypto",
  "pqauth-oauth-client",
+ "pqauth-organizations",
  "pqauth-passwordless",
  "pqauth-store-sql",
  "pqauth-testkit",
@@ -1689,6 +1707,7 @@ dependencies = [
  "pqauth-credentials",
  "pqauth-crypto",
  "pqauth-oauth-client",
+ "pqauth-organizations",
  "pqauth-passwordless",
  "pqauth-store-sql",
  "pqauth-testkit",
@@ -1709,6 +1728,7 @@ dependencies = [
  "pqauth-crypto",
  "pqauth-mail",
  "pqauth-oauth-client",
+ "pqauth-organizations",
  "pqauth-passwordless",
  "pqauth-tokens",
  "pqauth-two-factor",
@@ -2877,6 +2897,7 @@ dependencies = [
  "pqauth-credentials",
  "pqauth-http",
  "pqauth-oauth-client",
+ "pqauth-organizations",
  "pqauth-passwordless",
  "pqauth-store-postgres",
  "pqauth-store-sqlite",

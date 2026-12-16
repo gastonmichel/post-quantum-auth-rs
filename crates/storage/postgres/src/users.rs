@@ -71,6 +71,9 @@ impl UserStore for PgStore {
             // OAC-6: the delete erases the tokens of each provider.
             #[cfg(feature = "oauth-client")]
             crate::oauth_client::erase_tokens(&mut transaction, user_id).await?;
+            // ORG-4: an active organization keeps an active owner.
+            #[cfg(feature = "organizations")]
+            crate::organizations::remove_owner(&mut transaction, user_id).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(true)
         })
@@ -78,13 +81,23 @@ impl UserStore for PgStore {
 
     fn restore_user(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
         Box::pin(async move {
-            let result = sqlx::query_file!("sql/kernel/user_restore.sql", uuid(user)?)
-                .execute(&self.pool)
-                .await
-                .map_err(|e| store_error(&e))?;
-            Ok(result.rows_affected() == 1)
+            // ORG-4: the user counts as an owner again, in the same batch (STO-3).
+            #[cfg(feature = "organizations")]
+            {
+                let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+                let restored = clear_mark(&mut *transaction, user).await?;
+                if restored {
+                    crate::organizations::add_owner(&mut transaction, user).await?;
+                    transaction.commit().await.map_err(|e| store_error(&e))?;
+                }
+                Ok(restored)
+            }
+            #[cfg(not(feature = "organizations"))]
+            clear_mark(&self.pool, user).await
         })
     }
+    // Each feature adds its own tables to one list (STO-2).
+    #[allow(clippy::too_many_lines)]
     fn count_purge(
         &self,
         user: UserId,
@@ -144,6 +157,11 @@ impl UserStore for PgStore {
                 Some(_) => crate::api_keys::count_purge(self, user).await?,
                 None => (0, 0),
             };
+            #[cfg(feature = "organizations")]
+            let (memberships, membership_roles, session_organizations) = match row {
+                Some(_) => crate::organizations::count_purge(self, user).await?,
+                None => (0, 0, 0),
+            };
             row.map(|row| {
                 let rows = [
                     ("pqauth_principals", 1),
@@ -181,6 +199,12 @@ impl UserStore for PgStore {
                     ("pqauth_api_keys", api_keys),
                     #[cfg(feature = "api-keys")]
                     ("pqauth_api_key_scopes", api_key_scopes),
+                    #[cfg(feature = "organizations")]
+                    ("pqauth_memberships", memberships),
+                    #[cfg(feature = "organizations")]
+                    ("pqauth_membership_roles", membership_roles),
+                    #[cfg(feature = "organizations")]
+                    ("pqauth_session_organizations", session_organizations),
                 ];
                 rows.into_iter()
                     .map(|(table, rows)| {
@@ -242,6 +266,15 @@ impl UserStore for PgStore {
             Ok(Some((replaced.map(Email::new), revoked)))
         })
     }
+}
+
+/// Clears the soft delete of `user`. Gives `false` if no deleted user `user` exists (STO-19).
+async fn clear_mark<'e>(executor: impl PgExecutor<'e>, user: UserId) -> Result<bool, StoreError> {
+    let result = sqlx::query_file!("sql/kernel/user_restore.sql", uuid(user)?)
+        .execute(executor)
+        .await
+        .map_err(|e| store_error(&e))?;
+    Ok(result.rows_affected() == 1)
 }
 
 /// Writes the principal and the user row of `user` (ARC-13, STO-20).

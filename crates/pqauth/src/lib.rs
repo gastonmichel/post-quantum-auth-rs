@@ -14,7 +14,7 @@
 //! ```
 //!
 //! At this time, the facade has these features. The other features of WS-3, for example
-//! `access` and `organizations`, come in a later change.
+//! `webauthn` and `admin`, come in a later change.
 //!
 //! | Feature | Adds | Path |
 //! |---|---|---|
@@ -24,6 +24,7 @@
 //! | `oauth-client` | `pqauth-oauth-client` | `pqauth::oauth_client` |
 //! | `tokens` | `pqauth-tokens` | `pqauth::tokens` |
 //! | `api-keys` | `pqauth-api-keys` | `pqauth::api_keys` |
+//! | `organizations` | `pqauth-organizations` | `pqauth::organizations` |
 //! | `postgres` | `pqauth-store-postgres`, with the SQL of each enabled feature | `pqauth::store::postgres` |
 //! | `sqlite` | `pqauth-store-sqlite`, with the SQL of each enabled feature | `pqauth::store::sqlite` |
 //!
@@ -118,6 +119,10 @@ pub use pqauth_tokens as tokens;
 /// The API keys (cargo feature `api-keys`).
 #[cfg(feature = "api-keys")]
 pub use pqauth_api_keys as api_keys;
+
+/// The organizations, the members and the roles (cargo feature `organizations`).
+#[cfg(feature = "organizations")]
+pub use pqauth_organizations as organizations;
 
 /// The error of the repository traits, and the store crates (STO-2, WS-3).
 ///
@@ -305,6 +310,35 @@ where
     }
 }
 
+/// The method of the organizations on the builder (cargo feature `organizations`, ARC-4).
+///
+/// Rust does not let the facade add a method to the builder of the kernel. Thus the
+/// facade gives the method with this trait. [`prelude`] exports it.
+#[cfg(feature = "organizations")]
+pub trait OrganizationsExt: Sized {
+    /// Adds the organizations, the members and the roles (ORG-1, ORG-4).
+    ///
+    /// The feature uses the store of the builder. Thus the store must also implement
+    /// the repository trait of the feature (STO-2). The facade enables the SQL of the
+    /// feature in the selected store crate (WS-3).
+    ///
+    /// The feature has no sign-in method. Thus the application must also add a feature of
+    /// [`SIGN_IN_FEATURES`].
+    #[must_use]
+    fn organizations(self, config: organizations::OrganizationsConfig) -> Self;
+}
+
+#[cfg(feature = "organizations")]
+impl<U, T> OrganizationsExt for AuthBuilder<U, WithStore<T>>
+where
+    T: organizations::store::OrganizationStore + Clone + 'static,
+{
+    fn organizations(self, config: organizations::OrganizationsConfig) -> Self {
+        let store = self.store_value().clone();
+        self.feature(organizations::OrganizationsFeature::new(config, store))
+    }
+}
+
 /// The traits that give the method of each feature on the builder (ARC-4).
 ///
 /// Add `use pqauth::prelude::*;` to call the method of a feature, for example
@@ -316,6 +350,8 @@ pub mod prelude {
     pub use crate::CredentialsExt;
     #[cfg(feature = "oauth-client")]
     pub use crate::OAuthClientExt;
+    #[cfg(feature = "organizations")]
+    pub use crate::OrganizationsExt;
     #[cfg(feature = "passwordless")]
     pub use crate::PasswordlessExt;
     #[cfg(feature = "tokens")]
@@ -326,6 +362,8 @@ pub mod prelude {
     pub use crate::api_keys::BearerPermissions;
     #[cfg(feature = "oauth-client")]
     pub use crate::oauth_client::ProviderTokens;
+    #[cfg(feature = "organizations")]
+    pub use crate::organizations::AuthOrganizations;
     #[cfg(feature = "tokens")]
     pub use crate::tokens::AuthTokens;
     #[cfg(feature = "two-factor")]

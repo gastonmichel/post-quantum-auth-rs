@@ -1,0 +1,101 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Finds an active organization with the roles of one of its members (ORG-1, STO-15). Each row\n-- has the same organization and one role. A user who is not a member gets no row.\n-- Parameters: $1 the organization, $2 the user.\nSELECT\n    o.id, o.name, o.slug, o.logo_url, o.created_at, o.updated_at, r.role AS \"role?\"\nFROM pqauth_memberships AS m\nJOIN pqauth_organizations AS o ON o.id = m.organization_id\nJOIN pqauth_principals AS op ON op.id = m.organization_id\nJOIN pqauth_principals AS up ON up.id = m.user_id\nLEFT JOIN pqauth_membership_roles AS r\n    ON r.organization_id = m.organization_id AND r.user_id = m.user_id\nWHERE m.organization_id = $1 AND m.user_id = $2\n    AND op.deleted_at IS NULL AND up.deleted_at IS NULL\nORDER BY r.role COLLATE \"C\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_organizations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_organizations",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_organizations",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "logo_url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_organizations",
+            "name": "logo_url"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_organizations",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_organizations",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "role?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_membership_roles",
+            "name": "role"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "043fa1f418e1420628f81e0316300be64bfae005419384d1896a2cdbcf3bda25"
+}

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks each organization where a user has the role owner, also the deleted ones, in the\n-- sequence of their identifiers (ORG-4). The batches that delete and restore a user run it\n-- before they change the counts.\n-- Parameters: $1 the user.\nSELECT o.id\nFROM pqauth_organizations AS o\nJOIN pqauth_membership_roles AS r ON r.organization_id = o.id\nWHERE r.user_id = $1 AND r.role = 'owner'\nORDER BY o.id\nFOR NO KEY UPDATE OF o\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_organizations",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "45d68c39c4bb245997ac3b0443530c3075eeccaef316364ac559844749ff9cb3"
+}

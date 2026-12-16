@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Purges a deleted organization: deletes its principal (STO-9, STO-19, STO-20). The foreign\n-- keys delete each row that the organization owns (STO-14). A foreign key with ON DELETE\n-- RESTRICT aborts the statement, and no row changes. The maintenance call gives the time. Thus\n-- an organization that was restored and deleted again after the list stays.\n-- This statement reads a deleted organization. Thus it is in the list of exceptions.\n-- Parameters: $1 the organization, $2 the time before which it was deleted, or null.\nDELETE FROM pqauth_principals\nWHERE id = $1 AND kind = 'organization' AND deleted_at IS NOT NULL\n    AND ($2::timestamptz IS NULL OR deleted_at < $2)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "58673f6c7eee796a12d5c9c472269f60ab83d9556ddeb113e904581c8046a6e6"
+}

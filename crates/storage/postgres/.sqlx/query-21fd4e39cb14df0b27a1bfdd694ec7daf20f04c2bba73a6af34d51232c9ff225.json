@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks the principals of an organization, of the caller and of the member, in the sequence of\n-- their identifiers (ORG-4, STO-19). Each batch that changes an organization or a member runs\n-- it first. Thus the deletion of one of them waits for the batch, or the batch does not get\n-- the row.\n-- Parameters: $1 the principals.\nSELECT id FROM pqauth_principals\nWHERE id = ANY($1) AND deleted_at IS NULL\nORDER BY id\nFOR NO KEY UPDATE\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_principals",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "21fd4e39cb14df0b27a1bfdd694ec7daf20f04c2bba73a6af34d51232c9ff225"
+}

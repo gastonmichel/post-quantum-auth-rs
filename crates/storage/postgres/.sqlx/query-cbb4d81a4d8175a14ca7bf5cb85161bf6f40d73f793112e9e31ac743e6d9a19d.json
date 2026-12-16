@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes a new organization with one owner (ORG-1, ORG-4). It writes no row if an organization\n-- has the slug, also a deleted one. The batch writes the principal first.\n-- Parameters: $1 the organization, $2 the name, $3 the slug, $4 the address of the logo or\n-- null, $5 the time of creation.\nINSERT INTO pqauth_organizations (\n    id, kind, name, slug, logo_url, owner_count, created_at, updated_at\n)\nVALUES ($1, 'organization', $2, $3, $4, 1, $5, $5)\nON CONFLICT (slug) DO NOTHING\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cbb4d81a4d8175a14ca7bf5cb85161bf6f40d73f793112e9e31ac743e6d9a19d"
+}

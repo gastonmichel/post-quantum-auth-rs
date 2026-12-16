@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes the principal of a new organization (STO-20, ORG-1).\n-- Parameters: $1 the organization, $2 the time of creation.\nINSERT INTO pqauth_principals (id, kind, created_at) VALUES ($1, 'organization', $2)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "895f2f753feb9ba3937832b59744bc8ce5561bb01e6ab522bad69aa71b507f6b"
+}

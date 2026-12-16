@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the active organizations where a user has the role owner (ORG-4).\n-- Parameters: $1 the user.\nSELECT count(*) AS \"owned!\"\nFROM pqauth_membership_roles AS r\nJOIN pqauth_principals AS pr ON pr.id = r.organization_id\nWHERE r.user_id = $1 AND r.role = 'owner' AND pr.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "owned!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c90f8555afd7f9522083ee7bb4cc7132e6949e58e638eb46e8f16819f4dfb382"
+}

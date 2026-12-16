@@ -144,6 +144,30 @@ pub enum EventKind {
     ApiKeyChanged(KeyChange),
     /// A user revoked an API key (AKY-1).
     ApiKeyRevoked(KeyChange),
+    /// A user created an organization (ORG-1). The organization is the subject of this event
+    /// and of each event below.
+    OrganizationCreated,
+    /// The name, the slug or the logo of an organization changed (ORG-1).
+    OrganizationChanged,
+    /// pqauth deleted an organization: a soft delete (ORG-4, STO-19).
+    OrganizationDeleted,
+    /// pqauth restored a deleted organization (ORG-4, STO-19).
+    OrganizationRestored,
+    /// pqauth purged a deleted organization (ORG-4, STO-19).
+    OrganizationPurged,
+    /// A user became a member of an organization (ORG-1).
+    MemberAdded(MemberChange),
+    /// A member left an organization, or a different member removed the member (ORG-4).
+    MemberRemoved(MemberChange),
+    /// The roles of a member changed (ORG-4).
+    MemberRolesChanged(MemberChange),
+}
+
+/// The member of an event (ORG-1). The organization is the subject of the event (PLT-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct MemberChange {
+    /// The identifier of the member.
+    pub user_id: UserId,
 }
 
 /// The API key of an event (AKY-1). The owner of the key is the subject of the event (PLT-2).

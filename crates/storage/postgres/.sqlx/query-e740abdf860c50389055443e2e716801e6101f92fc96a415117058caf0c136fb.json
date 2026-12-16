@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Lists the organizations that were deleted before a time, in the sequence of their\n-- identifiers (STO-9, STO-19). The partial index of the deleted principals serves this\n-- statement (STO-14).\n-- This statement reads deleted organizations. Thus it is in the list of exceptions.\n-- Parameters: $1 the time, $2 the last identifier of the batch before or null, $3 the maximum\n-- count of rows.\nSELECT id FROM pqauth_principals\nWHERE kind = 'organization' AND deleted_at < $1 AND ($2::uuid IS NULL OR id > $2)\nORDER BY id\nLIMIT $3\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_principals",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e740abdf860c50389055443e2e716801e6101f92fc96a415117058caf0c136fb"
+}

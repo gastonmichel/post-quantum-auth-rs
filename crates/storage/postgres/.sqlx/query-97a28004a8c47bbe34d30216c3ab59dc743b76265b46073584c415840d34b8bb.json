@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Removes a deleted user from the count of the owners in each organization, also in the\n-- deleted ones (ORG-4).\n-- Parameters: $1 the user.\nUPDATE pqauth_organizations SET owner_count = owner_count - 1\nWHERE id IN (\n    SELECT organization_id FROM pqauth_membership_roles WHERE user_id = $1 AND role = 'owner'\n)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "97a28004a8c47bbe34d30216c3ab59dc743b76265b46073584c415840d34b8bb"
+}

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Tells if an organization exists and is not deleted (STO-19).\n-- Parameters: $1 the organization.\nSELECT EXISTS (\n    SELECT 1 FROM pqauth_principals\n    WHERE id = $1 AND kind = 'organization' AND deleted_at IS NULL\n) AS \"active!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "active!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "5c0267848af38e48cc869781b51b7ad499491f583dea17305f11c6301188f175"
+}

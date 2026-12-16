@@ -5,13 +5,13 @@
 use core::fmt;
 
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
-use pqauth_types::{DeviceId, Secret, SessionId, Timestamp, UserId};
+use pqauth_types::{DeviceId, OrganizationId, Secret, SessionId, Timestamp, UserId};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::auth::Auth;
 use crate::bearer::resolve_bearer;
 use crate::context::{Caller, Cx, Transport};
-use crate::contracts::{FactorKind, KernelEvent, second_factor_rule};
+use crate::contracts::{FactorKind, KernelEvent, SessionContext, second_factor_rule};
 use crate::describe::{Describe, Schema};
 use crate::device::DEVICE_COOKIE;
 use crate::device::KnownDevice;
@@ -48,12 +48,22 @@ impl<'a> Cx<'a> {
     /// # Errors
     ///
     /// Returns an internal error if the store or the clock fails, and the error of a
-    /// credential resolver.
+    /// credential resolver or of a session enricher.
     pub async fn resolve(auth: &'a Auth, caller: Caller) -> Result<Cx<'a>, AuthError> {
         if caller.api_key.is_some() {
             return resolve_bearer(auth, caller).await;
         }
-        let session = resolve_session(auth, &caller).await?;
+        let mut session = resolve_session(auth, &caller).await?;
+        let enrichers = auth.contracts().session_enrichers();
+        if let Some(resolved) = session.as_mut().filter(|_| !enrichers.is_empty()) {
+            // ARC-5: the context of the features. The calls get a context with no session.
+            let cx = Cx::new(auth, Caller::default());
+            for enricher in enrichers {
+                enricher
+                    .enrich(&cx, resolved.session.id, &mut resolved.context)
+                    .await?;
+            }
+        }
         Ok(Cx::with_session(auth, caller, session))
     }
 }
@@ -95,6 +105,7 @@ async fn resolve_session(
         session,
         user,
         refresh_cookie_until,
+        context: SessionContext::default(),
         digest,
     }))
 }
@@ -504,6 +515,7 @@ pub async fn find_session(
         session,
         user,
         refresh_cookie_until: None,
+        context: SessionContext::default(),
         digest,
     }))
 }
@@ -646,6 +658,7 @@ pub fn step_up_reply(issued: IssuedSession) -> Reply<CurrentSession> {
             assurance: issued.assurance,
         }),
         user: Some(UserView::from(&issued.user)),
+        preferred_organization_id: None,
     });
     reply.effects.session = SessionEffect::Issue(issued);
     reply
@@ -750,6 +763,11 @@ crate::described! {
         /// The user of the session.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub user: Option<UserView>,
+        /// The organization that the user prefers in this session (ORG-2). Only
+        /// `GET /v1/session` gives it, and only while the user is a member. No permission
+        /// check uses it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub preferred_organization_id: Option<OrganizationId>,
     }
 }
 
@@ -834,6 +852,7 @@ pub async fn get_session(cx: &Cx<'_>) -> Result<Reply<CurrentSession>, AuthError
         let mut reply = Reply::new(CurrentSession {
             session: None,
             user: None,
+            preferred_organization_id: None,
         });
         if cx.caller().credential.is_some() {
             reply.effects.session = SessionEffect::Clear;
@@ -848,6 +867,7 @@ pub async fn get_session(cx: &Cx<'_>) -> Result<Reply<CurrentSession>, AuthError
             assurance: resolved.session.assurance,
         }),
         user: Some(UserView::from(&resolved.user)),
+        preferred_organization_id: resolved.context.preferred_organization,
     }))
 }
 

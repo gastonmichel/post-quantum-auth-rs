@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the preferred organization of a session, if the user of the session is a member of\n-- the active organization (ORG-2).\n-- Parameters: ? the session, ? the organization.\nINSERT INTO pqauth_session_organizations (session_id, organization_id)\nSELECT s.id, m.organization_id\nFROM pqauth_sessions AS s\nJOIN pqauth_memberships AS m ON m.user_id = s.user_id\nJOIN pqauth_principals AS op ON op.id = m.organization_id\nJOIN pqauth_principals AS up ON up.id = m.user_id\nWHERE s.id = ? AND m.organization_id = ?\n    AND op.deleted_at IS NULL AND up.deleted_at IS NULL\nON CONFLICT (session_id) DO UPDATE SET organization_id = excluded.organization_id\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "1d77c34178c2ae3a5fe8c2a9c8848b8f723dfa2e7e3ba1709291637a26b4dbce"
+}

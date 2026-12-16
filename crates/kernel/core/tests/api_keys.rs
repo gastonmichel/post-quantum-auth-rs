@@ -13,7 +13,8 @@ use core::time::Duration;
 use std::sync::{Arc, Mutex};
 
 use pqauth_core::contracts::{
-    ActiveKeys, Bearer, Contracts, CredentialResolver, KeyOwner, KeyOwnerPolicy, active_key_count,
+    ActiveKeys, Bearer, Contracts, CredentialResolver, KeyAction, KeyOwner, KeyOwnerPolicy,
+    active_key_count,
 };
 use pqauth_core::events::{Actor, Event, EventKind, KeyChange, Outcome, Principal, record};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
@@ -307,6 +308,7 @@ impl KeyOwnerPolicy for NoPolicy {
         _cx: &'a Cx<'a>,
         _caller: UserId,
         _owner: &'a KeyOwner,
+        _action: KeyAction,
     ) -> BoxFuture<'a, Result<bool, AuthError>> {
         Box::pin(async { Ok(false) })
     }
@@ -316,6 +318,7 @@ impl KeyOwnerPolicy for NoPolicy {
         _cx: &'a Cx<'a>,
         _caller: UserId,
         _owner: &'a KeyOwner,
+        _action: KeyAction,
         _scopes: &'a [String],
     ) -> BoxFuture<'a, Result<Vec<String>, AuthError>> {
         Box::pin(async { Ok(Vec::new()) })

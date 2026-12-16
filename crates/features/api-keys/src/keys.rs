@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use pqauth_access::Permission;
-use pqauth_core::contracts::{Bearer, KeyOwner, KeyOwnerPolicy};
+use pqauth_core::contracts::{Bearer, KeyAction, KeyOwner, KeyOwnerPolicy};
 use pqauth_core::events::{Event, EventKind, KeyChange, Outcome, record};
 use pqauth_core::mail::{ApiKeyCreated, OutboundEmail, RequestData};
 use pqauth_core::route::Requirement;
@@ -59,6 +59,7 @@ pub(crate) async fn managed<'a>(
     keys: &Keys,
     requires: Requirement,
     principal: Option<&str>,
+    action: KeyAction,
 ) -> Result<Managed<'a>, AuthError> {
     require(cx, requires)?;
     let caller = match cx.session() {
@@ -75,7 +76,7 @@ pub(crate) async fn managed<'a>(
     };
     let policy = cx.auth().contracts().policy_of(&owner.kind);
     let policy = policy.ok_or_else(not_found)?;
-    if !policy.can_manage(cx, caller.id, &owner).await? {
+    if !policy.can_manage(cx, caller.id, &owner, action).await? {
         return Err(not_found());
     }
     Ok(Managed {
@@ -88,8 +89,14 @@ pub(crate) async fn managed<'a>(
 impl Managed<'_> {
     /// Parses `scopes`, and makes sure that the caller can give each one to the key (AKY-1).
     ///
+    /// The policy examines the permission for `action` again, together with the scopes (AKY-3).
     /// Gives the scopes in alphabetical sequence, one time each.
-    async fn grant(&self, cx: &Cx<'_>, scopes: &[String]) -> Result<Vec<String>, AuthError> {
+    async fn grant(
+        &self,
+        cx: &Cx<'_>,
+        action: KeyAction,
+        scopes: &[String],
+    ) -> Result<Vec<String>, AuthError> {
         if scopes.is_empty() {
             return Err(invalid("scopes", "required"));
         }
@@ -104,7 +111,7 @@ impl Managed<'_> {
         let scopes: Vec<String> = scopes.into_iter().collect();
         let policy = self.policy;
         let granted = policy
-            .grantable(cx, self.caller.id, &self.owner, &scopes)
+            .grantable(cx, self.caller.id, &self.owner, action, &scopes)
             .await?;
         // The answer of the policy is only a filter. A policy cannot add a scope.
         if scopes.iter().all(|scope| granted.contains(scope)) {
@@ -141,7 +148,7 @@ impl Keys {
             (false, Some(at)) => Some(self.checked_expiry(at, now)?),
             (false, None) => Some(after(now, self.config.default_lifetime)?),
         };
-        let scopes = managed.grant(cx, &input.scopes).await?;
+        let scopes = managed.grant(cx, KeyAction::Create, &input.scopes).await?;
 
         let secret = token::generate(TokenKind::ApiKey, auth.entropy()).map_err(|_| internal())?;
         let text = secret.expose_secret();
@@ -231,7 +238,7 @@ impl Keys {
             },
             scopes: match scopes {
                 None => None,
-                Some(scopes) => Some(managed.grant(cx, &scopes).await?),
+                Some(scopes) => Some(managed.grant(cx, KeyAction::Update, &scopes).await?),
             },
         };
         if changes == KeyChanges::default() {

@@ -1,6 +1,7 @@
--- Counts the scope rows of the API keys that a purge of a user removes (STO-2, STO-19).
--- The kernel statement user_count_purge.sql first finds the deleted user.
--- Parameters: $1 the identifier of the user.
+-- Counts the scope rows of the API keys that a purge of a user or an organization removes
+-- (STO-2, STO-19).
+-- The statement of the owner first finds the deleted owner.
+-- Parameters: $1 the identifier of the owner.
 SELECT count(*) AS "scopes!"
 FROM pqauth_api_key_scopes AS s
 JOIN pqauth_api_keys AS k ON k.id = s.api_key_id

@@ -4,7 +4,7 @@ use pqauth_api_keys::store::{ApiKeyStore, ExpiringKey, KeyChanges, StoredApiKey}
 use pqauth_core::contracts::KeyOwner;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{StoreError, TokenDigest};
-use pqauth_types::{ApiKeyId, PrincipalId, PrincipalKind, Timestamp, UserId};
+use pqauth_types::{ApiKeyId, PrincipalId, PrincipalKind, Timestamp};
 
 use crate::convert::{count, id, optional_micros, optional_timestamp, text, timestamp};
 use crate::error::store_error;
@@ -356,17 +356,18 @@ async fn insert_scopes(
     Ok(())
 }
 
-/// Counts the rows of `pqauth_api_keys` and `pqauth_api_key_scopes` that a purge of `user`
-/// removes (STO-2, STO-19).
+/// Counts the rows of `pqauth_api_keys` and `pqauth_api_key_scopes` that a purge of the
+/// principal `owner` removes (STO-2, STO-19).
 pub(crate) async fn count_purge(
     store: &SqliteStore,
-    user: UserId,
+    owner: impl Into<PrincipalId>,
 ) -> Result<(i64, i64), StoreError> {
-    let keys = sqlx::query_file_scalar!("sql/api_keys/keys_count_purge.sql", text(user))
+    let owner = text(owner.into());
+    let keys = sqlx::query_file_scalar!("sql/api_keys/keys_count_purge.sql", owner)
         .fetch_one(&store.pool)
         .await
         .map_err(|e| store_error(&e))?;
-    let scopes = sqlx::query_file_scalar!("sql/api_keys/key_scopes_count_purge.sql", text(user))
+    let scopes = sqlx::query_file_scalar!("sql/api_keys/key_scopes_count_purge.sql", owner)
         .fetch_one(&store.pool)
         .await
         .map_err(|e| store_error(&e))?;

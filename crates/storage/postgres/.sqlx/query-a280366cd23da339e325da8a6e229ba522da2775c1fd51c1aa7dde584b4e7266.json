@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Removes one owner from the count of an organization, but not the last one (ORG-4). The batch\n-- stops if this statement changes no row.\n-- Parameters: $1 the organization.\nUPDATE pqauth_organizations SET owner_count = owner_count - 1\nWHERE id = $1 AND owner_count > 1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a280366cd23da339e325da8a6e229ba522da2775c1fd51c1aa7dde584b4e7266"
+}

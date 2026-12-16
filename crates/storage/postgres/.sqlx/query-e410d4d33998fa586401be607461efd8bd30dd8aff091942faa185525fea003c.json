@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes each role of a member (ORG-4). The batch then writes the new roles.\n-- Parameters: $1 the organization, $2 the user.\nDELETE FROM pqauth_membership_roles WHERE organization_id = $1 AND user_id = $2\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e410d4d33998fa586401be607461efd8bd30dd8aff091942faa185525fea003c"
+}

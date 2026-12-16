@@ -1,7 +1,7 @@
 //! The kind of a principal (STO-20).
 //!
 //! The kernel does not list the kinds. Each feature has its own value, for
-//! example `organization`. The kernel has only [`PrincipalKind::USER`].
+//! example [`PrincipalKind::ORGANIZATION`]. The kernel uses only [`PrincipalKind::USER`].
 
 use core::fmt;
 use core::str::FromStr;
@@ -20,6 +20,9 @@ pub struct PrincipalKind(Cow<'static, str>);
 impl PrincipalKind {
     /// The kind of a user. The kernel writes it.
     pub const USER: Self = Self(Cow::Borrowed("user"));
+
+    /// The kind of an organization. The organizations feature writes it (ORG-1).
+    pub const ORGANIZATION: Self = Self(Cow::Borrowed("organization"));
 
     /// Gives the text of the kind.
     #[must_use]
@@ -79,6 +82,15 @@ mod tests {
         assert_eq!(PrincipalKind::USER.as_str(), "user");
         assert_eq!(PrincipalKind::USER.to_string(), "user");
         assert_eq!("user".parse::<PrincipalKind>(), Ok(PrincipalKind::USER));
+    }
+
+    #[test]
+    fn org_1_the_kind_of_an_organization_is_the_text_organization() {
+        assert_eq!(PrincipalKind::ORGANIZATION.as_str(), "organization");
+        assert_eq!(
+            "organization".parse::<PrincipalKind>(),
+            Ok(PrincipalKind::ORGANIZATION)
+        );
     }
 
     #[test]

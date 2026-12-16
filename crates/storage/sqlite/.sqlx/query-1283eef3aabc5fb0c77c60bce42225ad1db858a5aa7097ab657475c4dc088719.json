@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the membership of the first owner of an organization (ORG-4). The batch then writes\n-- the role.\n-- Parameters: ? the organization, ? the user, ? the time.\nINSERT INTO pqauth_memberships (organization_id, user_id, source, created_at)\nVALUES (?, ?, 'manual', ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "1283eef3aabc5fb0c77c60bce42225ad1db858a5aa7097ab657475c4dc088719"
+}

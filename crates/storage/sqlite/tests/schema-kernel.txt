@@ -7,12 +7,18 @@ index pqauth_counters_window_end CREATE INDEX pqauth_counters_window_end ON pqau
 index pqauth_devices_user_id CREATE INDEX pqauth_devices_user_id ON pqauth_devices (user_id)
 index pqauth_identities_sealed_key_version CREATE INDEX pqauth_identities_sealed_key_version ON pqauth_identities (sealed_key_version)
 index pqauth_identities_user_id CREATE INDEX pqauth_identities_user_id ON pqauth_identities (user_id)
+index pqauth_memberships_position CREATE INDEX pqauth_memberships_position
+    ON pqauth_memberships (organization_id, created_at, user_id)
+index pqauth_memberships_user_id CREATE INDEX pqauth_memberships_user_id ON pqauth_memberships (user_id)
 index pqauth_oauth_states_sealed_key_version CREATE INDEX pqauth_oauth_states_sealed_key_version ON pqauth_oauth_states (sealed_key_version)
 index pqauth_oauth_states_session_id CREATE INDEX pqauth_oauth_states_session_id ON pqauth_oauth_states (session_id)
 index pqauth_oauth_states_user_id CREATE INDEX pqauth_oauth_states_user_id ON pqauth_oauth_states (user_id)
+index pqauth_organizations_id_kind CREATE INDEX pqauth_organizations_id_kind ON pqauth_organizations (id, kind)
 index pqauth_pending_sign_ins_known_device_id CREATE INDEX pqauth_pending_sign_ins_known_device_id ON pqauth_pending_sign_ins (known_device_id)
 index pqauth_principals_deleted CREATE INDEX pqauth_principals_deleted ON pqauth_principals (id) WHERE deleted_at IS NOT NULL
 index pqauth_recovery_codes_user_id CREATE INDEX pqauth_recovery_codes_user_id ON pqauth_recovery_codes (user_id)
+index pqauth_session_organizations_organization_id CREATE INDEX pqauth_session_organizations_organization_id
+    ON pqauth_session_organizations (organization_id)
 index pqauth_sessions_user_id CREATE INDEX pqauth_sessions_user_id ON pqauth_sessions (user_id)
 index pqauth_signing_keys_active CREATE UNIQUE INDEX pqauth_signing_keys_active
     ON pqauth_signing_keys (state) WHERE state = 'active'
@@ -33,15 +39,20 @@ index sqlite_autoindex_pqauth_devices_2 automatic
 index sqlite_autoindex_pqauth_identities_1 automatic
 index sqlite_autoindex_pqauth_identities_2 automatic
 index sqlite_autoindex_pqauth_identity_scopes_1 automatic
+index sqlite_autoindex_pqauth_membership_roles_1 automatic
+index sqlite_autoindex_pqauth_memberships_1 automatic
 index sqlite_autoindex_pqauth_migrations_1 automatic
 index sqlite_autoindex_pqauth_oauth_state_scopes_1 automatic
 index sqlite_autoindex_pqauth_oauth_states_1 automatic
+index sqlite_autoindex_pqauth_organizations_1 automatic
+index sqlite_autoindex_pqauth_organizations_2 automatic
 index sqlite_autoindex_pqauth_pending_sign_ins_1 automatic
 index sqlite_autoindex_pqauth_principals_1 automatic
 index sqlite_autoindex_pqauth_principals_2 automatic
 index sqlite_autoindex_pqauth_recovery_codes_1 automatic
 index sqlite_autoindex_pqauth_recovery_codes_2 automatic
 index sqlite_autoindex_pqauth_session_methods_1 automatic
+index sqlite_autoindex_pqauth_session_organizations_1 automatic
 index sqlite_autoindex_pqauth_sessions_1 automatic
 index sqlite_autoindex_pqauth_sessions_2 automatic
 index sqlite_autoindex_pqauth_signing_keys_1 automatic
@@ -132,6 +143,21 @@ table pqauth_identity_scopes CREATE TABLE pqauth_identity_scopes (
     scope TEXT NOT NULL CHECK (scope <> ''),
     PRIMARY KEY (identity_id, scope)
 ) STRICT
+table pqauth_membership_roles CREATE TABLE pqauth_membership_roles (
+    organization_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role <> ''),
+    PRIMARY KEY (organization_id, user_id, role),
+    FOREIGN KEY (organization_id, user_id)
+        REFERENCES pqauth_memberships (organization_id, user_id) ON DELETE CASCADE
+) STRICT
+table pqauth_memberships CREATE TABLE pqauth_memberships (
+    organization_id TEXT NOT NULL REFERENCES pqauth_organizations (id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES pqauth_users (id) ON DELETE CASCADE,
+    source TEXT NOT NULL CHECK (source IN ('manual', 'invitation')),
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (organization_id, user_id)
+) STRICT
 table pqauth_migrations CREATE TABLE pqauth_migrations (
     namespace TEXT NOT NULL,
     version INTEGER NOT NULL CHECK (version > 0),
@@ -155,6 +181,17 @@ table pqauth_oauth_states CREATE TABLE pqauth_oauth_states (
     user_id TEXT REFERENCES pqauth_users (id) ON DELETE CASCADE,
     session_id TEXT REFERENCES pqauth_sessions (id) ON DELETE CASCADE,
     CHECK (user_id IS NULL OR session_id IS NOT NULL)
+) STRICT
+table pqauth_organizations CREATE TABLE pqauth_organizations (
+    id TEXT PRIMARY KEY CHECK (length(id) = 36),
+    kind TEXT NOT NULL CHECK (kind = 'organization'),
+    name TEXT NOT NULL CHECK (name <> ''),
+    slug TEXT NOT NULL UNIQUE CHECK (length(slug) BETWEEN 3 AND 48),
+    logo_url TEXT CHECK (logo_url <> ''),
+    owner_count INTEGER NOT NULL CHECK (owner_count >= 0),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    FOREIGN KEY (id, kind) REFERENCES pqauth_principals (id, kind) ON DELETE CASCADE
 ) STRICT
 table pqauth_pending_sign_ins CREATE TABLE pqauth_pending_sign_ins (
     challenge_id TEXT PRIMARY KEY REFERENCES pqauth_challenges (id) ON DELETE CASCADE,
@@ -200,6 +237,10 @@ table pqauth_session_methods CREATE TABLE pqauth_session_methods (
     strength TEXT NOT NULL CHECK (strength IN ('symmetric', 'post_quantum', 'classical')),
     at INTEGER NOT NULL,
     PRIMARY KEY (session_id, method)
+) STRICT
+table pqauth_session_organizations CREATE TABLE pqauth_session_organizations (
+    session_id TEXT PRIMARY KEY REFERENCES pqauth_sessions (id) ON DELETE CASCADE,
+    organization_id TEXT NOT NULL REFERENCES pqauth_organizations (id) ON DELETE CASCADE
 ) STRICT
 table pqauth_sessions CREATE TABLE pqauth_sessions (
     id TEXT PRIMARY KEY CHECK (length(id) = 36),

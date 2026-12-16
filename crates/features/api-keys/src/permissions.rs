@@ -6,7 +6,7 @@ use core::future::poll_fn;
 use core::task::Poll;
 
 use pqauth_access::{Permission, PermissionSet};
-use pqauth_core::contracts::{Bearer, KeyOwner, KeyOwnerPolicy};
+use pqauth_core::contracts::{Bearer, KeyAction, KeyOwner, KeyOwnerPolicy};
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
 use pqauth_core::user::User;
 use pqauth_core::{AuthError, Cx, ErrorCode};
@@ -87,12 +87,13 @@ impl KeyOwnerPolicy for UserKeyPolicy {
         PrincipalKind::USER
     }
 
-    /// Only the user manages the keys of the user (AKY-3).
+    /// Only the user manages the keys of the user, with each action (AKY-3).
     fn can_manage<'a>(
         &'a self,
         _cx: &'a Cx<'a>,
         caller: UserId,
         owner: &'a KeyOwner,
+        _action: KeyAction,
     ) -> BoxFuture<'a, Result<bool, AuthError>> {
         let same = owner.user() == Some(caller);
         Box::pin(async move { Ok(same) })
@@ -103,6 +104,7 @@ impl KeyOwnerPolicy for UserKeyPolicy {
         cx: &'a Cx<'a>,
         _caller: UserId,
         owner: &'a KeyOwner,
+        _action: KeyAction,
         scopes: &'a [String],
     ) -> BoxFuture<'a, Result<Vec<String>, AuthError>> {
         Box::pin(self.held(cx, owner, scopes))

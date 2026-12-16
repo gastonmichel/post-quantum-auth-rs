@@ -1,0 +1,79 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Lists the members of an active organization with their roles, in the sequence of the time and\n-- the identifier (ORG-1, API-8). Each row has one role. The rows of one member are together.\n-- The limit applies to the members, not to the rows. A deleted user does not come back.\n-- Parameters: $1 the organization, $2 the time and $3 the user of the last member of the page\n-- before, or null, $4 the maximum count of members.\nSELECT u.id, u.name, u.email, page.created_at, r.role AS \"role?\"\nFROM (\n    SELECT m.user_id, m.created_at\n    FROM pqauth_memberships AS m\n    JOIN pqauth_principals AS op ON op.id = m.organization_id\n    JOIN pqauth_principals AS up ON up.id = m.user_id\n    WHERE m.organization_id = $1\n        AND ($2::timestamptz IS NULL OR (m.created_at, m.user_id) > ($2, $3::uuid))\n        AND op.deleted_at IS NULL AND up.deleted_at IS NULL\n    ORDER BY m.created_at, m.user_id\n    LIMIT $4\n) AS page\nJOIN pqauth_users AS u ON u.id = page.user_id\nLEFT JOIN pqauth_membership_roles AS r ON r.organization_id = $1 AND r.user_id = u.id\nORDER BY page.created_at, u.id, r.role COLLATE \"C\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_memberships",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "role?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_membership_roles",
+            "name": "role"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "1b1d642b8784d440a1527e5670836b2745beda348c2713e759d473ef3a6ba1a0"
+}

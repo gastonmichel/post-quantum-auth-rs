@@ -236,6 +236,13 @@ let claims: Claims&lt;MyClaims&gt; = verifier.verify(token).await?;</code></pre>
   <p><strong>What this decision costs.</strong> A route that must have a user refused an organization key when the code compiled. It now refuses the key when the request runs. The rules for each kind are in a contract and not in separate crates.</p>
   <p class="alt"><b>Rejected</b> (2026-12-12) One table with a variant for each kind of owner, which keeps the check of the compiler (the recommendation). Two features with two tables (the decision of 2026-12-08). A prefix for each kind of owner. A small crate with the routes of each kind.</p>
   <p>Decided on 2026-12-15: the two groups of routes use the same code. For the group <code>/v1/api-keys</code>, the owner is the user of the session. The other group asks the <code>KeyOwnerPolicy</code> of the kind. If the policy refuses the caller, or if the principal does not exist, the answer is the same <code>not_found</code>. The policy of the kind <code>user</code> permits only the user.</p>
+  <p><strong>The policy of an organization</strong> (decided on 2026-12-15):</p>
+  <ul>
+    <li>The <code>KeyOwnerPolicy</code> gets the action: create, read, update or delete. The organizations feature examines the permission <code>api_key</code> with that action.</li>
+    <li>A member can give a key only the scopes that the member holds in that organization. At a request, the key has the scopes that it got, while the organization is active.</li>
+    <li>The creator is gone if the user is deleted or is not a member now. Then the owners of the organization get the expiry notice.</li>
+  </ul>
+    <p><strong>The moment of the check for an organization</strong> (decided on 2026-12-15). The server examines the permission for the key and the scopes against one read of the roles of the member. It does not examine them again in the batch that writes the key. Thus a member who loses the role at that moment can still complete the request. A member with no permission for the action gets <code>not_found</code> on the key routes.</p>
   <p class="alt"><b>Rejected</b> (2026-12-08) One table with two nullable owner columns. A link table in the organizations feature. A dependency from api-keys to organizations. No organization keys in milestone 1.</p>
 </article>
 
