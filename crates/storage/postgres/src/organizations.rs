@@ -555,14 +555,26 @@ impl OrganizationStore for PgStore {
         deleted_before: Option<Timestamp>,
     ) -> BoxFuture<'_, Result<bool, StoreError>> {
         Box::pin(async move {
-            let result = sqlx::query_file!(
-                "sql/organizations/organization_purge.sql",
-                uuid(organization)?,
-                optional_time(deleted_before)?,
+            let organization = uuid(organization)?;
+            let mut transaction = self.begin().await?;
+            // The same sequence as the deletion of a user: the preferences of the sessions, and
+            // then the organization.
+            sqlx::query_file!(
+                "sql/organizations/session_organizations_lock.sql",
+                organization,
             )
-            .execute(&self.pool)
+            .fetch_all(&mut *transaction)
             .await
             .map_err(|e| store_error(&e))?;
+            let result = sqlx::query_file!(
+                "sql/organizations/organization_purge.sql",
+                organization,
+                optional_time(deleted_before)?,
+            )
+            .execute(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            commit(transaction).await?;
             Ok(result.rows_affected() == 1)
         })
     }

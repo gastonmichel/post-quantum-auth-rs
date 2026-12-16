@@ -3,13 +3,16 @@
 //! Each call uses a different connection. A test holds the lock of the organization row, until
 //! the batches wait. Thus the batches always run at the same time.
 
-use pqauth_core::store::StoreError;
+use pqauth_core::session::{
+    AuthMethod, MethodRecord, Session, SessionRows, SessionStore as _, Strength,
+};
+use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::{User, UserStore as _};
 use pqauth_organizations::store::{
     Authority, Created, MemberUpdate, OrganizationStore as _, StoredOrganization, Written,
 };
 use pqauth_store_postgres::PgStore;
-use pqauth_types::{OrganizationId, Timestamp, UserId};
+use pqauth_types::{OrganizationId, SessionId, Timestamp, UserId};
 use sqlx::types::Uuid;
 use sqlx::types::time::OffsetDateTime;
 use sqlx::{PgPool, Postgres, Transaction};
@@ -366,6 +369,86 @@ fn org_4_a_restore_and_the_deletion_of_the_last_owner_leave_no_organization_with
         let ada = store.find_user(ada).await.unwrap();
         assert_eq!(active, ada.is_some());
     });
+}
+
+/// Writes a session of `user` that prefers `organization`.
+async fn given_preference(store: &PgStore, user: UserId, organization: OrganizationId) {
+    let session = Session {
+        id: SessionId::new(at(0), [1; 10]).unwrap(),
+        user_id: user,
+        created_at: at(0),
+        last_seen_at: at(0),
+        idle_expires_at: at(600),
+        absolute_expires_at: at(3600),
+        authenticated_at: at(0),
+        assurance: 1,
+        fresh_assurance: 1,
+        classical: false,
+        persistent: true,
+        ip: None,
+        user_agent: None,
+    };
+    let id = session.id;
+    let rows = SessionRows {
+        session,
+        token_digest: TokenDigest::from_bytes([1; 32]),
+        methods: vec![MethodRecord {
+            method: AuthMethod::Password,
+            strength: Strength::Symmetric,
+            at: at(0),
+        }],
+    };
+    store.create_session(&rows).await.unwrap();
+    let written = store.set_session_organization(id, organization).await;
+    assert_eq!(written, Ok(true));
+}
+
+/// The deletion of the user locks the preference of the session, and then the organization. The
+/// purge must lock them in the same sequence. With a different sequence, the two batches wait
+/// for each other after the release of the organization, and the database aborts one of them.
+#[test]
+fn sto_19_the_purge_of_an_organization_and_the_deletion_of_its_owner_do_not_wait_in_a_cycle() {
+    for purge_is_first in [true, false] {
+        let database = TestDatabase::migrated("sto_19_purge_cycle");
+        run(async {
+            let pool = database.pool().await;
+            let store = PgStore::new(pool.clone());
+            let (ada, bob) = (given_user(&store, 1).await, given_user(&store, 2).await);
+            let organization = given_owners(&store, &pool, 1, ada, bob).await;
+            given_preference(&store, ada, organization).await;
+            let deleted = store.delete_organization(organization, None, at(1)).await;
+            assert_eq!(deleted, Ok(Written::Done));
+            let start = |purges: bool| {
+                let store = store.clone();
+                tokio::task::spawn(async move {
+                    if purges {
+                        store.purge_organization(organization, Some(at(2))).await
+                    } else {
+                        store.delete_user(ada, at(2)).await
+                    }
+                })
+            };
+            let lock = hold(&pool, organization).await;
+            let first = start(purge_is_first);
+            // The first batch is the first one that gets the organization after the release.
+            loop {
+                let waits = sqlx::query_scalar(include_str!("../sql/lock_waits.sql"));
+                let waits: i64 = waits.fetch_one(&pool).await.unwrap();
+                if waits >= 1 {
+                    break;
+                }
+                assert!(!first.is_finished(), "the first batch must wait");
+                tokio::task::yield_now().await;
+            }
+            let tasks = [first, start(!purge_is_first)];
+            commit_when_connections_wait(&pool, lock, 2, &tasks).await;
+            for task in tasks {
+                assert_eq!(task.await.unwrap(), Ok(true), "{purge_is_first}");
+            }
+            assert_eq!(store.find_user(ada).await, Ok(None));
+            assert_eq!(store.slug_exists("organization-1").await, Ok(false));
+        });
+    }
 }
 
 #[test]
