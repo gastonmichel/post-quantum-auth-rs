@@ -62,7 +62,7 @@ pub fn document<'a>(routes: impl IntoIterator<Item = &'a Route>) -> Result<Strin
     for route in routes {
         let operation = operation(route, &mut schemas)?;
         let item = paths
-            .entry(route.path)
+            .entry(route.path.replace("{*", "{"))
             .or_insert_with(|| Value::Object(Map::new()));
         if let Value::Object(item) = item {
             item.insert(method(route.method).to_owned(), operation);
@@ -108,6 +108,7 @@ fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Result<Value, O
         .path
         .split('/')
         .filter_map(|part| part.strip_prefix('{')?.strip_suffix('}'))
+        .map(|name| name.trim_start_matches('*'))
         .collect();
     let mut parameters: Vec<Value> = in_path
         .iter()
@@ -965,6 +966,20 @@ mod tests {
         assert_eq!(
             doc["paths"]["/v1/sessions/{id}"]["delete"]["parameters"],
             json!([{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }])
+        );
+    }
+
+    #[test]
+    fn api_10_a_parameter_for_the_rest_of_the_path_has_no_star_in_the_document() {
+        let rest = Route {
+            path: "/v1/a/{*id}",
+            input: InputSource::Path,
+            ..SIGN_OUT
+        };
+        let doc = parse(&document(&[rest]).unwrap());
+        assert_eq!(
+            doc["paths"]["/v1/a/{id}"]["delete"]["parameters"][0]["name"],
+            "id"
         );
     }
 

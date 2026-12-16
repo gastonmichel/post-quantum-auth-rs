@@ -281,6 +281,7 @@ test_operations! {
     NoInputPost = "test.no_input_post";
     Redirect = "test.redirect";
     Cached = "test.cached";
+    RootEcho = "test.root_echo";
 }
 
 const fn route<O: Operation>(
@@ -301,7 +302,7 @@ const fn route<O: Operation>(
     }
 }
 
-static ROUTES: [Route; 9] = [
+static ROUTES: [Route; 10] = [
     Route {
         describe: || OperationDoc::of::<Echo>("A test route.", &[]).issues_session(),
         ..route::<TestSignIn>(
@@ -358,6 +359,12 @@ static ROUTES: [Route; 9] = [
         RouteMethod::Get,
         "/v1/test/cached",
         InputSource::None,
+        Requirement::Anonymous,
+    ),
+    route::<RootEcho>(
+        RouteMethod::Get,
+        "/.well-known/oauth-authorization-server/{*issuer}",
+        InputSource::Path,
         Requirement::Anonymous,
     ),
 ];

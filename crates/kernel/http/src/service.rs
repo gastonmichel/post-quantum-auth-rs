@@ -205,6 +205,9 @@ where
     }
 }
 
+/// The start of the path of RFC 8414, section 3.1, for an issuer with a path.
+const ROOT_METADATA: &str = "/.well-known/oauth-authorization-server/";
+
 /// The longest request identifier that the service uses again.
 const REQUEST_ID_LEN: usize = 128;
 
@@ -385,7 +388,10 @@ where
         oauth: None,
     };
     let path = parts.uri.path();
-    let Some(path) = path.strip_prefix(settings.mount.as_str()) else {
+    // RFC 8414: the mount point is at the end of this path, not at its start (OAP-13).
+    let at_root = || path.starts_with(ROOT_METADATA).then_some(path);
+    let relative = path.strip_prefix(settings.mount.as_str());
+    let Some(path) = relative.or_else(at_root) else {
         return reply.problem(&AuthError::new(ErrorCode::NotFound));
     };
     let auth = &settings.auth;

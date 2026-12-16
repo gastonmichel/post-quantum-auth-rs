@@ -119,6 +119,25 @@ fn api_1_the_routes_are_relative_to_the_mount_point() {
 }
 
 #[test]
+fn oap_13_the_path_of_rfc_8414_at_the_root_of_the_host_does_not_have_the_mount_point() {
+    let world = World::with(TestFeature { two_factor: false }, |builder| {
+        builder.mount("/api/auth")
+    });
+    let path = "/.well-known/oauth-authorization-server/api/auth";
+    let response = world.send(plain(Method::GET, path, ""));
+    assert_eq!(response.status(), 200);
+    assert_eq!(text(&response), r#"{"issuer":"api/auth"}"#);
+    for path in [
+        "/.well-known/oauth-authorization-server",
+        "/.well-known/oauth-authorization-server/",
+        "/.well-known/openid-configuration/api/auth",
+    ] {
+        let response = world.send(plain(Method::GET, path, ""));
+        expect_problem(&response, 404, "not_found");
+    }
+}
+
+#[test]
 fn api_1_a_mount_point_with_an_incorrect_form_is_a_configuration_error() {
     let world = World::new();
     for mount in ["auth", "/auth/"] {
