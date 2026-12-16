@@ -18,6 +18,7 @@ use pqauth_core::contracts::{
 use pqauth_core::events::{Actor, EventKind};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::hooks::{HookDecision, HookError, Hooks, UserCreating, UserCreatingChanges};
+use pqauth_core::limits::limit_recipient;
 use pqauth_core::mail::OutboundEmail;
 use pqauth_core::operation::OperationId;
 use pqauth_core::ports::BoxFuture;
@@ -617,4 +618,50 @@ fn adm_4_arc_13_the_first_administrator_of_a_closed_service_enrolls_totp_at_the_
     assert_eq!(done.status, 200, "{done:?}");
     assert!(browser.is_signed_in(&world));
     assert_eq!(browser.get(&world, USERS).status, 200);
+}
+
+/// Makes sure that no message to `email` counted on the limit of the recipient.
+fn examine_no_count(world: &World, email: &str) {
+    let cx = Cx::system(&world.auth);
+    for _ in 0..3 {
+        assert!(now_or_never(limit_recipient(&cx, email)).unwrap());
+    }
+    assert!(!now_or_never(limit_recipient(&cx, email)).unwrap());
+}
+
+#[test]
+fn adm_4_the_address_of_a_deleted_account_gives_already_exists_before_the_limit_and_the_hook() {
+    // The hook refuses each new user. Thus a call of the hook gives a different answer.
+    let world = World::with_builder(|builder| builder.hooks(NoUsers { fails: false }));
+    let mut admin = world.administrator(1, &["admin"]);
+    let user = world.user(2);
+    world.delete(user);
+    for email in ["user2@example.com", "USER2@Example.com"] {
+        let answer = create(&world, &mut admin, &json!({"email": email}));
+        assert_eq!(answer.code(), EXISTS, "{email}");
+    }
+    examine_no_count(&world, "user2@example.com");
+    assert_eq!(world.messages().len(), 0);
+}
+
+#[test]
+fn adm_4_the_address_of_a_deleted_account_gives_already_exists_also_without_a_mailer() {
+    let ports = TestPorts::new();
+    let auth = small(&ports, true);
+    write_ada(&ports.store, Timestamp::from_unix_micros(1).unwrap());
+    run(auth.users().delete(fixtures::user_id(60))).unwrap();
+    let created = run(auth.admin().create(UserCreation::new(Email::new(ADA))));
+    assert_eq!(created, Err(ErrorCode::AlreadyExists));
+}
+
+#[test]
+fn adm_4_the_command_stops_at_a_deleted_account_with_no_hook_and_no_count() {
+    let world = World::with_builder(|builder| builder.hooks(NoUsers { fails: false }));
+    let user = world.user(2);
+    world.delete(user);
+    let administrators = world.auth.contracts().administrators().unwrap();
+    let email = Email::new("user2@example.com");
+    let added = run(administrators.add(&Cx::system(&world.auth), &email));
+    assert_eq!(added, Ok(AddedAdministrator::Deleted));
+    examine_no_count(&world, email.as_str());
 }

@@ -85,19 +85,15 @@ impl Administrators for Service {
             // CRD-1: an international domain has its ASCII form in the store.
             let parsed = parse_email(email.as_str());
             let email = parsed.as_ref().unwrap_or(email);
-            let mut taken = false;
             for _ in 0..ATTEMPTS {
                 let Some(user) = self.store.find_user_id_by_email(email).await? else {
+                    if self.is_address_of_deleted(email).await? {
+                        return Ok(AddedAdministrator::Deleted);
+                    }
                     match self.create_administrator(cx, email).await {
-                        // A different request created the user after the search, or a deleted
-                        // user has the address. The next search shows which.
-                        Err(error) if error.code() == ErrorCode::AlreadyExists && !taken => {
-                            taken = true;
-                            continue;
-                        }
-                        Err(error) if error.code() == ErrorCode::AlreadyExists => {
-                            return Ok(AddedAdministrator::Deleted);
-                        }
+                        // A different request created the user after the search. The next search
+                        // finds this user.
+                        Err(error) if error.code() == ErrorCode::AlreadyExists => continue,
                         created => return created,
                     }
                 };

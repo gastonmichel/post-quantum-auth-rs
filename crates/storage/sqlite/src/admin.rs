@@ -270,6 +270,22 @@ impl AdminStore for SqliteStore {
         })
     }
 
+    fn find_deleted_user_id_by_email<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<UserId>, StoreError>> {
+        Box::pin(async move {
+            let found = sqlx::query_file_scalar!(
+                "sql/admin/user_id_find_deleted_by_email.sql",
+                normalized_email(email)
+            )
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            found.as_deref().map(id).transpose()
+        })
+    }
+
     fn create_account<'a>(
         &'a self,
         new: NewAccount<'a>,

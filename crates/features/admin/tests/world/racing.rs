@@ -100,6 +100,9 @@ impl AdminStore for Racing {
         }
         Box::pin(async move { found })
     }
+    fn find_deleted_user_id_by_email<'a>(&'a self, email: &'a Email) -> Stored<'a, Option<UserId>> {
+        self.store.find_deleted_user_id_by_email(email)
+    }
     fn create_account<'a>(&'a self, new: NewAccount<'a>, at: Timestamp) -> Stored<'a, Written<()>> {
         self.run_change();
         self.store.create_account(new, at)

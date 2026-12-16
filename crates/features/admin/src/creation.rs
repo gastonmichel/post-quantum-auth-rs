@@ -49,6 +49,12 @@ impl Service {
         Ok(CreatedUser { id: user.id })
     }
 
+    /// Gives `true` if a deleted account has the address `email` (ADM-4, STO-19).
+    pub(crate) async fn is_address_of_deleted(&self, email: &Email) -> Result<bool, AuthError> {
+        let found = self.store.find_deleted_user_id_by_email(email).await?;
+        Ok(found.is_some())
+    }
+
     /// Writes the user, the global roles and the link in one batch, and emits the events. The
     /// caller must send the message. It is `None` with no link (ADM-4, STO-3).
     pub(crate) async fn create(
@@ -64,8 +70,11 @@ impl Service {
             send_link,
         } = creation;
         self.examine_new_roles(&by, &roles)?;
-        // The batch also examines the address. This check comes before the limit and the hook.
-        if self.store.find_user_id_by_email(&email).await?.is_some() {
+        // The batch also examines the address. This check comes before the mailer, the limit and
+        // the hook. A deleted account also has its address (STO-19).
+        if self.store.find_user_id_by_email(&email).await?.is_some()
+            || self.is_address_of_deleted(&email).await?
+        {
             return Err(AuthError::new(ErrorCode::AlreadyExists));
         }
         let links = cx.auth().contracts().password_links();

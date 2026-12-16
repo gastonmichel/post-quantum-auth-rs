@@ -43,6 +43,7 @@ pub const ADMIN_CASES: &[&str] = &[
     "sto_14_the_purge_of_a_user_deletes_the_roles_and_the_ban",
     "sto_19_count_purge_counts_the_roles_and_the_ban",
     "adm_4_find_user_id_by_email_gives_only_an_active_user",
+    "adm_4_find_deleted_user_id_by_email_gives_only_a_deleted_user",
     "adm_4_create_account_writes_the_user_the_roles_and_the_link",
     "adm_4_a_create_account_that_fails_writes_nothing",
     "adm_4_create_account_by_an_administrator_who_changed_writes_nothing",
@@ -999,4 +1000,24 @@ pub async fn adm_4_find_user_id_by_email_gives_only_an_active_user<
         .find_user_id_by_email(&Email::new("ada@example.com"))
         .await;
     assert_eq!(found, Ok(None));
+}
+
+/// ADM-4, CRD-1, STO-19: the search compares the lower-case form.
+pub async fn adm_4_find_deleted_user_id_by_email_gives_only_a_deleted_user<
+    S: ConformanceStore<Store: AdminStore>,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = user(1, Some("Ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let email = Email::new("ADA@example.com");
+    let find = || store.find_deleted_user_id_by_email(&email);
+    assert_eq!(find().await, Ok(None));
+    assert_eq!(store.delete_user(ada.id, at(1)).await, Ok(true));
+    assert_eq!(find().await, Ok(Some(ada.id)));
+    let other = Email::new("ada@example.co");
+    assert_eq!(store.find_deleted_user_id_by_email(&other).await, Ok(None));
+    assert_eq!(store.restore_user(ada.id).await, Ok(true));
+    assert_eq!(find().await, Ok(None));
 }

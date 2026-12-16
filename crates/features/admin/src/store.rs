@@ -179,6 +179,13 @@ pub trait AdminStore: MaybeSend + MaybeSync {
         email: &'a Email,
     ) -> BoxFuture<'a, Result<Option<UserId>, StoreError>>;
 
+    /// Gives the identifier of the deleted user with the address `email` (ADM-4, STO-19). A
+    /// deleted user keeps the address until the purge.
+    fn find_deleted_user_id_by_email<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<UserId>, StoreError>>;
+
     /// Writes a new user, the global roles and the challenge of the link (ADM-4). One batch
     /// (STO-3).
     ///

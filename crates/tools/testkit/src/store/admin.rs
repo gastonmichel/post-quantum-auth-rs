@@ -142,6 +142,18 @@ impl AdminStore for MemoryStore {
         ready(Ok(found.filter(|id| state.live_user(*id).is_some())))
     }
 
+    fn find_deleted_user_id_by_email<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<UserId>, StoreError>> {
+        let state = self.lock();
+        let wanted = normalized(Some(email));
+        let mut users = state.users.values();
+        let found = users.find(|row| normalized(row.user.email.as_ref()) == wanted);
+        let found = found.map(|row| row.user.id);
+        ready(Ok(found.filter(|id| state.live_user(*id).is_none())))
+    }
+
     fn create_account<'a>(
         &'a self,
         new: NewAccount<'a>,
