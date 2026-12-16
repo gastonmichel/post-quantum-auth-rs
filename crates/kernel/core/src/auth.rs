@@ -662,9 +662,7 @@ impl<T: Store> AuthBuilder<BaseUrl, WithStore<T>> {
         if sets_passwords && self.breach_checker.is_none() && !self.no_breach_check {
             warnings.push(ConfigWarning::NoBreachChecker);
         }
-        if self.sign_up_mode == SignUpMode::InvitationOnly && contracts.invitations().is_none() {
-            warnings.push(ConfigWarning::NoInvitations);
-        }
+        warnings.extend(no_invitations(self.sign_up_mode, &contracts));
         warnings.extend(self.features.iter().flat_map(|f| f.config_warnings()));
         let key_value = self.key_value.or_else(|| {
             self.counters_sql
@@ -711,6 +709,13 @@ fn registered(features: &[Arc<dyn Feature>]) -> Contracts {
         feature.contracts(&mut contracts);
     }
     contracts
+}
+
+/// Gives a warning if only a person with an invitation can sign up, but no feature has
+/// invitations (ARC-10, ARC-13).
+fn no_invitations(mode: SignUpMode, contracts: &Contracts) -> Option<ConfigWarning> {
+    let missing = mode == SignUpMode::InvitationOnly && contracts.invitations().is_none();
+    missing.then_some(ConfigWarning::NoInvitations)
 }
 
 /// Returns `true` for an HTTP base URL that is not localhost (ARC-10, API-4).

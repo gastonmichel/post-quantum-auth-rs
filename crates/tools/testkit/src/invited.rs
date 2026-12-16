@@ -114,7 +114,7 @@ impl Invited {
     pub fn roles(&self, user: UserId) -> Vec<String> {
         let found = now_or_never(self.store.find_member(self.organization, user));
         let found = found.and_then(Result::ok).flatten();
-        found.map(|member| member.roles).unwrap_or_default()
+        found.map_or_else(Vec::new, |member| member.roles)
     }
 
     /// Gives `true` if the store has the invitation as an open one at the time `at`.

@@ -10,6 +10,7 @@ use pqauth_core::sessions::{emit, remember_browser};
 use pqauth_core::sign_in::{
     ChallengeView, SessionView, SignInStatus, UserView, complete_sign_in, sign_in_reply,
 };
+use pqauth_core::store::TokenDigest;
 use pqauth_core::users::{NewUser, SignUpSource, create_user_with};
 use pqauth_core::{AuthError, Cx, ErrorCode, FieldError, Transport};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
@@ -18,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::CredentialsConfig;
 use crate::policy::{Violation, normalize};
-use crate::store::{CredentialStore, StoredPassword};
+use crate::store::{CredentialStore, PendingSignUp, StoredPassword};
 use crate::support::{SecretText, digest_matches, hash_password, now};
 
 /// The verification operation (CRD-4).
@@ -137,22 +138,8 @@ pub async fn verify_email(
     }
     check_breach(cx, config, &password).await?;
     let hash = hash_password(auth, config.argon2, &password).await?;
-    // ORG-3: the invitation can stop between the sign-up and this request.
-    let invitation = match &pending.invitation_digest {
-        Some(digest) if invitation_operates(cx, &pending.email, Some(digest)).await? => {
-            Some(digest)
-        }
-        _ => None,
-    };
-    let source = if invitation.is_some() {
-        SignUpSource::Invitation
-    } else {
-        SignUpSource::SignUp
-    };
-    // ARC-13: the link stays valid.
-    if !auth.sign_up_mode().permits(source) {
-        return Err(AuthError::new(ErrorCode::SignUpNotPermitted));
-    }
+    // ORG-3, ARC-13: an error here keeps the link valid.
+    let (source, invitation) = examine_invitation(cx, &pending).await?;
     // CRD-4: the breach check and the hash take time. Thus the claim reads the clock again.
     let claimed_at = crate::support::now(auth)?;
     if !auth
@@ -226,6 +213,25 @@ pub async fn verify_email(
         },
         effects: reply.effects,
     })
+}
+
+/// Examines the invitation of `pending` again, because it can stop between the sign-up and the
+/// verification (ORG-3). Gives the source of the account, and the digest of an invitation that
+/// operates. Gives `sign_up_not_permitted` if the mode does not permit the account (ARC-13).
+async fn examine_invitation<'a>(
+    cx: &Cx<'_>,
+    pending: &'a PendingSignUp,
+) -> Result<(SignUpSource, Option<&'a TokenDigest>), AuthError> {
+    let (source, invitation) = match &pending.invitation_digest {
+        Some(digest) if invitation_operates(cx, &pending.email, Some(digest)).await? => {
+            (SignUpSource::Invitation, Some(digest))
+        }
+        _ => (SignUpSource::SignUp, None),
+    };
+    if !cx.auth().sign_up_mode().permits(source) {
+        return Err(AuthError::new(ErrorCode::SignUpNotPermitted));
+    }
+    Ok((source, invitation))
 }
 
 /// Verifies the address of an existing user with the link that sign-in sent again
