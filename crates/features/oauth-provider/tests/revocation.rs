@@ -196,3 +196,58 @@ fn sto_9_the_maintenance_removes_the_expired_tokens_and_the_ended_grants() {
         ["pqauth_oauth_consents", "pqauth_oauth_consent_scopes"]
     );
 }
+
+#[test]
+fn oap_12_crd_6_a_change_of_the_address_by_an_administrator_revokes_the_grants() {
+    let (world, client, tokens, other) = start();
+    let path = format!("/v1/admin/users/{}", user());
+    // A change of the name and an equal address revoke no grant.
+    for body in [
+        json!({"name": "New"}),
+        json!({"email": "user2@example.com"}),
+    ] {
+        assert_eq!(client.admin.patch(&world, &path, &body).status, 204);
+        assert!(!world.is_revoked(tokens.refresh()), "{body}");
+        assert!(world.live(tokens.access()).is_some(), "{body}");
+    }
+    let body = json!({"email": "new@example.com"});
+    assert_eq!(client.admin.patch(&world, &path, &body).status, 204);
+    assert_revoked(&world, &client, &tokens, &other, "address");
+}
+
+#[test]
+fn oap_12_adm_4_the_end_of_all_sessions_by_an_administrator_revokes_the_grants() {
+    for with_session in [true, false] {
+        let (world, client, tokens, other) = start();
+        if !with_session {
+            let ended = now_or_never(world.ports.store.delete_sessions(user(), None));
+            assert_eq!(ended.unwrap().unwrap().len(), 1);
+            assert!(world.live(tokens.access()).is_some());
+        }
+        let path = format!("/v1/admin/users/{}/sessions", user());
+        assert_eq!(client.admin.delete(&world, &path).status, 204);
+        let name = format!("with a session: {with_session}");
+        assert_revoked(&world, &client, &tokens, &other, &name);
+    }
+}
+
+/// The user removes the consent to stop such a grant.
+#[test]
+fn oap_12_ses_6_a_grant_with_offline_access_continues_after_the_user_ends_the_sessions() {
+    let (world, client, tokens, _) = start();
+    let sessions = || world.ports.store.session_count(user());
+    let browser = world.session(user(), false);
+    let list = browser.get(&world, "/v1/sessions");
+    let items = list.body["items"].as_array().unwrap();
+    let first = items.iter().find(|item| item["current"] == json!(false));
+    let path = format!("/v1/sessions/{}", first.unwrap()["id"].as_str().unwrap());
+    assert_eq!(browser.delete(&world, &path).status, 204);
+    assert_eq!(sessions(), 1);
+    assert!(world.live(tokens.access()).is_some());
+    let tokens = world.refresh(&client, tokens.refresh()).ok();
+    let ended = browser.post(&world, "/v1/sessions/revoke", &json!({}));
+    assert_eq!(ended.status, 204);
+    assert_eq!(sessions(), 0);
+    assert!(world.live(tokens.access()).is_some());
+    world.refresh(&client, tokens.refresh()).ok();
+}

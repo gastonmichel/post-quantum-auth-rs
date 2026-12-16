@@ -68,6 +68,8 @@ impl Service {
         // PLT-2: one event for the action, also for a user with no session.
         let event = Event::new(EventKind::UserSessionsRevoked, Outcome::Success);
         record(&action, event.subject(user)).await;
+        // OAP-12: the audit event is above. This event is for the listeners.
+        emit(&action, &KernelEvent::UserSessionsRevoked(user)).await;
         Ok(by.id() == Some(user))
     }
 

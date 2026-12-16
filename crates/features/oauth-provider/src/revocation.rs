@@ -41,6 +41,8 @@ impl Listener for Service {
             let (KernelEvent::PasswordChanged(user)
             | KernelEvent::UserDeleted(user)
             | KernelEvent::UserBanned(user)
+            | KernelEvent::EmailChanged(user)
+            | KernelEvent::UserSessionsRevoked(user)
             | KernelEvent::SignInDenied(user)) = event
             else {
                 return Ok(());
