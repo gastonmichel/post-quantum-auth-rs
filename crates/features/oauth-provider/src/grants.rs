@@ -43,6 +43,8 @@ pub struct StoredGrant {
 /// The state of a refresh token, as the store keeps it (OAP-2, OAP-12).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredRefreshToken {
+    /// The time at which the server made the token.
+    pub created_at: Timestamp,
     /// The time at which the token stops.
     pub expires_at: Timestamp,
     /// The time of the first use.
@@ -58,6 +60,8 @@ pub struct StoredRefreshToken {
 pub struct NewRefreshToken {
     /// The digest of the token (CRY-5).
     pub digest: TokenDigest,
+    /// The time at which the server made the token.
+    pub created_at: Timestamp,
     /// The time at which the token stops.
     pub expires_at: Timestamp,
 }
@@ -71,6 +75,8 @@ pub struct NewAccessToken {
     pub resource_id: Option<OAuthResourceId>,
     /// The scopes, in the sequence of their bytes.
     pub scopes: Vec<String>,
+    /// The time at which the server made the token.
+    pub created_at: Timestamp,
     /// The time at which the token stops.
     pub expires_at: Timestamp,
 }
@@ -84,6 +90,8 @@ pub struct LiveAccessToken {
     pub resource_id: Option<OAuthResourceId>,
     /// The scopes, in the sequence of their bytes.
     pub scopes: Vec<String>,
+    /// The time at which the server made the token.
+    pub created_at: Timestamp,
     /// The time at which the token stops.
     pub expires_at: Timestamp,
     /// The grant, or `None` for a token of the client credentials grant.

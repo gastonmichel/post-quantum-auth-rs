@@ -3,7 +3,8 @@
 -- deleted user gives no row (STO-19).
 -- Parameters: ? the digest of the token.
 SELECT
-    t.expires_at, t.used_at, t.repeated_at, t.successor_key_version,
+    t.created_at AS token_created_at, t.expires_at, t.used_at, t.repeated_at,
+    t.successor_key_version,
     g.id, g.user_id, g.client_id, g.resource_id, g.session_id, g.code_id,
     g.authenticated_at, g.created_at, g.revoked_at, s.scope AS "scope?"
 FROM pqauth_oauth_refresh_tokens AS t

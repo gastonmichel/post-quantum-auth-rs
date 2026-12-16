@@ -433,6 +433,7 @@ impl World {
                 grant: &grant,
                 refresh: Some(&NewRefreshToken {
                     digest: digest(20 + id),
+                    created_at: at(60),
                     expires_at: at(600),
                 }),
                 access: None,
@@ -459,6 +460,7 @@ impl World {
                 step,
                 successor: &NewRefreshToken {
                     digest: digest(31),
+                    created_at: at(62),
                     expires_at: at(600),
                 },
                 access: None,

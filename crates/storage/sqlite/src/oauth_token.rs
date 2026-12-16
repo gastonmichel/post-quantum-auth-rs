@@ -50,6 +50,7 @@ async fn insert_refresh(
         "sql/oauth_provider/refresh_token_create.sql",
         token.digest.as_bytes().as_slice(),
         text(grant),
+        token.created_at.unix_micros(),
         token.expires_at.unix_micros(),
     )
     .execute(transaction)
@@ -71,6 +72,7 @@ async fn insert_access(
         text(client),
         grant.map(text),
         token.resource_id.map(text),
+        token.created_at.unix_micros(),
         token.expires_at.unix_micros(),
     )
     .execute(&mut *transaction)
@@ -151,6 +153,7 @@ pub(crate) async fn find_refresh_token(
         return Ok(None);
     };
     let token = StoredRefreshToken {
+        created_at: timestamp(row.token_created_at)?,
         expires_at: timestamp(row.expires_at)?,
         used_at: optional_timestamp(row.used_at)?,
         repeated_at: optional_timestamp(row.repeated_at)?,
@@ -286,6 +289,7 @@ pub(crate) async fn find_access_token(
         client_id: id(&row.client_id)?,
         resource_id: row.resource_id.as_deref().map(id).transpose()?,
         scopes,
+        created_at: timestamp(row.created_at)?,
         expires_at: timestamp(row.expires_at)?,
         grant,
     }))

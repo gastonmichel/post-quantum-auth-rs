@@ -25,6 +25,7 @@ struct AccessRow {
     grant_id: Option<OAuthGrantId>,
     resource_id: Option<OAuthResourceId>,
     scopes: Vec<String>,
+    created_at: Timestamp,
     expires_at: Timestamp,
 }
 
@@ -84,6 +85,7 @@ impl Rows {
 
     fn insert_refresh(&mut self, grant_id: OAuthGrantId, new: &NewRefreshToken) {
         let token = StoredRefreshToken {
+            created_at: new.created_at,
             expires_at: new.expires_at,
             used_at: None,
             repeated_at: None,
@@ -104,6 +106,7 @@ impl Rows {
             grant_id,
             resource_id: new.resource_id,
             scopes: new.scopes.clone(),
+            created_at: new.created_at,
             expires_at: new.expires_at,
         };
         self.access.insert(*new.digest.as_bytes(), row);
@@ -285,6 +288,7 @@ impl State {
             client_id: row.client_id,
             resource_id: row.resource_id,
             scopes: row.scopes.clone(),
+            created_at: row.created_at,
             expires_at: row.expires_at,
             grant,
         })

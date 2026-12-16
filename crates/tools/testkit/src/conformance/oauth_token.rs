@@ -43,6 +43,7 @@ fn code_id(n: u8) -> ChallengeId {
 fn refresh_token(n: u8, expires_at: i64) -> NewRefreshToken {
     NewRefreshToken {
         digest: digest(n),
+        created_at: at(60),
         expires_at: at(expires_at),
     }
 }
@@ -52,6 +53,7 @@ fn access_token(n: u8, resource_id: Option<OAuthResourceId>) -> NewAccessToken {
         digest: digest(n),
         resource_id,
         scopes: texts(&["Project", "email"]),
+        created_at: at(60),
         expires_at: at(400),
     }
 }
@@ -193,6 +195,7 @@ async fn access_of<S: OAuthProviderStore>(store: &S, n: u8, now: i64) -> Option<
 /// A refresh token that no client used.
 fn unused(expires_at: i64) -> StoredRefreshToken {
     StoredRefreshToken {
+        created_at: at(60),
         expires_at: at(expires_at),
         used_at: None,
         repeated_at: None,
@@ -218,6 +221,7 @@ where
         client_id: full.client_id,
         resource_id: full.resource_id,
         scopes: texts(&["Project", "email"]),
+        created_at: at(60),
         expires_at: at(400),
         grant: Some(TokenGrant {
             id: full.id,
@@ -499,6 +503,7 @@ where
     };
     assert_eq!(store.refresh_grant(refresh).await, Ok(true));
     let used = StoredRefreshToken {
+        created_at: at(60),
         expires_at: at(500),
         used_at: Some(at(70)),
         repeated_at: None,
@@ -755,6 +760,7 @@ where
         client_id: client.id,
         resource_id: Some(resource.id),
         scopes: token.scopes.clone(),
+        created_at: at(60),
         expires_at: at(400),
         grant: None,
     };
@@ -762,6 +768,36 @@ where
     assert_eq!(access_of(store, 12, 400).await, None);
     let again = store.create_client_token(client, resource, &token).await;
     assert_eq!(again, Err(StoreError::Constraint));
+}
+
+/// OAP-13: introspection gives the time at which the server made each token.
+pub async fn oap_13_each_token_keeps_the_time_of_its_creation<S: ConformanceStore>(case: S)
+where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let rows = Rows::given(store).await;
+    let grant = rows.given_grant(store, 1, 11, 12).await;
+    let refresh = Refresh {
+        parents: rows.parents(),
+        grant: &grant,
+        token: &digest(11),
+        step: USE,
+        successor: &NewRefreshToken {
+            created_at: at(70),
+            ..refresh_token(13, 550)
+        },
+        access: Some(&NewAccessToken {
+            created_at: at(71),
+            ..access_token(14, None)
+        }),
+        now: at(70),
+    };
+    assert_eq!(store.refresh_grant(refresh).await, Ok(true));
+    assert_eq!(state_of(store, 11).await.unwrap().created_at, at(60));
+    assert_eq!(state_of(store, 13).await.unwrap().created_at, at(70));
+    assert_eq!(access_of(store, 12, 72).await.unwrap().created_at, at(60));
+    assert_eq!(access_of(store, 14, 72).await.unwrap().created_at, at(71));
 }
 
 /// OAP-12: an access token stops at its expiry, at the end of its session, and with its grant.

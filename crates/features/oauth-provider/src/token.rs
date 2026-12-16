@@ -176,6 +176,7 @@ impl Service {
                 .map_err(|_| internal())?;
             let row = NewRefreshToken {
                 digest: token::digest(&secret),
+                created_at: now,
                 expires_at: refresh_expiry(&grant, Some(session), now)?,
             };
             Some((secret, row))
@@ -275,6 +276,7 @@ impl Service {
         let id_token = id_token(cx, &data, &scopes).await?;
         let next = NewRefreshToken {
             digest: token::digest(&successor),
+            created_at: now,
             expires_at: refresh_expiry(&grant, standing.session.as_ref(), now)?,
         };
         let written = self.store.refresh_grant(Refresh {
