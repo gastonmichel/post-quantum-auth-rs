@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the membership of a person who accepted an invitation (ORG-3). It writes no row for a\n-- person who is a member. The batch then writes the roles.\n-- Parameters: ? the organization, ? the user, ? the time.\nINSERT INTO pqauth_memberships (organization_id, user_id, source, created_at)\nVALUES (?, ?, 'invitation', ?)\nON CONFLICT (organization_id, user_id) DO NOTHING\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "bc5530a88cb3986843496acce4684403f003921f21716524b5513c519699f494"
+}

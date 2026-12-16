@@ -22,18 +22,20 @@ pub(super) struct OrganizationRow {
 /// A row of `pqauth_memberships` with its roles, in alphabetical sequence.
 #[derive(Debug)]
 pub(super) struct MemberRow {
-    roles: Vec<String>,
-    created_at: Timestamp,
+    pub(super) roles: Vec<String>,
+    pub(super) created_at: Timestamp,
+    /// The column `source` (ORG-3).
+    pub(super) source: &'static str,
 }
 
-fn sorted(roles: &[String]) -> Vec<String> {
+pub(super) fn sorted(roles: &[String]) -> Vec<String> {
     let mut roles = roles.to_vec();
     roles.sort_unstable();
     roles.dedup();
     roles
 }
 
-fn is_owner(roles: &[String]) -> bool {
+pub(super) fn is_owner(roles: &[String]) -> bool {
     roles.iter().any(|role| role == OWNER)
 }
 
@@ -44,6 +46,7 @@ impl State {
         self.organizations.retain(|key, _| is_other(key));
         self.members.retain(|(key, _), _| is_other(key));
         self.session_organizations.retain(|_, key| is_other(key));
+        self.delete_invitations_of(id);
     }
 
     /// Deletes the memberships of `user`, as `ON DELETE CASCADE` does (STO-14).
@@ -51,7 +54,7 @@ impl State {
         self.members.retain(|(_, member), _| *member != user);
     }
 
-    fn is_active(&self, id: OrganizationId) -> bool {
+    pub(super) fn is_active(&self, id: OrganizationId) -> bool {
         self.organizations.contains_key(&id)
             && self
                 .principals
@@ -82,24 +85,24 @@ impl State {
         }
     }
 
-    fn add_owners(&mut self, id: OrganizationId, change: i8) {
+    pub(super) fn add_owners(&mut self, id: OrganizationId, change: i8) {
         if let Some(row) = self.organizations.get_mut(&id) {
             row.owner_count = row.owner_count.saturating_add_signed(change.into());
         }
     }
 
     /// Gives the membership of a user who is not deleted in an active organization.
-    fn member(&self, id: OrganizationId, user: UserId) -> Option<(&MemberRow, &User)> {
+    pub(super) fn member(&self, id: OrganizationId, user: UserId) -> Option<(&MemberRow, &User)> {
         let user_row = self.live_user(user).filter(|_| self.is_active(id))?;
         Some((self.members.get(&(id, user))?, user_row))
     }
 
-    fn has_roles(&self, id: OrganizationId, user: UserId, roles: &[String]) -> bool {
+    pub(super) fn has_roles(&self, id: OrganizationId, user: UserId, roles: &[String]) -> bool {
         self.member(id, user)
             .is_some_and(|(row, _)| row.roles == roles)
     }
 
-    fn membership(&self, id: OrganizationId, user: UserId) -> Option<Membership> {
+    pub(super) fn membership(&self, id: OrganizationId, user: UserId) -> Option<Membership> {
         let (row, _) = self.member(id, user)?;
         Some(Membership {
             organization: self.organizations.get(&id)?.organization.clone(),
@@ -179,6 +182,7 @@ impl MemoryStore {
         let row = MemberRow {
             roles,
             created_at: at,
+            source: "manual",
         };
         state.members.insert((organization, user), row);
     }
@@ -250,6 +254,7 @@ impl OrganizationStore for MemoryStore {
         let row = MemberRow {
             roles: vec![OWNER.to_owned()],
             created_at: organization.created_at,
+            source: "manual",
         };
         state.members.insert((organization.id, owner), row);
         ready(Ok(Created::Done))
@@ -440,6 +445,7 @@ impl OrganizationStore for MemoryStore {
         let sessions = state.session_organizations.iter();
         let sessions = sessions
             .filter(|(session, id)| **id == organization && state.sessions.contains_key(session));
+        let (invitations, invitation_roles) = state.count_invitations_of(organization);
         let principal = PrincipalId::from(organization);
         let rows = [
             ("pqauth_principals", 1),
@@ -447,6 +453,8 @@ impl OrganizationStore for MemoryStore {
             ("pqauth_memberships", members),
             ("pqauth_membership_roles", roles),
             ("pqauth_session_organizations", sessions.count()),
+            ("pqauth_invitations", invitations),
+            ("pqauth_invitation_roles", invitation_roles),
             ("pqauth_api_keys", state.key_count(principal)),
             ("pqauth_api_key_scopes", state.key_scope_count(principal)),
         ];

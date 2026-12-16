@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Cancels the pending invitation of an organization to an address, before a new one (ORG-3).\n-- The partial unique index permits one. An invitation that expired is also pending.\n-- Parameters: ? the organization, ? the lowercase form of the address.\nUPDATE pqauth_invitations SET status = 'canceled'\nWHERE organization_id = ? AND email_normalized = ? AND status = 'pending'\nRETURNING id\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_invitations",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a5d4a8b70a11cf0c7bf3808d300b05061993e8c5b9326643b97d85d262856ec7"
+}

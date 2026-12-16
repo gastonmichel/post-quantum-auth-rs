@@ -49,10 +49,16 @@
 //! application can restore or purge it, with [`Auth::organizations`](AuthOrganizations).
 //! The maintenance call purges each organization that is past the retention time (STO-9).
 //!
-//! # Members
+//! # Invitations
 //!
-//! In this version, the creator is the only person who becomes a member through a route. The
-//! invitations come in a later change (ORG-3).
+//! A person becomes a member with an invitation (ORG-3). A member with `invitation:create` gives
+//! the address and the roles, and the server sends a link to the address. The inviter must hold
+//! each permission of the roles. The user accepts with the token of the link or with the
+//! identifier, and the verified address of the user must be the invited address.
+//!
+//! The server examines the inviter again at the acceptance. Thus an invitation does not operate
+//! after the inviter leaves or loses a role. The feature must have a mailer. The maintenance call
+//! deletes an invitation 30 days after its expiry time.
 #![cfg_attr(
     test,
     allow(
@@ -66,6 +72,7 @@
 mod api;
 mod config;
 mod feature;
+mod invitations;
 mod members;
 mod organizations;
 mod page;
@@ -78,21 +85,26 @@ mod types;
 
 pub use api::{AuthOrganizations, OrganizationPurgePlan, Organizations, PlannedRows};
 pub use config::{
-    Creators, DEFAULT_MAX_OWNED, DEFAULT_RESERVED_SLUGS, GlobalPermissions, GlobalPermissionsError,
-    MAX_SLUG_LEN, MIN_SLUG_LEN, OrganizationsConfig,
+    Creators, DEFAULT_INVITATION_LIFETIME, DEFAULT_MAX_OPEN_INVITATIONS, DEFAULT_MAX_OWNED,
+    DEFAULT_RESERVED_SLUGS, GlobalPermissions, GlobalPermissionsError, MAX_INVITATION_LIFETIME,
+    MAX_SLUG_LEN, MIN_INVITATION_LIFETIME, MIN_SLUG_LEN, OrganizationsConfig,
 };
 pub use feature::{
-    ChangeMember, ChangeOrganization, CheckPermissions, CheckSlug, ClearPreferredOrganization,
-    CountMembers, CreateOrganization, DeleteOrganization, GetMember, GetOrganization,
-    LeaveOrganization, ListMembers, ListOrganizations, OrganizationsFeature, RemoveMember,
-    SetPreferredOrganization,
+    AcceptInvitation, CancelInvitation, ChangeMember, ChangeOrganization, CheckPermissions,
+    CheckSlug, ClearPreferredOrganization, CountMembers, CreateInvitation, CreateOrganization,
+    DeleteOrganization, GetInvitation, GetMember, GetOrganization, LeaveOrganization,
+    ListInvitations, ListMembers, ListOrganizations, ListReceivedInvitations, OrganizationsFeature,
+    RejectInvitation, RemoveMember, SetPreferredOrganization,
 };
 pub use pqauth_access::{
     AccessControl, AccessError, ORGANIZATION_RESOURCES, Permission, PermissionSet,
 };
+pub use support::SecretText;
 pub use types::{
-    Change, ChangeMemberInput, ChangeOrganizationInput, CreateOrganizationInput, Given, Limit,
-    ListInput, MemberCount, MemberInput, MemberList, MemberListInput, MemberOutput,
-    OrganizationInput, OrganizationList, OrganizationOutput, PermissionsInput, PermissionsOutput,
-    PreferredOrganizationInput, SlugCheckInput, SlugCheckOutput,
+    AnswerInvitationInput, Change, ChangeMemberInput, ChangeOrganizationInput,
+    CreateInvitationInput, CreateOrganizationInput, Given, InvitationInput, InvitationList,
+    InvitationListInput, InvitationOutput, InvitingOrganization, Limit, ListInput, MemberCount,
+    MemberInput, MemberList, MemberListInput, MemberOutput, OrganizationInput, OrganizationList,
+    OrganizationOutput, PermissionsInput, PermissionsOutput, PreferredOrganizationInput,
+    ReceivedInvitation, ReceivedInvitationList, SlugCheckInput, SlugCheckOutput,
 };

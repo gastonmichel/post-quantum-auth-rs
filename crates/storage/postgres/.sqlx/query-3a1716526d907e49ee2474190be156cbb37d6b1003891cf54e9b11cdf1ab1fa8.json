@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the open invitations of an organization in the batch of a creation (ORG-3). An\n-- invitation that expired does not count.\n-- Parameters: $1 the organization, $2 the time now.\nSELECT count(*) AS \"count!\" FROM pqauth_invitations\nWHERE organization_id = $1 AND status = 'pending' AND expires_at > $2\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3a1716526d907e49ee2474190be156cbb37d6b1003891cf54e9b11cdf1ab1fa8"
+}

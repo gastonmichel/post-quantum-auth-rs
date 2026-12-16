@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes one role of an invitation (ORG-3, STO-11). The batch writes the invitation first.\n-- Parameters: ? the invitation, ? the role.\nINSERT INTO pqauth_invitation_roles (invitation_id, role) VALUES (?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "b256aff1c66ef0aec22dbcfa43e90febb018df9d641462acd90560638187427b"
+}

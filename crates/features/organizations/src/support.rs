@@ -3,8 +3,12 @@
 
 use core::time::Duration;
 
-use pqauth_core::{Auth, AuthError, ErrorCode, FieldError};
-use pqauth_types::{IdError, Timestamp};
+use pqauth_core::describe::{Describe, Schema};
+use pqauth_core::mail::OutboundEmail;
+use pqauth_core::{Auth, AuthError, Cx, ErrorCode, FieldError};
+use pqauth_crypto::token::{self, SecretToken, TokenKind};
+use pqauth_types::{IdError, Secret, Timestamp};
+use serde::{Deserialize, Deserializer};
 
 pub(crate) fn internal() -> AuthError {
     AuthError::new(ErrorCode::Internal)
@@ -67,4 +71,46 @@ pub(crate) fn last_owner() -> AuthError {
 /// The error of a slug that a different organization has, also a deleted one (ORG-4).
 pub(crate) fn slug_taken() -> AuthError {
     AuthError::new(ErrorCode::AlreadyExists).with_detail("a different organization has this slug")
+}
+
+/// Makes a new single-use `pqc_` token from the entropy port (CRY-5).
+pub(crate) fn new_token(auth: &Auth) -> Result<SecretToken, AuthError> {
+    token::generate(TokenKind::OneTime, auth.entropy()).map_err(|_| internal())
+}
+
+/// Sends `message` after the response, through the spawner (ARC-11).
+pub(crate) fn send_mail(cx: &Cx<'_>, message: OutboundEmail) -> Result<(), AuthError> {
+    let auth = cx.auth().clone();
+    if auth.mailer().is_none() {
+        return Err(AuthError::new(ErrorCode::Unavailable));
+    }
+    cx.auth().spawner().spawn(Box::pin(async move {
+        if let Some(mailer) = auth.mailer() {
+            // ARC-11: a notification has no delivery guarantee in milestone 1.
+            let _ = mailer.send(&message).await;
+        }
+    }));
+    Ok(())
+}
+
+/// A secret text in a JSON input: the token of an invitation. The text goes into the secret type
+/// at once, and its `Debug` form does not show it.
+pub struct SecretText(pub Secret<String>);
+
+impl core::fmt::Debug for SecretText {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("[REDACTED]")
+    }
+}
+
+impl<'de> Deserialize<'de> for SecretText {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(|text| Self(Secret::new(text)))
+    }
+}
+
+impl Describe for SecretText {
+    fn describe() -> Schema {
+        Schema::String
+    }
 }

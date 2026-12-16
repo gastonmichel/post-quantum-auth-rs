@@ -496,6 +496,8 @@ fn ws_3_org_1_the_organizations_feature_builds_with_the_credentials_feature() {
         "/v1/organizations",
         "/v1/organizations/{org}/members",
         "/v1/session/organization",
+        "/v1/organizations/{org}/invitations",
+        "/v1/invitations/accept",
     ] {
         assert!(auth.routes().any(|r| r.path == path), "{path}");
     }

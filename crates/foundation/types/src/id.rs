@@ -114,6 +114,8 @@ identifiers! {
     ApiKeyId;
     /// The identifier of an organization (ORG-1).
     OrganizationId;
+    /// The identifier of an invitation to an organization (ORG-3).
+    InvitationId;
 }
 
 /// The identifier of a user is the identifier of its principal (STO-20).

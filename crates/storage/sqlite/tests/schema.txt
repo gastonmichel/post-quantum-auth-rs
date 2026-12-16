@@ -7,6 +7,13 @@ index pqauth_counters_window_end CREATE INDEX pqauth_counters_window_end ON pqau
 index pqauth_devices_user_id CREATE INDEX pqauth_devices_user_id ON pqauth_devices (user_id)
 index pqauth_identities_sealed_key_version CREATE INDEX pqauth_identities_sealed_key_version ON pqauth_identities (sealed_key_version)
 index pqauth_identities_user_id CREATE INDEX pqauth_identities_user_id ON pqauth_identities (user_id)
+index pqauth_invitations_email CREATE INDEX pqauth_invitations_email
+    ON pqauth_invitations (email_normalized, id) WHERE status = 'pending'
+index pqauth_invitations_expires_at CREATE INDEX pqauth_invitations_expires_at ON pqauth_invitations (expires_at)
+index pqauth_invitations_inviter_id CREATE INDEX pqauth_invitations_inviter_id ON pqauth_invitations (inviter_id)
+index pqauth_invitations_pending CREATE UNIQUE INDEX pqauth_invitations_pending
+    ON pqauth_invitations (organization_id, email_normalized) WHERE status = 'pending'
+index pqauth_invitations_position CREATE INDEX pqauth_invitations_position ON pqauth_invitations (organization_id, id)
 index pqauth_memberships_position CREATE INDEX pqauth_memberships_position
     ON pqauth_memberships (organization_id, created_at, user_id)
 index pqauth_memberships_user_id CREATE INDEX pqauth_memberships_user_id ON pqauth_memberships (user_id)
@@ -47,6 +54,9 @@ index sqlite_autoindex_pqauth_handoffs_2 automatic
 index sqlite_autoindex_pqauth_identities_1 automatic
 index sqlite_autoindex_pqauth_identities_2 automatic
 index sqlite_autoindex_pqauth_identity_scopes_1 automatic
+index sqlite_autoindex_pqauth_invitation_roles_1 automatic
+index sqlite_autoindex_pqauth_invitations_1 automatic
+index sqlite_autoindex_pqauth_invitations_2 automatic
 index sqlite_autoindex_pqauth_membership_roles_1 automatic
 index sqlite_autoindex_pqauth_memberships_1 automatic
 index sqlite_autoindex_pqauth_migrations_1 automatic
@@ -167,6 +177,21 @@ table pqauth_identity_scopes CREATE TABLE pqauth_identity_scopes (
     identity_id TEXT NOT NULL REFERENCES pqauth_identities (id) ON DELETE CASCADE,
     scope TEXT NOT NULL CHECK (scope <> ''),
     PRIMARY KEY (identity_id, scope)
+) STRICT
+table pqauth_invitation_roles CREATE TABLE pqauth_invitation_roles (
+    invitation_id TEXT NOT NULL REFERENCES pqauth_invitations (id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role <> ''),
+    PRIMARY KEY (invitation_id, role)
+) STRICT
+table pqauth_invitations CREATE TABLE pqauth_invitations (
+    id TEXT PRIMARY KEY CHECK (length(id) = 36),
+    organization_id TEXT NOT NULL REFERENCES pqauth_organizations (id) ON DELETE CASCADE,
+    email_normalized TEXT NOT NULL CHECK (email_normalized <> ''),
+    inviter_id TEXT REFERENCES pqauth_users (id) ON DELETE SET NULL,
+    token_digest BLOB NOT NULL UNIQUE CHECK (length(token_digest) = 32),
+    status TEXT NOT NULL CHECK (status IN ('pending', 'accepted', 'rejected', 'canceled')),
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
 ) STRICT
 table pqauth_membership_roles CREATE TABLE pqauth_membership_roles (
     organization_id TEXT NOT NULL,

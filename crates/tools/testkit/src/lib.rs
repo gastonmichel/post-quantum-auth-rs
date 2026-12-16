@@ -278,6 +278,32 @@ macro_rules! organizations_conformance {
     };
 }
 
+/// Runs each case of [`conformance::INVITATIONS_CASES`] with `$harness` (QA-3, ORG-3).
+///
+/// The harness gives a type that implements
+/// [`InvitationFixture`](conformance::InvitationFixture). A generated test fails if the list
+/// does not have each case that uses the invitations.
+#[macro_export]
+macro_rules! invitations_conformance {
+    ($harness:path; $(#[test] fn $name:ident;)+) => {
+        $(
+            #[test]
+            fn $name() {
+                $harness(|store| $crate::conformance::$name(store));
+            }
+        )+
+
+        #[test]
+        fn qa_3_the_store_runs_each_case_of_the_invitations_suite() {
+            let mut listed = vec![$(stringify!($name)),+];
+            listed.sort_unstable();
+            let mut cases = $crate::conformance::INVITATIONS_CASES.to_vec();
+            cases.sort_unstable();
+            assert_eq!(listed, cases);
+        }
+    };
+}
+
 /// Runs each case of [`scenarios`] with `$harness`, and checks that the list names each
 /// case (QA-4).
 ///

@@ -1,6 +1,7 @@
 //! The configuration of the organizations (ACC-1, ORG-4, ARC-10).
 
 use core::fmt;
+use core::time::Duration;
 use std::sync::Arc;
 
 use pqauth_access::{AccessControl, Permission};
@@ -13,6 +14,18 @@ use crate::store::OWNER;
 
 /// The default maximum count of organizations that one user owns (ORG-4).
 pub const DEFAULT_MAX_OWNED: u32 = 5;
+
+/// The default life of an invitation: 7 days (ORG-3).
+pub const DEFAULT_INVITATION_LIFETIME: Duration = Duration::from_hours(7 * 24);
+
+/// The shortest life of an invitation that the application can set: 1 hour (ORG-3).
+pub const MIN_INVITATION_LIFETIME: Duration = Duration::from_hours(1);
+
+/// The longest life of an invitation that the application can set: 90 days (ORG-3).
+pub const MAX_INVITATION_LIFETIME: Duration = Duration::from_hours(90 * 24);
+
+/// The default maximum count of open invitations of one organization (ORG-3).
+pub const DEFAULT_MAX_OPEN_INVITATIONS: u32 = 100;
 
 /// The minimum count of characters of a slug (ORG-4).
 pub const MIN_SLUG_LEN: usize = 3;
@@ -144,6 +157,14 @@ pub struct OrganizationsConfig {
     /// The slugs that no organization can have (ORG-4). The default is
     /// [`DEFAULT_RESERVED_SLUGS`].
     pub reserved_slugs: Vec<String>,
+    /// The life of an invitation (ORG-3). The default is 7 days. The builder refuses a value
+    /// under 1 hour or over 90 days.
+    pub invitation_lifetime: Duration,
+    /// The maximum count of open invitations of one organization (ORG-3). The default is 100.
+    pub max_open_invitations: u32,
+    /// The path of the application page that opens the invitation link (ORG-3, API-6). The link
+    /// adds the query `?token=`. The default is `/invitations/accept`.
+    pub invitation_page: String,
 }
 
 impl Default for OrganizationsConfig {
@@ -154,6 +175,9 @@ impl Default for OrganizationsConfig {
             creators: Creators::default(),
             max_owned: DEFAULT_MAX_OWNED,
             reserved_slugs: reserved.map(|slug| (*slug).to_owned()).collect(),
+            invitation_lifetime: DEFAULT_INVITATION_LIFETIME,
+            max_open_invitations: DEFAULT_MAX_OPEN_INVITATIONS,
+            invitation_page: String::from("/invitations/accept"),
         }
     }
 }
@@ -171,6 +195,16 @@ impl OrganizationsConfig {
         // A text that no slug can have has no effect. It is an error of the operator.
         if !self.reserved_slugs.iter().all(|slug| has_slug_form(slug)) {
             settings.push("reserved_slugs");
+        }
+        let life = MIN_INVITATION_LIFETIME..=MAX_INVITATION_LIFETIME;
+        if !life.contains(&self.invitation_lifetime) {
+            settings.push("invitation_lifetime");
+        }
+        if self.max_open_invitations == 0 {
+            settings.push("max_open_invitations");
+        }
+        if !is_path(&self.invitation_page) {
+            settings.push("invitation_page");
         }
         settings
             .into_iter()
@@ -191,6 +225,15 @@ pub(crate) fn has_slug_form(slug: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         && !slug.starts_with('-')
         && !slug.ends_with('-')
+}
+
+/// Gives `true` for a path with no query and no fragment, which can follow the base URL in a link
+/// (API-6).
+fn is_path(text: &str) -> bool {
+    text.starts_with('/')
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && !matches!(b, b'?' | b'#' | b'\\'))
 }
 
 #[cfg(test)]
@@ -253,5 +296,54 @@ mod tests {
         }
         let permitted = settings(|config| config.reserved_slugs.push(String::from("ac--me")));
         assert_eq!(permitted, [""; 0]);
+    }
+
+    #[test]
+    fn org_3_the_defaults_of_an_invitation_are_7_days_and_100_open_invitations() {
+        let config = OrganizationsConfig::default();
+        assert_eq!(config.invitation_lifetime.as_secs(), 7 * 86_400);
+        assert_eq!(config.max_open_invitations, 100);
+        assert_eq!(config.invitation_page, "/invitations/accept");
+    }
+
+    #[test]
+    fn org_3_the_builder_refuses_a_life_and_a_maximum_that_make_no_sense() {
+        let life = |seconds| {
+            settings(move |config| config.invitation_lifetime = Duration::from_secs(seconds))
+        };
+        for seconds in [0, 3_599, 90 * 86_400 + 1] {
+            assert_eq!(life(seconds), ["invitation_lifetime"], "{seconds}");
+        }
+        for seconds in [3_600, 90 * 86_400] {
+            assert_eq!(life(seconds), [""; 0], "{seconds}");
+        }
+        let none = settings(|config| config.max_open_invitations = 0);
+        assert_eq!(none, ["max_open_invitations"]);
+    }
+
+    /// The link is the base URL and then this text. A text with no `/` at its start can change
+    /// the host of the link, and a query or a fragment breaks the parameter `token`.
+    #[test]
+    fn org_3_the_page_of_the_link_is_a_path() {
+        let page = |text: &str| {
+            let text = text.to_owned();
+            settings(move |config| config.invitation_page = text)
+        };
+        for text in [
+            "",
+            "join",
+            "@evil.example/",
+            "/a b",
+            "/a?b=c",
+            "/a#b",
+            "/é",
+            "/a\n",
+            "/a\\b",
+        ] {
+            assert_eq!(page(text), ["invitation_page"], "{text:?}");
+        }
+        for text in ["/", "/join", "/app/invitations"] {
+            assert_eq!(page(text), [""; 0], "{text:?}");
+        }
     }
 }

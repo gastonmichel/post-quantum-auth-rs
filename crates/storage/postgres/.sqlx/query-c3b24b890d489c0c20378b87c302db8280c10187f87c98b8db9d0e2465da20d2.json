@@ -1,0 +1,58 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the rows that a purge of a deleted organization removes, in each table of this\n-- feature (STO-14, STO-19). The feature of the API keys counts its own tables (STO-2).\n-- This statement reads a deleted organization. Thus it is in the list of exceptions.\n-- Parameters: $1 the organization.\n-- Returns one row, or no row if no deleted organization exists.\nSELECT\n    (SELECT count(*) FROM pqauth_organizations AS o WHERE o.id = pr.id) AS \"organizations!\",\n    (\n        SELECT count(*) FROM pqauth_memberships AS m WHERE m.organization_id = pr.id\n    ) AS \"memberships!\",\n    (\n        SELECT count(*) FROM pqauth_membership_roles AS r WHERE r.organization_id = pr.id\n    ) AS \"membership_roles!\",\n    (\n        SELECT count(*) FROM pqauth_session_organizations AS s WHERE s.organization_id = pr.id\n    ) AS \"session_organizations!\",\n    (\n        SELECT count(*) FROM pqauth_invitations AS i WHERE i.organization_id = pr.id\n    ) AS \"invitations!\",\n    (\n        SELECT count(*) FROM pqauth_invitation_roles AS r\n        JOIN pqauth_invitations AS i ON i.id = r.invitation_id\n        WHERE i.organization_id = pr.id\n    ) AS \"invitation_roles!\"\nFROM pqauth_principals AS pr\nWHERE pr.id = $1 AND pr.kind = 'organization' AND pr.deleted_at IS NOT NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "organizations!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "memberships!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "membership_roles!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "session_organizations!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "invitations!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "invitation_roles!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "c3b24b890d489c0c20378b87c302db8280c10187f87c98b8db9d0e2465da20d2"
+}

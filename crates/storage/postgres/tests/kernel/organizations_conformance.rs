@@ -2,7 +2,7 @@
 
 use pqauth_core::ports::BoxFuture;
 use pqauth_organizations::store::OWNER;
-use pqauth_testkit::conformance::OrganizationFixture;
+use pqauth_testkit::conformance::{InvitationFixture, OrganizationFixture};
 use pqauth_types::{OrganizationId, Timestamp, UserId};
 
 use crate::conformance::{Case, harness};
@@ -68,6 +68,26 @@ impl OrganizationFixture for Case {
     }
 }
 
+impl InvitationFixture for Case {
+    fn member_source(
+        &self,
+        organization: OrganizationId,
+        user: UserId,
+    ) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async move {
+            sqlx::query_scalar(
+                "SELECT source FROM pqauth_memberships \
+                 WHERE organization_id = $1 AND user_id = $2",
+            )
+            .bind(uuid(organization))
+            .bind(uuid(user))
+            .fetch_optional(&self.pool)
+            .await
+            .unwrap()
+        })
+    }
+}
+
 pqauth_testkit::organizations_conformance! { harness;
     #[test] fn org_1_create_organization_then_each_find_gives_the_same_organization;
     #[test] fn org_1_an_organization_with_no_logo_reads_back_with_none;
@@ -105,4 +125,33 @@ pqauth_testkit::organizations_conformance! { harness;
     #[test] fn org_2_the_organization_of_a_session_is_gone_while_the_membership_is_not_active;
     #[test] fn sto_14_deleting_the_user_deletes_the_memberships;
     #[test] fn sto_19_count_purge_counts_the_memberships_of_the_user;
+}
+
+pqauth_testkit::invitations_conformance! { harness;
+    #[test] fn org_3_create_invitation_then_each_find_gives_the_same_invitation;
+    #[test] fn org_3_is_member_address_finds_only_the_verified_address_of_an_active_member;
+    #[test] fn org_3_a_new_invitation_to_the_same_address_replaces_the_pending_one;
+    #[test] fn org_3_create_invitation_stops_at_the_maximum_count_of_open_invitations;
+    #[test] fn org_3_concurrent_creations_do_not_pass_the_maximum_count_of_open_invitations;
+    #[test] fn org_3_concurrent_creations_to_one_address_leave_one_pending_invitation;
+    #[test] fn org_3_create_invitation_refuses_an_inviter_with_different_roles;
+    #[test] fn org_3_cancel_invitation_changes_only_a_pending_invitation;
+    #[test] fn org_3_cancel_invitation_refuses_a_caller_with_different_roles;
+    #[test] fn api_8_list_invitations_gives_the_pages_in_sequence;
+    #[test] fn org_3_an_invitation_is_open_only_before_its_expiry_time;
+    #[test] fn org_3_an_invitation_is_open_only_with_an_active_inviter_and_organization;
+    #[test] fn api_8_list_open_invitations_gives_the_pages_of_one_address;
+    #[test] fn org_3_accept_invitation_writes_the_member_and_closes_the_invitation;
+    #[test] fn org_3_accept_invitation_counts_a_new_owner;
+    #[test] fn org_3_accept_invitation_refuses_a_user_without_the_verified_address;
+    #[test] fn org_3_accept_invitation_refuses_an_inviter_with_different_roles;
+    #[test] fn org_3_accept_invitation_refuses_an_invitation_that_is_not_open;
+    #[test] fn org_3_accept_invitation_refuses_a_deleted_user_inviter_and_organization;
+    #[test] fn org_3_accept_invitation_keeps_the_roles_of_a_member;
+    #[test] fn org_3_two_acceptances_at_the_same_time_give_one_member;
+    #[test] fn org_3_reject_invitation_changes_only_an_open_invitation_to_the_user;
+    #[test] fn sto_9_delete_expired_invitations_deletes_each_state_in_batches;
+    #[test] fn sto_14_the_purge_of_the_inviter_keeps_the_invitation_with_no_inviter;
+    #[test] fn sto_19_the_purge_plan_of_an_organization_counts_the_invitations_and_their_roles;
+    #[test] fn sto_19_the_purge_plan_of_a_user_has_no_invitation;
 }

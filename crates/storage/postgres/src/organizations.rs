@@ -86,13 +86,24 @@ fn members(rows: Vec<MemberRow>) -> Result<Vec<StoredMember>, StoreError> {
 /// Locks the principal of `organization` and of each user of `expected`, and then the
 /// organization. Gives `true` if each of them is active and each user has exactly the roles
 /// that the feature examined (ORG-4).
-async fn lock_and_compare(
+pub(crate) async fn lock_and_compare(
     transaction: &mut PgConnection,
     organization: OrganizationId,
     expected: &[(UserId, &[String])],
 ) -> Result<bool, StoreError> {
+    lock_all_and_compare(transaction, organization, expected, &[]).await
+}
+
+/// Does the work of [`lock_and_compare`], and also locks the principal of each user of `others`.
+/// Each of them must be active. The function does not examine their roles (ORG-3).
+pub(crate) async fn lock_all_and_compare(
+    transaction: &mut PgConnection,
+    organization: OrganizationId,
+    expected: &[(UserId, &[String])],
+    others: &[UserId],
+) -> Result<bool, StoreError> {
     let mut users = Vec::new();
-    for (user, _) in expected {
+    for user in expected.iter().map(|(user, _)| user).chain(others) {
         users.push(uuid(*user)?);
     }
     users.sort_unstable();
@@ -139,7 +150,19 @@ async fn lock_organization(
         .map_err(|e| store_error(&e))
 }
 
-async fn insert_roles(
+/// Adds one owner to the count of an organization (ORG-4).
+pub(crate) async fn add_one_owner(
+    transaction: &mut PgConnection,
+    organization: Uuid,
+) -> Result<(), StoreError> {
+    sqlx::query_file!("sql/organizations/owner_count_increase.sql", organization)
+        .execute(transaction)
+        .await
+        .map_err(|e| store_error(&e))?;
+    Ok(())
+}
+
+pub(crate) async fn insert_roles(
     transaction: &mut PgConnection,
     organization: Uuid,
     user: Uuid,
@@ -158,12 +181,12 @@ async fn insert_roles(
 }
 
 impl PgStore {
-    async fn begin(&self) -> Result<Transaction<'static, Postgres>, StoreError> {
+    pub(crate) async fn begin(&self) -> Result<Transaction<'static, Postgres>, StoreError> {
         self.pool.begin().await.map_err(|e| store_error(&e))
     }
 }
 
-async fn commit(transaction: Transaction<'static, Postgres>) -> Result<(), StoreError> {
+pub(crate) async fn commit(transaction: Transaction<'static, Postgres>) -> Result<(), StoreError> {
     transaction.commit().await.map_err(|e| store_error(&e))
 }
 
@@ -407,10 +430,7 @@ impl OrganizationStore for PgStore {
             match update.owner_change() {
                 0 => {}
                 1.. => {
-                    sqlx::query_file!("sql/organizations/owner_count_increase.sql", organization)
-                        .execute(&mut *transaction)
-                        .await
-                        .map_err(|e| store_error(&e))?;
+                    add_one_owner(&mut transaction, organization).await?;
                 }
                 ..0 => {
                     let decreased = sqlx::query_file!(
@@ -536,6 +556,8 @@ impl OrganizationStore for PgStore {
                 ("pqauth_memberships", row.memberships),
                 ("pqauth_membership_roles", row.membership_roles),
                 ("pqauth_session_organizations", row.session_organizations),
+                ("pqauth_invitations", row.invitations),
+                ("pqauth_invitation_roles", row.invitation_roles),
                 #[cfg(feature = "api-keys")]
                 ("pqauth_api_keys", api_keys),
                 #[cfg(feature = "api-keys")]

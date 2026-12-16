@@ -11,13 +11,13 @@ repository.workspace = true
 pqauth-access.workspace = true
 pqauth-codec.workspace = true
 pqauth-core.workspace = true
+pqauth-crypto.workspace = true
 pqauth-types.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 
 [dev-dependencies]
 http.workspace = true
-pqauth-crypto.workspace = true
 pqauth-http = { path = "../../kernel/http" }
 pqauth-testkit.workspace = true
 

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Rejects an open invitation for the active user with the verified address (ORG-3). It changes no\n-- row if the invitation is not open, or if it is for a different address.\n-- Parameters: ? the invitation, ? the time now, ? the user.\nUPDATE pqauth_invitations SET status = 'rejected'\nWHERE id = ? AND status = 'pending' AND expires_at > ?\n    AND email_normalized = (\n        SELECT u.email_normalized FROM pqauth_users AS u\n        JOIN pqauth_principals AS p ON p.id = u.id\n        WHERE u.id = ? AND u.email_verified_at IS NOT NULL AND p.deleted_at IS NULL\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "9ef23d76fb97ea7ac1bd07c33ace77f82cd11d4f7e6bf29a196f2186844f44c4"
+}

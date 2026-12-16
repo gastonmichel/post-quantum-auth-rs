@@ -22,6 +22,13 @@ use pqauth_core::store::StoreError;
 use pqauth_core::user::{TableRows, User};
 use pqauth_types::{Email, OrganizationId, SessionId, Timestamp, UserId};
 
+mod invitations;
+
+pub use invitations::{
+    Acceptance, Answered, InvitationKey, InvitationStatus, InvitationStore, Invited, NewInvitation,
+    OpenInvitation, StoredInvitation,
+};
+
 /// The name of the role that each organization has a minimum of one time (ORG-4, ACC-1).
 pub const OWNER: &str = "owner";
 
@@ -156,7 +163,7 @@ pub enum Written {
 /// Each method is one SQL statement or one batch (STO-3). An organization is active while its
 /// principal has no `deleted_at` time (STO-19, STO-20). If a method does not say a different
 /// thing, it sees only active organizations and users who are not deleted.
-pub trait OrganizationStore: MaybeSend + MaybeSync {
+pub trait OrganizationStore: InvitationStore + MaybeSend + MaybeSync {
     /// Writes the organization `organization` and its first member `owner` with the role
     /// [`OWNER`], in one batch.
     ///

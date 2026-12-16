@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Cancels a pending invitation (ORG-3). It changes no row for a different state.\n-- Parameters: ? the organization, ? the invitation.\nUPDATE pqauth_invitations SET status = 'canceled'\nWHERE organization_id = ? AND id = ? AND status = 'pending'\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "e18e0c34681cf7b11b77e56774fea3cc155f1bea07b2d58bd2e1cab23ea5581b"
+}

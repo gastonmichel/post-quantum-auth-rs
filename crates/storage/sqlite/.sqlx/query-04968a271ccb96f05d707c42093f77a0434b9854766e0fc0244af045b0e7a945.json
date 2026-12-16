@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes invitations that expired a long time ago, at most a limit of rows (ORG-3, STO-9). The\n-- cascade deletes their roles (STO-14). The outer condition examines each row again, as the\n-- Postgres statement does.\n-- Parameters: ? the latest expiry time two times, ? the maximum count of rows.\nDELETE FROM pqauth_invitations\nWHERE expires_at <= ?\n    AND id IN (SELECT id FROM pqauth_invitations WHERE expires_at <= ? LIMIT ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "04968a271ccb96f05d707c42093f77a0434b9854766e0fc0244af045b0e7a945"
+}

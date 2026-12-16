@@ -355,25 +355,27 @@ fn org_1_an_api_key_gets_permission_denied_on_each_route_of_an_organization() {
     let member = owner.user.to_string();
     let mut routes = 0;
     for route in world.auth.routes() {
-        let is_organization =
-            route.path.starts_with("/v1/organizations") || route.path == "/v1/session/organization";
+        let is_organization = route.path.starts_with("/v1/organizations")
+            || route.path.starts_with("/v1/invitations")
+            || route.path == "/v1/session/organization";
         if !is_organization {
             continue;
         }
         routes += 1;
         let path = route.path.replace("{org}", &organization.to_string());
-        let path = path.replace("{user}", &member);
+        let path = path.replace("{user}", &member).replace("{id}", &member);
         // The body has the fields of each route. A route ignores an unknown field.
         let body = json!({
             "name": "New", "slug": "new-1", "roles": ["owner"], "permissions": ["member:read"],
-            "organization_id": organization.to_string(),
+            "organization_id": organization.to_string(), "email": "new@example.com",
+            "id": member,
         });
         let method = format!("{:?}", route.method).to_uppercase();
         let method: Method = method.parse().unwrap();
         let answer = world.with_key(&key, method.clone(), &path, &body);
         assert_eq!(answer.code(), DENIED, "{method} {path}");
     }
-    assert_eq!(routes, 15);
+    assert_eq!(routes, 22);
 }
 
 #[test]

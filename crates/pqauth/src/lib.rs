@@ -120,7 +120,7 @@ pub use pqauth_tokens as tokens;
 #[cfg(feature = "api-keys")]
 pub use pqauth_api_keys as api_keys;
 
-/// The organizations, the members and the roles (cargo feature `organizations`).
+/// The organizations, the members, the roles and the invitations (cargo feature `organizations`).
 #[cfg(feature = "organizations")]
 pub use pqauth_organizations as organizations;
 
@@ -316,7 +316,9 @@ where
 /// facade gives the method with this trait. [`prelude`] exports it.
 #[cfg(feature = "organizations")]
 pub trait OrganizationsExt: Sized {
-    /// Adds the organizations, the members and the roles (ORG-1, ORG-4).
+    /// Adds the organizations, the members, the roles and the invitations (ORG-1, ORG-3, ORG-4).
+    ///
+    /// The server sends a message for each invitation. Thus the application must give a mailer.
     ///
     /// The feature uses the store of the builder. Thus the store must also implement
     /// the repository trait of the feature (STO-2). The facade enables the SQL of the

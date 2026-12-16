@@ -2,7 +2,7 @@
 
 use pqauth_codec::base64url;
 use pqauth_core::AuthError;
-use pqauth_types::{OrganizationId, Timestamp};
+use pqauth_types::{InvitationId, OrganizationId, Timestamp};
 
 use crate::store::MemberPosition;
 use crate::support::invalid;
@@ -20,6 +20,16 @@ pub(crate) trait Position: Sized {
 }
 
 impl Position for OrganizationId {
+    fn to_text(&self) -> String {
+        self.to_string()
+    }
+
+    fn from_text(text: &str) -> Option<Self> {
+        text.parse().ok()
+    }
+}
+
+impl Position for InvitationId {
     fn to_text(&self) -> String {
         self.to_string()
     }

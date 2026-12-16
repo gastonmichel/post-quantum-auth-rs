@@ -1,0 +1,187 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Lists the open invitations to an address as invitation_find_open.sql gives them, in the\n-- sequence of the identifiers (ORG-3, API-8). The limit applies to the invitations, not to the\n-- rows.\n-- Parameters: $1 the lowercase form of the address, $2 the time now, $3 the last invitation of the\n-- page before, or null, $4 the maximum count of invitations.\nSELECT\n    i.id, i.email_normalized, i.created_at, i.expires_at, o.id AS organization_id,\n    o.name AS organization_name, o.slug, o.logo_url, o.created_at AS organization_created_at,\n    o.updated_at AS organization_updated_at, u.id AS inviter_id, u.name AS inviter_name,\n    r.role AS \"role?\", ir.role AS \"inviter_role?\"\nFROM (\n    SELECT i.id, i.organization_id, i.email_normalized, i.inviter_id, i.created_at, i.expires_at\n    FROM pqauth_invitations AS i\n    JOIN pqauth_memberships AS m\n        ON m.organization_id = i.organization_id AND m.user_id = i.inviter_id\n    JOIN pqauth_principals AS op ON op.id = i.organization_id\n    JOIN pqauth_principals AS up ON up.id = i.inviter_id\n    WHERE i.email_normalized = $1 AND i.status = 'pending' AND i.expires_at > $2\n        AND ($3::uuid IS NULL OR i.id > $3)\n        AND op.deleted_at IS NULL AND up.deleted_at IS NULL\n    ORDER BY i.id\n    LIMIT $4\n) AS i\nJOIN pqauth_organizations AS o ON o.id = i.organization_id\nJOIN pqauth_users AS u ON u.id = i.inviter_id\nLEFT JOIN pqauth_invitation_roles AS r ON r.invitation_id = i.id\nLEFT JOIN pqauth_membership_roles AS ir\n    ON ir.organization_id = i.organization_id AND ir.user_id = i.inviter_id\nORDER BY i.id, r.role COLLATE \"C\", ir.role COLLATE \"C\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_invitations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "email_normalized",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_invitations",
+            "name": "email_normalized"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_invitations",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_invitations",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "organization_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_organizations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "organization_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_organizations",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_organizations",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "logo_url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_organizations",
+            "name": "logo_url"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "organization_created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_organizations",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "organization_updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_organizations",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "inviter_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "inviter_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "role?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_invitation_roles",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "inviter_role?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_membership_roles",
+            "name": "role"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "beb1558d6728087d2fb088345a6d28c141d01159b8509c58f7b499c205ea18b1"
+}

@@ -205,6 +205,11 @@ impl UserStore for PgStore {
                     ("pqauth_membership_roles", membership_roles),
                     #[cfg(feature = "organizations")]
                     ("pqauth_session_organizations", session_organizations),
+                    // The purge keeps the invitations of the user, with no inviter (ORG-3).
+                    #[cfg(feature = "organizations")]
+                    ("pqauth_invitations", 0),
+                    #[cfg(feature = "organizations")]
+                    ("pqauth_invitation_roles", 0),
                 ];
                 rows.into_iter()
                     .map(|(table, rows)| {

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Tells if an address is the verified address of an active member (ORG-3, STO-19).\n-- Parameters: ? the organization, ? the lowercase form of the address.\nSELECT EXISTS (\n    SELECT 1 FROM pqauth_users AS u\n    JOIN pqauth_memberships AS m ON m.user_id = u.id\n    JOIN pqauth_principals AS op ON op.id = m.organization_id\n    JOIN pqauth_principals AS up ON up.id = u.id\n    WHERE m.organization_id = ? AND u.email_normalized = ?\n        AND u.email_verified_at IS NOT NULL\n        AND op.deleted_at IS NULL AND up.deleted_at IS NULL\n) AS \"member!: i64\"\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "member!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f4fe5f7f18ad2a591c7ce83db2de554d177e3d3d3c94a7105b3822b946b83f27"
+}
