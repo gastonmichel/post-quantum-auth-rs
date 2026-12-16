@@ -513,8 +513,8 @@ pub trait OAuthProviderStore: MaybeSend + MaybeSync {
     /// OAP-12, ARC-6, STO-3).
     ///
     /// Gives `false`, and writes nothing, if the step does not apply to the token, if the token
-    /// expired before its first use, if the grant is revoked, if the user is deleted, or if a row
-    /// of the parents is not the same.
+    /// expired before its first use, if the successor of a repeated request expired, if the grant is
+    /// revoked, if the user is deleted, or if a row of the parents is not the same.
     fn refresh_grant<'a>(&'a self, refresh: Refresh<'a>)
     -> BoxFuture<'a, Result<bool, StoreError>>;
 

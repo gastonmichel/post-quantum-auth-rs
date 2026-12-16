@@ -200,6 +200,7 @@ async fn step(
                 used_after.unix_micros(),
                 refresh.successor.digest.as_bytes().as_slice(),
                 grant,
+                now,
             )
             .execute(transaction)
             .await

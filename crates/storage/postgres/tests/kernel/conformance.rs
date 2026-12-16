@@ -502,6 +502,7 @@ pqauth_testkit::oauth_provider_conformance! { harness;
     #[test] fn oap_2_refresh_grant_rotates_the_token;
     #[test] fn oap_12_refresh_grant_refuses_an_expired_token;
     #[test] fn oap_2_refresh_grant_accepts_one_repeated_request;
+    #[test] fn oap_2_refresh_grant_refuses_a_repeated_request_with_an_expired_successor;
     #[test] fn arc_6_exactly_one_of_n_concurrent_uses_of_a_refresh_token_wins;
     #[test] fn oap_12_refresh_grant_with_a_changed_row_writes_nothing;
     #[test] fn oap_7_delete_consent_deletes_the_grants_of_the_same_resource;

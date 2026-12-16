@@ -65,6 +65,7 @@ pub const OAUTH_PROVIDER_CASES: &[&str] = &[
     "oap_2_refresh_grant_rotates_the_token",
     "oap_12_refresh_grant_refuses_an_expired_token",
     "oap_2_refresh_grant_accepts_one_repeated_request",
+    "oap_2_refresh_grant_refuses_a_repeated_request_with_an_expired_successor",
     "arc_6_exactly_one_of_n_concurrent_uses_of_a_refresh_token_wins",
     "oap_12_refresh_grant_with_a_changed_row_writes_nothing",
     "oap_7_delete_consent_deletes_the_grants_of_the_same_resource",

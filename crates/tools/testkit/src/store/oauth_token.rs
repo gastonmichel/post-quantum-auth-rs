@@ -202,8 +202,9 @@ impl State {
         }
         let rows = &mut self.oauth_provider.tokens;
         let successor = rows.refresh.get(refresh.successor.digest.as_bytes());
-        let successor_is_open =
-            successor.is_some_and(|row| row.grant_id == id && row.token.used_at.is_none());
+        let successor_is_open = successor.is_some_and(|row| {
+            row.grant_id == id && row.token.used_at.is_none() && row.token.expires_at > now
+        });
         let is_new = rows.is_new(
             matches!(refresh.step, RefreshStep::Use { .. }).then_some(refresh.successor),
             refresh.access,

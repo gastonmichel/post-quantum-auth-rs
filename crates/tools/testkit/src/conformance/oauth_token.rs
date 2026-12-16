@@ -584,6 +584,50 @@ where
     assert_eq!(state_of(store, 13).await.unwrap().repeated_at, None);
 }
 
+/// OAP-2, OAP-12: the successor of a repeated request must not be expired. The expiry is exact.
+/// The expiry of the old token has no effect.
+pub async fn oap_2_refresh_grant_refuses_a_repeated_request_with_an_expired_successor<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let rows = Rows::given(store).await;
+    let grant = rows.given_grant(store, 1, 11, 12).await;
+    let send = async |step: RefreshStep, expires_at: i64, now: i64| {
+        let refresh = Refresh {
+            parents: rows.parents(),
+            grant: &grant,
+            token: &digest(11),
+            step,
+            successor: &refresh_token(13, expires_at),
+            access: Some(&access_token(14, None)),
+            now: at(now),
+        };
+        store.refresh_grant(refresh).await
+    };
+    let first = Refresh {
+        parents: rows.parents(),
+        grant: &grant,
+        token: &digest(11),
+        step: USE,
+        successor: &refresh_token(13, 503),
+        access: None,
+        now: at(499),
+    };
+    assert_eq!(store.refresh_grant(first).await, Ok(true));
+    // The expiry of the row applies, and not the expiry of the request.
+    assert_eq!(send(repeat(503), 900, 503).await, Ok(false));
+    assert_eq!(state_of(store, 11).await.unwrap().repeated_at, None);
+    assert_eq!(access_of(store, 14, 70).await, None);
+    // The old token expired at at(500).
+    assert_eq!(send(repeat(502), 900, 502).await, Ok(true));
+    let state = state_of(store, 11).await.unwrap();
+    assert_eq!(state.repeated_at, Some(at(502)));
+}
+
 /// ARC-6, OAP-12: N requests with one refresh token give one first use and one repeated
 /// request.
 pub async fn arc_6_exactly_one_of_n_concurrent_uses_of_a_refresh_token_wins<S: ConformanceStore>(
