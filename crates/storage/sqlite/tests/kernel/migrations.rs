@@ -177,15 +177,17 @@ fn sto_7_a_new_database_and_a_database_that_got_each_migration_in_sequence_have_
         assert_eq!(schema, describe(&in_sequence).await);
         // Each set of the cargo features `credentials` and `passwordless` compares its own
         // committed file (STO-2). The file is the schema with the features two-factor,
-        // oauth-client, tokens, api-keys, organizations and admin on. A build with one of them off has
-        // the same schema with no table of that feature.
+        // oauth-client, tokens, api-keys, organizations, admin and oauth-provider on. A build
+        // with one of them off has the same schema with no table of that feature.
         let two_factor = cfg!(feature = "two-factor");
         let oauth_client = cfg!(feature = "oauth-client");
         let tokens = cfg!(feature = "tokens");
         let api_keys = cfg!(feature = "api-keys");
         let organizations = cfg!(feature = "organizations");
         let admin = cfg!(feature = "admin");
+        let oauth_provider = cfg!(feature = "oauth-provider");
         let each = two_factor && oauth_client && tokens && api_keys && organizations && admin;
+        let each = each && oauth_provider;
         if each && std::env::var_os("PQAUTH_WRITE_SCHEMA").is_some() {
             std::fs::write(SCHEMA_FILE, &schema).unwrap();
         }
@@ -207,6 +209,9 @@ fn sto_7_a_new_database_and_a_database_that_got_each_migration_in_sequence_have_
         }
         if !admin {
             committed = without_tables(&committed, &tables_of("admin"));
+        }
+        if !oauth_provider {
+            committed = without_tables(&committed, &tables_of("oauth_provider"));
         }
         assert_eq!(
             schema, committed,
@@ -557,6 +562,43 @@ fn sto_2_a_database_with_the_disabled_admin_namespace_passes_the_migration_check
             sql: include_str!("../../migrations/admin/0001_init.sql"),
         };
         record(&pool, "admin", &admin.checksum()).await;
+        assert_eq!(store.check().await, Ok(()));
+        assert_eq!(store.migrate(now()).await, Ok(0));
+        assert_eq!(store.check().await, Ok(()));
+    });
+}
+
+#[cfg(not(feature = "oauth-provider"))]
+#[test]
+fn sto_2_a_store_without_the_oauth_provider_feature_creates_no_table_of_it() {
+    run(async {
+        let pool = memory_pool().await;
+        SqliteStore::new(pool.clone()).migrate(now()).await.unwrap();
+        let schema = describe(&pool).await;
+        assert!(schema.contains("table pqauth_users "));
+        let tables = tables_of("oauth_provider");
+        assert!(tables.contains(&"pqauth_oauth_clients".to_owned()));
+        for table in tables {
+            assert!(!schema.contains(&format!("table {table} ")), "{table}");
+        }
+        assert!(MIGRATIONS.iter().all(|m| m.namespace != "oauth_provider"));
+    });
+}
+
+#[cfg(not(feature = "oauth-provider"))]
+#[test]
+fn sto_2_a_database_with_the_disabled_oauth_provider_namespace_passes_the_migration_check() {
+    run(async {
+        let pool = memory_pool().await;
+        let store = SqliteStore::new(pool.clone());
+        store.migrate(now()).await.unwrap();
+        // A build with the oauth-provider feature on applied this file earlier.
+        let provider = Migration {
+            namespace: "oauth_provider",
+            version: 1,
+            sql: include_str!("../../migrations/oauth_provider/0001_init.sql"),
+        };
+        record(&pool, "oauth_provider", &provider.checksum()).await;
         assert_eq!(store.check().await, Ok(()));
         assert_eq!(store.migrate(now()).await, Ok(0));
         assert_eq!(store.check().await, Ok(()));

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes the URIs of a client, of each kind (OAP-11). The batch then writes the new list.\n-- Parameters: $1 the client.\nDELETE FROM pqauth_oauth_client_uris WHERE client_id = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a62605ce037c1f60244134026978e75d278c5737fac9008b880351cf600eba6e"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes a client (OAP-11). The batch writes its lists after it, in the same transaction.\n-- Parameters: ? the client, ? the name, ? the authentication method, ? the digest of the secret\n-- or null, ? the authorization code grant, ? the refresh grant, ? the client credentials grant,\n-- ? the consent policy, ? the subject type, ? the token format or null, ? the token lifetime or\n-- null, ? the time of creation, ? the time of the last change.\nINSERT INTO pqauth_oauth_clients (\n    id, name, auth_method, secret_digest, grant_authorization_code, grant_refresh_token,\n    grant_client_credentials, consent_policy, subject_type, token_format, token_lifetime,\n    created_at, updated_at\n)\nVALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 13
+    },
+    "nullable": []
+  },
+  "hash": "d10488e1a121991dda8a853207c2e661e19d01439bf6facbcfe50b1cd829cdc2"
+}

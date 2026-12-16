@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks the row of a resource (OAP-11, STO-3). The statements after the lock see each change\n-- that committed before.\n-- Parameters: $1 the resource.\nSELECT id FROM pqauth_oauth_resources WHERE id = $1 FOR UPDATE\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_resources",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f9a90b5904c8fcb4690c4a279067edb6111be73ceea58704f32903618a8c047c"
+}

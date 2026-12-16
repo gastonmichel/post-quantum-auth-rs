@@ -635,6 +635,10 @@ impl<T: Store> AuthBuilder<BaseUrl, WithStore<T>> {
             }
             problems.extend(feature.config_problems());
         }
+        problems.extend(missing_features(&self.features));
+        if let Some(keyring) = &self.keyring {
+            problems.extend(missing_key_versions(&self.features, keyring));
+        }
         if let Some(features) = self.sign_in_features
             && !self.features.iter().any(|f| f.holds_first_factor())
         {
@@ -730,6 +734,36 @@ fn missing_factors(features: &[Arc<dyn Feature>], contracts: &Contracts) -> Vec<
         .collect()
 }
 
+/// Gives a problem for each feature that a different feature must have (ARC-10).
+fn missing_features(features: &[Arc<dyn Feature>]) -> Vec<ConfigProblem> {
+    let necessary = features.iter().flat_map(|feature| {
+        let others = feature.required_features().iter();
+        others.map(|other| (feature.id(), *other))
+    });
+    necessary
+        .filter(|(_, other)| !features.iter().any(|feature| feature.id() == *other))
+        .map(|(feature, necessary)| ConfigProblem::MissingFeature { feature, necessary })
+        .collect()
+}
+
+/// Gives a problem for each setting with a key version that `keyring` does not have (CRY-3).
+fn missing_key_versions(features: &[Arc<dyn Feature>], keyring: &Keyring) -> Vec<ConfigProblem> {
+    let named = features.iter().flat_map(|feature| {
+        let versions = feature.key_versions().into_iter();
+        versions.map(|(setting, version)| (feature.id(), setting, version))
+    });
+    named
+        .filter(|(_, _, version)| keyring.require(*version).is_err())
+        .map(
+            |(feature, setting, version)| ConfigProblem::MissingKeyVersion {
+                feature,
+                setting,
+                version,
+            },
+        )
+        .collect()
+}
+
 /// Gives a warning if only a person with an invitation can sign up, but no feature has
 /// invitations (ARC-10, ARC-13).
 fn no_invitations(mode: SignUpMode, contracts: &Contracts) -> Option<ConfigWarning> {
@@ -801,6 +835,22 @@ pub enum ConfigProblem {
         /// The factor.
         factor: FactorKind,
     },
+    /// A feature must have a different feature, but the configuration does not have it (OAP-11).
+    MissingFeature {
+        /// The feature that must have the other feature.
+        feature: FeatureId,
+        /// The feature that is missing.
+        necessary: FeatureId,
+    },
+    /// A setting names a version that the root key ring does not have (CRY-3).
+    MissingKeyVersion {
+        /// The feature of the setting.
+        feature: FeatureId,
+        /// The name of the setting in the configuration of the feature.
+        setting: &'static str,
+        /// The version.
+        version: u32,
+    },
     /// Two features register a `KeyOwnerPolicy` for the same kind of principal (ARC-5, AKY-3).
     DuplicateKeyOwnerPolicy {
         /// The kind of principal.
@@ -842,6 +892,22 @@ impl fmt::Display for ConfigProblem {
                 "the feature {} must have the second factor {}, but no feature verifies it",
                 feature.as_str(),
                 factor.as_str()
+            ),
+            Self::MissingFeature { feature, necessary } => write!(
+                f,
+                "the feature {} must have the feature {}, but the configuration does not have it",
+                feature.as_str(),
+                necessary.as_str()
+            ),
+            Self::MissingKeyVersion {
+                feature,
+                setting,
+                version,
+            } => write!(
+                f,
+                "the setting {setting} of the feature {} names the root key version {version}, \
+                 but the key ring does not have it",
+                feature.as_str()
             ),
             Self::DuplicateKeyOwnerPolicy { kind } => write!(
                 f,

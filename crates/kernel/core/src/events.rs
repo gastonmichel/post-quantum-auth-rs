@@ -10,7 +10,10 @@ use core::net::IpAddr;
 use core::task::Poll;
 use core::time::Duration;
 
-use pqauth_types::{ApiKeyId, ChallengeId, InvitationId, SessionId, Timestamp, UserId};
+use pqauth_types::{
+    ApiKeyId, ChallengeId, InvitationId, OAuthClientId, OAuthResourceId, SessionId, Timestamp,
+    UserId,
+};
 use serde::Serialize;
 
 use crate::bearer::Bearer;
@@ -185,6 +188,47 @@ pub enum EventKind {
     /// An administrator revoked all the sessions of a user (ADM-4). The event also occurs if the
     /// user had no session. Each deleted session also has its event `SessionRevoked`.
     UserSessionsRevoked,
+    /// A client of the OAuth provider was created (OAP-11). A client is not a principal, thus
+    /// this event and each event below have no subject. They never have a secret.
+    #[serde(rename = "oauth_client_created")]
+    OAuthClientCreated(OAuthClientChange),
+    /// The data of a client of the OAuth provider changed (OAP-11).
+    #[serde(rename = "oauth_client_changed")]
+    OAuthClientChanged(OAuthClientChange),
+    /// A client of the OAuth provider got a new secret. The old secret does not operate
+    /// (OAP-11).
+    #[serde(rename = "oauth_client_secret_rotated")]
+    OAuthClientSecretRotated(OAuthClientChange),
+    /// A client of the OAuth provider was deleted (OAP-11).
+    #[serde(rename = "oauth_client_deleted")]
+    OAuthClientDeleted(OAuthClientChange),
+    /// A resource of the OAuth provider was created (OAP-11).
+    #[serde(rename = "oauth_resource_created")]
+    OAuthResourceCreated(OAuthResourceChange),
+    /// The data of a resource of the OAuth provider changed (OAP-11).
+    #[serde(rename = "oauth_resource_changed")]
+    OAuthResourceChanged(OAuthResourceChange),
+    /// A resource of the OAuth provider was deleted (OAP-11).
+    #[serde(rename = "oauth_resource_deleted")]
+    OAuthResourceDeleted(OAuthResourceChange),
+}
+
+/// The client of an event of the OAuth provider (OAP-11).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OAuthClientChange {
+    /// The identifier of the client.
+    pub client_id: OAuthClientId,
+    /// The names of the changed fields. The list is empty if the event is not a change.
+    pub fields: Vec<&'static str>,
+}
+
+/// The resource of an event of the OAuth provider (OAP-11).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OAuthResourceChange {
+    /// The identifier of the row of the resource.
+    pub resource_id: OAuthResourceId,
+    /// The names of the changed fields. The list is empty if the event is not a change.
+    pub fields: Vec<&'static str>,
 }
 
 /// The global roles of a user before and after a change (ADM-1).

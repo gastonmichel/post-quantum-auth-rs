@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Replaces the digest of the secret of a confidential client (OAP-11). It writes nothing if the\n-- last change of the client is not the change that the feature read (ARC-6).\n-- Parameters: ? the new digest, ? the time now, ? the client, ? the time of the last change that\n-- the feature read.\nUPDATE pqauth_oauth_clients\nSET secret_digest = ?, updated_at = ?\nWHERE id = ? AND updated_at = ? AND auth_method <> 'none'\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "b1ca539d83fec91f2d80c00faad24cc7d6bd11914a67efd92c90adabba420d84"
+}

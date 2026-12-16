@@ -31,6 +31,8 @@ mod migrations;
 mod invitations;
 #[cfg(feature = "oauth-client")]
 mod oauth_client_scenarios;
+#[cfg(feature = "oauth-provider")]
+mod oauth_provider;
 #[cfg(feature = "organizations")]
 mod organizations;
 #[cfg(feature = "organizations")]

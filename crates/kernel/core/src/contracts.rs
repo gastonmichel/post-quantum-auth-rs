@@ -638,6 +638,29 @@ pub trait Administrators: MaybeSend + MaybeSync {
     ) -> BoxFuture<'a, Result<AddedAdministrator, AuthError>>;
 }
 
+/// The access of an administrator to a management route of a different feature (ADM-1, OAP-11).
+/// The admin feature implements it.
+///
+/// Thus a feature with management routes has no copy of the rules of ADM-1, and it does not
+/// depend on the admin feature. Call [`administrator_access`], not this trait.
+pub trait AdministratorAccess: MaybeSend + MaybeSync {
+    /// Examines the request with all the rules of ADM-1 and gives the administrator.
+    ///
+    /// `permission` is the global permission, for example `oauth_client:list`. `changes` is
+    /// `true` for a route that changes state. Such a route must have a fresh proof.
+    ///
+    /// # Errors
+    ///
+    /// Returns `unauthenticated` with no session, `permission_denied`,
+    /// `reauthentication_required` with no second factor or no fresh proof, or an internal error.
+    fn examine<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        permission: &'static str,
+        changes: bool,
+    ) -> BoxFuture<'a, Result<UserId, AuthError>>;
+}
+
 /// The link to set a first password of a new user (ADM-4).
 ///
 /// The `Debug` form shows no token, because [`OutboundEmail`] hides its link.
@@ -767,6 +790,7 @@ pub struct Contracts {
     invitations: Option<Arc<dyn Invitations>>,
     account_statuses: Vec<Arc<dyn AccountStatus>>,
     administrators: Option<Arc<dyn Administrators>>,
+    administrator_access: Option<Arc<dyn AdministratorAccess>>,
     password_links: Option<Arc<dyn PasswordLinks>>,
     deleted_organizations: Option<Arc<dyn DeletedOrganizations>>,
 }
@@ -995,6 +1019,11 @@ impl Contracts {
         self.administrators.as_deref()
     }
 
+    /// Registers the access of an administrator (ADM-1, OAP-11). Only the admin feature has it.
+    pub fn examine_administrators_with(&mut self, access: Arc<dyn AdministratorAccess>) {
+        self.administrator_access = Some(access);
+    }
+
     /// Registers the links to set a password (ADM-4). Only the credentials feature has them.
     pub fn send_password_links(&mut self, links: Arc<dyn PasswordLinks>) {
         self.password_links = Some(links);
@@ -1061,6 +1090,30 @@ pub async fn check_account(cx: &Cx<'_>, user: UserId) -> Result<(), AuthError> {
         }
     }
     Ok(())
+}
+
+/// Examines the access to a management operation, and gives the context of the action (OAP-11).
+///
+/// A call of the application itself must have no permission. Its context is the context of the
+/// system. For a request, the admin feature examines the rules of ADM-1. Then the context has
+/// the administrator as the actor of its events (PLT-2).
+///
+/// # Errors
+///
+/// Returns `unavailable` for a request with no admin feature, and the error of the contract.
+pub async fn administrator_access<'a>(
+    cx: &Cx<'a>,
+    permission: &'static str,
+    changes: bool,
+) -> Result<Cx<'a>, AuthError> {
+    if cx.is_system() {
+        return Ok(Cx::system(cx.auth()));
+    }
+    let Some(access) = &cx.auth().contracts().administrator_access else {
+        return Err(AuthError::new(ErrorCode::Unavailable));
+    };
+    let administrator = access.examine(cx, permission, changes).await?;
+    Ok(Cx::administrator(cx, administrator))
 }
 
 impl From<Disabled> for AuthError {

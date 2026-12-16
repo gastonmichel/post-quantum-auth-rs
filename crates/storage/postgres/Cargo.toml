@@ -16,6 +16,7 @@ pqauth-api-keys = { workspace = true, optional = true }
 pqauth-core.workspace = true
 pqauth-credentials = { workspace = true, optional = true }
 pqauth-oauth-client = { workspace = true, optional = true }
+pqauth-oauth-provider = { workspace = true, optional = true }
 pqauth-organizations = { workspace = true, optional = true }
 pqauth-passwordless = { workspace = true, optional = true }
 pqauth-tokens = { workspace = true, optional = true }
@@ -33,6 +34,7 @@ admin = ["dep:pqauth-admin"]
 api-keys = ["dep:pqauth-api-keys"]
 credentials = ["dep:pqauth-credentials"]
 oauth-client = ["dep:pqauth-oauth-client"]
+oauth-provider = ["dep:pqauth-oauth-provider"]
 organizations = ["dep:pqauth-organizations"]
 passwordless = ["dep:pqauth-passwordless"]
 tokens = ["dep:pqauth-tokens"]

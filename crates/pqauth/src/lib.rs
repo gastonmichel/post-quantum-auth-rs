@@ -26,6 +26,7 @@
 //! | `api-keys` | `pqauth-api-keys` | `pqauth::api_keys` |
 //! | `organizations` | `pqauth-organizations` | `pqauth::organizations` |
 //! | `admin` | `pqauth-admin` | `pqauth::admin` |
+//! | `oauth-provider` | `pqauth-oauth-provider` | `pqauth::oauth_provider` |
 //! | `postgres` | `pqauth-store-postgres`, with the SQL of each enabled feature | `pqauth::store::postgres` |
 //! | `sqlite` | `pqauth-store-sqlite`, with the SQL of each enabled feature | `pqauth::store::sqlite` |
 //!
@@ -128,6 +129,10 @@ pub use pqauth_organizations as organizations;
 /// The global roles, the admin routes and the bans (cargo feature `admin`).
 #[cfg(feature = "admin")]
 pub use pqauth_admin as admin;
+
+/// The OAuth 2.1 provider: the clients and the resources (cargo feature `oauth-provider`).
+#[cfg(feature = "oauth-provider")]
+pub use pqauth_oauth_provider as oauth_provider;
 
 /// The error of the repository traits, and the store crates (STO-2, WS-3).
 ///
@@ -376,6 +381,36 @@ where
     }
 }
 
+/// The method of the OAuth provider on the builder (cargo feature `oauth-provider`, ARC-4).
+///
+/// Rust does not let the facade add a method to the builder of the kernel. Thus the
+/// facade gives the method with this trait. [`prelude`] exports it.
+#[cfg(feature = "oauth-provider")]
+pub trait OAuthProviderExt: Sized {
+    /// Adds the clients and the resources of the OAuth provider (OAP-11).
+    ///
+    /// The feature uses the store of the builder. Thus the store must also implement
+    /// the repository trait of the feature (STO-2). The facade enables the SQL of the
+    /// feature in the selected store crate (WS-3).
+    ///
+    /// The application must also add the tokens feature. The management routes operate only
+    /// with the admin feature. The feature has no sign-in method. Thus the application must
+    /// also add a feature of [`SIGN_IN_FEATURES`].
+    #[must_use]
+    fn oauth_provider(self, config: oauth_provider::OAuthProviderConfig) -> Self;
+}
+
+#[cfg(feature = "oauth-provider")]
+impl<U, T> OAuthProviderExt for AuthBuilder<U, WithStore<T>>
+where
+    T: oauth_provider::store::OAuthProviderStore + Clone + 'static,
+{
+    fn oauth_provider(self, config: oauth_provider::OAuthProviderConfig) -> Self {
+        let store = self.store_value().clone();
+        self.feature(oauth_provider::OAuthProviderFeature::new(config, store))
+    }
+}
+
 /// The traits that give the method of each feature on the builder (ARC-4).
 ///
 /// Add `use pqauth::prelude::*;` to call the method of a feature, for example
@@ -389,6 +424,8 @@ pub mod prelude {
     pub use crate::CredentialsExt;
     #[cfg(feature = "oauth-client")]
     pub use crate::OAuthClientExt;
+    #[cfg(feature = "oauth-provider")]
+    pub use crate::OAuthProviderExt;
     #[cfg(feature = "organizations")]
     pub use crate::OrganizationsExt;
     #[cfg(feature = "passwordless")]
@@ -403,6 +440,8 @@ pub mod prelude {
     pub use crate::api_keys::BearerPermissions;
     #[cfg(feature = "oauth-client")]
     pub use crate::oauth_client::ProviderTokens;
+    #[cfg(feature = "oauth-provider")]
+    pub use crate::oauth_provider::AuthOAuthProvider;
     #[cfg(feature = "organizations")]
     pub use crate::organizations::AuthOrganizations;
     #[cfg(feature = "tokens")]

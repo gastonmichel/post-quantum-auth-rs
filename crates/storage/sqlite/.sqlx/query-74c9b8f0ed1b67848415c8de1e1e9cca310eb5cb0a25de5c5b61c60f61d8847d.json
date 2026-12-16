@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes a client (OAP-11). The cascade deletes its lists (STO-14).\n-- Parameters: ? the client.\nDELETE FROM pqauth_oauth_clients WHERE id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "74c9b8f0ed1b67848415c8de1e1e9cca310eb5cb0a25de5c5b61c60f61d8847d"
+}

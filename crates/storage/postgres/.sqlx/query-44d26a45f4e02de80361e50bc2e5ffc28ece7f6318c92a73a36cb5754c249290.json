@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes a client (OAP-11). The cascade deletes its lists (STO-14).\n-- Parameters: $1 the client.\nDELETE FROM pqauth_oauth_clients WHERE id = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "44d26a45f4e02de80361e50bc2e5ffc28ece7f6318c92a73a36cb5754c249290"
+}

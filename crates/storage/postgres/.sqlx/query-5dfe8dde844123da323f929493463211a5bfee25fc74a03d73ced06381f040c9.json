@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Changes the values of a resource (OAP-11). The batch locks the resource and compares it first.\n-- The identifier and the time of creation do not change.\n-- Parameters: $1 the resource, $2 the name, $3 the token format, $4 the token lifetime or null,\n-- $5 the time now.\nUPDATE pqauth_oauth_resources\nSET name = $2, token_format = $3, token_lifetime = $4, updated_at = $5\nWHERE id = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5dfe8dde844123da323f929493463211a5bfee25fc74a03d73ced06381f040c9"
+}

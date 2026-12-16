@@ -62,6 +62,19 @@ pub trait Feature: MaybeSend + MaybeSync + 'static {
         Vec::new()
     }
 
+    /// Gives the features that this feature must have. `build` fails if one of them is not
+    /// registered (ARC-10). For example, the OAuth provider signs with the keys of the tokens
+    /// feature (OAP-11).
+    fn required_features(&self) -> &'static [FeatureId] {
+        &[]
+    }
+
+    /// Gives each setting that names a version of the root key ring, with its version. `build`
+    /// fails if the ring does not have the version (CRY-3).
+    fn key_versions(&self) -> Vec<(&'static str, u32)> {
+        Vec::new()
+    }
+
     /// Gives `true` for a feature that sets passwords. Then `build` warns if
     /// no breach checker is configured (CRD-7).
     fn sets_passwords(&self) -> bool {

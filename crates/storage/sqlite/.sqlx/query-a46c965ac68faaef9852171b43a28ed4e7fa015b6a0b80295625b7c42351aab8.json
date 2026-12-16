@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes a resource if no resource has the identifier (OAP-11). The batch writes its scopes\n-- after it, in the same transaction.\n-- Parameters: ? the resource, ? the identifier, ? the name, ? the token format, ? the token\n-- lifetime or null, ? the time of creation, ? the time of the last change.\nINSERT INTO pqauth_oauth_resources (\n    id, identifier, name, token_format, token_lifetime, created_at, updated_at\n)\nVALUES (?, ?, ?, ?, ?, ?, ?)\nON CONFLICT (identifier) DO NOTHING\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "a46c965ac68faaef9852171b43a28ed4e7fa015b6a0b80295625b7c42351aab8"
+}

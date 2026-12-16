@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes one URI of a client (OAP-11, STO-11).\n-- Parameters: ? the client, ? the kind, ? the URI.\nINSERT INTO pqauth_oauth_client_uris (client_id, kind, uri) VALUES (?, ?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "5e78d4029ed410bf9bfad7b7cca8a100bbfc3ec5a6668a4ee4321b76fced494d"
+}

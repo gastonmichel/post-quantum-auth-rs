@@ -55,7 +55,7 @@ let ac = AccessControl::builder()
         <li><code>invitation</code>: <code>read</code>, <code>create</code>, <code>cancel</code>.</li>
         <li><code>role</code> and <code>api_key</code>: <code>create</code>, <code>read</code>, <code>update</code>, <code>delete</code>.</li>
       </ul></li>
-    <li>The resources for admin have the actions of the admin route table: <code>user</code>, <code>session</code>, and <code>organization</code> with <code>restore</code> and <code>purge</code>. If an application puts the two lists in one builder, <code>build</code> gives an error, because <code>organization</code> then has two definitions.</li>
+    <li>The resources for admin have the actions of the admin route table: <code>user</code>, <code>session</code>, and <code>organization</code> with <code>restore</code> and <code>purge</code>. The list also has <code>oauth_client</code> and <code>oauth_resource</code> for the provider (<a href="oauth-provider.html#OAP-11">OAP-11</a>). If an application puts the two lists in one builder, <code>build</code> gives an error, because <code>organization</code> then has two definitions.</li>
     <li>In the rules of one role, <code>except</code> always wins over <code>all</code> and <code>allow</code>. The sequence of the rules has no effect. A different role can still give the permission.</li>
     <li>A check with an unknown role name gives no permission. To grant an unknown role is an error.</li>
   </ul>

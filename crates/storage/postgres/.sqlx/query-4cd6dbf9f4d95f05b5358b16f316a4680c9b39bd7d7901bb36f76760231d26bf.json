@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes the resources of a client, one row for each resource of the array (OAP-11). The batch\n-- locks the resources first.\n-- Parameters: $1 the client, $2 the resources.\nINSERT INTO pqauth_oauth_client_resources (client_id, resource_id)\nSELECT $1, resource_id FROM unnest($2::uuid[]) AS given (resource_id)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4cd6dbf9f4d95f05b5358b16f316a4680c9b39bd7d7901bb36f76760231d26bf"
+}

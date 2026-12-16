@@ -116,6 +116,10 @@ identifiers! {
     OrganizationId;
     /// The identifier of an invitation to an organization (ORG-3).
     InvitationId;
+    /// The identifier of a client of the OAuth provider: the `client_id` (OAP-11).
+    OAuthClientId;
+    /// The identifier of the row of a resource of the OAuth provider (OAP-11).
+    OAuthResourceId;
 }
 
 /// The identifier of a user is the identifier of its principal (STO-20).
@@ -288,6 +292,14 @@ mod tests {
     fn org_1_an_organization_identifier_is_an_identifier_with_a_text_form() {
         assert_text_round_trip(0x5EED_6001, OrganizationId::new);
         assert_json_round_trip(0x5EED_6002, OrganizationId::new);
+    }
+
+    #[test]
+    fn oap_11_the_identifiers_of_a_client_and_a_resource_have_a_text_form() {
+        assert_text_round_trip(0x5EED_7001, OAuthClientId::new);
+        assert_json_round_trip(0x5EED_7002, OAuthClientId::new);
+        assert_text_round_trip(0x5EED_7003, OAuthResourceId::new);
+        assert_json_round_trip(0x5EED_7004, OAuthResourceId::new);
     }
 
     #[test]

@@ -11,10 +11,10 @@ use pqauth_core::{AuthError, ConfigProblem, Cx, ErrorCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::api::{MINT, REGISTER, SIGN};
+use crate::api::{ISSUER, MINT, REGISTER, SIGN};
 use crate::config::TokensConfig;
 use crate::issue::{
-    CreateToken, GetKeySet, GetWellKnownKeySet, create_token, key_set, mint, sign_claims,
+    CreateToken, GetKeySet, GetWellKnownKeySet, create_token, issuer, key_set, mint, sign_claims,
 };
 use crate::keys::Keys;
 use crate::store::TokenStore;
@@ -129,6 +129,7 @@ impl Feature for TokensFeature {
                 // No route has these operations. Only the server-side functions call them.
                 MINT if cx.is_system() => plain(&mint(cx, keys, decode(input)?).await?),
                 SIGN if cx.is_system() => plain(&sign_claims(cx, keys, decode(input)?).await?),
+                ISSUER if cx.is_system() => plain(&issuer(cx.auth(), &keys.config)),
                 REGISTER if cx.is_system() => {
                     let name: String = decode(input)?;
                     plain(&keys.register(cx, &name).await?.kid)

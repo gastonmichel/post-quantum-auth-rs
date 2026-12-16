@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes a resource (OAP-11). The cascade deletes its scopes and its link to each client\n-- (STO-14).\n-- Parameters: $1 the resource.\nDELETE FROM pqauth_oauth_resources WHERE id = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "de9874e16f2b89ca0eb5d61851712c51f2ec10dbfb2e423dc10811178f30593b"
+}

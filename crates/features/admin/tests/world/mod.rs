@@ -639,6 +639,11 @@ impl Browser {
         self.cookies.insert(name.to_owned(), value.to_owned());
     }
 
+    /// Gives the value of the cookie `name`.
+    pub fn cookie(&self, name: &str) -> String {
+        self.cookies[name].clone()
+    }
+
     /// Gives `true` if the session of the browser operates.
     pub fn is_signed_in(&mut self, world: &World) -> bool {
         let answer = self.get(world, "/v1/session");

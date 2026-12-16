@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds a resource with its scopes (OAP-11, STO-15). Each row has one scope.\n-- Parameters: ? the resource.\nSELECT\n    r.id, r.identifier, r.name, r.token_format, r.token_lifetime, r.created_at, r.updated_at,\n    s.scope AS \"scope?\"\nFROM pqauth_oauth_resources AS r\nLEFT JOIN pqauth_oauth_resource_scopes AS s ON s.resource_id = r.id\nWHERE r.id = ?\nORDER BY s.scope\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_resources",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "identifier",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_resources",
+            "name": "identifier"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_resources",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "token_format",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_resources",
+            "name": "token_format"
+          }
+        }
+      },
+      {
+        "name": "token_lifetime",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_resources",
+            "name": "token_lifetime"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_resources",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_resources",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "name": "scope?",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_resource_scopes",
+            "name": "scope"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "953d440af820391cdfc756b9a423a180cb05420cf36aa12e6be6bd8b72b94394"
+}

@@ -1,0 +1,410 @@
+//! The inputs and the outputs of the routes (OAP-11, API-2, API-8).
+
+use core::fmt;
+
+use pqauth_core::describe::{Describe, Schema};
+use pqauth_core::described;
+use pqauth_types::{OAuthClientId, OAuthResourceId, Secret, Timestamp};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::store::{
+    ClientAuthMethod, ConsentPolicy, GrantType, StoredClient, StoredResource, SubjectType,
+    TokenFormat,
+};
+
+/// A field of a change that the client can omit. The value cannot be null.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Given<T>(pub Option<T>);
+
+impl<T> Default for Given<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Given<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        T::deserialize(deserializer).map(|value| Self(Some(value)))
+    }
+}
+
+impl<T: Describe> Describe for Given<T> {
+    fn describe() -> Schema {
+        T::describe()
+    }
+}
+
+/// A field of a change that the client can omit, set or clear. The value null clears the
+/// field (API-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Change<T> {
+    /// The client omitted the field. The value stays.
+    #[default]
+    Keep,
+    /// The client sent null.
+    Clear,
+    /// The client sent a value.
+    Set(T),
+}
+
+impl<T> Change<T> {
+    /// Gives `true` if the value stays.
+    pub fn is_keep(&self) -> bool {
+        matches!(self, Self::Keep)
+    }
+}
+
+impl<T> From<Option<T>> for Change<T> {
+    fn from(value: Option<T>) -> Self {
+        value.map_or(Self::Clear, Self::Set)
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Change<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Option::deserialize(deserializer).map(Self::from)
+    }
+}
+
+/// The form of [`Change::Keep`] is null. Thus an output must omit the field for this value.
+impl<T: Serialize> Serialize for Change<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Keep | Self::Clear => serializer.serialize_none(),
+            Self::Set(value) => serializer.serialize_some(value),
+        }
+    }
+}
+
+impl<T: Describe> Describe for Change<T> {
+    fn describe() -> Schema {
+        Schema::Optional(Box::new(T::describe()))
+    }
+}
+
+/// The text of `limit` in the query string (API-8). The operation parses it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Limit(pub String);
+
+impl Describe for Limit {
+    fn describe() -> Schema {
+        Schema::Integer
+    }
+}
+
+/// The secret of a client. Its `Debug` form does not show the text (POL-8).
+pub struct ClientSecret(pub Secret<String>);
+
+impl fmt::Debug for ClientSecret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[REDACTED]")
+    }
+}
+
+impl Serialize for ClientSecret {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.0.expose_secret())
+    }
+}
+
+impl<'de> Deserialize<'de> for ClientSecret {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(|text| Self(Secret::new(text)))
+    }
+}
+
+impl Describe for ClientSecret {
+    fn describe() -> Schema {
+        Schema::String
+    }
+}
+
+described! {
+    /// The query of the two lists (API-8).
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct ListInput {
+        /// The maximum count of items: 1 to 200. The default is 50.
+        #[serde(default)]
+        pub limit: Option<Limit>,
+        /// The `next_cursor` of the page before.
+        #[serde(default)]
+        pub cursor: Option<String>,
+    }
+}
+
+described! {
+    /// The path of one client or of one resource.
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct IdInput {
+        /// The identifier in the path.
+        pub id: String,
+    }
+}
+
+described! {
+    /// The input of `POST /v1/oauth/clients` (OAP-11).
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct CreateClientInput {
+        /// The name: 1 to 100 characters.
+        pub name: String,
+        /// `none` for a public client, or `client_secret_basic` or `client_secret_post`.
+        pub token_endpoint_auth_method: String,
+        /// One or more of `authorization_code`, `refresh_token` and `client_credentials`.
+        pub grant_types: Vec<String>,
+        /// The redirect URIs: a maximum of 20.
+        #[serde(default)]
+        pub redirect_uris: Vec<String>,
+        /// The post-logout URIs: a maximum of 20.
+        #[serde(default)]
+        pub post_logout_redirect_uris: Vec<String>,
+        /// The scopes that the client can request: a maximum of 100.
+        #[serde(default)]
+        pub scopes: Vec<String>,
+        /// The `id` of each resource that the client can request: a maximum of 100.
+        #[serde(default)]
+        pub resources: Vec<String>,
+        /// `required` or `first_party`. The default is `required`.
+        #[serde(default)]
+        pub consent_policy: Option<String>,
+        /// `public` or `pairwise`. The default is `public`. No change is possible later.
+        #[serde(default)]
+        pub subject_type: Option<String>,
+        /// `jwt` or `opaque`. Without it, the format of the resource applies.
+        #[serde(default)]
+        pub token_format: Option<String>,
+        /// The life of an access token in seconds. Without it, the life of the resource applies.
+        #[serde(default)]
+        pub token_lifetime: Option<u64>,
+    }
+}
+
+described! {
+    /// The input of `PATCH /v1/oauth/clients/{id}` (OAP-11). A field that is not in the input
+    /// does not change. A list replaces the full list.
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct ChangeClientInput {
+        /// The identifier of the client.
+        pub id: String,
+        /// The new name: 1 to 100 characters.
+        #[serde(default)]
+        pub name: Given<String>,
+        /// The other secret method. A public client cannot become confidential, and a
+        /// confidential client cannot become public.
+        #[serde(default)]
+        pub token_endpoint_auth_method: Given<String>,
+        /// The new grants.
+        #[serde(default)]
+        pub grant_types: Given<Vec<String>>,
+        /// The new redirect URIs.
+        #[serde(default)]
+        pub redirect_uris: Given<Vec<String>>,
+        /// The new post-logout URIs.
+        #[serde(default)]
+        pub post_logout_redirect_uris: Given<Vec<String>>,
+        /// The new scopes.
+        #[serde(default)]
+        pub scopes: Given<Vec<String>>,
+        /// The `id` of each new resource.
+        #[serde(default)]
+        pub resources: Given<Vec<String>>,
+        /// `required` or `first_party`.
+        #[serde(default)]
+        pub consent_policy: Given<String>,
+        /// The subject type of the client. A different value is an error.
+        #[serde(default)]
+        pub subject_type: Given<String>,
+        /// `jwt` or `opaque`. Null removes the format.
+        #[serde(default)]
+        pub token_format: Change<String>,
+        /// The life of an access token in seconds. Null removes the life.
+        #[serde(default)]
+        pub token_lifetime: Change<u64>,
+    }
+}
+
+described! {
+    /// A client in a response (OAP-11). It never has the secret.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct ClientOutput {
+        /// The identifier.
+        pub client_id: OAuthClientId,
+        /// The name.
+        pub name: String,
+        /// `none` for a public client, or one of the two secret methods.
+        pub token_endpoint_auth_method: ClientAuthMethod,
+        /// The grants.
+        pub grant_types: Vec<GrantType>,
+        /// The redirect URIs.
+        pub redirect_uris: Vec<String>,
+        /// The post-logout URIs.
+        pub post_logout_redirect_uris: Vec<String>,
+        /// The scopes that the client can request.
+        pub scopes: Vec<String>,
+        /// The `id` of each resource that the client can request.
+        pub resources: Vec<OAuthResourceId>,
+        /// `required` or `first_party`.
+        pub consent_policy: ConsentPolicy,
+        /// `public` or `pairwise`.
+        pub subject_type: SubjectType,
+        /// The format of an access token, if the client has one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub token_format: Option<TokenFormat>,
+        /// The life of an access token in seconds, if the client has one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub token_lifetime: Option<u64>,
+        /// The time of creation.
+        pub created_at: Timestamp,
+        /// The time of the last change or of the last rotation of the secret.
+        pub updated_at: Timestamp,
+    }
+}
+
+impl From<StoredClient> for ClientOutput {
+    fn from(client: StoredClient) -> Self {
+        Self {
+            client_id: client.id,
+            name: client.name,
+            token_endpoint_auth_method: client.auth_method,
+            grant_types: client.grants.types(),
+            redirect_uris: client.redirect_uris,
+            post_logout_redirect_uris: client.post_logout_redirect_uris,
+            scopes: client.scopes,
+            resources: client.resources,
+            consent_policy: client.consent_policy,
+            subject_type: client.subject_type,
+            token_format: client.token_format,
+            token_lifetime: client.token_lifetime.map(u64::from),
+            created_at: client.created_at,
+            updated_at: client.updated_at,
+        }
+    }
+}
+
+described! {
+    /// The output of the creation of a client (OAP-11).
+    #[derive(Debug, Serialize, Deserialize)]
+    pub struct CreatedClient {
+        /// The client.
+        pub client: ClientOutput,
+        /// The secret of a confidential client. The server shows it only in this response.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub client_secret: Option<ClientSecret>,
+    }
+}
+
+described! {
+    /// The output of the rotation of a secret (OAP-11).
+    #[derive(Debug, Serialize, Deserialize)]
+    pub struct RotatedSecret {
+        /// The new secret. The server shows it only in this response.
+        pub client_secret: ClientSecret,
+    }
+}
+
+described! {
+    /// One page of the clients (API-8).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct ClientList {
+        /// The clients, from the oldest to the newest.
+        pub clients: Vec<ClientOutput>,
+        /// The cursor of the next page. It is absent on the last page.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub next_cursor: Option<String>,
+    }
+}
+
+described! {
+    /// The input of `POST /v1/admin/oauth/resources` (OAP-11).
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct CreateResourceInput {
+        /// The identifier: an absolute `https` URI (RFC 8707). No change is possible later.
+        pub identifier: String,
+        /// The name: 1 to 100 characters.
+        pub name: String,
+        /// The scopes that the resource defines: a maximum of 100.
+        #[serde(default)]
+        pub scopes: Vec<String>,
+        /// `jwt` or `opaque`. The default is `jwt`.
+        #[serde(default)]
+        pub token_format: Option<String>,
+        /// The life of an access token in seconds. Without it, the default life applies.
+        #[serde(default)]
+        pub token_lifetime: Option<u64>,
+    }
+}
+
+described! {
+    /// The input of `PATCH /v1/admin/oauth/resources/{id}` (OAP-11). A field that is not in the
+    /// input does not change. A list replaces the full list.
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct ChangeResourceInput {
+        /// The identifier of the row in the path.
+        pub id: String,
+        /// The identifier of the resource. A different value is an error.
+        #[serde(default)]
+        pub identifier: Given<String>,
+        /// The new name: 1 to 100 characters.
+        #[serde(default)]
+        pub name: Given<String>,
+        /// The new scopes.
+        #[serde(default)]
+        pub scopes: Given<Vec<String>>,
+        /// `jwt` or `opaque`.
+        #[serde(default)]
+        pub token_format: Given<String>,
+        /// The life of an access token in seconds. Null removes the life.
+        #[serde(default)]
+        pub token_lifetime: Change<u64>,
+    }
+}
+
+described! {
+    /// A resource in a response (OAP-11).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct ResourceOutput {
+        /// The identifier of the row. The routes and the clients use it.
+        pub id: OAuthResourceId,
+        /// The identifier of the resource. An access token has it as the audience.
+        pub identifier: String,
+        /// The name.
+        pub name: String,
+        /// The scopes that the resource defines.
+        pub scopes: Vec<String>,
+        /// `jwt` or `opaque`.
+        pub token_format: TokenFormat,
+        /// The life of an access token in seconds, if the resource has one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub token_lifetime: Option<u64>,
+        /// The time of creation.
+        pub created_at: Timestamp,
+        /// The time of the last change.
+        pub updated_at: Timestamp,
+    }
+}
+
+impl From<StoredResource> for ResourceOutput {
+    fn from(resource: StoredResource) -> Self {
+        Self {
+            id: resource.id,
+            identifier: resource.identifier,
+            name: resource.name,
+            scopes: resource.scopes,
+            token_format: resource.token_format,
+            token_lifetime: resource.token_lifetime.map(u64::from),
+            created_at: resource.created_at,
+            updated_at: resource.updated_at,
+        }
+    }
+}
+
+described! {
+    /// One page of the resources (API-8).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct ResourceList {
+        /// The resources, from the oldest to the newest.
+        pub resources: Vec<ResourceOutput>,
+        /// The cursor of the next page. It is absent on the last page.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub next_cursor: Option<String>,
+    }
+}
