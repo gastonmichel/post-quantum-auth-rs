@@ -435,6 +435,14 @@ impl Hooked {
 }
 
 impl CredentialStore for Hooked {
+    fn cancel_email_change(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.inner.cancel_email_change(user, now)
+    }
+
     fn find_newest_pending_sign_up<'a>(
         &'a self,
         email: &'a Email,

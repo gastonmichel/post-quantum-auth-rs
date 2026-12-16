@@ -142,6 +142,7 @@ pqauth_testkit::credential_conformance! { harness;
     #[test] fn crd_6_create_email_change_then_find_gives_the_change_from_each_link;
     #[test] fn crd_6_answer_email_change_applies_the_change_after_both_links;
     #[test] fn crd_6_answer_email_change_with_a_taken_address_writes_no_row;
+    #[test] fn crd_6_cancel_email_change_ends_the_two_links_of_the_user_only;
     #[test] fn crd_6_answer_email_change_ends_each_open_reset_link_of_the_user;
     #[test] fn crd_6_answer_email_change_marks_each_sign_in_challenge_of_the_user;
     #[test] fn crd_6_answer_email_change_ends_each_open_verification_link_of_the_user;

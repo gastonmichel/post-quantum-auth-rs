@@ -160,6 +160,14 @@ fn crd_1_sign_up_with_two_at_signs_or_a_space_gives_validation_failed() {
 struct LosesTheRace(pqauth_testkit::MemoryStore);
 
 impl CredentialStore for LosesTheRace {
+    fn cancel_email_change(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.0.cancel_email_change(user, now)
+    }
+
     fn find_newest_pending_sign_up<'a>(
         &'a self,
         email: &'a Email,

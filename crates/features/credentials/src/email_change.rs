@@ -1,5 +1,5 @@
-//! The email change: `POST /v1/email/change` and `POST /v1/email/change/confirm` (CRD-6,
-//! API-6, SES-6).
+//! The email change: `POST /v1/email/change`, `DELETE /v1/email/change` and
+//! `POST /v1/email/change/confirm` (CRD-6, API-6, SES-6).
 
 use core::time::Duration;
 
@@ -47,6 +47,16 @@ impl Operation for ConfirmEmailChange {
     const ID: OperationId = OperationId::new("credentials.confirm_email_change");
     type Input = ConfirmEmailChangeInput;
     type Output = ConfirmEmailChangeOutput;
+}
+
+/// The cancel of a pending email change (CRD-6).
+#[derive(Debug)]
+pub struct CancelEmailChange;
+
+impl Operation for CancelEmailChange {
+    const ID: OperationId = OperationId::new("credentials.cancel_email_change");
+    type Input = ();
+    type Output = ();
 }
 
 pqauth_core::described! {
@@ -215,6 +225,26 @@ pub async fn request_email_change(
         send_mail(cx, OutboundEmail::EmailChangeApprove(message))?;
     }
     Ok(reply)
+}
+
+/// Cancels the pending email change of the user of the session (CRD-6).
+///
+/// The two links of the change then give `invalid_token`. With no pending change, the reply is
+/// the same.
+///
+/// # Errors
+///
+/// Returns `unauthenticated` with no session, or an internal error.
+pub async fn cancel_email_change(
+    cx: &Cx<'_>,
+    store: &dyn CredentialStore,
+) -> Result<Reply<()>, AuthError> {
+    let Some(resolved) = cx.session() else {
+        return Err(AuthError::new(ErrorCode::Unauthenticated));
+    };
+    let now = now(cx.auth())?;
+    store.cancel_email_change(resolved.user.id, now).await?;
+    Ok(Reply::new(()))
 }
 
 /// Makes a challenge of `user` with the purpose `purpose` for the link token `token`.

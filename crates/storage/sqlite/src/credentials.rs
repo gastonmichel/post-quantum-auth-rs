@@ -25,6 +25,26 @@ use crate::store::SqliteStore;
 use crate::users::{insert_user, write_user_email};
 
 impl CredentialStore for SqliteStore {
+    fn cancel_email_change(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        Box::pin(async move {
+            // One batch (CRD-6, STO-3): delete the pending change, then end its links. An error
+            // drops the transaction, and no row changes.
+            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
+            delete_email_change(&mut *transaction, user).await?;
+            for purpose in [
+                ChallengePurpose::EmailChangeVerify,
+                ChallengePurpose::EmailChangeApprove,
+            ] {
+                expire_user_challenges(&mut *transaction, user, purpose, now).await?;
+            }
+            transaction.commit().await.map_err(|e| store_error(&e))
+        })
+    }
+
     fn find_user_by_email<'a>(
         &'a self,
         email: &'a Email,

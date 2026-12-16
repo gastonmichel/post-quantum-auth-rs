@@ -18,7 +18,8 @@ use serde::de::DeserializeOwned;
 use crate::change::{ChangePassword, SetPassword, change_password, set_password};
 use crate::config::CredentialsConfig;
 use crate::email_change::{
-    ConfirmEmailChange, RequestEmailChange, confirm_email_change, request_email_change,
+    CancelEmailChange, ConfirmEmailChange, RequestEmailChange, cancel_email_change,
+    confirm_email_change, request_email_change,
 };
 use crate::links::AdministratorLinks;
 use crate::reset::{
@@ -48,7 +49,7 @@ impl Credentials {
     }
 }
 
-static ROUTES: [Route; 11] = [
+static ROUTES: [Route; 12] = [
     Route {
         method: Method::Post,
         path: "/v1/sign-up/password",
@@ -250,6 +251,21 @@ static ROUTES: [Route; 11] = [
         },
     },
     Route {
+        method: Method::Delete,
+        path: "/v1/email/change",
+        operation: CancelEmailChange::ID,
+        input: InputSource::None,
+        requires: Requirement::Session,
+        rate_class: RateClass::Default,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<CancelEmailChange>(
+                "Cancels the pending email change. Its two links then stop.",
+                &[ErrorCode::Unauthenticated],
+            )
+        },
+    },
+    Route {
         method: Method::Post,
         path: "/v1/email/change/confirm",
         operation: ConfirmEmailChange::ID,
@@ -359,6 +375,7 @@ impl Feature for Credentials {
                         request_email_change(cx, &self.config, store, &decode(input)?).await?;
                     encode(reply)
                 }
+                CancelEmailChange::ID => encode(cancel_email_change(cx, store).await?),
                 ConfirmEmailChange::ID => {
                     encode(confirm_email_change(cx, store, &decode(input)?).await?)
                 }

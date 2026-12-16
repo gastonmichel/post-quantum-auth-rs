@@ -800,6 +800,18 @@ impl UserStore for MemoryStore {
 }
 
 impl CredentialStore for MemoryStore {
+    fn cancel_email_change(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        let mut state = self.lock();
+        state.email_changes.remove(&user);
+        expire_user_challenges(&mut state, user, ChallengePurpose::EmailChangeVerify, now);
+        expire_user_challenges(&mut state, user, ChallengePurpose::EmailChangeApprove, now);
+        ready(Ok(()))
+    }
+
     fn find_newest_pending_sign_up<'a>(
         &'a self,
         email: &'a Email,

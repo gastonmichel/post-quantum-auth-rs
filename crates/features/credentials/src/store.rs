@@ -348,6 +348,16 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         digest: &'a TokenDigest,
     ) -> BoxFuture<'a, Result<Option<(Challenge, PendingEmailChange)>, StoreError>>;
 
+    /// Cancels the pending email change of `user` at `now` (CRD-6). One batch (STO-3).
+    ///
+    /// The batch deletes the pending change, and it ends each open challenge of its two links.
+    /// Thus no link finds the change. With no pending change, the batch deletes no row.
+    fn cancel_email_change(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>>;
+
     /// Answers the link `challenge` of the pending email change of the user `user` (CRD-6,
     /// SES-6). One batch (STO-3).
     ///

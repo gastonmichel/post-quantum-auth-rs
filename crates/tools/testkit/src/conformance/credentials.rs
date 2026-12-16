@@ -1772,3 +1772,38 @@ pub async fn crd_4_find_newest_pending_sign_up_gives_the_row_of_the_last_replace
     assert_same_challenge(&challenge, &expected);
     assert_same_sign_up(&pending, &sign_up("Ada@Example.com", 3));
 }
+
+/// CRD-6: a cancel deletes the pending change and ends its two links. The change of a different
+/// user stays. A cancel with no pending change is not an error.
+pub async fn crd_6_cancel_email_change_ends_the_two_links_of_the_user_only<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = fixtures::given_user(store, 1).await;
+    let bob = fixtures::given_user(store, 2).await;
+    fixtures::given_session(store, 1, ada.id).await;
+    let (pending, links) = email_change(ada.id, "ada.new@example.com", true);
+    store
+        .create_email_change(&pending, &links[0], links.get(1))
+        .await
+        .unwrap();
+    assert_eq!(store.cancel_email_change(bob.id, at(5)).await, Ok(()));
+    let found = store.find_email_change(&digest(11)).await.unwrap();
+    assert!(found.is_some());
+    assert_eq!(store.cancel_email_change(ada.id, at(5)).await, Ok(()));
+    for (n, link) in [(11, &links[0]), (12, &links[1])] {
+        let found = store.find_email_change(&digest(n)).await.unwrap();
+        assert!(found.is_none());
+        assert_eq!(
+            store.answer_email_change(ada.id, link.id, at(6)).await,
+            Ok(EmailChangeStep::Replaced)
+        );
+        // The challenge is at its end also for a caller that does not read the change.
+        assert_eq!(store.claim_challenge(link.id, at(6)).await, Ok(false));
+    }
+    assert_eq!(store.cancel_email_change(ada.id, at(7)).await, Ok(()));
+    let user = store.find_user(ada.id).await.unwrap().unwrap();
+    assert_eq!(user.email, ada.email);
+}
