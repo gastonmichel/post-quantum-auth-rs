@@ -64,6 +64,8 @@
           # Workers runtime (workerd and miniflare).
           testTools = [
             pkgs.nodejs
+            # The compiler examines the types of the TypeScript client (API-11, QA-13).
+            pkgs.typescript
             pkgs.go
             pkgs.sqlx-cli
             pkgs.wrangler
