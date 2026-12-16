@@ -136,6 +136,7 @@ mod authorize;
 mod clients;
 mod config;
 mod consents;
+mod discovery;
 mod feature;
 mod flow;
 mod grants;
@@ -164,14 +165,16 @@ pub use feature::{
     Authorize, AuthorizeForm, ChangeClient, ChangeResource, ContinueRequest, CreateClient,
     CreateResource, DecideRequest, DeleteClient, DeleteConsent, DeleteResource, GetClient,
     GetRequest, GetResource, Introspect, ListClients, ListConsents, ListResources,
-    OAuthProviderFeature, Revoke, RotateClientSecret, Token, UserInfo, UserInfoForm,
+    OAuthProviderFeature, OpenIdConfiguration, Revoke, RootServerMetadata, RotateClientSecret,
+    ServerMetadata, Token, UserInfo, UserInfoForm,
 };
 pub use store::{ClientAuthMethod, ConsentPolicy, GrantType, SubjectType, TokenFormat};
 pub use types::{
     AuthorizeInput, Change, ChangeClientInput, ChangeResourceInput, ClientList, ClientOutput,
     ClientSecret, ConsentList, ConsentOutput, CreateClientInput, CreateResourceInput,
     CreatedClient, DecisionInput, Given, IdInput, InteractionOutput, InteractionStatus, Limit,
-    ListInput, OAuthIntrospectionOutput, OAuthRevocationOutput, OAuthTokenInput, OAuthTokenOutput,
-    OAuthTokenReference, OAuthUserInfoInput, OAuthUserInfoOutput, Param, RedirectUrl,
-    RequestOutput, ResourceList, ResourceOutput, RotatedSecret,
+    ListInput, OAuthIntrospectionOutput, OAuthMetadataInput, OAuthMetadataOutput,
+    OAuthRevocationOutput, OAuthTokenInput, OAuthTokenOutput, OAuthTokenReference,
+    OAuthUserInfoInput, OAuthUserInfoOutput, Param, RedirectUrl, RequestOutput, ResourceList,
+    ResourceOutput, RotatedSecret,
 };

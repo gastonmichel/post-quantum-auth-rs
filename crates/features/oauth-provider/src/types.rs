@@ -817,3 +817,65 @@ described! {
     #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
     pub struct OAuthRevocationOutput {}
 }
+
+described! {
+    /// The end of the path of the metadata at the root of the host (RFC 8414, OAP-13).
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct OAuthMetadataInput {
+        /// The path of the issuer, with no slash at its start.
+        pub issuer: String,
+    }
+}
+
+described! {
+    /// The metadata of the server (RFC 8414, `OpenID` Connect Discovery 1.0, OAP-13).
+    // Each flag is a member of the standard.
+    #[allow(clippy::struct_excessive_bools)]
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct OAuthMetadataOutput {
+        /// The issuer: the base URL and the mount point.
+        pub issuer: String,
+        /// The URL of the authorization endpoint.
+        pub authorization_endpoint: String,
+        /// The URL of the token endpoint.
+        pub token_endpoint: String,
+        /// The URL of the userinfo endpoint.
+        pub userinfo_endpoint: String,
+        /// The URL of the key set.
+        pub jwks_uri: String,
+        /// The URL of the introspection endpoint.
+        pub introspection_endpoint: String,
+        /// The URL of the revocation endpoint.
+        pub revocation_endpoint: String,
+        /// The values of `response_type`.
+        pub response_types_supported: Vec<String>,
+        /// The values of `response_mode`.
+        pub response_modes_supported: Vec<String>,
+        /// The grants of the token endpoint.
+        pub grant_types_supported: Vec<String>,
+        /// The methods of PKCE.
+        pub code_challenge_methods_supported: Vec<String>,
+        /// The subject types. `pairwise` is only there with a `subject_key_version`.
+        pub subject_types_supported: Vec<String>,
+        /// The algorithms of the ID token.
+        pub id_token_signing_alg_values_supported: Vec<String>,
+        /// The client authentication of the token endpoint.
+        pub token_endpoint_auth_methods_supported: Vec<String>,
+        /// The client authentication of the introspection endpoint.
+        pub introspection_endpoint_auth_methods_supported: Vec<String>,
+        /// The client authentication of the revocation endpoint.
+        pub revocation_endpoint_auth_methods_supported: Vec<String>,
+        /// The scopes of the provider. The scopes of a resource are not here.
+        pub scopes_supported: Vec<String>,
+        /// The claims of the ID token and of userinfo.
+        pub claims_supported: Vec<String>,
+        /// `true`: the authorization response has `iss` (RFC 9207).
+        pub authorization_response_iss_parameter_supported: bool,
+        /// `false`: the server ignores the parameter `claims`.
+        pub claims_parameter_supported: bool,
+        /// `false`: the server refuses the parameter `request`.
+        pub request_parameter_supported: bool,
+        /// `false`: the server refuses the parameter `request_uri`.
+        pub request_uri_parameter_supported: bool,
+    }
+}

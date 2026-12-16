@@ -81,6 +81,14 @@ pub fn document<'a>(routes: impl IntoIterator<Item = &'a Route>) -> Result<Strin
     Ok(text(&doc))
 }
 
+/// Gives the names of the parameters in a path pattern.
+fn path_names(path: &'static str) -> Vec<&'static str> {
+    let name = |part: &'static str| part.strip_prefix('{')?.strip_suffix('}');
+    let names = path.split('/').filter_map(name);
+    // `{*name}` takes the rest of the path.
+    names.map(|name| name.trim_start_matches('*')).collect()
+}
+
 /// Makes the operation object of `route`. It adds each named object to `schemas`.
 fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Result<Value, OpenApiError> {
     let doc = (route.describe)();
@@ -104,12 +112,7 @@ fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Result<Value, O
     };
     operation.insert("security".into(), security);
     operation.insert("x-pqauth-requires".into(), requires.into());
-    let in_path: Vec<&str> = route
-        .path
-        .split('/')
-        .filter_map(|part| part.strip_prefix('{')?.strip_suffix('}'))
-        .map(|name| name.trim_start_matches('*'))
-        .collect();
+    let in_path = path_names(route.path);
     let mut parameters: Vec<Value> = in_path
         .iter()
         .map(|name| json!({ "name": name, "in": "path", "required": true, "schema": { "type": "string" } }))
