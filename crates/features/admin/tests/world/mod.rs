@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 use http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE};
 use http::{Method, Request, Response};
+use pqauth_access::RoleBuilder;
 use pqauth_admin::store::{AdminStore as _, StoredBan, StoredUser, Target, Written};
 use pqauth_admin::{AccessControl, AdminConfig, AdminFeature};
 use pqauth_api_keys::{ApiKeysConfig, ApiKeysFeature, PermissionSet};
@@ -57,7 +58,7 @@ pub const REASON: &str = "a private note about spam";
 pub fn roles() -> AccessControl {
     AccessControl::builder()
         .resources(pqauth_admin::ADMIN_RESOURCES)
-        .role("admin", |r| r.all())
+        .role("admin", RoleBuilder::all)
         .role("support", |r| {
             r.allow("user", ["list", "get", "update", "ban", "set_role"])
         })

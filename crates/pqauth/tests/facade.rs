@@ -22,7 +22,8 @@ use std::sync::Arc;
     feature = "oauth-client",
     feature = "tokens",
     feature = "api-keys",
-    feature = "organizations"
+    feature = "organizations",
+    feature = "admin"
 ))]
 use pqauth::prelude::*;
 use pqauth::{AuthBuilder, BaseUrl, ConfigProblem, WithStore};
@@ -515,4 +516,70 @@ fn ws_3_the_organizations_feature_adds_its_sql_to_the_postgres_store() {
 fn ws_3_the_organizations_feature_adds_its_sql_to_the_sqlite_store() {
     let migrations = pqauth::store::sqlite::MIGRATIONS;
     assert!(migrations.iter().any(|m| m.namespace == "organizations"));
+}
+
+/// Adds the admin feature to `builder`. The function compiles only if the store `T` implements
+/// the repository trait of the feature (STO-2).
+#[cfg(feature = "admin")]
+fn with_admin<T>(
+    builder: AuthBuilder<BaseUrl, WithStore<T>>,
+) -> Result<pqauth::Auth, pqauth::ConfigError>
+where
+    T: pqauth::Store + pqauth::admin::store::AdminStore + Clone,
+{
+    builder.admin(pqauth::admin::AdminConfig::default()).build()
+}
+
+#[cfg(feature = "admin")]
+#[test]
+fn ws_3_arc_5_an_application_with_only_the_admin_feature_has_no_sign_in_method() {
+    let ports = TestPorts::new();
+    let error = with_admin(configured!(pqauth::Auth::builder(), ports))
+        .err()
+        .unwrap();
+    assert!(
+        error.problems().contains(&ConfigProblem::NoSignInMethod {
+            features: &["credentials", "passwordless", "oauth-client"]
+        }),
+        "{error:?}"
+    );
+    // Compile tests: the SQL of the feature is in each enabled store crate (WS-3).
+    #[cfg(feature = "postgres")]
+    let _ = with_admin::<pqauth::store::postgres::PgStore>;
+    #[cfg(feature = "sqlite")]
+    let _ = with_admin::<pqauth::store::sqlite::SqliteStore>;
+}
+
+#[cfg(all(feature = "credentials", feature = "two-factor", feature = "admin"))]
+#[test]
+fn ws_3_adm_1_the_admin_feature_builds_with_a_sign_in_method_and_a_second_factor() {
+    let ports = TestPorts::new();
+    let builder = configured!(pqauth::Auth::builder(), ports)
+        .no_breach_check()
+        .credentials(pqauth::credentials::CredentialsConfig::default())
+        .two_factor(pqauth::two_factor::TwoFactorConfig::default());
+    let auth = with_admin(builder).unwrap();
+    for path in [
+        "/v1/admin/users",
+        "/v1/admin/users/count",
+        "/v1/admin/users/{id}",
+        "/v1/admin/users/{id}/roles",
+        "/v1/admin/users/{id}/ban",
+    ] {
+        assert!(auth.routes().any(|r| r.path == path), "{path}");
+    }
+}
+
+#[cfg(all(feature = "postgres", feature = "admin"))]
+#[test]
+fn ws_3_the_admin_feature_adds_its_sql_to_the_postgres_store() {
+    let migrations = pqauth::store::postgres::MIGRATIONS;
+    assert!(migrations.iter().any(|m| m.namespace == "admin"));
+}
+
+#[cfg(all(feature = "sqlite", feature = "admin"))]
+#[test]
+fn ws_3_the_admin_feature_adds_its_sql_to_the_sqlite_store() {
+    let migrations = pqauth::store::sqlite::MIGRATIONS;
+    assert!(migrations.iter().any(|m| m.namespace == "admin"));
 }

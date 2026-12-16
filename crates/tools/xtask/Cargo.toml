@@ -15,6 +15,7 @@ pqauth-credentials.workspace = true
 pqauth-oauth-client.workspace = true
 pqauth-organizations.workspace = true
 pqauth-tokens.workspace = true
+pqauth-admin.workspace = true
 pqauth-api-keys.workspace = true
 pqauth-two-factor.workspace = true
 pqauth-http = { path = "../../kernel/http" }

@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+pqauth-admin = { workspace = true, optional = true }
 pqauth-api-keys = { workspace = true, optional = true }
 pqauth-core.workspace = true
 pqauth-credentials = { workspace = true, optional = true }
@@ -56,6 +57,11 @@ organizations = [
     "dep:pqauth-organizations",
     "pqauth-store-postgres?/organizations",
     "pqauth-store-sqlite?/organizations",
+]
+admin = [
+    "dep:pqauth-admin",
+    "pqauth-store-postgres?/admin",
+    "pqauth-store-sqlite?/admin",
 ]
 # Each store feature adds one store crate (WS-3, STO-2).
 postgres = ["dep:pqauth-store-postgres"]
