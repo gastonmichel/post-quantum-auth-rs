@@ -13,6 +13,7 @@ use core::time::Duration;
 
 use http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, COOKIE, WWW_AUTHENTICATE};
 use http::{Method, Request};
+use pqauth_core::describe::{Describe as _, Schema};
 use pqauth_core::session::{SESSION_COOKIE, SessionStore as _};
 use pqauth_crypto::mac::{self, MacPurpose};
 use pqauth_http::Buffered;
@@ -186,6 +187,43 @@ fn oap_12_a_parameter_that_occurs_two_times_gives_invalid_request() {
     let answer = world.token(&client, &twice);
     assert_eq!(answer.error(), INVALID_REQUEST);
     world.token(&client, &form).ok();
+}
+
+/// The list of the parameters comes from the description of the input. Thus a new parameter is in
+/// this test with no change of the test.
+#[test]
+fn oap_12_each_parameter_that_occurs_two_times_gives_invalid_request_with_each_grant_type() {
+    let world = World::new();
+    let client = world.client();
+    let tokens = world.tokens(&client, OFFLINE);
+    let code = world.new_code(&client, world.user(3, &[]), SCOPES);
+    let Schema::Object { fields, .. } = OAuthTokenInput::describe() else {
+        panic!("the input is an object");
+    };
+    assert!(fields.iter().any(|field| field.name == "scope"));
+    let forms = [
+        code_form(&code),
+        refresh_form(tokens.refresh()),
+        credentials_form(),
+    ];
+    let incorrect = basic(&client.id, "incorrect");
+    for form in &forms {
+        for field in &fields {
+            let twice = form.clone().without(field.name);
+            let twice = twice.add(field.name, "a").add(field.name, "b");
+            let name = format!("{} with {}", field.name, form.0[0].1);
+            let answer = world.token(&client, &twice);
+            assert_eq!(answer.error(), INVALID_REQUEST, "{name}");
+            // The check comes before the authentication of the client.
+            let answer = world.token_with(&twice, Some(&incorrect));
+            assert_eq!(answer.error(), INVALID_REQUEST, "{name}");
+        }
+    }
+    // The code and the refresh token did not change.
+    for form in &forms {
+        world.token(&client, form).ok();
+    }
+    assert_eq!(world.reuse_events().len(), 0);
 }
 
 #[test]

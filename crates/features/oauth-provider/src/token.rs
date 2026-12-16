@@ -83,6 +83,10 @@ impl Service {
         cx: &Cx<'_>,
         input: &OAuthTokenInput,
     ) -> Result<OAuthTokenOutput, AuthError> {
+        // This check comes before the authentication and before the use of a code (OAP-12).
+        if input.has_repeated() {
+            return Err(OAuthError::InvalidRequest.into());
+        }
         let kind = match required(input.grant_type.as_ref())? {
             "authorization_code" => GrantKind::Code,
             "refresh_token" => GrantKind::Refresh,
