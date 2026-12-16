@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use pqauth_core::contracts::Contracts;
+use pqauth_core::deployment::{Capabilities, RoleView};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Effects, Operation, OperationId};
 use pqauth_core::ports::BoxFuture;
@@ -554,6 +555,16 @@ static ROUTES: [Route; 22] = [
 ];
 
 impl Feature for OrganizationsFeature {
+    fn capabilities(&self, document: &mut Capabilities) {
+        let roles = self.service.config.access.roles().into_iter();
+        document
+            .organization_roles
+            .extend(roles.map(|role| RoleView {
+                name: role.name().to_owned(),
+                permissions: role.permissions(),
+            }));
+    }
+
     fn id(&self) -> FeatureId {
         FeatureId::Organizations
     }

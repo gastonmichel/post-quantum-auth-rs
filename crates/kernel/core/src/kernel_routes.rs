@@ -5,7 +5,7 @@
 //! [`sign_in`](crate::sign_in). Each function also examines the requirement
 //! of its route itself.
 
-use crate::deployment::{Health, OpenApiDocument};
+use crate::deployment::{Capabilities, Health, OpenApiDocument};
 use crate::devices::{DenySignInInput, DeviceList};
 use crate::error::ErrorCode;
 use crate::operation::{Operation, OperationId};
@@ -59,6 +59,8 @@ operations! {
     GetHealth = "kernel.get_health", () => Health;
     /// `GET /v1/openapi.json` (API-10).
     GetOpenApi = "kernel.get_openapi", () => OpenApiDocument;
+    /// `GET /v1/config` (API-9).
+    GetCapabilities = "kernel.get_capabilities", () => Capabilities;
 }
 
 const fn route<O: Operation>(
@@ -103,7 +105,7 @@ const VERIFY_ERRORS: &[ErrorCode] = &[
 ];
 
 /// The kernel routes (the HTTP API page). The verify route checks the binding secret itself (API-7).
-pub static KERNEL_ROUTES: [Route; 15] = [
+pub static KERNEL_ROUTES: [Route; 16] = [
     route::<GetSession>(
         Method::Get,
         "/v1/session",
@@ -268,6 +270,19 @@ pub static KERNEL_ROUTES: [Route; 15] = [
         || {
             OperationDoc::of::<GetOpenApi>(
                 "Gives the OpenAPI 3.1 document of the enabled features.",
+                &[],
+            )
+        },
+    ),
+    route::<GetCapabilities>(
+        Method::Get,
+        "/v1/config",
+        InputSource::None,
+        Requirement::Anonymous,
+        RateClass::Default,
+        || {
+            OperationDoc::of::<GetCapabilities>(
+                "Gives the capabilities document, if the application enabled it.",
                 &[],
             )
         },

@@ -107,3 +107,17 @@ fn oac_5_a_verified_address_is_a_first_factor_of_the_feature() {
     let unknown = has_first_factor_outside(&cx, fixtures::user_id(9), FeatureId::OAuthClient);
     assert!(!now_or_never(unknown).unwrap().unwrap());
 }
+
+#[test]
+fn ses_10_the_capabilities_document_shows_a_typed_code() {
+    for (same_device, methods) in [
+        (true, vec!["email_link"]),
+        (false, vec!["email_link", "email_code"]),
+    ] {
+        let mut config = PasswordlessConfig::default();
+        config.same_device = same_device;
+        let document = pqauth_core::deployment::capabilities(&build(config).unwrap());
+        assert_eq!(document.sign_in_methods, methods);
+        assert_eq!(document.relaxed_device_confirmation, !same_device);
+    }
+}

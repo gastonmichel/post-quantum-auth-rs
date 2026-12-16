@@ -1,11 +1,13 @@
 //! The route table and the call of the operation of a route (API-1, API-10).
 
 use pqauth_codec::origin::Origin;
+use pqauth_core::deployment::capabilities;
 use pqauth_core::devices::{DenySignInInput, deny_sign_in, list_devices, revoke_device};
 use pqauth_core::feature::{Feature, RawInput};
 use pqauth_core::kernel_routes::{
-    ChangeUser, DenySignIn, GetSession, GetSignInMethods, GetUser, ListDevices, ListSessions,
-    Reauthenticate, RevokeDevice, RevokeSession, RevokeSessions, SignOut, VerifyChallenge,
+    ChangeUser, DenySignIn, GetCapabilities, GetSession, GetSignInMethods, GetUser, ListDevices,
+    ListSessions, Reauthenticate, RevokeDevice, RevokeSession, RevokeSessions, SignOut,
+    VerifyChallenge,
 };
 use pqauth_core::operation::{Effects, Operation, Reply};
 use pqauth_core::profile::{ChangeUserInput, change_user, get_user, sign_in_methods};
@@ -270,6 +272,7 @@ pub(crate) async fn call(
             let input: DenySignInInput = json(body)?;
             encode(deny_sign_in(cx, id(matched)?, &input).await?)
         }
+        GetCapabilities::ID => encode(Reply::new(capabilities(cx.auth()))),
         GetSignInMethods::ID => encode(sign_in_methods(cx).await?),
         GetUser::ID => encode(get_user(cx).await?),
         ChangeUser::ID => {

@@ -486,6 +486,70 @@
         },
         "type": "object"
       },
+      "Capabilities": {
+        "properties": {
+          "api_version": {
+            "type": "string"
+          },
+          "crypto_suite": {
+            "type": "string"
+          },
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "global_roles": {
+            "items": {
+              "$ref": "#/components/schemas/RoleView"
+            },
+            "type": "array"
+          },
+          "organization_roles": {
+            "items": {
+              "$ref": "#/components/schemas/RoleView"
+            },
+            "type": "array"
+          },
+          "password_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PasswordPolicyView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderView"
+            },
+            "type": "array"
+          },
+          "relaxed_device_confirmation": {
+            "type": "boolean"
+          },
+          "sign_in_methods": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "api_version",
+          "crypto_suite",
+          "features",
+          "sign_in_methods",
+          "providers",
+          "relaxed_device_confirmation",
+          "organization_roles",
+          "global_roles"
+        ],
+        "type": "object"
+      },
       "ChallengeView": {
         "properties": {
           "binding": {
@@ -1812,6 +1876,21 @@
         ],
         "type": "object"
       },
+      "PasswordPolicyView": {
+        "properties": {
+          "max_length": {
+            "type": "integer"
+          },
+          "min_length": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "min_length",
+          "max_length"
+        ],
+        "type": "object"
+      },
       "PermissionsOutput": {
         "properties": {
           "allowed": {
@@ -2333,6 +2412,24 @@
             "type": "boolean"
           }
         },
+        "type": "object"
+      },
+      "RoleView": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "permissions"
+        ],
         "type": "object"
       },
       "RotatedSecret": {
@@ -9724,6 +9821,82 @@
         },
         "security": [],
         "summary": "Answers a pending challenge with a factor.",
+        "x-pqauth-requires": "anonymous"
+      }
+    },
+    "/v1/config": {
+      "get": {
+        "operationId": "kernel.get_capabilities",
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Capabilities"
+                }
+              }
+            },
+            "description": "The operation succeeded."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The origin of the request is not trusted."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        },
+        "security": [],
+        "summary": "Gives the capabilities document, if the application enabled it.",
         "x-pqauth-requires": "anonymous"
       }
     },

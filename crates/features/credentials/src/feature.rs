@@ -5,6 +5,7 @@ use std::sync::Arc;
 use pqauth_core::contracts::{
     Contracts, CredentialLock, FirstFactorStatus, KeyUse, StepUpMethod, StepUpOffer,
 };
+use pqauth_core::deployment::{Capabilities, PasswordPolicyView};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
@@ -256,6 +257,16 @@ static ROUTES: [Route; 10] = [
 ];
 
 impl Feature for Credentials {
+    fn capabilities(&self, document: &mut Capabilities) {
+        // CRD-2: the lengths are in characters.
+        let length = |length: usize| u64::try_from(length).unwrap_or(u64::MAX);
+        document.sign_in_methods.push(String::from("password"));
+        document.password_policy = Some(PasswordPolicyView {
+            min_length: length(self.config.policy.min_length()),
+            max_length: length(crate::policy::MAX_LENGTH),
+        });
+    }
+
     fn id(&self) -> FeatureId {
         FeatureId::Credentials
     }

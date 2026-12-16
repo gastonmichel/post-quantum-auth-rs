@@ -7,6 +7,7 @@ use pqauth_core::contracts::{
     Contracts, CredentialLock, FirstFactorStatus, IdentityUnlink, KeyUse, ProviderView,
     StepUpMethod, StepUpOffer,
 };
+use pqauth_core::deployment::Capabilities;
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
@@ -172,6 +173,17 @@ struct IdentityPath {
 }
 
 impl Feature for OAuthClient {
+    fn capabilities(&self, document: &mut Capabilities) {
+        document.sign_in_methods.push(String::from("oauth"));
+        let providers = self.config.providers.iter();
+        document
+            .providers
+            .extend(providers.map(|provider| ProviderView {
+                id: provider.definition.id.clone().into_owned(),
+                name: provider.definition.name.clone().into_owned(),
+            }));
+    }
+
     fn id(&self) -> FeatureId {
         FeatureId::OAuthClient
     }

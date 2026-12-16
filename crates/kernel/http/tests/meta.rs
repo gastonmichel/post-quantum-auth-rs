@@ -15,8 +15,16 @@ use http::{Method, Request};
 use pqauth_core::AuthBuilder;
 use pqauth_core::BaseUrl;
 use pqauth_core::WithStore;
+use pqauth_core::contracts::{Contracts, ProviderView};
+use pqauth_core::deployment::{Capabilities, PasswordPolicyView, RoleView};
+use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
+use pqauth_core::operation::OperationId;
+use pqauth_core::ports::BoxFuture;
+use pqauth_core::route::Route;
+use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_http::{AuthService, Buffered, ClientAddressSource};
 use pqauth_testkit::{MemoryStore, TestPorts, now_or_never};
+use serde_json::json;
 use world::{Browser, TestFeature, World, json as body, plain, problem, text};
 
 const HEALTH: &str = "/v1/health";
@@ -118,4 +126,77 @@ fn api_10_the_server_gives_the_document_of_the_enabled_features() {
 fn api_10_the_application_can_disable_the_document() {
     let world = world(Builder::no_openapi_document);
     expect_unknown(&world, DOCUMENT);
+}
+
+// GET /v1/config (API-9)
+
+const CONFIG: &str = "/v1/config";
+
+#[test]
+fn api_9_the_capabilities_document_does_not_exist_by_default() {
+    expect_unknown(&World::new(), CONFIG);
+}
+
+#[test]
+fn api_9_the_application_enables_the_capabilities_document() {
+    let world = world(|builder| builder.capabilities_document().feature(Capable));
+    let response = world.send(plain(Method::GET, CONFIG, ""));
+    assert_eq!(response.status(), 200, "{}", text(&response));
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    assert_eq!(
+        body(&response),
+        json!({
+            "api_version": "v1",
+            "crypto_suite": "level3",
+            "features": ["credentials", "oauth_client"],
+            "sign_in_methods": ["oauth"],
+            "providers": [{ "id": "github", "name": "GitHub" }],
+            "password_policy": { "min_length": 15, "max_length": 256 },
+            "relaxed_device_confirmation": false,
+            "organization_roles": [{ "name": "owner", "permissions": ["member:read"] }],
+            "global_roles": [],
+        })
+    );
+    let document = pqauth_http::openapi::for_auth(&world.auth).unwrap();
+    assert!(document.contains(CONFIG));
+}
+
+/// A feature with values for the capabilities document.
+struct Capable;
+
+impl Feature for Capable {
+    fn id(&self) -> FeatureId {
+        FeatureId::OAuthClient
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, _reg: &mut Contracts) {}
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+
+    fn capabilities(&self, document: &mut Capabilities) {
+        document.sign_in_methods.push(String::from("oauth"));
+        document.providers.push(ProviderView {
+            id: String::from("github"),
+            name: String::from("GitHub"),
+        });
+        document.password_policy = Some(PasswordPolicyView {
+            min_length: 15,
+            max_length: 256,
+        });
+        document.organization_roles.push(RoleView {
+            name: String::from("owner"),
+            permissions: vec![String::from("member:read")],
+        });
+    }
 }
