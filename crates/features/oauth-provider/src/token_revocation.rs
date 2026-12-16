@@ -65,13 +65,16 @@ struct Header {
     _alg: IgnoredAny,
 }
 
-/// Gives `true` for a text with the form of a signed JWT. The server does not verify it, because
-/// it cannot revoke any JWT (OAP-2).
+/// Gives `true` for a text with the form of a signed JWT: three base64url segments that are not
+/// empty (OAP-13). The server does not verify it, because it cannot revoke any JWT (OAP-2).
 fn is_jwt(text: &str) -> bool {
     let parts: Vec<&str> = text.split('.').collect();
-    let [header, _, _] = parts[..] else {
+    let [header, payload, signature] = parts[..] else {
         return false;
     };
+    let is_segment = |part: &str| !part.is_empty() && base64url::decode(part).is_ok();
     let header = base64url::decode(header).ok();
     header.is_some_and(|header| serde_json::from_slice::<Header>(&header).is_ok())
+        && is_segment(payload)
+        && is_segment(signature)
 }

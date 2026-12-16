@@ -22,7 +22,7 @@ use serde_json::{Map, Value, json};
 use world::endpoints::INTROSPECT;
 use world::flow::{API, Client};
 use world::tokens::*;
-use world::{ISSUER, World};
+use world::{ISSUER, World, with};
 
 #[test]
 fn oap_13_a_client_sees_its_own_opaque_token() {
@@ -81,6 +81,45 @@ fn oap_13_a_resource_server_sees_only_the_tokens_for_its_resources() {
     let own = world.introspect(&client, at_issuer.access()).ok();
     assert_eq!(own.body["aud"], ISSUER);
     assert_inactive(&world.introspect(&server, at_issuer.access()), "issuer");
+}
+
+/// Removes the client credentials grant of `client`. The client keeps the code grant.
+fn set_only_code_grant(world: &World, client: &Client) {
+    let body = json!({
+        "grant_types": ["authorization_code"],
+        "redirect_uris": ["https://app.example.com/callback"],
+    });
+    let changed = client.admin.patch(world, &client.path, &body);
+    assert_eq!(changed.status, 200, "{changed:?}");
+}
+
+#[test]
+fn oap_13_a_client_without_client_credentials_sees_only_its_own_opaque_tokens() {
+    let world = World::new();
+    let client = world.client();
+    set_opaque(&world, &client);
+    let other = world.resource_server(&client.admin, &[&client.resource]);
+    let tokens = world.tokens(&client, SCOPES);
+    for reader in [&client, &other] {
+        set_only_code_grant(&world, reader);
+    }
+    let own = world.introspect(&client, tokens.access()).ok();
+    assert_eq!(own.body["active"], true);
+    assert_inactive(&world.introspect(&other, tokens.access()), "other");
+}
+
+#[test]
+fn oap_13_a_client_without_client_credentials_sees_only_its_own_jwts() {
+    let world = World::new();
+    let client = world.client();
+    let other = world.resource_server(&client.admin, &[&client.resource]);
+    let tokens = world.tokens(&client, SCOPES);
+    for reader in [&client, &other] {
+        set_only_code_grant(&world, reader);
+    }
+    let own = world.introspect(&client, tokens.access()).ok();
+    assert_eq!(own.body["active"], true);
+    assert_inactive(&world.introspect(&other, tokens.access()), "other");
 }
 
 #[test]
@@ -183,6 +222,30 @@ fn oap_13_a_token_of_a_stopped_account_session_or_grant_is_not_active() {
             assert_inactive(&world.introspect(&client, token), name);
         }
     }
+}
+
+/// The next use of a refresh token is a refresh, and that refresh examines the consent policy.
+/// The next use of an access token does not examine it.
+#[test]
+fn oap_13_only_a_refresh_token_stops_after_a_change_of_the_consent_policy() {
+    let world = World::new();
+    let client = world.client_with(|body| with(body, "consent_policy", json!("first_party")));
+    set_opaque(&world, &client);
+    let code = {
+        let visitor = world.visitor(world.user(2, &[]));
+        let id = visitor.start(&world, &request(&client, SCOPES));
+        visitor.resume(&world, &id).code_of_redirect()
+    };
+    let tokens = world.token(&client, &code_form(&code)).ok();
+    let answer = world.introspect(&client, tokens.refresh());
+    assert_eq!(answer.body["active"], true);
+    let body = json!({"consent_policy": "required"});
+    assert_eq!(client.admin.patch(&world, &client.path, &body).status, 200);
+    assert_inactive(&world.introspect(&client, tokens.refresh()), "refresh");
+    let answer = world.introspect(&client, tokens.access());
+    assert_eq!(answer.body["active"], true);
+    let answer = world.refresh(&client, tokens.refresh());
+    assert_eq!(answer.error(), INVALID_GRANT);
 }
 
 #[test]

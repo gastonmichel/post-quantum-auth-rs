@@ -79,6 +79,21 @@ fn oap_13_a_jwt_gives_unsupported_token_type() {
 }
 
 #[test]
+fn oap_13_a_text_without_the_form_of_a_signed_jwt_is_an_unknown_token() {
+    let world = World::new();
+    let client = world.client();
+    // The header is `{"alg":"none"}`.
+    let header = "eyJhbGciOiJub25lIn0";
+    for end in ["..", ".e30.", "..AA", ".%.AA", ".e30.%", ".e30.AA.AA"] {
+        let answer = world.revoke(&client, &format!("{header}{end}"));
+        assert_eq!(answer.status, 200, "{end}: {answer:?}");
+        assert_done(&answer);
+    }
+    let answer = world.revoke(&client, &format!("{header}.e30.AA"));
+    assert_eq!(answer.error(), (400, "unsupported_token_type"));
+}
+
+#[test]
 fn oap_13_a_used_and_an_expired_refresh_token_also_stop_the_grant() {
     for seconds in [0, 60, 31 * 86_400] {
         let world = World::new();

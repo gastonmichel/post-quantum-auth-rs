@@ -451,11 +451,12 @@
   <ul>
     <li>Only a confidential client can use it. A resource server is thus also a client, with its resource in its list and with the client credentials grant.</li>
     <li>A client sees its own tokens. It also sees the access tokens for each resource in its list. In all other cases, the answer is only <code>{"active": false}</code>. It does not tell the reason.</li>
+    <li>A client without the client credentials grant is not a resource server. Thus it sees only its own tokens, also if a resource is in its list. This is a detail of the implementation, written on 2026-12-16.</li>
     <li>An active access token gives <code>scope</code>, <code>client_id</code>, <code>token_type</code>, <code>sub</code>, <code>aud</code>, <code>iss</code>, <code>iat</code> and <code>exp</code>. A refresh token gives the same values without <code>aud</code> and <code>token_type</code>, and only its own client sees them.</li>
     <li>The endpoint also accepts a JWT access token of the provider. The answer is active until the token expires, because pqauth cannot revoke a JWT (OAP-2). A JWT that the tokens feature made for a session gives <code>{"active": false}</code>.</li>
     <li>For a JWT, the server verifies the signature, the type <code>at+jwt</code>, the issuer, the expiry and the audience. The audience must be a resource that exists.</li>
     <li>The claims show which feature made a JWT. A token of the provider has <code>client_id</code>, <code>scope</code> and, for a user, <code>auth_time</code>. It never has <code>sid</code>, <code>amr</code> or <code>acr</code>. A session token always has these three.</li>
-    <li>For a stored token, the rules are the rules of userinfo. The server examines the account, the session, the grant, the client, the resource and the scopes of this moment.</li>
+    <li>For a stored token, the rules are the rules of userinfo. The server examines the account, the session, the grant, the client, the resource and the scopes of this moment. A refresh token is active only if a refresh can succeed at this moment, thus the server also examines the consent policy.</li>
     <li>A public client gets <code>invalid_client</code>.</li>
     <li>A refresh token that a client used is not active. Introspection never starts the revocation of a grant.</li>
   </ul>
@@ -465,6 +466,7 @@
     <li>A refresh token stops its grant and all tokens of the grant, also when the client used it before. An opaque access token stops alone.</li>
     <li>An unknown token and a token of a different client give 200 and change nothing. A JWT access token gives <code>unsupported_token_type</code>.</li>
     <li>The server does not verify a JWT at this endpoint. Each text with the form of a signed JWT gets this answer, also an ID token.</li>
+    <li>A signed JWT has three segments that are not empty and that are base64url. The first segment is a JSON object with <code>alg</code>. Each different text is an unknown token. This is a detail of the implementation, written on 2026-12-16.</li>
     <li>An answer with the status 200 has the body <code>{}</code>.</li>
     <li>The removal of a grant emits the event <code>oauth_grant_revoked</code> with the user as the subject (<a href="platform.html#PLT-2">PLT-2</a>). Only the request that stops the grant emits it. If two requests come at the same time, there is one event.</li>
   </ul>

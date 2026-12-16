@@ -131,7 +131,7 @@ impl Service {
         if !own.are_of_provider(claims.subject.as_deref()) {
             return Ok(None);
         }
-        if own.client_id != client.id.to_string() && !client.resources.contains(&resource.id) {
+        if own.client_id != client.id.to_string() && !is_server_of(client, resource.id) {
             return Ok(None);
         }
         Ok(Some(OAuthIntrospectionOutput {
@@ -160,8 +160,8 @@ impl Service {
             resource,
             scopes,
         } = access;
-        let has = |resource: OAuthResourceId| client.resources.contains(&resource);
-        if owner.id != client.id && !token.resource_id.is_some_and(has) {
+        let is_server = |resource| is_server_of(client, resource);
+        if owner.id != client.id && !token.resource_id.is_some_and(is_server) {
             return Ok(None);
         }
         let sub = match &token.grant {
@@ -181,6 +181,12 @@ impl Service {
             exp: Some(unix_seconds(token.expires_at)?),
         }))
     }
+}
+
+/// Gives `true` if the client is a resource server for `resource`. A resource server has the
+/// resource in its list and the client credentials grant (OAP-13).
+fn is_server_of(client: &StoredClient, resource: OAuthResourceId) -> bool {
+    client.grants.client_credentials && client.resources.contains(&resource)
 }
 
 /// The audience of a JWT, before its verification.

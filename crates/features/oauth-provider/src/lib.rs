@@ -105,8 +105,9 @@
 //!
 //! A resource server sends a token to `POST /oauth2/introspect`, and it gets the state of the
 //! token (RFC 7662). Use it for opaque tokens. The resource server must be a confidential client
-//! with its resource in the list of the client. We recommend that it has only the client
-//! credentials grant. A token that the client cannot see gives only `{"active": false}`.
+//! with its resource in the list of the client and with the client credentials grant. We recommend
+//! that it has no other grant. A client without the client credentials grant sees only its own
+//! tokens. A token that the client cannot see gives only `{"active": false}`.
 //!
 //! # The revocation
 //!
@@ -114,8 +115,9 @@
 //! all opaque tokens of the grant, and the audit log has the event `oauth_grant_revoked`. An
 //! opaque access token stops alone. The server cannot revoke a JWT.
 //!
-//! These events revoke all grants of a user: a change or a reset of the password, a deletion, a
-//! ban, and a deny of a sign-in. The application can do the same with
+//! These events revoke all grants of a user: a change or a reset of the password, a change of the
+//! address, a deletion, a ban, a deny of a sign-in, and the end of all sessions by an
+//! administrator. The application can do the same with
 //! [`OAuthProvider::revoke_user_grants`]. A JWT access token operates until its expiry.
 //!
 //! A client that uses an old refresh token again revokes the grant, because two persons can have
