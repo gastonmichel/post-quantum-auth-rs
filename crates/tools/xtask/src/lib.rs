@@ -1,6 +1,7 @@
 //! The checks that `cargo xtask` runs on the pqauth workspace.
 
 pub mod allowlist;
+pub mod client;
 pub mod graph;
 pub mod openapi;
 pub mod postgres;

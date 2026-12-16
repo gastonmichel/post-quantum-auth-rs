@@ -218,6 +218,7 @@
     <li><strong>Not in the list:</strong> a snapshot-test crate and a compile-fail crate. Golden files and the fixture check of <a href="#QA-12">QA-12</a> are first-party code in <code>xtask</code>.</li>
     <li><strong>Databases:</strong> the binary of each database, which an <code>xtask</code> starts (<a href="#QA-16">QA-16</a>). No container, and no crate that downloads a database. A Nix flake in the repository pins each binary and each tool of this list.</li>
     <li><strong>D1:</strong> the local Workers runtime. It is the only test that must have Node.</li>
+    <li><strong>The TypeScript compiler</strong> <code>tsc</code>, from the Nix flake, for the types of the client (you decided this on 2026-12-16, <a href="06-http-api.html#API-11">API-11</a>).</li>
     <li><strong>A test crate never comes into the build of an application.</strong> It is only a <code>dev-dependency</code>, or a dependency of <code>xtask</code> or of the fuzz targets. A CI check reads <code>cargo metadata</code> and fails if a published crate has a usual dependency on a crate of this zone.</li>
   </ul>
   <p class="alt"><b>Rejected</b> The full owner rule for each test crate, with named exceptions. Only first-party test code.</p>

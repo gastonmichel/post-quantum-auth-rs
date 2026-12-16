@@ -9,7 +9,9 @@
 //! - `test` and `db prepare`: start the Postgres server of the tests (QA-16, STO-18).
 //! - `check-store-package`: builds an application from the packed store crate (QA-12).
 //! - `openapi`: writes `openapi.json` again from the route table (API-10).
+//! - `client`: writes `clients/ts/src/generated.ts` again from the route table (API-11).
 
+mod client_command;
 mod openapi_command;
 mod postgres_commands;
 mod records_command;
@@ -33,6 +35,9 @@ fn main() -> ExitCode {
         return code;
     }
     if let Some(code) = openapi_command::dispatch() {
+        return code;
+    }
+    if let Some(code) = client_command::dispatch() {
         return code;
     }
     match std::env::args().nth(1).as_deref() {

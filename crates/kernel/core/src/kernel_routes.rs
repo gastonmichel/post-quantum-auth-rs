@@ -6,6 +6,7 @@
 //! of its route itself.
 
 use crate::deployment::{Capabilities, Health, OpenApiDocument};
+use crate::describe::Schema;
 use crate::devices::{DenySignInInput, DeviceList};
 use crate::error::ErrorCode;
 use crate::operation::{Operation, OperationId};
@@ -184,6 +185,8 @@ pub static KERNEL_ROUTES: [Route; 16] = [
                     ErrorCode::RateLimited,
                 ],
             )
+            // SES-5, API-7: the verifier of the factor reads the code from the complete body.
+            .optional_input_field("code", Schema::String)
             .issues_session()
         },
     ),
@@ -198,6 +201,8 @@ pub static KERNEL_ROUTES: [Route; 16] = [
                 "Answers a pending challenge with a factor.",
                 VERIFY_ERRORS,
             )
+            // SES-5, API-7: the verifier of the factor reads the code from the complete body.
+            .optional_input_field("code", Schema::String)
             .issues_session()
         },
     ),
