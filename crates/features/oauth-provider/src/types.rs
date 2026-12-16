@@ -680,6 +680,41 @@ described! {
     }
 }
 
+impl OAuthTokenInput {
+    /// Gives `true` if a parameter occurs two times, also if the grant type does not use it
+    /// (OAP-12).
+    pub(crate) fn has_repeated(&self) -> bool {
+        // The pattern has each field and no `..`. Thus a new field that is not here does not
+        // compile.
+        let Self {
+            grant_type,
+            code,
+            code_verifier,
+            redirect_uri,
+            refresh_token,
+            scope,
+            resource,
+            client_id,
+            client_secret,
+            client_assertion,
+        } = self;
+        [
+            grant_type,
+            code,
+            code_verifier,
+            redirect_uri,
+            refresh_token,
+            scope,
+            resource,
+            client_id,
+            client_secret,
+            client_assertion,
+        ]
+        .into_iter()
+        .any(|param| matches!(param, Some(Param::Many)))
+    }
+}
+
 described! {
     /// The answer of `POST /oauth2/token` (RFC 6749, OAP-12).
     #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

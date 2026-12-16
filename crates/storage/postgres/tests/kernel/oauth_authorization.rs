@@ -621,7 +621,9 @@ fn oap_13_the_deletion_of_a_token_that_waits_for_a_different_deletion_changes_no
             created_at: at(60),
             expires_at: at(600),
         };
-        let created = world.store.create_client_token(client, resource, &token);
+        let created = world
+            .store
+            .create_client_token(client, resource, Some(&token));
         assert_eq!(created.await, Ok(true));
         let mut first = world.pool.begin().await.unwrap();
         let delete = sqlx::query(DELETE_ACCESS).bind([41_u8; 32].as_slice());

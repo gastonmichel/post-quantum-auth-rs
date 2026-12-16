@@ -2,6 +2,7 @@
 
 use pqauth_core::Store;
 use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
+use pqauth_core::maintenance::MaintenanceStore as _;
 use pqauth_core::session::SessionStore as _;
 use pqauth_core::store::StoreError;
 use pqauth_core::user::{TableRows, User, UserStore as _};
@@ -591,6 +592,50 @@ where
     assert_eq!(state_of(store, 13).await.unwrap().repeated_at, None);
 }
 
+/// OAP-2, OAP-12: the successor of a repeated request must not be expired. The expiry is exact.
+/// The expiry of the old token has no effect.
+pub async fn oap_2_refresh_grant_refuses_a_repeated_request_with_an_expired_successor<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let rows = Rows::given(store).await;
+    let grant = rows.given_grant(store, 1, 11, 12).await;
+    let send = async |step: RefreshStep, expires_at: i64, now: i64| {
+        let refresh = Refresh {
+            parents: rows.parents(),
+            grant: &grant,
+            token: &digest(11),
+            step,
+            successor: &refresh_token(13, expires_at),
+            access: Some(&access_token(14, None)),
+            now: at(now),
+        };
+        store.refresh_grant(refresh).await
+    };
+    let first = Refresh {
+        parents: rows.parents(),
+        grant: &grant,
+        token: &digest(11),
+        step: USE,
+        successor: &refresh_token(13, 503),
+        access: None,
+        now: at(499),
+    };
+    assert_eq!(store.refresh_grant(first).await, Ok(true));
+    // The expiry of the row applies, and not the expiry of the request.
+    assert_eq!(send(repeat(503), 900, 503).await, Ok(false));
+    assert_eq!(state_of(store, 11).await.unwrap().repeated_at, None);
+    assert_eq!(access_of(store, 14, 70).await, None);
+    // The old token expired at at(500).
+    assert_eq!(send(repeat(502), 900, 502).await, Ok(true));
+    let state = state_of(store, 11).await.unwrap();
+    assert_eq!(state.repeated_at, Some(at(502)));
+}
+
 /// ARC-6, OAP-12: N requests with one refresh token give one first use and one repeated
 /// request.
 pub async fn arc_6_exactly_one_of_n_concurrent_uses_of_a_refresh_token_wins<S: ConformanceStore>(
@@ -753,10 +798,14 @@ where
         updated_at: at(0),
         ..client.clone()
     };
-    let refused = store.create_client_token(&stale, resource, &token).await;
+    let refused = store
+        .create_client_token(&stale, resource, Some(&token))
+        .await;
     assert_eq!(refused, Ok(false));
     assert_eq!(access_of(store, 12, 61).await, None);
-    let written = store.create_client_token(client, resource, &token).await;
+    let written = store
+        .create_client_token(client, resource, Some(&token))
+        .await;
     assert_eq!(written, Ok(true));
     let live = LiveAccessToken {
         client_id: client.id,
@@ -768,8 +817,39 @@ where
     };
     assert_eq!(access_of(store, 12, 399).await, Some(live));
     assert_eq!(access_of(store, 12, 400).await, None);
-    let again = store.create_client_token(client, resource, &token).await;
+    let again = store
+        .create_client_token(client, resource, Some(&token))
+        .await;
     assert_eq!(again, Err(StoreError::Constraint));
+}
+
+/// OAP-12: a JWT of the client credentials grant has no row. The batch examines the client and the
+/// resource, and it gives `false` if one changed or is gone.
+pub async fn oap_12_create_client_token_without_a_row_examines_the_parents<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let rows = Rows::given(store).await;
+    let (client, resource) = (&rows.client, &rows.resource);
+    let send = async |client, resource| store.create_client_token(client, resource, None).await;
+    assert_eq!(send(client, resource).await, Ok(true));
+    assert_eq!(send(client, resource).await, Ok(true));
+    let stale = StoredResource {
+        updated_at: at(0),
+        ..resource.clone()
+    };
+    assert_eq!(send(client, &stale).await, Ok(false));
+    // The rotation of the secret changes the time of the last change.
+    let secret = digest(90);
+    let rotated = store.rotate_client_secret(client, &secret, at(50));
+    assert_eq!(rotated.await, Ok(true));
+    assert_eq!(send(client, resource).await, Ok(false));
+    let client = store.find_client(client.id).await.unwrap().unwrap();
+    assert_eq!(send(&client, resource).await, Ok(true));
+    assert_eq!(store.delete_resource(resource.id).await, Ok(true));
+    assert_eq!(send(&client, resource).await, Ok(false));
 }
 
 /// OAP-13: introspection gives the time at which the server made each token.
@@ -1010,7 +1090,7 @@ pub async fn sto_14_delete_client_and_delete_resource_delete_the_grants<S: Confo
     };
     assert_eq!(store.exchange_code(exchange).await, Ok(true));
     let token = access_token(32, Some(resource_id(1)));
-    let written = store.create_client_token(&rows.client, &rows.resource, &token);
+    let written = store.create_client_token(&rows.client, &rows.resource, Some(&token));
     assert_eq!(written.await, Ok(true));
 
     assert_eq!(store.delete_resource(resource_id(1)).await, Ok(true));
@@ -1107,8 +1187,278 @@ pub async fn sto_19_count_purge_counts_the_grants_and_the_tokens_of_the_user<S: 
     case.delete_principal(PrincipalId::from(ada)).await;
     // The digests are free again. Thus the rows are gone.
     let token = access_token(12, Some(rows.resource.id));
-    let written = store.create_client_token(&rows.client, &rows.resource, &token);
+    let written = store.create_client_token(&rows.client, &rows.resource, Some(&token));
     assert_eq!(written.await, Ok(true));
     assert!(grant_of(store, 31).await.is_some());
     assert!(access_of(store, 32, 61).await.is_some());
+}
+
+// The cascade of each parent (STO-14). A case counts the rows with the functions that do not read
+// the parents.
+
+impl Rows {
+    /// Writes the grant `n` with no session, with the refresh token `refresh` and the access token
+    /// `access`.
+    async fn given_offline_grant<S: OAuthProviderStore + Store>(
+        &self,
+        store: &S,
+        n: u8,
+        refresh: u8,
+        access: u8,
+    ) -> StoredGrant {
+        self.given_code(store, n).await;
+        let grant = StoredGrant {
+            session_id: None,
+            ..self.grant(n)
+        };
+        let exchange = Exchange {
+            parents: self.parents(),
+            grant: &grant,
+            refresh: Some(&refresh_token(refresh, 500)),
+            access: Some(&access_token(access, None)),
+        };
+        assert_eq!(store.exchange_code(exchange).await, Ok(true));
+        grant
+    }
+
+    /// Writes the grant 1 with the session and the grant 2 with no session. Uses the refresh token
+    /// of each one. Then deletes the session.
+    async fn given_ended_session<S: OAuthProviderStore + Store>(&self, store: &S) {
+        let grant = self.given_grant(store, 1, 11, 12).await;
+        let offline = self.given_offline_grant(store, 2, 21, 22).await;
+        let used = self.refresh(store, &grant, 11, 13, USE, 70).await;
+        assert_eq!(used, Ok(true));
+        let used = self.refresh(store, &offline, 21, 23, USE, 70).await;
+        assert_eq!(used, Ok(true));
+        let deleted = store.delete_session(self.user, self.session).await;
+        assert_eq!(deleted, Ok(true));
+    }
+}
+
+/// STO-14, OAP-12: a revocation does not find the grant of a session that ended.
+pub async fn sto_14_a_revocation_finds_no_grant_of_an_ended_session<S: ConformanceStore>(case: S)
+where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let rows = Rows::given(store).await;
+    rows.given_ended_session(store).await;
+    assert_eq!(store.revoke_grant(grant_id(1), at(80)).await, Ok(false));
+    assert_eq!(store.revoke_code_grant(code_id(1), at(80)).await, Ok(false));
+    assert_eq!(store.revoke_user_grants(rows.user, at(80)).await, Ok(1));
+}
+
+/// STO-14, CRY-3: the count of the successors has no token of a session that ended.
+pub async fn sto_14_count_successor_key_version_omits_an_ended_session<S: ConformanceStore>(case: S)
+where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let rows = Rows::given(store).await;
+    rows.given_ended_session(store).await;
+    assert_eq!(store.count_successor_key_version(7, at(69)).await, Ok(1));
+}
+
+/// STO-14, STO-9: the cleanup finds no row of a session that ended.
+pub async fn sto_14_the_cleanup_finds_no_row_of_an_ended_session<S: ConformanceStore>(case: S)
+where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let rows = Rows::given(store).await;
+    rows.given_ended_session(store).await;
+    let (end, limit) = (at(9000), 9);
+    let deleted = store.delete_expired_access_tokens(end, limit).await;
+    assert_eq!(deleted, Ok(1));
+    let deleted = store.delete_expired_refresh_tokens(end, limit).await;
+    assert_eq!(deleted, Ok(2));
+    assert_eq!(store.delete_ended_grants(end, limit).await, Ok(1));
+}
+
+/// STO-14, STO-19: the plan of a purge has no row of a session that ended.
+pub async fn sto_14_count_purge_omits_the_grants_of_an_ended_session<S: ConformanceStore>(case: S)
+where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let rows = Rows::given(store).await;
+    rows.given_ended_session(store).await;
+    case.mark_user_deleted(rows.user, at(80)).await;
+    let plan = store.count_purge(rows.user).await.unwrap().unwrap();
+    for (table, rows) in [
+        ("pqauth_oauth_grants", 1),
+        ("pqauth_oauth_grant_scopes", 3),
+        ("pqauth_oauth_refresh_tokens", 2),
+        ("pqauth_oauth_access_tokens", 1),
+        ("pqauth_oauth_access_token_scopes", 2),
+    ] {
+        assert!(plan.contains(&TableRows { table, rows }), "{plan:?}");
+    }
+}
+
+/// STO-14: each function that deletes a session deletes its grants. A new session with the same
+/// identifier does not bring them back, and the digests of the tokens are free.
+pub async fn sto_14_each_end_of_a_session_deletes_its_grants<S: ConformanceStore>(case: S)
+where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let mut rows = Rows::given(store).await;
+    for n in 2..=5 {
+        rows.user = given_user(store, n).await.id;
+        rows.session = given_session(store, n, rows.user).await.id;
+        let (refresh, access) = (10 * n, 10 * n + 1);
+        rows.given_grant(store, n, refresh, access).await;
+        match n {
+            2 => {
+                let deleted = store.delete_session(rows.user, rows.session).await;
+                assert_eq!(deleted, Ok(true));
+            }
+            3 => {
+                let deleted = store.delete_sessions(rows.user, None).await;
+                assert_eq!(deleted, Ok(vec![rows.session]));
+            }
+            4 => {
+                let deleted = store.delete_expired_sessions(at(9000), 9).await;
+                assert!(deleted.unwrap() >= 1);
+            }
+            _ => assert_eq!(store.delete_user(rows.user, at(80)).await, Ok(true)),
+        }
+        if n < 5 {
+            given_session(store, n, rows.user).await;
+        }
+        assert_eq!(grant_of(store, refresh).await, None, "{n}");
+        assert_eq!(access_of(store, access, 61).await, None, "{n}");
+        let revoked = store.revoke_user_grants(rows.user, at(81)).await;
+        assert_eq!(revoked, Ok(0), "{n}");
+        let token = access_token(access, None);
+        let written = store.create_client_token(&rows.client, &rows.resource, Some(&token));
+        assert_eq!(written.await, Ok(true), "{n}");
+    }
+}
+
+/// STO-14, OAP-7: the cascade of a client, of a resource and of a user, and the removal of a
+/// consent, leave no token.
+pub async fn sto_14_each_cascade_of_a_grant_leaves_no_token<S: ConformanceStore>(case: S)
+where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let mut rows = Rows::given(store).await;
+    for n in 2..=5 {
+        rows.user = given_user(store, n).await.id;
+        rows.session = given_session(store, n, rows.user).await.id;
+        rows.resource = given_resource(store, n).await;
+        rows.client = given_client(store, n, &[n]).await;
+        if n == 5 {
+            given_request(store, n, &rows.client, None).await;
+            let approving = Approving::new(n, &rows.client, rows.user, rows.session);
+            let approving = approving.resource(&rows.resource);
+            assert_eq!(approving.send(store).await, DONE);
+        }
+        let grant = rows.given_offline_grant(store, 10 + n, 11, 12).await;
+        let refreshed = rows.refresh(store, &grant, 11, 13, USE, 70).await;
+        assert_eq!(refreshed, Ok(true));
+        assert_eq!(store.count_successor_key_version(7, at(0)).await, Ok(1));
+        let resource = Some(rows.resource.id);
+        match n {
+            2 => assert_eq!(store.delete_client(rows.client.id).await, Ok(true)),
+            3 => assert_eq!(store.delete_resource(rows.resource.id).await, Ok(true)),
+            4 => {
+                case.mark_user_deleted(rows.user, at(80)).await;
+                case.delete_principal(PrincipalId::from(rows.user)).await;
+            }
+            _ => {
+                let consent = store
+                    .find_consent(rows.user, rows.client.id, resource)
+                    .await;
+                let consent = consent.unwrap().unwrap().id;
+                let deleted = store.delete_consent(rows.user, consent).await;
+                assert!(deleted.unwrap().is_some());
+            }
+        }
+        let keys = store.count_successor_key_version(7, at(0)).await;
+        assert_eq!(keys, Ok(0), "{n}");
+        let revoked = store.revoke_user_grants(rows.user, at(81)).await;
+        assert_eq!(revoked, Ok(0), "{n}");
+        let (end, limit) = (at(9000), 9);
+        let access = store.delete_expired_access_tokens(end, limit).await;
+        assert_eq!(access, Ok(0), "{n}");
+        let refresh = store.delete_expired_refresh_tokens(end, limit).await;
+        assert_eq!(refresh, Ok(0), "{n}");
+        assert_eq!(store.delete_ended_grants(end, limit).await, Ok(0), "{n}");
+    }
+}
+
+/// STO-9: a batch that is not full deletes the tokens that expired first.
+pub async fn sto_9_the_cleanup_deletes_the_tokens_that_expired_first<S: ConformanceStore>(case: S)
+where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let rows = Rows::given(store).await;
+    for (n, refresh, expires_at) in [(1, 11, 300), (2, 10, 400)] {
+        rows.given_code(store, n).await;
+        let access = NewAccessToken {
+            expires_at: at(expires_at),
+            ..access_token(refresh, None)
+        };
+        let grant = rows.grant(n);
+        let exchange = Exchange {
+            parents: rows.parents(),
+            grant: &grant,
+            refresh: Some(&refresh_token(refresh, expires_at)),
+            access: Some(&access),
+        };
+        assert_eq!(store.exchange_code(exchange).await, Ok(true));
+    }
+    assert_eq!(store.delete_expired_refresh_tokens(at(500), 1).await, Ok(1));
+    assert_eq!(state_of(store, 11).await, None);
+    assert!(state_of(store, 10).await.is_some());
+    assert_eq!(store.delete_expired_access_tokens(at(500), 1).await, Ok(1));
+    assert_eq!(access_of(store, 11, 61).await, None);
+    assert!(access_of(store, 10, 61).await.is_some());
+}
+
+/// STO-9: the clock can go back. A grant that is newer than the limit stays, also if its
+/// revocation is older.
+pub async fn sto_9_the_cleanup_keeps_a_grant_that_is_newer_than_the_limit<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let rows = Rows::given(store).await;
+    rows.given_grant(store, 1, 11, 12).await;
+    assert_eq!(store.revoke_grant(grant_id(1), at(50)).await, Ok(true));
+    assert_eq!(store.delete_ended_grants(at(59), 9).await, Ok(0));
+    assert!(grant_of(store, 11).await.is_some());
+    assert_eq!(store.delete_ended_grants(at(60), 9).await, Ok(1));
+}
+
+/// OAP-12, STO-3: the identifier of the code is unique in the grants, also after the cleanup of
+/// the challenge.
+pub async fn oap_12_two_grants_cannot_have_the_same_code<S: ConformanceStore>(case: S)
+where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let rows = Rows::given(store).await;
+    rows.given_grant(store, 1, 11, 12).await;
+    let deleted = store.delete_expired_challenges(at(9000), 9).await;
+    assert_eq!(deleted, Ok(1));
+    rows.given_code(store, 1).await;
+    let second = StoredGrant {
+        id: grant_id(2),
+        ..rows.grant(1)
+    };
+    let exchange = Exchange {
+        parents: rows.parents(),
+        grant: &second,
+        refresh: Some(&refresh_token(21, 500)),
+        access: None,
+    };
+    let written = store.exchange_code(exchange).await;
+    assert_eq!(written, Err(StoreError::Constraint));
+    assert_eq!(state_of(store, 21).await, None);
 }

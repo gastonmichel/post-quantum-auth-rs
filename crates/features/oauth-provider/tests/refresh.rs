@@ -355,6 +355,39 @@ fn oap_2_an_offline_token_lives_30_days_from_its_issue_and_90_days_from_the_gran
 }
 
 #[test]
+fn oap_2_a_repeated_request_after_the_limit_of_90_days_gives_no_token() {
+    let (world, client, mut last) = start(OFFLINE);
+    for _ in 0..3 {
+        world.advance(29 * DAY);
+        last = world.refresh(&client, last.refresh()).ok();
+    }
+    world.advance(3 * DAY - 1);
+    let successor = world.refresh(&client, last.refresh()).ok();
+    world.advance(1);
+    for _ in 0..2 {
+        let answer = world.refresh(&client, last.refresh());
+        assert_eq!(answer.error(), INVALID_GRANT);
+        world.advance(1);
+    }
+    // The request does not show a copy of the token. Thus the grant and its rows do not change.
+    assert!(!world.is_revoked(successor.refresh()));
+    assert_eq!(world.stored(last.refresh()).unwrap().0.repeated_at, None);
+    assert_eq!(world.reuse_events().len(), 0);
+}
+
+#[test]
+fn oap_2_a_repeated_request_operates_after_the_expiry_of_only_the_old_token() {
+    let (world, client, first) = start(OFFLINE);
+    world.advance(30 * DAY - 1);
+    let second = world.refresh(&client, first.refresh()).ok();
+    world.advance(2);
+    assert!(world.stored(first.refresh()).unwrap().0.expires_at < world.at(0));
+    let repeated = world.refresh(&client, first.refresh()).ok();
+    assert_eq!(repeated.refresh(), second.refresh());
+    assert_eq!(world.reuse_events().len(), 0);
+}
+
+#[test]
 fn oap_2_an_offline_token_that_no_client_uses_stops_after_30_days() {
     let (world, client, first) = start(OFFLINE);
     world.advance(30 * DAY);

@@ -576,7 +576,7 @@ impl OAuthProviderStore for SqliteStore {
         &'a self,
         client: &'a StoredClient,
         resource: &'a StoredResource,
-        token: &'a NewAccessToken,
+        token: Option<&'a NewAccessToken>,
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
         Box::pin(oauth_token::create_client_token(
             self, client, resource, token,

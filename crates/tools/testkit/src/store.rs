@@ -335,8 +335,12 @@ impl MemoryStore {
         Self::default()
     }
 
+    /// Gives the rows. Each method calls this function before it reads the rows. Thus the cascade
+    /// of each session that an earlier method deleted is complete (STO-14).
     fn lock(&self) -> MutexGuard<'_, State> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        state.delete_grants_of_ended_sessions();
+        state
     }
 
     /// Writes a principal of the kind `kind` with no user, as a later feature does (STO-20).
