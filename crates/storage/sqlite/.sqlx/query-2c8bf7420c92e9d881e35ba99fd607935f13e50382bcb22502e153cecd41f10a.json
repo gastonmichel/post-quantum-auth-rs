@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes a refresh token that no client used (OAP-12, CRY-5).\n-- Parameters: ? the digest, ? the grant, ? the expiry.\nINSERT INTO pqauth_oauth_refresh_tokens (digest, grant_id, expires_at) VALUES (?, ?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "2c8bf7420c92e9d881e35ba99fd607935f13e50382bcb22502e153cecd41f10a"
+}

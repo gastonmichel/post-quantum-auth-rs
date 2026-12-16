@@ -49,5 +49,5 @@ pub use auth::{
     Runtime, SIGN_IN_FEATURES, SqlCounters, Store, WithStore,
 };
 pub use context::{Caller, Cx, Transport};
-pub use error::{AuthError, BoxError, ErrorCategory, ErrorCode, FieldError};
+pub use error::{AuthError, BoxError, ErrorCategory, ErrorCode, FieldError, OAuthError};
 pub use pqauth_crypto::{Keyring, KeyringError, RootKey};

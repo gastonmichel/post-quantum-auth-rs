@@ -80,6 +80,8 @@ mod oauth_authorization;
 mod oauth_client;
 #[cfg(feature = "oauth-provider")]
 mod oauth_provider;
+#[cfg(feature = "oauth-provider")]
+mod oauth_token;
 #[cfg(feature = "organizations")]
 mod organizations;
 #[cfg(feature = "passwordless")]

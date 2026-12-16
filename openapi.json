@@ -1,6 +1,28 @@
 {
   "components": {
     "responses": {
+      "OAuthError": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "properties": {
+                "error": {
+                  "type": "string"
+                },
+                "error_description": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "error",
+                "error_description"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        "description": "An error of an OAuth endpoint (RFC 6749)."
+      },
       "body_too_large": {
         "content": {
           "application/problem+json": {
@@ -1524,6 +1546,154 @@
           "user_id",
           "roles",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "OAuthTokenInput": {
+        "properties": {
+          "client_assertion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "client_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "client_secret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "code_verifier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "grant_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "redirect_uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refresh_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resource": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "OAuthTokenOutput": {
+        "properties": {
+          "access_token": {
+            "type": "string"
+          },
+          "expires_in": {
+            "type": "integer"
+          },
+          "id_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refresh_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope": {
+            "type": "string"
+          },
+          "token_type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_in",
+          "scope"
         ],
         "type": "object"
       },
@@ -3251,6 +3421,57 @@
         },
         "security": [],
         "summary": "Starts an authorization with a form. The form can come from a different site.",
+        "x-pqauth-requires": "anonymous"
+      }
+    },
+    "/oauth2/token": {
+      "post": {
+        "operationId": "oauth_provider.token",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthTokenInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthTokenOutput"
+                }
+              }
+            },
+            "description": "The operation succeeded."
+          },
+          "400": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "401": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "413": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "415": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "429": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "500": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "503": {
+            "$ref": "#/components/responses/OAuthError"
+          }
+        },
+        "security": [],
+        "summary": "Gives tokens for a code, for a refresh token or for the client itself. The client authenticates with its method.",
         "x-pqauth-requires": "anonymous"
       }
     },

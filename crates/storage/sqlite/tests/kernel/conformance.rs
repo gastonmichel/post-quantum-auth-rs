@@ -480,6 +480,36 @@ pqauth_testkit::oauth_provider_conformance! { harness;
     #[test] fn oap_7_delete_consent_deletes_the_open_codes_of_the_same_resource;
     #[test] fn sto_14_delete_client_and_delete_resource_delete_the_authorizations;
     #[test] fn sto_19_count_purge_counts_the_codes_and_the_consents_of_the_user;
+    #[test] fn oap_12_exchange_code_writes_the_grant_and_its_tokens;
+    #[test] fn oap_12_exchange_code_with_a_changed_row_writes_nothing;
+    #[test] fn oap_12_exchange_code_needs_a_live_session_and_user;
+    #[test] fn oap_12_a_duplicate_token_digest_writes_nothing;
+    #[test] fn arc_6_exactly_one_of_n_concurrent_exchanges_of_a_code_wins;
+    #[test] fn oap_2_refresh_grant_rotates_the_token;
+    #[test] fn oap_12_refresh_grant_refuses_an_expired_token;
+    #[test] fn oap_2_refresh_grant_accepts_one_repeated_request;
+    #[test] fn oap_2_refresh_grant_refuses_a_repeated_request_with_an_expired_successor;
+    #[test] fn arc_6_exactly_one_of_n_concurrent_uses_of_a_refresh_token_wins;
+    #[test] fn oap_12_refresh_grant_with_a_changed_row_writes_nothing;
+    #[test] fn oap_7_delete_consent_deletes_the_grants_of_the_same_resource;
+    #[test] fn oap_12_create_client_token_writes_a_token_with_no_grant;
+    #[test] fn oap_12_create_client_token_without_a_row_examines_the_parents;
+    #[test] fn oap_12_find_access_token_gives_only_a_token_that_operates;
+    #[test] fn oap_12_a_grant_stops_with_its_session_and_with_its_user;
+    #[test] fn oap_12_a_revocation_changes_only_its_grants;
+    #[test] fn sto_14_delete_client_and_delete_resource_delete_the_grants;
+    #[test] fn sto_9_the_cleanup_deletes_expired_tokens_and_ended_grants;
+    #[test] fn cry_3_count_successor_key_version_counts_the_recent_uses;
+    #[test] fn sto_19_count_purge_counts_the_grants_and_the_tokens_of_the_user;
+    #[test] fn sto_14_a_revocation_finds_no_grant_of_an_ended_session;
+    #[test] fn sto_14_count_successor_key_version_omits_an_ended_session;
+    #[test] fn sto_14_the_cleanup_finds_no_row_of_an_ended_session;
+    #[test] fn sto_14_count_purge_omits_the_grants_of_an_ended_session;
+    #[test] fn sto_14_each_end_of_a_session_deletes_its_grants;
+    #[test] fn sto_14_each_cascade_of_a_grant_leaves_no_token;
+    #[test] fn sto_9_the_cleanup_deletes_the_tokens_that_expired_first;
+    #[test] fn sto_9_the_cleanup_keeps_a_grant_that_is_newer_than_the_limit;
+    #[test] fn oap_12_two_grants_cannot_have_the_same_code;
 }
 
 #[cfg(feature = "api-keys")]

@@ -231,7 +231,7 @@ pub(crate) fn client_redirect(
 
 /// Gives the value of a parameter. A value with no character is the same as no value (RFC 6749,
 /// section 3.1). A parameter that occurs two times is an error.
-fn single(param: Option<&Param>) -> Result<Option<&str>, Code> {
+pub(crate) fn single(param: Option<&Param>) -> Result<Option<&str>, Code> {
     match param {
         None => Ok(None),
         Some(Param::One(value)) => Ok(Some(value.as_str()).filter(|value| !value.is_empty())),

@@ -11,8 +11,8 @@ use core::task::Poll;
 use core::time::Duration;
 
 use pqauth_types::{
-    ApiKeyId, ChallengeId, InvitationId, OAuthClientId, OAuthResourceId, SessionId, Timestamp,
-    UserId,
+    ApiKeyId, ChallengeId, InvitationId, OAuthClientId, OAuthGrantId, OAuthResourceId, SessionId,
+    Timestamp, UserId,
 };
 use serde::Serialize;
 
@@ -217,6 +217,10 @@ pub enum EventKind {
     /// A user removed the consent of a client of the OAuth provider (OAP-7). The subject is
     /// the user. The scopes are the scopes of the removed consent.
     ConsentRevoked(OAuthConsentChange),
+    /// A client of the OAuth provider sent a refresh token again after the time for a repeated
+    /// request (OAP-12). The server revoked the grant. The subject is the user. The event never
+    /// has the token.
+    RefreshTokenReused(OAuthGrantChange),
 }
 
 /// The client of an event of the OAuth provider (OAP-11).
@@ -246,6 +250,15 @@ pub struct OAuthConsentChange {
     pub resource_id: Option<OAuthResourceId>,
     /// The names of the scopes, in alphabetical sequence.
     pub scopes: Vec<String>,
+}
+
+/// The grant of an event of the OAuth provider (OAP-12).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OAuthGrantChange {
+    /// The identifier of the client.
+    pub client_id: OAuthClientId,
+    /// The identifier of the grant.
+    pub grant_id: OAuthGrantId,
 }
 
 /// The global roles of a user before and after a change (ADM-1).

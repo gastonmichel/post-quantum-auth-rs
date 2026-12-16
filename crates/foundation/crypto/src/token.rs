@@ -119,6 +119,16 @@ impl SecretToken {
         }
     }
 
+    /// Makes the token of `kind` with these 32 secret bytes.
+    ///
+    /// Only the successor of a refresh token uses this function: its bytes are a tag of
+    /// [`MacPurpose::RefreshSuccessor`](crate::mac::MacPurpose::RefreshSuccessor) (OAP-2). For each
+    /// other token, use [`generate`].
+    #[must_use]
+    pub fn from_bytes(kind: TokenKind, bytes: &[u8; RANDOM_LEN]) -> Self {
+        Self::from_random(kind, bytes)
+    }
+
     /// Gives the kind of the token.
     #[must_use]
     pub fn kind(&self) -> TokenKind {
@@ -244,6 +254,16 @@ mod tests {
         let a = generate(TokenKind::Session, &Fixed(9)).unwrap();
         let b = generate(TokenKind::OAuthRefresh, &Fixed(9)).unwrap();
         assert_eq!(digest(&a).as_bytes(), digest(&b).as_bytes());
+    }
+
+    /// The successor of a refresh token is a tag, not random bytes (OAP-2).
+    #[test]
+    fn oap_2_a_token_from_32_bytes_has_the_wire_form_and_the_digest_of_the_bytes() {
+        let token = SecretToken::from_bytes(TokenKind::OAuthRefresh, &[0x5a; 32]);
+        let random = generate(TokenKind::OAuthRefresh, &Fixed(0x5a)).unwrap();
+        assert_eq!(token.expose_secret(), random.expose_secret());
+        assert_eq!(token.kind(), TokenKind::OAuthRefresh);
+        assert_eq!(digest(&token).as_bytes(), digest(&random).as_bytes());
     }
 
     #[test]

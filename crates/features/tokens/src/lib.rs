@@ -74,6 +74,8 @@ mod support;
 
 pub use api::{AuthTokens, SignToken, Tokens};
 pub use claims::{ClaimsError, ClaimsProvider, ClaimsRequest, REGISTERED_CLAIMS};
+#[doc(hidden)]
+pub use claims::{acr, amr};
 pub use config::{
     Audience, DEFAULT_LIFETIME, MAX_LIFETIME, MIN_LIFETIME, MIN_ROTATION_INTERVAL, TokensConfig,
 };
@@ -86,3 +88,15 @@ pub use pqauth_core::keys::{SigningKeyInfo, SigningKeyState};
 
 /// The `typ` of the token of `POST /v1/token` and of [`Tokens::mint`] (TOK-1, RFC 9068).
 pub const ACCESS_TOKEN_TYPE: &str = "at+jwt";
+
+/// The `typ` of an ID token of the OAuth provider (OAP-12).
+///
+/// This constant is not part of the supported API, as [`SignToken`].
+#[doc(hidden)]
+pub const ID_TOKEN_TYPE: &str = "JWT";
+
+/// The verifier of the tokens, for a first-party feature that verifies its own tokens.
+///
+/// This export is not part of the supported API, as [`SignToken`].
+#[doc(hidden)]
+pub use pqauth_jose as jose;

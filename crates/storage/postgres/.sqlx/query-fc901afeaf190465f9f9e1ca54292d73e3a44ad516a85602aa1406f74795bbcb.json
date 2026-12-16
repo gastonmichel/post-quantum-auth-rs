@@ -1,0 +1,51 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the grants that a purge of a user removes, with their scopes and their tokens (STO-2,\n-- STO-19). The kernel statement user_count_purge.sql first finds the deleted user.\n-- Parameters: $1 the user.\nWITH grants AS (\n    SELECT id FROM pqauth_oauth_grants WHERE user_id = $1\n),\ntokens AS (\n    SELECT digest FROM pqauth_oauth_access_tokens WHERE grant_id IN (SELECT id FROM grants)\n)\nSELECT\n    (SELECT count(*) FROM grants) AS \"grants!\",\n    (\n        SELECT count(*) FROM pqauth_oauth_grant_scopes\n        WHERE grant_id IN (SELECT id FROM grants)\n    ) AS \"grant_scopes!\",\n    (\n        SELECT count(*) FROM pqauth_oauth_refresh_tokens\n        WHERE grant_id IN (SELECT id FROM grants)\n    ) AS \"refresh_tokens!\",\n    (SELECT count(*) FROM tokens) AS \"access_tokens!\",\n    (\n        SELECT count(*) FROM pqauth_oauth_access_token_scopes\n        WHERE token_digest IN (SELECT digest FROM tokens)\n    ) AS \"access_token_scopes!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "grants!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "grant_scopes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "refresh_tokens!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "access_tokens!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "access_token_scopes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "fc901afeaf190465f9f9e1ca54292d73e3a44ad516a85602aa1406f74795bbcb"
+}

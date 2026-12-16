@@ -388,8 +388,8 @@ where
 /// facade gives the method with this trait. [`prelude`] exports it.
 #[cfg(feature = "oauth-provider")]
 pub trait OAuthProviderExt: Sized {
-    /// Adds the OAuth provider: the clients and the resources (OAP-11), and the authorization
-    /// requests and the consents (OAP-7).
+    /// Adds the OAuth provider: the clients and the resources (OAP-11), the authorization requests
+    /// and the consents (OAP-7), and the token endpoint (OAP-12).
     ///
     /// The feature uses the store of the builder. Thus the store must also implement
     /// the repository trait of the feature (STO-2). The facade enables the SQL of the
