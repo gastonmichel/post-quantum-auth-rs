@@ -295,6 +295,28 @@ export type MemberOutput = {
   user_id: string;
 };
 
+export type OAuthTokenInput = {
+  client_assertion?: string | null;
+  client_id?: string | null;
+  client_secret?: string | null;
+  code?: string | null;
+  code_verifier?: string | null;
+  grant_type?: string | null;
+  redirect_uri?: string | null;
+  refresh_token?: string | null;
+  resource?: string | null;
+  scope?: string | null;
+};
+
+export type OAuthTokenOutput = {
+  access_token: string;
+  expires_in: number;
+  id_token?: string | null;
+  refresh_token?: string | null;
+  scope: string;
+  token_type: string;
+};
+
 export type OrganizationList = {
   items: Array<OrganizationOutput>;
   next_cursor?: string | null;

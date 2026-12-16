@@ -585,6 +585,7 @@ fn api_11_the_committed_client_has_each_operation_but_not_the_redirects_and_the_
             "oauth_client.form_callback",
             "oauth_provider.authorize",
             "oauth_provider.authorize_form",
+            "oauth_provider.token",
         ]
     );
 }
