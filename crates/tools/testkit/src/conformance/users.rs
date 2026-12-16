@@ -461,3 +461,35 @@ pub async fn sto_19_update_user_profile_writes_nothing_for_a_deleted_user<S: Con
     assert_eq!(store.restore_user(ada.id).await, Ok(true));
     assert_eq!(store.find_user(ada.id).await, Ok(Some(ada)));
 }
+
+/// API-9, PLT-2: the batch tells only the fields that changed. An equal value is not a change.
+pub async fn plt_2_change_user_profile_tells_the_fields_that_changed<S: ConformanceStore>(case: S) {
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let change = async |name, image_url| {
+        let update = ProfileUpdate { name, image_url };
+        let changed = store.change_user_profile(ada.id, update, at(1)).await;
+        let changed = changed.unwrap().unwrap();
+        // The answer is the stored row, also when no field changed.
+        assert_eq!(
+            store.find_user_profile(ada.id).await,
+            Ok(Some(changed.profile))
+        );
+        changed.fields
+    };
+    let (x, y) = (
+        Some(Some("https://img.example.com/x")),
+        Some(Some("https://img.example.com/y")),
+    );
+    assert_eq!(change(Some(Some("Ada")), x).await, ["name", "image_url"]);
+    assert_eq!(change(Some(Some("Ada")), y).await, ["image_url"]);
+    assert_eq!(change(Some(Some("Bob")), y).await, ["name"]);
+    assert_eq!(change(Some(Some("Bob")), y).await, [""; 0]);
+    assert_eq!(change(Some(None), None).await, ["name"]);
+    assert_eq!(change(Some(None), Some(None)).await, ["image_url"]);
+    assert_eq!(change(Some(None), Some(None)).await, [""; 0]);
+    let update = ProfileUpdate::default();
+    let unknown = store.change_user_profile(user_id(9), update, at(1)).await;
+    assert_eq!(unknown, Ok(None));
+}

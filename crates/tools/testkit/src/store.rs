@@ -15,7 +15,7 @@ use pqauth_core::maintenance::MaintenanceStore;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::{MethodRecord, Rotation, Session, SessionRows, SessionStore};
 use pqauth_core::store::{StoreError, TokenDigest};
-use pqauth_core::user::{ProfileUpdate, TableRows, User, UserProfile, UserStore};
+use pqauth_core::user::{ProfileChange, ProfileUpdate, TableRows, User, UserProfile, UserStore};
 use pqauth_credentials::store::{
     CompletedReset, CredentialStore, EmailChangeStep, PendingEmailChange, PendingSignUp,
     StoredPassword,
@@ -58,8 +58,19 @@ struct SessionRow {
     methods: Vec<MethodRecord>,
 }
 
+/// A second request that the store does one time (API-9).
+struct SecondRequest(Box<dyn FnOnce(&MemoryStore) + Send>);
+
+impl core::fmt::Debug for SecondRequest {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("SecondRequest")
+    }
+}
+
 #[derive(Debug, Default)]
 struct State {
+    /// The second request that runs before the next write of a profile (API-9).
+    before_profile_write: Option<SecondRequest>,
     principals: BTreeMap<PrincipalId, PrincipalRow>,
     users: BTreeMap<UserId, UserRow>,
     /// The column `created_at` of `pqauth_users`. A user of a test fixture has no entry.
@@ -334,6 +345,37 @@ fn open(challenge: &Challenge, now: Timestamp) -> bool {
     challenge.consumed_at.is_none() && challenge.expires_at > now
 }
 
+/// Ends the earlier sign-ups of the address, and writes the challenge and its pending sign-up
+/// row as the newest one (CRD-4).
+fn replace_sign_up(
+    state: &mut State,
+    challenge: &Challenge,
+    pending: &PendingSignUp,
+) -> Result<(), StoreError> {
+    if !state.challenge_is_valid(challenge) {
+        return Err(StoreError::Constraint);
+    }
+    // CRD-4: the memory store runs the batch under one lock. Thus no concurrent batch
+    // comes between the end of the earlier challenges and the write.
+    let wanted = pending.email.as_str().to_lowercase();
+    let now = challenge.created_at;
+    let ids: Vec<ChallengeId> = state
+        .sign_ups
+        .iter()
+        .filter(|(_, row)| row.email.as_str().to_lowercase() == wanted)
+        .map(|(id, _)| *id)
+        .collect();
+    for id in ids {
+        if let Some(earlier) = state.challenges.get_mut(&id).filter(|c| c.expires_at > now) {
+            earlier.expires_at = now;
+        }
+    }
+    state.newest_sign_ups.insert(wanted, challenge.id);
+    state.challenges.insert(challenge.id, challenge.clone());
+    state.sign_ups.insert(challenge.id, pending.clone());
+    Ok(())
+}
+
 /// The kernel repository traits in memory. A clone shares the rows with the original.
 #[derive(Debug, Clone, Default)]
 pub struct MemoryStore(Arc<Mutex<State>>);
@@ -386,6 +428,13 @@ impl MemoryStore {
     /// [`StoreError::Unavailable`], as a database that is not available fails (STO-9).
     pub fn add_unavailable_purge(&self, owner: PrincipalId) {
         self.lock().unavailable_purges.push(owner);
+    }
+
+    /// Runs `request` one time, immediately before the next write of a profile. Thus a test
+    /// can change the user between the read and the write of a flow, as a concurrent request
+    /// does (API-9).
+    pub fn before_next_profile_write(&self, request: impl FnOnce(&Self) + Send + 'static) {
+        self.lock().before_profile_write = Some(SecondRequest(Box::new(request)));
     }
 
     /// Gives a copy of the challenge `id`, if it exists.
@@ -514,16 +563,22 @@ impl UserStore for MemoryStore {
         ready(Ok(self.lock().user_profile(id)))
     }
 
-    fn update_user_profile<'a>(
+    fn change_user_profile<'a>(
         &'a self,
         id: UserId,
         update: ProfileUpdate<'a>,
         _at: Timestamp,
-    ) -> BoxFuture<'a, Result<Option<UserProfile>, StoreError>> {
-        let mut state = self.lock();
-        if state.live_user(id).is_none() {
-            return ready(Ok(None));
+    ) -> BoxFuture<'a, Result<Option<ProfileChange>, StoreError>> {
+        let second = self.lock().before_profile_write.take();
+        if let Some(SecondRequest(request)) = second {
+            request(self);
         }
+        let mut state = self.lock();
+        let Some(current) = state.user_profile(id) else {
+            return ready(Ok(None));
+        };
+        let update = update.changes_of(&current);
+        let fields = update.fields();
         if let (Some(name), Some(row)) = (update.name, state.users.get_mut(&id)) {
             row.user.name = name.map(str::to_owned);
         }
@@ -536,7 +591,8 @@ impl UserStore for MemoryStore {
             }
             None => {}
         }
-        ready(Ok(state.user_profile(id)))
+        let profile = state.user_profile(id);
+        ready(Ok(profile.map(|profile| ProfileChange { profile, fields })))
     }
 
     fn find_user(&self, id: UserId) -> BoxFuture<'_, Result<Option<User>, StoreError>> {
@@ -874,29 +930,30 @@ impl CredentialStore for MemoryStore {
         challenge: &'a Challenge,
         pending: &'a PendingSignUp,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
+        ready(replace_sign_up(&mut self.lock(), challenge, pending))
+    }
+
+    fn renew_pending_sign_up<'a>(
+        &'a self,
+        earlier: ChallengeId,
+        challenge: &'a Challenge,
+        pending: &'a PendingSignUp,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
         let mut state = self.lock();
-        if !state.challenge_is_valid(challenge) {
-            return ready(Err(StoreError::Constraint));
+        let address = normalized(Some(&pending.email));
+        let newest = address.as_ref().and_then(|a| state.newest_sign_ups.get(a));
+        let is_open = newest == Some(&earlier)
+            && state
+                .challenges
+                .get(&earlier)
+                .is_some_and(|row| row.consumed_at.is_none());
+        // CRD-1: a deleted account also has its address.
+        let mut users = state.users.values();
+        let has_account = users.any(|row| normalized(row.user.email.as_ref()) == address);
+        if !is_open || has_account {
+            return ready(Ok(false));
         }
-        // CRD-4: the memory store runs the batch under one lock. Thus no concurrent batch
-        // comes between the end of the earlier challenges and the write.
-        let wanted = pending.email.as_str().to_lowercase();
-        let now = challenge.created_at;
-        let ids: Vec<ChallengeId> = state
-            .sign_ups
-            .iter()
-            .filter(|(_, row)| row.email.as_str().to_lowercase() == wanted)
-            .map(|(id, _)| *id)
-            .collect();
-        for id in ids {
-            if let Some(earlier) = state.challenges.get_mut(&id).filter(|c| c.expires_at > now) {
-                earlier.expires_at = now;
-            }
-        }
-        state.newest_sign_ups.insert(wanted, challenge.id);
-        state.challenges.insert(challenge.id, challenge.clone());
-        state.sign_ups.insert(challenge.id, pending.clone());
-        ready(Ok(()))
+        ready(replace_sign_up(&mut state, challenge, pending).map(|()| true))
     }
 
     fn find_pending_sign_up<'a>(
@@ -1263,6 +1320,29 @@ impl CredentialStore for MemoryStore {
         let mut state = self.lock();
         expire_user_challenges(&mut state, user, ChallengePurpose::PasswordReset, now);
         ready(Ok(()))
+    }
+
+    fn renew_verification_link<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let Some(user) = challenge.user_id else {
+            return ready(Err(StoreError::Constraint));
+        };
+        let is_necessary = state.live_user(user).is_some_and(|row| {
+            row.email.as_ref() == Some(email) && row.email_verified_at.is_none()
+        });
+        if !is_necessary {
+            return ready(Ok(false));
+        }
+        if !state.challenge_is_valid(challenge) {
+            return ready(Err(StoreError::Constraint));
+        }
+        expire_user_challenges(&mut state, user, challenge.purpose, challenge.created_at);
+        state.challenges.insert(challenge.id, challenge.clone());
+        ready(Ok(true))
     }
 
     fn create_email_change<'a>(

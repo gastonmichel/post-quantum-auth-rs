@@ -58,6 +58,15 @@ impl UserStore for Held {
         self.inner.find_user_profile(id)
     }
 
+    fn change_user_profile<'a>(
+        &'a self,
+        id: UserId,
+        update: pqauth_core::user::ProfileUpdate<'a>,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<pqauth_core::user::ProfileChange>, StoreError>> {
+        self.inner.change_user_profile(id, update, at)
+    }
+
     fn update_user_profile<'a>(
         &'a self,
         id: UserId,

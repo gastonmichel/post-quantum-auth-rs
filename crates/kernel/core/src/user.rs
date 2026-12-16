@@ -37,6 +37,44 @@ pub struct ProfileUpdate<'a> {
     pub image_url: Option<Option<&'a str>>,
 }
 
+impl ProfileUpdate<'_> {
+    /// Keeps only the fields that change `current`. A value that is equal is not a change
+    /// (PLT-2). Each store compares with this function, thus each store has the same rule.
+    #[must_use]
+    pub fn changes_of(self, current: &UserProfile) -> Self {
+        Self {
+            name: self
+                .name
+                .filter(|name| *name != current.user.name.as_deref()),
+            image_url: self
+                .image_url
+                .filter(|url| *url != current.image_url.as_deref()),
+        }
+    }
+
+    /// The names of the given fields, as the event `user_changed` gives them (PLT-2).
+    #[must_use]
+    pub fn fields(self) -> Vec<&'static str> {
+        let given = [
+            ("name", self.name.is_some()),
+            ("image_url", self.image_url.is_some()),
+        ];
+        let given = given.into_iter().filter(|(_, given)| *given);
+        given.map(|(field, _)| field).collect()
+    }
+}
+
+/// The result of `change_user_profile`: the user after the batch, and the names of the fields
+/// that the batch changed (API-9, PLT-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileChange {
+    /// The user after the batch.
+    pub profile: UserProfile,
+    /// The names of the changed fields. It is empty if each given value was equal to the
+    /// present value.
+    pub fields: Vec<&'static str>,
+}
+
 /// The count of rows in one table that a purge removes (STO-19).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableRows {
@@ -121,14 +159,34 @@ pub trait UserStore: MaybeSend + MaybeSync {
         id: UserId,
     ) -> BoxFuture<'_, Result<Option<UserProfile>, StoreError>>;
 
-    /// Writes the fields of `update` at `at`, and gives the new data of the user `id` (API-9).
-    /// One statement (STO-3).
+    /// Writes at `at` the fields of `update` that change the user `id`, and tells which fields
+    /// changed (API-9, PLT-2). One batch (STO-3).
+    ///
+    /// The batch compares each given value with the stored value under the lock of its write.
+    /// Thus a second call at the same time compares with the write of the first call. A value
+    /// that is equal is not a change. If no field changes, the batch writes nothing, and the
+    /// time of the last change stays.
     ///
     /// Gives `None`, and writes nothing, if no user `id` that is not deleted exists.
+    fn change_user_profile<'a>(
+        &'a self,
+        id: UserId,
+        update: ProfileUpdate<'a>,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<ProfileChange>, StoreError>>;
+
+    /// Does the batch of [`change_user_profile`], and gives only the new data of the user.
+    ///
+    /// [`change_user_profile`]: Self::change_user_profile
     fn update_user_profile<'a>(
         &'a self,
         id: UserId,
         update: ProfileUpdate<'a>,
         at: Timestamp,
-    ) -> BoxFuture<'a, Result<Option<UserProfile>, StoreError>>;
+    ) -> BoxFuture<'a, Result<Option<UserProfile>, StoreError>> {
+        Box::pin(async move {
+            let change = self.change_user_profile(id, update, at).await?;
+            Ok(change.map(|change| change.profile))
+        })
+    }
 }

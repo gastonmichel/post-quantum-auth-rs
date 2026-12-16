@@ -8,7 +8,6 @@ use pqauth_core::contracts::check_account;
 use pqauth_core::limits;
 use pqauth_core::mail::{OutboundEmail, VerifyEmail};
 use pqauth_core::operation::{Operation, OperationId, Reply};
-use pqauth_core::store::StoreError;
 use pqauth_core::users::parse_email;
 use pqauth_core::{AuthError, Caller, Cx};
 use pqauth_crypto::token;
@@ -49,10 +48,11 @@ pqauth_core::described! {
 
 /// Asks for a new verification link (CRD-4).
 ///
-/// The reply is the same `202` for each address. The server looks for the address after the
-/// response, thus the reply time does not show if the address waits (QA-7). Two addresses get
-/// a message: the address of a sign-up that waits, and the address of a user that is not
-/// verified. The new link ends the earlier link.
+/// The reply is the same `202` for each address. The server looks for the address in a task, and
+/// the reply does not wait for that task. Thus the reply time does not show if the address waits
+/// (QA-7). Two addresses get a message: the address of a sign-up that waits, and the address of a
+/// user that is not verified. The new link ends the earlier link. If the sign-up or the address
+/// changes after the read, the store writes nothing and the server sends nothing.
 ///
 /// # Errors
 ///
@@ -139,11 +139,10 @@ async fn send_again(
     };
     // CRD-4: the new row keeps the name, the invitation and the browser of the sign-up. A
     // different person can send this request, and that person must not change them.
-    match store.replace_pending_sign_up(&challenge, &pending).await {
-        Ok(()) => {}
-        // A concurrent request for the address wrote first, and it sends its own link.
-        Err(StoreError::Constraint) => return Ok(()),
-        Err(error) => return Err(error.into()),
+    let renewed = store.renew_pending_sign_up(earlier.id, &challenge, &pending);
+    if !renewed.await? {
+        // After the read, a new sign-up replaced this one, or the address got an account.
+        return Ok(());
     }
     let message = VerifyEmail {
         to,

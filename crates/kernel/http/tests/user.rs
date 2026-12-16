@@ -22,7 +22,7 @@ use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::operation::OperationId;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::Route;
-use pqauth_core::user::UserStore as _;
+use pqauth_core::user::{ProfileUpdate, UserStore as _};
 use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_http::{AuthService, Buffered, ClientAddressSource};
 use pqauth_testkit::{MemoryEventSink, TestPorts, now_or_never};
@@ -211,6 +211,34 @@ fn org_1_the_user_route_refuses_the_same_image_addresses_as_the_logo() {
 }
 
 #[test]
+fn api_9_the_address_of_an_image_must_have_a_host() {
+    let world = World::new();
+    let (_, mut browser) = signed_in(&world);
+    for url in [
+        "https://:443/avatar",
+        "https://[invalid/avatar",
+        "https://[]/avatar",
+        "https://[::1]a/avatar",
+        "https://a[::1]/avatar",
+    ] {
+        let response = patch(&world, &mut browser, &json!({ "image_url": url }));
+        expect_problem(&response, 422, "validation_failed");
+        let error = &body(&response)["errors"][0];
+        assert_eq!(error["field"], "image_url", "{url}");
+        assert_eq!(error["code"], "invalid", "{url}");
+    }
+    for url in [
+        "https://img.example.com/avatar",
+        "https://img.example.com:8443/avatar",
+        "https://[2001:db8::1]/avatar",
+        "https://[2001:db8::1]:8443/avatar",
+    ] {
+        let response = patch(&world, &mut browser, &json!({ "image_url": url }));
+        assert_eq!(body(&response)["image_url"], url);
+    }
+}
+
+#[test]
 fn plt_2_a_change_of_the_user_records_the_names_of_the_changed_fields() {
     let (world, events) = recorded();
     let (user, mut browser) = signed_in(&world);
@@ -236,6 +264,54 @@ fn plt_2_a_change_of_the_user_records_the_names_of_the_changed_fields() {
             (vec!["name"], Actor::User(user)),
         ]
     );
+}
+
+/// Gives the fields of each event `user_changed`.
+fn changed_fields(events: &MemoryEventSink) -> Vec<Vec<&'static str>> {
+    let kinds = events.events().into_iter().map(|event| event.kind);
+    kinds
+        .filter_map(|kind| match kind {
+            EventKind::UserChanged(change) => Some(change.fields),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Makes a second request write the name `name`, between the read and the write of the next
+/// request.
+fn second_request_names(world: &World, user: UserId, name: &'static str) {
+    world.ports.store.before_next_profile_write(move |store| {
+        let update = ProfileUpdate {
+            name: Some(Some(name)),
+            image_url: None,
+        };
+        let at = pqauth_types::Timestamp::from_unix_micros(0).unwrap();
+        let written = now_or_never(store.update_user_profile(user, update, at));
+        assert!(matches!(written, Some(Ok(Some(_)))));
+    });
+}
+
+#[test]
+fn api_9_a_change_writes_each_given_field_after_a_concurrent_change() {
+    let (world, events) = recorded();
+    let (user, mut browser) = signed_in(&world);
+    second_request_names(&world, user, "Bob");
+    // At the start of this request, the name is already "User 1".
+    let change = json!({ "name": "User 1", "image_url": "https://img.example.com/y" });
+    let response = patch(&world, &mut browser, &change);
+    assert_eq!(body(&response)["name"], "User 1");
+    assert_eq!(body(&response)["image_url"], "https://img.example.com/y");
+    assert_eq!(changed_fields(&events), [["name", "image_url"]]);
+}
+
+#[test]
+fn plt_2_a_change_that_a_concurrent_request_did_first_records_no_event() {
+    let (world, events) = recorded();
+    let (user, mut browser) = signed_in(&world);
+    second_request_names(&world, user, "Ada");
+    let response = patch(&world, &mut browser, &json!({ "name": "Ada" }));
+    assert_eq!(body(&response)["name"], "Ada");
+    assert_eq!(changed_fields(&events), Vec::<Vec<&str>>::new());
 }
 
 #[test]

@@ -222,6 +222,12 @@ Content-Type: application/problem+json
 <li>The address has its own route (<a href="features/credentials.html#CRD-6">CRD-6</a>). No route lets a user change a role of that user.</li>
 <li>An API key and a signed token cannot use these routes, because a session is necessary.</li>
 </ul>
+<p><strong>More rules of the change</strong> (details of the implementation, 2026-12-16):</p>
+<ul>
+<li>The store gets all the given fields. It compares them with the row and writes the changes in one batch, with the lock of the row. Thus two requests at the same time have the result of one request after the other.</li>
+<li>The store tells which fields changed. If no field changed, the store writes nothing, the time of the last change stays, and there is no event.</li>
+<li>The host of an image is a name or an IPv6 address in brackets. A port can follow it. An address with only a port, or with a bracket that has no IPv6 address, gives <code>validation_failed</code>.</li>
+</ul>
 
 <h2>OpenAPI and client</h2>
 

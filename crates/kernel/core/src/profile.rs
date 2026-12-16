@@ -1,6 +1,8 @@
 //! The data of the current user: `GET /v1/user`, `PATCH /v1/user` and
 //! `GET /v1/user/sign-in-methods` (API-9, OAC-5).
 
+use core::net::Ipv6Addr;
+
 use pqauth_types::UserId;
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -15,7 +17,7 @@ use crate::kernel::now;
 use crate::operation::Reply;
 use crate::route::Requirement;
 use crate::sessions::session_for;
-use crate::user::{ProfileUpdate, UserProfile};
+use crate::user::{ProfileChange, ProfileUpdate, UserProfile};
 
 /// The maximum length of a name, in characters. It is the limit of the admin feature (ADM-1).
 const MAX_NAME_LEN: usize = 100;
@@ -127,6 +129,20 @@ fn examine_name(name: &str) -> Result<(), AuthError> {
     Ok(())
 }
 
+/// Examines if the authority of a URL has a host: a name, or an IPv6 address in brackets
+/// (API-9, ORG-1). A port can follow the host.
+fn has_host(authority: &str) -> bool {
+    match authority.strip_prefix('[') {
+        Some(rest) => rest.split_once(']').is_some_and(|(address, port)| {
+            address.parse::<Ipv6Addr>().is_ok() && (port.is_empty() || port.starts_with(':'))
+        }),
+        None => authority
+            .split(':')
+            .next()
+            .is_some_and(|host| !host.is_empty() && !host.contains(['[', ']'])),
+    }
+}
+
 /// Examines the address of an image with the rules of the logo of an organization (ORG-1).
 ///
 /// The server does not fetch the address. A page shows it as the source of an image.
@@ -143,7 +159,7 @@ fn examine_image(url: &str) -> Result<(), AuthError> {
         .bytes()
         .all(|b| b.is_ascii_graphic() && !matches!(b, b'"' | b'\'' | b'<' | b'>' | b'\\' | b'`'));
     // A user name in the address can show a false host.
-    if !is_visible || host.is_none_or(|host| host.is_empty() || host.contains('@')) {
+    if !is_visible || host.is_none_or(|host| !has_host(host) || host.contains('@')) {
         return Err(invalid("image_url", "invalid"));
     }
     Ok(())
@@ -185,23 +201,18 @@ pub async fn change_user(
     if let Some(Some(url)) = &image_url {
         examine_image(url)?;
     }
-    let found = store.find_user_profile(user).await?.ok_or_else(gone)?;
-    let name = name.filter(|name| *name != found.user.name);
-    let image_url = image_url.filter(|url| *url != found.image_url);
-    let given = [("name", name.is_some()), ("image_url", image_url.is_some())];
-    let given = given.into_iter().filter(|(_, changed)| *changed);
-    let fields: Vec<&'static str> = given.map(|(field, _)| field).collect();
-    if fields.is_empty() {
-        return Ok(Reply::new(UserOutput::from(found)));
-    }
     let update = ProfileUpdate {
         name: name.as_ref().map(Option::as_deref),
         image_url: image_url.as_ref().map(Option::as_deref),
     };
-    let written = store.update_user_profile(user, update, now(cx.auth())?);
-    let profile = written.await?.ok_or_else(gone)?;
-    let change = EventKind::UserChanged(UserChange { fields });
-    record(cx, Event::new(change, Outcome::Success).subject(user)).await;
+    // PLT-2: the store compares the values in the batch of the write. A read before the batch can
+    // be old, because a different request can change the user after it.
+    let changed = store.change_user_profile(user, update, now(cx.auth())?);
+    let ProfileChange { profile, fields } = changed.await?.ok_or_else(gone)?;
+    if !fields.is_empty() {
+        let change = EventKind::UserChanged(UserChange { fields });
+        record(cx, Event::new(change, Outcome::Success).subject(user)).await;
+    }
     Ok(Reply::new(UserOutput::from(profile)))
 }
 

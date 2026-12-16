@@ -137,6 +137,9 @@ async fn send_verification(
 
 /// Writes a new verification link for the address `email` of `user`, and sends it (CRD-4).
 ///
+/// If the address is now verified or is a different address, the function writes nothing and
+/// sends nothing.
+///
 /// The caller examines the limits (ARC-7).
 pub(crate) async fn send_verification_link(
     cx: &Cx<'_>,
@@ -162,7 +165,9 @@ pub(crate) async fn send_verification_link(
         denied_after_sign_in: None,
     };
     // CRD-4: the new link ends the earlier links of the account.
-    store.replace_user_challenge(&challenge).await?;
+    if !store.renew_verification_link(&challenge, &email).await? {
+        return Ok(());
+    }
     let message = VerifyEmail {
         to: email,
         locale: cx.caller().locale.clone(),

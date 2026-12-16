@@ -14,7 +14,7 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
 use pqauth_credentials::store::{CredentialStore, PendingSignUp, StoredPassword};
-use pqauth_types::{Email, Timestamp, UserId};
+use pqauth_types::{ChallengeId, Email, Timestamp, UserId};
 use serde_json::json;
 use world::{Browser, World, json};
 
@@ -205,6 +205,15 @@ impl CredentialStore for LosesTheRace {
         Box::pin(async { Err(StoreError::Constraint) })
     }
 
+    fn renew_pending_sign_up<'a>(
+        &'a self,
+        earlier: ChallengeId,
+        challenge: &'a Challenge,
+        pending: &'a PendingSignUp,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        self.0.renew_pending_sign_up(earlier, challenge, pending)
+    }
+
     fn find_pending_sign_up<'a>(
         &'a self,
         digest: &'a TokenDigest,
@@ -344,6 +353,14 @@ impl CredentialStore for LosesTheRace {
         now: Timestamp,
     ) -> BoxFuture<'_, Result<(), StoreError>> {
         self.0.end_reset_links(user, now)
+    }
+
+    fn renew_verification_link<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        self.0.renew_verification_link(challenge, email)
     }
 
     fn create_email_change<'a>(

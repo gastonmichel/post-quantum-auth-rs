@@ -1807,3 +1807,164 @@ pub async fn crd_6_cancel_email_change_ends_the_two_links_of_the_user_only<S: Co
     let user = store.find_user(ada.id).await.unwrap().unwrap();
     assert_eq!(user.email, ada.email);
 }
+
+/// CRD-4: the renewal replaces a pending sign-up only while it is the newest sign-up of the
+/// address and no caller consumed it. A renewal that fails writes no row.
+pub async fn crd_4_renew_pending_sign_up_replaces_only_the_newest_open_sign_up<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let at_time = |n: u8, seconds: i64| Challenge {
+        created_at: at(seconds),
+        ..sign_up_challenge(n)
+    };
+    let renew = async |earlier: u8, n: u8, seconds: i64| {
+        let (row, flow) = (at_time(n, seconds), sign_up("ada@EXAMPLE.com", n));
+        store
+            .renew_pending_sign_up(challenge_id(earlier), &row, &flow)
+            .await
+    };
+    // The address has no pending sign-up.
+    assert_eq!(renew(1, 2, 10).await, Ok(false));
+    store
+        .replace_pending_sign_up(&at_time(1, 0), &sign_up("Ada@Example.com", 1))
+        .await
+        .unwrap();
+    store
+        .replace_pending_sign_up(&at_time(9, 0), &sign_up("bob@example.com", 9))
+        .await
+        .unwrap();
+    // The newest sign-up of a different address is not a sign-up of this address.
+    assert_eq!(renew(9, 2, 10).await, Ok(false));
+    assert_eq!(renew(1, 2, 10).await, Ok(true));
+    let find = async |n: u8| store.find_pending_sign_up(&digest(n)).await.unwrap();
+    assert_eq!(find(1).await.unwrap().0.expires_at, at(10));
+    // The sign-up 1 is not the newest. The failed renewal does not end the link 2.
+    assert_eq!(renew(1, 3, 20).await, Ok(false));
+    assert!(find(3).await.is_none());
+    let ada = Email::new("ada@example.com");
+    let newest = store.find_newest_pending_sign_up(&ada).await.unwrap();
+    let (row, flow) = newest.unwrap();
+    assert_same_challenge(&row, &at_time(2, 10));
+    assert_same_sign_up(&flow, &sign_up("ada@EXAMPLE.com", 2));
+    // An expired sign-up gets a new link (CRD-4).
+    assert_eq!(renew(2, 4, 700).await, Ok(true));
+    assert_eq!(find(2).await.unwrap().0.expires_at, at(600));
+    let open = Challenge {
+        expires_at: at(1300),
+        ..at_time(5, 700)
+    };
+    let flow = sign_up("ada@example.com", 5);
+    let renewed = store.renew_pending_sign_up(challenge_id(4), &open, &flow);
+    assert_eq!(renewed.await, Ok(true));
+    // A caller consumed the link.
+    assert_eq!(
+        store.claim_challenge(challenge_id(5), at(710)).await,
+        Ok(true)
+    );
+    assert_eq!(renew(5, 6, 720).await, Ok(false));
+    assert!(find(6).await.is_none());
+    assert_eq!(find(5).await.unwrap().0.expires_at, at(1300));
+}
+
+/// CRD-4, CRD-1: a renewal writes no row when an account has the address, also a deleted one.
+pub async fn crd_4_renew_pending_sign_up_writes_nothing_when_an_account_has_the_address<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let earlier = sign_up_challenge(1);
+    let flow = sign_up("ada@example.com", 1);
+    store
+        .replace_pending_sign_up(&earlier, &flow)
+        .await
+        .unwrap();
+    let ada = user(1, Some("Ada@Example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let row = Challenge {
+        created_at: at(10),
+        ..sign_up_challenge(2)
+    };
+    for deleted in [false, true] {
+        if deleted {
+            case.mark_user_deleted(ada.id, at(1)).await;
+        }
+        let renewed = store.renew_pending_sign_up(earlier.id, &row, &flow).await;
+        assert_eq!(renewed, Ok(false), "{deleted}");
+        let found = store.find_pending_sign_up(&digest(2)).await.unwrap();
+        assert!(found.is_none());
+        let found = store.find_pending_sign_up(&digest(1)).await.unwrap();
+        assert_eq!(found.unwrap().0.expires_at, earlier.expires_at);
+    }
+}
+
+/// CRD-4, SES-11: the store writes a verification link only for the present address of the
+/// user, and only while the address is not verified.
+pub async fn crd_4_renew_verification_link_needs_the_same_address_that_is_not_verified<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let [ada, bob, eve] = [
+        (1, "Ada@example.com"),
+        (2, "bob@example.com"),
+        (3, "eve@example.com"),
+    ]
+    .map(|(n, address)| User {
+        email_verified_at: None,
+        ..user(n, Some(address))
+    });
+    for row in [&ada, &bob, &eve] {
+        store.create_user(row, at(0)).await.unwrap();
+    }
+    let renew = async |n: u8, user: UserId, address: &str| {
+        let link = Challenge {
+            created_at: at(i64::from(n)),
+            purpose: ChallengePurpose::EmailVerification,
+            ..challenge(n, Some(user))
+        };
+        store
+            .renew_verification_link(&link, &Email::new(address))
+            .await
+    };
+    let find = async |n: u8| {
+        store
+            .find_user_challenge(&digest(n), ChallengePurpose::EmailVerification)
+            .await
+            .unwrap()
+    };
+    assert_eq!(renew(1, ada.id, "Ada@example.com").await, Ok(true));
+    assert_eq!(renew(2, ada.id, "Ada@example.com").await, Ok(true));
+    assert_eq!(find(1).await.unwrap().expires_at, at(2));
+    let link = find(2).await.unwrap();
+    assert_eq!((link.created_at, link.user_id), (at(2), Some(ada.id)));
+    // The flow read a different address.
+    assert_eq!(renew(3, ada.id, "old@example.com").await, Ok(false));
+    assert_eq!(store.mark_email_verified(ada.id, at(5)).await, Ok(true));
+    assert_eq!(renew(3, ada.id, "Ada@example.com").await, Ok(false));
+    // A renewal that fails writes no row, and it does not end the earlier link.
+    assert!(find(3).await.is_none());
+    assert_eq!(find(2).await.unwrap().expires_at, link.expires_at);
+    // A deleted user and an unknown user get no link (STO-19).
+    case.mark_user_deleted(eve.id, at(1)).await;
+    assert_eq!(renew(4, eve.id, "eve@example.com").await, Ok(false));
+    assert_eq!(
+        renew(4, fixtures::user_id(9), "x@example.com").await,
+        Ok(false)
+    );
+    assert_eq!(renew(4, bob.id, "bob@example.com").await, Ok(true));
+    let no_user = sign_up_challenge(5);
+    let address = Email::new("x@example.com");
+    let refused = store.renew_verification_link(&no_user, &address);
+    assert_eq!(refused.await, Err(StoreError::Constraint));
+}

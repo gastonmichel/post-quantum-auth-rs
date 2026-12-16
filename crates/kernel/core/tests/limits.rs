@@ -713,6 +713,15 @@ impl UserStore for NoUserLookup {
         self.0.find_user_profile(id)
     }
 
+    fn change_user_profile<'a>(
+        &'a self,
+        id: UserId,
+        update: pqauth_core::user::ProfileUpdate<'a>,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<pqauth_core::user::ProfileChange>, StoreError>> {
+        self.0.change_user_profile(id, update, at)
+    }
+
     fn update_user_profile<'a>(
         &'a self,
         id: UserId,

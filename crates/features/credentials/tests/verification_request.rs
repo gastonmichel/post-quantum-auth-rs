@@ -12,6 +12,7 @@ use core::time::Duration;
 use std::sync::Arc;
 
 use http::Response;
+use pqauth_core::challenge::{Challenge, ChallengeStore as _};
 use pqauth_core::contracts::{AccountStatus, Contracts, Disabled};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::limits::{Limit, RateLimits};
@@ -19,14 +20,15 @@ use pqauth_core::mail::OutboundEmail;
 use pqauth_core::operation::OperationId;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::Route;
-use pqauth_core::user::UserStore as _;
+use pqauth_core::user::{User, UserStore as _};
 use pqauth_core::users::SignUpMode;
 use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_credentials::store::{CredentialStore as _, PendingSignUp};
 use pqauth_http::Buffered;
+use pqauth_testkit::MemoryStore;
 use pqauth_testkit::now_or_never;
 use pqauth_types::{Email, UserId};
-use world::{Browser, World, json, problem, text};
+use world::{Browser, Hooked, SecondRequest, World, json, problem, text};
 
 const REQUEST: &str = "/v1/email/verification-request";
 const SIGN_UP: &str = "/v1/sign-up/password";
@@ -274,4 +276,92 @@ fn adm_2_a_disabled_account_gets_no_verification_link() {
     world.unverified_password_user(1, GOOD);
     ask(&world, "user1@example.com");
     assert_eq!(world.messages(), []);
+}
+
+/// A world in which a second request comes between the read and the write of a new link.
+fn racing() -> (World, SecondRequest) {
+    let second = SecondRequest::default();
+    let request = second.clone();
+    let world = World::with_store(move |memory| Hooked::racing(memory, request));
+    (world, second)
+}
+
+/// Gives the newest pending sign-up of `ada@example.com`.
+fn newest(store: &MemoryStore) -> (Challenge, PendingSignUp) {
+    let ada = Email::new(ADA);
+    let found = now_or_never(store.find_newest_pending_sign_up(&ada));
+    found.unwrap().unwrap().unwrap()
+}
+
+/// Sends the request for `address`, and shows that the server wrote no link and sent no
+/// message. `written` is the count of the challenges that the second request writes.
+fn assert_no_new_link(world: &World, second: &SecondRequest, address: &str, written: usize) {
+    let messages = world.messages().len();
+    let challenges = world.ports.store.challenges().len();
+    ask(world, address);
+    assert_eq!(world.messages().len(), messages);
+    assert!(second.ran());
+    assert_eq!(world.ports.store.challenges().len(), challenges + written);
+}
+
+#[test]
+fn crd_4_a_request_for_a_new_link_does_not_replace_a_newer_sign_up() {
+    let (world, second) = racing();
+    signed_up(&world);
+    // A different browser signs up with the same address, after the server read the sign-up.
+    let other = World::new();
+    let body = r#"{"email":"ada@example.com","name":"Eve"}"#;
+    other.ports.clock.advance(Duration::from_secs(1));
+    let mut browser = Browser::default();
+    assert_eq!(browser.post(&other, SIGN_UP, body).status(), 202);
+    let (mut challenge, sign_up) = newest(&other.ports.store);
+    challenge.secret_digest = Some(pqauth_core::store::TokenDigest::from_bytes([7; 32]));
+    let expires_at = challenge.expires_at;
+    second.set(move |store| {
+        let written = now_or_never(store.replace_pending_sign_up(&challenge, &sign_up));
+        assert_eq!(written, Some(Ok(())));
+    });
+    assert_no_new_link(&world, &second, ADA, 1);
+    let (challenge, sign_up) = newest(&world.ports.store);
+    assert_eq!(sign_up.name.as_deref(), Some("Eve"));
+    assert_eq!(challenge.expires_at, expires_at);
+}
+
+#[test]
+fn crd_4_a_request_for_a_new_link_writes_nothing_after_the_sign_up_ended() {
+    // The steps of a verification: the claim of the link, then the account. A different flow
+    // can also write an account with the address.
+    for (claim, account) in [(true, false), (true, true), (false, true)] {
+        let (world, second) = racing();
+        signed_up(&world);
+        let now = world.now();
+        second.set(move |store| {
+            let (challenge, _) = newest(store);
+            if claim {
+                let claimed = now_or_never(store.claim_challenge(challenge.id, now));
+                assert_eq!(claimed, Some(Ok(true)));
+            }
+            if account {
+                let user = User {
+                    id: pqauth_testkit::fixtures::user_id(1),
+                    email: Some(Email::new("Ada@example.com")),
+                    email_verified_at: Some(now),
+                    name: None,
+                };
+                let created = now_or_never(store.create_user(&user, now));
+                assert_eq!(created, Some(Ok(())));
+            }
+        });
+        assert_no_new_link(&world, &second, ADA, 0);
+    }
+}
+
+#[test]
+fn crd_4_a_request_for_a_new_link_writes_nothing_after_the_address_of_the_user_changed() {
+    for address in [None, Some("new@example.com")] {
+        let (world, second) = racing();
+        let user = world.unverified_password_user(1, GOOD);
+        second.set(world::address_changes(user, address, world.now()));
+        assert_no_new_link(&world, &second, "user1@example.com", 0);
+    }
 }

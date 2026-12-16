@@ -277,14 +277,7 @@ pub(crate) async fn replace_user_challenge(
     let mut transaction = store.pool.begin().await.map_err(|e| store_error(&e))?;
     // The lock puts the batches of one user and purpose in a sequence. Without it,
     // two batches can each end the earlier challenges, and two challenges stay open.
-    sqlx::query_file!(
-        "sql/kernel/user_challenge_lock.sql",
-        uuid(user)?,
-        challenge.purpose.as_str()
-    )
-    .fetch_one(&mut *transaction)
-    .await
-    .map_err(|e| store_error(&e))?;
+    lock_user_purpose(&mut *transaction, user, challenge.purpose).await?;
     lock_user_sessions(&mut *transaction, user).await?;
     expire_user_challenges(
         &mut *transaction,
@@ -295,6 +288,24 @@ pub(crate) async fn replace_user_challenge(
     .await?;
     insert_challenge(&mut *transaction, challenge).await?;
     transaction.commit().await.map_err(|e| store_error(&e))
+}
+
+/// Takes the transaction lock of `user` and `purpose`, in the executor of the caller (CRD-4,
+/// CRD-5). A batch that replaces a challenge of the user runs it first.
+pub(crate) async fn lock_user_purpose<'e>(
+    executor: impl PgExecutor<'e>,
+    user: UserId,
+    purpose: ChallengePurpose,
+) -> Result<(), StoreError> {
+    sqlx::query_file!(
+        "sql/kernel/user_challenge_lock.sql",
+        uuid(user)?,
+        purpose.as_str()
+    )
+    .fetch_one(executor)
+    .await
+    .map_err(|e| store_error(&e))?;
+    Ok(())
 }
 
 /// Ends at `now` each challenge of `user` with the purpose `purpose`, in the executor of the
