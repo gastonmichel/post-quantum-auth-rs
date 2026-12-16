@@ -363,3 +363,56 @@ fn adm_4_crd_5_a_reset_emits_no_email_verified_if_a_different_request_verified_t
         "{events:?}"
     );
 }
+
+/// Makes the link to set a first password again, as the command `admin create` does.
+fn invite_again(world: &World, user: &User) -> Result<Option<OutboundEmail>, ErrorCode> {
+    let links = world.auth.contracts().password_links().unwrap();
+    let cx = Cx::system(&world.auth);
+    now_or_never(links.invite_again(&cx, user))
+        .unwrap()
+        .map_err(|error| error.code())
+}
+
+#[test]
+fn adm_4_the_link_made_again_is_not_sent_and_ends_the_earlier_links() {
+    let world = World::new();
+    let ada = user(&world, 1, Some("user1@example.com"), false);
+    send(&world, &ada).unwrap();
+    let Some(OutboundEmail::SetPasswordInvitation(message)) = invite_again(&world, &ada).unwrap()
+    else {
+        panic!("no invitation");
+    };
+    let messages = world.messages();
+    let [OutboundEmail::SetPasswordInvitation(first)] = messages.as_slice() else {
+        panic!("{messages:?}");
+    };
+    let response = set_password(&world, &token(&first.link), NEW);
+    assert_eq!(problem(&response), (410, String::from("challenge_expired")));
+    let response = set_password(&world, &token(&message.link), NEW);
+    assert_eq!(response.status(), 204, "{}", world::text(&response));
+}
+
+#[test]
+fn adm_4_a_user_with_a_method_to_sign_in_gets_no_link_again() {
+    let world = World::new();
+    let ada = world.unverified_password_user(1, GOOD);
+    let ada = find(&world, ada);
+    // The rule comes before the limit of the recipient (ARC-7).
+    for _ in 0..4 {
+        assert_eq!(invite_again(&world, &ada).map(|m| m.is_none()), Ok(true));
+    }
+    assert!(world.ports.store.challenges().is_empty());
+}
+
+#[test]
+fn adm_4_a_change_of_the_address_before_the_second_link_gives_conflict_and_ends_it() {
+    let world = World::new();
+    let mut ada = user(&world, 1, Some("user1@example.com"), false);
+    // The caller read the user before the change.
+    ada.email = Some(Email::new("old@example.com"));
+    let result = invite_again(&world, &ada).map(|_| ());
+    assert_eq!(result, Err(ErrorCode::Conflict));
+    let challenges = world.ports.store.challenges();
+    assert_eq!(challenges.len(), 1);
+    assert!(challenges[0].expires_at <= world.now());
+}

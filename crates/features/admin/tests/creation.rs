@@ -15,17 +15,18 @@ use pqauth_admin::{AdminConfig, AdminFeature, AuthAdmin as _, UserCreation};
 use pqauth_core::contracts::{
     AddedAdministrator, Contracts, FactorKind, PasswordInvitation, PasswordLinks,
 };
-use pqauth_core::events::{Actor, EventKind};
+use pqauth_core::events::{Actor, AuditEvent, EventKind};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::hooks::{HookDecision, HookError, Hooks, UserCreating, UserCreatingChanges};
 use pqauth_core::limits::limit_recipient;
-use pqauth_core::mail::OutboundEmail;
+use pqauth_core::mail::{DeliveryError, Mailer, OutboundEmail};
 use pqauth_core::operation::OperationId;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::Route;
 use pqauth_core::user::{User, UserStore as _};
 use pqauth_core::users::{SignUpMode, SignUpSource};
 use pqauth_core::{Auth, AuthError, Cx, ErrorCode};
+use pqauth_credentials::store::CredentialStore as _;
 use pqauth_testkit::{MemoryKeyValue, MemoryStore, TestPorts, fixtures, now_or_never};
 use pqauth_types::{Email, Timestamp, UserId};
 use serde_json::{Value, json};
@@ -377,6 +378,13 @@ impl PasswordLinks for Links {
     ) -> BoxFuture<'a, Result<(), AuthError>> {
         Box::pin(async { Err(AuthError::new(ErrorCode::Unavailable)) })
     }
+    fn invite_again<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: &'a User,
+    ) -> BoxFuture<'a, Result<Option<OutboundEmail>, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::Unavailable)) })
+    }
 }
 
 /// Builds with only the admin feature, and with no mailer. `links` adds the contract of the links.
@@ -664,4 +672,172 @@ fn adm_4_the_command_stops_at_a_deleted_account_with_no_hook_and_no_count() {
     let added = run(administrators.add(&Cx::system(&world.auth), &email));
     assert_eq!(added, Ok(AddedAdministrator::Deleted));
     examine_no_count(&world, email.as_str());
+}
+
+/// Runs the command `admin create` for `ada@example.com`.
+fn add_ada(auth: &Auth) -> Result<AddedAdministrator, ErrorCode> {
+    let administrators = auth.contracts().administrators().unwrap();
+    run(administrators.add(&Cx::system(auth), &Email::new(ADA)))
+}
+
+/// Writes the user 60 with the address `ada@example.com`, which is not verified, and no method to
+/// sign in.
+fn insert_ada(store: &MemoryStore) -> UserId {
+    let id = fixtures::user_id(60);
+    store.insert_user(User {
+        id,
+        email: Some(Email::new(ADA)),
+        email_verified_at: None,
+        name: None,
+    });
+    id
+}
+
+#[test]
+fn adm_4_the_command_sends_the_link_again_to_an_account_with_no_method_to_sign_in() {
+    let (world, mut admin) = admin();
+    assert_eq!(create(&world, &mut admin, &json!({})).status, 200);
+    let user = world.owner_of(ADA);
+    assert_eq!(world.messages().len(), 1);
+    // The first link is not valid at this time.
+    world.advance(WEEK);
+    let added = add_ada(&world.auth);
+    assert_eq!(added, Ok(AddedAdministrator::Invited { link_sent: true }));
+    assert_eq!(world.roles(user), ["admin"]);
+    // The command waits for the mailer. Thus the message is in the outbox with no spawned task.
+    let messages = world.ports.outbox.messages();
+    let [.., OutboundEmail::SetPasswordInvitation(mail)] = messages.as_slice() else {
+        panic!("{messages:?}");
+    };
+    assert_eq!(mail.to.as_str(), ADA);
+    assert_eq!(mail.expires_at, world.at(7 * 86_400));
+    let events = world.admin_events();
+    let [roles, sent] = events.as_slice() else {
+        panic!("{events:?}");
+    };
+    assert!(matches!(roles.kind, EventKind::GlobalRolesChanged(_)));
+    assert!(matches!(sent.kind, EventKind::PasswordResetSent));
+    for event in [roles, sent] {
+        assert_eq!(event.subject, Some(user.into()));
+        assert_eq!(event.actor, Actor::System);
+    }
+    assert!(set_password(&world, &last_token(&world), NEW).1.status < 300);
+    assert!(world.stored(user).user.email_verified_at.is_some());
+}
+
+#[test]
+fn adm_4_the_command_run_again_sends_a_new_link_and_ends_the_first_one() {
+    let world = World::new();
+    let first = add_ada(&world.auth);
+    assert_eq!(first, Ok(AddedAdministrator::Created { link_sent: true }));
+    let old = last_token(&world);
+    let second = add_ada(&world.auth);
+    assert_eq!(second, Ok(AddedAdministrator::Invited { link_sent: true }));
+    assert_eq!(world.roles(world.owner_of(ADA)), ["admin"]);
+    let changes = world.admin_events();
+    let changes = changes.iter();
+    let changes = changes.filter(|e| matches!(e.kind, EventKind::GlobalRolesChanged(_)));
+    assert_eq!(changes.count(), 1);
+    let answer = set_password(&world, &old, NEW).1;
+    assert_eq!(answer.code(), (410, "challenge_expired"));
+    assert!(set_password(&world, &last_token(&world), NEW).1.status < 300);
+}
+
+#[test]
+fn adm_4_the_command_writes_nothing_for_a_user_with_a_method_and_no_verified_address() {
+    for provider in [false, true] {
+        let world = World::new();
+        let store = &world.ports.store;
+        let user = if provider {
+            let user = insert_ada(store);
+            world.link_github(user);
+            user
+        } else {
+            let password = now_or_never(store.find_password(world.user(2))).unwrap();
+            let password = password.unwrap().unwrap();
+            let ada = User {
+                id: fixtures::user_id(60),
+                email: Some(Email::new(ADA)),
+                email_verified_at: None,
+                name: None,
+            };
+            let written = store.create_user_with_password(&ada, &password, world.now());
+            now_or_never(written).unwrap().unwrap();
+            ada.id
+        };
+        assert_eq!(world.stored(user).user.email_verified_at, None);
+        let before = (world.ports.store.challenges().len(), world.messages().len());
+        let added = add_ada(&world.auth);
+        assert_eq!(added, Ok(AddedAdministrator::NotVerified), "{provider}");
+        assert_eq!(world.roles(user), [""; 0]);
+        let after = (world.ports.store.challenges().len(), world.messages().len());
+        assert_eq!(after, before);
+        assert_eq!(world.admin_events().len(), 0);
+    }
+}
+
+#[test]
+fn adm_4_without_the_credentials_feature_the_command_refuses_an_address_that_is_not_verified() {
+    let ports = TestPorts::new();
+    let auth = small(&ports, false);
+    let user = insert_ada(&ports.store);
+    assert_eq!(add_ada(&auth), Ok(AddedAdministrator::NotVerified));
+    let details = run(auth.admin().get(user)).unwrap();
+    assert_eq!(details.user.roles, [""; 0]);
+}
+
+#[test]
+fn adm_4_an_error_of_the_link_stops_the_command_before_it_writes_the_role() {
+    // No mailer.
+    let ports = TestPorts::new();
+    let auth = small(&ports, true);
+    let user = insert_ada(&ports.store);
+    assert_eq!(add_ada(&auth), Err(ErrorCode::Unavailable));
+    let details = run(auth.admin().get(user)).unwrap();
+    assert_eq!(details.user.roles, [""; 0]);
+    // The limit of the recipient (ARC-7).
+    let world = World::new();
+    let user = insert_ada(&world.ports.store);
+    examine_no_count(&world, ADA);
+    assert_eq!(add_ada(&world.auth), Err(ErrorCode::RateLimited));
+    assert_eq!(world.roles(user), [""; 0]);
+    assert_eq!(world.ports.store.challenges().len(), 0);
+    assert_eq!(world.messages().len(), 0);
+}
+
+/// A mailer that fails for each message.
+struct BrokenMailer;
+
+impl Mailer for BrokenMailer {
+    fn send<'a>(&'a self, _: &'a OutboundEmail) -> BoxFuture<'a, Result<(), DeliveryError>> {
+        Box::pin(async { Err(DeliveryError::Permanent) })
+    }
+}
+
+#[test]
+fn adm_4_the_command_says_that_the_mailer_failed_for_the_second_link() {
+    let world = World::with_builder(|builder| builder.mailer(BrokenMailer));
+    let user = insert_ada(&world.ports.store);
+    let added = add_ada(&world.auth);
+    assert_eq!(added, Ok(AddedAdministrator::Invited { link_sent: false }));
+    assert_eq!(world.roles(user), ["admin"]);
+    let events = world.admin_events();
+    let sent = |event: &AuditEvent| matches!(event.kind, EventKind::PasswordResetSent);
+    assert!(!events.iter().any(sent), "{events:?}");
+}
+
+#[test]
+fn adm_4_a_verification_before_the_write_of_the_role_sends_no_second_link() {
+    let world = World::new();
+    let user = insert_ada(&world.ports.store);
+    let now = world.now();
+    world.racing.before_write(move |store| {
+        now_or_never(store.mark_email_verified(user, now))
+            .unwrap()
+            .unwrap();
+    });
+    // The user verified the address with a different message. Thus the first rule applies.
+    assert_eq!(add_ada(&world.auth), Ok(AddedAdministrator::Done));
+    assert_eq!(world.roles(user), ["admin"]);
+    assert_eq!(world.messages().len(), 0);
 }

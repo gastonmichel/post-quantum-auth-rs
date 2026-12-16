@@ -88,6 +88,27 @@ impl AdministratorLinks {
     }
 
     async fn send_link(&self, cx: &Cx<'_>, user: &User) -> Result<(), AuthError> {
+        let message = self.write_link(cx, user).await?;
+        send_mail(cx, message)
+    }
+
+    /// Makes the link to set a first password again. Gives `None` if the user has a method to sign
+    /// in (ADM-4). This check comes before the mailer, the limit and the write.
+    async fn write_invitation(
+        &self,
+        cx: &Cx<'_>,
+        user: &User,
+    ) -> Result<Option<OutboundEmail>, AuthError> {
+        if self.store.find_password(user.id).await?.is_some()
+            || has_first_factor_outside(cx, user.id, FeatureId::Credentials).await?
+        {
+            return Ok(None);
+        }
+        self.write_link(cx, user).await.map(Some)
+    }
+
+    /// Writes the challenge of a link for `user`, and gives the message. The caller must send it.
+    async fn write_link(&self, cx: &Cx<'_>, user: &User) -> Result<OutboundEmail, AuthError> {
         let auth = cx.auth();
         let to = address(user)?;
         // ADM-4: with no mailer, the server writes nothing.
@@ -121,7 +142,7 @@ impl AdministratorLinks {
         let message_id = new_id(auth, at, MessageId::new)?;
         let locale = cx.caller().locale.clone();
         let display_name = user.name.clone();
-        let message = if password {
+        Ok(if password {
             OutboundEmail::AdminPasswordReset(AdminPasswordReset {
                 to,
                 locale,
@@ -139,8 +160,7 @@ impl AdministratorLinks {
                 link,
                 expires_at,
             })
-        };
-        send_mail(cx, message)
+        })
     }
 
     /// Makes sure that the address of `user` did not change, and that the rules still hold.
@@ -181,5 +201,13 @@ impl PasswordLinks for AdministratorLinks {
 
     fn send<'a>(&'a self, cx: &'a Cx<'a>, user: &'a User) -> BoxFuture<'a, Result<(), AuthError>> {
         Box::pin(self.send_link(cx, user))
+    }
+
+    fn invite_again<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: &'a User,
+    ) -> BoxFuture<'a, Result<Option<OutboundEmail>, AuthError>> {
+        Box::pin(self.write_invitation(cx, user))
     }
 }

@@ -356,6 +356,7 @@ Router::new()
     <li>The command <code>auth admin create</code> takes the address. It creates the user with the role <code>admin</code> and sends the link. If the address has an account, the command adds the role to this account. The command ignores the sign-up mode (<a href="../05-architecture.html#ARC-13">ARC-13</a>).</li>
     <li>For an account that exists, the address must be verified. If it is not, the command gives an error and writes nothing, because a different person can have this account. The batch that writes the role examines the address and its verification again.</li>
     <li>There is one exception to this rule. If the account has an address that is not verified, but no method to sign in, no person uses it. Then the command sends the link to set a first password again, and gives the role. Thus an operator can run the command again when the first message did not arrive.</li>
+    <li>The command writes the role before it sends this message. The new link also emits <code>password_reset_sent</code>. If the mailer fails, the output says so, and the event does not occur. With no credentials feature, the exception does not apply.</li>
     <li>The first sign-in of this administrator starts the enrollment of TOTP (<a href="two-factor.html#TFA-8">TFA-8</a>).</li>
   </ul>
   <p><strong>The links</strong> (decided on 2026-12-16):</p>

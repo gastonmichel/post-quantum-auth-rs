@@ -598,10 +598,17 @@ pub enum AddedAdministrator {
         /// if the mailer failed, the user got no message.
         link_sent: bool,
     },
+    /// The address of the user is not verified, and the user had no method to sign in. The user has
+    /// the role `admin`, and the call made a new link to set a first password.
+    Invited {
+        /// `true` if the server sent the link. If the mailer failed, the user got no message.
+        link_sent: bool,
+    },
     /// The user with this address is deleted. The call wrote nothing.
     Deleted,
-    /// The address of the user is not verified. The call wrote nothing, because a different
-    /// person can have this account.
+    /// The address of the user is not verified, and the user has a method to sign in. The call
+    /// wrote nothing, because a different person can have this account. With no credentials
+    /// feature, each address that is not verified gives this result.
     NotVerified,
 }
 
@@ -614,6 +621,9 @@ pub trait Administrators: MaybeSend + MaybeSync {
     ///
     /// If no user has the address, the call creates the user with the role `admin`, and sends the
     /// link to set a password. It ignores the sign-up mode (ARC-13).
+    ///
+    /// If the address is not verified and the user has no method to sign in, the call gives the
+    /// role and sends the link again. It sends the message only after it wrote the role.
     ///
     /// # Errors
     ///
@@ -670,6 +680,23 @@ pub trait PasswordLinks: MaybeSend + MaybeSync {
     /// limit of the recipient, `not_found` if the user was deleted at the same time, or an internal
     /// error.
     fn send<'a>(&'a self, cx: &'a Cx<'a>, user: &'a User) -> BoxFuture<'a, Result<(), AuthError>>;
+
+    /// Makes the link to set a first password again, for the active user `user` with an address that
+    /// is not verified. The function writes the challenge, but it does not send the message. The
+    /// caller must send it.
+    ///
+    /// Gives `None`, and writes nothing, if the user has a method to sign in. The link ends the
+    /// earlier links of the user. The message counts on the limit of the recipient (ARC-7).
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`PasswordLinks::send`]. The code `conflict` also shows that the user
+    /// changed at the same time.
+    fn invite_again<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: &'a User,
+    ) -> BoxFuture<'a, Result<Option<OutboundEmail>, AuthError>>;
 }
 
 /// The restore and the purge of an organization by an administrator (ADM-4, STO-19). The

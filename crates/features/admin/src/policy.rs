@@ -7,6 +7,8 @@ use pqauth_core::contracts::{
     AddedAdministrator, Administrators, SecondFactorRequirement, SecondFactorRule,
     SecondFactorSkipPolicy,
 };
+use pqauth_core::events::{Event, EventKind, Outcome, record};
+use pqauth_core::mail::OutboundEmail;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::users::parse_email;
 use pqauth_core::{AuthError, Cx, ErrorCode};
@@ -44,6 +46,22 @@ impl Service {
             None => false,
         };
         Ok(AddedAdministrator::Created { link_sent })
+    }
+
+    /// Sends the second link to set a first password, and waits for the mailer (ADM-4). Emits the
+    /// event only if the mailer accepted the message.
+    async fn send_again(
+        &self,
+        cx: &Cx<'_>,
+        user: UserId,
+        message: &OutboundEmail,
+    ) -> AddedAdministrator {
+        let link_sent = send_now(cx.auth(), message).await;
+        if link_sent {
+            let event = Event::new(EventKind::PasswordResetSent, Outcome::Success);
+            record(&By::System.cx(cx), event.subject(user)).await;
+        }
+        AddedAdministrator::Invited { link_sent }
     }
 }
 
@@ -103,8 +121,27 @@ impl Administrators for Service {
                 let Some(found) = found.filter(|found| has_address(found, email)) else {
                     continue;
                 };
+                // With an address that is not verified, only a user with no method to sign in can get
+                // the role. This user gets the link again.
+                let mut invitation = None;
                 if found.user.email_verified_at.is_none() {
-                    return Ok(AddedAdministrator::NotVerified);
+                    let Some(links) = cx.auth().contracts().password_links() else {
+                        return Ok(AddedAdministrator::NotVerified);
+                    };
+                    match links.invite_again(cx, &found.user).await {
+                        Ok(Some(message)) => invitation = Some(message),
+                        Ok(None) => return Ok(AddedAdministrator::NotVerified),
+                        // The user changed after the read. Then the server reads the user again.
+                        Err(error)
+                            if matches!(
+                                error.code(),
+                                ErrorCode::Conflict | ErrorCode::NotFound
+                            ) =>
+                        {
+                            continue;
+                        }
+                        Err(error) => return Err(error),
+                    }
                 }
                 let mut roles = found.roles.clone();
                 roles.push(ADMIN.to_owned());
@@ -115,7 +152,11 @@ impl Administrators for Service {
                     ..By::System.target(&found)
                 };
                 if self.write_roles(cx, &By::System, target, &roles).await? {
-                    return Ok(AddedAdministrator::Done);
+                    // The message goes to the user only after the write of the role.
+                    return Ok(match invitation {
+                        Some(message) => self.send_again(cx, found.user.id, &message).await,
+                        None => AddedAdministrator::Done,
+                    });
                 }
             }
             Err(busy())

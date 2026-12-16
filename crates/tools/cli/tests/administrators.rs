@@ -125,6 +125,31 @@ fn adm_4_arc_13_admin_create_sends_the_link_also_with_a_closed_sign_up_mode() {
     assert!(!text.contains(token));
 }
 
+#[test]
+fn plt_3_adm_4_admin_create_run_again_says_that_it_sent_the_link_again() {
+    let ports = TestPorts::new();
+    let mut config = AdminConfig::default();
+    config.require_second_factor = false;
+    let auth = builder(&ports)
+        .unwrap()
+        .no_breach_check()
+        .feature(AdminFeature::new(config, ports.store.clone()))
+        .feature(Credentials::new(
+            CredentialsConfig::default(),
+            ports.store.clone(),
+        ))
+        .build()
+        .unwrap();
+    create(&auth, "first@example.com").unwrap();
+    let text = create(&auth, "first@example.com").unwrap();
+    assert!(text.contains("the account has the role admin"), "{text}");
+    assert!(text.contains("sent the link"), "{text}");
+    assert!(text.contains("again"), "{text}");
+    assert!(!text.contains("first@example.com"), "{text}");
+    assert_eq!(administrators(&auth), 1);
+    assert_eq!(ports.outbox.messages().len(), 2);
+}
+
 /// Gives the count of the users with the role `admin`.
 fn administrators(auth: &Auth) -> u64 {
     let query = UserQuery {

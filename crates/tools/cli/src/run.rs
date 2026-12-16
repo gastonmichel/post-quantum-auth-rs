@@ -28,7 +28,8 @@ pub enum CliError {
     NoAdministrators,
     /// A deleted account has the address of the command `admin create` (ADM-4).
     AccountDeleted,
-    /// The account with the address of the command `admin create` did not verify it (ADM-4).
+    /// The account with the address of the command `admin create` did not verify it, and the
+    /// command cannot send the link to set a first password (ADM-4).
     AddressNotVerified,
     /// The kernel failed.
     Auth(pqauth_core::AuthError),
@@ -256,6 +257,14 @@ fn print_administrator(added: AddedAdministrator, out: &mut dyn Write) -> Result
         AddedAdministrator::Created { link_sent: false } => {
             "created the account with the role admin, but no message was sent: the application \
              has no credentials feature, or its mailer failed"
+        }
+        AddedAdministrator::Invited { link_sent: true } => {
+            "the account has the role admin, and the command sent the link to set a first password \
+             again"
+        }
+        AddedAdministrator::Invited { link_sent: false } => {
+            "the account has the role admin, but no message was sent: the mailer failed. Run the \
+             command again"
         }
         AddedAdministrator::Deleted => return Err(CliError::AccountDeleted),
         AddedAdministrator::NotVerified => return Err(CliError::AddressNotVerified),

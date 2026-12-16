@@ -54,9 +54,12 @@
 //! `auth admin create` gives the role `admin` to an account that exists (ADM-4). If no account
 //! has the address, it creates a user with this role and sends the link to set a password. With
 //! no credentials feature, it sends no message, and the output says so. With no admin feature, the
-//! command gives [`CliError::NoAdministrators`]. If the address of the account is not verified, it
-//! gives [`CliError::AddressNotVerified`]. If the account is deleted, it gives
+//! command gives [`CliError::NoAdministrators`]. If the account is deleted, it gives
 //! [`CliError::AccountDeleted`].
+//!
+//! If the address of the account is not verified and the user has no method to sign in, the
+//! command gives the role and sends the link again. If this user has a method to sign in, or with
+//! no credentials feature, the command gives [`CliError::AddressNotVerified`].
 //!
 //! Only `auth keys generate-root` prints a secret: the new root key.
 #![cfg_attr(
