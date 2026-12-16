@@ -4,13 +4,15 @@ use core::fmt;
 
 use pqauth_core::describe::{Describe, Schema};
 use pqauth_core::described;
-use pqauth_types::{ChallengeId, OAuthClientId, OAuthResourceId, Secret, Timestamp};
+use pqauth_types::{
+    ChallengeId, OAuthClientId, OAuthConsentId, OAuthResourceId, Secret, Timestamp,
+};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::store::{
-    ClientAuthMethod, ConsentPolicy, GrantType, StoredClient, StoredResource, SubjectType,
-    TokenFormat,
+    ClientAuthMethod, ConsentPolicy, GrantType, ListedConsent, StoredClient, StoredResource,
+    SubjectType, TokenFormat,
 };
 
 /// A field of a change that the client can omit. The value cannot be null.
@@ -581,5 +583,60 @@ described! {
         pub id: String,
         /// `true` if the user accepts all the scopes, and `false` if the user refuses.
         pub approve: bool,
+    }
+}
+
+described! {
+    /// A consent in a response (OAP-7).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct ConsentOutput {
+        /// The identifier.
+        pub id: OAuthConsentId,
+        /// The identifier of the client.
+        pub client_id: OAuthClientId,
+        /// The name of the client.
+        pub client_name: String,
+        /// The identifier of the resource. It is the issuer if the client named no resource.
+        pub resource: String,
+        /// The name of the resource. It is absent for the issuer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub resource_name: Option<String>,
+        /// The scopes that the user accepted.
+        pub scopes: Vec<String>,
+        /// The time of the first decision.
+        pub created_at: Timestamp,
+        /// The time of the last decision that added a scope.
+        pub updated_at: Timestamp,
+    }
+}
+
+impl ConsentOutput {
+    pub(crate) fn new(row: ListedConsent, issuer: &str) -> Self {
+        let (resource, resource_name) = match row.resource {
+            Some((identifier, name)) => (identifier, Some(name)),
+            None => (issuer.to_owned(), None),
+        };
+        Self {
+            id: row.consent.id,
+            client_id: row.consent.client_id,
+            client_name: row.client_name,
+            resource,
+            resource_name,
+            scopes: row.consent.scopes,
+            created_at: row.consent.created_at,
+            updated_at: row.consent.updated_at,
+        }
+    }
+}
+
+described! {
+    /// One page of the consents (API-8).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct ConsentList {
+        /// The consents, from the oldest to the newest.
+        pub consents: Vec<ConsentOutput>,
+        /// The cursor of the next page. It is absent on the last page.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub next_cursor: Option<String>,
     }
 }

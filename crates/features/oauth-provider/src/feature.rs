@@ -15,7 +15,7 @@ use crate::config::OAuthProviderConfig;
 use crate::store::OAuthProviderStore;
 use crate::support::internal;
 use crate::types::{
-    AuthorizeInput, ChangeClientInput, ChangeResourceInput, ClientList, ClientOutput,
+    AuthorizeInput, ChangeClientInput, ChangeResourceInput, ClientList, ClientOutput, ConsentList,
     CreateClientInput, CreateResourceInput, CreatedClient, DecisionInput, IdInput,
     InteractionOutput, ListInput, RequestOutput, ResourceList, ResourceOutput, RotatedSecret,
 };
@@ -76,6 +76,14 @@ operation! {
 operation! {
     /// The operation of `POST /v1/oauth/requests/{id}/decision`.
     DecideRequest = "oauth_provider.decide_request": DecisionInput => InteractionOutput
+}
+operation! {
+    /// The operation of `GET /v1/oauth/consents`.
+    ListConsents = "oauth_provider.list_consents": ListInput => ConsentList
+}
+operation! {
+    /// The operation of `DELETE /v1/oauth/consents/{id}`.
+    DeleteConsent = "oauth_provider.delete_consent": IdInput => ()
 }
 operation! {
     /// The operation of `GET /v1/oauth/clients`.
@@ -192,7 +200,7 @@ const fn page_route(
     }
 }
 
-/// The errors of the authorization page.
+/// The errors of the details of a request and of the removal of a consent.
 const PAGE: &[ErrorCode] = &[
     ErrorCode::MalformedRequest,
     ErrorCode::PermissionDenied,
@@ -231,7 +239,7 @@ const CHANGE: &[ErrorCode] = &[
     ErrorCode::Unavailable,
 ];
 
-static ROUTES: [Route; 16] = [
+static ROUTES: [Route; 18] = [
     authorize_route(Method::Get, Authorize::ID, InputSource::Query, || {
         OperationDoc::of::<Authorize>(
             "Starts an authorization, and redirects the browser to the authorization page. An error is also a redirect.",
@@ -279,6 +287,34 @@ static ROUTES: [Route; 16] = [
             OperationDoc::of::<DecideRequest>(
                 "Accepts or refuses an authorization request. The answer is redirect or sign_in_required.",
                 ADVANCE,
+            )
+        },
+    ),
+    route(
+        Method::Get,
+        "/v1/oauth/consents",
+        ListConsents::ID,
+        InputSource::Query,
+        || {
+            OperationDoc::of::<ListConsents>(
+                "Lists the consents that the user gave to the OAuth clients.",
+                &[
+                    ErrorCode::PermissionDenied,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::Unavailable,
+                ],
+            )
+        },
+    ),
+    route(
+        Method::Delete,
+        "/v1/oauth/consents/{id}",
+        DeleteConsent::ID,
+        InputSource::Path,
+        || {
+            OperationDoc::of::<DeleteConsent>(
+                "Removes a consent of the user, and the open codes of the client for the resource.",
+                PAGE,
             )
         },
     ),
@@ -505,6 +541,8 @@ impl OAuthProviderFeature {
                 let input: DecisionInput = decode(input)?;
                 return reply(&service.advance(cx, &input.id, Some(input.approve)).await?);
             }
+            ListConsents::ID => return reply(&service.list_consents(cx, &decode(input)?).await?),
+            DeleteConsent::ID => return reply(&service.delete_consent(cx, &decode(input)?).await?),
             _ => {}
         }
         let (permission, changes) = rule(op).ok_or_else(|| AuthError::new(ErrorCode::NotFound))?;

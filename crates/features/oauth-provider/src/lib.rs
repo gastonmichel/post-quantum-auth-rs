@@ -41,6 +41,7 @@ mod api;
 mod authorize;
 mod clients;
 mod config;
+mod consents;
 mod feature;
 mod flow;
 mod interaction;
@@ -60,13 +61,14 @@ pub use api::{
 pub use config::OAuthProviderConfig;
 pub use feature::{
     Authorize, AuthorizeForm, ChangeClient, ChangeResource, ContinueRequest, CreateClient,
-    CreateResource, DecideRequest, DeleteClient, DeleteResource, GetClient, GetRequest,
-    GetResource, ListClients, ListResources, OAuthProviderFeature, RotateClientSecret,
+    CreateResource, DecideRequest, DeleteClient, DeleteConsent, DeleteResource, GetClient,
+    GetRequest, GetResource, ListClients, ListConsents, ListResources, OAuthProviderFeature,
+    RotateClientSecret,
 };
 pub use store::{ClientAuthMethod, ConsentPolicy, GrantType, SubjectType, TokenFormat};
 pub use types::{
     AuthorizeInput, Change, ChangeClientInput, ChangeResourceInput, ClientList, ClientOutput,
-    ClientSecret, CreateClientInput, CreateResourceInput, CreatedClient, DecisionInput, Given,
-    IdInput, InteractionOutput, InteractionStatus, Limit, ListInput, Param, RedirectUrl,
-    RequestOutput, ResourceList, ResourceOutput, RotatedSecret,
+    ClientSecret, ConsentList, ConsentOutput, CreateClientInput, CreateResourceInput,
+    CreatedClient, DecisionInput, Given, IdInput, InteractionOutput, InteractionStatus, Limit,
+    ListInput, Param, RedirectUrl, RequestOutput, ResourceList, ResourceOutput, RotatedSecret,
 };
