@@ -200,6 +200,8 @@ impl State {
             .retain(|challenge, _| challenges.contains_key(challenge));
         self.second_factor_codes
             .retain(|challenge, _| challenges.contains_key(challenge));
+        let authorizations = &mut self.oauth_provider.authorizations;
+        authorizations.retain_challenges(|challenge| challenges.contains_key(challenge));
         let (challenges, devices) = (&self.challenges, &self.devices);
         self.pending.retain(|challenge, pending| {
             challenges.contains_key(challenge)
@@ -1927,6 +1929,8 @@ impl MaintenanceStore for MemoryStore {
                 .email_changes
                 .retain(|_, row| row.verify != *id && row.approve != Some(*id));
         }
+        let authorizations = &mut state.oauth_provider.authorizations;
+        authorizations.retain_challenges(|id| !expired.contains(id));
         ready(Ok(count(expired.len())))
     }
 

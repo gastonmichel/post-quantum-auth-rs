@@ -271,6 +271,13 @@
     <li>A URI with a private-use scheme that contains a period, for example <code>com.example.app:/callback</code>. Only a public client can have it (RFC 8252).</li>
   </ul>
   <p>A post-logout URI obeys the same rules, but the comparison never ignores the port.</p>
+  <p><strong>The query of these URIs.</strong> A parameter must occur only one time in a redirect (RFC 6749, section 3.1). Thus the server refuses a URI with a parameter that the server itself adds.</p>
+  <ul>
+    <li>The query of a redirect URI cannot have <code>code</code>, <code>state</code>, <code>iss</code>, <code>error</code> or <code>error_description</code>.</li>
+    <li>The query of a post-logout URI cannot have <code>state</code>.</li>
+    <li>The server decodes each name as in a form before it compares the name. A parameter without the character <code>=</code> also counts.</li>
+    <li>The creation or the update of the client gives a field error with the code <code>not_permitted</code>.</li>
+  </ul>
   <p><strong>The subject type</strong> is <code>public</code> or <code>pairwise</code>. The default is <code>public</code>, and no update can change it.</p>
   <ul>
     <li>All the redirect URIs of a pair-wise client must be <code>https</code> URIs with the same host. This host is the sector. Milestone 1 has no <code>sector_identifier_uri</code>.</li>

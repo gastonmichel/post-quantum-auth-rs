@@ -25,6 +25,10 @@ use crate::values::{
 
 /// The maximum count of redirect URIs, and of post-logout URIs.
 const MAX_URIS: usize = 20;
+/// The parameters that the server adds to a redirect URI (OAP-7, RFC 9207).
+const REDIRECT_PARAMETERS: [&str; 5] = ["code", "state", "iss", "error", "error_description"];
+/// The parameters that the server adds to a post-logout URI (OAP-11).
+const LOGOUT_PARAMETERS: [&str; 1] = ["state"];
 /// The maximum count of resources of one client.
 const MAX_RESOURCES: usize = 100;
 
@@ -242,14 +246,14 @@ fn merged(base: &StoredClient, input: ChangeClientInput, problems: &mut Problems
         set(&mut client.grants, problems.take("grant_types", parsed));
     }
     if let Given(Some(uris)) = input.redirect_uris {
-        let uris = checked_list(uris, MAX_URIS, checked_uri);
+        let uris = checked_list(uris, MAX_URIS, |uri| checked_uri(uri, &REDIRECT_PARAMETERS));
         set(
             &mut client.redirect_uris,
             problems.take("redirect_uris", uris),
         );
     }
     if let Given(Some(uris)) = input.post_logout_redirect_uris {
-        let uris = checked_list(uris, MAX_URIS, checked_uri);
+        let uris = checked_list(uris, MAX_URIS, |uri| checked_uri(uri, &LOGOUT_PARAMETERS));
         let uris = problems.take("post_logout_redirect_uris", uris);
         set(&mut client.post_logout_redirect_uris, uris);
     }
@@ -290,8 +294,11 @@ fn set<T>(target: &mut T, value: Option<T>) {
     }
 }
 
-fn checked_uri(uri: String) -> Result<String, &'static str> {
+/// Examines the form of a URI. The query cannot have a parameter that the server adds to the
+/// redirect, because a parameter occurs one time only (OAP-11, RFC 6749, section 3.1).
+fn checked_uri(uri: String, added: &[&str]) -> Result<String, &'static str> {
     match ParsedUri::parse(&uri) {
+        Some(parsed) if parsed.has_parameter(added) => Err("not_permitted"),
         Some(_) => Ok(uri),
         None => Err(uri_problem(&uri)),
     }
