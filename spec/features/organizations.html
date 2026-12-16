@@ -120,7 +120,7 @@ Router::new()
     <li>The creation of an organization emits <code>organization_created</code> and <code>member_added</code>. A change to the same values writes nothing and emits no event.</li>
     <li>A check of permissions accepts a maximum of 100 permissions. The answer has <code>granted</code>, the list of the permissions that the caller has, and <code>allowed</code>, which is true if the caller has all of them.</li>
   </ul>
-  </article>
+</article>
 
 <article class="decision" id="ORG-2">
   <header><span class="id">ORG-2</span><span class="chip agreed">Agreed</span><h3>The path names the organization, and "active organization" is only a convenience</h3></header>
@@ -283,6 +283,32 @@ Router::new()
     <li>Administrators cannot read secrets. No route returns a password hash, a token, a TOTP seed or a recovery code.</li>
   </ul>
   <p class="why"><b>Why</b> A prompt has value when it is rare and comes before a dangerous action. An administrator who must authenticate again each 15 minutes to read a list learns to do it without thought.</p>
+  <p><strong>The access to an admin route</strong> (decided on 2026-12-16). The server examines these points in this sequence:</p>
+  <ol>
+    <li>The request has a session. An API key gets <code>permission_denied</code>.</li>
+    <li>A global role of the user gives the permission of the route. If not, the answer is <code>permission_denied</code>, also for an unknown target.</li>
+    <li>The session has no classical method (<a href="sessions.html#SES-4">SES-4</a>). If it has one, the answer is <code>permission_denied</code> with a detail text. The setting <code>accept_classical</code> removes this check.</li>
+    <li>The session has assurance 2 with a second factor that the rule accepts (<a href="two-factor.html#TFA-8">TFA-8</a>). For a route that changes state, the proof of this factor must also be fresh. If not, the answer is <code>reauthentication_required</code> with only the accepted second factors (<a href="sessions.html#SES-5">SES-5</a>).</li>
+  </ol>
+  <p>With <code>admin.require_second_factor(false)</code>, point 4 accepts a session at assurance 1. A route that changes state continues to have a fresh session.</p>
+  <p><strong>Global roles</strong> (decided on 2026-12-16):</p>
+  <ul>
+    <li>The default has one role, <code>admin</code>, with all the permissions of the admin list (<a href="#ACC-1">ACC-1</a>). The application can define other roles, for example for support staff.</li>
+    <li>An administrator can change a different user only if the administrator holds each global permission of that user. Thus support staff cannot reset the factors of an administrator with more permissions. The answer is <code>permission_denied</code>.</li>
+    <li>For a role change, the administrator must also hold each permission of the new roles. An empty list removes all the roles. A creation of a user with roles must also have the permission <code>user:set_role</code>.</li>
+    <li>An administrator cannot change the roles of that same administrator, and cannot ban or delete that account. The answer is <code>conflict</code>. Thus the last administrator cannot lock all persons out.</li>
+    <li>The batch that writes examines the roles of the two users again, as for a member of an organization (<a href="#ORG-4">ORG-4</a>).</li>
+    <li>A user with a global role cannot use "do not ask again on this device" (<a href="two-factor.html#TFA-5">TFA-5</a>).</li>
+    <li>The application can call the functions of the feature with <code>auth.admin()</code>. These calls do not examine a permission.</li>
+  </ul>
+  <p><strong>The user list</strong> (decided on 2026-12-16):</p>
+  <ul>
+    <li>The filters are <code>email</code> (the start of the address), <code>role</code>, <code>banned</code> and <code>deleted</code>. The sequence of the list is the identifier. The count accepts the same filters.</li>
+    <li>With no filter <code>deleted</code>, the list has only the users who are not deleted.</li>
+    <li>A user in a response has the identifier, the name, the address and the time of its verification. It also has the times of creation and deletion, the global roles and the ban. The route for one user also shows if the user has a second factor.</li>
+  </ul>
+  <p><strong>Events</strong> (decided on 2026-12-16, <a href="platform.html#PLT-2">PLT-2</a>). The actor is the administrator, and the subject is the user. A role change has the roles before and after it. A ban has its end time, but not its reason. A change of a user has only the names of the changed fields, because the values are personal data.</p>
+  <p><strong>The change of a user</strong> (decided on 2026-12-16). The route accepts the name and the address. A change of the address uses the function <code>auth.users().set_email</code> and has the same effects. It must have the permission <code>user:set_email</code>. This permission is separate, because a person who can change the address and send a reset link can take the account. Give it only to roles that examine the identity of users.</p>
   <p class="alt"><b>Rejected</b> (2026-12-09) A fresh session for each admin route (the earlier draft). A fresh session only for a purge. A stolen administrator session can then ban users and change roles for its full life.</p>
 </article>
 
@@ -290,6 +316,18 @@ Router::new()
   <header><span class="id">ADM-2</span><span class="chip agreed">Agreed</span><h3>Bans go through the sign-in gate and revoke sessions</h3></header>
   <p>A ban has a reason and an optional end time. The sign-in gate enforces the ban for each method. When an administrator applies a ban, the ban revokes the sessions that exist. A banned user gets a distinct <code>account_disabled</code> error only after the user authenticates successfully. Thus the ban state does not tell an attacker if an account exists.</p>
   <p>Decided on 2026-12-07. The <code>account_disabled</code> response contains the end time of the ban, if the ban has one. It does not contain the reason, because the reason is a note for administrators.</p>
+    <p><strong>Details</strong> (decided on 2026-12-16):</p>
+  <ul>
+    <li>The reason has a maximum of 500 characters. The end time is in the future. A second ban replaces the first one.</li>
+    <li>The ban examines the time at each check. Thus a ban ends with no maintenance call.</li>
+    <li>One batch writes the ban, deletes the sessions of the user and ends the open sign-ins. The known devices stay.</li>
+    <li>A sign-in at the same time as the ban gives no session that stays. The kernel examines the ban again after the write of the session, and then removes the session.</li>
+    <li>A handoff and a step-up also give <code>account_disabled</code> for a banned user.</li>
+    <li>The API keys of a banned user do not operate during the ban. The server does not delete them. The keys of an organization continue to operate.</li>
+    <li>An access token that the server issued before the ban stays valid until its expiry time (<a href="tokens.html#TOK-1">TOK-1</a>).</li>
+    <li>If the server cannot read the ban, it refuses the sign-in.</li>
+    <li>The events are <code>user_banned</code> and <code>user_unbanned</code>.</li>
+  </ul>
   <p class="alt"><b>Rejected</b> A banned user always gets <code>invalid_credentials</code>. A setting with which the application selects the behavior.</p>
 </article>
 
@@ -303,7 +341,16 @@ Router::new()
   <header><span class="id">ADM-4</span><span class="chip agreed">Agreed</span><h3>No "set user password" route</h3></header>
   <p>Upstream lets an administrator set the password of any user. In pqauth, an administrator can send a reset message and can revoke sessions. After an out-of-band identity check, an administrator can also remove factors. The administrator never selects a credential that the user then uses. When an administrator creates a user, the server sends an invitation to set a password.</p>
 
-  <p><strong>Email.</strong> This record sends the message types <code>AdminPasswordReset</code> and <code>SetPasswordInvitation</code> (<a href="../08-adapters.html#ADP-20">ADP-20</a>).</p></article>
+  <p><strong>Email.</strong> This record sends the message types <code>AdminPasswordReset</code> and <code>SetPasswordInvitation</code> (<a href="../08-adapters.html#ADP-20">ADP-20</a>).</p>
+  <p><strong>Details</strong> (decided on 2026-12-16):</p>
+  <ul>
+    <li>The credentials feature makes the two links, through a contract of the kernel. Thus the admin feature does not depend on it. Without the credentials feature, the reset route gives <code>unavailable</code>, and the creation of a user sends no message.</li>
+    <li>The creation of a user takes an address, a name and global roles. The address is not verified before the user opens the link. An address that has an account gives <code>already_exists</code>, because an administrator can see the users.</li>
+    <li>The link to set a first password is valid for 7 days. The reset link has the life of a usual reset link.</li>
+    <li>The command <code>auth admin create</code> takes the address. It creates the user with the role <code>admin</code> and sends the link. If the address has an account, the command adds the role to this account. The command ignores the sign-up mode (<a href="../05-architecture.html#ARC-13">ARC-13</a>).</li>
+    <li>The first sign-in of this administrator starts the enrollment of TOTP (<a href="two-factor.html#TFA-8">TFA-8</a>).</li>
+  </ul>
+</article>
 
 <h3>Admin routes</h3>
 <div class="scroll"><table>
@@ -311,7 +358,7 @@ Router::new()
 <tbody>
 <tr><td><code>/users</code></td><td>GET (search, filter, cursor), POST</td><td><code>user:list</code>, <code>user:create</code></td></tr>
 <tr><td><code>/users/count</code></td><td>GET (the same filters)</td><td><code>user:list</code></td></tr>
-<tr><td><code>/users/{id}</code></td><td>GET, PATCH, DELETE</td><td><code>user:get</code>, <code>user:update</code>, <code>user:delete</code>. DELETE is a soft delete (<a href="../07-storage.html#STO-19">STO-19</a>).</td></tr>
+<tr><td><code>/users/{id}</code></td><td>GET, PATCH, DELETE</td><td><code>user:get</code>, <code>user:update</code> (the address: <code>user:set_email</code>), <code>user:delete</code>. DELETE is a soft delete (<a href="../07-storage.html#STO-19">STO-19</a>).</td></tr>
 <tr><td><code>/users/{id}/restore</code></td><td>POST</td><td><code>user:restore</code></td></tr>
 <tr><td><code>/users/{id}/purge-plan</code>, <code>/users/{id}/purge</code></td><td>POST</td><td><code>user:purge</code>, with a fresh session at assurance 2. The purge request carries the plan.</td></tr>
 <tr><td><code>/users/{id}/roles</code></td><td>PUT</td><td><code>user:set_role</code></td></tr>
