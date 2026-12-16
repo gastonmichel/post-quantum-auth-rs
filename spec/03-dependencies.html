@@ -43,7 +43,7 @@
   </ul>
   <p><strong>The check.</strong> <code>cargo xtask check-allowlist</code> reads <code>cargo metadata</code>. It fails when a workspace crate names a dependency that is not in <code>supply-chain/allowlist.json</code>. <code>cargo deny</code> does the other gates. There is no check of the owners on crates.io.</p>
   <p><strong>Two zones.</strong> Decided on 2026-12-07. The bans on this page apply to the full tree of the core zone. The core zone is the foundation crates, the kernel crates, the feature crates, the store crates, the runtime crates and the signer crates. The mail crates are also in the core zone (<a href="08-adapters.html#ADP-18">ADP-18</a>).</p>
-  <p>The second zone is the adapter crates, the integration crates and the SDK credential adapters. For such a crate, the tree of its framework or of its SDK is exempt from the bans. The application already selected that framework or SDK.</p>
+  <p>The second zone is the adapter crates and the integration crates. For such a crate, the tree of its framework is exempt from the bans. The application already selected that framework.</p>
   <p><strong>A third zone for test tools.</strong> Decided on 2026-12-08. The allowlist does not apply to a crate or a tool that only the tests use. Such a crate never comes into the build of an application (<a href="09-assurance.html#QA-13">QA-13</a>).</p>
   <p>Decided on 2026-12-14, for the adapters of slice 1.2:</p>
   <ul>
