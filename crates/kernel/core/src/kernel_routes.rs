@@ -5,6 +5,7 @@
 //! [`sign_in`](crate::sign_in). Each function also examines the requirement
 //! of its route itself.
 
+use crate::deployment::Health;
 use crate::devices::{DenySignInInput, DeviceList};
 use crate::error::ErrorCode;
 use crate::operation::{Operation, OperationId};
@@ -54,6 +55,8 @@ operations! {
     ChangeUser = "kernel.change_user", ChangeUserInput => UserOutput;
     /// `GET /v1/user/sign-in-methods` (OAC-5).
     GetSignInMethods = "kernel.get_sign_in_methods", () => SignInMethods;
+    /// `GET /v1/health` (API-9).
+    GetHealth = "kernel.get_health", () => Health;
 }
 
 const fn route<O: Operation>(
@@ -98,7 +101,7 @@ const VERIFY_ERRORS: &[ErrorCode] = &[
 ];
 
 /// The kernel routes (the HTTP API page). The verify route checks the binding secret itself (API-7).
-pub static KERNEL_ROUTES: [Route; 13] = [
+pub static KERNEL_ROUTES: [Route; 14] = [
     route::<GetSession>(
         Method::Get,
         "/v1/session",
@@ -238,6 +241,19 @@ pub static KERNEL_ROUTES: [Route; 13] = [
             OperationDoc::of::<GetSignInMethods>(
                 "Shows the password, the linked providers and the second factors of the current user.",
                 SESSION_ERRORS,
+            )
+        },
+    ),
+    route::<GetHealth>(
+        Method::Get,
+        "/v1/health",
+        InputSource::None,
+        Requirement::Anonymous,
+        RateClass::Default,
+        || {
+            OperationDoc::of::<GetHealth>(
+                "Shows that the server is in operation. It reads no database.",
+                &[],
             )
         },
     ),

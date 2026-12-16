@@ -17,6 +17,7 @@ mod context;
 pub mod contracts;
 mod counters;
 pub mod deletion;
+pub mod deployment;
 pub mod describe;
 pub mod device;
 pub mod devices;
