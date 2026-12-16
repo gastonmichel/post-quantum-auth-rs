@@ -530,6 +530,11 @@ impl Flow<'_> {
                 let code = ErrorCode::AccountLinkRequired;
                 self.returning_or(provider, person, code, None).await
             }
+            // OAC-5: a callback of the same person at the same time can create the account. Its
+            // invitation can then close before this callback looks for one.
+            Err(error) if error.code() == ErrorCode::SignUpNotPermitted => {
+                self.returning(provider, person).await?.ok_or(error)
+            }
             Err(error) => Err(error),
         }
     }

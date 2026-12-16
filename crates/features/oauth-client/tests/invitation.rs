@@ -12,11 +12,14 @@ use std::sync::{Arc, Mutex};
 
 use pqauth_core::hooks::{HookDecision, HookError, Hooks, UserCreating, UserCreatingChanges};
 use pqauth_core::ports::BoxFuture;
+use pqauth_core::user::User;
 use pqauth_core::users::{SignUpMode, SignUpSource};
+use pqauth_oauth_client::store::{Identity, OAuthClientStore as _};
 use pqauth_organizations::{OrganizationsConfig, OrganizationsFeature};
-use pqauth_testkit::Invited;
+use pqauth_testkit::{Invited, fixtures};
+use pqauth_types::{Email, IdentityId};
 use serde_json::json;
-use world::{Browser, WELCOME, World, oops, provider};
+use world::{Browser, WELCOME, World, oops, provider, run};
 
 const ADA: &str = "ada@example.com";
 const EVE: &str = "eve@example.com";
@@ -150,4 +153,42 @@ fn arc_13_the_closed_mode_creates_no_account_for_an_invited_person() {
     let target = Browser::default().sign_in(&team.world, "github");
     assert_eq!(target, oops("sign_up_not_permitted"));
     assert_eq!(team.world.find_user(ADA), None);
+}
+
+/// Two callbacks of one new person find no identity and no account. The first one creates the
+/// account, and the invitation closes. The second one finds no invitation.
+#[test]
+fn oac_5_two_first_sign_ins_of_an_invited_person_at_the_same_time_give_one_user() {
+    let team = Team::new(SignUpMode::InvitationOnly, true);
+    team.world.github_with(5, ADA, true);
+    let (id, at) = (fixtures::user_id(9), team.world.now());
+    let user = User {
+        id,
+        email: Some(Email::new(ADA)),
+        email_verified_at: Some(at),
+        name: None,
+    };
+    let row = Identity {
+        id: IdentityId::new(at, [9; 10]).unwrap(),
+        user_id: id,
+        provider: "github".into(),
+        subject: "5".into(),
+        email: Some(Email::new(ADA)),
+        email_verified: true,
+        tokens: None,
+        created_at: at,
+        updated_at: at,
+    };
+    let invited = team.invited.clone();
+    // This is the last search of the second callback before it looks for an invitation.
+    let last_search = "find_deleted_user_by_email";
+    team.world.double.before(last_search, move |store| {
+        run(store.create_user_with_identity(&user, &row, &[], at)).unwrap();
+        invited.cancel();
+    });
+    let mut browser = Browser::default();
+    assert_eq!(browser.sign_in(&team.world, "github"), WELCOME);
+    assert_eq!(team.world.signed_in(&browser), Some(id));
+    assert_eq!(team.world.identities(id).len(), 1);
+    assert_eq!(team.sources.seen(), []);
 }
