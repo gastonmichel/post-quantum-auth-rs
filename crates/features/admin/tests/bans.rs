@@ -168,43 +168,42 @@ fn adm_2_oap_12_a_ban_gives_the_listeners_an_event_and_one_audit_event() {
 
 #[test]
 fn adm_2_a_ban_stops_each_sign_in_that_waits_for_a_next_step() {
-    let world = World::new();
-    let mut admin = world.administrator(1, &["admin"]);
-    let user = world.user(2);
+    for banned in [false, true] {
+        let world = World::new();
+        let mut admin = world.administrator(1, &["admin"]);
+        let user = world.user(2);
 
-    // A browser that must confirm the device.
-    let mut unknown = Browser::new(user);
-    let started = password(&world, &mut unknown, 2, PASSWORD);
-    assert_eq!(started.status, 200, "{started:?}");
-    let messages = world.messages();
-    let Some(OutboundEmail::DeviceConfirmation(message)) = messages.last() else {
-        panic!("{messages:?}");
-    };
-    let query = message.link.split_once('?').unwrap().1;
-    let value = |name: &str| {
-        let mut pairs = query.split('&');
-        let found = pairs.find_map(|pair| pair.strip_prefix(&format!("{name}=")));
-        found.unwrap().to_owned()
-    };
-    let (challenge, token) = (value("challenge"), value("token"));
+        // A browser that must confirm the device.
+        let mut unknown = Browser::new(user);
+        let started = password(&world, &mut unknown, 2, PASSWORD);
+        assert_eq!(started.status, 200, "{started:?}");
+        let (challenge, token) = confirmation(&world);
 
-    // A browser that waits for the email link.
-    let mut mail = world.known_browser(user);
-    let body = json!({"email": "user2@example.com"});
-    let start = mail.post(&world, "/v1/sign-in/email", &body);
-    assert!(start.status < 300);
-    let link = link_token(&world);
+        // A browser that waits for the email link.
+        let mut mail = world.known_browser(user);
+        let body = json!({"email": "user2@example.com"});
+        let start = mail.post(&world, "/v1/sign-in/email", &body);
+        assert!(start.status < 300);
+        let link = link_token(&world);
 
-    assert_eq!(admin.ban(&world, user, &reason()).code(), DONE);
-    // The end of the ban does not open the sign-ins again (SES-11).
-    assert_eq!(admin.unban(&world, user).code(), DONE);
-    let path = format!("/v1/challenges/{challenge}/verify");
-    let body = json!({"method": "device_confirmation", "code": token});
-    let confirmed = unknown.post(&world, &path, &body);
-    assert!(confirmed.status >= 400, "{confirmed:?}");
-    let completed = complete_link(&world, &mut mail, &link);
-    assert!(completed.status >= 400, "{completed:?}");
-    assert_eq!(world.ports.store.session_count(user), 0);
+        if banned {
+            assert_eq!(admin.ban(&world, user, &reason()).code(), DONE);
+            // The end of the ban does not open the sign-ins again (SES-11).
+            assert_eq!(admin.unban(&world, user).code(), DONE);
+        }
+        // With no ban, the same requests complete the sign-ins.
+        let expected = if banned {
+            (410, "challenge_consumed")
+        } else {
+            (200, "")
+        };
+        let confirmed = confirm(&world, &mut unknown, &challenge, &token);
+        assert_eq!(confirmed.code(), expected, "{confirmed:?}");
+        let completed = complete_link(&world, &mut mail, &link);
+        assert_eq!(completed.code(), expected, "{completed:?}");
+        let sessions = world.ports.store.session_count(user);
+        assert_eq!(sessions, if banned { 0 } else { 2 });
+    }
 }
 
 #[test]
