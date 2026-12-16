@@ -249,7 +249,9 @@
     <li>A table has a route for milestone 1 that the code does not have. The only exception is a route in a committed list, with the issue that adds the route.</li>
     <li>The code has a route that is in the list, or that has a mark for a later milestone.</li>
     <li>A row of a route table has a form that the check cannot read.</li>
+    <li>A table with a head that the check does not know has a route in its first column (a detail of the implementation, 2026-12-16).</li>
   </ul>
+  <p>A route has a method and a path that starts with <code>/v1/</code>, <code>/oauth2/</code> or <code>/.well-known/</code>. One table is an exception to the last item: a table with the head <code>Path</code> on the page of a later milestone.</p>
   <p>The mark for a later milestone is in the cell of the route or in the cell of the access. It can also be the full text of a different cell. The page can also have the mark. Other text about a milestone is not a mark.</p>
   <p class="alt"><b>Rejected</b> A report that does not stop CI. A naming rule that no tool reads.</p>
 </article>

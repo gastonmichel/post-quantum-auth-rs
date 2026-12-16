@@ -71,7 +71,14 @@ pub fn parse_routes(page: &str) -> Result<Vec<SpecRoute>, String> {
             Some(prefix)
         } else if head == "Path" && !later_page {
             return Err(format!("a table of paths has no methods: {}", text(table)));
+        } else if head == "Path" {
+            // The only exception: a page of a later milestone can name paths with no access.
+            continue;
         } else {
+            if let Some(row) = table.split("<tr>").find(|row| has_route(row)) {
+                let row = row.split("</tr>").next().unwrap_or(row);
+                return Err(format!("a table with a route has an unknown head: {row}"));
+            }
             continue;
         };
         for row in table.split("<tr>").filter(|row| row.contains("<td")) {
@@ -138,6 +145,21 @@ fn routes_of_cell(cell: &str) -> Option<Vec<String>> {
         );
     }
     Some(found)
+}
+
+/// Examines if the first cell of a row has a method and a full path of this service.
+fn has_route(row: &str) -> bool {
+    let Some(cell) = row.split("<td").nth(1) else {
+        return false;
+    };
+    let cell = cell.split_once('>').map_or(cell, |(_, cell)| cell);
+    let cell = cell.split("</td>").next().unwrap_or(cell);
+    let is_route = |text: &str| {
+        let (list, path) = text.split_at(text.find('/').unwrap_or(text.len()));
+        methods(list).is_some() && ROOTS.iter().any(|root| path.starts_with(root))
+    };
+    // A route can be in a `code` element after other text, or it can have no `code` element.
+    codes(cell).any(is_route) || is_route(&text(cell))
 }
 
 /// The routes of a row that has the paths in the first cell and the methods in the second.
@@ -400,6 +422,24 @@ mod tests {
             parse_routes(&page("<th>Provider</th><th>Request</th>", rows)),
             Ok(Vec::new())
         );
+    }
+
+    #[test]
+    fn qa_15_a_table_with_an_unknown_head_and_a_route_is_an_error() {
+        let rows = "<tr><td>none</td><td></td></tr>\n\
+                    <tr><td><code>GET, POST /v1/x</code></td><td></td></tr>";
+        for head in ["<th>HTTP method and path</th>", "<th>Path</th>", ""] {
+            let error = parse_routes(&page(head, rows)).err().unwrap_or_default();
+            assert!(error.contains("GET, POST /v1/x"), "{head}: {error}");
+        }
+    }
+
+    #[test]
+    fn qa_15_a_table_of_paths_on_a_page_of_a_later_milestone_gives_no_route() {
+        let rows = "<tr><td><code>POST /v1/x</code></td><td>x</td></tr>";
+        let page = page("<th>Path</th><th>Purpose</th>", rows);
+        let page = page.replace("milestone 1", "milestone 3");
+        assert_eq!(parse_routes(&page), Ok(Vec::new()));
     }
 
     #[test]
