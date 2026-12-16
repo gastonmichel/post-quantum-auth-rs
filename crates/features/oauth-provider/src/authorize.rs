@@ -108,10 +108,10 @@ impl Service {
         if !client.grants.authorization_code {
             return Err("unauthorized_client");
         }
-        if input.request.is_some() {
+        if single(input.request.as_ref())?.is_some() {
             return Err("request_not_supported");
         }
-        if input.request_uri.is_some() {
+        if single(input.request_uri.as_ref())?.is_some() {
             return Err("request_uri_not_supported");
         }
         match single(input.response_type.as_ref())? {

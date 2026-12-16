@@ -172,10 +172,6 @@ fn oap_7_each_other_error_goes_to_the_client_with_the_state_and_the_issuer() {
         ),
         ("request_not_supported", params().add("request", "e30.e30.")),
         (
-            "request_not_supported",
-            params().add("request", "a").add("request", "b"),
-        ),
-        (
             "request_uri_not_supported",
             params().add("request_uri", "https://x.example"),
         ),
@@ -302,6 +298,19 @@ fn oap_7_a_parameter_that_occurs_two_times_gives_an_error() {
         let query = format!("%{byte:02x}{rest}=x&{}", base.encode());
         let answer = visitor.authorize_query(&world, &query);
         assert_client_error(&answer, "invalid_request", &query);
+    }
+    // The server does not support these parameters. One with no value is the same as none.
+    for name in ["request", "request_uri"] {
+        let once = base.clone().add(name, "");
+        visitor.start(&world, &once);
+        for value in ["", "x"] {
+            let params = once.clone().add(name, value);
+            assert_client_error(&visitor.authorize(&world, &params), "invalid_request", name);
+            let answer = visitor.authorize_form(&world, &params);
+            assert_client_error(&answer, "invalid_request", name);
+        }
+        let params = base.clone().add(name, "a").add(name, "b");
+        assert_client_error(&visitor.authorize(&world, &params), "invalid_request", name);
     }
     // The server cannot know which state is correct. Thus the redirect has none.
     let query = format!("{}&stat%65=other", base.encode());
