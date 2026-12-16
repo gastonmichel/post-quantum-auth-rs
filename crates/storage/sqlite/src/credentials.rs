@@ -129,6 +129,44 @@ impl CredentialStore for SqliteStore {
         })
     }
 
+    fn find_newest_pending_sign_up<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, PendingSignUp)>, StoreError>> {
+        Box::pin(async move {
+            let normalized = normalized_email(email);
+            let row = sqlx::query_file!(
+                "sql/credentials/pending_sign_up_find_newest.sql",
+                normalized
+            )
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            let challenge = Challenge {
+                id: id(&row.id)?,
+                purpose: purpose_from_text(&row.purpose)?,
+                user_id: row.user_id.as_deref().map(id).transpose()?,
+                secret_digest: row.secret_digest.as_deref().map(digest).transpose()?,
+                attempts: count(row.attempts)?,
+                max_attempts: count(row.max_attempts)?,
+                created_at: timestamp(row.created_at)?,
+                expires_at: timestamp(row.expires_at)?,
+                consumed_at: optional_timestamp(row.consumed_at)?,
+                denied_after_sign_in: row.denied_after_sign_in.map(flag).transpose()?,
+            };
+            let pending = PendingSignUp {
+                email: Email::new(row.email),
+                name: row.name,
+                invitation_digest: row.invitation_digest.as_deref().map(digest).transpose()?,
+                binding_digest: digest(&row.binding_digest)?,
+            };
+            Ok(Some((challenge, pending)))
+        })
+    }
+
     fn find_pending_sign_up<'a>(
         &'a self,
         secret: &'a TokenDigest,

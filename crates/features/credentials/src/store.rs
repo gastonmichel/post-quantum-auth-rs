@@ -124,6 +124,19 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         pending: &'a PendingSignUp,
     ) -> BoxFuture<'a, Result<(), StoreError>>;
 
+    /// Finds the newest pending sign-up of the address `email` and its challenge (CRD-4). One
+    /// statement with a join (STO-15).
+    ///
+    /// The newest row is the row of the last [`replace_pending_sign_up`]. A row of
+    /// `create_pending_sign_up` is never the newest row. The store compares the lowercase form.
+    /// Gives the row also if it expired or a caller consumed it.
+    ///
+    /// [`replace_pending_sign_up`]: Self::replace_pending_sign_up
+    fn find_newest_pending_sign_up<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, PendingSignUp)>, StoreError>>;
+
     /// Finds the challenge with the secret digest `digest` and its pending
     /// sign-up row. One statement with a join (STO-15).
     ///

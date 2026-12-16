@@ -435,6 +435,13 @@ impl Hooked {
 }
 
 impl CredentialStore for Hooked {
+    fn find_newest_pending_sign_up<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, PendingSignUp)>, StoreError>> {
+        self.inner.find_newest_pending_sign_up(email)
+    }
+
     fn find_user_by_email<'a>(
         &'a self,
         email: &'a Email,

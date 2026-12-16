@@ -12,7 +12,7 @@ use pqauth_core::users::parse_email;
 use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_crypto::password::Verdict;
 use pqauth_crypto::token;
-use pqauth_types::{ChallengeId, MessageId, Secret};
+use pqauth_types::{ChallengeId, Email, MessageId, Secret};
 use serde::Deserialize;
 
 use crate::config::CredentialsConfig;
@@ -132,6 +132,19 @@ async fn send_verification(
     {
         return Ok(());
     }
+    send_verification_link(cx, config, store, user, email.clone()).await
+}
+
+/// Writes a new verification link for the address `email` of `user`, and sends it (CRD-4).
+///
+/// The caller examines the limits (ARC-7).
+pub(crate) async fn send_verification_link(
+    cx: &Cx<'_>,
+    config: &CredentialsConfig,
+    store: &dyn CredentialStore,
+    user: &User,
+    email: Email,
+) -> Result<(), AuthError> {
     let auth = cx.auth();
     let now = now(auth)?;
     let link_token = new_token(auth)?;
@@ -151,7 +164,7 @@ async fn send_verification(
     // CRD-4: the new link ends the earlier links of the account.
     store.replace_user_challenge(&challenge).await?;
     let message = VerifyEmail {
-        to: email.clone(),
+        to: email,
         locale: cx.caller().locale.clone(),
         message_id: new_id(auth, now, MessageId::new)?,
         link: format!(

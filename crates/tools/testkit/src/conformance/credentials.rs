@@ -1728,3 +1728,47 @@ pub async fn crd_6_answer_email_change_ends_each_open_verification_link_of_the_u
     assert_eq!(expiry_of(&case, 1, verification).await, 12);
     assert_eq!(expiry_of(&case, 2, verification).await, 600);
 }
+
+/// CRD-4: the newest pending sign-up is the row of the last replacement, also when it expired.
+/// A row of `create_pending_sign_up` is never the newest row.
+pub async fn crd_4_find_newest_pending_sign_up_gives_the_row_of_the_last_replacement<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: CredentialStore,
+{
+    let store = case.store();
+    let ada = Email::new("ADA@example.com");
+    store
+        .create_pending_sign_up(&sign_up_challenge(1), &sign_up("ada@example.com", 7))
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .find_newest_pending_sign_up(&ada)
+            .await
+            .unwrap()
+            .map(|_| ()),
+        None
+    );
+    for n in [2, 3] {
+        store
+            .replace_pending_sign_up(&sign_up_challenge(n), &sign_up("Ada@Example.com", n))
+            .await
+            .unwrap();
+    }
+    store
+        .replace_pending_sign_up(&sign_up_challenge(4), &sign_up("bob@example.com", 4))
+        .await
+        .unwrap();
+    store.expire_pending_sign_ups(&ada, at(60)).await.unwrap();
+    let found = store.find_newest_pending_sign_up(&ada).await.unwrap();
+    let (challenge, pending) = found.unwrap();
+    let expected = Challenge {
+        expires_at: at(60),
+        ..sign_up_challenge(3)
+    };
+    assert_same_challenge(&challenge, &expected);
+    assert_same_sign_up(&pending, &sign_up("Ada@Example.com", 3));
+}

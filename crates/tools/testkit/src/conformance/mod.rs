@@ -212,6 +212,7 @@ pub const CREDENTIAL_CASES: &[&str] = &[
     "crd_4_expire_pending_sign_ups_ends_the_challenges_of_the_address_only",
     "crd_4_replace_pending_sign_up_leaves_only_the_newest_token_of_the_address_active",
     "crd_4_concurrent_replacements_of_one_address_leave_one_active_token",
+    "crd_4_find_newest_pending_sign_up_gives_the_row_of_the_last_replacement",
     "crd_1_find_user_by_email_compares_the_lowercase_form",
     "sto_19_find_user_by_email_gives_none_for_a_deleted_user",
     "sto_3_create_user_with_password_writes_the_user_and_its_password",

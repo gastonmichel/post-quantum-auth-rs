@@ -218,7 +218,7 @@ pub async fn verify_email(
 /// Examines the invitation of `pending` again, because it can stop between the sign-up and the
 /// verification (ORG-3). Gives the source of the account, and the digest of an invitation that
 /// operates. Gives `sign_up_not_permitted` if the mode does not permit the account (ARC-13).
-async fn examine_invitation<'a>(
+pub(crate) async fn examine_invitation<'a>(
     cx: &Cx<'_>,
     pending: &'a PendingSignUp,
 ) -> Result<(SignUpSource, Option<&'a TokenDigest>), AuthError> {

@@ -78,6 +78,9 @@ struct State {
     /// sign-in started (TFA-5).
     skip_refused: BTreeSet<ChallengeId>,
     sign_ups: BTreeMap<ChallengeId, PendingSignUp>,
+    /// The column `newest_for` of the pending sign-ups: the newest sign-up of each address, in
+    /// its lowercase form (CRD-4).
+    newest_sign_ups: BTreeMap<String, ChallengeId>,
     passwords: BTreeMap<UserId, StoredPassword>,
     /// The flow rows of the passwordless feature (PWL-1). A delete of the challenge removes
     /// its row, as `ON DELETE CASCADE` does (STO-12).
@@ -797,6 +800,19 @@ impl UserStore for MemoryStore {
 }
 
 impl CredentialStore for MemoryStore {
+    fn find_newest_pending_sign_up<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, PendingSignUp)>, StoreError>> {
+        let state = self.lock();
+        let newest = state.newest_sign_ups.get(&email.as_str().to_lowercase());
+        let found = newest.and_then(|id| {
+            let challenge = state.challenges.get(id)?.clone();
+            Some((challenge, state.sign_ups.get(id)?.clone()))
+        });
+        ready(Ok(found))
+    }
+
     fn find_user_by_email<'a>(
         &'a self,
         email: &'a Email,
@@ -865,6 +881,7 @@ impl CredentialStore for MemoryStore {
                 earlier.expires_at = now;
             }
         }
+        state.newest_sign_ups.insert(wanted, challenge.id);
         state.challenges.insert(challenge.id, challenge.clone());
         state.sign_ups.insert(challenge.id, pending.clone());
         ready(Ok(()))

@@ -160,6 +160,13 @@ fn crd_1_sign_up_with_two_at_signs_or_a_space_gives_validation_failed() {
 struct LosesTheRace(pqauth_testkit::MemoryStore);
 
 impl CredentialStore for LosesTheRace {
+    fn find_newest_pending_sign_up<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, PendingSignUp)>, StoreError>> {
+        self.0.find_newest_pending_sign_up(email)
+    }
+
     fn find_user_by_email<'a>(
         &'a self,
         email: &'a Email,

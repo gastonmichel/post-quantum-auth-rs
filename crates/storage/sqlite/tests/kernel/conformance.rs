@@ -248,6 +248,7 @@ pqauth_testkit::credential_conformance! { harness;
     #[test] fn crd_4_expire_pending_sign_ups_ends_the_challenges_of_the_address_only;
     #[test] fn crd_4_replace_pending_sign_up_leaves_only_the_newest_token_of_the_address_active;
     #[test] fn crd_4_concurrent_replacements_of_one_address_leave_one_active_token;
+    #[test] fn crd_4_find_newest_pending_sign_up_gives_the_row_of_the_last_replacement;
     #[test] fn crd_1_find_user_by_email_compares_the_lowercase_form;
     #[test] fn sto_19_find_user_by_email_gives_none_for_a_deleted_user;
     #[test] fn sto_3_create_user_with_password_writes_the_user_and_its_password;

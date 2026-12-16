@@ -29,6 +29,7 @@ use crate::sign_up::{SignUp, sign_up};
 use crate::step_up::StepUpPasswords;
 use crate::store::CredentialStore;
 use crate::support::now;
+use crate::verification_request::{RequestVerification, request_verification};
 use crate::verify::{VerifyEmailAddress, verify_email};
 
 /// The credentials feature: password sign-up and email verification (CRD-1, CRD-4).
@@ -47,7 +48,7 @@ impl Credentials {
     }
 }
 
-static ROUTES: [Route; 10] = [
+static ROUTES: [Route; 11] = [
     Route {
         method: Method::Post,
         path: "/v1/sign-up/password",
@@ -84,6 +85,21 @@ static ROUTES: [Route; 10] = [
                     ErrorCode::AccountDisabled,
                     ErrorCode::Unavailable,
                 ],
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/email/verification-request",
+        operation: RequestVerification::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Send,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<RequestVerification>(
+                "Asks for a new verification link. The response does not show if the address waits for one.",
+                &[ErrorCode::ValidationFailed, ErrorCode::RateLimited],
             )
         },
     },
@@ -315,6 +331,10 @@ impl Feature for Credentials {
                 VerifyEmailAddress::ID => {
                     let reply = verify_email(cx, &self.config, store, decode(input)?).await?;
                     encode(reply)
+                }
+                RequestVerification::ID => {
+                    let input = decode(input)?;
+                    encode(request_verification(cx, &self.config, &self.store, &input)?)
                 }
                 SignIn::ID => {
                     let reply = sign_in(cx, &self.config, store, decode(input)?).await?;
