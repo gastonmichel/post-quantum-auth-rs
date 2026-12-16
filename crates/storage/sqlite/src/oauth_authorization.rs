@@ -7,7 +7,7 @@ use pqauth_core::challenge::Challenge;
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_oauth_provider::store::{
     Approval, Approved, AuthorizationCode, AuthorizationRequest, ConsentStep, ListedConsent,
-    StoredConsent,
+    RequestPrompt, StoredConsent,
 };
 use pqauth_store_sql::rules::purpose_from_text;
 use pqauth_types::{ChallengeId, OAuthClientId, OAuthConsentId, OAuthResourceId, UserId};
@@ -75,7 +75,7 @@ pub(crate) async fn create_request(
         request.state,
         request.code_challenge.as_slice(),
         request.nonce,
-        request.prompt.map(|prompt| prompt.as_str()),
+        request.prompt.map(RequestPrompt::as_str),
         request.max_age.map(i64::from),
         request.binding_digest.as_bytes().as_slice(),
     )

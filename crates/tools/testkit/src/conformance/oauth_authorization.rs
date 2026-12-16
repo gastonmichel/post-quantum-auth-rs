@@ -354,6 +354,16 @@ pub async fn oap_7_approve_request_consumes_the_request_and_writes_the_code<S: C
     assert!(unknown.is_none());
 }
 
+/// The number of the request, its scopes, the result, then the scopes and the time of the last
+/// change of the consent.
+type Decision<'a> = (
+    u8,
+    &'a [&'a str],
+    Result<Approved, StoreError>,
+    &'a [&'a str],
+    i64,
+);
+
 /// OAP-7: a decision adds its scopes to the one consent of the user, the client and the
 /// resource. A decision that adds no scope does not change the consent.
 pub async fn oap_7_approve_request_writes_one_consent_and_adds_scopes_to_it<S: ConformanceStore>(
@@ -368,7 +378,7 @@ pub async fn oap_7_approve_request_writes_one_consent_and_adds_scopes_to_it<S: C
     let session = given_session(store, 1, user.id).await;
     // The first three decisions are for the issuer, then three are for the resource.
     for (first, resource) in [(1, None), (4, Some(&resource))] {
-        let decisions: [(u8, &[&str], Result<Approved, StoreError>, &[&str], i64); 3] = [
+        let decisions: [Decision<'_>; 3] = [
             (first, &["email", "openid"], DONE, &["email", "openid"], 60),
             (
                 first + 1,

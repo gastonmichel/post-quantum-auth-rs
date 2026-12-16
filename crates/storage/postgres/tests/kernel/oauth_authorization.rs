@@ -272,7 +272,7 @@ fn oap_7_two_decisions_at_the_same_time_give_one_code_and_one_consent() {
         };
         assert!(results.contains(&done), "{results:?}");
         assert!(results.contains(&Approved::Gone), "{results:?}");
-        assert!(world.has_code(1).await != world.has_code(2).await);
+        assert_ne!(world.has_code(1).await, world.has_code(2).await);
         assert!(world.consent().await.is_some());
     });
 }

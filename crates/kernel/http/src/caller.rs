@@ -20,6 +20,7 @@ use crate::address::client_address;
 use crate::config::Settings;
 use crate::cookies;
 use crate::cross_site::OriginHeader;
+use crate::dispatch::Matched;
 use crate::headers::{CHALLENGE_BINDING, SEC_FETCH_SITE};
 
 /// The caller and the facts of the request that the checks of the service use.
@@ -39,13 +40,19 @@ pub(crate) struct Incoming {
 }
 
 impl Incoming {
-    /// Removes each credential of the request, for a route that accepts a form from each site
-    /// (API-5, OAP-7). Thus the route reads no session, and it extends no session.
-    pub(crate) fn drop_credentials(&mut self) {
+    /// Removes each credential of the request if the route accepts a form from each site
+    /// (API-5, OAP-7). Thus such a route reads no session, and it extends no session.
+    ///
+    /// Returns `true` if the route is such a route.
+    pub(crate) fn drop_credentials(&mut self, matched: &Matched<'_>) -> bool {
+        if !matched.accepts_each_site() {
+            return false;
+        }
         self.caller.credential = None;
         self.caller.api_key = None;
         self.bearer = false;
         self.cookie_credential = false;
+        true
     }
 
     /// Makes a caller with only the data that the rate limit and its events use.

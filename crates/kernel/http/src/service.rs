@@ -398,10 +398,7 @@ where
     // An anonymous route does not use the key, and it can set a cookie. It keeps the check.
     let keyed =
         incoming.caller.api_key.is_some() && matched.route.requires != Requirement::Anonymous;
-    let each_site = matched.accepts_each_site();
-    if each_site {
-        incoming.drop_credentials();
-    }
+    let each_site = incoming.drop_credentials(&matched);
     if !parts.method.is_safe() && !incoming.bearer && !keyed && !each_site {
         let checked = cross_site::check(
             incoming.sec_fetch_site.as_deref(),
