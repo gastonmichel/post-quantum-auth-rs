@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # A fake wrangler for the tests of remote.cjs (QA-16). It never connects to a server.
-# FAKE is the directory of the test. The file $FAKE/fail has the start of each command that fails.
+# The parent of its directory is $FAKE, the directory of the test. The file $FAKE/fail has the start of each command that fails.
 # The file $FAKE/signal has the start of the command that gets a signal.
 set -euo pipefail
+FAKE=$(dirname "$0")/..
 config=
 arguments=()
 while [ "$#" -gt 0 ]; do

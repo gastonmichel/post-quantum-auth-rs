@@ -74,6 +74,8 @@ impl Fake {
             .env("CLOUDFLARE_ACCOUNT_ID", ACCOUNT)
             .env("CLOUDFLARE_ENV", "production")
             .env("WRANGLER_CI_OVERRIDE_NAME", "different")
+            .env("CLAUDECODE", "1")
+            .env("CLOUDFLARE_API_TOKEN", "the token of the person")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -348,7 +350,8 @@ fn qa_16_no_output_and_no_argument_has_the_secret_or_the_account() {
     assert!(!fake.read("config").contains(ACCOUNT));
 }
 
-/// A different environment or a different name could make wrangler change a Worker of the person.
+/// A different environment or a different name can make wrangler change a Worker of the person.
+/// When an agent runs it, wrangler can register a workers.dev subdomain with no question.
 #[test]
 fn qa_16_wrangler_sends_no_metrics_and_gets_no_different_worker_name() {
     let fake = Fake::new("environment");
@@ -357,6 +360,10 @@ fn qa_16_wrangler_sends_no_metrics_and_gets_no_different_worker_name() {
     assert!(environment.contains("WRANGLER_SEND_METRICS=false\n"));
     assert!(!environment.contains("CLOUDFLARE_ENV="));
     assert!(!environment.contains("WRANGLER_CI_OVERRIDE_NAME="));
+    assert!(!environment.contains("CLAUDECODE="));
+    // The sign-in of the person stays.
+    assert!(environment.contains("CLOUDFLARE_API_TOKEN=the token of the person\n"));
+    assert!(environment.contains("HOME="));
 }
 
 #[test]

@@ -42,6 +42,28 @@ const PAUSE = 2_000;
 const REQUEST = 60_000;
 const COMMAND = 120_000;
 
+// The only variables that wrangler gets: its sign-in, the network and the system. A different
+// variable can select a different Worker, or can make wrangler register a workers.dev subdomain.
+const VARIABLES = [
+  "CLOUDFLARE_ACCOUNT_ID",
+  "CLOUDFLARE_API_TOKEN",
+  "HOME",
+  "PATH",
+  "TMPDIR",
+  "XDG_CONFIG_HOME",
+  "XDG_RUNTIME_DIR",
+  "DBUS_SESSION_BUS_ADDRESS",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "no_proxy",
+  "SSL_CERT_FILE",
+  "NIX_SSL_CERT_FILE",
+  "NODE_EXTRA_CA_CERTS",
+].filter((name) => process.env[name] !== undefined);
+
 const NAME = `pqauth-test-${randomBytes(8).toString("hex")}`;
 const SECRET = randomBytes(32).toString("hex");
 const ACCOUNT = process.env.CLOUDFLARE_ACCOUNT_ID ?? "";
@@ -109,15 +131,12 @@ function configure(build, id) {
 // terminal does not stop a creation or a deletion in the middle.
 function wrangler(args, input = "") {
   const env = {
-    ...process.env,
+    ...Object.fromEntries(VARIABLES.map((name) => [name, process.env[name]])),
     WRANGLER_SEND_METRICS: "false",
     WRANGLER_HIDE_BANNER: "true",
     WRANGLER_LOG_PATH: file("logs"),
     WRANGLER_OUTPUT_FILE_PATH: file("output"),
   };
-  // These variables can give the command the name of a different Worker.
-  delete env.CLOUDFLARE_ENV;
-  delete env.WRANGLER_CI_OVERRIDE_NAME;
   return new Promise((resolve, reject) => {
     const child = spawn("wrangler", [...args, "--config", file("wrangler.json")], {
       env,
