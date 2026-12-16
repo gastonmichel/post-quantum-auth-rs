@@ -460,6 +460,22 @@ pqauth_testkit::oauth_provider_conformance! { harness;
     #[test] fn arc_6_exactly_one_of_n_concurrent_updates_of_a_resource_wins;
     #[test] fn sto_14_delete_resource_deletes_its_scopes_and_its_link_to_each_client;
     #[test] fn oap_11_a_concurrent_removal_of_a_resource_leaves_no_link_to_it;
+    #[test] fn oap_7_create_authorization_request_then_find_gives_the_same_request;
+    #[test] fn oap_7_a_request_with_an_unknown_client_or_resource_writes_nothing;
+    #[test] fn oap_7_a_consumed_request_reads_back_until_the_cleanup;
+    #[test] fn oap_11_find_resource_by_identifier_compares_the_exact_text;
+    #[test] fn oap_7_approve_request_consumes_the_request_and_writes_the_code;
+    #[test] fn oap_7_approve_request_writes_one_consent_and_adds_scopes_to_it;
+    #[test] fn oap_7_approve_request_examines_the_consent_again;
+    #[test] fn oap_7_approve_request_gives_no_code_if_the_request_or_the_session_is_gone;
+    #[test] fn oap_7_approve_request_with_a_stale_client_or_resource_writes_nothing;
+    #[test] fn arc_6_exactly_one_of_n_concurrent_approvals_of_a_request_wins;
+    #[test] fn oap_7_concurrent_decisions_give_one_consent_with_all_the_scopes;
+    #[test] fn oap_7_a_code_is_gone_with_its_session_and_the_consent_stays;
+    #[test] fn api_8_list_consents_gives_each_consent_of_the_user_one_time_across_pages;
+    #[test] fn oap_7_delete_consent_deletes_the_open_codes_of_the_same_resource;
+    #[test] fn sto_14_delete_client_and_delete_resource_delete_the_authorizations;
+    #[test] fn sto_19_count_purge_counts_the_codes_and_the_consents_of_the_user;
 }
 
 #[cfg(feature = "api-keys")]

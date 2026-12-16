@@ -11,7 +11,7 @@ use super::ConformanceStore;
 use super::fixtures::{at, digest};
 use super::join::join_all;
 
-/// The name of each case that uses the feature of the OAuth provider (OAP-11, STO-2).
+/// The name of each case that uses the feature of the OAuth provider (OAP-7, OAP-11, STO-2).
 pub const OAUTH_PROVIDER_CASES: &[&str] = &[
     "oap_11_create_client_then_find_client_gives_the_same_client",
     "sto_18_a_client_and_a_resource_with_null_columns_read_back_with_none",
@@ -36,17 +36,33 @@ pub const OAUTH_PROVIDER_CASES: &[&str] = &[
     "arc_6_exactly_one_of_n_concurrent_updates_of_a_resource_wins",
     "sto_14_delete_resource_deletes_its_scopes_and_its_link_to_each_client",
     "oap_11_a_concurrent_removal_of_a_resource_leaves_no_link_to_it",
+    "oap_7_create_authorization_request_then_find_gives_the_same_request",
+    "oap_7_a_request_with_an_unknown_client_or_resource_writes_nothing",
+    "oap_7_a_consumed_request_reads_back_until_the_cleanup",
+    "oap_11_find_resource_by_identifier_compares_the_exact_text",
+    "oap_7_approve_request_consumes_the_request_and_writes_the_code",
+    "oap_7_approve_request_writes_one_consent_and_adds_scopes_to_it",
+    "oap_7_approve_request_examines_the_consent_again",
+    "oap_7_approve_request_gives_no_code_if_the_request_or_the_session_is_gone",
+    "oap_7_approve_request_with_a_stale_client_or_resource_writes_nothing",
+    "arc_6_exactly_one_of_n_concurrent_approvals_of_a_request_wins",
+    "oap_7_concurrent_decisions_give_one_consent_with_all_the_scopes",
+    "oap_7_a_code_is_gone_with_its_session_and_the_consent_stays",
+    "api_8_list_consents_gives_each_consent_of_the_user_one_time_across_pages",
+    "oap_7_delete_consent_deletes_the_open_codes_of_the_same_resource",
+    "sto_14_delete_client_and_delete_resource_delete_the_authorizations",
+    "sto_19_count_purge_counts_the_codes_and_the_consents_of_the_user",
 ];
 
-fn client_id(n: u8) -> OAuthClientId {
+pub(super) fn client_id(n: u8) -> OAuthClientId {
     OAuthClientId::new(at(0), [n; 10]).unwrap()
 }
 
-fn resource_id(n: u8) -> OAuthResourceId {
+pub(super) fn resource_id(n: u8) -> OAuthResourceId {
     OAuthResourceId::new(at(0), [n; 10]).unwrap()
 }
 
-fn texts(values: &[&str]) -> Vec<String> {
+pub(super) fn texts(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_owned()).collect()
 }
 
@@ -65,7 +81,7 @@ fn resource(n: u8) -> StoredResource {
 }
 
 /// The confidential client `n` with each column, and with `resources`.
-fn client(n: u8, resources: &[u8]) -> StoredClient {
+pub(super) fn client(n: u8, resources: &[u8]) -> StoredClient {
     StoredClient {
         id: client_id(n),
         name: format!("Client {n} é"),
@@ -106,14 +122,18 @@ fn bare(n: u8) -> StoredClient {
 }
 
 /// Writes the resource `n`.
-async fn given_resource<S: OAuthProviderStore>(store: &S, n: u8) -> StoredResource {
+pub(super) async fn given_resource<S: OAuthProviderStore>(store: &S, n: u8) -> StoredResource {
     let resource = resource(n);
     assert_eq!(store.create_resource(&resource).await, Ok(true));
     resource
 }
 
 /// Writes the client `n` with `resources` and with the secret digest `n`.
-async fn given_client<S: OAuthProviderStore>(store: &S, n: u8, resources: &[u8]) -> StoredClient {
+pub(super) async fn given_client<S: OAuthProviderStore>(
+    store: &S,
+    n: u8,
+    resources: &[u8],
+) -> StoredClient {
     let client = client(n, resources);
     let written = store.create_client(&client, Some(&digest(n))).await;
     assert_eq!(written, Ok(true));
