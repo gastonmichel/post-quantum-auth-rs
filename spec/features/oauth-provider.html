@@ -165,6 +165,36 @@
   <p>The request identifier is an opaque reference. A cookie binds it to the browser. Upstream does this differently: it sends the whole query string through the page and back, with a signature added to it.</p>
   <p><strong>Logout that a relying party starts</strong> (decided on 2026-12-07). <code>/oauth2/end-session</code> accepts GET and POST, because the specification makes the two methods necessary. It validates <code>id_token_hint</code> and <code>post_logout_redirect_uri</code>, and it stores a logout request. Then it redirects the browser to the logout page of the application with the request identifier. It ends no session.</p>
   <p>The page calls <code>POST /v1/oauth/logout-requests/{id}/confirm</code>. This is a same-site request, and it carries the session. The server ends the session only if it is the session that <code>id_token_hint</code> names. The answer contains the URL that returns the browser to the relying party.</p>
+  <p><strong>Details of the authorization request</strong> (we wrote these rules on 2026-12-16 for the second part of slice 1.6).</p>
+  <ul>
+    <li><strong>The pages.</strong> The configuration gives the URL of the authorization page. The redirect adds <code>request_id</code> to it. If the client or the redirect URI is not valid, the server does not redirect to the client. The redirect goes to the authorization page with <code>error=invalid_client</code> or <code>error=invalid_redirect_uri</code>. Each other error goes to the redirect URI with <code>error</code>, <code>state</code> and <code>iss</code>.</li>
+    <li><strong>The parameters.</strong> Necessary: <code>client_id</code>, <code>redirect_uri</code>, <code>response_type=code</code>, <code>code_challenge</code> and <code>code_challenge_method=S256</code>. The server reads also <code>scope</code>, <code>state</code>, <code>nonce</code>, <code>prompt</code>, <code>max_age</code>, <code>resource</code> and <code>response_mode</code>, which can only be <code>query</code>. A parameter that occurs two times gives <code>invalid_request</code>. The server ignores an unknown parameter.</li>
+    <li><strong>Limits.</strong> <code>state</code> and <code>nonce</code> each have a maximum of 1,024 bytes. The challenge has exactly the form of a SHA-256 value in base64url.</li>
+    <li><strong>Request objects.</strong> <code>request</code> gives <code>request_not_supported</code>, and <code>request_uri</code> gives <code>request_uri_not_supported</code>.</li>
+    <li><strong>The resource.</strong> A request has a maximum of one resource. More than one, an unknown one, or one that the client does not have gives <code>invalid_target</code>. With no resource, the resource is the issuer (OAP-11).</li>
+    <li><strong>The scopes.</strong> The server ignores a scope that the client does not have or that the resource does not define. The provider scopes do not depend on the resource. If no scope of the request stays, the answer is <code>invalid_scope</code>. With no <code>scope</code> parameter, the request has each scope of the resource that the client also has. The consent page shows them, and the token response gives them. The server ignores <code>offline_access</code> if the client does not have the refresh grant.</li>
+    <li><strong>The prompt.</strong> <code>none</code> with a different value gives <code>invalid_request</code>. <code>select_account</code> has the effect of <code>login</code>. <code>consent</code> always asks for the consent, also for a first-party client. An unknown value gives <code>invalid_request</code>.</li>
+    <li><strong>The life.</strong> A request lives 30 minutes. A code lives 60 seconds (OAP-2).</li>
+    <li><strong>The cookie.</strong> <code>__Host-pqauth_authorize</code> holds a random value, with <code>SameSite=Lax</code>. The request row holds its digest. If the browser sends a valid cookie, a new request uses the same value. Thus two tabs can each complete a request. A request with a different cookie or no cookie gives <code>not_found</code>.</li>
+  </ul>
+  <p><strong>Details of the interaction.</strong></p>
+  <ul>
+    <li><code>GET /v1/oauth/requests/{id}</code> must have the cookie, but not a session. It gives the identifier and the name of the client, the host of the redirect URI, the resource and the scopes. <code>continue</code> gives the same data when the answer is not <code>redirect</code>.</li>
+    <li><code>decision</code> has <code>{"approve": true}</code> or <code>false</code>. It examines the session, <code>prompt</code> and <code>max_age</code> again, as <code>continue</code> does. If a sign-in is necessary, the answer is <code>sign_in_required</code>. A refusal gives a redirect with <code>access_denied</code>. The user accepts all the scopes or none.</li>
+    <li>An answer with a redirect consumes the request one time. One batch consumes the request and writes the code. A second call gives <code>not_found</code>.</li>
+    <li>The code is bound to the client, the redirect URI, the resource, the scopes and the PKCE challenge. It is also bound to the user, the session and the time of the authentication.</li>
+    <li>The redirect with a code has <code>code</code>, <code>state</code> and <code>iss</code> (RFC 9207). The server keeps the query of the redirect URI.</li>
+    <li>If an administrator deletes the client before the decision, the request is gone with the cascade. An administrator can also remove a scope, a resource or the redirect URI from the client. Thus the server examines the stored request again before it writes a code. A request that is not valid now gives <code>not_found</code>.</li>
+  </ul>
+  <p><strong>Consents.</strong></p>
+  <ul>
+    <li>A consent is a row of its own: the user, the client, the resource and the scopes. There is one row for each user, client and resource. A new decision adds its scopes to this row. A consent does not stop with a session.</li>
+    <li>No new decision is necessary if the consent has all of its scopes.</li>
+    <li>A first-party client asks for no consent. If its request has <code>offline_access</code>, the server writes the consent row itself. Thus the user can see this access and stop it.</li>
+    <li><code>DELETE /v1/oauth/consents/{id}</code> removes the consent. The same batch removes the open codes and the grants of this user and client for this resource. The next request of a third-party client asks again.</li>
+    <li>The list and the removal of consents must have a session. An API key cannot use them.</li>
+    <li>A decision emits <code>oauth_consent_given</code> when it changes the consent, and a removal emits <code>oauth_consent_revoked</code>. The subject is the user. The events have the client, the resource and the scopes.</li>
+  </ul>
   <p class="alt"><b>Rejected</b> A logout endpoint that ends the session from <code>id_token_hint</code> alone, with no cookie and no page. RP-initiated logout in milestone 2.</p>
 </article>
 
@@ -278,7 +308,8 @@
 <tr><td><code>pqauth_oauth_client_uris</code></td><td>The redirect URIs and the post-logout URIs of each client, one row for each URI: client id (cascade), kind, URI</td></tr>
 <tr><td><code>pqauth_oauth_client_keys</code></td><td>Milestone 2, with <code>private_key_jwt</code> (<a href="#OAP-5">OAP-5</a>). The public keys of each client, one row for each key: client id (cascade), <code>kid</code>, algorithm, public key</td></tr>
 <tr><td><code>pqauth_oauth_resources</code>, <code>pqauth_oauth_client_resources</code></td><td>Resource identifier, token format and lifetimes. The resources that each client can request.</td></tr>
-<tr><td><code>pqauth_oauth_grants</code></td><td>One row for each user, client and consent: session id, created, revoked</td></tr>
+<tr><td><code>pqauth_oauth_consents</code>, <code>pqauth_oauth_consent_scopes</code></td><td>One row for each user (cascade), client (cascade) and resource (nullable for the issuer, cascade): created, updated. The scopes are rows in the child table (<a href="#OAP-7">OAP-7</a>).</td></tr>
+<tr><td><code>pqauth_oauth_grants</code></td><td>One row for each authorization that issued tokens: user, client, session id, created, revoked. The consent is a different row.</td></tr>
 <tr><td><code>pqauth_oauth_grant_resources</code></td><td>The resources of each grant, one row for each resource: grant id (cascade), resource id</td></tr>
 <tr><td><code>pqauth_oauth_access_tokens</code></td><td>Digest, grant id, resource, expiry</td></tr>
 <tr><td><code>pqauth_oauth_client_scopes</code>, <code>pqauth_oauth_resource_scopes</code>, <code>pqauth_oauth_grant_scopes</code>, <code>pqauth_oauth_access_token_scopes</code></td><td>The scopes of each client, resource, grant and stored access token, one row for each scope: the parent (cascade) and the scope. The two flow tables with scopes have the same child tables.</td></tr>
