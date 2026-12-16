@@ -91,6 +91,8 @@ codes! {
     WrongBrowser = "wrong_browser", Forbidden;
     /// A client with bearer transport must sign in through the system browser and session handoff (SES-12).
     HandoffRequired = "handoff_required", Forbidden;
+    /// An administrator disabled the account (ADM-2).
+    AccountDisabled = "account_disabled", Forbidden;
     /// The item does not exist.
     NotFound = "not_found", NotFound;
     /// The item exists already.
@@ -186,6 +188,7 @@ mod tests {
             (ErrorCode::EmailRequired, ErrorCategory::Forbidden),
             (ErrorCode::WrongBrowser, ErrorCategory::Forbidden),
             (ErrorCode::HandoffRequired, ErrorCategory::Forbidden),
+            (ErrorCode::AccountDisabled, ErrorCategory::Forbidden),
             (ErrorCode::NotFound, ErrorCategory::NotFound),
             (ErrorCode::AlreadyExists, ErrorCategory::Conflict),
             (ErrorCode::AccountLinkRequired, ErrorCategory::Conflict),

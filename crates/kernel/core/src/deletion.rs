@@ -21,7 +21,7 @@ use crate::mail::{EmailChangeCause, EmailChanged, OutboundEmail};
 use crate::sessions::emit;
 use crate::sign_in::send_mail;
 use crate::store::StoreError;
-use crate::user::TableRows;
+use crate::user::{EmailReplaced, TableRows};
 use crate::users::parse_email;
 
 /// The time in which a purge accepts a plan (STO-19).
@@ -249,49 +249,77 @@ impl Users<'_> {
     /// for an unknown or a deleted user, `already_exists` when a different user has the
     /// address, `unavailable` with no mailer, or an internal error.
     pub async fn set_email(&self, user: UserId, email: Email) -> Result<(), AuthError> {
-        let email = parse_email(email.as_str())?;
         let cx = Cx::system(self.auth);
         let store = self.auth.store();
-        let Some(found) = store.find_user(user).await? else {
-            return Err(AuthError::new(ErrorCode::NotFound));
-        };
-        // ADP-20: the notices go after the write. Thus the mailer must exist before it.
-        if self.auth.mailer().is_none() {
-            return Err(AuthError::new(ErrorCode::Unavailable));
-        }
-        let at = now(self.auth)?;
-        // CRD-6: the notices use the address that the write replaced. A read before the
-        // batch can be old when a second call runs at the same time.
-        let (replaced, revoked) = match store.set_user_email(user, &email, at).await {
-            Ok(Some(written)) => written,
-            Ok(None) => return Err(AuthError::new(ErrorCode::NotFound)),
-            Err(StoreError::Constraint) => return Err(AuthError::new(ErrorCode::AlreadyExists)),
-            Err(error) => return Err(error.into()),
-        };
-        for session in revoked {
-            emit(&cx, &KernelEvent::SessionRevoked(session)).await;
-        }
-        record(
-            &cx,
-            Event::new(EventKind::EmailChanged, Outcome::Success).subject(user),
-        )
-        .await;
-        let recipients = replaced.clone().into_iter().chain([email.clone()]);
-        for to in recipients {
-            let message = EmailChanged {
-                to,
-                locale: cx.caller().locale.clone(),
-                message_id: new_id(self.auth, at, MessageId::new)?,
-                display_name: found.name.clone(),
-                old_address: replaced.clone().unwrap_or_else(|| email.clone()),
-                new_address: email.clone(),
-                cause: EmailChangeCause::Administrator,
-                occurred_at: at,
-            };
-            send_mail(&cx, OutboundEmail::EmailChanged(message))?;
-        }
-        Ok(())
+        set_email_with(&cx, user, email, |email, at| async move {
+            store.set_user_email(user, &email, at).await
+        })
+        .await
     }
+}
+
+/// Writes `email` as the verified address of `user`, as [`Users::set_email`] does, but `write`
+/// writes the batch (CRD-6, STO-3).
+///
+/// The admin feature uses this function, because its batch also examines the roles of the
+/// administrator (ADM-1). `write` gets the address in its stored form and the time. It must do
+/// the work of `UserStore::set_user_email`, or give `None` and write nothing. The events have
+/// the actor of `cx`.
+///
+/// # Errors
+///
+/// The errors of [`Users::set_email`]. The result `None` of `write` gives `not_found`.
+pub async fn set_email_with<W, F>(
+    cx: &Cx<'_>,
+    user: UserId,
+    email: Email,
+    write: W,
+) -> Result<(), AuthError>
+where
+    W: FnOnce(Email, Timestamp) -> F,
+    F: Future<Output = Result<Option<EmailReplaced>, StoreError>>,
+{
+    let email = parse_email(email.as_str())?;
+    let auth = cx.auth();
+    let Some(found) = auth.store().find_user(user).await? else {
+        return Err(AuthError::new(ErrorCode::NotFound));
+    };
+    // ADP-20: the notices go after the write. Thus the mailer must exist before it.
+    if auth.mailer().is_none() {
+        return Err(AuthError::new(ErrorCode::Unavailable));
+    }
+    let at = now(auth)?;
+    // CRD-6: the notices use the address that the write replaced. A read before the
+    // batch can be old when a second call runs at the same time.
+    let (replaced, revoked) = match write(email.clone(), at).await {
+        Ok(Some(written)) => written,
+        Ok(None) => return Err(AuthError::new(ErrorCode::NotFound)),
+        Err(StoreError::Constraint) => return Err(AuthError::new(ErrorCode::AlreadyExists)),
+        Err(error) => return Err(error.into()),
+    };
+    for session in revoked {
+        emit(cx, &KernelEvent::SessionRevoked(session)).await;
+    }
+    record(
+        cx,
+        Event::new(EventKind::EmailChanged, Outcome::Success).subject(user),
+    )
+    .await;
+    let recipients = replaced.clone().into_iter().chain([email.clone()]);
+    for to in recipients {
+        let message = EmailChanged {
+            to,
+            locale: cx.caller().locale.clone(),
+            message_id: new_id(auth, at, MessageId::new)?,
+            display_name: found.name.clone(),
+            old_address: replaced.clone().unwrap_or_else(|| email.clone()),
+            new_address: email.clone(),
+            cause: EmailChangeCause::Administrator,
+            occurred_at: at,
+        };
+        send_mail(cx, OutboundEmail::EmailChanged(message))?;
+    }
+    Ok(())
 }
 
 /// The cause when a purge does not remove the user (STO-9, STO-19).

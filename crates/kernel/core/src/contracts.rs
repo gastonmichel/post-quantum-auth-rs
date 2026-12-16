@@ -8,7 +8,8 @@
 use std::sync::Arc;
 
 use pqauth_types::{
-    ChallengeId, Email, IdentityId, OrganizationId, PrincipalKind, Secret, SessionId, UserId,
+    ChallengeId, Email, IdentityId, OrganizationId, PrincipalKind, Secret, SessionId, Timestamp,
+    UserId,
 };
 
 pub use crate::bearer::{
@@ -16,7 +17,7 @@ pub use crate::bearer::{
 };
 use crate::context::Cx;
 use crate::describe::{Describe, Schema};
-use crate::error::AuthError;
+use crate::error::{AuthError, ErrorCode};
 use crate::feature::{FeatureId, RawInput};
 use crate::keys::SigningKeyInfo;
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
@@ -52,6 +53,31 @@ pub enum GateDecision {
     /// the kernel refuses the sign-in with an internal error. If no gate asks for a challenge,
     /// the session has the method `email_link` after the first method.
     ConfirmedByLink,
+}
+
+/// The state of an account that an administrator disabled (ADM-2). The reason is not here,
+/// because the user must not see it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Disabled {
+    /// The time at which the account operates again, or `None` with no end time.
+    pub until: Option<Timestamp>,
+}
+
+/// The value "the account of the user is disabled" that a feature gives to the kernel
+/// (ARC-5, ADM-2).
+///
+/// The kernel reads the value through [`check_account`] after it wrote a session, and before
+/// a step-up and a handoff. Thus a sign-in at the same time as the ban leaves no session. A
+/// feature with a different credential, for example an API key, also calls the function.
+pub trait AccountStatus: MaybeSend + MaybeSync {
+    /// Gives the state of the account of `user` if it is disabled at this time.
+    ///
+    /// An error refuses the operation.
+    fn disabled<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<Option<Disabled>, AuthError>>;
 }
 
 /// A verifier for the answer to a pending challenge (ARC-5).
@@ -580,6 +606,7 @@ pub struct Contracts {
     key_owner_policies: Vec<Arc<dyn KeyOwnerPolicy>>,
     active_keys: Option<Arc<dyn ActiveKeys>>,
     invitations: Option<Arc<dyn Invitations>>,
+    account_statuses: Vec<Arc<dyn AccountStatus>>,
 }
 
 impl Contracts {
@@ -795,6 +822,11 @@ impl Contracts {
         self.invitations.as_deref()
     }
 
+    /// Registers the value "the account of the user is disabled" of a feature (ADM-2).
+    pub fn account_status(&mut self, status: Arc<dyn AccountStatus>) {
+        self.account_statuses.push(status);
+    }
+
     /// Gives the key uses, in the sequence of registration.
     #[must_use]
     pub fn key_uses(&self) -> &[Arc<dyn KeyUse>] {
@@ -816,6 +848,33 @@ pub async fn has_second_factor(cx: &Cx<'_>, user: UserId) -> Result<bool, AuthEr
         }
     }
     Ok(false)
+}
+
+/// Makes sure that the account of `user` is not disabled at this time (ADM-2).
+///
+/// With no feature that gives the value, no account is disabled.
+///
+/// # Errors
+///
+/// Returns `account_disabled` with the end time, if there is one, and the error of a feature.
+/// In the two cases, the caller must refuse its operation.
+pub async fn check_account(cx: &Cx<'_>, user: UserId) -> Result<(), AuthError> {
+    for status in &cx.auth().contracts().account_statuses {
+        if let Some(disabled) = status.disabled(cx, user).await? {
+            return Err(disabled.into());
+        }
+    }
+    Ok(())
+}
+
+impl From<Disabled> for AuthError {
+    fn from(disabled: Disabled) -> Self {
+        let error = Self::new(ErrorCode::AccountDisabled);
+        match disabled.until {
+            Some(until) => error.with_disabled_until(until),
+            None => error,
+        }
+    }
 }
 
 /// Gives the rule "a second factor is necessary" for `user`: the strictest value of all

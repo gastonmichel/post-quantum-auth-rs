@@ -84,6 +84,7 @@ const VERIFY_ERRORS: &[ErrorCode] = &[
     ErrorCode::ValidationFailed,
     ErrorCode::HandoffRequired,
     ErrorCode::InvalidCredentials,
+    ErrorCode::AccountDisabled,
     ErrorCode::RateLimited,
     // ARC-8: a hook of the new session can fail.
     ErrorCode::HookUnavailable,
@@ -165,6 +166,7 @@ pub static KERNEL_ROUTES: [Route; 10] = [
                     ErrorCode::Unauthenticated,
                     ErrorCode::ValidationFailed,
                     ErrorCode::InvalidCredentials,
+                    ErrorCode::AccountDisabled,
                     ErrorCode::RateLimited,
                 ],
             )

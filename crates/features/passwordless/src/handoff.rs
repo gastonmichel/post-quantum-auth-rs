@@ -12,6 +12,7 @@ use core::time::Duration;
 
 use pqauth_codec::base64url;
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
+use pqauth_core::contracts::check_account;
 use pqauth_core::events::{Actor, Event, EventKind, Outcome, record};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::session::AuthMethod;
@@ -159,8 +160,8 @@ pqauth_core::described! {
 /// Returns `validation_failed` for a verifier with a wrong format, and the code then stays
 /// open. Returns `invalid_token` for a code that is unknown, used or expired, for a wrong
 /// verifier, and for a source session that is not valid. Returns `permission_denied` if a
-/// second factor is necessary and the user has none (TFA-8). Returns the error of the
-/// hook, and an internal error if a port fails.
+/// second factor is necessary and the user has none (TFA-8), and `account_disabled` for an
+/// account that an administrator disabled (ADM-2). Returns the error of the hook, and an internal error if a port fails.
 pub async fn exchange_handoff(
     cx: &Cx<'_>,
     store: &dyn PasswordlessStore,
@@ -202,6 +203,13 @@ pub async fn exchange_handoff(
             return Err(invalid());
         }
         Err(error) => return Err(error.into()),
+    }
+    // ADM-2: a ban during the exchange possibly did not see the new session.
+    if let Err(error) = check_account(cx, user).await {
+        let session = new.rows.session.id;
+        cx.auth().store().delete_session(user, session).await?;
+        record(cx, failed(challenge, user)).await;
+        return Err(error);
     }
     let created = Event::new(
         EventKind::SessionCreated(new.rows.session.id),

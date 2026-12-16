@@ -456,6 +456,7 @@ fn problem() -> Value {
                 "required": ["field", "code"],
             } },
             "methods": { "type": "array", "items": string() },
+            "disabled_until": string(),
             "request_id": string(),
         },
         "required": ["type", "title", "status", "code", "request_id"],
@@ -1040,6 +1041,11 @@ mod tests {
         assert_eq!(
             schema["properties"]["methods"],
             json!({ "type": "array", "items": { "type": "string" } })
+        );
+        // ADM-2: only an `account_disabled` problem has the end time of the ban.
+        assert_eq!(
+            schema["properties"]["disabled_until"],
+            json!({ "type": "string" })
         );
     }
 

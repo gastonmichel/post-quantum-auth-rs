@@ -10,7 +10,7 @@ use pqauth_codec::origin::Origin;
 
 use crate::auth::{ConfigProblem, ConfigWarning};
 use crate::context::Cx;
-use crate::contracts::Contracts;
+use crate::contracts::{Contracts, FactorKind};
 use crate::error::AuthError;
 use crate::operation::{Effects, OperationId};
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
@@ -54,6 +54,12 @@ pub trait Feature: MaybeSend + MaybeSync + 'static {
     /// Gives the optional ports that the feature must have. `build` fails if one of them is not configured (ARC-10).
     fn required_ports(&self) -> &'static [RequiredPort] {
         &[]
+    }
+
+    /// Gives the factors for which a feature must register a `FactorVerifier`. `build` fails if
+    /// one of them has no verifier (ARC-10, TFA-8).
+    fn required_factors(&self) -> Vec<FactorKind> {
+        Vec::new()
     }
 
     /// Gives `true` for a feature that sets passwords. Then `build` warns if

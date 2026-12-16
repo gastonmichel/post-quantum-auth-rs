@@ -79,6 +79,7 @@ static ROUTES: [Route; 10] = [
                     ErrorCode::ValidationFailed,
                     ErrorCode::AlreadyExists,
                     ErrorCode::SignUpNotPermitted,
+                    ErrorCode::AccountDisabled,
                     ErrorCode::Unavailable,
                 ],
             )
@@ -99,6 +100,7 @@ static ROUTES: [Route; 10] = [
                     ErrorCode::ValidationFailed,
                     ErrorCode::InvalidCredentials,
                     ErrorCode::EmailNotVerified,
+                    ErrorCode::AccountDisabled,
                     ErrorCode::HandoffRequired,
                     ErrorCode::RateLimited,
                     ErrorCode::Unavailable,

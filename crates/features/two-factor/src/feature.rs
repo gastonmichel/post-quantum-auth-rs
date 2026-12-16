@@ -201,6 +201,7 @@ static ROUTES: [Route; 8] = [
                     PENDING[4],
                     PENDING[5],
                     ErrorCode::InvalidCredentials,
+                    ErrorCode::AccountDisabled,
                 ],
             )
             .issues_session()

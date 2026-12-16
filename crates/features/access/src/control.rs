@@ -47,6 +47,20 @@ impl AccessControl {
         })
     }
 
+    /// Gives the resources of [`ADMIN_RESOURCES`](crate::ADMIN_RESOURCES) with the one default
+    /// global role: `admin` has each permission (ADM-1).
+    #[must_use]
+    pub fn for_administrators() -> Self {
+        let definitions = Self::builder()
+            .resources(crate::ADMIN_RESOURCES)
+            .role("admin", RoleBuilder::all)
+            .build();
+        // As for the organizations: the definitions are constant, and a test examines them.
+        definitions.unwrap_or_else(|_| Self {
+            roles: BTreeMap::new(),
+        })
+    }
+
     /// Gives `true` if one or more of the roles have the permission (ACC-1).
     ///
     /// A role name that the definitions do not have gives no permission, because the

@@ -87,6 +87,7 @@ static ROUTES: [Route; 8] = [
                     ErrorCode::ValidationFailed,
                     ErrorCode::SignUpNotPermitted,
                     ErrorCode::AlreadyExists,
+                    ErrorCode::AccountDisabled,
                     ErrorCode::RateLimited,
                 ],
             )
@@ -128,6 +129,7 @@ static ROUTES: [Route; 8] = [
                     ErrorCode::ValidationFailed,
                     // TFA-8: the user must enroll a second factor with a sign-in.
                     ErrorCode::PermissionDenied,
+                    ErrorCode::AccountDisabled,
                     ErrorCode::RateLimited,
                     // ARC-8: the hook of a new session can fail.
                     ErrorCode::HookUnavailable,
@@ -172,6 +174,7 @@ static ROUTES: [Route; 8] = [
                     ErrorCode::InvalidToken,
                     ErrorCode::WrongBrowser,
                     ErrorCode::ReauthenticationRequired,
+                    ErrorCode::AccountDisabled,
                     ErrorCode::ChallengeConsumed,
                     ErrorCode::ChallengeExpired,
                     ErrorCode::ValidationFailed,

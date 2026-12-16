@@ -11,7 +11,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::auth::Auth;
 use crate::bearer::resolve_bearer;
 use crate::context::{Caller, Cx, Transport};
-use crate::contracts::{FactorKind, KernelEvent, SessionContext, second_factor_rule};
+use crate::contracts::{
+    FactorKind, KernelEvent, SessionContext, check_account, second_factor_rule,
+};
 use crate::describe::{Describe, Schema};
 use crate::device::DEVICE_COOKIE;
 use crate::device::KnownDevice;
@@ -179,6 +181,17 @@ pub(crate) async fn issue_session(
         .create_session(&rows)
         .await
         .map_err(refused_for_a_deleted_user)?;
+    // ADM-2: a ban at the same time deletes the sessions that it sees. The read after the
+    // write finds a ban that did not see this session. Thus no session stays.
+    if let Err(error) = check_account(cx, user.id).await {
+        auth.store().delete_session(user.id, id).await?;
+        let mut failed = Event::new(EventKind::SignIn, Outcome::Failure).subject(user.id);
+        if let Some(first) = rows.methods.first() {
+            failed = failed.method(first.method);
+        }
+        record(cx, failed).await;
+        return Err(error);
+    }
     let mut sign_in = Event::new(EventKind::SignIn, Outcome::Success)
         .actor(Actor::User(user.id))
         .subject(user.id);
@@ -255,14 +268,15 @@ impl CopiedSession {
 ///
 /// # Errors
 ///
-/// Returns `permission_denied` if the rule stops the new session, the error of a rule, the
-/// error of the hook, and an internal error if a port fails.
+/// Returns `account_disabled` for a disabled account (ADM-2), `permission_denied` if the rule
+/// stops the new session, the error of a rule, the error of the hook, and an internal error if a port fails.
 pub async fn copy_session(
     cx: &Cx<'_>,
     source: &Session,
     methods: &[MethodRecord],
 ) -> Result<CopiedSession, AuthError> {
     let auth = cx.auth();
+    check_account(cx, source.user_id).await?;
     let rule = second_factor_rule(cx, source.user_id).await?;
     if !methods_satisfy(rule, methods)
         && !has_accepted_factor(cx, source.user_id, rule, methods).await?
@@ -571,7 +585,8 @@ impl PreparedStepUp {
 ///
 /// # Errors
 ///
-/// Returns an internal error if a port fails.
+/// Returns `account_disabled` for a disabled account (ADM-2), and an internal error if a port
+/// fails.
 pub async fn prepare_step_up(
     cx: &Cx<'_>,
     resolved: &ResolvedSession,
@@ -579,6 +594,7 @@ pub async fn prepare_step_up(
     strength: Strength,
     at: Timestamp,
 ) -> Result<PreparedStepUp, AuthError> {
+    check_account(cx, resolved.user.id).await?;
     let record = MethodRecord {
         method,
         strength,
@@ -668,6 +684,25 @@ pub fn step_up_reply(issued: IssuedSession) -> Reply<CurrentSession> {
 async fn email_code_assurance(cx: &Cx<'_>, resolved: &ResolvedSession) -> Result<u8, AuthError> {
     let second_factor = email_code_is_second_factor(cx, resolved).await?;
     Ok(if second_factor { 2 } else { 1 })
+}
+
+/// Gives the method records of the session `resolved` (SES-4). The list is empty if the session
+/// ended after the read of `resolved`.
+///
+/// # Errors
+///
+/// Returns an internal error if a port fails.
+pub async fn session_methods(
+    cx: &Cx<'_>,
+    resolved: &ResolvedSession,
+) -> Result<Vec<MethodRecord>, AuthError> {
+    let now = now(cx.auth())?;
+    let rows = cx.auth().store().list_sessions(resolved.user.id, now);
+    let own = rows.await?.into_iter();
+    Ok(own
+        .filter(|(session, _)| session.id == resolved.session.id)
+        .flat_map(|(_, methods)| methods)
+        .collect())
 }
 
 /// Gives `true` if an email code is a second factor for the session `resolved` (SES-5, TFA-6).
