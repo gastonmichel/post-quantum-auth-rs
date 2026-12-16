@@ -515,6 +515,15 @@ pqauth_testkit::oauth_provider_conformance! { harness;
     #[test] fn sto_9_the_cleanup_deletes_expired_tokens_and_ended_grants;
     #[test] fn cry_3_count_successor_key_version_counts_the_recent_uses;
     #[test] fn sto_19_count_purge_counts_the_grants_and_the_tokens_of_the_user;
+    #[test] fn sto_14_a_revocation_finds_no_grant_of_an_ended_session;
+    #[test] fn sto_14_count_successor_key_version_omits_an_ended_session;
+    #[test] fn sto_14_the_cleanup_finds_no_row_of_an_ended_session;
+    #[test] fn sto_14_count_purge_omits_the_grants_of_an_ended_session;
+    #[test] fn sto_14_each_end_of_a_session_deletes_its_grants;
+    #[test] fn sto_14_each_cascade_of_a_grant_leaves_no_token;
+    #[test] fn sto_9_the_cleanup_deletes_the_tokens_that_expired_first;
+    #[test] fn sto_9_the_cleanup_keeps_a_grant_that_is_newer_than_the_limit;
+    #[test] fn oap_12_two_grants_cannot_have_the_same_code;
 }
 
 #[cfg(feature = "api-keys")]
