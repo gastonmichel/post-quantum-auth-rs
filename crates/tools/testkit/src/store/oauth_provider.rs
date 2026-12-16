@@ -175,15 +175,22 @@ impl OAuthProviderStore for MemoryStore {
         at: Timestamp,
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
         let tables = &mut self.lock().oauth_provider;
+        let digest = Some(*secret.as_bytes());
+        let mut rows = tables.clients.iter();
+        let same_secret = rows.any(|(id, row)| *id != seen.id && row.secret == digest);
         let row = tables.clients.get_mut(&seen.id);
         let row =
             row.filter(|row| row.secret.is_some() && row.client.updated_at == seen.updated_at);
-        ready(Ok(row
-            .map(|row| {
-                row.secret = Some(*secret.as_bytes());
-                row.client.updated_at = at;
-            })
-            .is_some()))
+        let Some(row) = row else {
+            return ready(Ok(false));
+        };
+        // The digest of a secret is unique (CRY-5).
+        if same_secret {
+            return ready(Err(StoreError::Constraint));
+        }
+        row.secret = digest;
+        row.client.updated_at = at;
+        ready(Ok(true))
     }
 
     fn delete_client(&self, id: OAuthClientId) -> BoxFuture<'_, Result<bool, StoreError>> {

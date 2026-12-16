@@ -300,7 +300,7 @@
     <li><strong>The lifetime</strong> is in seconds, and it can be empty. If a client has a lifetime and no format, the limits of a JWT apply.</li>
     <li><strong>The rotation.</strong> It also changes the time of the last change. If a different change of the client occurs at the same time, the rotation gives <code>conflict</code>. A public client has no secret, thus its rotation gives <code>conflict</code>.</li>
     <li><strong>An update</strong> compares the row with the values that the server read. If the row is different, the server tries again. After three attempts, it gives <code>conflict</code>. An update that changes nothing writes nothing and emits no event.</li>
-    <li><strong>The errors.</strong> Each incorrect field has one field error. An unknown resource of a client is a field error of <code>resources</code>. A second resource with the same identifier gives <code>already_exists</code>. An update with a different subject type or a different identifier of a resource gives a field error.</li>
+    <li><strong>The errors.</strong> Each incorrect field has one field error. The server examines if a resource exists only when the other fields are correct. An unknown resource of a client is a field error of <code>resources</code>. A second resource with the same identifier gives <code>already_exists</code>. An update with a different subject type or a different identifier of a resource gives a field error.</li>
     <li><strong>The tokens feature</strong> is necessary. <code>build</code> refuses the provider without it.</li>
   </ul>
   <p class="why"><b>Why one contract</b> The rules of ADM-1 have four checks in a fixed sequence. A second copy of these rules in the provider can become different from the first copy.</p>

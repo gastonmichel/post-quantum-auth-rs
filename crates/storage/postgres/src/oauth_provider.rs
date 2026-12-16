@@ -322,7 +322,7 @@ impl OAuthProviderStore for PgStore {
         new: &'a StoredClient,
     ) -> BoxFuture<'a, Result<Written, StoreError>> {
         Box::pin(async move {
-            // One batch: the lock, the comparison, the locks of the resources, the client, then
+            // One batch: the lock, the locks of the resources, the comparison, the client, then
             // its lists (STO-3). An early return drops the transaction.
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
             let id = uuid(seen.id)?;
@@ -330,10 +330,13 @@ impl OAuthProviderStore for PgStore {
                 .fetch_optional(&mut *transaction)
                 .await
                 .map_err(|e| store_error(&e))?;
+            // The comparison comes after the locks of the resources. Thus it sees each removal of
+            // a resource that the feature read in the client (OAP-11).
+            let known = lock_resources(&mut transaction, &new.resources).await?;
             if find_client(&mut *transaction, id).await?.as_ref() != Some(seen) {
                 return Ok(Written::Stale);
             }
-            if !lock_resources(&mut transaction, &new.resources).await? {
+            if !known {
                 return Ok(Written::UnknownResource);
             }
             sqlx::query_file!(
