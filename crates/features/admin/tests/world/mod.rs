@@ -408,6 +408,7 @@ pub fn give(store: &MemoryStore, user: UserId, roles: &[&str], now: Timestamp) {
         user,
         roles: &before,
         authority: None,
+        seen: None,
     };
     let written = now_or_never(store.set_global_roles(target, &roles, now)).unwrap();
     assert_eq!(written, Ok(Written::Done(())));
@@ -422,6 +423,7 @@ pub fn ban(store: &MemoryStore, user: UserId, now: Timestamp, expires_at: Option
         user,
         roles: &roles,
         authority: None,
+        seen: None,
     };
     let ban = StoredBan {
         reason: REASON.to_owned(),

@@ -8,7 +8,8 @@
 //! 1. The feature reads the roles of the administrator and of the user, and it examines the rules.
 //! 2. The batch of the store gets the roles that the feature read. It locks the two principals in
 //!    the sequence of their identifiers, reads the roles again, and compares them.
-//! 3. If a role is different, the batch writes nothing and gives [`Written::Stale`]. The feature
+//!    The batch also compares the name and the address of the user, if the change depends on them.
+//! 3. If a value is different, the batch writes nothing and gives [`Written::Stale`]. The feature
 //!    then starts again from step 1.
 //!
 //! Thus the rules always apply to the roles that the database has at the time of the write.
@@ -91,7 +92,7 @@ pub struct Authority<'a> {
 /// The user of a change, with the roles that the feature read (ADM-1).
 ///
 /// The batch makes sure that the two users are not deleted and have exactly these roles at the
-/// time of the write.
+/// time of the write. With [`Target::seen`], it also compares the row of the user.
 #[derive(Debug, Clone, Copy)]
 pub struct Target<'a> {
     /// The user who changes.
@@ -100,6 +101,10 @@ pub struct Target<'a> {
     pub roles: &'a [String],
     /// The administrator, or `None` for a server-side call.
     pub authority: Option<Authority<'a>>,
+    /// The row of the user that the feature read, or `None` if the change does not depend on it.
+    /// With a row, the batch also makes sure that the user still has this name, this address and
+    /// this time of verification.
+    pub seen: Option<&'a User>,
 }
 
 /// The new data of a user (ADM-1). `None` keeps the value.
@@ -116,7 +121,8 @@ pub struct UserUpdate<'a> {
 pub enum Written<T> {
     /// The store wrote the change.
     Done(T),
-    /// The store wrote nothing, because a user is deleted or unknown, or has different roles.
+    /// The store wrote nothing, because a user is deleted or unknown, has different roles, or is
+    /// different from [`Target::seen`].
     Stale,
 }
 

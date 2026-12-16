@@ -24,6 +24,7 @@ pub const ADMIN_CASES: &[&str] = &[
     "adm_1_a_change_with_roles_that_changed_after_the_read_writes_nothing",
     "adm_1_a_change_of_a_deleted_user_or_by_a_deleted_administrator_writes_nothing",
     "adm_1_a_change_by_a_banned_administrator_writes_nothing",
+    "adm_1_adm_4_a_change_of_a_user_who_changed_after_the_read_writes_nothing",
     "adm_1_two_role_changes_at_the_same_time_write_one_time",
     "adm_1_find_any_user_gives_the_roles_the_ban_and_the_time_of_the_deletion",
     "adm_1_the_list_gives_the_pages_in_sequence_and_only_the_users_who_are_not_deleted",
@@ -64,6 +65,15 @@ fn system(user: UserId, roles: &[String]) -> Target<'_> {
         user,
         roles,
         authority: None,
+        seen: None,
+    }
+}
+
+/// The target of a server-side call that depends on the row `user`, for a user with no role.
+fn seen(user: &User) -> Target<'_> {
+    Target {
+        seen: Some(user),
+        ..system(user.id, &[])
     }
 }
 
@@ -166,6 +176,7 @@ pub async fn adm_1_a_change_with_roles_that_changed_after_the_read_writes_nothin
             caller,
             roles: caller_roles,
         }),
+        seen: None,
     };
     let (one, more) = (names(&["support"]), names(&["admin", "support", "writer"]));
     for other in [&[][..], &one, &more] {
@@ -199,6 +210,7 @@ pub async fn adm_1_a_change_of_a_deleted_user_or_by_a_deleted_administrator_writ
             caller: ada,
             roles: &admin,
         }),
+        seen: None,
     };
     assert_eq!(store.delete_user(bob, at(1)).await, Ok(true));
     assert_stale(store, target(bob)).await;
@@ -227,6 +239,7 @@ pub async fn adm_1_a_change_by_a_banned_administrator_writes_nothing<
             caller: ada,
             roles: &admin,
         }),
+        seen: None,
     };
     let update = UserUpdate {
         name: Some(None),
@@ -245,6 +258,66 @@ pub async fn adm_1_a_change_by_a_banned_administrator_writes_nothing<
     assert_eq!(written, Ok(Written::Stale));
     let written = store.update_user(target, update, at(10)).await;
     assert!(matches!(written, Ok(Written::Done(_))), "{written:?}");
+}
+
+/// ADM-1, ADM-4: the batch compares the name, the address and the verification with the row that
+/// the feature read, if the feature gives this row.
+pub async fn adm_1_adm_4_a_change_of_a_user_who_changed_after_the_read_writes_nothing<
+    S: ConformanceStore<Store: AdminStore>,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let empty = User {
+        id: user_id(2),
+        email: None,
+        email_verified_at: None,
+        name: None,
+    };
+    store.create_user(&empty, at(0)).await.unwrap();
+    for old in [
+        User {
+            name: Some(String::from("Old")),
+            ..ada.clone()
+        },
+        User {
+            name: None,
+            ..ada.clone()
+        },
+        User {
+            email: Some(Email::new("old@example.com")),
+            ..ada.clone()
+        },
+        User {
+            email: None,
+            ..ada.clone()
+        },
+        User {
+            email_verified_at: None,
+            ..ada.clone()
+        },
+        User {
+            email_verified_at: Some(at(-9)),
+            ..ada.clone()
+        },
+        User {
+            email: Some(Email::new("old@example.com")),
+            ..empty.clone()
+        },
+        User {
+            name: Some(String::from("Old")),
+            ..empty.clone()
+        },
+    ] {
+        assert_stale(store, seen(&old)).await;
+    }
+    for user in [&ada, &empty] {
+        let written = store
+            .set_global_roles(seen(user), &names(&["admin"]), at(5))
+            .await;
+        assert_eq!(written, Ok(Written::Done(())));
+    }
 }
 
 /// ADM-1, STO-3: each batch compares the roles after its lock.
@@ -600,6 +673,7 @@ pub async fn adm_2_ban_user_deletes_the_sessions_and_ends_the_open_sign_ins<
             caller: admin,
             roles: &roles,
         }),
+        seen: None,
     };
     let Written::Done(mut sessions) = store.ban_user(target, &note).await.unwrap() else {
         panic!("the batch must write");

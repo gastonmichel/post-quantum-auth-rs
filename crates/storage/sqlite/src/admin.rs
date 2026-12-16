@@ -105,8 +105,26 @@ async fn is_active(transaction: &mut SqliteConnection, user: UserId) -> Result<b
     flag(active)
 }
 
+/// Gives `true` if the user still has the name, the address and the time of verification of `seen`
+/// (ADM-1, ADM-4).
+async fn is_unchanged(transaction: &mut SqliteConnection, seen: &User) -> Result<bool, StoreError> {
+    let row = sqlx::query_file!("sql/admin/user_seen.sql", text(seen.id))
+        .fetch_optional(transaction)
+        .await
+        .map_err(|e| store_error(&e))?;
+    let Some(row) = row else {
+        return Ok(false);
+    };
+    Ok(
+        row.email.as_deref() == seen.email.as_ref().map(Email::as_str)
+            && optional_timestamp(row.email_verified_at)? == seen.email_verified_at
+            && row.name == seen.name,
+    )
+}
+
 /// Gives `true` if each user of `target` is active and has exactly the roles that the feature
-/// examined, and the administrator has no ban at `now` (ADM-1).
+/// examined, the user is the same as `target.seen`, and the administrator has no ban at `now`
+/// (ADM-1).
 async fn is_current(
     transaction: &mut SqliteConnection,
     target: Target<'_>,
@@ -117,6 +135,11 @@ async fn is_current(
     }
     if let Some(by) = target.authority
         && !is_active(transaction, by.caller).await?
+    {
+        return Ok(false);
+    }
+    if let Some(seen) = target.seen
+        && !is_unchanged(&mut *transaction, seen).await?
     {
         return Ok(false);
     }

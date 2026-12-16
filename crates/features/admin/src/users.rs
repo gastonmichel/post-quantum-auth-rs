@@ -12,7 +12,7 @@ use pqauth_types::UserId;
 use crate::access::{ATTEMPTS, By, OwnAccount, busy};
 use crate::feature::Service;
 use crate::page::Page;
-use crate::store::{StoredUser, UserFilter, UserUpdate, Written};
+use crate::store::{StoredUser, Target, UserFilter, UserUpdate, Written};
 use crate::support::{invalid, not_found, now, user_id};
 use crate::types::{
     Change, ChangeUserInput, CountUsersInput, Flag, Given, ListUsersInput, SetRolesInput,
@@ -208,7 +208,7 @@ impl Service {
     pub(crate) async fn set_roles(
         &self,
         cx: &Cx<'_>,
-        by: By,
+        mut by: By,
         input: SetRolesInput,
     ) -> Result<(), AuthError> {
         let user = user_id(&input.id)?;
@@ -218,39 +218,39 @@ impl Service {
         if self.config.access.grant_permissions(&roles).is_err() {
             return Err(invalid("roles", "unknown"));
         }
-        self.replace_roles(cx, by, user, |_| roles.clone()).await
-    }
-
-    /// Writes the roles that `new_roles` makes from the roles of the user, and emits the event
-    /// (ADM-1, PLT-2).
-    pub(crate) async fn replace_roles(
-        &self,
-        cx: &Cx<'_>,
-        mut by: By,
-        user: UserId,
-        new_roles: impl Fn(&[String]) -> Vec<String>,
-    ) -> Result<(), AuthError> {
         for _ in 0..ATTEMPTS {
             let found = self.active(cx, user).await?;
-            let roles = new_roles(&found.roles);
             self.examine(&by, &found, &roles, OwnAccount::Refused)?;
-            if roles == found.roles {
-                return Ok(());
-            }
-            let written = self
-                .store
-                .set_global_roles(by.target(&found), &roles, now(cx.auth())?);
-            if written.await? == Written::Done(()) {
-                let change = GlobalRolesChange {
-                    before: found.roles,
-                    after: roles,
-                };
-                let event = Event::new(EventKind::GlobalRolesChanged(change), Outcome::Success);
-                record(&by.cx(cx), event.subject(user)).await;
+            if self.write_roles(cx, &by, by.target(&found), &roles).await? {
                 return Ok(());
             }
             by = self.again(cx, by).await?;
         }
         Err(busy())
+    }
+
+    /// Writes the roles of `target`, and emits the event (ADM-1, PLT-2). Equal roles cause no
+    /// write. Gives `false`, and writes nothing, if the batch was stale.
+    pub(crate) async fn write_roles(
+        &self,
+        cx: &Cx<'_>,
+        by: &By,
+        target: Target<'_>,
+        roles: &[String],
+    ) -> Result<bool, AuthError> {
+        if roles == target.roles {
+            return Ok(true);
+        }
+        let written = self.store.set_global_roles(target, roles, now(cx.auth())?);
+        if written.await? == Written::Stale {
+            return Ok(false);
+        }
+        let change = GlobalRolesChange {
+            before: target.roles.to_vec(),
+            after: roles.to_vec(),
+        };
+        let event = Event::new(EventKind::GlobalRolesChanged(change), Outcome::Success);
+        record(&by.cx(cx), event.subject(target.user)).await;
+        Ok(true)
     }
 }

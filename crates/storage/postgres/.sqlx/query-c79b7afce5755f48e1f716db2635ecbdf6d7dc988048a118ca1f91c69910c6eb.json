@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks the user row of a user who is not deleted, and gives its name, its address and the time\n-- of the verification (ADM-1, ADM-4, STO-19). A batch that depends on these values runs it after\n-- the locks of the principals. The change of an address locks only the user row. Thus such a\n-- change waits for the batch, or the batch waits for it and then reads its values.\n-- Parameters: $1 the user.\nSELECT u.email, u.email_verified_at, u.name\nFROM pqauth_users AS u\nWHERE u.id = $1\n    AND EXISTS (\n        SELECT 1 FROM pqauth_principals AS pr\n        WHERE pr.id = u.id AND pr.deleted_at IS NULL\n    )\nFOR UPDATE OF u\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "email_verified_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "email_verified_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "c79b7afce5755f48e1f716db2635ecbdf6d7dc988048a118ca1f91c69910c6eb"
+}

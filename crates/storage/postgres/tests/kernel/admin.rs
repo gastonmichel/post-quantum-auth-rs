@@ -22,6 +22,7 @@ use crate::support::{
 const LOCK_PRINCIPALS: &str = include_str!("../../sql/admin/principals_lock.sql");
 const DELETE_ROLES: &str = include_str!("../../sql/admin/global_roles_delete.sql");
 const SET_BAN: &str = include_str!("../../sql/admin/ban_set.sql");
+const SET_EMAIL: &str = include_str!("../../sql/kernel/user_email_set.sql");
 const CREATE_SESSION: &str = include_str!("../../sql/kernel/session_create.sql");
 
 fn at(seconds: i64) -> Timestamp {
@@ -58,6 +59,7 @@ fn system(user: UserId, roles: &[String]) -> Target<'_> {
         user,
         roles,
         authority: None,
+        seen: None,
     }
 }
 
@@ -110,12 +112,43 @@ fn adm_1_a_change_that_waits_for_the_loss_of_the_role_of_the_administrator_write
                     caller: ada,
                     roles: &roles,
                 }),
+                seen: None,
             };
             other.set_global_roles(target, &roles, at(5)).await
         });
         commit_when_a_connection_waits(&pool, first, &batch).await;
         assert_eq!(batch.await.unwrap(), Ok(Written::Stale));
         assert_eq!(store.find_global_roles(bob).await, Ok(vec![]));
+    });
+}
+
+#[test]
+fn adm_4_a_role_change_that_waits_for_a_change_of_the_address_writes_nothing() {
+    let database = TestDatabase::migrated("adm_4_address");
+    run(async {
+        let pool = database.pool().await;
+        let store = PgStore::new(pool.clone());
+        let ada = given_user(&store, 1).await;
+        let old = store.find_user(ada).await.unwrap().unwrap();
+        // The change of an address does not lock the principal. It did not commit.
+        let mut first = pool.begin().await.unwrap();
+        let write = sqlx::query(SET_EMAIL)
+            .bind("new@example.com")
+            .bind("new@example.com")
+            .bind(time(at(1)))
+            .bind(uuid(ada));
+        write.execute(&mut *first).await.unwrap();
+        let other = store.clone();
+        let batch = tokio::task::spawn(async move {
+            let target = Target {
+                seen: Some(&old),
+                ..system(ada, &[])
+            };
+            other.set_global_roles(target, &admin(), at(5)).await
+        });
+        commit_when_a_connection_waits(&pool, first, &batch).await;
+        assert_eq!(batch.await.unwrap(), Ok(Written::Stale));
+        assert_eq!(store.find_global_roles(ada).await, Ok(vec![]));
     });
 }
 
@@ -138,6 +171,7 @@ fn adm_1_two_administrators_who_take_the_role_of_each_other_write_one_time() {
                         caller,
                         roles: &roles,
                     }),
+                    seen: None,
                 };
                 store.set_global_roles(target, &[], at(5)).await.unwrap()
             })
@@ -173,6 +207,7 @@ fn adm_2_two_administrators_who_ban_each_other_write_one_time() {
                         caller,
                         roles: &roles,
                     }),
+                    seen: None,
                 };
                 store.ban_user(target, &ban(Some(caller))).await.unwrap()
             })

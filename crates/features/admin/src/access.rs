@@ -72,6 +72,7 @@ impl By {
             user: found.user.id,
             roles: &found.roles,
             authority,
+            seen: None,
         }
     }
 }

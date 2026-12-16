@@ -24,6 +24,7 @@ pub struct Racing {
     failed_bans: Arc<Mutex<Vec<bool>>>,
     failed_roles: Arc<Mutex<bool>>,
     after_ban_read: Arc<Mutex<Option<Change>>>,
+    after_email_search: Arc<Mutex<Option<Change>>>,
 }
 
 impl Racing {
@@ -34,6 +35,7 @@ impl Racing {
             failed_bans: Arc::default(),
             failed_roles: Arc::default(),
             after_ban_read: Arc::default(),
+            after_email_search: Arc::default(),
         }
     }
 
@@ -45,6 +47,11 @@ impl Racing {
     /// Runs `change` one time, after the next read of a ban.
     pub fn after_ban_read(&self, change: impl FnMut(&MemoryStore) + Send + 'static) {
         *self.after_ban_read.lock().unwrap() = Some(Box::new(change));
+    }
+
+    /// Runs `change` one time, after the next search of a user by the address.
+    pub fn after_email_search(&self, change: impl FnMut(&MemoryStore) + Send + 'static) {
+        *self.after_email_search.lock().unwrap() = Some(Box::new(change));
     }
 
     pub fn fail_bans(&self, reads: &[bool]) {
@@ -87,7 +94,11 @@ impl AdminStore for Racing {
         self.store.find_any_user(user, now)
     }
     fn find_user_id_by_email<'a>(&'a self, email: &'a Email) -> Stored<'a, Option<UserId>> {
-        self.store.find_user_id_by_email(email)
+        let found = now_or_never(self.store.find_user_id_by_email(email)).unwrap();
+        if let Some(mut change) = self.after_email_search.lock().unwrap().take() {
+            change(&self.store);
+        }
+        Box::pin(async move { found })
     }
     fn set_global_roles<'a>(
         &'a self,

@@ -42,9 +42,13 @@ impl State {
         self.bans.get(&user).filter(|ban| in_effect(ban, now))
     }
 
-    /// Gives `true` if the two users have the roles that the feature examined (ADM-1).
+    /// Gives `true` if the two users have the roles that the feature examined, and the user is the
+    /// same as `target.seen` (ADM-1, ADM-4).
     fn is_current(&self, target: Target<'_>, now: Timestamp) -> bool {
         self.active_roles(target.user) == Some(target.roles)
+            && target
+                .seen
+                .is_none_or(|seen| self.live_user(target.user) == Some(seen))
             && target.authority.is_none_or(|by| {
                 let banned = self.ban_in_effect(by.caller, now).is_some();
                 !banned && self.active_roles(by.caller) == Some(by.roles)

@@ -386,6 +386,7 @@ pqauth_testkit::admin_conformance! { harness;
     #[test] fn adm_1_a_change_with_roles_that_changed_after_the_read_writes_nothing;
     #[test] fn adm_1_a_change_of_a_deleted_user_or_by_a_deleted_administrator_writes_nothing;
     #[test] fn adm_1_a_change_by_a_banned_administrator_writes_nothing;
+    #[test] fn adm_1_adm_4_a_change_of_a_user_who_changed_after_the_read_writes_nothing;
     #[test] fn adm_1_two_role_changes_at_the_same_time_write_one_time;
     #[test] fn adm_1_find_any_user_gives_the_roles_the_ban_and_the_time_of_the_deletion;
     #[test] fn adm_1_the_list_gives_the_pages_in_sequence_and_only_the_users_who_are_not_deleted;

@@ -101,9 +101,26 @@ async fn ban_of<'e>(
     .transpose()
 }
 
+/// Gives `true` if the user still has the name, the address and the time of verification of `seen`
+/// (ADM-1, ADM-4). It locks the user row.
+async fn is_unchanged(transaction: &mut PgConnection, seen: &User) -> Result<bool, StoreError> {
+    let row = sqlx::query_file!("sql/admin/user_seen.sql", uuid(seen.id)?)
+        .fetch_optional(transaction)
+        .await
+        .map_err(|e| store_error(&e))?;
+    let Some(row) = row else {
+        return Ok(false);
+    };
+    Ok(
+        row.email.as_deref() == seen.email.as_ref().map(Email::as_str)
+            && optional_timestamp(row.email_verified_at)? == seen.email_verified_at
+            && row.name == seen.name,
+    )
+}
+
 /// Locks the principal of each user of `target`. Gives `true` if the two users are active, have
-/// exactly the roles that the feature examined, and the administrator has no ban at `now`
-/// (ADM-1).
+/// exactly the roles that the feature examined, the user is the same as `target.seen`, and the
+/// administrator has no ban at `now` (ADM-1).
 async fn lock_and_compare(
     transaction: &mut PgConnection,
     target: Target<'_>,
@@ -120,6 +137,11 @@ async fn lock_and_compare(
         .await
         .map_err(|e| store_error(&e))?;
     if locked.len() != principals.len() {
+        return Ok(false);
+    }
+    if let Some(seen) = target.seen
+        && !is_unchanged(&mut *transaction, seen).await?
+    {
         return Ok(false);
     }
     if roles_of(&mut *transaction, target.user).await? != target.roles {

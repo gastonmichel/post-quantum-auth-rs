@@ -16,11 +16,12 @@ use pqauth_admin::{
 use pqauth_core::contracts::{AddedAdministrator, FactorKind};
 use pqauth_core::events::{Actor, EventKind};
 use pqauth_core::feature::FeatureId;
+use pqauth_core::user::UserStore as _;
 use pqauth_core::{AuthError, ConfigProblem, ConfigWarning, Cx, ErrorCode};
 use pqauth_passwordless::{Passwordless, PasswordlessConfig};
-use pqauth_testkit::{TestPorts, fixtures, now_or_never};
+use pqauth_testkit::{MemoryStore, TestPorts, fixtures, now_or_never};
 use pqauth_two_factor::{TwoFactor, TwoFactorConfig, base32, totp};
-use pqauth_types::{Email, UserId};
+use pqauth_types::{Email, Timestamp, UserId};
 use serde_json::json;
 use world::{Browser, PASSWORD, REASON, World};
 
@@ -248,6 +249,77 @@ fn adm_4_the_contract_adds_the_role_admin_to_an_account_that_exists() {
     assert_eq!(add("user3@example.com"), Ok(AddedAdministrator::NoAccount));
     assert_eq!(add("nobody@example.com"), Ok(AddedAdministrator::NoAccount));
     assert_eq!(world.roles(deleted), [""; 0]);
+}
+
+/// Writes `email` as the verified address of `user`, as a different request does.
+fn move_to(store: &MemoryStore, user: UserId, email: &str, at: Timestamp) {
+    let written = now_or_never(store.set_user_email(user, &Email::new(email), at)).unwrap();
+    assert!(written.unwrap().is_some());
+}
+
+/// A different request changes the address of the user 2 before the write of the role.
+#[test]
+fn adm_4_the_role_admin_does_not_go_to_a_user_who_lost_the_address() {
+    for next in [None, Some(3)] {
+        let world = World::new();
+        let (first, second) = (world.user(2), world.user(3));
+        let now = world.now();
+        let mut open = true;
+        world.racing.before_write(move |store| {
+            if core::mem::take(&mut open) {
+                move_to(store, first, "new@example.com", now);
+                if next.is_some() {
+                    move_to(store, second, "user2@example.com", now);
+                }
+            }
+        });
+        let administrators = world.auth.contracts().administrators().unwrap();
+        let cx = Cx::system(&world.auth);
+        let added = run(administrators.add(&cx, &Email::new("user2@example.com")));
+        assert_eq!(world.roles(first), [""; 0]);
+        // The server looks for the address again. Thus the new owner of the address is the user.
+        if next.is_some() {
+            assert_eq!(added, Ok(AddedAdministrator::Done));
+            assert_eq!(world.roles(second), ["admin"]);
+        } else {
+            assert_eq!(added, Ok(AddedAdministrator::NoAccount));
+            assert_eq!(world.roles(second), [""; 0]);
+            assert_eq!(world.admin_events().len(), 0);
+        }
+    }
+}
+
+#[test]
+fn adm_4_a_change_of_the_address_after_the_search_gives_no_role() {
+    let world = World::new();
+    let user = world.user(2);
+    let now = world.now();
+    world
+        .racing
+        .after_email_search(move |store| move_to(store, user, "new@example.com", now));
+    let administrators = world.auth.contracts().administrators().unwrap();
+    let cx = Cx::system(&world.auth);
+    let added = run(administrators.add(&cx, &Email::new("user2@example.com")));
+    assert_eq!(added, Ok(AddedAdministrator::NoAccount));
+    assert_eq!(world.roles(user), [""; 0]);
+}
+
+#[test]
+fn adm_4_admin_create_gives_conflict_if_the_user_changes_at_each_attempt() {
+    let world = World::new();
+    let user = world.user(2);
+    let now = world.now();
+    let mut seconds = 0;
+    world.racing.before_write(move |store| {
+        seconds += 1;
+        let at = Timestamp::from_unix_micros(now.unix_micros() + seconds).unwrap();
+        move_to(store, user, "user2@example.com", at);
+    });
+    let administrators = world.auth.contracts().administrators().unwrap();
+    let cx = Cx::system(&world.auth);
+    let added = run(administrators.add(&cx, &Email::new("user2@example.com")));
+    assert_eq!(added, Err(ErrorCode::Conflict));
+    assert_eq!(world.roles(user), [""; 0]);
 }
 
 #[test]
