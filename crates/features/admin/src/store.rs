@@ -16,6 +16,7 @@
 
 use core::fmt;
 
+use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
 use pqauth_core::store::StoreError;
 use pqauth_core::user::{EmailReplaced, User};
@@ -116,6 +117,20 @@ pub struct UserUpdate<'a> {
     pub email: Option<&'a Email>,
 }
 
+/// A new user of an administrator (ADM-4).
+#[derive(Debug, Clone, Copy)]
+pub struct NewAccount<'a> {
+    /// The user.
+    pub user: &'a User,
+    /// The global roles, with no duplicate.
+    pub roles: &'a [String],
+    /// The challenge of the link to set a first password, or `None` with no link.
+    pub link: Option<&'a Challenge>,
+    /// The administrator, or `None` for a server-side call. The batch makes sure that the
+    /// administrator is active, has exactly these roles and has no ban.
+    pub authority: Option<Authority<'a>>,
+}
+
 /// The result of a change (ADM-1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Written<T> {
@@ -163,6 +178,19 @@ pub trait AdminStore: MaybeSend + MaybeSync {
         &'a self,
         email: &'a Email,
     ) -> BoxFuture<'a, Result<Option<UserId>, StoreError>>;
+
+    /// Writes a new user, the global roles and the challenge of the link (ADM-4). One batch
+    /// (STO-3).
+    ///
+    /// The principal and the user row are as for
+    /// [`UserStore::create_user`](pqauth_core::user::UserStore::create_user). Gives
+    /// [`StoreError::Constraint`], and writes nothing, if a user has the address, also a deleted
+    /// user (STO-19).
+    fn create_account<'a>(
+        &'a self,
+        new: NewAccount<'a>,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Written<()>, StoreError>>;
 
     /// Replaces the global roles of the user at `now` (ADM-1). `roles` has no duplicate. One
     /// batch (STO-3).

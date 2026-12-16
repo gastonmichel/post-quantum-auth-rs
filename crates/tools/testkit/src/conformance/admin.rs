@@ -1,9 +1,9 @@
 //! The cases of `AdminStore` (ADM-1, ADM-2).
 
 use pqauth_admin::store::{
-    AdminStore, Authority, StoredBan, StoredUser, Target, UserFilter, UserUpdate, Written,
+    AdminStore, Authority, NewAccount, StoredBan, StoredUser, Target, UserFilter, UserUpdate, Written,
 };
-use pqauth_core::challenge::{ChallengePurpose, ChallengeStore as _};
+use pqauth_core::challenge::{ChallengePurpose, ChallengeStore};
 use pqauth_core::device::DeviceStore as _;
 use pqauth_core::session::SessionStore as _;
 use pqauth_core::store::StoreError;
@@ -42,6 +42,10 @@ pub const ADMIN_CASES: &[&str] = &[
     "sto_14_the_purge_of_a_user_deletes_the_roles_and_the_ban",
     "sto_19_count_purge_counts_the_roles_and_the_ban",
     "adm_4_find_user_id_by_email_gives_only_an_active_user",
+    "adm_4_create_account_writes_the_user_the_roles_and_the_link",
+    "adm_4_a_create_account_that_fails_writes_nothing",
+    "adm_4_create_account_by_an_administrator_who_changed_writes_nothing",
+    "adm_4_two_create_accounts_at_the_same_time_write_one_user",
 ];
 
 const MANY: u32 = 100;
@@ -798,6 +802,173 @@ pub async fn sto_19_count_purge_counts_the_roles_and_the_ban<
         assert_eq!(count("pqauth_global_roles"), Some(roles));
         assert_eq!(count("pqauth_bans"), Some(bans));
     }
+}
+
+/// The link of the new user `n`: the purpose is the purpose of the password reset (ADM-4).
+fn link(n: u8, user: UserId) -> Challenge {
+    Challenge {
+        purpose: ChallengePurpose::PasswordReset,
+        ..challenge(n, Some(user))
+    }
+}
+
+/// The new user of `user`, with no role and no link, from a server-side call.
+fn account(user: &User) -> NewAccount<'_> {
+    NewAccount {
+        user,
+        roles: &[],
+        link: None,
+        authority: None,
+    }
+}
+
+/// Makes sure that the store has no user, no role and no challenge of the new user `n`.
+async fn assert_no_account<S: AdminStore + ChallengeStore>(store: &S, n: u8) {
+    let found = store.find_any_user(user_id(n), at(5)).await;
+    assert_eq!(found, Ok(None));
+    let claimed = store.claim_challenge(challenge_id(n), at(1)).await;
+    assert_eq!(claimed, Ok(false));
+}
+
+/// ADM-4, STO-3: one batch writes the user, the global roles and the link.
+pub async fn adm_4_create_account_writes_the_user_the_roles_and_the_link<
+    S: ConformanceStore<Store: AdminStore>,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = user(1, Some("Ada@example.com"));
+    let (roles, link) = (names(&["support", "admin"]), link(1, ada.id));
+    let new = NewAccount {
+        roles: &roles,
+        link: Some(&link),
+        ..account(&ada)
+    };
+    assert_eq!(store.create_account(new, at(3)).await, Ok(Written::Done(())));
+    let found = find(store, ada.id, at(5)).await;
+    let expected = StoredUser {
+        user: ada.clone(),
+        created_at: at(3),
+        deleted_at: None,
+        roles: names(&["admin", "support"]),
+        ban: None,
+    };
+    assert_eq!(found, expected);
+    assert_eq!(store.claim_challenge(link.id, at(5)).await, Ok(true));
+    // The roles and the link are not necessary.
+    let bob = user(2, None);
+    let written = store.create_account(account(&bob), at(3)).await;
+    assert_eq!(written, Ok(Written::Done(())));
+    let found = find(store, bob.id, at(5)).await;
+    assert_eq!((found.user, found.roles), (bob, vec![]));
+}
+
+/// ADM-4, STO-19: a constraint violation writes no row. The address of a deleted user stays
+/// reserved.
+pub async fn adm_4_a_create_account_that_fails_writes_nothing<
+    S: ConformanceStore<Store: AdminStore>,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let roles = names(&["admin"]);
+    let create = async |n: u8, email: &str, link: &Challenge| {
+        let new = user(n, Some(email));
+        let new = NewAccount {
+            roles: &roles,
+            link: Some(link),
+            ..account(&new)
+        };
+        store.create_account(new, at(1)).await
+    };
+    for deleted in [false, true] {
+        if deleted {
+            assert_eq!(store.delete_user(ada.id, at(1)).await, Ok(true));
+        }
+        let written = create(2, "ADA@example.com", &link(2, user_id(2))).await;
+        assert_eq!(written, Err(StoreError::Constraint));
+        assert_no_account(store, 2).await;
+    }
+    // The challenge is the last row of the batch.
+    let written = create(3, "eve@example.com", &link(3, user_id(3))).await;
+    assert_eq!(written, Ok(Written::Done(())));
+    let duplicate = Challenge {
+        user_id: Some(user_id(4)),
+        ..link(3, user_id(3))
+    };
+    let written = create(4, "bob@example.com", &duplicate).await;
+    assert_eq!(written, Err(StoreError::Constraint));
+    assert_no_account(store, 4).await;
+}
+
+/// ADM-1, ADM-4: the batch examines the roles, the ban and the state of the administrator again.
+pub async fn adm_4_create_account_by_an_administrator_who_changed_writes_nothing<
+    S: ConformanceStore<Store: AdminStore>,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let admins = [1, 2, 3].map(user_id);
+    for n in 1..=3 {
+        given_user(store, n).await;
+        given_roles(store, user_id(n), &["admin"]).await;
+    }
+    given_ban(store, admins[1], &ban(None, 1, None)).await;
+    assert_eq!(store.delete_user(admins[2], at(1)).await, Ok(true));
+    let (admin, more) = (names(&["admin"]), names(&["admin", "support"]));
+    let new = user(9, Some("new@example.com"));
+    let link = link(9, new.id);
+    let create = async |caller, roles| {
+        let new = NewAccount {
+            roles: &admin,
+            link: Some(&link),
+            authority: Some(Authority { caller, roles }),
+            ..account(&new)
+        };
+        store.create_account(new, at(5)).await
+    };
+    let calls: [(UserId, &[String]); 5] = [
+        (admins[0], &[]),
+        (admins[0], &more),
+        (admins[1], &admin),
+        (admins[2], &admin),
+        (user_id(8), &admin),
+    ];
+    for (caller, roles) in calls {
+        assert_eq!(create(caller, roles).await, Ok(Written::Stale));
+        assert_no_account(store, 9).await;
+    }
+    let written = create(admins[0], admin.as_slice()).await;
+    assert_eq!(written, Ok(Written::Done(())));
+}
+
+/// ADM-4, STO-3: two creations of one address at the same time write one user.
+pub async fn adm_4_two_create_accounts_at_the_same_time_write_one_user<
+    S: ConformanceStore<Store: AdminStore>,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let new: Vec<_> = (1..=8).map(|n| user(n, Some("ada@example.com"))).collect();
+    let links: Vec<_> = (1..=8).map(|n| link(n, user_id(n))).collect();
+    let roles = names(&["admin"]);
+    let writes = new.iter().zip(&links).map(|(new, link)| {
+        let new = NewAccount {
+            roles: &roles,
+            link: Some(link),
+            ..account(new)
+        };
+        store.create_account(new, at(1))
+    });
+    let written = join_all(writes.collect()).await;
+    let done = written.iter().filter(|w| **w == Ok(Written::Done(())));
+    assert_eq!(done.count(), 1, "{written:?}");
+    let refused = written.iter().filter(|w| **w == Err(StoreError::Constraint));
+    assert_eq!(refused.count(), 7, "{written:?}");
+    let filter = UserFilter::default();
+    assert_eq!(store.count_users(&filter, at(1)).await, Ok(1));
 }
 
 /// ADM-4, CRD-1: the search compares the lower-case form.

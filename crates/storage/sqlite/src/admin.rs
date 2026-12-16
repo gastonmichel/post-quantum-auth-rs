@@ -4,7 +4,7 @@
 //! different change can come between the compare of the roles and the write (ADM-1).
 
 use pqauth_admin::store::{
-    AdminStore, StoredBan, StoredUser, Target, UserFilter, UserUpdate, Written,
+    AdminStore, NewAccount, StoredBan, StoredUser, Target, UserFilter, UserUpdate, Written,
 };
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
@@ -13,12 +13,12 @@ use pqauth_store_sql::rules::normalized_email;
 use pqauth_types::{Email, SessionId, Timestamp, UserId};
 use sqlx::{SqliteConnection, SqliteExecutor};
 
-use crate::challenges::deny_user_sign_ins;
+use crate::challenges::{deny_user_sign_ins, insert_challenge};
 use crate::convert::{flag, id, optional_micros, optional_timestamp, text, timestamp};
 use crate::error::store_error;
 use crate::sessions::delete_user_sessions;
 use crate::store::SqliteStore;
-use crate::users::replace_user_email;
+use crate::users::{insert_user, replace_user_email};
 
 /// The columns of the statements that give a user. Each row has one role.
 struct UserRow {
@@ -153,6 +153,21 @@ async fn is_current(
         && ban_of(transaction, by.caller, now).await?.is_none())
 }
 
+/// Writes the global roles of a user who has none.
+async fn write_roles(
+    transaction: &mut SqliteConnection,
+    user: UserId,
+    roles: &[String],
+) -> Result<(), StoreError> {
+    for role in roles {
+        sqlx::query_file!("sql/admin/global_role_create.sql", text(user), role)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+    }
+    Ok(())
+}
+
 impl AdminStore for SqliteStore {
     fn find_global_roles(&self, user: UserId) -> BoxFuture<'_, Result<Vec<String>, StoreError>> {
         Box::pin(roles_of(&self.pool, user))
@@ -255,6 +270,36 @@ impl AdminStore for SqliteStore {
         })
     }
 
+    fn create_account<'a>(
+        &'a self,
+        new: NewAccount<'a>,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Written<()>, StoreError>> {
+        Box::pin(async move {
+            // One batch (STO-3). An early return drops the transaction.
+            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
+            if let Some(by) = new.authority {
+                // The target is the administrator. Thus the compare is the same as for a change.
+                let caller = Target {
+                    user: by.caller,
+                    roles: by.roles,
+                    authority: Some(by),
+                    seen: None,
+                };
+                if !is_current(&mut transaction, caller, at).await? {
+                    return Ok(Written::Stale);
+                }
+            }
+            insert_user(&mut transaction, new.user, at).await?;
+            write_roles(&mut transaction, new.user.id, new.roles).await?;
+            if let Some(link) = new.link {
+                insert_challenge(&mut *transaction, link).await?;
+            }
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(Written::Done(()))
+        })
+    }
+
     fn set_global_roles<'a>(
         &'a self,
         target: Target<'a>,
@@ -271,12 +316,7 @@ impl AdminStore for SqliteStore {
                 .execute(&mut *transaction)
                 .await
                 .map_err(|e| store_error(&e))?;
-            for role in roles {
-                sqlx::query_file!("sql/admin/global_role_create.sql", text(target.user), role)
-                    .execute(&mut *transaction)
-                    .await
-                    .map_err(|e| store_error(&e))?;
-            }
+            write_roles(&mut transaction, target.user, roles).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(Written::Done(()))
         })

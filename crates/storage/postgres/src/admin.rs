@@ -6,7 +6,7 @@
 //! batch ends (ADM-1).
 
 use pqauth_admin::store::{
-    AdminStore, StoredBan, StoredUser, Target, UserFilter, UserUpdate, Written,
+    AdminStore, NewAccount, StoredBan, StoredUser, Target, UserFilter, UserUpdate, Written,
 };
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
@@ -17,12 +17,12 @@ use sqlx::types::Uuid;
 use sqlx::{PgConnection, PgExecutor};
 use time::OffsetDateTime;
 
-use crate::challenges::deny_user_sign_ins;
+use crate::challenges::{deny_user_sign_ins, insert_challenge};
 use crate::convert::{id, optional_time, optional_timestamp, time as time_value, timestamp, uuid};
 use crate::error::store_error;
 use crate::sessions::{delete_user_sessions, lock_user_sessions};
 use crate::store::PgStore;
-use crate::users::replace_user_email;
+use crate::users::{insert_user, replace_user_email};
 
 /// The columns of the statements that give a user. Each row has one role.
 struct UserRow {
@@ -154,6 +154,19 @@ async fn lock_and_compare(
         && ban_of(transaction, by.caller, now).await?.is_none())
 }
 
+/// Writes the global roles of a user who has none.
+async fn write_roles(
+    transaction: &mut PgConnection,
+    user: UserId,
+    roles: &[String],
+) -> Result<(), StoreError> {
+    sqlx::query_file!("sql/admin/global_roles_create.sql", uuid(user)?, roles)
+        .execute(transaction)
+        .await
+        .map_err(|e| store_error(&e))?;
+    Ok(())
+}
+
 impl AdminStore for PgStore {
     fn find_global_roles(&self, user: UserId) -> BoxFuture<'_, Result<Vec<String>, StoreError>> {
         Box::pin(roles_of(&self.pool, user))
@@ -241,6 +254,36 @@ impl AdminStore for PgStore {
         })
     }
 
+    fn create_account<'a>(
+        &'a self,
+        new: NewAccount<'a>,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Written<()>, StoreError>> {
+        Box::pin(async move {
+            // One batch (STO-3). An early return drops the transaction.
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            if let Some(by) = new.authority {
+                // The target is the administrator. Thus the compare is the same as for a change.
+                let caller = Target {
+                    user: by.caller,
+                    roles: by.roles,
+                    authority: Some(by),
+                    seen: None,
+                };
+                if !lock_and_compare(&mut transaction, caller, at).await? {
+                    return Ok(Written::Stale);
+                }
+            }
+            insert_user(&mut *transaction, new.user, at).await?;
+            write_roles(&mut transaction, new.user.id, new.roles).await?;
+            if let Some(link) = new.link {
+                insert_challenge(&mut *transaction, link).await?;
+            }
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(Written::Done(()))
+        })
+    }
+
     fn set_global_roles<'a>(
         &'a self,
         target: Target<'a>,
@@ -257,14 +300,7 @@ impl AdminStore for PgStore {
                 .execute(&mut *transaction)
                 .await
                 .map_err(|e| store_error(&e))?;
-            sqlx::query_file!(
-                "sql/admin/global_roles_create.sql",
-                uuid(target.user)?,
-                roles
-            )
-            .execute(&mut *transaction)
-            .await
-            .map_err(|e| store_error(&e))?;
+            write_roles(&mut transaction, target.user, roles).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(Written::Done(()))
         })
