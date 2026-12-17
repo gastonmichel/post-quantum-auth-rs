@@ -3,8 +3,8 @@
 //! The crate runs the SQL files and the lists of statements of `pqauth-store-sqlite`. A list is
 //! one batch of D1.
 //!
-//! This is a trial. The store has only the two-factor feature, and a native build is empty,
-//! because D1 exists only in a Worker.
+//! At this time, the store has only the functions of the two-factor feature. Issue 209 has the
+//! remaining groups. A native build is empty, because D1 exists only in a Worker.
 
 #[cfg(all(feature = "two-factor", target_arch = "wasm32"))]
 mod lists;

@@ -594,7 +594,7 @@ pqauth_users
   </ul>
   <p><strong>The limits that Cloudflare publishes</strong> (read on 2026-12-16). A batch is one query in the limit of queries for each request: 1000 on the paid plan and 50 on the free plan. The other limits apply to each statement of a batch: 100 parameters, 100 columns in a result, 100 KB of SQL text and 30 seconds. A compound <code>SELECT</code> has a maximum of five terms. The documentation gives no maximum count of statements in a batch.</p>
   <p><strong>The real service</strong> (2026-12-16). We ran the same tests one time on the real D1 and the real Durable Object of a Cloudflare account. The result was 49 passed tests and no failure. The run skipped one test, because it sends 106 queries in one request. The text of a guard error and the count of <code>changes()</code> after a cascade are the same as in the local runtime. A person can run the tests again with <code>cargo xtask test-workers --remote</code> (<a href="09-assurance.html#QA-16">QA-16</a>).</p>
-  <p><strong>The result of the trial</strong> (2026-12-17). You decided that SQLite and D1 use the same lists of statements (<a href="#STO-3">STO-3</a>, <a href="#STO-18">STO-18</a>). The 28 conformance tests of the two-factor functions pass on D1 in the local runtime.</p>
+  <p><strong>The result of the trial</strong> (2026-12-17). You decided that SQLite and D1 use the same lists of statements (<a href="#STO-3">STO-3</a>, <a href="#STO-18">STO-18</a>). The 30 conformance tests of the two-factor functions pass on D1 in the local runtime.</p>
 </article>
 
 <h2>Kernel schema</h2>

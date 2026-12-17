@@ -24,7 +24,7 @@ use pqauth_store_sql::rules::{
     strength_from_text, strength_text,
 };
 use pqauth_store_sqlite::list::{Columns, List, ListStore, Query, Results, Row, Statement, Value};
-use pqauth_testkit::conformance::ConformanceStore;
+use pqauth_testkit::conformance::{ConformanceStore, RecoveryCodeRow};
 use pqauth_types::{
     ChallengeId, DeviceId, Email, PrincipalId, PrincipalKind, SessionId, Timestamp, UserId,
 };
@@ -152,6 +152,17 @@ impl Raw {
             identity: self.optional("identity_id")?,
         };
         Ok((challenge, pending))
+    }
+
+    fn recovery_code(mut self) -> Result<RecoveryCodeRow, StoreError> {
+        let mac: Vec<u8> = self.0.take("mac")?;
+        Ok((
+            self.parsed("id")?,
+            number(self.0.take("mac_key_version")?)?,
+            mac.try_into().map_err(|_| StoreError::InvalidRow)?,
+            self.time("created_at")?,
+            self.optional_time("used_at")?,
+        ))
     }
 }
 
@@ -634,5 +645,15 @@ impl ConformanceStore for Case {
 
     fn counter_exists<'a>(&'a self, _: &'a str) -> BoxFuture<'a, bool> {
         absent_fixture()
+    }
+
+    fn recovery_code_rows(&self, user: UserId) -> BoxFuture<'_, Vec<RecoveryCodeRow>> {
+        Box::pin(async move {
+            let statement = statement!("tests/sql/recovery_codes_find.sql", user.to_string());
+            let rows = self.0.rows(statement).await;
+            let rows = rows.and_then(|rows| rows.into_iter().map(Raw::recovery_code).collect());
+            assert_eq!(rows.as_ref().err(), None);
+            rows.unwrap_or_default()
+        })
     }
 }

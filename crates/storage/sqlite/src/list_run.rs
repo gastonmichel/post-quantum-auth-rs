@@ -17,6 +17,9 @@ impl ListStore for SqliteStore {
     ) -> BoxFuture<'a, Result<Results, Result<T, StoreError>>> {
         Box::pin(async move {
             let steps = list.into_steps();
+            if steps.is_empty() {
+                return Ok(Results::default());
+            }
             // One statement with no guard is atomic. Thus a read does not take the write lock.
             if let [Step::Write(_) | Step::Read(_)] = steps.as_slice() {
                 let mut connection = self.pool.acquire().await.map_err(failed)?;

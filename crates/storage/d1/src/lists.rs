@@ -61,6 +61,10 @@ async fn run<T>(db: &D1Database, list: List<T>) -> Result<Results, Result<T, Sto
         }
         reads.push(read);
     }
+    // D1 refuses an empty batch (STO-13).
+    if batch.is_empty() {
+        return Ok(Results::default());
+    }
     let found = match db.batch(batch).await {
         Ok(found) => found,
         Err(error) => {

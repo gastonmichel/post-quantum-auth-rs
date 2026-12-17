@@ -6,10 +6,12 @@
 //! real service, all the tests have one database, and `/clean` removes its tables.
 //!
 //! The module `prototype` shows how three batches of the SQLite store can run on D1. It is test
-//! code. It is not the D1 store, because the design of that store is an open decision.
+//! code. The D1 store is `pqauth-store-d1`, and it runs the lists of the SQLite store (STO-3).
 //!
-//! The module `two_factor` runs the two-factor cases of the conformance suite on the D1 store
-//! `pqauth-store-d1`. The modules `kernel` and `lists` are for the same trial.
+//! The module `two_factor` runs the two-factor cases of the conformance suite on the D1 store.
+//! The module `kernel` has the kernel functions that these cases use, and the module `lists` has
+//! the tests of the lists. The D1 store has only the two-factor group at this time. Issue 209 has
+//! the remaining groups.
 //!
 //! A native build has only the lists of the SQL files, the check of the secret and their unit
 //! tests.

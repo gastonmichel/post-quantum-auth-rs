@@ -87,6 +87,21 @@ fn sto_3_an_error_of_the_database_in_a_list_changes_no_row() {
     });
 }
 
+#[test]
+fn sto_3_an_empty_list_gives_no_error_and_uses_no_connection() {
+    harness(|case| async move {
+        // A closed pool gives an error for each use of the database.
+        case.pool.close().await;
+        let mut list = List::default();
+        list.write(insert("a"));
+        assert_eq!(
+            run_list(case.store(), list).await,
+            Err(StoreError::Unavailable)
+        );
+        assert_eq!(run_list(case.store(), List::default()).await, Ok("done"));
+    });
+}
+
 /// A row with a value of each type of SQLite.
 #[derive(Debug)]
 struct Types {

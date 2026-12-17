@@ -90,6 +90,13 @@ pub(crate) async fn sto_3_an_error_of_the_database_in_a_list_changes_no_row(
     )
 }
 
+/// D1 refuses an empty batch (`sto_13_d1_refuses_an_empty_batch`). Thus the store sends none.
+pub(crate) async fn sto_3_an_empty_list_gives_no_error_and_sends_no_batch(
+    context: Context,
+) -> Check {
+    equal(&run(context, List::default()).await?, &(Ok("done"), 0))
+}
+
 /// A row with a value of each type of SQLite.
 #[derive(Debug, PartialEq)]
 struct Types {
