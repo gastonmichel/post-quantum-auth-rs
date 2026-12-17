@@ -29,12 +29,9 @@ jobs:
       # TEMPORARY: this step shows the headers that give the checksums.
       - shell: bash
         run: |
-          base=https://repo.maven.apache.org/maven2/org/jetbrains/kotlin
-          for n in 1 2 3 4 5 6; do
-            for file in kotlin-compiler-embeddable/2.2.21/kotlin-compiler-embeddable-2.2.21.jar kotlin-stdlib/2.2.21/kotlin-stdlib-2.2.21.jar; do
-              echo "== $n $file"
-              curl -s -o body -D - "$base/$file" | grep -iE '^(HTTP|x-checksum|etag|content-length|transfer|age|x-cache|cf-cache)' || true
-              sha256sum body
-            done
+          file=https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-compiler-embeddable/2.2.21/kotlin-compiler-embeddable-2.2.21.jar
+          for n in 1 2; do
+            echo "== $n"
+            curl -sL -o body -D - "$file" | sed -E 's/\?.*//' | grep -iE '^(HTTP|location|x-|etag|content-length|server|cf-cache)' || true
+            sha256sum body
           done
-          curl -sI https://maven.google.com/androidx/annotation/annotation-jvm/1.8.2/annotation-jvm-1.8.2.jar
