@@ -355,9 +355,13 @@
     <li>The provider is <code>crates/tools/conformance-provider</code>: the real routes, SQLite, one test user and three clients. It makes its signing key before the first token (<a href="features/tokens.html#TOK-2">TOK-2</a>).</li>
     <li>Each server listens only on <code>127.0.0.1</code>, on a free port. In CI, the job runs in a network namespace with only a loopback interface.</li>
     <li>A supervisor process stops the servers and deletes the directory of the run. It does this also if a signal stops the xtask.</li>
-    <li>The list is <code>tests/conformance/expected.json</code>. Each entry has a module, a block, a condition, a result, a decision record and a reason.</li>
-    <li>The job also fails if an entry of the list does not occur, or if a module of the plan has no final result.</li>
-    <li>With <code>--output</code>, the command writes the results and the logs. It removes passwords, client secrets and tokens from them. CI keeps these files only after a failure.</li>
+    <li>The list is <code>tests/conformance/expected.json</code>. Each entry has a module, a block, a condition, a result, a detail, the items, a decision record and a reason. All the fields are mandatory.</li>
+    <li>The <strong>detail</strong> is a short text that names the cause. The message of the log entry must contain it. It has no value that changes in each run. Thus a different cause of the same failure makes the job fail.</li>
+    <li>The <strong>items</strong> are the exact list that the log entry names: the absent claims, the problems of the keys, the algorithm of the token, or the text that the browser found. The sequence has no effect.</li>
+    <li>One entry permits one deviation. The job also fails if an entry of the list does not occur, or if a module occurs two times in the plan or in the results.</li>
+    <li>Each module must have the status FINISHED. The suite gives the status INTERRUPTED to a module that stopped early, and then the other checks of the module did not run.</li>
+    <li>The result of a module must agree with its log. The most important deviation gives the result, in this sequence: FAILURE, SKIPPED, REVIEW, WARNING. A module with no deviation has the result PASSED. The source of the suite uses the same sequence.</li>
+    <li>With <code>--output</code>, the command writes the results and the logs. It keeps only named fields of the log, and it removes passwords, client secrets and tokens from each field. CI keeps these files only after a failure.</li>
     <li>With static clients, the plan omits three modules: two about the signature of the ID token, and one about an unsigned <code>request_uri</code>. They must have dynamic registration, which is off by default (<a href="features/oauth-provider.html#OAP-8">OAP-8</a>).</li>
   </ul>
   <p class="alt"><b>Rejected</b> (2026-12-16) The original suite with no patch at any time. A run by hand before a release. Only our own tests.</p>
