@@ -51,6 +51,7 @@ pub const ORGANIZATIONS_CASES: &[&str] = &[
     "org_4_update_member_replaces_the_roles",
     "org_4_update_member_removes_the_member",
     "org_4_update_member_refuses_roles_that_changed_after_the_read",
+    "org_4_update_member_compares_each_role_and_not_the_joined_names",
     "org_4_update_member_refuses_a_deleted_caller_member_and_organization",
     "org_4_the_last_owner_cannot_lose_the_role_or_leave",
     "org_4_two_demotions_at_the_same_time_leave_one_owner",
@@ -662,6 +663,34 @@ pub async fn org_4_update_member_refuses_roles_that_changed_after_the_read<
     assert_eq!(roles_of(store, id, bob.id).await, member);
     assert_eq!(roles_of(store, id, eve.id).await, member);
     assert_eq!(case.owner_count(id).await, Some(1));
+}
+
+/// ORG-4: the comparison of the roles has no mark between two names that a name can also have.
+pub async fn org_4_update_member_compares_each_role_and_not_the_joined_names<
+    S: OrganizationFixture,
+>(
+    case: S,
+) {
+    const JOINED: &str = "admin,member";
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let eve = given_user(store, 3).await;
+    let id = given_organization(store, 1, ada.id).await;
+    case.insert_member(id, bob.id, &[JOINED], at(2)).await;
+    case.insert_member(id, eve.id, &[MEMBER, ADMIN], at(2))
+        .await;
+    let to: Option<&[&str]> = Some(&[MEMBER]);
+    for (user, different, same) in [
+        (bob.id, &[ADMIN, MEMBER][..], &[JOINED][..]),
+        (eve.id, &[JOINED], &[ADMIN, MEMBER]),
+    ] {
+        let change = Change::new((ada.id, &[OWNER]), (user, different), to);
+        assert_eq!(change.write(store, id).await, Ok(Written::Stale));
+        let change = Change::new((ada.id, &[OWNER]), (user, same), to);
+        assert_eq!(change.write(store, id).await, Ok(Written::Done));
+        assert_eq!(roles_of(store, id, user).await, Some(roles(&[MEMBER])));
+    }
 }
 
 /// ORG-4, STO-19: a deleted caller, a deleted member and a deleted organization give no change.

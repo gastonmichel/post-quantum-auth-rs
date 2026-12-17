@@ -281,6 +281,7 @@ const TESTS: &[(&str, Run)] = tests! {
         org_4_update_member_replaces_the_roles,
         org_4_update_member_removes_the_member,
         org_4_update_member_refuses_roles_that_changed_after_the_read,
+        org_4_update_member_compares_each_role_and_not_the_joined_names,
         org_4_update_member_refuses_a_deleted_caller_member_and_organization,
         org_4_the_last_owner_cannot_lose_the_role_or_leave,
         org_4_two_demotions_at_the_same_time_leave_one_owner,

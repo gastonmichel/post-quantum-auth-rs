@@ -99,6 +99,7 @@ pqauth_testkit::organizations_conformance! { harness;
     #[test] fn org_4_update_member_replaces_the_roles;
     #[test] fn org_4_update_member_removes_the_member;
     #[test] fn org_4_update_member_refuses_roles_that_changed_after_the_read;
+    #[test] fn org_4_update_member_compares_each_role_and_not_the_joined_names;
     #[test] fn org_4_update_member_refuses_a_deleted_caller_member_and_organization;
     #[test] fn org_4_the_last_owner_cannot_lose_the_role_or_leave;
     #[test] fn org_4_two_demotions_at_the_same_time_leave_one_owner;
