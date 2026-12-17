@@ -11,7 +11,7 @@ FROM (
     JOIN pqauth_principals AS op ON op.id = m.organization_id
     JOIN pqauth_principals AS up ON up.id = m.user_id
     WHERE m.organization_id = ?
-        AND (m.created_at, m.user_id) > (coalesce(?, -9223372036854775807), ?)
+        AND (m.created_at, m.user_id) > (coalesce(?, -9223372036854775808), ?)
         AND op.deleted_at IS NULL AND up.deleted_at IS NULL
     ORDER BY m.created_at, m.user_id
     LIMIT ?

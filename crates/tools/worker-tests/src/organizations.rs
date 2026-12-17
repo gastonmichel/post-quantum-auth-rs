@@ -18,6 +18,7 @@ use pqauth_types::{Email, InvitationId, OrganizationId, Timestamp, UserId};
 use worker::D1Database;
 
 use crate::check::{Check, equal};
+use crate::database::query;
 use crate::kernel::{Case, cases, statement};
 use crate::kernel_races::{
     REQUESTS, at, digest, given, one_of, session, session_id, text, user, user_id,
@@ -472,6 +473,22 @@ async fn listed(store: &D1Store) -> Check<Vec<(String, String)>> {
         .into_iter()
         .map(|row| row.organization);
     Ok(listed.map(|row| (row.name, row.slug)).collect())
+}
+
+/// Only a different program can write such a row (STO-3). The page must not hide it.
+pub(crate) async fn sto_3_the_first_page_of_the_members_gives_an_error_for_the_smallest_time(
+    context: Context,
+) -> Check {
+    let store = owned(&context).await?;
+    let bob = verified(&store, 2).await?.to_string();
+    let organization = organization_id(1)?;
+    // D1 accepts no such parameter (STO-4). Thus the time is in the SQL.
+    let sql = "INSERT INTO pqauth_memberships (organization_id, user_id, source, created_at)
+        VALUES (?, ?, 'manual', -9223372036854775808)";
+    let values = [(&organization.to_string()).into(), (&bob).into()];
+    query(&context.db, sql, values).await?;
+    let listed = store.list_members(organization, None, MANY).await;
+    equal(&listed, &Err(StoreError::InvalidRow))
 }
 
 pub(crate) async fn org_4_one_of_the_creations_at_the_same_time_gets_the_last_place_of_the_user(
