@@ -59,8 +59,10 @@
     )
 )]
 
-#[cfg(all(feature = "admin", not(target_arch = "wasm32")))]
-mod admin;
+#[cfg(feature = "admin")]
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod admin;
 #[cfg(all(feature = "api-keys", not(target_arch = "wasm32")))]
 mod api_keys;
 #[doc(hidden)]

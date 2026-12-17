@@ -6,7 +6,7 @@
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::store::StoreError;
-use pqauth_core::user::{EmailReplaced, User};
+use pqauth_core::user::User;
 use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
 use sqlx::{SqliteConnection, SqliteExecutor};
 
@@ -104,20 +104,4 @@ pub(crate) async fn write_user_email<'c>(
     at: Timestamp,
 ) -> Result<bool, StoreError> {
     Ok(execute(executor, users::write_user_email(user, email, at)).await? == 1)
-}
-
-/// Does the statements of `set_user_email` (CRD-5, CRD-6). For `None`, the caller must not commit
-/// the transaction.
-pub(crate) async fn replace_user_email(
-    connection: &mut SqliteConnection,
-    user: UserId,
-    email: &Email,
-    at: Timestamp,
-) -> Result<Option<EmailReplaced>, StoreError> {
-    let mut list = List::default();
-    let rows = users::replace_user_email(&mut list, user, email, at, Ok(None));
-    run_on(connection, list, |mut results| {
-        rows.replaced(&mut results).map(Some)
-    })
-    .await
 }
