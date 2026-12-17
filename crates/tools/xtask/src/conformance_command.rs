@@ -484,6 +484,9 @@ fn print_results(runs: &[ModuleRun], problems: &[Problem]) {
             Problem::NotFinal(module, status) => {
                 eprintln!("no final result: {module} has the status {status}");
             }
+            Problem::NotAgreed(module, result) => {
+                eprintln!("the log does not agree with the result: {module} has {result}");
+            }
             Problem::DidNotOccur(deviation) => eprintln!(
                 "an entry of {EXPECTED} did not occur: {}: {} {} \"{}\"",
                 deviation.module, deviation.condition, deviation.result, deviation.block

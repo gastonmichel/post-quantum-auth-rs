@@ -65,6 +65,8 @@ pub enum Problem {
     NotRun(String),
     /// A module has no final result. The text is the last status.
     NotFinal(String, String),
+    /// The result of a module does not agree with its log. The text is the result.
+    NotAgreed(String, String),
     /// The list has no entry for this deviation.
     NotExpected(Deviation),
     /// This entry of the list did not occur.
@@ -212,6 +214,9 @@ pub fn compare(plan: &[String], runs: &[ModuleRun], expected: &[Expected]) -> Ve
         if !is_final(run) {
             let (module, status) = (run.module.clone(), run.status.clone());
             problems.push(Problem::NotFinal(module, status));
+        } else if run.result != result_of(&run.deviations) {
+            let (module, result) = (run.module.clone(), run.result.clone());
+            problems.push(Problem::NotAgreed(module, result));
         }
         occurred.extend(&run.deviations);
     }
@@ -222,18 +227,28 @@ pub fn compare(plan: &[String], runs: &[ModuleRun], expected: &[Expected]) -> Ve
     problems
 }
 
-/// Gives `true` if the suite completed the module. A failed condition can interrupt a module.
-/// Such a module has the result FAILED, and its log has the cause.
+/// Gives `true` if the suite completed the module. Only `FINISHED` shows this: the suite
+/// interrupts a module that cannot continue, and then the other checks of the module did not run.
 fn is_final(run: &ModuleRun) -> bool {
     let complete = matches!(
         run.result.as_str(),
         "PASSED" | "FAILED" | "WARNING" | "REVIEW" | "SKIPPED"
     );
-    match run.status.as_str() {
-        "FINISHED" => complete && (run.result != "FAILED" || !run.deviations.is_empty()),
-        "INTERRUPTED" => run.result == "FAILED" && !run.deviations.is_empty(),
-        _ => false,
-    }
+    run.status == "FINISHED" && complete
+}
+
+/// Gives the result that the suite must give to a module with these deviations. The sequence is
+/// the sequence of `AbstractTestModule` in the suite: each result replaces the results below it.
+fn result_of(deviations: &BTreeSet<Deviation>) -> &'static str {
+    [
+        ("FAILURE", "FAILED"),
+        ("SKIPPED", "SKIPPED"),
+        ("REVIEW", "REVIEW"),
+        ("WARNING", "WARNING"),
+    ]
+    .into_iter()
+    .find(|(result, _)| deviations.iter().any(|other| other.result == *result))
+    .map_or("PASSED", |(_, result)| result)
 }
 
 /// The text in the place of a secret.
@@ -644,6 +659,61 @@ mod tests {
             compare(&[], &[], &[]),
             vec![Problem::NotRun(PLAN.to_owned())]
         );
+    }
+
+    #[test]
+    fn qa_16_a_module_that_stopped_early_fails_the_job_also_if_its_log_is_expected() {
+        // Each module has an expected warning. Thus a deviation does not show a complete module.
+        let warning = deviation("a", "", "Keys", "WARNING");
+        for status in ["INTERRUPTED", "RUNNING", "WAITING"] {
+            for result in ["FAILED", "WARNING", "PASSED", "UNKNOWN"] {
+                let mut early = run("a", std::slice::from_ref(&warning));
+                status.clone_into(&mut early.status);
+                result.clone_into(&mut early.result);
+                assert_eq!(
+                    compare(&plan(&["a"]), &[early], &[entry(&warning)]),
+                    vec![Problem::NotFinal("a".to_owned(), status.to_owned())],
+                    "{status} {result}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn qa_16_the_result_of_a_module_must_agree_with_its_log() {
+        let log = |results: &[&str]| -> Vec<Deviation> {
+            let one = |result: &&str| deviation("a", "", &format!("Find{result}"), result);
+            results.iter().map(one).collect()
+        };
+        for (result, deviations, correct) in [
+            ("PASSED", log(&[]), true),
+            ("PASSED", log(&["WARNING"]), false),
+            ("PASSED", log(&["FAILURE"]), false),
+            ("WARNING", log(&["WARNING"]), true),
+            ("WARNING", log(&["REVIEW"]), false),
+            ("WARNING", log(&["WARNING", "FAILURE"]), false),
+            ("REVIEW", log(&["WARNING", "REVIEW"]), true),
+            ("REVIEW", log(&["WARNING"]), false),
+            ("SKIPPED", log(&["WARNING", "SKIPPED"]), true),
+            ("SKIPPED", log(&["WARNING"]), false),
+            ("FAILED", log(&["WARNING", "FAILURE", "REVIEW"]), true),
+            ("FAILED", log(&["WARNING"]), false),
+            ("FAILED", log(&[]), false),
+        ] {
+            let mut run = run("a", &deviations);
+            result.clone_into(&mut run.result);
+            let expected: Vec<Expected> = deviations.iter().map(entry).collect();
+            let problems = if correct {
+                vec![]
+            } else {
+                vec![Problem::NotAgreed("a".to_owned(), result.to_owned())]
+            };
+            assert_eq!(
+                compare(&plan(&["a"]), &[run], &expected),
+                problems,
+                "{result} {deviations:?}"
+            );
+        }
     }
 
     const KEYS: &str = "Validate the JWK set in server JWKS";
