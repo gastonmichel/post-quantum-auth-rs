@@ -15,7 +15,9 @@ use pqauth_core::session::{
     MethodRecord, Rotation, Session, SessionRows, SessionStore, SessionWithMethods,
 };
 use pqauth_core::store::{StoreError, TokenDigest};
-use pqauth_core::user::{EmailReplaced, TableRows, User, UserStore};
+use pqauth_core::user::{
+    EmailReplaced, ProfileChange, ProfileUpdate, TableRows, User, UserProfile, UserStore,
+};
 use pqauth_store_d1::D1Store;
 use pqauth_store_sql::rules::{
     factors_from_text, factors_text, method_from_text, method_text, purpose_from_text,
@@ -184,6 +186,22 @@ fn absent<'a, T: 'a>() -> BoxFuture<'a, Result<T, StoreError>> {
 
 impl UserStore for TestStore {
     fn find_user(&self, _: UserId) -> BoxFuture<'_, Result<Option<User>, StoreError>> {
+        absent()
+    }
+
+    fn find_user_profile(
+        &self,
+        _: UserId,
+    ) -> BoxFuture<'_, Result<Option<UserProfile>, StoreError>> {
+        absent()
+    }
+
+    fn change_user_profile<'a>(
+        &'a self,
+        _: UserId,
+        _: ProfileUpdate<'a>,
+        _: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<ProfileChange>, StoreError>> {
         absent()
     }
 
