@@ -446,6 +446,7 @@ pqauth_testkit::oauth_client_conformance! { harness;
     #[test] fn oac_5_concurrent_sign_ups_of_one_subject_write_one_identity;
     #[test] fn oac_5_link_identity_needs_the_session_of_the_user;
     #[test] fn oac_5_link_identity_needs_the_verified_address_of_the_user;
+    #[test] fn oac_5_link_identity_refuses_the_verified_address_of_a_different_user;
     #[test] fn oac_5_a_link_of_an_identity_that_exists_is_a_constraint_error;
     #[test] fn oac_6_update_identity_replaces_the_address_the_tokens_and_the_scopes;
     #[test] fn oac_5_list_identities_gives_the_first_linked_identity_first;
