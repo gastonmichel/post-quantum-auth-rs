@@ -450,7 +450,8 @@ pub async fn tfa_4_each_write_of_the_codes_stores_each_column_of_each_code<S: Co
 }
 
 /// TFA-4: an empty set is not an error. The activation, the import and the replacement then
-/// write no code, and the replacement deletes the old set.
+/// write no code, and the replacement deletes the old set. The activation and the import
+/// write the active factor.
 pub async fn tfa_4_an_empty_set_of_codes_writes_no_row<S: ConformanceStore>(case: S)
 where
     S::Store: TwoFactorStore,
@@ -463,10 +464,18 @@ where
     assert_eq!(store.write_pending_totp(&row).await, Ok(true));
     let done = store.activate_totp(&row, 100, at(10), at(-600), &[]).await;
     assert_eq!(done, Ok(true));
+    let activated = StoredTotp {
+        status: TotpStatus::Active,
+        last_step: Some(100),
+        confirmed_at: Some(at(10)),
+        ..row
+    };
+    assert_eq!(store.find_totp(ada.id).await, Ok(Some(activated)));
     assert_eq!(case.recovery_code_rows(ada.id).await, []);
 
-    let done = store.import_totp(&imported(bob.id, 2), &[]).await;
-    assert_eq!(done, Ok(true));
+    let import = imported(bob.id, 2);
+    assert_eq!(store.import_totp(&import, &[]).await, Ok(true));
+    assert_eq!(store.find_totp(bob.id).await, Ok(Some(import)));
     assert_eq!(case.recovery_code_rows(bob.id).await, []);
 
     let set = codes(1, 3);
@@ -513,6 +522,9 @@ where
     let results = join_all(replacements).await;
     assert!(results.iter().all(|r| *r == Ok(true)), "{results:?}");
     assert_eq!(store.count_recovery_codes(ada.id).await, Ok(10));
+    // Ten rows of different sets are not one set.
+    let rows = case.recovery_code_rows(ada.id).await;
+    assert!(sets.iter().any(|set| rows == rows_of(set)), "{rows:?}");
 }
 
 /// TFA-8: the removal deletes the factor and the codes of the user only.
