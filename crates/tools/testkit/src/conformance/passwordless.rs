@@ -1530,6 +1530,43 @@ pub async fn ses_5_a_step_up_completion_that_does_not_apply_writes_nothing<S: Co
     assert_eq!(revoked, Ok(false));
 }
 
+/// SES-2, SES-5: a completion writes nothing when the session is past one of its limits, or when
+/// it is the session of a different user. The link stays open.
+pub async fn ses_5_a_step_up_completion_after_the_end_of_the_session_writes_nothing<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasswordlessStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let idle = Session {
+        idle_expires_at: at(100),
+        ..session(1, ada.id)
+    };
+    let absolute = Session {
+        absolute_expires_at: at(100),
+        ..session(2, ada.id)
+    };
+    for (n, source) in [(1, idle), (2, absolute)] {
+        let new = rows(source.clone(), n, vec![password(0)]);
+        store.create_session(&new).await.unwrap();
+        let row = given_step_up(store, n, &source, 1).await;
+        let late = complete_step_up(store, &row, &source, (n, 50 + n), 100).await;
+        assert_eq!(late, Ok(false), "{n}");
+        let of_bob = Session {
+            user_id: bob.id,
+            ..source.clone()
+        };
+        let different = complete_step_up(store, &row, &of_bob, (n, 50 + n), 99).await;
+        assert_eq!(different, Ok(false), "{n}");
+        let complete = complete_step_up(store, &row, &source, (n, 50 + n), 99).await;
+        assert_eq!(complete, Ok(true), "{n}");
+    }
+}
+
 /// SES-5, SES-11, PWL-1: each of the two deny statements ends the step-up link, and the session
 /// stays.
 pub async fn ses_5_ses_11_a_deny_ends_the_step_up_link_and_keeps_the_session<S: ConformanceStore>(

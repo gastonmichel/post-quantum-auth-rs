@@ -240,6 +240,8 @@ where
             .collect(),
     )
     .await;
+    let lost = claims.iter().filter(|claim| **claim == Ok(false));
+    assert_eq!(lost.count(), 7, "{claims:?}");
     let won = claims.into_iter().filter(|claim| *claim == Ok(true));
     assert_eq!(won.count(), 1);
     let (found, _) = store.find_flow(&digest(1)).await.unwrap().unwrap();
@@ -415,6 +417,27 @@ pub async fn oac_5_link_identity_needs_the_verified_address_of_the_user<S: Confo
     assert_eq!(store.find_identity("github", "2").await, Ok(None));
 }
 
+/// OAC-5: the verified address of a different live user does not let the user link an identity.
+pub async fn oac_5_link_identity_refuses_the_verified_address_of_a_different_user<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: OAuthClientStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let email = bob.email.clone().unwrap();
+    let guard = LinkGuard::VerifiedEmail(&email);
+    let row = identity(1, ada.id);
+    let linked = store.link_identity(&row, &scopes(&["a"]), guard).await;
+    assert_eq!(linked, Ok(false));
+    assert_eq!(store.find_identity("github", "1").await, Ok(None));
+    assert_eq!(ids(store, ada.id).await, []);
+    assert_eq!(ids(store, bob.id).await, []);
+}
+
 /// OAC-5, STO-3: a link of an identity that exists writes no row, also for a deleted owner.
 pub async fn oac_5_a_link_of_an_identity_that_exists_is_a_constraint_error<S: ConformanceStore>(
     case: S,
@@ -576,6 +599,7 @@ where
         ])
         .await;
         assert_eq!(deleted.iter().filter(|d| **d == Ok(true)).count(), 1);
+        assert!(deleted.contains(&Ok(false)), "{deleted:?}");
         assert_eq!(ids(store, person.id).await.len(), 1);
     }
 }
@@ -598,6 +622,8 @@ where
     )
     .await;
     assert_eq!(claims.iter().filter(|c| **c == Ok(true)).count(), 1);
+    let lost = claims.iter().filter(|c| **c == Ok(false)).count();
+    assert_eq!(lost, 7, "{claims:?}");
     let claim = async |blob: &Sealed, now, until| {
         store.claim_refresh(row.id, blob, at(now), at(until)).await
     };
