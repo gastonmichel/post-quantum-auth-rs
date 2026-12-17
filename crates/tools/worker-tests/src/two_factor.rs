@@ -4,41 +4,21 @@ use pqauth_core::user::{User, UserStore as _};
 use pqauth_crypto::mac::Tag;
 use pqauth_crypto::seal::Sealed;
 use pqauth_store_d1::D1Store;
-use pqauth_testkit::conformance;
 use pqauth_two_factor::store::{
     NewRecoveryCode, StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore as _,
 };
 use pqauth_types::{EnrollmentId, RecoveryCodeId, Timestamp, UserId};
 use worker::D1Database;
 
+use crate::applied::migrate;
 use crate::check::{Check, equal};
 use crate::database::message;
-use crate::kernel::{Case, TestStore};
+use crate::kernel::cases;
 use crate::races::race_of;
 use crate::seed::NOW;
 use crate::serve::{Context, database};
 
-/// Makes a test of each case. A case that fails panics, and the runtime gives the failure.
-macro_rules! cases {
-    ($($name:ident),* $(,)?) => {
-        $(
-            pub(crate) async fn $name(context: Context) -> Check {
-                conformance::$name(Case(TestStore::new(context.db).await?)).await;
-                Ok(())
-            }
-        )*
-
-        pub(crate) async fn qa_3_d1_runs_each_case_of_the_two_factor_suite(_: Context) -> Check {
-            let mut found = vec![$(stringify!($name)),*];
-            let mut expected = conformance::TWO_FACTOR_CASES.to_vec();
-            found.sort_unstable();
-            expected.sort_unstable();
-            equal(&found, &expected)
-        }
-    };
-}
-
-cases! {
+cases! { qa_3_d1_runs_each_case_of_the_two_factor_suite, TWO_FACTOR_CASES;
     tfa_3_write_pending_totp_then_find_gives_the_same_row,
     tfa_3_write_pending_totp_replaces_only_a_pending_factor,
     tfa_3_activate_totp_needs_a_pending_factor_that_did_not_expire,
@@ -91,8 +71,8 @@ pub(crate) async fn use_code(db: D1Database) -> Check<String> {
 pub(crate) async fn tfa_4_one_of_two_uses_of_a_code_at_the_same_time_gets_it(
     context: Context,
 ) -> Check {
-    let db = database(&context.env, context.index).map_err(message)?;
-    let store = TestStore::new(db).await?;
+    migrate(&context.db).await?;
+    let store = D1Store::new(database(&context.env, context.index).map_err(message)?);
     let (user, now) = (user()?, now()?);
     let row = User {
         id: user,

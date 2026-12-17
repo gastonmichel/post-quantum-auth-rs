@@ -141,9 +141,9 @@ pub trait Row: Sized {
 
 /// Defines the row type of a statement, and its decoder for all the databases.
 macro_rules! row {
-    ($(#[$attribute:meta])* $name:ident { $($field:ident: $type:ty),+ $(,)? }) => {
+    ($(#[$attribute:meta])* $visibility:vis $name:ident { $($field:ident: $type:ty),+ $(,)? }) => {
         $(#[$attribute])*
-        struct $name {
+        $visibility struct $name {
             $($field: $type),+
         }
 
@@ -183,6 +183,12 @@ impl<R> Query<R> {
             statement,
             row: PhantomData,
         }
+    }
+
+    /// Gives the statement to a function that is not a list.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn into_statement(self) -> Statement {
+        self.statement
     }
 }
 
@@ -355,6 +361,23 @@ pub trait ListStore: MaybeSend + MaybeSync {
         &'a self,
         list: List<T>,
     ) -> BoxFuture<'a, Result<Results, Result<T, StoreError>>>;
+}
+
+/// Runs one write that has no guard.
+pub(crate) async fn write(store: &impl ListStore, statement: Statement) -> Result<(), StoreError> {
+    let mut list = List::default();
+    list.write(statement);
+    list.run(store, |_| Ok(())).await
+}
+
+/// Runs one write. Gives `true` if it changed one row. For a different count, no row changes.
+pub(crate) async fn changes_one(
+    store: &impl ListStore,
+    statement: Statement,
+) -> Result<bool, StoreError> {
+    let mut list = List::default();
+    list.write_one(statement, Ok(false));
+    list.run(store, |_| Ok(true)).await
 }
 
 #[cfg(test)]

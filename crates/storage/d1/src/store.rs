@@ -5,10 +5,6 @@ use worker::D1Database;
 /// The repository traits on D1 (STO-2).
 #[derive(Debug)]
 pub struct D1Store {
-    #[cfg_attr(
-        not(feature = "two-factor"),
-        expect(dead_code, reason = "no feature uses it")
-    )]
     pub(crate) db: D1Database,
 }
 

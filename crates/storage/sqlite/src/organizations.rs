@@ -512,7 +512,7 @@ impl OrganizationStore for SqliteStore {
             };
             #[cfg(feature = "api-keys")]
             let (api_keys, api_key_scopes) =
-                crate::api_keys::count_purge(self, organization).await?;
+                crate::purge_plan::count_api_keys(self, organization.into()).await?;
             let rows = [
                 ("pqauth_principals", 1),
                 ("pqauth_organizations", row.organizations),
@@ -621,65 +621,4 @@ impl OrganizationStore for SqliteStore {
             found.as_deref().map(id).transpose()
         })
     }
-}
-
-/// Removes `user` from the counts of the owners, in the batch that deletes the user (ORG-4).
-///
-/// # Errors
-///
-/// [`StoreError::LastOwner`] if the user is the last owner of an active organization. The batch
-/// must then stop.
-pub(crate) async fn remove_owner(
-    transaction: &mut SqliteConnection,
-    user: UserId,
-) -> Result<(), StoreError> {
-    let user = text(user);
-    let last = sqlx::query_file_scalar!("sql/organizations/user_is_last_owner.sql", user)
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(|e| store_error(&e))?;
-    if flag(last)? {
-        return Err(StoreError::LastOwner);
-    }
-    sqlx::query_file!("sql/organizations/user_owned_decrease.sql", user)
-        .execute(transaction)
-        .await
-        .map_err(|e| store_error(&e))?;
-    Ok(())
-}
-
-/// Adds `user` to the counts of the owners, in the batch that restores the user (ORG-4).
-pub(crate) async fn add_owner(
-    transaction: &mut SqliteConnection,
-    user: UserId,
-) -> Result<(), StoreError> {
-    let user = text(user);
-    sqlx::query_file!("sql/organizations/user_owned_increase.sql", user)
-        .execute(transaction)
-        .await
-        .map_err(|e| store_error(&e))?;
-    Ok(())
-}
-
-/// Counts the rows of `pqauth_memberships`, `pqauth_membership_roles` and
-/// `pqauth_session_organizations` that a purge of `user` removes (STO-2, STO-19).
-pub(crate) async fn count_purge(
-    store: &SqliteStore,
-    user: UserId,
-) -> Result<(i64, i64, i64), StoreError> {
-    let user = text(user);
-    let row = sqlx::query_file!(
-        "sql/organizations/memberships_count_purge.sql",
-        user,
-        user,
-        user
-    )
-    .fetch_one(&store.pool)
-    .await
-    .map_err(|e| store_error(&e))?;
-    Ok((
-        row.memberships,
-        row.membership_roles,
-        row.session_organizations,
-    ))
 }

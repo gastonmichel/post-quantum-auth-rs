@@ -63,28 +63,29 @@
 mod admin;
 #[cfg(all(feature = "api-keys", not(target_arch = "wasm32")))]
 mod api_keys;
-#[cfg(not(target_arch = "wasm32"))]
-mod challenges;
-// The lists of `two_factor` use only a part of the conversions.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod challenges;
 mod convert;
-#[cfg(not(target_arch = "wasm32"))]
-mod counters;
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod counters;
 #[cfg(all(feature = "credentials", not(target_arch = "wasm32")))]
 mod credentials;
-#[cfg(not(target_arch = "wasm32"))]
-mod devices;
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod devices;
 #[cfg(not(target_arch = "wasm32"))]
 mod error;
 #[cfg(all(feature = "organizations", not(target_arch = "wasm32")))]
 mod invitations;
-#[cfg(feature = "two-factor")]
 #[doc(hidden)]
 pub mod list;
-#[cfg(all(feature = "two-factor", not(target_arch = "wasm32")))]
-mod list_run;
 #[cfg(not(target_arch = "wasm32"))]
-mod maintenance;
+mod list_run;
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod maintenance;
 #[cfg(not(target_arch = "wasm32"))]
 mod migrate;
 #[cfg(all(feature = "oauth-provider", not(target_arch = "wasm32")))]
@@ -101,18 +102,26 @@ mod oauth_token;
 mod organizations;
 #[cfg(all(feature = "passwordless", not(target_arch = "wasm32")))]
 mod passwordless;
-#[cfg(not(target_arch = "wasm32"))]
-mod sessions;
+#[allow(clippy::missing_errors_doc)]
+mod purge_plan;
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod sessions;
 #[cfg(not(target_arch = "wasm32"))]
 mod store;
 #[cfg(all(feature = "tokens", not(target_arch = "wasm32")))]
 mod tokens;
+// Each feature uses only a part of this module.
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+mod transaction;
 #[cfg(feature = "two-factor")]
 #[doc(hidden)]
 #[allow(missing_docs, clippy::missing_errors_doc)]
 pub mod two_factor;
-#[cfg(not(target_arch = "wasm32"))]
-mod users;
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod users;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use migrate::{CheckError, MIGRATIONS};
@@ -120,7 +129,7 @@ pub use migrate::{CheckError, MIGRATIONS};
 pub use store::SqliteStore;
 
 #[cfg(not(target_arch = "wasm32"))]
-use sqlx::SqlitePool;
+use sqlx::{Row as _, SqlitePool};
 
 /// Adds one to the counter `key` and gives the new count and the end of the window
 /// of the row (STO-8).
@@ -139,14 +148,7 @@ pub async fn counter_increment(
     now: i64,
     window_end: i64,
 ) -> Result<(i64, i64), sqlx::Error> {
-    let row = sqlx::query_file!(
-        "sql/kernel/counter_increment.sql",
-        key,
-        window_end,
-        now,
-        now
-    )
-    .fetch_one(pool)
-    .await?;
-    Ok((row.count, row.window_end))
+    let increment = counters::increment_counter(key, now, window_end).into_statement();
+    let row = list_run::query(increment).fetch_one(pool).await?;
+    Ok((row.try_get("count")?, row.try_get("window_end")?))
 }

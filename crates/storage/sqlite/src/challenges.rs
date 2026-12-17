@@ -1,7 +1,9 @@
-//! `ChallengeStore` on SQLite (ARC-6, CRY-7, STO-12).
+//! The lists of `ChallengeStore` for SQLite and D1 (ARC-6, CRY-7, STO-3, STO-12, STO-18).
+//!
+//! The macro [`challenge_store!`](crate::challenge_store) makes the implementation of the trait
+//! for a store that runs lists.
 
-use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore, PendingSignIn};
-use pqauth_core::ports::BoxFuture;
+use pqauth_core::challenge::{Challenge, ChallengePurpose, PendingSignIn};
 use pqauth_core::session::MethodRecord;
 use pqauth_core::store::StoreError;
 use pqauth_store_sql::rules::{
@@ -9,78 +11,92 @@ use pqauth_store_sql::rules::{
     strength_from_text, strength_text,
 };
 use pqauth_types::{ChallengeId, Timestamp, UserId};
-use sqlx::SqliteExecutor;
 
 use crate::convert::{
     count, digest, flag, id, optional_micros, optional_timestamp, text, timestamp,
 };
-use crate::error::store_error;
-use crate::store::SqliteStore;
+use crate::list::{List, ListStore, Statement, changes_one, row, statement, write};
 
-/// Writes the challenge row. `create_challenge` and the batches of
-/// `create_pending_sign_in` and `create_pending_sign_up` use it (STO-12).
-pub(crate) async fn insert_challenge<'c>(
-    executor: impl SqliteExecutor<'c>,
+row! { PendingRow {
+    id: String,
+    purpose: String,
+    user_id: Option<String>,
+    secret_digest: Option<Vec<u8>>,
+    attempts: i64,
+    max_attempts: i64,
+    created_at: i64,
+    expires_at: i64,
+    consumed_at: Option<i64>,
+    denied_after_sign_in: Option<i64>,
+    first_method: String,
+    first_strength: String,
+    first_at: i64,
+    persistent: i64,
+    known_device_id: Option<String>,
+    binding_digest: Vec<u8>,
+    factors: String,
+    identity_id: Option<String>,
+} }
+row! { MarkRow { denied_after_sign_in: i64 } }
+
+pub async fn create_challenge(
+    store: &impl ListStore,
     challenge: &Challenge,
 ) -> Result<(), StoreError> {
-    sqlx::query_file!(
-        "sql/kernel/challenge_create.sql",
-        text(challenge.id),
-        challenge.purpose.as_str(),
-        challenge.user_id.map(text),
-        challenge
-            .secret_digest
-            .as_ref()
-            .map(|d| d.as_bytes().as_slice()),
-        i64::from(challenge.attempts),
-        i64::from(challenge.max_attempts),
-        challenge.created_at.unix_micros(),
-        challenge.expires_at.unix_micros(),
-        optional_micros(challenge.consumed_at),
-    )
-    .execute(executor)
-    .await
-    .map_err(|e| store_error(&e))?;
-    Ok(())
+    write(store, insert_challenge(challenge)).await
 }
 
-impl SqliteStore {
-    async fn create_pending(
-        &self,
-        challenge: &Challenge,
-        pending: &PendingSignIn,
-    ) -> Result<(), StoreError> {
-        // One batch: the challenge row, then its flow row (STO-2, STO-12). A constraint
-        // violation drops the transaction, and no row stays (STO-3).
-        let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-        insert_challenge(&mut *transaction, challenge).await?;
-        sqlx::query_file!(
-            "sql/kernel/pending_sign_in_create.sql",
-            text(challenge.id),
-            method_text(pending.first.method)?,
-            strength_text(pending.first.strength)?,
-            pending.first.at.unix_micros(),
-            pending.persistent,
-            pending.known_device.map(text),
-            pending.binding_digest.as_bytes().as_slice(),
-            factors_text(&pending.factors)?,
-            pending.identity.map(text),
-        )
-        .execute(&mut *transaction)
-        .await
-        .map_err(|e| store_error(&e))?;
-        transaction.commit().await.map_err(|e| store_error(&e))
-    }
+pub async fn replace_challenge(
+    store: &impl ListStore,
+    challenge: &Challenge,
+) -> Result<(), StoreError> {
+    // End the earlier challenges of the user with the same purpose, then write the challenge
+    // (CRD-4, CRD-5, SES-11).
+    let Some(user) = challenge.user_id else {
+        return Err(StoreError::Constraint);
+    };
+    let mut list = List::default();
+    list.write(expire_user_challenges(
+        user,
+        challenge.purpose,
+        challenge.created_at,
+    ));
+    list.write(insert_challenge(challenge));
+    list.run(store, |_| Ok(())).await
+}
 
-    async fn find_pending(
-        &self,
-        challenge: ChallengeId,
-    ) -> Result<Option<(Challenge, PendingSignIn)>, StoreError> {
-        let row = sqlx::query_file!("sql/kernel/pending_sign_in_find.sql", text(challenge))
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-        let Some(row) = row else {
+pub async fn create_pending_sign_in(
+    store: &impl ListStore,
+    challenge: &Challenge,
+    pending: &PendingSignIn,
+) -> Result<(), StoreError> {
+    // The challenge row, then its flow row (STO-2, STO-12).
+    let mut list = List::default();
+    list.write(insert_challenge(challenge));
+    list.write(statement!(
+        "sql/kernel/pending_sign_in_create.sql",
+        text(challenge.id),
+        method_text(pending.first.method)?,
+        strength_text(pending.first.strength)?,
+        pending.first.at.unix_micros(),
+        i64::from(pending.persistent),
+        pending.known_device.map(text),
+        pending.binding_digest.as_bytes().as_slice(),
+        factors_text(&pending.factors)?,
+        pending.identity.map(text),
+    ));
+    list.run(store, |_| Ok(())).await
+}
+
+pub async fn find_pending_sign_in(
+    store: &impl ListStore,
+    challenge: ChallengeId,
+) -> Result<Option<(Challenge, PendingSignIn)>, StoreError> {
+    let mut list = List::default();
+    let rows =
+        list.read(statement!("sql/kernel/pending_sign_in_find.sql" => PendingRow, text(challenge)));
+    list.run(store, |mut results| {
+        let Some(row) = results.first(&rows)? else {
             return Ok(None);
         };
         let challenge = Challenge {
@@ -108,196 +124,228 @@ impl SqliteStore {
             identity: row.identity_id.as_deref().map(id).transpose()?,
         };
         Ok(Some((challenge, pending)))
-    }
+    })
+    .await
 }
 
-impl ChallengeStore for SqliteStore {
-    fn replace_challenge<'a>(
-        &'a self,
-        challenge: &'a Challenge,
-    ) -> BoxFuture<'a, Result<(), StoreError>> {
-        Box::pin(replace_user_challenge(self, challenge))
-    }
-
-    fn create_challenge<'a>(
-        &'a self,
-        challenge: &'a Challenge,
-    ) -> BoxFuture<'a, Result<(), StoreError>> {
-        Box::pin(insert_challenge(&self.pool, challenge))
-    }
-
-    fn create_pending_sign_in<'a>(
-        &'a self,
-        challenge: &'a Challenge,
-        pending: &'a PendingSignIn,
-    ) -> BoxFuture<'a, Result<(), StoreError>> {
-        Box::pin(self.create_pending(challenge, pending))
-    }
-
-    fn find_pending_sign_in(
-        &self,
-        challenge: ChallengeId,
-    ) -> BoxFuture<'_, Result<Option<(Challenge, PendingSignIn)>, StoreError>> {
-        Box::pin(self.find_pending(challenge))
-    }
-
-    fn claim_challenge(
-        &self,
-        challenge: ChallengeId,
-        now: Timestamp,
-    ) -> BoxFuture<'_, Result<bool, StoreError>> {
-        Box::pin(claim(&self.pool, challenge, now))
-    }
-
-    fn expire_challenge(
-        &self,
-        challenge: ChallengeId,
-        now: Timestamp,
-    ) -> BoxFuture<'_, Result<bool, StoreError>> {
-        Box::pin(async move {
-            let now = now.unix_micros();
-            let result =
-                sqlx::query_file!("sql/kernel/challenge_expire.sql", now, text(challenge), now)
-                    .execute(&self.pool)
-                    .await
-                    .map_err(|e| store_error(&e))?;
-            Ok(result.rows_affected() == 1)
-        })
-    }
-
-    fn deny_challenge(
-        &self,
-        challenge: ChallengeId,
-        now: Timestamp,
-    ) -> BoxFuture<'_, Result<Option<bool>, StoreError>> {
-        Box::pin(async move {
-            let now = now.unix_micros();
-            let mark = sqlx::query_file_scalar!(
-                "sql/kernel/challenge_deny.sql",
-                now,
-                text(challenge),
-                now
-            )
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            mark.map(flag).transpose()
-        })
-    }
-
-    fn deny_sign_ins(&self, user: UserId, now: Timestamp) -> BoxFuture<'_, Result<(), StoreError>> {
-        Box::pin(deny_user_sign_ins(&self.pool, user, now))
-    }
-
-    fn deny_email_sign_ins(
-        &self,
-        user: UserId,
-        now: Timestamp,
-    ) -> BoxFuture<'_, Result<(), StoreError>> {
-        Box::pin(async move {
-            let now = now.unix_micros();
-            sqlx::query_file!("sql/kernel/challenges_deny_email.sql", now, text(user), now)
-                .execute(&self.pool)
-                .await
-                .map_err(|e| store_error(&e))?;
-            Ok(())
-        })
-    }
-
-    fn count_failure(
-        &self,
-        challenge: ChallengeId,
-        now: Timestamp,
-    ) -> BoxFuture<'_, Result<bool, StoreError>> {
-        Box::pin(async move {
-            let now = now.unix_micros();
-            let result = sqlx::query_file!(
-                "sql/kernel/challenge_count_failure.sql",
-                now,
-                text(challenge),
-                now
-            )
-            .execute(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(result.rows_affected() == 1)
-        })
-    }
+pub async fn claim_challenge(
+    store: &impl ListStore,
+    challenge: ChallengeId,
+    now: Timestamp,
+) -> Result<bool, StoreError> {
+    changes_one(store, claim(challenge, now)).await
 }
 
-/// Claims the challenge `challenge` at `now` with one conditional update, in the executor
-/// of the caller (ARC-6, STO-3). Gives `true` if this call won the claim.
-///
-/// A batch of a feature that also claims a challenge calls it in its transaction (STO-2).
-pub(crate) async fn claim<'c>(
-    executor: impl SqliteExecutor<'c>,
+pub async fn expire_challenge(
+    store: &impl ListStore,
     challenge: ChallengeId,
     now: Timestamp,
 ) -> Result<bool, StoreError> {
     let now = now.unix_micros();
-    let result = sqlx::query_file!("sql/kernel/challenge_claim.sql", now, text(challenge), now)
-        .execute(executor)
-        .await
-        .map_err(|e| store_error(&e))?;
-    Ok(result.rows_affected() == 1)
+    let expire = statement!("sql/kernel/challenge_expire.sql", now, text(challenge), now);
+    changes_one(store, expire).await
 }
 
-/// Writes the deny mark on each sign-in challenge of `user` at `now`, in the executor of
-/// the caller (SES-11).
-pub(crate) async fn deny_user_sign_ins<'c>(
-    executor: impl SqliteExecutor<'c>,
+pub async fn deny_challenge(
+    store: &impl ListStore,
+    challenge: ChallengeId,
+    now: Timestamp,
+) -> Result<Option<bool>, StoreError> {
+    let now = now.unix_micros();
+    let mut list = List::default();
+    let mark = list
+        .read(statement!("sql/kernel/challenge_deny.sql" => MarkRow, now, text(challenge), now));
+    list.run(store, |mut results| {
+        let mark = results.first(&mark)?;
+        mark.map(|row| flag(row.denied_after_sign_in)).transpose()
+    })
+    .await
+}
+
+pub async fn deny_sign_ins(
+    store: &impl ListStore,
+    user: UserId,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    write(store, deny_user_sign_ins(user, now)).await
+}
+
+pub async fn deny_email_sign_ins(
+    store: &impl ListStore,
     user: UserId,
     now: Timestamp,
 ) -> Result<(), StoreError> {
     let now = now.unix_micros();
-    sqlx::query_file!("sql/kernel/challenges_deny_user.sql", now, text(user), now)
-        .execute(executor)
-        .await
-        .map_err(|e| store_error(&e))?;
-    Ok(())
+    let deny = statement!("sql/kernel/challenges_deny_email.sql", now, text(user), now);
+    write(store, deny).await
 }
 
-/// Ends the earlier challenges of the user of `challenge` with the same purpose, then writes
-/// `challenge`. One batch (CRD-4, CRD-5, SES-11, STO-3). `replace_challenge` of the kernel
-/// and `replace_user_challenge` of the credentials feature call it.
-pub(crate) async fn replace_user_challenge(
-    store: &SqliteStore,
-    challenge: &Challenge,
-) -> Result<(), StoreError> {
-    // A constraint violation drops the transaction, and no row changes.
-    let Some(user) = challenge.user_id else {
-        return Err(StoreError::Constraint);
-    };
-    let mut transaction = store.begin().await.map_err(|e| store_error(&e))?;
-    expire_user_challenges(
-        &mut *transaction,
-        user,
-        challenge.purpose,
-        challenge.created_at,
+pub async fn count_failure(
+    store: &impl ListStore,
+    challenge: ChallengeId,
+    now: Timestamp,
+) -> Result<bool, StoreError> {
+    let now = now.unix_micros();
+    let count = statement!(
+        "sql/kernel/challenge_count_failure.sql",
+        now,
+        text(challenge),
+        now
+    );
+    changes_one(store, count).await
+}
+
+/// Writes the challenge row (STO-12).
+pub(crate) fn insert_challenge(challenge: &Challenge) -> Statement {
+    statement!(
+        "sql/kernel/challenge_create.sql",
+        text(challenge.id),
+        challenge.purpose.as_str(),
+        challenge.user_id.map(text),
+        challenge
+            .secret_digest
+            .as_ref()
+            .map(|d| d.as_bytes().as_slice()),
+        i64::from(challenge.attempts),
+        i64::from(challenge.max_attempts),
+        challenge.created_at.unix_micros(),
+        challenge.expires_at.unix_micros(),
+        optional_micros(challenge.consumed_at),
     )
-    .await?;
-    insert_challenge(&mut *transaction, challenge).await?;
-    transaction.commit().await.map_err(|e| store_error(&e))
 }
 
-/// Ends at `now` each challenge of `user` with the purpose `purpose`, in the executor of the
-/// caller (CRD-4, CRD-5, SES-11).
-pub(crate) async fn expire_user_challenges<'c>(
-    executor: impl sqlx::SqliteExecutor<'c>,
+/// Claims the challenge `challenge` at `now` with one conditional update (ARC-6, STO-3). The
+/// statement changes one row if this call won the claim.
+pub(crate) fn claim(challenge: ChallengeId, now: Timestamp) -> Statement {
+    let now = now.unix_micros();
+    statement!("sql/kernel/challenge_claim.sql", now, text(challenge), now)
+}
+
+/// Writes the deny mark on each sign-in challenge of `user` at `now` (SES-11).
+pub(crate) fn deny_user_sign_ins(user: UserId, now: Timestamp) -> Statement {
+    let now = now.unix_micros();
+    statement!("sql/kernel/challenges_deny_user.sql", now, text(user), now)
+}
+
+/// Ends at `now` each challenge of `user` with the purpose `purpose` (CRD-4, CRD-5, SES-11).
+pub(crate) fn expire_user_challenges(
     user: UserId,
     purpose: ChallengePurpose,
     now: Timestamp,
-) -> Result<(), StoreError> {
+) -> Statement {
     let now = now.unix_micros();
-    sqlx::query_file!(
+    statement!(
         "sql/kernel/user_challenges_expire.sql",
         now,
         text(user),
         purpose.as_str(),
         now,
     )
-    .execute(executor)
-    .await
-    .map_err(|e| store_error(&e))?;
-    Ok(())
 }
+
+/// Implements `ChallengeStore` for a store that implements
+/// [`ListStore`](crate::list::ListStore) (STO-2, STO-18).
+#[doc(hidden)]
+#[macro_export]
+macro_rules! challenge_store {
+    ($store:ty) => {
+        const _: () = {
+            use $crate::challenges as lists;
+            use $crate::challenges::reexport::{
+                BoxFuture, Challenge, ChallengeId, ChallengeStore, PendingSignIn, StoreError,
+                Timestamp, UserId,
+            };
+
+            impl ChallengeStore for $store {
+                fn create_challenge<'a>(
+                    &'a self,
+                    challenge: &'a Challenge,
+                ) -> BoxFuture<'a, Result<(), StoreError>> {
+                    Box::pin(lists::create_challenge(self, challenge))
+                }
+
+                fn replace_challenge<'a>(
+                    &'a self,
+                    challenge: &'a Challenge,
+                ) -> BoxFuture<'a, Result<(), StoreError>> {
+                    Box::pin(lists::replace_challenge(self, challenge))
+                }
+
+                fn create_pending_sign_in<'a>(
+                    &'a self,
+                    challenge: &'a Challenge,
+                    pending: &'a PendingSignIn,
+                ) -> BoxFuture<'a, Result<(), StoreError>> {
+                    Box::pin(lists::create_pending_sign_in(self, challenge, pending))
+                }
+
+                fn find_pending_sign_in(
+                    &self,
+                    challenge: ChallengeId,
+                ) -> BoxFuture<'_, Result<Option<(Challenge, PendingSignIn)>, StoreError>> {
+                    Box::pin(lists::find_pending_sign_in(self, challenge))
+                }
+
+                fn claim_challenge(
+                    &self,
+                    challenge: ChallengeId,
+                    now: Timestamp,
+                ) -> BoxFuture<'_, Result<bool, StoreError>> {
+                    Box::pin(lists::claim_challenge(self, challenge, now))
+                }
+
+                fn expire_challenge(
+                    &self,
+                    challenge: ChallengeId,
+                    now: Timestamp,
+                ) -> BoxFuture<'_, Result<bool, StoreError>> {
+                    Box::pin(lists::expire_challenge(self, challenge, now))
+                }
+
+                fn deny_challenge(
+                    &self,
+                    challenge: ChallengeId,
+                    now: Timestamp,
+                ) -> BoxFuture<'_, Result<Option<bool>, StoreError>> {
+                    Box::pin(lists::deny_challenge(self, challenge, now))
+                }
+
+                fn deny_sign_ins(
+                    &self,
+                    user: UserId,
+                    now: Timestamp,
+                ) -> BoxFuture<'_, Result<(), StoreError>> {
+                    Box::pin(lists::deny_sign_ins(self, user, now))
+                }
+
+                fn deny_email_sign_ins(
+                    &self,
+                    user: UserId,
+                    now: Timestamp,
+                ) -> BoxFuture<'_, Result<(), StoreError>> {
+                    Box::pin(lists::deny_email_sign_ins(self, user, now))
+                }
+
+                fn count_failure(
+                    &self,
+                    challenge: ChallengeId,
+                    now: Timestamp,
+                ) -> BoxFuture<'_, Result<bool, StoreError>> {
+                    Box::pin(lists::count_failure(self, challenge, now))
+                }
+            }
+        };
+    };
+}
+
+/// The types of the signatures, for the macro `challenge_store!`.
+#[doc(hidden)]
+pub mod reexport {
+    pub use pqauth_core::challenge::{Challenge, ChallengeStore, PendingSignIn};
+    pub use pqauth_core::ports::BoxFuture;
+    pub use pqauth_core::store::StoreError;
+    pub use pqauth_types::{ChallengeId, Timestamp, UserId};
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+challenge_store!(crate::SqliteStore);

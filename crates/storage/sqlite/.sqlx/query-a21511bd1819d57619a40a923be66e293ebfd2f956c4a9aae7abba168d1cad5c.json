@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Gives the count of the rows that the statement before this one changed, in the same list\n-- (STO-3, STO-9). The function changes() does not count the rows of a cascade.\n-- Parameters: none.\nSELECT changes() AS \"rows!: i64\"\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "rows!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a21511bd1819d57619a40a923be66e293ebfd2f956c4a9aae7abba168d1cad5c"
+}

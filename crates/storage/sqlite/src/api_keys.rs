@@ -355,21 +355,3 @@ async fn insert_scopes(
     }
     Ok(())
 }
-
-/// Counts the rows of `pqauth_api_keys` and `pqauth_api_key_scopes` that a purge of the
-/// principal `owner` removes (STO-2, STO-19).
-pub(crate) async fn count_purge(
-    store: &SqliteStore,
-    owner: impl Into<PrincipalId>,
-) -> Result<(i64, i64), StoreError> {
-    let owner = text(owner.into());
-    let keys = sqlx::query_file_scalar!("sql/api_keys/keys_count_purge.sql", owner)
-        .fetch_one(&store.pool)
-        .await
-        .map_err(|e| store_error(&e))?;
-    let scopes = sqlx::query_file_scalar!("sql/api_keys/key_scopes_count_purge.sql", owner)
-        .fetch_one(&store.pool)
-        .await
-        .map_err(|e| store_error(&e))?;
-    Ok((keys, scopes))
-}
