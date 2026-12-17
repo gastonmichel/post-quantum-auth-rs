@@ -317,19 +317,27 @@ async fn write_codes(
     codes: &[NewRecoveryCode],
 ) -> Result<(), StoreError> {
     delete_codes(transaction, user).await?;
+    let mut ids = Vec::with_capacity(codes.len());
+    let mut versions = Vec::with_capacity(codes.len());
+    let mut macs = Vec::with_capacity(codes.len());
+    let mut times = Vec::with_capacity(codes.len());
     for code in codes {
-        sqlx::query_file!(
-            "sql/two_factor/recovery_code_create.sql",
-            uuid(code.id)?,
-            uuid(user)?,
-            i64::from(code.mac.version()),
-            code.mac.as_bytes().as_slice(),
-            time(code.created_at)?,
-        )
-        .execute(&mut **transaction)
-        .await
-        .map_err(|e| store_error(&e))?;
+        ids.push(uuid(code.id)?);
+        versions.push(i64::from(code.mac.version()));
+        macs.push(code.mac.as_bytes().to_vec());
+        times.push(time(code.created_at)?);
     }
+    sqlx::query_file!(
+        "sql/two_factor/recovery_codes_create.sql",
+        uuid(user)?,
+        &ids,
+        &versions,
+        &macs,
+        &times,
+    )
+    .execute(&mut **transaction)
+    .await
+    .map_err(|e| store_error(&e))?;
     Ok(())
 }
 

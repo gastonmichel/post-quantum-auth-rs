@@ -510,6 +510,13 @@ impl crate::conformance::ConformanceStore for MemoryStore {
         ready(self.challenge(id).map(|challenge| challenge.attempts))
     }
 
+    fn recovery_code_rows(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Vec<crate::conformance::RecoveryCodeRow>> {
+        ready(two_factor::code_rows(&self.lock(), user))
+    }
+
     fn principal_kind(&self, id: PrincipalId) -> BoxFuture<'_, Option<PrincipalKind>> {
         ready(self.lock().principals.get(&id).map(|row| row.kind.clone()))
     }

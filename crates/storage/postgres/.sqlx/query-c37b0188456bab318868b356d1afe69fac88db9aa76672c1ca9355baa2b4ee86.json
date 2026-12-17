@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes the recovery codes of a user, one row for each element of the arrays (TFA-4). No\n-- code is used.\n-- Parameters: $1 the user, $2 the identifiers, $3 the key versions of the MACs, $4 the MACs,\n-- $5 the created_at times.\nINSERT INTO pqauth_recovery_codes (id, user_id, mac_key_version, mac, created_at, used_at)\nSELECT id, $1, mac_key_version, mac, created_at, NULL\nFROM unnest($2::uuid[], $3::bigint[], $4::bytea[], $5::timestamptz[])\n    AS given (id, mac_key_version, mac, created_at)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "Int8Array",
+        "ByteaArray",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c37b0188456bab318868b356d1afe69fac88db9aa76672c1ca9355baa2b4ee86"
+}
