@@ -1,0 +1,109 @@
+<!doctype html>
+<!-- The pages of the test application (OAP-7). Only the browser of the conformance suite opens
+     them. The script uses synchronous requests. Thus each page is complete when its load is
+     complete, and the suite can find the correct page from its URL. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Conformance test provider</title>
+<h1 id="title"></h1>
+<p id="error"></p>
+<form id="sign-in" style="display: none">
+  <label>Email <input id="email" type="text"></label>
+  <label>Password <input id="password" type="password"></label>
+  <button id="submit" type="submit">Sign in</button>
+</form>
+<form id="consent" style="display: none">
+  <p id="client"></p>
+  <p id="scopes"></p>
+  <button id="approve" type="submit">Approve</button>
+</form>
+<script>
+  function element(id) {
+    return document.getElementById(id);
+  }
+  function parameter(name) {
+    var found = new RegExp("[?&]" + name + "=([^&]*)").exec(location.search);
+    return found ? decodeURIComponent(found[1]) : null;
+  }
+  function call(method, path, body) {
+    var request = new XMLHttpRequest();
+    request.open(method, "/auth/v1" + path, false);
+    request.setRequestHeader("Content-Type", "application/json");
+    // A POST with no input sends the empty object (ARC-7).
+    request.send(method === "POST" ? JSON.stringify(body || {}) : null);
+    var answer = request.responseText ? JSON.parse(request.responseText) : {};
+    if (request.status !== 200) {
+      fail(answer.code || "status " + request.status);
+      return null;
+    }
+    return answer;
+  }
+  function fail(code) {
+    element("title").textContent = "The request failed";
+    element("error").textContent = code;
+  }
+  // SES-10: an unknown browser confirms the sign-in with the link of a mail. The application has
+  // the last mail at /mail.
+  function confirmed(answer) {
+    if (!answer || answer.status !== "challenge_required") {
+      return answer;
+    }
+    var link = null;
+    for (var i = 0; i < 200 && !link; i++) {
+      var mail = new XMLHttpRequest();
+      mail.open("GET", "/mail", false);
+      mail.send(null);
+      link = JSON.parse(mail.responseText);
+    }
+    if (!link) {
+      fail("no mail");
+      return null;
+    }
+    var input = { method: "device_confirmation", token: link.split("&token=")[1] };
+    return call("POST", "/challenges/" + answer.challenge.id + "/verify", input);
+  }
+  var id = parameter("request_id");
+  var route = "/oauth/requests/" + id;
+  function go(answer) {
+    if (!answer) {
+      return;
+    }
+    if (answer.status === "redirect") {
+      location.href = answer.redirect_to;
+    } else if (answer.status === "sign_in_required") {
+      location.href = "/sign-in?request_id=" + id;
+    } else if (answer.status === "consent_required") {
+      location.href = "/consent?request_id=" + id;
+    } else {
+      fail("status " + answer.status);
+    }
+  }
+  if (parameter("error")) {
+    fail(parameter("error"));
+  } else if (location.pathname === "/sign-in") {
+    element("title").textContent = "Sign in";
+    element("sign-in").style.display = "block";
+    element("sign-in").onsubmit = function () {
+      var input = { email: element("email").value, password: element("password").value };
+      if (confirmed(call("POST", "/sign-in/password", input))) {
+        go(call("POST", route + "/continue"));
+      }
+      return false;
+    };
+  } else if (location.pathname === "/consent") {
+    var request = call("GET", route);
+    if (request) {
+      element("title").textContent = "Give access";
+      element("client").textContent = request.client_name;
+      element("scopes").textContent = request.scopes.join(" ");
+      element("consent").style.display = "block";
+      element("consent").onsubmit = function () {
+        go(call("POST", route + "/decision", { approve: true }));
+        return false;
+      };
+    }
+  } else {
+    go(call("POST", route + "/continue"));
+  }
+</script>
+</html>
