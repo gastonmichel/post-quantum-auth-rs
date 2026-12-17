@@ -11,9 +11,9 @@ use pqauth_two_factor::store::{
 };
 use pqauth_types::{ChallengeId, EnrollmentId, PrincipalId, RecoveryCodeId, Timestamp, UserId};
 
-use super::ConformanceStore;
 use super::fixtures::{at, challenge_id, device, device_id, given_pending, given_user, user_id};
 use super::join::join_all;
+use super::{ConformanceStore, RecoveryCodeRow};
 
 /// A pending factor of `user`, created at `at(seconds)`, with a sealed blob of the bytes `n`.
 /// The enrollment identifier comes from `n` and the time.
@@ -394,6 +394,97 @@ pub async fn tfa_4_replace_recovery_codes_replaces_the_set_of_an_active_factor<
     );
 }
 
+/// The rows that `set` gives: each column of each code, and no `used_at` time.
+/// The rows are in the sequence of the identifiers.
+fn rows_of(set: &[NewRecoveryCode]) -> Vec<RecoveryCodeRow> {
+    let mut rows: Vec<RecoveryCodeRow> = set
+        .iter()
+        .map(|code| {
+            let mac = code.mac;
+            let bytes = *mac.as_bytes();
+            (code.id, mac.version(), bytes, code.created_at, None)
+        })
+        .collect();
+    rows.sort_unstable();
+    rows
+}
+
+/// Ten codes with two key versions. Each code has its own identifier, MAC and time.
+fn mixed_codes(first: u8) -> Vec<NewRecoveryCode> {
+    let mut set = codes(first, 10);
+    for (index, code) in (0_u8..).zip(&mut set) {
+        code.mac = Tag::new(3 + u32::from(index % 2), [first + 100 - index; 32]);
+        code.created_at = at(60 - i64::from(index));
+    }
+    set
+}
+
+/// TFA-4, STO-4: the activation, the import and the replacement store each column of each of
+/// the ten codes. The codes of one set can have different key versions and times.
+pub async fn tfa_4_each_write_of_the_codes_stores_each_column_of_each_code<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+
+    let activated = mixed_codes(1);
+    let row = pending(ada.id, 1, 0);
+    assert_eq!(store.write_pending_totp(&row).await, Ok(true));
+    let done = store.activate_totp(&row, 100, at(10), at(-600), &activated);
+    assert_eq!(done.await, Ok(true));
+    assert_eq!(case.recovery_code_rows(ada.id).await, rows_of(&activated));
+
+    let import = mixed_codes(20);
+    let done = store.import_totp(&imported(bob.id, 2), &import).await;
+    assert_eq!(done, Ok(true));
+    assert_eq!(case.recovery_code_rows(bob.id).await, rows_of(&import));
+
+    let replaced = mixed_codes(40);
+    let done = store.replace_recovery_codes(ada.id, &replaced).await;
+    assert_eq!(done, Ok(true));
+    assert_eq!(case.recovery_code_rows(ada.id).await, rows_of(&replaced));
+    assert_eq!(case.recovery_code_rows(bob.id).await, rows_of(&import));
+}
+
+/// TFA-4: an empty set is not an error. The activation, the import and the replacement then
+/// write no code, and the replacement deletes the old set. The activation and the import
+/// write the active factor.
+pub async fn tfa_4_an_empty_set_of_codes_writes_no_row<S: ConformanceStore>(case: S)
+where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+
+    let row = pending(ada.id, 1, 0);
+    assert_eq!(store.write_pending_totp(&row).await, Ok(true));
+    let done = store.activate_totp(&row, 100, at(10), at(-600), &[]).await;
+    assert_eq!(done, Ok(true));
+    let activated = StoredTotp {
+        status: TotpStatus::Active,
+        last_step: Some(100),
+        confirmed_at: Some(at(10)),
+        ..row
+    };
+    assert_eq!(store.find_totp(ada.id).await, Ok(Some(activated)));
+    assert_eq!(case.recovery_code_rows(ada.id).await, []);
+
+    let import = imported(bob.id, 2);
+    assert_eq!(store.import_totp(&import, &[]).await, Ok(true));
+    assert_eq!(store.find_totp(bob.id).await, Ok(Some(import)));
+    assert_eq!(case.recovery_code_rows(bob.id).await, []);
+
+    let set = codes(1, 3);
+    assert_eq!(store.replace_recovery_codes(ada.id, &set).await, Ok(true));
+    assert_eq!(case.recovery_code_rows(ada.id).await.len(), 3);
+    assert_eq!(store.replace_recovery_codes(ada.id, &[]).await, Ok(true));
+    assert_eq!(case.recovery_code_rows(ada.id).await, []);
+}
+
 /// TFA-4, STO-3: a set with a duplicate MAC writes no row.
 pub async fn sto_3_a_set_with_a_duplicate_code_writes_nothing<S: ConformanceStore>(case: S)
 where
@@ -431,6 +522,9 @@ where
     let results = join_all(replacements).await;
     assert!(results.iter().all(|r| *r == Ok(true)), "{results:?}");
     assert_eq!(store.count_recovery_codes(ada.id).await, Ok(10));
+    // Ten rows of different sets are not one set.
+    let rows = case.recovery_code_rows(ada.id).await;
+    assert!(sets.iter().any(|set| rows == rows_of(set)), "{rows:?}");
 }
 
 /// TFA-8: the removal deletes the factor and the codes of the user only.

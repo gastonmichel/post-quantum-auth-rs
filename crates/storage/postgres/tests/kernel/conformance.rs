@@ -4,7 +4,7 @@ use core::future::Future;
 
 use pqauth_core::ports::BoxFuture;
 use pqauth_store_postgres::PgStore;
-use pqauth_testkit::conformance::ConformanceStore;
+use pqauth_testkit::conformance::{ConformanceStore, RecoveryCodeRow};
 use pqauth_types::{ChallengeId, PrincipalId, PrincipalKind, Timestamp, UserId};
 use sqlx::PgPool;
 
@@ -125,6 +125,39 @@ impl ConformanceStore for Case {
                 .await
                 .unwrap();
             found.is_some()
+        })
+    }
+
+    fn recovery_code_rows(&self, user: UserId) -> BoxFuture<'_, Vec<RecoveryCodeRow>> {
+        type Columns = (
+            sqlx::types::Uuid,
+            i64,
+            [u8; 32],
+            time::OffsetDateTime,
+            Option<time::OffsetDateTime>,
+        );
+        let timestamp = |at: time::OffsetDateTime| {
+            let micros = i64::try_from(at.unix_timestamp_nanos() / 1_000).unwrap();
+            Timestamp::from_unix_micros(micros).unwrap()
+        };
+        Box::pin(async move {
+            let user = sqlx::types::Uuid::parse_str(&user.to_string()).unwrap();
+            let rows: Vec<Columns> = sqlx::query_as(include_str!("../sql/recovery_codes_find.sql"))
+                .bind(user)
+                .fetch_all(&self.pool)
+                .await
+                .unwrap();
+            rows.into_iter()
+                .map(|(id, version, mac, created_at, used_at)| {
+                    (
+                        id.to_string().parse().unwrap(),
+                        u32::try_from(version).unwrap(),
+                        mac,
+                        timestamp(created_at),
+                        used_at.map(timestamp),
+                    )
+                })
+                .collect()
         })
     }
 
@@ -404,6 +437,8 @@ pqauth_testkit::two_factor_conformance! { harness;
     #[test] fn tfa_4_use_recovery_code_uses_a_code_one_time;
     #[test] fn tfa_4_concurrent_uses_of_one_code_give_one_success;
     #[test] fn tfa_4_replace_recovery_codes_replaces_the_set_of_an_active_factor;
+    #[test] fn tfa_4_each_write_of_the_codes_stores_each_column_of_each_code;
+    #[test] fn tfa_4_an_empty_set_of_codes_writes_no_row;
     #[test] fn sto_3_a_set_with_a_duplicate_code_writes_nothing;
     #[test] fn tfa_4_concurrent_replacements_leave_one_set;
     #[test] fn tfa_8_delete_totp_deletes_the_factor_and_the_codes_of_the_user;

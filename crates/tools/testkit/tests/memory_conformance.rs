@@ -233,6 +233,8 @@ pqauth_testkit::two_factor_conformance! { harness;
     #[test] fn tfa_4_use_recovery_code_uses_a_code_one_time;
     #[test] fn tfa_4_concurrent_uses_of_one_code_give_one_success;
     #[test] fn tfa_4_replace_recovery_codes_replaces_the_set_of_an_active_factor;
+    #[test] fn tfa_4_each_write_of_the_codes_stores_each_column_of_each_code;
+    #[test] fn tfa_4_an_empty_set_of_codes_writes_no_row;
     #[test] fn sto_3_a_set_with_a_duplicate_code_writes_nothing;
     #[test] fn tfa_4_concurrent_replacements_leave_one_set;
     #[test] fn tfa_8_delete_totp_deletes_the_factor_and_the_codes_of_the_user;

@@ -8,6 +8,7 @@ use pqauth_two_factor::store::{NewRecoveryCode, StoredTotp, TotpStatus, TwoFacto
 use pqauth_types::{EnrollmentId, Timestamp, UserId};
 
 use super::{MemoryStore, State, deniable, deny, ready};
+use crate::conformance::RecoveryCodeRow;
 
 /// A row of the table `pqauth_recovery_codes`.
 #[derive(Debug)]
@@ -15,7 +16,16 @@ pub(super) struct RecoveryRow {
     pub(super) user_id: UserId,
     mac_version: u32,
     mac: [u8; 32],
+    created_at: Timestamp,
     used_at: Option<Timestamp>,
+}
+
+/// Gives the code rows of `user` for the conformance suite (TFA-4).
+pub(super) fn code_rows(state: &State, user: UserId) -> Vec<RecoveryCodeRow> {
+    let rows = state.recovery_codes.iter();
+    rows.filter(|(_, row)| row.user_id == user)
+        .map(|(id, row)| (*id, row.mac_version, row.mac, row.created_at, row.used_at))
+        .collect()
 }
 
 /// Replaces the codes of `user` with `codes`, or writes nothing for a duplicate MAC or
@@ -46,6 +56,7 @@ fn replace_codes(
                 user_id: user,
                 mac_version: code.mac.version(),
                 mac: *code.mac.as_bytes(),
+                created_at: code.created_at,
                 used_at: None,
             },
         );
