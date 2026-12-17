@@ -2,6 +2,7 @@
 
 pub mod allowlist;
 pub mod client;
+pub mod conformance;
 pub mod graph;
 pub mod openapi;
 pub mod postgres;

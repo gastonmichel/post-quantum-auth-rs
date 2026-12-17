@@ -1,0 +1,30 @@
+The patch of pqauth on the OpenID conformance suite (OAP-1, QA-16).
+
+The basic test plan sends a PKCE challenge in only one module. pqauth refuses each code flow
+without PKCE, because OAuth 2.1 makes PKCE mandatory (OAP-1). Without this patch, the other
+modules stop at the authorization request and examine nothing.
+
+The patch sends a challenge with S256 in the authorization request of each module, and the
+verifier in the token request. It uses the two conditions that the suite already has for its PKCE
+module. It removes no check of the suite and changes no check.
+
+--- a/src/main/java/net/openid/conformance/openid/AbstractOIDCCServerTest.java
++++ b/src/main/java/net/openid/conformance/openid/AbstractOIDCCServerTest.java
+@@ -533,6 +533,9 @@
+ 			if (formPost) {
+ 				callAndStopOnFailure(SetAuthorizationEndpointRequestResponseModeToFormPost.class);
+ 			}
++
++			// pqauth: the provider refuses a code flow without PKCE (OAP-1).
++			call(sequence(net.openid.conformance.sequence.client.SetupPkceAndAddToAuthorizationRequest.class));
+ 		}
+ 	}
+ 
+@@ -628,6 +631,7 @@
+ 
+ 	protected void createAuthorizationCodeRequest() {
+ 		callAndStopOnFailure(CreateTokenEndpointRequestForAuthorizationCodeGrant.class);
++		callAndStopOnFailure(net.openid.conformance.condition.client.AddCodeVerifierToTokenEndpointRequest.class, "RFC7636-4.5");
+ 		if (addTokenEndpointClientAuthentication != null) {
+ 			mapClientAuthKeys("token_endpoint_request_form_parameters", "token_endpoint_request_headers");
+ 			call(sequence(addTokenEndpointClientAuthentication));

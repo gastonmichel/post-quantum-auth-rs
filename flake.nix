@@ -112,6 +112,28 @@
               // workerVariables
             );
 
+          # The shell of `cargo xtask conformance` (QA-5, QA-16). Only this shell has these tools.
+          # MongoDB has the SSPL license, which is not a free license. This package set permits
+          # only MongoDB, by its name. Its package is the binary of MongoDB, thus Nix does not
+          # compile it.
+          conformancePkgs = import nixpkgs {
+            inherit system;
+            config.allowUnfreePredicate = package: nixpkgs.lib.getName package == "mongodb-ce";
+          };
+          conformanceSuite = pkgs.callPackage ./tests/conformance/suite.nix { };
+          conformanceShell = pkgs.mkShell {
+            packages = [
+              stable
+              conformancePkgs.mongodb-ce
+              pkgs.jdk21_headless
+              pkgs.nginx
+              pkgs.openssl
+              pkgs.curl
+            ];
+            # The xtask starts this file. The shell builds it one time.
+            PQAUTH_CONFORMANCE_SUITE = "${conformanceSuite}/share/fapi-test-suite.jar";
+          };
+
           postgresShells = builtins.listToAttrs (
             map (version: {
               name = "postgres${version}";
@@ -123,13 +145,15 @@
         // {
           default = shell stable defaultPostgres;
           msrv = shell msrvToolchain defaultPostgres;
+          conformance = conformanceShell;
         };
     in
     {
       devShells = forAllSystems shellsFor;
 
-      # `nix flake check` builds each development shell.
-      checks = forAllSystems shellsFor;
+      # `nix flake check` builds each development shell, but not the shell of the conformance job.
+      # That job is not a check of a pull request (QA-16), and the build of the suite is long.
+      checks = forAllSystems (system: removeAttrs (shellsFor system) [ "conformance" ]);
 
       formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt);
     };
