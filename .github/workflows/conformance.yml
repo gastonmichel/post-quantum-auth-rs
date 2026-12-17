@@ -26,27 +26,15 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
-      # TEMPORARY: this step writes a manifest of the Maven dependencies.
+      # TEMPORARY: this step shows the headers that give the checksums.
       - shell: bash
         run: |
-          out="$RUNNER_TEMP/manifest"; mkdir -p "$out"
-          nix --version | tee "$out/versions.txt"
-          nix develop -L path:.#conformance -c true > "$out/build.log" 2>&1 || true
-          tail -5 "$out/build.log"
-          got=$(sed -n 's/^.*got: *\(sha256-[^ ]*\).*$/\1/p' "$out/build.log" | head -1)
-          name=maven-deps-openid-conformance-suite-5.3.5
-          hash=${got:-sha256-Wd2ipF9Pv6Ks6CZmrguY/EShW3Ncw2gaPVY51zGLbPo=}
-          path=$(nix-store --print-fixed-path --recursive sha256 "$(nix hash to-base32 "$hash" 2>/dev/null || nix hash to-base32 --type sha256 "$hash")" "$name")
-          echo "$hash $path" | tee -a "$out/versions.txt"
-          cd "$path"
-          find . -type f -printf '%P %s %m\n' | LC_ALL=C sort > "$out/sizes.txt"
-          find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > "$out/sha256.txt"
-          find . ! -type f -printf '%P %y %m %l\n' | LC_ALL=C sort > "$out/directories.txt"
-          find . -type f ! -name '*.jar' -print0 | tar --null -czf "$out/not-jars.tar.gz" -T -
-          wc -l "$out"/*.txt
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: maven-manifest
-          path: ${{ runner.temp }}/manifest/
-          retention-days: 3
+          base=https://repo.maven.apache.org/maven2/org/jetbrains/kotlin
+          for n in 1 2 3 4 5 6; do
+            for file in kotlin-compiler-embeddable/2.2.21/kotlin-compiler-embeddable-2.2.21.jar kotlin-stdlib/2.2.21/kotlin-stdlib-2.2.21.jar; do
+              echo "== $n $file"
+              curl -s -o body -D - "$base/$file" | grep -iE '^(HTTP|x-checksum|etag|content-length|transfer|age|x-cache|cf-cache)' || true
+              sha256sum body
+            done
+          done
+          curl -sI https://maven.google.com/androidx/annotation/annotation-jvm/1.8.2/annotation-jvm-1.8.2.jar
