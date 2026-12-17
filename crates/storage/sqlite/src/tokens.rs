@@ -1,19 +1,23 @@
-//! `TokenStore` on SQLite: the signing keys (CRY-3, CRY-4, CRY-13, TOK-2, STO-3).
+//! The lists of `TokenStore` for SQLite and D1: the signing keys (CRY-3, CRY-4, CRY-13, TOK-2,
+//! STO-3, STO-18).
+//!
+//! The macro [`token_store!`](crate::token_store) makes the implementation of the trait for a
+//! store that runs lists.
 
 use pqauth_core::keys::SigningKeyState;
-use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
 use pqauth_crypto::seal::Sealed;
 use pqauth_crypto::sig::VerifyingKey;
-use pqauth_tokens::store::{PrivateKey, StoredSigningKey, TokenStore};
+#[doc(hidden)]
+pub use pqauth_tokens::store as types;
+use pqauth_tokens::store::{PrivateKey, StoredSigningKey};
 use pqauth_types::Timestamp;
 
 use crate::convert::{optional_timestamp, timestamp};
-use crate::error::store_error;
-use crate::store::SqliteStore;
+use crate::list::{List, ListStore, Query, changes_one, row, statement};
+use crate::maintenance::count_changes;
 
-/// The columns that the two list statements give.
-struct Row {
+row! { KeyRow {
     kid: String,
     public_key: Vec<u8>,
     seed_sealed: Option<Vec<u8>>,
@@ -23,10 +27,11 @@ struct Row {
     activate_at: i64,
     retire_at: Option<i64>,
     remove_at: Option<i64>,
-}
+} }
+row! { SeedsRow { seeds: i64 } }
 
 /// Gives the signing key of a row.
-fn signing_key(row: Row) -> Result<StoredSigningKey, StoreError> {
+fn signing_key(row: KeyRow) -> Result<StoredSigningKey, StoreError> {
     let private_key = match (row.seed_sealed, row.external_key_ref) {
         (Some(seed), None) => PrivateKey::Sealed(Sealed::from_bytes(&seed)),
         (None, Some(name)) => PrivateKey::External(name),
@@ -64,180 +69,243 @@ fn key_version(seed: &Sealed) -> Result<i64, StoreError> {
     Ok(i64::from(version))
 }
 
-impl TokenStore for SqliteStore {
-    fn list_live_signing_keys(&self) -> BoxFuture<'_, Result<Vec<StoredSigningKey>, StoreError>> {
-        Box::pin(async move {
-            let rows = sqlx::query_file_as!(Row, "sql/tokens/signing_keys_list_live.sql")
-                .fetch_all(&self.pool)
-                .await
-                .map_err(|e| store_error(&e))?;
-            rows.into_iter().map(signing_key).collect()
-        })
-    }
-
-    fn list_signing_keys(&self) -> BoxFuture<'_, Result<Vec<StoredSigningKey>, StoreError>> {
-        Box::pin(async move {
-            let rows = sqlx::query_file_as!(Row, "sql/tokens/signing_keys_list.sql")
-                .fetch_all(&self.pool)
-                .await
-                .map_err(|e| store_error(&e))?;
-            rows.into_iter().map(signing_key).collect()
-        })
-    }
-
-    fn insert_active_signing_key<'a>(
-        &'a self,
-        key: &'a StoredSigningKey,
-    ) -> BoxFuture<'a, Result<bool, StoreError>> {
-        Box::pin(async move {
-            let (seed, version, external) = private_columns(key)?;
-            let result = sqlx::query_file!(
-                "sql/tokens/signing_key_insert_active.sql",
-                key.kid,
-                key.public_key.as_bytes(),
-                seed,
-                version,
-                external,
-                key.created_at.unix_micros(),
-                key.activate_at.unix_micros(),
-            )
-            .execute(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(result.rows_affected() == 1)
-        })
-    }
-
-    fn insert_published_signing_key<'a>(
-        &'a self,
-        key: &'a StoredSigningKey,
-        active: &'a str,
-    ) -> BoxFuture<'a, Result<bool, StoreError>> {
-        Box::pin(async move {
-            let (seed, version, external) = private_columns(key)?;
-            let result = sqlx::query_file!(
-                "sql/tokens/signing_key_insert_published.sql",
-                key.kid,
-                key.public_key.as_bytes(),
-                seed,
-                version,
-                external,
-                key.created_at.unix_micros(),
-                key.activate_at.unix_micros(),
-                active,
-            )
-            .execute(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(result.rows_affected() == 1)
-        })
-    }
-
-    fn activate_signing_key<'a>(
-        &'a self,
-        kid: &'a str,
-        now: Timestamp,
-        remove_at: Timestamp,
-    ) -> BoxFuture<'a, Result<bool, StoreError>> {
-        Box::pin(async move {
-            // One batch (TOK-2, STO-3): stop the active key, then start the published key. A
-            // key that is not published, and an error, drop the transaction. Then no row
-            // changes, thus a crash between the two statements leaves the old active key.
-            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-            sqlx::query_file!(
-                "sql/tokens/signing_key_stop_active.sql",
-                now.unix_micros(),
-                remove_at.unix_micros(),
-                kid,
-            )
-            .execute(&mut *transaction)
-            .await
-            .map_err(|e| store_error(&e))?;
-            let result = sqlx::query_file!(
-                "sql/tokens/signing_key_activate.sql",
-                now.unix_micros(),
-                kid,
-            )
-            .execute(&mut *transaction)
-            .await;
-            let started = match result {
-                Ok(result) => result.rows_affected() == 1,
-                // A different instance made an active key after the first statement.
-                Err(sqlx::Error::Database(error)) if error.is_unique_violation() => false,
-                Err(error) => return Err(store_error(&error)),
-            };
-            if !started {
-                return Ok(false);
-            }
-            transaction.commit().await.map_err(|e| store_error(&e))?;
-            Ok(true)
-        })
-    }
-
-    fn revoke_signing_key<'a>(
-        &'a self,
-        kid: &'a str,
-        now: Timestamp,
-    ) -> BoxFuture<'a, Result<bool, StoreError>> {
-        Box::pin(async move {
-            let result = sqlx::query_file!(
-                "sql/tokens/signing_key_revoke.sql",
-                now.unix_micros(),
-                now.unix_micros(),
-                kid,
-            )
-            .execute(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(result.rows_affected() == 1)
-        })
-    }
-
-    fn retire_signing_keys(&self, now: Timestamp) -> BoxFuture<'_, Result<u64, StoreError>> {
-        Box::pin(async move {
-            let result =
-                sqlx::query_file!("sql/tokens/signing_keys_retire.sql", now.unix_micros(),)
-                    .execute(&self.pool)
-                    .await
-                    .map_err(|e| store_error(&e))?;
-            Ok(result.rows_affected())
-        })
-    }
-
-    fn reseal_signing_key<'a>(
-        &'a self,
-        kid: &'a str,
-        expected: u32,
-        seed: &'a Sealed,
-    ) -> BoxFuture<'a, Result<bool, StoreError>> {
-        Box::pin(async move {
-            let result = sqlx::query_file!(
-                "sql/tokens/signing_key_reseal.sql",
-                seed.as_bytes(),
-                key_version(seed)?,
-                kid,
-                i64::from(expected),
-            )
-            .execute(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(result.rows_affected() == 1)
-        })
-    }
-
-    fn count_signing_keys_with_key_version(
-        &self,
-        version: u32,
-    ) -> BoxFuture<'_, Result<u64, StoreError>> {
-        Box::pin(async move {
-            let seeds = sqlx::query_file_scalar!(
-                "sql/tokens/signing_keys_count_key_version.sql",
-                i64::from(version)
-            )
-            .fetch_one(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            u64::try_from(seeds).map_err(|_| StoreError::InvalidRow)
-        })
-    }
+pub async fn list_live_signing_keys(
+    store: &impl ListStore,
+) -> Result<Vec<StoredSigningKey>, StoreError> {
+    let live = statement!("sql/tokens/signing_keys_list_live.sql" => KeyRow);
+    read_keys(store, live).await
 }
+
+pub async fn list_signing_keys(
+    store: &impl ListStore,
+) -> Result<Vec<StoredSigningKey>, StoreError> {
+    let each = statement!("sql/tokens/signing_keys_list.sql" => KeyRow);
+    read_keys(store, each).await
+}
+
+async fn read_keys(
+    store: &impl ListStore,
+    keys: Query<KeyRow>,
+) -> Result<Vec<StoredSigningKey>, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(keys);
+    list.run(store, |mut results| {
+        let rows = results.all(&rows)?;
+        rows.into_iter().map(signing_key).collect()
+    })
+    .await
+}
+
+pub async fn insert_active_signing_key(
+    store: &impl ListStore,
+    key: &StoredSigningKey,
+) -> Result<bool, StoreError> {
+    let (seed, version, external) = private_columns(key)?;
+    let insert = statement!(
+        "sql/tokens/signing_key_insert_active.sql",
+        key.kid.as_str(),
+        key.public_key.as_bytes(),
+        seed,
+        version,
+        external,
+        key.created_at.unix_micros(),
+        key.activate_at.unix_micros(),
+    );
+    changes_one(store, insert).await
+}
+
+pub async fn insert_published_signing_key(
+    store: &impl ListStore,
+    key: &StoredSigningKey,
+    active: &str,
+) -> Result<bool, StoreError> {
+    let (seed, version, external) = private_columns(key)?;
+    let insert = statement!(
+        "sql/tokens/signing_key_insert_published.sql",
+        key.kid.as_str(),
+        key.public_key.as_bytes(),
+        seed,
+        version,
+        external,
+        key.created_at.unix_micros(),
+        key.activate_at.unix_micros(),
+        active,
+    );
+    changes_one(store, insert).await
+}
+
+pub async fn activate_signing_key(
+    store: &impl ListStore,
+    kid: &str,
+    now: Timestamp,
+    remove_at: Timestamp,
+) -> Result<bool, StoreError> {
+    // Stop the active key, then start the published key (TOK-2). The guard is false if `kid` is
+    // not published. If it is published, the first statement stopped each active key. No other
+    // write is between the two. Thus the unique index of the active key accepts the new one.
+    let mut list = List::default();
+    list.write(statement!(
+        "sql/tokens/signing_key_stop_active.sql",
+        now.unix_micros(),
+        remove_at.unix_micros(),
+        kid,
+    ));
+    list.write_one(
+        statement!(
+            "sql/tokens/signing_key_activate.sql",
+            now.unix_micros(),
+            kid
+        ),
+        Ok(false),
+    );
+    list.run(store, |_| Ok(true)).await
+}
+
+pub async fn revoke_signing_key(
+    store: &impl ListStore,
+    kid: &str,
+    now: Timestamp,
+) -> Result<bool, StoreError> {
+    let revoke = statement!(
+        "sql/tokens/signing_key_revoke.sql",
+        now.unix_micros(),
+        now.unix_micros(),
+        kid,
+    );
+    changes_one(store, revoke).await
+}
+
+pub async fn retire_signing_keys(
+    store: &impl ListStore,
+    now: Timestamp,
+) -> Result<u64, StoreError> {
+    let retire = statement!("sql/tokens/signing_keys_retire.sql", now.unix_micros());
+    count_changes(store, retire).await
+}
+
+pub async fn reseal_signing_key(
+    store: &impl ListStore,
+    kid: &str,
+    expected: u32,
+    seed: &Sealed,
+) -> Result<bool, StoreError> {
+    let reseal = statement!(
+        "sql/tokens/signing_key_reseal.sql",
+        seed.as_bytes(),
+        key_version(seed)?,
+        kid,
+        i64::from(expected),
+    );
+    changes_one(store, reseal).await
+}
+
+pub async fn count_signing_keys_with_key_version(
+    store: &impl ListStore,
+    version: u32,
+) -> Result<u64, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(statement!(
+        "sql/tokens/signing_keys_count_key_version.sql" => SeedsRow,
+        i64::from(version)
+    ));
+    list.run(store, |mut results| {
+        let row = results.first(&rows)?.ok_or(StoreError::InvalidRow)?;
+        u64::try_from(row.seeds).map_err(|_| StoreError::InvalidRow)
+    })
+    .await
+}
+
+/// Implements `TokenStore` for a store that implements [`ListStore`](crate::list::ListStore)
+/// (STO-2, STO-18).
+#[doc(hidden)]
+#[macro_export]
+macro_rules! token_store {
+    ($store:ty) => {
+        const _: () = {
+            use $crate::tokens as lists;
+            use $crate::tokens::reexport::{BoxFuture, Sealed, StoreError, Timestamp};
+            use $crate::tokens::types::{StoredSigningKey, TokenStore};
+
+            impl TokenStore for $store {
+                fn list_live_signing_keys(
+                    &self,
+                ) -> BoxFuture<'_, Result<Vec<StoredSigningKey>, StoreError>> {
+                    Box::pin(lists::list_live_signing_keys(self))
+                }
+
+                fn list_signing_keys(
+                    &self,
+                ) -> BoxFuture<'_, Result<Vec<StoredSigningKey>, StoreError>> {
+                    Box::pin(lists::list_signing_keys(self))
+                }
+
+                fn insert_active_signing_key<'a>(
+                    &'a self,
+                    key: &'a StoredSigningKey,
+                ) -> BoxFuture<'a, Result<bool, StoreError>> {
+                    Box::pin(lists::insert_active_signing_key(self, key))
+                }
+
+                fn insert_published_signing_key<'a>(
+                    &'a self,
+                    key: &'a StoredSigningKey,
+                    active: &'a str,
+                ) -> BoxFuture<'a, Result<bool, StoreError>> {
+                    Box::pin(lists::insert_published_signing_key(self, key, active))
+                }
+
+                fn activate_signing_key<'a>(
+                    &'a self,
+                    kid: &'a str,
+                    now: Timestamp,
+                    remove_at: Timestamp,
+                ) -> BoxFuture<'a, Result<bool, StoreError>> {
+                    Box::pin(lists::activate_signing_key(self, kid, now, remove_at))
+                }
+
+                fn revoke_signing_key<'a>(
+                    &'a self,
+                    kid: &'a str,
+                    now: Timestamp,
+                ) -> BoxFuture<'a, Result<bool, StoreError>> {
+                    Box::pin(lists::revoke_signing_key(self, kid, now))
+                }
+
+                fn retire_signing_keys(
+                    &self,
+                    now: Timestamp,
+                ) -> BoxFuture<'_, Result<u64, StoreError>> {
+                    Box::pin(lists::retire_signing_keys(self, now))
+                }
+
+                fn reseal_signing_key<'a>(
+                    &'a self,
+                    kid: &'a str,
+                    expected: u32,
+                    seed: &'a Sealed,
+                ) -> BoxFuture<'a, Result<bool, StoreError>> {
+                    Box::pin(lists::reseal_signing_key(self, kid, expected, seed))
+                }
+
+                fn count_signing_keys_with_key_version(
+                    &self,
+                    version: u32,
+                ) -> BoxFuture<'_, Result<u64, StoreError>> {
+                    Box::pin(lists::count_signing_keys_with_key_version(self, version))
+                }
+            }
+        };
+    };
+}
+
+/// The types of the signatures, for the macro `token_store!`.
+#[doc(hidden)]
+pub mod reexport {
+    pub use pqauth_core::ports::BoxFuture;
+    pub use pqauth_core::store::StoreError;
+    pub use pqauth_crypto::seal::Sealed;
+    pub use pqauth_types::Timestamp;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+token_store!(crate::SqliteStore);
