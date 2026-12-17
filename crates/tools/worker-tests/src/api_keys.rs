@@ -124,12 +124,20 @@ pub(crate) async fn call(db: D1Database, operation: &str, number: &str) -> Check
             return Ok("deleted".to_owned());
         }
         "scopes" | "delete_key" => {
-            update(KeyChanges {
+            let changes = || KeyChanges {
                 name: Some(format!("call {n}")),
                 scopes: Some(scopes(n)),
                 ..KeyChanges::default()
-            })
-            .await?
+            };
+            let found = update(changes()).await?;
+            if operation.ends_with("delete_key") {
+                // After the deletion, each call must refuse the change.
+                let found_key = async || store.find_api_key(owner, id).await.map_err(text);
+                while found != Ok(false) && found_key().await?.is_some() {}
+                equal(&found_key().await?, &None)?;
+                equal(&update(changes()).await?, &Ok(false))?;
+            }
+            found
         }
         "delete" => store.delete_api_key(owner, id).await,
         "touch" => store.touch_api_key(id, at(100 + own)?, at(40)?).await,

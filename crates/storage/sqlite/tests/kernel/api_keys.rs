@@ -161,9 +161,18 @@ fn aky_1_changes_and_a_deletion_of_a_key_at_the_same_time_leave_no_row() {
                 scopes: Some(scopes(n)),
                 ..KeyChanges::default()
             };
-            store
-                .update_api_key(owner(), key_id(50), &changes, at(10))
-                .await
+            let change = || store.update_api_key(owner(), key_id(50), &changes, at(10));
+            let found = change().await;
+            // After the deletion, each call must refuse the change.
+            let found_key = async || store.find_api_key(owner(), key_id(50)).await.unwrap();
+            if found != Ok(false) {
+                while found_key().await.is_some() {
+                    tokio::task::yield_now().await;
+                }
+            }
+            assert_eq!(found_key().await, None);
+            assert_eq!(change().await, Ok(false));
+            found
         })
         .await;
         assert_eq!(found[usize::from(MIDDLE)], Ok(true));
