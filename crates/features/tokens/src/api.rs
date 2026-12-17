@@ -6,15 +6,16 @@ use core::time::Duration;
 use pqauth_core::contracts::SigningKeys;
 use pqauth_core::feature::{FeatureId, RawInput};
 use pqauth_core::keys::SigningKeyInfo;
-use pqauth_core::operation::OperationId;
+use pqauth_core::operation::{Operation as _, OperationId};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::{Auth, AuthError, Cx, ErrorCode};
+use pqauth_jose::KeySet;
 use pqauth_types::Secret;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
-use crate::issue::{MintInput, SignInputBody};
+use crate::issue::{GetKeySet, MintInput, SignInputBody};
 use crate::support::internal;
 
 /// The operation behind [`Tokens::mint`].
@@ -186,6 +187,13 @@ pub trait SignToken {
     ///
     /// Returns `unavailable` with no tokens feature.
     fn issuer(&self) -> BoxFuture<'_, Result<String, AuthError>>;
+
+    /// Gives the key set of the server, to verify a token of a first-party feature (OAP-13).
+    ///
+    /// # Errors
+    ///
+    /// Returns `unavailable` with no tokens feature, or the error of the store.
+    fn key_set(&self) -> BoxFuture<'_, Result<KeySet, AuthError>>;
 }
 
 impl SignToken for Auth {
@@ -207,6 +215,13 @@ impl SignToken for Auth {
 
     fn issuer(&self) -> BoxFuture<'_, Result<String, AuthError>> {
         Box::pin(call(self, ISSUER, &()))
+    }
+
+    fn key_set(&self) -> BoxFuture<'_, Result<KeySet, AuthError>> {
+        Box::pin(async move {
+            let set: Value = call(self, GetKeySet::ID, &()).await?;
+            KeySet::from_json(&set.to_string()).map_err(|_| internal())
+        })
     }
 }
 

@@ -57,6 +57,8 @@ pub struct Tokens {
     pub status: u16,
     pub headers: HeaderMap,
     pub body: Value,
+    /// The text of the body.
+    pub text: Vec<u8>,
 }
 
 impl Tokens {
@@ -153,6 +155,7 @@ fn handle(service: &AuthService, mut request: Request<Buffered>) -> Tokens {
         status: response.status().as_u16(),
         headers: response.headers().clone(),
         body: serde_json::from_slice(response.body().bytes()).unwrap_or_default(),
+        text: response.body().bytes().to_vec(),
     }
 }
 

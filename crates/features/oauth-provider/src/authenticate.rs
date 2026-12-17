@@ -9,7 +9,7 @@ use pqauth_types::{OAuthClientId, Secret};
 use crate::authorize::single;
 use crate::feature::Service;
 use crate::store::{ClientAuthMethod, StoredClient};
-use crate::types::{OAuthTokenInput, Param};
+use crate::types::{OAuthTokenInput, OAuthTokenReference, Param};
 
 /// Gives the value of a parameter. A parameter that occurs two times is an error.
 pub(crate) fn value(param: Option<&Param>) -> Result<Option<&str>, AuthError> {
@@ -19,6 +19,19 @@ pub(crate) fn value(param: Option<&Param>) -> Result<Option<&str>, AuthError> {
 /// Gives the value of a parameter that must be there.
 pub(crate) fn required(param: Option<&Param>) -> Result<&str, AuthError> {
     value(param)?.ok_or_else(|| OAuthError::InvalidRequest.into())
+}
+
+impl From<&OAuthTokenReference> for OAuthTokenInput {
+    /// Gives the parameters that authenticate the client. Each endpoint of a client has the same
+    /// rules (OAP-13).
+    fn from(input: &OAuthTokenReference) -> Self {
+        Self {
+            client_id: input.client_id.clone(),
+            client_secret: input.client_secret.clone(),
+            client_assertion: input.client_assertion.clone(),
+            ..Self::default()
+        }
+    }
 }
 
 /// What a client sent to authenticate.

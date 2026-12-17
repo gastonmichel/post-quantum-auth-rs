@@ -38,6 +38,24 @@
 //! the stored session if the app data has no `web::Data<AuthService>`, because
 //! the middleware examined it.
 //!
+//! # The metadata of the OAuth provider
+//!
+//! RFC 8414 puts the metadata of an issuer with a path at the root of the host, not under the
+//! mount point. If you use the OAuth provider, also send this one path to the service (OAP-13).
+//! The last part of the path is the mount point. A scope with an empty path keeps the full path,
+//! and the guard makes sure that the scope takes no other request:
+//!
+//! ```text
+//! const METADATA: &str = "/.well-known/oauth-authorization-server/auth";
+//!
+//! let metadata = guard::fn_guard(|cx| cx.head().uri.path() == METADATA);
+//! App::new()
+//!     .service(pqauth_actix::scope("", auth.clone()).guard(metadata))
+//!     .service(pqauth_actix::scope("/auth", auth.clone()))
+//! ```
+//!
+//! # The cookies
+//!
 //! The adapter writes and parses no cookie itself. `pqauth-http` writes the
 //! `Set-Cookie` headers, and the adapter copies them (DEP-2).
 #![cfg_attr(

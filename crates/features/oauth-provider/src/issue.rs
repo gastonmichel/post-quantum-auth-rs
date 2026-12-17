@@ -146,6 +146,7 @@ pub(crate) async fn access_token(
             digest: token::digest(&secret),
             resource_id: data.resource.map(|resource| resource.id),
             scopes: data.scopes.to_vec(),
+            created_at: now,
             expires_at: after(now, lifetime)?,
         }),
     })

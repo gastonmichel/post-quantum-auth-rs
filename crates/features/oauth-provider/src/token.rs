@@ -45,11 +45,11 @@ enum GrantKind {
 }
 
 /// What a code or a grant must still have at each use. Each other state gives `invalid_grant`.
-struct Standing {
+pub(crate) struct Standing {
     resource: Option<StoredResource>,
     session: Option<SessionWithMethods>,
     /// The scopes that the client and the resource have now.
-    scopes: Vec<String>,
+    pub(crate) scopes: Vec<String>,
     /// `true` if the user must have a consent.
     consent: bool,
 }
@@ -66,11 +66,11 @@ impl Standing {
 }
 
 /// The values of a code or of a grant that [`Service::standing`] examines.
-struct Held<'a> {
-    user: UserId,
-    session: Option<SessionId>,
-    resource: Option<OAuthResourceId>,
-    scopes: &'a [String],
+pub(crate) struct Held<'a> {
+    pub(crate) user: UserId,
+    pub(crate) session: Option<SessionId>,
+    pub(crate) resource: Option<OAuthResourceId>,
+    pub(crate) scopes: &'a [String],
 }
 
 impl Service {
@@ -180,6 +180,7 @@ impl Service {
                 .map_err(|_| internal())?;
             let row = NewRefreshToken {
                 digest: token::digest(&secret),
+                created_at: now,
                 expires_at: refresh_expiry(&grant, Some(session), now)?,
             };
             Some((secret, row))
@@ -279,6 +280,7 @@ impl Service {
         let id_token = id_token(cx, &data, &scopes).await?;
         let next = NewRefreshToken {
             digest: token::digest(&successor),
+            created_at: now,
             expires_at: refresh_expiry(&grant, standing.session.as_ref(), now)?,
         };
         let written = self.store.refresh_grant(Refresh {
@@ -356,7 +358,7 @@ impl Service {
 
     /// Makes sure that the user, the session, the resource, the scopes and the consent of a code
     /// or of a grant are still valid (OAP-12).
-    async fn standing(
+    pub(crate) async fn standing(
         &self,
         cx: &Cx<'_>,
         client: &StoredClient,

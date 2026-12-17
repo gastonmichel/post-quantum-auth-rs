@@ -5,18 +5,20 @@ use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
 use pqauth_core::maintenance::MaintenanceStore as _;
 use pqauth_core::session::SessionStore as _;
 use pqauth_core::store::StoreError;
-use pqauth_core::user::{TableRows, UserStore as _};
+use pqauth_core::user::{ProfileUpdate, TableRows, User, UserStore as _};
 use pqauth_oauth_provider::store::{
     ConsentPolicy, Exchange, LiveAccessToken, NewAccessToken, NewRefreshToken, OAuthProviderStore,
     Parents, Refresh, RefreshStep, StoredClient, StoredGrant, StoredRefreshToken, StoredResource,
-    TokenGrant,
+    TokenGrant, UserProfile,
 };
-use pqauth_types::{ChallengeId, OAuthGrantId, OAuthResourceId, PrincipalId, SessionId, UserId};
+use pqauth_types::{
+    ChallengeId, Email, OAuthGrantId, OAuthResourceId, PrincipalId, SessionId, UserId,
+};
 
 use super::ConformanceStore;
 use super::fixtures::{
     at, challenge, challenge_id, digest, given_session, given_user, pending, read_challenge,
-    session_id,
+    session_id, user_id,
 };
 use super::join::join_all;
 use super::oauth_authorization::{Approving, DONE, given_request};
@@ -44,6 +46,7 @@ fn code_id(n: u8) -> ChallengeId {
 fn refresh_token(n: u8, expires_at: i64) -> NewRefreshToken {
     NewRefreshToken {
         digest: digest(n),
+        created_at: at(60),
         expires_at: at(expires_at),
     }
 }
@@ -53,6 +56,7 @@ fn access_token(n: u8, resource_id: Option<OAuthResourceId>) -> NewAccessToken {
         digest: digest(n),
         resource_id,
         scopes: texts(&["Project", "email"]),
+        created_at: at(60),
         expires_at: at(400),
     }
 }
@@ -194,6 +198,7 @@ async fn access_of<S: OAuthProviderStore>(store: &S, n: u8, now: i64) -> Option<
 /// A refresh token that no client used.
 fn unused(expires_at: i64) -> StoredRefreshToken {
     StoredRefreshToken {
+        created_at: at(60),
         expires_at: at(expires_at),
         used_at: None,
         repeated_at: None,
@@ -219,6 +224,7 @@ where
         client_id: full.client_id,
         resource_id: full.resource_id,
         scopes: texts(&["Project", "email"]),
+        created_at: at(60),
         expires_at: at(400),
         grant: Some(TokenGrant {
             id: full.id,
@@ -500,6 +506,7 @@ where
     };
     assert_eq!(store.refresh_grant(refresh).await, Ok(true));
     let used = StoredRefreshToken {
+        created_at: at(60),
         expires_at: at(500),
         used_at: Some(at(70)),
         repeated_at: None,
@@ -804,6 +811,7 @@ where
         client_id: client.id,
         resource_id: Some(resource.id),
         scopes: token.scopes.clone(),
+        created_at: at(60),
         expires_at: at(400),
         grant: None,
     };
@@ -842,6 +850,152 @@ pub async fn oap_12_create_client_token_without_a_row_examines_the_parents<S: Co
     assert_eq!(send(&client, resource).await, Ok(true));
     assert_eq!(store.delete_resource(resource.id).await, Ok(true));
     assert_eq!(send(&client, resource).await, Ok(false));
+}
+
+/// OAP-13: introspection gives the time at which the server made each token.
+pub async fn oap_13_each_token_keeps_the_time_of_its_creation<S: ConformanceStore>(case: S)
+where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let rows = Rows::given(store).await;
+    let grant = rows.given_grant(store, 1, 11, 12).await;
+    let refresh = Refresh {
+        parents: rows.parents(),
+        grant: &grant,
+        token: &digest(11),
+        step: USE,
+        successor: &NewRefreshToken {
+            created_at: at(70),
+            ..refresh_token(13, 550)
+        },
+        access: Some(&NewAccessToken {
+            created_at: at(71),
+            ..access_token(14, None)
+        }),
+        now: at(70),
+    };
+    assert_eq!(store.refresh_grant(refresh).await, Ok(true));
+    assert_eq!(state_of(store, 11).await.unwrap().created_at, at(60));
+    assert_eq!(state_of(store, 13).await.unwrap().created_at, at(70));
+    assert_eq!(access_of(store, 12, 72).await.unwrap().created_at, at(60));
+    assert_eq!(access_of(store, 14, 72).await.unwrap().created_at, at(71));
+}
+
+/// OAP-13, ARC-6: one statement deletes a token of the client, and it gives `true` one time. The
+/// grant and its other tokens stay.
+pub async fn oap_13_delete_access_token_deletes_one_token_of_the_client<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let rows = Rows::given(store).await;
+    rows.given_grant(store, 1, 11, 12).await;
+    rows.given_grant(store, 2, 21, 22).await;
+    let other = given_client(store, 2, &[]).await.id;
+    let client = rows.client.id;
+    assert_eq!(
+        store.delete_access_token(&digest(12), other).await,
+        Ok(false)
+    );
+    assert!(access_of(store, 12, 61).await.is_some());
+    assert_eq!(
+        store.delete_access_token(&digest(99), client).await,
+        Ok(false)
+    );
+    let token = digest(12);
+    let sends = (0..4).map(|_| store.delete_access_token(&token, client));
+    let results = join_all(sends.collect()).await;
+    let won = results.iter().filter(|done| **done == Ok(true)).count();
+    assert_eq!(won, 1, "{results:?}");
+    assert_eq!(access_of(store, 12, 61).await, None);
+    assert_eq!(grant_of(store, 11).await.unwrap().revoked_at, None);
+    assert_eq!(state_of(store, 11).await, Some(unused(500)));
+    assert!(access_of(store, 22, 61).await.is_some());
+}
+
+/// OAP-13, STO-19: the profile has the columns of a user that is not deleted, also a column with
+/// no value.
+pub async fn oap_13_find_user_profile_gives_the_columns_of_a_live_user<S: ConformanceStore>(case: S)
+where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let bare = User {
+        id: user_id(1),
+        email: None,
+        email_verified_at: None,
+        name: None,
+    };
+    let full = User {
+        id: user_id(2),
+        email: Some(Email::new("Ada@example.com")),
+        email_verified_at: Some(at(1)),
+        name: Some(String::from("Ada")),
+    };
+    store.create_user(&bare, at(3)).await.unwrap();
+    store.create_user(&full, at(4)).await.unwrap();
+    let image = "https://example.com/ada.png";
+    case.set_user_image(full.id, image).await;
+    let found = OAuthProviderStore::find_user_profile(store, bare.id).await;
+    let expected = UserProfile {
+        email: None,
+        email_verified: false,
+        name: None,
+        image_url: None,
+        updated_at: at(3),
+    };
+    assert_eq!(found, Ok(Some(expected)));
+    let found = OAuthProviderStore::find_user_profile(store, full.id).await;
+    let expected = UserProfile {
+        email: full.email.clone(),
+        email_verified: true,
+        name: full.name.clone(),
+        image_url: Some(image.to_owned()),
+        updated_at: at(4),
+    };
+    assert_eq!(found, Ok(Some(expected)));
+    case.mark_user_deleted(full.id, at(5)).await;
+    assert_eq!(
+        OAuthProviderStore::find_user_profile(store, full.id).await,
+        Ok(None)
+    );
+    assert_eq!(
+        OAuthProviderStore::find_user_profile(store, user_id(9)).await,
+        Ok(None)
+    );
+}
+
+/// OAP-13, API-9: a change of the profile by the user also gives the new `updated_at`.
+pub async fn oap_13_a_change_of_the_profile_gives_the_time_of_the_change<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await.id;
+    let profile = async || {
+        let found = OAuthProviderStore::find_user_profile(store, ada).await;
+        found.unwrap().unwrap()
+    };
+    let before = profile().await;
+    let image = "https://example.com/ada.png";
+    let update = ProfileUpdate {
+        name: Some(Some("Ada")),
+        image_url: Some(Some(image)),
+    };
+    store.change_user_profile(ada, update, at(7)).await.unwrap();
+    let expected = UserProfile {
+        name: Some(String::from("Ada")),
+        image_url: Some(image.to_owned()),
+        updated_at: at(7),
+        ..before
+    };
+    assert_eq!(profile().await, expected);
+    // The same values change no field. Thus the time stays.
+    store.change_user_profile(ada, update, at(8)).await.unwrap();
+    assert_eq!(profile().await, expected);
 }
 
 /// OAP-12: an access token stops at its expiry, at the end of its session, and with its grant.

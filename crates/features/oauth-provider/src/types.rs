@@ -645,7 +645,7 @@ described! {
     /// The parameters of `POST /oauth2/token` (OAP-12). The server ignores each other parameter.
     ///
     /// The `Debug` form shows no value (POL-8).
-    #[derive(Debug, Clone, Deserialize)]
+    #[derive(Debug, Clone, Default, Deserialize)]
     pub struct OAuthTokenInput {
         /// `authorization_code`, `refresh_token` or `client_credentials`.
         #[serde(default)]
@@ -743,5 +743,174 @@ impl fmt::Debug for OAuthTokenOutput {
             .field("expires_in", &self.expires_in)
             .field("scope", &self.scope)
             .finish_non_exhaustive()
+    }
+}
+
+described! {
+    /// The form of `POST /oauth2/userinfo` (OAP-13). The server ignores each other parameter.
+    ///
+    /// The `Debug` form shows no value (POL-8).
+    #[derive(Debug, Clone, Default, Deserialize)]
+    pub struct OAuthUserInfoInput {
+        /// The access token, if the header `Authorization: Bearer` does not have it.
+        #[serde(default)]
+        pub access_token: Option<Param>,
+    }
+}
+
+described! {
+    /// The claims of the user of an access token (OAP-13).
+    #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct OAuthUserInfoOutput {
+        /// The identifier of the user for the client. It is the same as in the ID token.
+        pub sub: String,
+        /// The display name. The scope `profile` gives it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub name: Option<String>,
+        /// The URL of the picture. The scope `profile` gives it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub picture: Option<String>,
+        /// The time of the last change of the user, in Unix seconds. The scope `profile` gives it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub updated_at: Option<u64>,
+        /// The email address. The scope `email` gives it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub email: Option<String>,
+        /// `true` if the address is verified. It has a value only with `email`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub email_verified: Option<bool>,
+    }
+}
+
+/// The `Debug` form does not show the data of the user (POL-8).
+impl fmt::Debug for OAuthUserInfoOutput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OAuthUserInfoOutput")
+            .finish_non_exhaustive()
+    }
+}
+
+described! {
+    /// The parameters of `POST /oauth2/introspect` and of `POST /oauth2/revoke` (OAP-13). The
+    /// server ignores each other parameter, also `token_type_hint`.
+    ///
+    /// The `Debug` form shows no value (POL-8).
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct OAuthTokenReference {
+        /// The token.
+        #[serde(default)]
+        pub token: Option<Param>,
+        /// The identifier of the client, if the header `Authorization: Basic` does not have it.
+        #[serde(default)]
+        pub client_id: Option<Param>,
+        /// The secret of a client with the method `client_secret_post`.
+        #[serde(default)]
+        pub client_secret: Option<Param>,
+        /// The server does not support this method (OAP-4).
+        #[serde(default)]
+        pub client_assertion: Option<Param>,
+    }
+}
+
+described! {
+    /// The answer of `POST /oauth2/introspect` (RFC 7662, OAP-13). An answer with
+    /// `active: false` has no other field.
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct OAuthIntrospectionOutput {
+        /// `true` if the token operates now and the client can see it.
+        pub active: bool,
+        /// The scopes of the token, with a space between them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub scope: Option<String>,
+        /// The client of the token.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub client_id: Option<String>,
+        /// The value is `Bearer`. A refresh token has no value.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub token_type: Option<String>,
+        /// The identifier of the user for the client of the token, or the identifier of the
+        /// client for its own token.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub sub: Option<String>,
+        /// The identifier of the resource, or the issuer. A refresh token has no value.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub aud: Option<String>,
+        /// The issuer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub iss: Option<String>,
+        /// The time of the creation of the token, in Unix seconds.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub iat: Option<u64>,
+        /// The time at which the token stops, in Unix seconds.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub exp: Option<u64>,
+    }
+}
+
+described! {
+    /// The answer of `POST /oauth2/revoke`: an empty object (RFC 7009, OAP-13).
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct OAuthRevocationOutput {}
+}
+
+described! {
+    /// The end of the path of the metadata at the root of the host (RFC 8414, OAP-13).
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct OAuthMetadataInput {
+        /// The path of the issuer, with no slash at its start.
+        pub issuer: String,
+    }
+}
+
+described! {
+    /// The metadata of the server (RFC 8414, `OpenID` Connect Discovery 1.0, OAP-13).
+    // Each flag is a member of the standard.
+    #[allow(clippy::struct_excessive_bools)]
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct OAuthMetadataOutput {
+        /// The issuer: the base URL and the mount point.
+        pub issuer: String,
+        /// The URL of the authorization endpoint.
+        pub authorization_endpoint: String,
+        /// The URL of the token endpoint.
+        pub token_endpoint: String,
+        /// The URL of the userinfo endpoint.
+        pub userinfo_endpoint: String,
+        /// The URL of the key set.
+        pub jwks_uri: String,
+        /// The URL of the introspection endpoint.
+        pub introspection_endpoint: String,
+        /// The URL of the revocation endpoint.
+        pub revocation_endpoint: String,
+        /// The values of `response_type`.
+        pub response_types_supported: Vec<String>,
+        /// The values of `response_mode`.
+        pub response_modes_supported: Vec<String>,
+        /// The grants of the token endpoint.
+        pub grant_types_supported: Vec<String>,
+        /// The methods of PKCE.
+        pub code_challenge_methods_supported: Vec<String>,
+        /// The subject types. `pairwise` is only there with a `subject_key_version`.
+        pub subject_types_supported: Vec<String>,
+        /// The algorithms of the ID token.
+        pub id_token_signing_alg_values_supported: Vec<String>,
+        /// The client authentication of the token endpoint.
+        pub token_endpoint_auth_methods_supported: Vec<String>,
+        /// The client authentication of the introspection endpoint.
+        pub introspection_endpoint_auth_methods_supported: Vec<String>,
+        /// The client authentication of the revocation endpoint.
+        pub revocation_endpoint_auth_methods_supported: Vec<String>,
+        /// The scopes of the provider. The scopes of a resource are not here.
+        pub scopes_supported: Vec<String>,
+        /// The claims of the ID token and of userinfo.
+        pub claims_supported: Vec<String>,
+        /// `true`: the authorization response has `iss` (RFC 9207).
+        pub authorization_response_iss_parameter_supported: bool,
+        /// `false`: the server ignores the parameter `claims`.
+        pub claims_parameter_supported: bool,
+        /// `false`: the server refuses the parameter `request`.
+        pub request_parameter_supported: bool,
+        /// `false`: the server refuses the parameter `request_uri`.
+        pub request_uri_parameter_supported: bool,
     }
 }

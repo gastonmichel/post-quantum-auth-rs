@@ -9,7 +9,7 @@ use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_oauth_provider::store::{
     Approval, Approved, AuthorizationCode, AuthorizationRequest, Exchange, ListedConsent,
     LiveAccessToken, NewAccessToken, OAuthProviderStore, Refresh, StoredClient, StoredConsent,
-    StoredGrant, StoredRefreshToken, StoredResource, Written,
+    StoredGrant, StoredRefreshToken, StoredResource, UserProfile, Written,
 };
 use pqauth_testkit::MemoryStore;
 use pqauth_types::{
@@ -225,6 +225,18 @@ impl OAuthProviderStore for Racing {
         now: Timestamp,
     ) -> Stored<'a, Option<LiveAccessToken>> {
         self.store.find_access_token(digest, now)
+    }
+
+    fn find_user_profile(&self, user: UserId) -> Stored<'_, Option<UserProfile>> {
+        self.store.find_user_profile(user)
+    }
+
+    fn delete_access_token<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        client: OAuthClientId,
+    ) -> Stored<'a, bool> {
+        self.write(|store| store.delete_access_token(digest, client))
     }
 
     fn revoke_grant(&self, id: OAuthGrantId, now: Timestamp) -> Stored<'_, bool> {

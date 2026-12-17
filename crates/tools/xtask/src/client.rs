@@ -78,6 +78,12 @@ const RESERVED_NAMES: [&str; 20] = [
 /// with the name `then`. The client has its own function `onResult`.
 const RESERVED_MEMBERS: [&str; 2] = ["onResult", "then"];
 
+/// The security scheme of the operations that take the OAuth access token (OAP-13).
+const OAUTH_ACCESS_TOKEN: &str = "oauth_access_token";
+
+/// The start of the path of each discovery document.
+const WELL_KNOWN: &str = "/.well-known/";
+
 /// The field that selects the transport of the session token (API-4). The client sets it.
 const TOKEN_TRANSPORT: &str = "token_transport";
 
@@ -315,8 +321,9 @@ impl<'a> Generator<'a> {
         Ok(calls.into_values().collect())
     }
 
-    /// Reads one operation. Gives `None` for an operation that answers with a redirect or takes
-    /// a form. A browser or a standard OAuth library uses those operations.
+    /// Reads one operation. Gives `None` for an operation that answers with a redirect, takes a
+    /// form, takes the OAuth access token or has a path that starts with `/.well-known/`. A
+    /// browser or a standard OAuth library uses those operations.
     fn call(
         &self,
         id: &str,
@@ -326,7 +333,14 @@ impl<'a> Generator<'a> {
     ) -> Result<Option<Call>, String> {
         let responses = operation["responses"].as_object().ok_or("no responses")?;
         let body = operation.get("requestBody").map(content).transpose()?;
-        if responses.contains_key("303")
+        let takes_access_token = operation["security"].as_array().is_some_and(|schemes| {
+            schemes
+                .iter()
+                .any(|scheme| scheme.get(OAUTH_ACCESS_TOKEN).is_some())
+        });
+        if takes_access_token
+            || path.starts_with(WELL_KNOWN)
+            || responses.contains_key("303")
             || body.is_some_and(|(media_type, _)| media_type == "application/x-www-form-urlencoded")
         {
             return Ok(None);

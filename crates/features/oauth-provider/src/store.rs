@@ -42,7 +42,7 @@ pub use crate::flow::{
 };
 pub use crate::grants::{
     Exchange, LiveAccessToken, NewAccessToken, NewRefreshToken, Parents, Refresh, RefreshStep,
-    StoredGrant, StoredRefreshToken, TokenGrant,
+    StoredGrant, StoredRefreshToken, TokenGrant, UserProfile,
 };
 
 /// Defines an enum with one text for each value. The database and the API use the same text.
@@ -541,6 +541,20 @@ pub trait OAuthProviderStore: MaybeSend + MaybeSync {
         digest: &'a TokenDigest,
         now: Timestamp,
     ) -> BoxFuture<'a, Result<Option<LiveAccessToken>, StoreError>>;
+
+    /// Finds the profile of a user that is not deleted. One statement (OAP-13, STO-19).
+    fn find_user_profile(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<Option<UserProfile>, StoreError>>;
+
+    /// Deletes an opaque access token of `client`. One statement (OAP-13). The grant and its other
+    /// tokens stay. Gives `false` if the token does not exist or is of a different client.
+    fn delete_access_token<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        client: OAuthClientId,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
 
     /// Revokes a grant. One statement (OAP-12). Gives `false` if it is gone or revoked.
     fn revoke_grant(

@@ -8,14 +8,7 @@
 # can only get smaller. When you add a route, remove its line.
 
 # The other endpoints of the OAuth provider (OAP-5, OAP-7, OAP-9, OAP-12).
-GET /.well-known/openid-configuration not yet implemented: issue 43
-GET /.well-known/oauth-authorization-server not yet implemented: issue 43
-GET /.well-known/oauth-authorization-server/auth not yet implemented: issue 43
 GET /.well-known/oauth-protected-resource not yet implemented: issue 43
-GET /oauth2/userinfo not yet implemented: issue 43
-POST /oauth2/userinfo not yet implemented: issue 43
-POST /oauth2/introspect not yet implemented: issue 43
-POST /oauth2/revoke not yet implemented: issue 43
 GET /oauth2/end-session not yet implemented: issue 43
 POST /oauth2/end-session not yet implemented: issue 43
 GET /v1/oauth/logout-requests/{id} not yet implemented: issue 43

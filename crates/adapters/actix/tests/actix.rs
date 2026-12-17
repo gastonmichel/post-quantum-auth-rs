@@ -16,12 +16,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use actix_web::dev::Service as _;
 use actix_web::test::{self, TestRequest};
-use actix_web::{App, HttpMessage as _, web};
+use actix_web::{App, HttpMessage as _, guard, web};
 use pqauth_core::contracts::{Bearer, Contracts, CredentialResolver, KeyOwner};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
-use pqauth_core::operation::OperationId;
+use pqauth_core::operation::{Effects, Operation, OperationId};
 use pqauth_core::ports::BoxFuture;
-use pqauth_core::route::Route;
+use pqauth_core::route::{InputSource, OperationDoc, RateClass, Requirement, Route};
 use pqauth_core::session::{
     ResolvedSession, Session as SessionRow, SessionRows, SessionStore as _,
 };
@@ -1061,4 +1061,82 @@ fn cry_5_adp_4_the_client_gets_the_session_cookie_and_the_debug_form_does_not_sh
     let text = format!("{:?}", response.headers());
     assert!(text.contains("set-cookie"), "{text}");
     assert!(!text.contains(TOKEN), "{text}");
+}
+
+/// A feature with the metadata route at the root of the host (OAP-13).
+struct Metadata;
+
+const METADATA: &str = "/.well-known/oauth-authorization-server/auth";
+
+impl Operation for Metadata {
+    const ID: OperationId = OperationId::new("test.metadata");
+    type Input = ();
+    type Output = ();
+}
+
+impl Feature for Metadata {
+    fn id(&self) -> FeatureId {
+        FeatureId::OAuthProvider
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        static ROUTES: [Route; 1] = [Route {
+            method: pqauth_core::route::Method::Get,
+            path: "/.well-known/oauth-authorization-server/{*issuer}",
+            operation: Metadata::ID,
+            input: InputSource::Path,
+            requires: Requirement::Anonymous,
+            rate_class: RateClass::Default,
+            browser_only: false,
+            describe: || OperationDoc::of::<Metadata>("A test route.", &[]),
+        }];
+        &ROUTES
+    }
+
+    fn contracts(&self, _reg: &mut Contracts) {}
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        let body = input.body.to_vec();
+        Box::pin(async {
+            Ok(RawReply {
+                body,
+                effects: Effects::default(),
+            })
+        })
+    }
+}
+
+/// The service of [`Metadata`], with no mount point.
+fn metadata_service() -> AuthService {
+    let builder = pqauth_testkit::builder(&TestPorts::new()).unwrap();
+    let auth = builder.feature(Metadata).build().unwrap();
+    AuthService::builder(auth)
+        .client_address(ClientAddressSource::Socket)
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn oap_13_adp_4_the_application_sends_the_metadata_path_at_the_root_to_the_service() {
+    let service = metadata_service();
+    let app = || {
+        let root = guard::fn_guard(|cx| cx.head().uri.path() == METADATA);
+        App::new()
+            .service(pqauth_actix::scope("", service.clone()).guard(root))
+            .service(pqauth_actix::scope("/auth", service.clone()))
+            .route("/api/me", web::get().to(|| async { "me" }))
+    };
+    let (status, _, body) = send!(app(), request(METADATA));
+    assert_eq!(status, 200);
+    assert_eq!(body, b"{\"issuer\":\"auth\"}");
+    // The scope does not take a different path.
+    let (status, _, body) = send!(app(), request("/api/me"));
+    assert_eq!((status, body), (200, b"me".to_vec()));
+    let (status, _, body) = send!(app(), request("/auth/v1/devices"));
+    assert_eq!((status, code(&body).as_str()), (401, "unauthenticated"));
 }

@@ -467,6 +467,38 @@ fn api_11_the_client_has_no_operation_that_redirects_or_takes_a_form() {
 }
 
 #[test]
+fn api_11_the_client_has_no_operation_that_takes_the_oauth_access_token() {
+    let mut only = plain("test.claims");
+    only["security"] = json!([{ "oauth_access_token": [] }]);
+    let mut optional = plain("test.optional");
+    optional["security"] = json!([{}, { "oauth_access_token": [] }]);
+    let mut session = plain("test.session");
+    session["security"] = json!([{ "session_cookie": [] }, { "bearer": [] }]);
+    let doc = document(&[
+        ("/oauth2/claims", "get", only),
+        ("/oauth2/optional", "get", optional),
+        ("/v1/session", "get", session),
+    ]);
+    let text = render(&doc, &[]).unwrap();
+    assert_has(&text, "test.session");
+    assert!(!text.contains("test.claims"), "{text}");
+    assert!(!text.contains("test.optional"), "{text}");
+}
+
+#[test]
+fn api_11_the_client_has_no_operation_below_the_well_known_path() {
+    let doc = document(&[
+        ("/.well-known/keys.json", "get", plain("test.discovery")),
+        ("/v1/keys", "get", plain("test.keys")),
+        ("/v1/.well-known/item", "get", plain("test.item")),
+    ]);
+    let text = render(&doc, &[]).unwrap();
+    assert_has(&text, "test.keys");
+    assert_has(&text, "test.item");
+    assert!(!text.contains("test.discovery"), "{text}");
+}
+
+#[test]
 fn api_11_an_operation_that_the_generator_does_not_know_is_an_error() {
     let header =
         json!([{ "name": "h", "in": "header", "required": true, "schema": { "type": "string" } }]);
@@ -684,7 +716,15 @@ fn api_11_the_committed_client_has_each_operation_but_not_the_redirects_and_the_
             "oauth_client.form_callback",
             "oauth_provider.authorize",
             "oauth_provider.authorize_form",
+            "oauth_provider.introspect",
+            "oauth_provider.openid_configuration",
+            "oauth_provider.revoke",
+            "oauth_provider.root_server_metadata",
+            "oauth_provider.server_metadata",
             "oauth_provider.token",
+            "oauth_provider.userinfo",
+            "oauth_provider.userinfo_form",
+            "tokens.well_known_jwks",
         ]
     );
 }
@@ -727,7 +767,7 @@ fn api_11_an_operation_that_can_end_or_change_the_session_tells_the_session_stor
 /// Before you add an operation here, examine the code of the server. The operation must not end
 /// the session of the caller. It must not change the user, the session or the preferred
 /// organization in that answer. If it can do this, add it to `xtask::client::CHANGES_SESSION`.
-const KEEPS_SESSION: [&str; 95] = [
+const KEEPS_SESSION: [&str; 94] = [
     "admin.ban_user",
     "admin.count_users",
     "admin.create_user",
@@ -815,7 +855,6 @@ const KEEPS_SESSION: [&str; 95] = [
     "passwordless.start_handoff",
     "tokens.create",
     "tokens.jwks",
-    "tokens.well_known_jwks",
     "two_factor.clear_trusted_device",
     "two_factor.confirm_totp",
     "two_factor.delete_totp",
