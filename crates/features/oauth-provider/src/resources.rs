@@ -114,6 +114,51 @@ impl Service {
         Err(busy())
     }
 
+    /// Creates the resource of the application, or gives the resource with the same identifier the
+    /// values of `input` (OAP-15).
+    ///
+    /// A different instance can do the same at the same time. Thus the function reads the resource
+    /// again after such a change. Only the instance that writes emits an event.
+    pub(crate) async fn declare_resource(
+        &self,
+        cx: &Cx<'_>,
+        input: CreateResourceInput,
+    ) -> Result<ResourceOutput, AuthError> {
+        let identifier = &input.identifier;
+        // The creation gives the error of such an identifier. The database does not accept each text.
+        let can_exist =
+            examine_identifier(identifier).is_ok() && *identifier != cx.auth().issuer().await?;
+        for _ in 0..ATTEMPTS {
+            let found = if can_exist {
+                self.store.find_resource_by_identifier(identifier).await?
+            } else {
+                None
+            };
+            let (result, retry) = if let Some(found) = found {
+                let values = ChangeResourceInput {
+                    id: found.id.to_string(),
+                    identifier: Given(None),
+                    name: Given(Some(input.name.clone())),
+                    scopes: Given(Some(input.scopes.clone())),
+                    token_format: Given(input.token_format.clone()),
+                    token_lifetime: input.token_lifetime.into(),
+                };
+                let result = self.change_resource(cx, values).await;
+                // A different request deleted the resource.
+                (result, ErrorCode::NotFound)
+            } else {
+                let result = self.create_resource(cx, input.clone()).await;
+                // A different request created the resource.
+                (result, ErrorCode::AlreadyExists)
+            };
+            match result {
+                Err(error) if error.code() == retry => {}
+                result => return result,
+            }
+        }
+        Err(busy())
+    }
+
     /// Deletes a resource. The cascade of the store deletes its scopes and its links.
     pub(crate) async fn delete_resource(
         &self,

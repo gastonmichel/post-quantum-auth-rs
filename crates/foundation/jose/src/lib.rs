@@ -8,6 +8,9 @@
 //! the key set that the caller gives, and it selects the key by `kid`. It
 //! never reads a key or a key location from the token. No parser panics on
 //! any input.
+//!
+//! The module [`resource`] is the helper for a resource server, for example an
+//! MCP server (OAP-15).
 #![cfg_attr(
     test,
     allow(
@@ -24,6 +27,7 @@ mod json;
 mod jwk;
 pub mod jws;
 mod jwt;
+pub mod resource;
 #[cfg(test)]
 mod test_support;
 
@@ -31,3 +35,5 @@ pub use alg::Alg;
 pub use error::JoseError;
 pub use jwk::{KeySet, PublicJwk};
 pub use jwt::{Claims, DEFAULT_CLOCK_SKEW, MAX_CLOCK_SKEW, Verifier, VerifierBuilder};
+/// The clock port. A resource server implements it, thus it uses only this crate.
+pub use pqauth_rt::Clock;

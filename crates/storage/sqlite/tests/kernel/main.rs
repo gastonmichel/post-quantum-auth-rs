@@ -14,7 +14,6 @@ mod admin_conformance;
 // feature on. The scenarios also run only with the feature (STO-2).
 mod conformance;
 mod counter_conformance;
-#[cfg(feature = "two-factor")]
 mod lists;
 mod migrations;
 // The scenarios of the passwordless feature run only with that feature (STO-2).
@@ -28,6 +27,7 @@ mod organizations_conformance;
 mod passwordless_scenarios;
 mod profile;
 mod purge;
+mod races;
 #[cfg(feature = "credentials")]
 mod scenarios;
 mod support;

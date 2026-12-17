@@ -8,11 +8,10 @@ use pqauth_oauth_provider::store::{LogoutConfirmed, LogoutRequest};
 use pqauth_store_sql::rules::purpose_from_text;
 use pqauth_types::{ChallengeId, SessionId, Timestamp, UserId};
 
-use crate::challenges::insert_challenge;
 use crate::convert::{count, digest, flag, id, optional_timestamp, text, timestamp};
 use crate::error::store_error;
-use crate::sessions::delete_session;
 use crate::store::SqliteStore;
+use crate::transaction::{delete_session, insert_challenge};
 
 pub(crate) async fn create(
     store: &SqliteStore,

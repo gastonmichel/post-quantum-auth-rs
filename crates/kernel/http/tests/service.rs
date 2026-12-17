@@ -159,6 +159,38 @@ fn oap_13_the_path_of_rfc_8414_operates_with_a_mount_point_at_its_start() {
 }
 
 #[test]
+fn oap_15_the_paths_of_rfc_9728_at_the_root_of_the_host_do_not_have_the_mount_point() {
+    const PATH: &str = "/.well-known/oauth-protected-resource";
+    for mount in [
+        "",
+        "/auth",
+        "/.well-known",
+        "/.well-known/oauth-protected-resource/v1",
+    ] {
+        // Each request has its own world. Thus the rate limit has no effect.
+        let get = |path: &str| {
+            let world = World::with(TestFeature { two_factor: false }, |builder| {
+                builder.mount(mount)
+            });
+            world.send(plain(Method::GET, path, ""))
+        };
+        assert_eq!(text(&get(PATH)), "{}", "{mount}");
+        // The path of the resource is not the mount point.
+        for end in ["mcp", "mcp/", "/mcp", "auth/mcp", "a%2Fb"] {
+            let response = get(&format!("{PATH}/{end}"));
+            assert_eq!(text(&response), format!(r#"{{"resource":"{end}"}}"#));
+        }
+        for end in ["/", "x", "x/mcp"] {
+            expect_problem(&get(&format!("{PATH}{end}")), 404, "not_found");
+        }
+        // Each path below the mount point has the same result as before.
+        let response = get(&format!("{mount}/v1/session"));
+        assert!(text(&response).contains("session"), "{mount}");
+        assert!(!text(&response).contains("resource"), "{mount}");
+    }
+}
+
+#[test]
 fn api_9_oap_13_the_health_route_and_the_path_of_rfc_8414_operate_together() {
     let root = "/.well-known/oauth-authorization-server";
     for mount in ["/auth", "/.well-known/oauth-authorization-server/v1"] {

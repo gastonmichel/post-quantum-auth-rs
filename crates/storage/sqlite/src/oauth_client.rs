@@ -11,13 +11,12 @@ use pqauth_oauth_client::store::{
 use pqauth_store_sql::rules::{normalized_email, purpose_from_text};
 use pqauth_types::{Email, IdentityId, Timestamp, UserId};
 
-use crate::challenges::insert_challenge;
 use crate::convert::{
     count, digest, flag, id, optional_micros, optional_timestamp, text, timestamp,
 };
 use crate::error::store_error;
 use crate::store::SqliteStore;
-use crate::users::insert_user;
+use crate::transaction::{insert_challenge, insert_user};
 
 /// Makes the identity from a row of `identity_find.sql` or of `identities_list.sql`. The two
 /// files give the same columns.
@@ -531,46 +530,4 @@ async fn write_scopes(
         .map_err(|e| store_error(&e))?;
     }
     Ok(())
-}
-
-/// Erases the sealed tokens of `user`, in the transaction of `delete_user` (OAC-6, STO-19).
-pub(crate) async fn erase_tokens(
-    transaction: &mut sqlx::Transaction<'static, sqlx::Sqlite>,
-    user: UserId,
-) -> Result<(), StoreError> {
-    sqlx::query_file!("sql/oauth_client/identities_erase_tokens.sql", text(user))
-        .execute(&mut **transaction)
-        .await
-        .map_err(|e| store_error(&e))?;
-    Ok(())
-}
-
-/// Counts the rows of `pqauth_identities`, `pqauth_identity_scopes`, `pqauth_oauth_states` and
-/// `pqauth_oauth_state_scopes` that a purge of `user` removes (STO-2, STO-19).
-pub(crate) async fn count_purge(
-    store: &SqliteStore,
-    user: UserId,
-) -> Result<(i64, i64, i64, i64), StoreError> {
-    let identities =
-        sqlx::query_file_scalar!("sql/oauth_client/identities_count_purge.sql", text(user))
-            .fetch_one(&store.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-    let scopes = sqlx::query_file_scalar!(
-        "sql/oauth_client/identity_scopes_count_purge.sql",
-        text(user)
-    )
-    .fetch_one(&store.pool)
-    .await
-    .map_err(|e| store_error(&e))?;
-    let states = sqlx::query_file_scalar!("sql/oauth_client/states_count_purge.sql", text(user))
-        .fetch_one(&store.pool)
-        .await
-        .map_err(|e| store_error(&e))?;
-    let state_scopes =
-        sqlx::query_file_scalar!("sql/oauth_client/state_scopes_count_purge.sql", text(user))
-            .fetch_one(&store.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-    Ok((identities, scopes, states, state_scopes))
 }

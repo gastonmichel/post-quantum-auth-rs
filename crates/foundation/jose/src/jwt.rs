@@ -75,6 +75,11 @@ impl Verifier {
         VerifierBuilder::default()
     }
 
+    /// Replaces the key set (OAP-15).
+    pub(crate) fn set_keys(&mut self, keys: KeySet) {
+        self.keys = keys;
+    }
+
     /// Verifies a JWT and gives its claims.
     ///
     /// # Errors
@@ -129,7 +134,10 @@ impl Verifier {
 }
 
 /// Reads an optional string claim.
-fn string_claim(payload: &Map<String, Value>, name: &str) -> Result<Option<String>, JoseError> {
+pub(crate) fn string_claim(
+    payload: &Map<String, Value>,
+    name: &str,
+) -> Result<Option<String>, JoseError> {
     match payload.get(name) {
         None => Ok(None),
         Some(Value::String(text)) => Ok(Some(text.clone())),
@@ -138,7 +146,10 @@ fn string_claim(payload: &Map<String, Value>, name: &str) -> Result<Option<Strin
 }
 
 /// Reads an optional time claim. It must be a non-negative integer.
-fn time_claim(payload: &Map<String, Value>, name: &str) -> Result<Option<u64>, JoseError> {
+pub(crate) fn time_claim(
+    payload: &Map<String, Value>,
+    name: &str,
+) -> Result<Option<u64>, JoseError> {
     match payload.get(name) {
         None => Ok(None),
         Some(value) => value.as_u64().map(Some).ok_or(JoseError::InvalidClaims),

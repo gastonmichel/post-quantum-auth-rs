@@ -22,7 +22,7 @@ const { Miniflare, Response, convertV4MiniflareOptions } = require("miniflare");
 const runTests = require("./tests.cjs");
 
 // Each test has its own database, with the number of the test.
-const DATABASES = 128;
+const DATABASES = 256;
 
 // A test that has no result after this time is a failure.
 const MILLISECONDS = 60_000;

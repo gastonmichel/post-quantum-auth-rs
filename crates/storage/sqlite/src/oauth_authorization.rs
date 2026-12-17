@@ -15,10 +15,10 @@ use pqauth_types::{
 };
 use sqlx::{SqliteConnection, SqliteExecutor};
 
-use crate::challenges::{claim, insert_challenge};
 use crate::convert::{count, digest, flag, id, optional_timestamp, text, timestamp};
 use crate::error::store_error;
 use crate::store::SqliteStore;
+use crate::transaction::{claim, insert_challenge};
 
 /// The columns of the statements that give a consent. Each row has one scope.
 struct ConsentRow {
@@ -464,21 +464,4 @@ pub(crate) async fn delete_consent(
     }
     transaction.commit().await.map_err(|e| store_error(&e))?;
     Ok(Some(consent))
-}
-
-/// Counts the codes, their scopes, the consents and their scopes that a purge of `user` removes
-/// (STO-2, STO-19).
-pub(crate) async fn count_purge(
-    store: &SqliteStore,
-    user: UserId,
-) -> Result<(i64, i64, i64, i64), StoreError> {
-    let row = sqlx::query_file!(
-        "sql/oauth_provider/authorizations_count_purge.sql",
-        text(user),
-        text(user),
-    )
-    .fetch_one(&store.pool)
-    .await
-    .map_err(|e| store_error(&e))?;
-    Ok((row.codes, row.code_scopes, row.consents, row.consent_scopes))
 }

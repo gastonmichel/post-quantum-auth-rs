@@ -4,10 +4,12 @@ use pqauth_core::ports::{BoxFuture, MaybeSend};
 use pqauth_core::store::StoreError;
 use sqlx::query::Query;
 use sqlx::sqlite::{SqliteArguments, SqliteRow};
-use sqlx::{Column as _, Row as _, Sqlite, SqliteConnection, TypeInfo as _, ValueRef as _};
+use sqlx::{
+    Column as _, Row as _, Sqlite, SqliteConnection, SqliteExecutor, TypeInfo as _, ValueRef as _,
+};
 
 use crate::error::store_error;
-use crate::list::{Columns, List, ListStore, Results, Statement, Step, Value};
+use crate::list::{Columns, List, ListStore, Results, Row, Statement, Step, Value};
 use crate::store::SqliteStore;
 
 impl ListStore for SqliteStore {
@@ -32,6 +34,40 @@ impl ListStore for SqliteStore {
             Ok(results)
         })
     }
+}
+
+/// Runs a list in the open transaction of a function that is not a list at this time (STO-3).
+///
+/// If a guard is false, the caller must not commit the transaction.
+pub(crate) async fn run_on<T>(
+    connection: &mut SqliteConnection,
+    list: List<T>,
+    done: impl FnOnce(Results) -> Result<T, StoreError>,
+) -> Result<T, StoreError> {
+    match run_steps(connection, list.into_steps()).await {
+        Ok(results) => done(results),
+        Err(otherwise) => otherwise,
+    }
+}
+
+/// Runs one write in the open transaction of a function that is not a list at this time
+/// (STO-3). Gives the count of the rows that it changed.
+pub(crate) async fn execute<'c>(
+    executor: impl SqliteExecutor<'c>,
+    statement: Statement,
+) -> Result<u64, StoreError> {
+    let result = query(statement).execute(executor).await;
+    Ok(result.map_err(|e| store_error(&e))?.rows_affected())
+}
+
+/// Runs one statement that gives rows, as [`execute`].
+pub(crate) async fn fetch_all<'c, R: Row>(
+    executor: impl SqliteExecutor<'c>,
+    statement: crate::list::Query<R>,
+) -> Result<Vec<R>, StoreError> {
+    let rows = query(statement.into_statement()).fetch_all(executor).await;
+    let rows = rows.map_err(|e| store_error(&e))?;
+    rows.iter().map(|row| R::read(columns(row)?)).collect()
 }
 
 /// Gives the error of the database as the result of the function.
@@ -80,7 +116,7 @@ async fn run_steps<T>(
     Ok(results)
 }
 
-fn query(statement: Statement) -> Query<'static, Sqlite, SqliteArguments> {
+pub(crate) fn query(statement: Statement) -> Query<'static, Sqlite, SqliteArguments> {
     let mut query = sqlx::query(statement.sql);
     for value in statement.values {
         query = match value {

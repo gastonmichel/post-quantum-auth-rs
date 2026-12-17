@@ -11,11 +11,11 @@ use pqauth_oauth_provider::store::{
 use pqauth_types::{ChallengeId, Email, OAuthClientId, OAuthGrantId, Timestamp, UserId};
 use sqlx::SqliteConnection;
 
-use crate::challenges::claim;
 use crate::convert::{count, id, optional_timestamp, text, timestamp};
 use crate::error::store_error;
 use crate::oauth_authorization::{find_consent, parents_are_same, session_is_live, user_exists};
 use crate::store::SqliteStore;
+use crate::transaction::claim;
 
 /// Examines the session, the client, the resource and the consent. Gives `false` if one of them is
 /// not the same.
@@ -445,20 +445,4 @@ pub(crate) async fn count_successor_key_version(
     .await
     .map_err(|e| store_error(&e))?;
     u64::try_from(row.count).map_err(|_| StoreError::InvalidRow)
-}
-
-/// Counts the grants, their scopes, the refresh tokens, the access tokens and their scopes that a
-/// purge of `user` removes (STO-2, STO-19).
-pub(crate) async fn count_purge(store: &SqliteStore, user: UserId) -> Result<[i64; 5], StoreError> {
-    let row = sqlx::query_file!("sql/oauth_provider/grants_count_purge.sql", text(user))
-        .fetch_one(&store.pool)
-        .await
-        .map_err(|e| store_error(&e))?;
-    Ok([
-        row.grants,
-        row.grant_scopes,
-        row.refresh_tokens,
-        row.access_tokens,
-        row.access_token_scopes,
-    ])
 }
