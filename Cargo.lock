@@ -1939,6 +1939,7 @@ name = "pqauth-worker-tests"
 version = "0.0.0"
 dependencies = [
  "pqauth-core",
+ "pqauth-credentials",
  "pqauth-crypto",
  "pqauth-store-d1",
  "pqauth-store-sql",
