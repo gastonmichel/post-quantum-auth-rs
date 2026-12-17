@@ -137,7 +137,11 @@ The state is only for the user interface. The server examines each request.
 
 ## Not in this client
 
-The client does not have the operations that answer with a redirect or take a form: the OAuth callback and the authorization endpoint of the provider. A browser or a standard OAuth library uses them.
+A browser or a standard OAuth library uses these operations. Thus the client does not have them:
+
+- The operations that answer with a redirect or take a form. Examples are the OAuth callback, and the authorization endpoint and the token endpoint of the provider.
+- The operations that take the OAuth access token: the userinfo endpoint.
+- The documents with a path that starts with `/.well-known/`. The key set is also available with `client.tokens.jwks()`.
 
 ## Change the client
 

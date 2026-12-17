@@ -415,12 +415,87 @@
       <ul>
         <li>The removal of a consent deletes the grants of the user and the client for the same resource. It does this in the same batch (OAP-7).</li>
         <li>The application can revoke all grants of a user with <code>auth.oauth_provider().revoke_user_grants()</code>.</li>
+        <li>After a password change, the current session stays. Thus an open code of this session stays valid, because the user knows the password.</li>
         <li>Maintenance removes a row one hour after its end. Thus a request at the same time can still find it.</li>
       </ul>
     </li>
   </ul>
   <p class="why"><b>Why the signature comes first</b> A KMS signer can fail. If the batch comes first, a failure of the signer uses the only refresh token of the client, and the user must sign in again.</p>
   <p class="alt"><b>Rejected</b> A code that stops after one incorrect verifier. Then a person who sees only the code can stop the sign-in of the user. A family identifier that is different from the grant. Two resources in one access token.</p>
+</article>
+
+<article class="decision" id="OAP-13">
+  <header><span class="id">OAP-13</span><span class="chip agreed">Agreed</span><h3>Rules for userinfo, discovery, introspection and revocation</h3></header>
+  <p>We wrote these rules on 2026-12-16 for the fourth part of slice 1.6. They follow from OAP-1 to OAP-5. You did not decide them one by one.</p>
+  <p><strong>Userinfo.</strong></p>
+  <ul>
+    <li>The client sends the token in the header <code>Authorization: Bearer</code>. A <code>POST</code> request can send it in the form field <code>access_token</code>. The server never reads a token from the query.</li>
+    <li>The endpoint accepts only an opaque token for the issuer with the scope <code>openid</code>. The server examines the grant, the session and the account each time (OAP-12).</li>
+    <li>With no token, the answer is 401 with the header <code>WWW-Authenticate: Bearer</code> and no error code. A token that does not operate gives 401 with <code>invalid_token</code>. A token without <code>openid</code> gives 403 with <code>insufficient_scope</code> (RFC 6750).</li>
+    <li>The answer always has <code>sub</code>, with the same value as in the ID token. The scope <code>profile</code> adds <code>name</code>, <code>picture</code> and <code>updated_at</code>. The scope <code>email</code> adds <code>email</code> and <code>email_verified</code>. The answer does not have a claim with no value.</li>
+    <li>The challenge with no error code is <code>Bearer realm="pqauth"</code>, and its answer has no body. RFC 6750 says that a challenge must have one or more parameters.</li>
+    <li>A request with the token in the header and in the form gives <code>invalid_request</code> with the status 400. RFC 6750 permits one method in a request.</li>
+    <li>The server keeps only the scopes that the client and the resource have now. If none stays, the token does not operate. If only <code>openid</code> is gone, the answer is <code>insufficient_scope</code>.</li>
+    <li>The server does not examine the consent again. The removal of a consent deletes its grants, and thus its tokens. A change of the consent policy has an effect at the next refresh.</li>
+  </ul>
+  <p><strong>Discovery.</strong> The two documents have the same content. They list only what the server does.</p>
+  <ul>
+    <li>They say explicitly that the server does not accept <code>request</code>, <code>request_uri</code> and <code>claims</code>, because the default of one of these values is different.</li>
+    <li>They give <code>S256</code>, the three authentication methods, <code>ML-DSA-65</code> and the <code>iss</code> parameter of the authorization response. They list the pair-wise subject type only if the configuration has a <code>subject_key_version</code>.</li>
+    <li>The list of scopes has only the provider scopes. The scopes of a resource are in the metadata of the resource (OAP-9).</li>
+    <li>Each URL comes from the configured issuer, never from the request.</li>
+    <li>The cache rule is the rule of the key set: <code>public, max-age=300</code> (TOK-2).</li>
+    <li>At the root of the host, the end of the path must be the path of the issuer. A different end gives 404. The HTTP service accepts this one path without its mount point.</li>
+  </ul>
+  <p><strong>Introspection</strong> (RFC 7662).</p>
+  <ul>
+    <li>Only a confidential client can use it. A resource server is thus also a client, with its resource in its list and with the client credentials grant.</li>
+    <li>A client sees its own tokens. It also sees the access tokens for each resource in its list. In all other cases, the answer is only <code>{"active": false}</code>. It does not tell the reason.</li>
+    <li>A client without the client credentials grant is not a resource server. Thus it sees only its own tokens, also if a resource is in its list. This is a detail of the implementation, written on 2026-12-16.</li>
+    <li>An active access token gives <code>scope</code>, <code>client_id</code>, <code>token_type</code>, <code>sub</code>, <code>aud</code>, <code>iss</code>, <code>iat</code> and <code>exp</code>. A refresh token gives the same values without <code>aud</code> and <code>token_type</code>, and only its own client sees them.</li>
+    <li>The endpoint also accepts a JWT access token of the provider. The answer is active until the token expires, because pqauth cannot revoke a JWT (OAP-2). A JWT that the tokens feature made for a session gives <code>{"active": false}</code>.</li>
+    <li>For a JWT, the server verifies the signature, the type <code>at+jwt</code>, the issuer, the expiry and the audience. The audience must be a resource that exists.</li>
+    <li>The claims show which feature made a JWT. A token of the provider has <code>client_id</code>, <code>scope</code> and, for a user, <code>auth_time</code>. It never has <code>sid</code>, <code>amr</code> or <code>acr</code>. A session token always has these three.</li>
+    <li>For a stored token, the rules are the rules of userinfo. The server examines the account, the session, the grant, the client, the resource and the scopes of this moment. A refresh token is active only if a refresh can succeed at this moment, thus the server also examines the consent policy.</li>
+    <li>A public client gets <code>invalid_client</code>.</li>
+    <li>A refresh token that a client used is not active. Introspection never starts the revocation of a grant.</li>
+  </ul>
+  <p><strong>Revocation</strong> (RFC 7009).</p>
+  <ul>
+    <li>The authentication of the client is the same as at the token endpoint. Thus a public client can also use this endpoint.</li>
+    <li>A refresh token stops its grant and all tokens of the grant, also when the client used it before. An opaque access token stops alone.</li>
+    <li>An unknown token and a token of a different client give 200 and change nothing. A JWT access token gives <code>unsupported_token_type</code>.</li>
+    <li>The server does not verify a JWT at this endpoint. Each text with the form of a signed JWT gets this answer, also an ID token.</li>
+    <li>A signed JWT has three segments that are not empty and that are base64url. The first segment is a JSON object with <code>alg</code>. Each different text is an unknown token. This is a detail of the implementation, written on 2026-12-16.</li>
+    <li>An answer with the status 200 has the body <code>{}</code>.</li>
+    <li>The removal of a grant emits the event <code>oauth_grant_revoked</code> with the user as the subject (<a href="platform.html#PLT-2">PLT-2</a>). Only the request that stops the grant emits it. If two requests come at the same time, there is one event.</li>
+  </ul>
+  <p>The server ignores <code>token_type_hint</code>, because the prefix of a token shows its type.</p>
+  <p class="alt"><b>Rejected</b> Introspection for each client that authenticates. A list of resource servers that is different from the list of clients.</p>
+</article>
+
+<article class="decision" id="OAP-14">
+  <header><span class="id">OAP-14</span><span class="chip agreed">Agreed</span><h3>Rules for the logout request and the ID token as a hint</h3></header>
+  <p>We wrote these rules on 2026-12-16 for the fifth part of slice 1.6. They follow from OAP-7. You did not decide them one by one.</p>
+  <p><strong>An ID token as a hint.</strong> The server verifies the signature, the issuer and the type <code>JWT</code>. It accepts an expired token, because a relying party sends it long after the sign-in. It also accepts a token of a retired signing key, whose public key stays in the database (TOK-2). A hint gives no access. It only names a client, a user and a session.</p>
+  <p><strong>The logout request.</strong></p>
+  <ul>
+    <li>The server reads <code>id_token_hint</code>, <code>client_id</code>, <code>post_logout_redirect_uri</code> and <code>state</code>. Each one is optional. The rules for duplicates, empty values and <code>state</code> are the rules of OAP-7.</li>
+    <li>The client comes from <code>client_id</code> or from the hint. If the two are different, the request is not valid.</li>
+    <li>A post-logout URI must have a client, and it must be equal to a registered URI of this client.</li>
+    <li>A request that is not valid redirects to the logout page of the application with <code>error=invalid_request</code>. The server stores nothing.</li>
+    <li>A valid request redirects to the logout page with <code>request_id</code>. It lives 30 minutes, and the cookie of OAP-7 binds it to the browser.</li>
+  </ul>
+  <p><strong>The confirmation.</strong></p>
+  <ul>
+    <li><code>GET /v1/oauth/logout-requests/{id}</code> gives the name of the client and the host of the post-logout URI, if the request has them. It also says if the confirmation ends the session of this browser.</li>
+    <li>With a hint, the confirmation ends the session of the browser only if the hint names this session. Without a hint, it ends the session of the browser, because the user confirms it on the page.</li>
+    <li>The answer has <code>session_ended</code> and, if the request has a post-logout URI, the URL with <code>state</code>. The answer also has this URL if no session ended. Thus a user who signed out before comes back to the relying party.</li>
+    <li>The confirmation consumes the request. A session is not necessary. An API key cannot use these routes.</li>
+  </ul>
+  <p><strong>A hint in the authorization request.</strong> <code>/oauth2/authorize</code> also reads <code>id_token_hint</code>. A hint of a different client or an incorrect hint gives <code>invalid_request</code>. The request keeps the <code>sub</code> of the hint. If the signed-in user has a different <code>sub</code> for this client, the server acts as if there is no session. Thus <code>prompt=none</code> gives <code>login_required</code>.</p>
+  <p class="why"><b>Why the request keeps no strict link to the session</b> The session can end between the two steps. A cascade then removes the request, and the user stays on a page with an error. Thus the column of the session becomes null, and the request stays.</p>
+  <p class="alt"><b>Rejected</b> A maximum age for the hint. The end of the session of the hint on a different device.</p>
 </article>
 
 <article class="decision" id="OAP-9">
@@ -466,9 +541,9 @@
 <tr><td><code>pqauth_oauth_resources</code>, <code>pqauth_oauth_client_resources</code></td><td>Resource identifier, name, token format and lifetime. The resources that each client can request.</td></tr>
 <tr><td><code>pqauth_oauth_consents</code>, <code>pqauth_oauth_consent_scopes</code></td><td>One row for each user (cascade), client (cascade) and resource (nullable for the issuer, cascade): created, updated. The scopes are rows in the child table (<a href="#OAP-7">OAP-7</a>).</td></tr>
 <tr><td><code>pqauth_oauth_grants</code></td><td>One row for each code that a client exchanged (<a href="#OAP-12">OAP-12</a>). User (cascade), client (cascade), resource (nullable for the issuer, cascade), session (nullable, cascade), and the challenge identifier of the code. Also the time of the authentication, created and revoked.</td></tr>
-<tr><td><code>pqauth_oauth_access_tokens</code></td><td>Digest, client (cascade), grant (nullable for client credentials, cascade), resource (nullable for the issuer, cascade), expiry</td></tr>
+<tr><td><code>pqauth_oauth_access_tokens</code></td><td>Digest, client (cascade), grant (nullable for client credentials, cascade), resource (nullable for the issuer, cascade), created, expiry</td></tr>
 <tr><td><code>pqauth_oauth_client_scopes</code>, <code>pqauth_oauth_resource_scopes</code>, <code>pqauth_oauth_grant_scopes</code>, <code>pqauth_oauth_access_token_scopes</code></td><td>The scopes of each client, resource, grant and stored access token, one row for each scope: the parent (cascade) and the scope. The two flow tables with scopes have the same child tables.</td></tr>
-<tr><td><code>pqauth_oauth_refresh_tokens</code></td><td>Digest, grant (cascade), used-at, the time of the repeated request in the grace window (nullable), <code>successor_key_version</code> (nullable, set when the token is used), expiry. The table has no successor column, because the server derives the successor (<a href="#OAP-2">OAP-2</a>).</td></tr>
+<tr><td><code>pqauth_oauth_refresh_tokens</code></td><td>Digest, grant (cascade), used-at, the time of the repeated request in the grace window (nullable), <code>successor_key_version</code> (nullable, set when the token is used), created, expiry. The table has no successor column, because the server derives the successor (<a href="#OAP-2">OAP-2</a>).</td></tr>
 <tr><td><code>pqauth_oauth_assertion_ids</code></td><td>Milestone 2, with <code>private_key_jwt</code> (<a href="#OAP-5">OAP-5</a>). Seen <code>jti</code> values for client assertions, with expiry</td></tr>
 <tr><td><code>pqauth_oauth_authorization_requests</code>, <code>pqauth_oauth_authorization_codes</code>, <code>pqauth_oauth_logout_requests</code></td><td>The flow tables of this feature. The key of each row is a challenge identifier (<a href="../07-storage.html#STO-12">STO-12</a>).</td></tr>
 </tbody></table></div>

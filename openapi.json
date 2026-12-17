@@ -1549,6 +1549,229 @@
         ],
         "type": "object"
       },
+      "OAuthIntrospectionOutput": {
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "aud": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "client_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "exp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "iat": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "iss": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sub": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "token_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "active"
+        ],
+        "type": "object"
+      },
+      "OAuthMetadataOutput": {
+        "properties": {
+          "authorization_endpoint": {
+            "type": "string"
+          },
+          "authorization_response_iss_parameter_supported": {
+            "type": "boolean"
+          },
+          "claims_parameter_supported": {
+            "type": "boolean"
+          },
+          "claims_supported": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "code_challenge_methods_supported": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "grant_types_supported": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id_token_signing_alg_values_supported": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "introspection_endpoint": {
+            "type": "string"
+          },
+          "introspection_endpoint_auth_methods_supported": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "jwks_uri": {
+            "type": "string"
+          },
+          "request_parameter_supported": {
+            "type": "boolean"
+          },
+          "request_uri_parameter_supported": {
+            "type": "boolean"
+          },
+          "response_modes_supported": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "response_types_supported": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "revocation_endpoint": {
+            "type": "string"
+          },
+          "revocation_endpoint_auth_methods_supported": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scopes_supported": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "subject_types_supported": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "token_endpoint": {
+            "type": "string"
+          },
+          "token_endpoint_auth_methods_supported": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "userinfo_endpoint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issuer",
+          "authorization_endpoint",
+          "token_endpoint",
+          "userinfo_endpoint",
+          "jwks_uri",
+          "introspection_endpoint",
+          "revocation_endpoint",
+          "response_types_supported",
+          "response_modes_supported",
+          "grant_types_supported",
+          "code_challenge_methods_supported",
+          "subject_types_supported",
+          "id_token_signing_alg_values_supported",
+          "token_endpoint_auth_methods_supported",
+          "introspection_endpoint_auth_methods_supported",
+          "revocation_endpoint_auth_methods_supported",
+          "scopes_supported",
+          "claims_supported",
+          "authorization_response_iss_parameter_supported",
+          "claims_parameter_supported",
+          "request_parameter_supported",
+          "request_uri_parameter_supported"
+        ],
+        "type": "object"
+      },
+      "OAuthRevocationOutput": {
+        "properties": {},
+        "type": "object"
+      },
       "OAuthTokenInput": {
         "properties": {
           "client_assertion": {
@@ -1694,6 +1917,127 @@
           "token_type",
           "expires_in",
           "scope"
+        ],
+        "type": "object"
+      },
+      "OAuthTokenReference": {
+        "properties": {
+          "client_assertion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "client_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "client_secret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "OAuthUserInfoInput": {
+        "properties": {
+          "access_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "OAuthUserInfoOutput": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "email_verified": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "picture": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sub": {
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "sub"
         ],
         "type": "object"
       },
@@ -2977,6 +3321,10 @@
         "scheme": "bearer",
         "type": "http"
       },
+      "oauth_access_token": {
+        "scheme": "bearer",
+        "type": "http"
+      },
       "session_cookie": {
         "in": "cookie",
         "name": "__Host-pqauth.session",
@@ -3063,6 +3411,267 @@
         },
         "security": [],
         "summary": "Gives the same key set as `/v1/jwks`, at the well-known path.",
+        "x-pqauth-requires": "anonymous"
+      }
+    },
+    "/.well-known/oauth-authorization-server": {
+      "get": {
+        "operationId": "oauth_provider.server_metadata",
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthMetadataOutput"
+                }
+              }
+            },
+            "description": "The operation succeeded."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The origin of the request is not trusted."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        },
+        "security": [],
+        "summary": "Gives the metadata of the server (RFC 8414). The content is the same as in the OpenID document.",
+        "x-pqauth-requires": "anonymous"
+      }
+    },
+    "/.well-known/oauth-authorization-server/{issuer}": {
+      "get": {
+        "operationId": "oauth_provider.root_server_metadata",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issuer",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthMetadataOutput"
+                }
+              }
+            },
+            "description": "The operation succeeded."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The origin of the request is not trusted."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "not_found"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The item does not exist."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        },
+        "security": [],
+        "summary": "Gives the metadata at the location of RFC 8414 for an issuer with a path. The application sends this path at the root of the host to the server.",
+        "x-pqauth-requires": "anonymous"
+      }
+    },
+    "/.well-known/openid-configuration": {
+      "get": {
+        "operationId": "oauth_provider.openid_configuration",
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthMetadataOutput"
+                }
+              }
+            },
+            "description": "The operation succeeded."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "malformed_request",
+                            "validation_failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is not well formed. The request is not valid."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "origin_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The origin of the request is not trusted."
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        },
+        "security": [],
+        "summary": "Gives the metadata of the server (OpenID Connect Discovery 1.0).",
         "x-pqauth-requires": "anonymous"
       }
     },
@@ -3444,6 +4053,108 @@
         "x-pqauth-requires": "anonymous"
       }
     },
+    "/oauth2/introspect": {
+      "post": {
+        "operationId": "oauth_provider.introspect",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthTokenReference"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthIntrospectionOutput"
+                }
+              }
+            },
+            "description": "The operation succeeded."
+          },
+          "400": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "401": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "413": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "415": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "429": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "500": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "503": {
+            "$ref": "#/components/responses/OAuthError"
+          }
+        },
+        "security": [],
+        "summary": "Gives the state of a token (RFC 7662). Only a confidential client can use it. A token that it cannot see gives only active: false.",
+        "x-pqauth-requires": "anonymous"
+      }
+    },
+    "/oauth2/revoke": {
+      "post": {
+        "operationId": "oauth_provider.revoke",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthTokenReference"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthRevocationOutput"
+                }
+              }
+            },
+            "description": "The operation succeeded."
+          },
+          "400": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "401": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "413": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "415": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "429": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "500": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "503": {
+            "$ref": "#/components/responses/OAuthError"
+          }
+        },
+        "security": [],
+        "summary": "Revokes a token (RFC 7009). A refresh token stops its grant. An unknown token is not an error.",
+        "x-pqauth-requires": "anonymous"
+      }
+    },
     "/oauth2/token": {
       "post": {
         "operationId": "oauth_provider.token",
@@ -3492,6 +4203,111 @@
         },
         "security": [],
         "summary": "Gives tokens for a code, for a refresh token or for the client itself. The client authenticates with its method.",
+        "x-pqauth-requires": "anonymous"
+      }
+    },
+    "/oauth2/userinfo": {
+      "get": {
+        "operationId": "oauth_provider.userinfo",
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthUserInfoOutput"
+                }
+              }
+            },
+            "description": "The operation succeeded."
+          },
+          "400": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "401": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "403": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "413": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "415": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "429": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "500": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "503": {
+            "$ref": "#/components/responses/OAuthError"
+          }
+        },
+        "security": [
+          {
+            "oauth_access_token": []
+          }
+        ],
+        "summary": "Gives the claims of the user of an access token. The token must be for the issuer, with the scope openid.",
+        "x-pqauth-requires": "anonymous"
+      },
+      "post": {
+        "operationId": "oauth_provider.userinfo_form",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthUserInfoInput"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthUserInfoOutput"
+                }
+              }
+            },
+            "description": "The operation succeeded."
+          },
+          "400": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "401": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "403": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "413": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "415": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "429": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "500": {
+            "$ref": "#/components/responses/OAuthError"
+          },
+          "503": {
+            "$ref": "#/components/responses/OAuthError"
+          }
+        },
+        "security": [
+          {
+            "oauth_access_token": []
+          },
+          {}
+        ],
+        "summary": "Gives the same claims as the GET route. The form can have the access token.",
         "x-pqauth-requires": "anonymous"
       }
     },

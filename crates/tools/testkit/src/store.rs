@@ -64,6 +64,10 @@ struct State {
     users: BTreeMap<UserId, UserRow>,
     /// The column `created_at` of `pqauth_users`. A user of a test fixture has no entry.
     user_created_at: BTreeMap<UserId, Timestamp>,
+    /// The column `updated_at` of `pqauth_users`. A user of a test fixture has no entry.
+    user_updated_at: BTreeMap<UserId, Timestamp>,
+    /// The column `image_url` of `pqauth_users` (OAP-13).
+    user_images: BTreeMap<UserId, String>,
     /// The global roles, in alphabetical sequence (ADM-1).
     global_roles: BTreeMap<UserId, Vec<String>>,
     /// The bans (ADM-2).
@@ -436,6 +440,11 @@ impl crate::conformance::ConformanceStore for MemoryStore {
         ready(())
     }
 
+    fn set_user_image<'a>(&'a self, id: UserId, url: &'a str) -> BoxFuture<'a, ()> {
+        self.lock().user_images.insert(id, url.to_owned());
+        ready(())
+    }
+
     fn challenge_attempts(&self, id: ChallengeId) -> BoxFuture<'_, Option<u32>> {
         ready(self.challenge(id).map(|challenge| challenge.attempts))
     }
@@ -517,6 +526,7 @@ impl UserStore for MemoryStore {
         }
         state.insert_user_rows(user.clone());
         state.user_created_at.insert(user.id, created_at);
+        state.user_updated_at.insert(user.id, created_at);
         ready(Ok(()))
     }
 
@@ -968,6 +978,7 @@ impl CredentialStore for MemoryStore {
             && row.user.email_verified_at.is_none()
         {
             row.user.email_verified_at = Some(at);
+            state.user_updated_at.insert(user, at);
             return ready(Ok(true));
         }
         ready(Ok(false))
@@ -1035,6 +1046,7 @@ impl CredentialStore for MemoryStore {
             && row.user.email_verified_at.is_none()
         {
             row.user.email_verified_at = Some(now);
+            state.user_updated_at.insert(user, now);
             email_verified = true;
         }
         for sign_in in state.challenges.values_mut().filter(|c| {
@@ -1300,6 +1312,7 @@ impl CredentialStore for MemoryStore {
         };
         let old = found.user.email.replace(row.email.clone());
         found.user.email_verified_at = Some(now);
+        state.user_updated_at.insert(user, now);
         state.email_changes.remove(&user);
         let revoked: Vec<SessionId> = state
             .sessions
@@ -1349,6 +1362,7 @@ fn replace_user_email(
         replaced = row.user.email.replace(email.clone());
         row.user.email_verified_at = Some(at);
     }
+    state.user_updated_at.insert(id, at);
     // CRD-5: the batch also ends each open reset link of the user.
     for link in [
         ChallengePurpose::EmailChangeVerify,

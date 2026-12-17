@@ -129,7 +129,7 @@ fn error(name: &str) -> AuthError {
     AuthError::new(*code.unwrap()).with_source("a value of the request")
 }
 
-const OAUTH_ERRORS: [(&str, OAuthError); 7] = [
+const OAUTH_ERRORS: [(&str, OAuthError); 8] = [
     ("invalid_request", OAuthError::InvalidRequest),
     ("invalid_client", OAuthError::InvalidClient),
     ("invalid_grant", OAuthError::InvalidGrant),
@@ -137,6 +137,7 @@ const OAUTH_ERRORS: [(&str, OAuthError); 7] = [
     ("unsupported_grant_type", OAuthError::UnsupportedGrantType),
     ("invalid_scope", OAuthError::InvalidScope),
     ("invalid_target", OAuthError::InvalidTarget),
+    ("unsupported_token_type", OAuthError::UnsupportedTokenType),
 ];
 
 const FORM: (&str, &str) = ("content-type", "application/x-www-form-urlencoded");

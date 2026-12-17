@@ -73,6 +73,10 @@ impl AuthServiceBuilder {
     /// The service removes the mount point from the path before it finds the
     /// route. The default is no mount point: an adapter that nests the
     /// service removes the prefix itself.
+    ///
+    /// One path does not start with the mount point. For the OAuth provider, also send
+    /// `/.well-known/oauth-authorization-server` with the mount point at its end to the service,
+    /// for example `/.well-known/oauth-authorization-server/auth` (OAP-13, RFC 8414).
     pub fn mount(mut self, path: &str) -> Self {
         path.clone_into(&mut self.mount);
         self

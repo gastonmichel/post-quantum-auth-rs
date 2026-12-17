@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_oauth_provider::store::{
     Exchange, LiveAccessToken, NewAccessToken, NewRefreshToken, Parents, Refresh, RefreshStep,
-    StoredClient, StoredGrant, StoredRefreshToken, StoredResource, TokenGrant,
+    StoredClient, StoredGrant, StoredRefreshToken, StoredResource, TokenGrant, UserProfile,
 };
 use pqauth_types::{ChallengeId, OAuthClientId, OAuthGrantId, OAuthResourceId, Timestamp, UserId};
 
@@ -25,6 +25,7 @@ struct AccessRow {
     grant_id: Option<OAuthGrantId>,
     resource_id: Option<OAuthResourceId>,
     scopes: Vec<String>,
+    created_at: Timestamp,
     expires_at: Timestamp,
 }
 
@@ -84,6 +85,7 @@ impl Rows {
 
     fn insert_refresh(&mut self, grant_id: OAuthGrantId, new: &NewRefreshToken) {
         let token = StoredRefreshToken {
+            created_at: new.created_at,
             expires_at: new.expires_at,
             used_at: None,
             repeated_at: None,
@@ -104,6 +106,7 @@ impl Rows {
             grant_id,
             resource_id: new.resource_id,
             scopes: new.scopes.clone(),
+            created_at: new.created_at,
             expires_at: new.expires_at,
         };
         self.access.insert(*new.digest.as_bytes(), row);
@@ -299,9 +302,33 @@ impl State {
             client_id: row.client_id,
             resource_id: row.resource_id,
             scopes: row.scopes.clone(),
+            created_at: row.created_at,
             expires_at: row.expires_at,
             grant,
         })
+    }
+
+    pub(super) fn find_user_profile(&self, id: UserId) -> Option<UserProfile> {
+        let user = self.live_user(id)?;
+        let updated_at = self.user_updated_at.get(&id).copied();
+        let updated_at = updated_at.or_else(|| Timestamp::from_unix_micros(0).ok())?;
+        Some(UserProfile {
+            email: user.email.clone(),
+            email_verified: user.email_verified_at.is_some(),
+            name: user.name.clone(),
+            image_url: self.user_images.get(&id).cloned(),
+            updated_at,
+        })
+    }
+
+    pub(super) fn delete_access_token(
+        &mut self,
+        digest: &TokenDigest,
+        client: OAuthClientId,
+    ) -> bool {
+        let rows = &mut self.oauth_provider.tokens.access;
+        let is_own = |row: &AccessRow| row.client_id == client;
+        rows.get(digest.as_bytes()).is_some_and(is_own) && rows.remove(digest.as_bytes()).is_some()
     }
 
     pub(super) fn revoke_grant(&mut self, id: OAuthGrantId, now: Timestamp) -> bool {

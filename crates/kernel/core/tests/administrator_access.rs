@@ -280,6 +280,18 @@ fn plt_2_oap_12_the_event_of_a_reused_refresh_token_has_its_stable_name() {
 }
 
 #[test]
+fn plt_2_oap_13_the_event_of_a_revoked_grant_has_its_stable_name() {
+    let revoked = EventKind::OAuthGrantRevoked(OAuthGrantChange {
+        client_id: client(),
+        grant_id: ID.parse().unwrap(),
+    });
+    assert_eq!(
+        serde_json::to_value(revoked).unwrap(),
+        json!({"oauth_grant_revoked": {"client_id": ID, "grant_id": ID}})
+    );
+}
+
+#[test]
 fn plt_2_oap_7_the_events_of_a_consent_have_their_stable_names() {
     let consent = |resource_id: Option<&str>| OAuthConsentChange {
         client_id: client(),

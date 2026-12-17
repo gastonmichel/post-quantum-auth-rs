@@ -81,6 +81,10 @@ pub trait ConformanceStore {
     /// The other rows of the user stay.
     fn mark_user_deleted(&self, id: UserId, at: Timestamp) -> BoxFuture<'_, ()>;
 
+    /// Writes the column `image_url` of the user `id`. No repository function of this version
+    /// writes it (OAP-13).
+    fn set_user_image<'a>(&'a self, id: UserId, url: &'a str) -> BoxFuture<'a, ()>;
+
     /// Gives the kind of the principal `id`, or `None` if the principal does not exist (STO-20).
     fn principal_kind(&self, id: PrincipalId) -> BoxFuture<'_, Option<PrincipalKind>>;
 

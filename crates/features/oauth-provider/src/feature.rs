@@ -8,6 +8,7 @@ use pqauth_core::operation::{Effects, Operation, OperationId};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
 use pqauth_core::{AuthError, ConfigProblem, Cx, ErrorCode};
+use pqauth_tokens::KEY_SET_LIFETIME;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -18,7 +19,9 @@ use crate::support::internal;
 use crate::types::{
     AuthorizeInput, ChangeClientInput, ChangeResourceInput, ClientList, ClientOutput, ConsentList,
     CreateClientInput, CreateResourceInput, CreatedClient, DecisionInput, IdInput,
-    InteractionOutput, ListInput, OAuthTokenInput, OAuthTokenOutput, RequestOutput, ResourceList,
+    InteractionOutput, ListInput, OAuthIntrospectionOutput, OAuthMetadataInput,
+    OAuthMetadataOutput, OAuthRevocationOutput, OAuthTokenInput, OAuthTokenOutput,
+    OAuthTokenReference, OAuthUserInfoInput, OAuthUserInfoOutput, RequestOutput, ResourceList,
     ResourceOutput, RotatedSecret,
 };
 
@@ -71,6 +74,35 @@ operation! {
 operation! {
     /// The operation of `POST /oauth2/token`.
     Token = "oauth_provider.token": OAuthTokenInput => OAuthTokenOutput
+}
+operation! {
+    /// The operation of `GET /oauth2/userinfo`.
+    UserInfo = "oauth_provider.userinfo": () => OAuthUserInfoOutput
+}
+operation! {
+    /// The operation of `POST /oauth2/userinfo`.
+    UserInfoForm = "oauth_provider.userinfo_form": OAuthUserInfoInput => OAuthUserInfoOutput
+}
+operation! {
+    /// The operation of `POST /oauth2/introspect`.
+    Introspect = "oauth_provider.introspect": OAuthTokenReference => OAuthIntrospectionOutput
+}
+operation! {
+    /// The operation of `POST /oauth2/revoke`.
+    Revoke = "oauth_provider.revoke": OAuthTokenReference => OAuthRevocationOutput
+}
+operation! {
+    /// The operation of `GET /.well-known/openid-configuration`.
+    OpenIdConfiguration = "oauth_provider.openid_configuration": () => OAuthMetadataOutput
+}
+operation! {
+    /// The operation of `GET /.well-known/oauth-authorization-server`.
+    ServerMetadata = "oauth_provider.server_metadata": () => OAuthMetadataOutput
+}
+operation! {
+    /// The operation of `GET /.well-known/oauth-authorization-server/{issuer}`, at the root of the
+    /// host.
+    RootServerMetadata = "oauth_provider.root_server_metadata": OAuthMetadataInput => OAuthMetadataOutput
 }
 operation! {
     /// The operation of `GET /v1/oauth/requests/{id}`.
@@ -246,7 +278,7 @@ const CHANGE: &[ErrorCode] = &[
     ErrorCode::Unavailable,
 ];
 
-static ROUTES: [Route; 19] = [
+static ROUTES: [Route; 26] = [
     authorize_route(Method::Get, Authorize::ID, InputSource::Query, || {
         OperationDoc::of::<Authorize>(
             "Starts an authorization, and redirects the browser to the authorization page. An error is also a redirect.",
@@ -275,6 +307,116 @@ static ROUTES: [Route; 19] = [
                     &[],
                 )
                 .oauth_errors()
+            },
+        )
+    },
+    Route {
+        requires: Requirement::Anonymous,
+        ..route(
+            Method::Get,
+            "/oauth2/userinfo",
+            UserInfo::ID,
+            InputSource::None,
+            || {
+                OperationDoc::of::<UserInfo>(
+                    "Gives the claims of the user of an access token. The token must be for the issuer, with the scope openid.",
+                    &[],
+                )
+                .access_token()
+            },
+        )
+    },
+    Route {
+        requires: Requirement::Anonymous,
+        ..route(
+            Method::Post,
+            "/oauth2/userinfo",
+            UserInfoForm::ID,
+            InputSource::Form,
+            || {
+                OperationDoc::of::<UserInfoForm>(
+                    "Gives the same claims as the GET route. The form can have the access token.",
+                    &[],
+                )
+                .access_token()
+            },
+        )
+    },
+    Route {
+        requires: Requirement::Anonymous,
+        ..route(
+            Method::Post,
+            "/oauth2/introspect",
+            Introspect::ID,
+            InputSource::Form,
+            || {
+                OperationDoc::of::<Introspect>(
+                    "Gives the state of a token (RFC 7662). Only a confidential client can use it. A token that it cannot see gives only active: false.",
+                    &[],
+                )
+                .oauth_errors()
+            },
+        )
+    },
+    Route {
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Token,
+        ..route(
+            Method::Post,
+            "/oauth2/revoke",
+            Revoke::ID,
+            InputSource::Form,
+            || {
+                OperationDoc::of::<Revoke>(
+                    "Revokes a token (RFC 7009). A refresh token stops its grant. An unknown token is not an error.",
+                    &[],
+                )
+                .oauth_errors()
+            },
+        )
+    },
+    Route {
+        requires: Requirement::Anonymous,
+        ..route(
+            Method::Get,
+            "/.well-known/openid-configuration",
+            OpenIdConfiguration::ID,
+            InputSource::None,
+            || {
+                OperationDoc::of::<OpenIdConfiguration>(
+                    "Gives the metadata of the server (OpenID Connect Discovery 1.0).",
+                    &[ErrorCode::Unavailable],
+                )
+            },
+        )
+    },
+    Route {
+        requires: Requirement::Anonymous,
+        ..route(
+            Method::Get,
+            "/.well-known/oauth-authorization-server",
+            ServerMetadata::ID,
+            InputSource::None,
+            || {
+                OperationDoc::of::<ServerMetadata>(
+                    "Gives the metadata of the server (RFC 8414). The content is the same as in the OpenID document.",
+                    &[ErrorCode::Unavailable],
+                )
+            },
+        )
+    },
+    Route {
+        requires: Requirement::Anonymous,
+        ..route(
+            Method::Get,
+            "/.well-known/oauth-authorization-server/{*issuer}",
+            RootServerMetadata::ID,
+            InputSource::Path,
+            || {
+                OperationDoc::of::<RootServerMetadata>(
+                    "Gives the metadata at the location of RFC 8414 for an issuer with a path. The application sends this path at the root of the host to the server.",
+                    &[ErrorCode::NotFound, ErrorCode::Unavailable],
+                )
             },
         )
     },
@@ -527,9 +669,19 @@ impl Feature for OAuthProviderFeature {
     }
 
     /// A client can send the browser to the endpoint with a form of its own site (OAP-7). The
-    /// endpoint reads no session. The token endpoint reads no cookie (OAP-12).
+    /// endpoint reads no session. The endpoints of a client and userinfo read no cookie
+    /// (OAP-12, OAP-13).
     fn accepts_each_site(&self, op: OperationId) -> bool {
-        matches!(op, Authorize::ID | AuthorizeForm::ID | Token::ID)
+        matches!(
+            op,
+            Authorize::ID
+                | AuthorizeForm::ID
+                | Token::ID
+                | UserInfo::ID
+                | UserInfoForm::ID
+                | Introspect::ID
+                | Revoke::ID
+        )
     }
 
     fn config_problems(&self) -> Vec<ConfigProblem> {
@@ -561,6 +713,20 @@ impl OAuthProviderFeature {
                 });
             }
             Token::ID => return reply(&service.token(cx, &decode(input)?).await?),
+            UserInfo::ID => {
+                let input = OAuthUserInfoInput::default();
+                return reply(&service.userinfo(cx, &input).await?);
+            }
+            UserInfoForm::ID => return reply(&service.userinfo(cx, &decode(input)?).await?),
+            Introspect::ID => return reply(&service.introspect(cx, &decode(input)?).await?),
+            Revoke::ID => return reply(&service.revoke(cx, &decode(input)?).await?),
+            OpenIdConfiguration::ID | ServerMetadata::ID => {
+                return cached(&service.metadata(cx).await?);
+            }
+            RootServerMetadata::ID => {
+                let input: OAuthMetadataInput = decode(input)?;
+                return cached(&service.root_metadata(cx, &input.issuer).await?);
+            }
             GetRequest::ID => {
                 let input: IdInput = decode(input)?;
                 return reply(&service.request_details(cx, &input.id).await?);
@@ -610,6 +776,13 @@ fn decode<T: DeserializeOwned>(input: RawInput<'_>) -> Result<T, AuthError> {
             ErrorCode::MalformedRequest
         })
     })
+}
+
+/// Makes a reply that a client can store for the time of the key set (OAP-13, TOK-2).
+fn cached(value: &impl Serialize) -> Result<RawReply, AuthError> {
+    let mut reply = reply(value)?;
+    reply.effects.cache_for = Some(KEY_SET_LIFETIME);
+    Ok(reply)
 }
 
 fn reply(value: &impl Serialize) -> Result<RawReply, AuthError> {

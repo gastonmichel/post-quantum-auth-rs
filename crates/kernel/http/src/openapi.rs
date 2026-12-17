@@ -51,10 +51,18 @@ pub fn document<'a>(routes: impl IntoIterator<Item = &'a Route>) -> Result<Strin
     if routes.iter().any(|route| (route.describe)().oauth_errors) {
         shared.insert(OAUTH_ERROR.into(), oauth_error());
     }
+    let bearer = || json!({ "type": "http", "scheme": "bearer" });
+    let mut security = Map::new();
+    let cookie = json!({ "type": "apiKey", "in": "cookie", "name": SESSION_COOKIE });
+    security.insert("session_cookie".into(), cookie);
+    security.insert("bearer".into(), bearer());
+    if routes.iter().any(|route| (route.describe)().access_token) {
+        security.insert(ACCESS_TOKEN.into(), bearer());
+    }
     for route in routes {
         let operation = operation(route, &mut schemas)?;
         let item = paths
-            .entry(route.path)
+            .entry(route.path.replace("{*", "{"))
             .or_insert_with(|| Value::Object(Map::new()));
         if let Value::Object(item) = item {
             item.insert(method(route.method).to_owned(), operation);
@@ -67,13 +75,18 @@ pub fn document<'a>(routes: impl IntoIterator<Item = &'a Route>) -> Result<Strin
         "components": {
             "schemas": schemas,
             "responses": shared,
-            "securitySchemes": {
-                "session_cookie": { "type": "apiKey", "in": "cookie", "name": SESSION_COOKIE },
-                "bearer": { "type": "http", "scheme": "bearer" },
-            },
+            "securitySchemes": security,
         },
     });
     Ok(text(&doc))
+}
+
+/// Gives the names of the parameters in a path pattern.
+fn path_names(path: &'static str) -> Vec<&'static str> {
+    let name = |part: &'static str| part.strip_prefix('{')?.strip_suffix('}');
+    let names = path.split('/').filter_map(name);
+    // `{*name}` takes the rest of the path.
+    names.map(|name| name.trim_start_matches('*')).collect()
 }
 
 /// Makes the operation object of `route`. It adds each named object to `schemas`.
@@ -84,6 +97,11 @@ fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Result<Value, O
     operation.insert("summary".into(), doc.summary.into());
     // API-4: a route that needs a session accepts the session cookie or the bearer token.
     let (requires, security) = match route.requires {
+        // OAP-13: the form can have the access token, and then there is no header.
+        Requirement::Anonymous if doc.access_token && route.input == InputSource::Form => {
+            ("anonymous", json!([{ ACCESS_TOKEN: [] }, {}]))
+        }
+        Requirement::Anonymous if doc.access_token => ("anonymous", json!([{ ACCESS_TOKEN: [] }])),
         Requirement::Anonymous => ("anonymous", json!([])),
         // AKY-1: a session or an API key. The scheme `bearer` is the header of each of them.
         Requirement::Credential => ("credential", session()),
@@ -98,11 +116,7 @@ fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Result<Value, O
     };
     operation.insert("security".into(), security);
     operation.insert("x-pqauth-requires".into(), requires.into());
-    let in_path: Vec<&str> = route
-        .path
-        .split('/')
-        .filter_map(|part| part.strip_prefix('{')?.strip_suffix('}'))
-        .collect();
+    let in_path = path_names(route.path);
     let mut parameters: Vec<Value> = in_path
         .iter()
         .map(|name| json!({ "name": name, "in": "path", "required": true, "schema": { "type": "string" } }))
@@ -143,7 +157,8 @@ fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Result<Value, O
                 json!({ "type": "string", "enum": ["cookie", "body"], "default": "cookie" });
             schema = with_property(schema, "token_transport", transport);
         }
-        let body = json!({ "required": true, "content": { media_type: { "schema": schema } } });
+        // OAP-13: the header can have the access token, and then the form can be absent.
+        let body = json!({ "required": !doc.access_token, "content": { media_type: { "schema": schema } } });
         operation.insert("requestBody".into(), body);
     }
     let mut responses = Map::new();
@@ -263,6 +278,9 @@ fn body_schema(
 /// The name of the shared response with the OAuth error form (OAP-12).
 const OAUTH_ERROR: &str = "OAuthError";
 
+/// The name of the security scheme of an operation with an access token (OAP-13).
+const ACCESS_TOKEN: &str = "oauth_access_token";
+
 /// The statuses of an operation with the OAuth error form (OAP-12).
 const OAUTH_STATUSES: [&str; 7] = ["400", "401", "413", "415", "429", "500", "503"];
 
@@ -288,7 +306,9 @@ fn oauth_error() -> Value {
 fn errors(route: &Route, doc: &OperationDoc, has_body: bool, responses: &mut Map<String, Value>) {
     // OAP-12: such an operation gives no problem document.
     if doc.oauth_errors {
-        for status in OAUTH_STATUSES {
+        // RFC 6750: `insufficient_scope` gives 403.
+        let forbidden = doc.access_token.then_some("403");
+        for status in OAUTH_STATUSES.into_iter().chain(forbidden) {
             let reference = format!("#/components/responses/{OAUTH_ERROR}");
             responses.insert(status.into(), json!({ "$ref": reference }));
         }
@@ -807,6 +827,44 @@ mod tests {
         assert_eq!(plain["components"]["responses"]["OAuthError"], Value::Null);
     }
 
+    #[test]
+    fn oap_13_an_operation_with_an_access_token_shows_its_scheme_and_the_status_403() {
+        let read = Route {
+            input: InputSource::Form,
+            describe: || sign_in_doc().access_token(),
+            ..SIGN_IN
+        };
+        let doc = parse(&document(&[read]).unwrap());
+        let post = &doc["paths"]["/v1/sign-in"]["post"];
+        let reference = json!({ "$ref": "#/components/responses/OAuthError" });
+        assert_eq!(post["responses"]["403"], reference);
+        // The form can have the token, and then there is no header.
+        let optional = json!([{ "oauth_access_token": [] }, {}]);
+        assert_eq!(post["security"], optional);
+        assert_eq!(post["requestBody"]["required"], false);
+        let schemes = &doc["components"]["securitySchemes"];
+        assert_eq!(
+            schemes["oauth_access_token"],
+            json!({ "type": "http", "scheme": "bearer" })
+        );
+        let plain = parse(&document(&[SIGN_IN]).unwrap());
+        let schemes = &plain["components"]["securitySchemes"];
+        assert_eq!(schemes["oauth_access_token"], Value::Null);
+    }
+
+    #[test]
+    fn oap_13_an_access_token_of_a_get_is_only_in_the_header() {
+        let read = Route {
+            method: Method::Get,
+            input: InputSource::None,
+            describe: || sign_in_doc().access_token(),
+            ..SIGN_IN
+        };
+        let doc = parse(&document(&[read]).unwrap());
+        let get = &doc["paths"]["/v1/sign-in"]["get"];
+        assert_eq!(get["security"], json!([{ "oauth_access_token": [] }]));
+    }
+
     fn codes(response: &Value) -> Value {
         response["content"]["application/problem+json"]["schema"]["allOf"][1]["properties"]["code"]
             ["enum"]
@@ -930,6 +988,20 @@ mod tests {
         assert_eq!(
             doc["paths"]["/v1/sessions/{id}"]["delete"]["parameters"],
             json!([{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }])
+        );
+    }
+
+    #[test]
+    fn api_10_a_parameter_for_the_rest_of_the_path_has_no_star_in_the_document() {
+        let rest = Route {
+            path: "/v1/a/{*id}",
+            input: InputSource::Path,
+            ..SIGN_OUT
+        };
+        let doc = parse(&document(&[rest]).unwrap());
+        assert_eq!(
+            doc["paths"]["/v1/a/{id}"]["delete"]["parameters"][0]["name"],
+            "id"
         );
     }
 

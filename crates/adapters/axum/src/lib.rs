@@ -31,6 +31,21 @@
 //! cross-site check of the layer, `Session` and `Fresh` give the problem
 //! `origin_not_allowed`.
 //!
+//! # The metadata of the OAuth provider
+//!
+//! RFC 8414 puts the metadata of an issuer with a path at the root of the host, not under the
+//! mount point. If you use the OAuth provider, also send this one path to the service (OAP-13).
+//! The last part of the path is the mount point:
+//!
+//! ```text
+//! let app = Router::new()
+//!     .nest_service("/auth", pqauth_axum::service(auth.clone()))
+//!     .route_service(
+//!         "/.well-known/oauth-authorization-server/auth",
+//!         pqauth_axum::service(auth),
+//!     );
+//! ```
+//!
 //! # The `tower-http` feature
 //!
 //! The optional `tower-http` feature gives preconfigured layers of

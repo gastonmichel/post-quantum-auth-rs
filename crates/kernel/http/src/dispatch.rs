@@ -54,6 +54,11 @@ impl Matched<'_> {
     pub(crate) fn has_oauth_errors(&self) -> bool {
         self.accepts_each_site() && (self.route.describe)().oauth_errors
     }
+
+    /// Returns `true` if the client of the operation sends an access token (OAP-13).
+    pub(crate) fn has_access_token(&self) -> bool {
+        self.has_oauth_errors() && (self.route.describe)().access_token
+    }
 }
 
 fn method_of(method: &http::Method) -> Option<Method> {
@@ -68,8 +73,14 @@ fn method_of(method: &http::Method) -> Option<Method> {
 }
 
 /// Compares the path of a request with the pattern of a route, and gives the path parameters.
+///
+/// A last parameter with a star, for example `{*issuer}`, takes the rest of the path (OAP-13).
 fn matches(pattern: &'static str, path: &str) -> Option<Vec<(&'static str, String)>> {
     let mut params = Vec::new();
+    if let Some((start, name)) = pattern.split_once("{*") {
+        let rest = path.strip_prefix(start).filter(|rest| !rest.is_empty())?;
+        return Some(vec![(name.strip_suffix('}')?, rest.to_owned())]);
+    }
     let mut parts = path.split('/');
     for expected in pattern.split('/') {
         let part = parts.next()?;
@@ -290,5 +301,18 @@ mod tests {
         assert_eq!(matches("/v1/sessions/{id}", "/v1/sessions/"), None);
         assert_eq!(matches("/v1/sessions/{id}", "/v1/sessions/a/b"), None);
         assert_eq!(matches("/v1/session", "/v2/session"), None);
+    }
+
+    #[test]
+    fn oap_13_a_parameter_with_a_star_takes_the_rest_of_the_path() {
+        let rest = |path| matches("/a/{*rest}", path);
+        assert_eq!(rest("/a/b"), Some(vec![("rest", String::from("b"))]));
+        assert_eq!(
+            rest("/a/b/c%2F"),
+            Some(vec![("rest", String::from("b/c%2F"))])
+        );
+        for path in ["/a", "/a/", "/b/c"] {
+            assert_eq!(rest(path), None, "{path}");
+        }
     }
 }

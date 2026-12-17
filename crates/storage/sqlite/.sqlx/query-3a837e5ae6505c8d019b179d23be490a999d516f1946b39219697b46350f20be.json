@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes an opaque access token (OAP-12, CRY-5).\n-- Parameters: ? the digest, ? the client, ? the grant or null, ? the resource or null for the\n-- issuer, ? the time now, ? the expiry.\nINSERT INTO pqauth_oauth_access_tokens (\n    digest, client_id, grant_id, resource_id, created_at, expires_at\n)\nVALUES (?, ?, ?, ?, ?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "3a837e5ae6505c8d019b179d23be490a999d516f1946b39219697b46350f20be"
+}

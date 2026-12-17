@@ -7,9 +7,9 @@
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_oauth_provider::store::{
     Exchange, LiveAccessToken, NewAccessToken, NewRefreshToken, Parents, Refresh, RefreshStep,
-    StoredClient, StoredGrant, StoredRefreshToken, StoredResource, TokenGrant,
+    StoredClient, StoredGrant, StoredRefreshToken, StoredResource, TokenGrant, UserProfile,
 };
-use pqauth_types::{ChallengeId, OAuthClientId, OAuthGrantId, Timestamp, UserId};
+use pqauth_types::{ChallengeId, Email, OAuthClientId, OAuthGrantId, Timestamp, UserId};
 use sqlx::PgConnection;
 
 use crate::challenges::claim;
@@ -51,6 +51,7 @@ async fn insert_refresh(
         "sql/oauth_provider/refresh_token_create.sql",
         token.digest.as_bytes().as_slice(),
         uuid(grant)?,
+        time(token.created_at)?,
         time(token.expires_at)?,
     )
     .execute(transaction)
@@ -72,6 +73,7 @@ async fn insert_access(
         uuid(client)?,
         grant.map(uuid).transpose()?,
         token.resource_id.map(uuid).transpose()?,
+        time(token.created_at)?,
         time(token.expires_at)?,
     )
     .execute(&mut *transaction)
@@ -152,6 +154,7 @@ pub(crate) async fn find_refresh_token(
         return Ok(None);
     };
     let token = StoredRefreshToken {
+        created_at: timestamp(row.token_created_at)?,
         expires_at: timestamp(row.expires_at)?,
         used_at: optional_timestamp(row.used_at)?,
         repeated_at: optional_timestamp(row.repeated_at)?,
@@ -283,9 +286,46 @@ pub(crate) async fn find_access_token(
         client_id: id(row.client_id)?,
         resource_id: row.resource_id.map(id).transpose()?,
         scopes,
+        created_at: timestamp(row.created_at)?,
         expires_at: timestamp(row.expires_at)?,
         grant,
     }))
+}
+
+pub(crate) async fn find_user_profile(
+    store: &PgStore,
+    user: UserId,
+) -> Result<Option<UserProfile>, StoreError> {
+    let row = sqlx::query_file!("sql/oauth_provider/user_profile_find.sql", uuid(user)?)
+        .fetch_optional(&store.pool)
+        .await
+        .map_err(|e| store_error(&e))?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    Ok(Some(UserProfile {
+        email: row.email.map(Email::new),
+        email_verified: row.email_verified_at.is_some(),
+        name: row.name,
+        image_url: row.image_url,
+        updated_at: timestamp(row.updated_at)?,
+    }))
+}
+
+pub(crate) async fn delete_access_token(
+    store: &PgStore,
+    digest: &TokenDigest,
+    client: OAuthClientId,
+) -> Result<bool, StoreError> {
+    sqlx::query_file!(
+        "sql/oauth_provider/access_token_delete.sql",
+        digest.as_bytes().as_slice(),
+        uuid(client)?,
+    )
+    .execute(&store.pool)
+    .await
+    .map(|done| done.rows_affected() == 1)
+    .map_err(|e| store_error(&e))
 }
 
 pub(crate) async fn revoke_grant(

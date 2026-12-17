@@ -8,7 +8,7 @@ use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_oauth_provider::store::{
     Approval, Approved, AuthorizationCode, AuthorizationRequest, Exchange, ListedConsent,
     LiveAccessToken, NewAccessToken, OAuthProviderStore, Refresh, StoredClient, StoredConsent,
-    StoredGrant, StoredRefreshToken, StoredResource, Written,
+    StoredGrant, StoredRefreshToken, StoredResource, UserProfile, Written,
 };
 use pqauth_types::{
     ChallengeId, OAuthClientId, OAuthConsentId, OAuthGrantId, OAuthResourceId, Timestamp, UserId,
@@ -367,6 +367,21 @@ impl OAuthProviderStore for MemoryStore {
         now: Timestamp,
     ) -> BoxFuture<'a, Result<Option<LiveAccessToken>, StoreError>> {
         ready(Ok(self.lock().find_access_token(digest, now)))
+    }
+
+    fn find_user_profile(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<Option<UserProfile>, StoreError>> {
+        ready(Ok(self.lock().find_user_profile(user)))
+    }
+
+    fn delete_access_token<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        client: OAuthClientId,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        ready(Ok(self.lock().delete_access_token(digest, client)))
     }
 
     fn revoke_grant(

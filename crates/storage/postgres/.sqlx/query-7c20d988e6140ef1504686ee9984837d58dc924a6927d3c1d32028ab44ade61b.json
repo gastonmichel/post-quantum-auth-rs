@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes a refresh token that no client used (OAP-12, CRY-5).\n-- Parameters: $1 the digest, $2 the grant, $3 the time now, $4 the expiry.\nINSERT INTO pqauth_oauth_refresh_tokens (digest, grant_id, created_at, expires_at)\nVALUES ($1, $2, $3, $4)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7c20d988e6140ef1504686ee9984837d58dc924a6927d3c1d32028ab44ade61b"
+}

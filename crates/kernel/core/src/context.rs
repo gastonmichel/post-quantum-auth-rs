@@ -170,6 +170,9 @@ pub struct Caller {
     /// The credentials of an OAuth client: the value of the header `Authorization: Basic` after the
     /// scheme (OAP-12). Only an operation that declares the OAuth error form gets it.
     pub client_credentials: Option<Secret<String>>,
+    /// The access token of an OAuth client: the value of the header `Authorization: Bearer`
+    /// (OAP-13). Only an operation that declares an access token gets it.
+    pub access_token: Option<Secret<String>>,
     /// The address of the client, if the kernel knows it.
     pub client_address: Option<IpAddr>,
     /// The raw text of the `User-Agent` header, if the request had one.

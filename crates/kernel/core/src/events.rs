@@ -221,6 +221,10 @@ pub enum EventKind {
     /// request (OAP-12). The server revoked the grant. The subject is the user. The event never
     /// has the token.
     RefreshTokenReused(OAuthGrantChange),
+    /// A client of the OAuth provider revoked a refresh token (OAP-13). The grant and all its
+    /// tokens stopped. The subject is the user. The event never has the token.
+    #[serde(rename = "oauth_grant_revoked")]
+    OAuthGrantRevoked(OAuthGrantChange),
 }
 
 /// The client of an event of the OAuth provider (OAP-11).

@@ -3,7 +3,7 @@
 -- (STO-19). A token with no grant is of the client credentials grant.
 -- Parameters: $1 the digest of the token, $2 the time now.
 SELECT
-    t.client_id, t.resource_id, t.expires_at,
+    t.client_id, t.resource_id, t.created_at, t.expires_at,
     g.id AS "grant_id?", g.user_id AS "user_id?", g.session_id,
     g.authenticated_at AS "authenticated_at?", s.scope AS "scope?"
 FROM pqauth_oauth_access_tokens AS t
