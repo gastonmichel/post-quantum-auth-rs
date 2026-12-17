@@ -502,27 +502,3 @@ pub mod reexport {
 
 #[cfg(not(target_arch = "wasm32"))]
 two_factor_store!(crate::SqliteStore);
-
-/// Counts the TOTP rows of `user` for the plan of a purge (STO-2, STO-19).
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) async fn count_purge_totp(
-    store: &crate::SqliteStore,
-    user: UserId,
-) -> Result<i64, StoreError> {
-    sqlx::query_file_scalar!("sql/two_factor/totp_count_purge.sql", text(user))
-        .fetch_one(&store.pool)
-        .await
-        .map_err(|e| crate::error::store_error(&e))
-}
-
-/// Counts the recovery code rows of `user` for the plan of a purge (STO-2, STO-19).
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) async fn count_purge_recovery_codes(
-    store: &crate::SqliteStore,
-    user: UserId,
-) -> Result<i64, StoreError> {
-    sqlx::query_file_scalar!("sql/two_factor/recovery_codes_count_purge.sql", text(user))
-        .fetch_one(&store.pool)
-        .await
-        .map_err(|e| crate::error::store_error(&e))
-}

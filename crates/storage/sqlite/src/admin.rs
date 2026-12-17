@@ -13,12 +13,12 @@ use pqauth_store_sql::rules::normalized_email;
 use pqauth_types::{Email, SessionId, Timestamp, UserId};
 use sqlx::{SqliteConnection, SqliteExecutor};
 
-use crate::challenges::{deny_user_sign_ins, insert_challenge};
 use crate::convert::{flag, id, optional_micros, optional_timestamp, text, timestamp};
 use crate::error::store_error;
-use crate::sessions::delete_user_sessions;
 use crate::store::SqliteStore;
-use crate::users::{insert_user, replace_user_email};
+use crate::transaction::{
+    delete_user_sessions, deny_user_sign_ins, insert_challenge, insert_user, replace_user_email,
+};
 
 /// The columns of the statements that give a user. Each row has one role.
 struct UserRow {
@@ -431,18 +431,4 @@ impl AdminStore for SqliteStore {
     ) -> BoxFuture<'_, Result<Option<StoredBan>, StoreError>> {
         Box::pin(ban_of(&self.pool, user, now))
     }
-}
-
-/// Counts the rows of `pqauth_global_roles` and `pqauth_bans` that a purge of `user` removes
-/// (STO-2, STO-19).
-pub(crate) async fn count_purge(
-    store: &SqliteStore,
-    user: UserId,
-) -> Result<(i64, i64), StoreError> {
-    let user = text(user);
-    let row = sqlx::query_file!("sql/admin/user_count_purge.sql", user, user)
-        .fetch_one(&store.pool)
-        .await
-        .map_err(|e| store_error(&e))?;
-    Ok((row.global_roles, row.bans))
 }

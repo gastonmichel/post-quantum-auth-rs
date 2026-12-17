@@ -1,445 +1,262 @@
-//! `UserStore` on SQLite (ARC-13, STO-19, STO-20).
+//! The lists of `UserStore` for SQLite and D1 (ARC-13, STO-3, STO-18, STO-19, STO-20).
+//!
+//! The macro [`user_store!`](crate::user_store) makes the implementation of the trait for a store
+//! that runs lists.
 
-use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
-use pqauth_core::user::{ProfileChange, ProfileUpdate, TableRows, User, UserProfile, UserStore};
+use pqauth_core::user::{EmailReplaced, ProfileChange, ProfileUpdate, User, UserProfile};
 use pqauth_store_sql::rules::normalized_email;
 use pqauth_types::{Email, Timestamp, UserId};
-use sqlx::{SqliteConnection, SqliteExecutor};
 
 use crate::challenges::deny_user_sign_ins;
 use crate::convert::{id, optional_micros, optional_timestamp, text};
 use crate::devices::delete_user_devices;
-use crate::error::store_error;
-use crate::sessions::delete_user_sessions;
-use crate::store::SqliteStore;
+use crate::list::{List, ListStore, Query, Results, Rows, Statement, changes_one, row, statement};
+pub use crate::purge_plan::count_purge;
+use crate::sessions::{DeletedRow, delete_user_sessions, deleted_ids};
 
-impl UserStore for SqliteStore {
-    fn find_user_profile(
-        &self,
-        user: UserId,
-    ) -> BoxFuture<'_, Result<Option<UserProfile>, StoreError>> {
-        Box::pin(read_profile(&self.pool, user))
-    }
+row! { UserRow {
+    id: String,
+    email: Option<String>,
+    email_verified_at: Option<i64>,
+    name: Option<String>,
+} }
+row! { ProfileRow {
+    id: String,
+    email: Option<String>,
+    email_verified_at: Option<i64>,
+    name: Option<String>,
+    image_url: Option<String>,
+} }
+row! { pub(crate) EmailRow { email: Option<String> } }
 
-    fn change_user_profile<'a>(
-        &'a self,
-        user: UserId,
-        update: ProfileUpdate<'a>,
-        at: Timestamp,
-    ) -> BoxFuture<'a, Result<Option<ProfileChange>, StoreError>> {
-        Box::pin(async move {
-            // One batch (API-9, PLT-2, STO-3): compare the given values with the row, then write
-            // the fields that changed. The transaction holds the write lock at its start. Thus
-            // the read gives the write of a concurrent change.
-            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-            let Some(current) = read_profile(&mut *transaction, user).await? else {
-                return Ok(None);
-            };
-            let update = update.changes_of(&current);
-            let fields = update.fields();
-            if fields.is_empty() {
-                let profile = current;
-                return Ok(Some(ProfileChange { profile, fields }));
-            }
-            let row = sqlx::query_file!(
-                "sql/kernel/user_profile_update.sql",
-                update.name.is_some(),
-                update.name.flatten(),
-                update.image_url.is_some(),
-                update.image_url.flatten(),
-                at.unix_micros(),
-                text(user),
-            )
-            .fetch_optional(&mut *transaction)
-            .await
-            .map_err(|e| store_error(&e))?;
-            transaction.commit().await.map_err(|e| store_error(&e))?;
-            row.map(|row| {
-                let profile = UserProfile {
-                    user: User {
-                        id: id(&row.id)?,
-                        email: row.email.map(Email::new),
-                        email_verified_at: optional_timestamp(row.email_verified_at)?,
-                        name: row.name,
-                    },
-                    image_url: row.image_url,
-                };
-                Ok(ProfileChange { profile, fields })
-            })
-            .transpose()
-        })
-    }
-
-    fn find_user(&self, user: UserId) -> BoxFuture<'_, Result<Option<User>, StoreError>> {
-        Box::pin(async move {
-            let row = sqlx::query_file!("sql/kernel/user_find.sql", text(user))
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(|e| store_error(&e))?;
-            row.map(|row| {
-                Ok(User {
-                    id: id(&row.id)?,
-                    email: row.email.map(Email::new),
-                    email_verified_at: optional_timestamp(row.email_verified_at)?,
-                    name: row.name,
-                })
-            })
-            .transpose()
-        })
-    }
-
-    fn create_user<'a>(
-        &'a self,
-        user: &'a User,
-        created_at: Timestamp,
-    ) -> BoxFuture<'a, Result<(), StoreError>> {
-        Box::pin(async move {
-            // One batch: the principal row, then the user row (STO-3, STO-20). A constraint
-            // violation drops the transaction, and no row stays.
-            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-            insert_user(&mut transaction, user, created_at).await?;
-            transaction.commit().await.map_err(|e| store_error(&e))
-        })
-    }
-
-    fn delete_user(&self, user: UserId, at: Timestamp) -> BoxFuture<'_, Result<bool, StoreError>> {
-        Box::pin(async move {
-            // One batch: the mark on the principal, then the deletes (STO-3, STO-19).
-            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-            let marked =
-                sqlx::query_file!("sql/kernel/user_delete.sql", at.unix_micros(), text(user))
-                    .execute(&mut *transaction)
-                    .await
-                    .map_err(|e| store_error(&e))?;
-            if marked.rows_affected() == 0 {
-                return Ok(false);
-            }
-            sqlx::query_file!("sql/kernel/user_delete_sessions.sql", text(user))
-                .execute(&mut *transaction)
-                .await
-                .map_err(|e| store_error(&e))?;
-            sqlx::query_file!("sql/kernel/user_delete_devices.sql", text(user))
-                .execute(&mut *transaction)
-                .await
-                .map_err(|e| store_error(&e))?;
-            // SES-11, PWL-1: a restore does not open a sign-in again.
-            deny_user_sign_ins(&mut *transaction, user, at).await?;
-            // OAC-6: the delete erases the tokens of each provider.
-            #[cfg(feature = "oauth-client")]
-            crate::oauth_client::erase_tokens(&mut transaction, user).await?;
-            // ORG-4: an active organization keeps an active owner.
-            #[cfg(feature = "organizations")]
-            crate::organizations::remove_owner(&mut transaction, user).await?;
-            transaction.commit().await.map_err(|e| store_error(&e))?;
-            Ok(true)
-        })
-    }
-
-    fn restore_user(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
-        Box::pin(async move {
-            // ORG-4: the user counts as an owner again, in the same batch (STO-3).
-            #[cfg(feature = "organizations")]
-            {
-                let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-                let restored = clear_mark(&mut *transaction, user).await?;
-                if restored {
-                    crate::organizations::add_owner(&mut transaction, user).await?;
-                    transaction.commit().await.map_err(|e| store_error(&e))?;
-                }
-                Ok(restored)
-            }
-            #[cfg(not(feature = "organizations"))]
-            clear_mark(&self.pool, user).await
-        })
-    }
-    // Each feature adds its own tables to one list (STO-2).
-    #[allow(clippy::too_many_lines)]
-    fn count_purge(
-        &self,
-        user: UserId,
-    ) -> BoxFuture<'_, Result<Option<Vec<TableRows>>, StoreError>> {
-        Box::pin(async move {
-            let row = sqlx::query_file!("sql/kernel/user_count_purge.sql", text(user))
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(|e| store_error(&e))?;
-            // A feature counts its own tables when the kernel statement finds the
-            // deleted user (STO-2).
-            #[cfg(feature = "credentials")]
-            let passwords = match row {
-                Some(_) => crate::credentials::count_purge_passwords(self, user).await?,
-                None => 0,
-            };
-            #[cfg(feature = "passwordless")]
-            let email_sign_ins = match row {
-                Some(_) => crate::passwordless::count_purge_email_sign_ins(self, user).await?,
-                None => 0,
-            };
-            #[cfg(feature = "passwordless")]
-            let handoffs = match row {
-                Some(_) => crate::passwordless::count_purge_handoffs(self, user).await?,
-                None => 0,
-            };
-            #[cfg(feature = "passwordless")]
-            let step_ups = match row {
-                Some(_) => crate::passwordless::count_purge_step_ups(self, user).await?,
-                None => 0,
-            };
-            #[cfg(feature = "passwordless")]
-            let codes = match row {
-                Some(_) => crate::passwordless::count_purge_codes(self, user).await?,
-                None => 0,
-            };
-            #[cfg(feature = "credentials")]
-            let email_changes = match row {
-                Some(_) => crate::credentials::count_purge_email_changes(self, user).await?,
-                None => 0,
-            };
-            #[cfg(feature = "two-factor")]
-            let (totp, recovery_codes) = match row {
-                Some(_) => (
-                    crate::two_factor::count_purge_totp(self, user).await?,
-                    crate::two_factor::count_purge_recovery_codes(self, user).await?,
-                ),
-                None => (0, 0),
-            };
-            #[cfg(feature = "oauth-client")]
-            let (identities, identity_scopes, oauth_states, oauth_state_scopes) = match row {
-                Some(_) => crate::oauth_client::count_purge(self, user).await?,
-                None => (0, 0, 0, 0),
-            };
-            #[cfg(feature = "api-keys")]
-            let (api_keys, api_key_scopes) = match row {
-                Some(_) => crate::api_keys::count_purge(self, user).await?,
-                None => (0, 0),
-            };
-            #[cfg(feature = "organizations")]
-            let (memberships, membership_roles, session_organizations) = match row {
-                Some(_) => crate::organizations::count_purge(self, user).await?,
-                None => (0, 0, 0),
-            };
-            #[cfg(feature = "admin")]
-            let (global_roles, bans) = match row {
-                Some(_) => crate::admin::count_purge(self, user).await?,
-                None => (0, 0),
-            };
-            #[cfg(feature = "oauth-provider")]
-            let (auth_codes, auth_code_scopes, consents, consent_scopes) = match row {
-                Some(_) => crate::oauth_authorization::count_purge(self, user).await?,
-                None => (0, 0, 0, 0),
-            };
-            #[cfg(feature = "oauth-provider")]
-            let [
-                grants,
-                grant_scopes,
-                refresh_tokens,
-                access_tokens,
-                access_scopes,
-            ] = match row {
-                Some(_) => crate::oauth_token::count_purge(self, user).await?,
-                None => [0; 5],
-            };
-            row.map(|row| {
-                let rows = [
-                    ("pqauth_principals", 1),
-                    ("pqauth_users", row.users),
-                    ("pqauth_sessions", row.sessions),
-                    ("pqauth_session_methods", row.session_methods),
-                    ("pqauth_challenges", row.challenges),
-                    ("pqauth_pending_sign_ins", row.pending_sign_ins),
-                    ("pqauth_devices", row.devices),
-                    #[cfg(feature = "credentials")]
-                    ("pqauth_passwords", passwords),
-                    #[cfg(feature = "passwordless")]
-                    ("pqauth_pending_email_sign_ins", email_sign_ins),
-                    #[cfg(feature = "passwordless")]
-                    ("pqauth_handoffs", handoffs),
-                    #[cfg(feature = "passwordless")]
-                    ("pqauth_pending_step_ups", step_ups),
-                    #[cfg(feature = "passwordless")]
-                    ("pqauth_second_factor_codes", codes),
-                    #[cfg(feature = "credentials")]
-                    ("pqauth_pending_email_changes", email_changes),
-                    #[cfg(feature = "two-factor")]
-                    ("pqauth_totp", totp),
-                    #[cfg(feature = "two-factor")]
-                    ("pqauth_recovery_codes", recovery_codes),
-                    #[cfg(feature = "oauth-client")]
-                    ("pqauth_identities", identities),
-                    #[cfg(feature = "oauth-client")]
-                    ("pqauth_identity_scopes", identity_scopes),
-                    #[cfg(feature = "oauth-client")]
-                    ("pqauth_oauth_states", oauth_states),
-                    #[cfg(feature = "oauth-client")]
-                    ("pqauth_oauth_state_scopes", oauth_state_scopes),
-                    #[cfg(feature = "api-keys")]
-                    ("pqauth_api_keys", api_keys),
-                    #[cfg(feature = "api-keys")]
-                    ("pqauth_api_key_scopes", api_key_scopes),
-                    #[cfg(feature = "organizations")]
-                    ("pqauth_memberships", memberships),
-                    #[cfg(feature = "organizations")]
-                    ("pqauth_membership_roles", membership_roles),
-                    #[cfg(feature = "organizations")]
-                    ("pqauth_session_organizations", session_organizations),
-                    // The purge keeps the invitations of the user, with no inviter (ORG-3).
-                    #[cfg(feature = "organizations")]
-                    ("pqauth_invitations", 0),
-                    #[cfg(feature = "organizations")]
-                    ("pqauth_invitation_roles", 0),
-                    #[cfg(feature = "admin")]
-                    ("pqauth_global_roles", global_roles),
-                    #[cfg(feature = "admin")]
-                    ("pqauth_bans", bans),
-                    #[cfg(feature = "oauth-provider")]
-                    ("pqauth_oauth_authorization_codes", auth_codes),
-                    #[cfg(feature = "oauth-provider")]
-                    ("pqauth_oauth_authorization_code_scopes", auth_code_scopes),
-                    #[cfg(feature = "oauth-provider")]
-                    ("pqauth_oauth_consents", consents),
-                    #[cfg(feature = "oauth-provider")]
-                    ("pqauth_oauth_consent_scopes", consent_scopes),
-                    #[cfg(feature = "oauth-provider")]
-                    ("pqauth_oauth_grants", grants),
-                    #[cfg(feature = "oauth-provider")]
-                    ("pqauth_oauth_grant_scopes", grant_scopes),
-                    #[cfg(feature = "oauth-provider")]
-                    ("pqauth_oauth_refresh_tokens", refresh_tokens),
-                    #[cfg(feature = "oauth-provider")]
-                    ("pqauth_oauth_access_tokens", access_tokens),
-                    #[cfg(feature = "oauth-provider")]
-                    ("pqauth_oauth_access_token_scopes", access_scopes),
-                    // The purge keeps the logout requests, with no session (OAP-14).
-                    #[cfg(feature = "oauth-provider")]
-                    ("pqauth_oauth_logout_requests", 0),
-                ];
-                rows.into_iter()
-                    .map(|(table, rows)| {
-                        let rows = u64::try_from(rows).map_err(|_| StoreError::InvalidRow)?;
-                        Ok(TableRows { table, rows })
-                    })
-                    .collect()
-            })
-            .transpose()
-        })
-    }
-    fn purge_user(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
-        Box::pin(async move {
-            let result = sqlx::query_file!("sql/kernel/user_purge.sql", text(user))
-                .execute(&self.pool)
-                .await
-                .map_err(|e| store_error(&e))?;
-            Ok(result.rows_affected() == 1)
-        })
-    }
-
-    fn set_user_email<'a>(
-        &'a self,
-        user: UserId,
-        email: &'a Email,
-        at: Timestamp,
-    ) -> BoxFuture<'a, Result<Option<pqauth_core::user::EmailReplaced>, StoreError>> {
-        Box::pin(async move {
-            // One batch (CRD-5, CRD-6, STO-3): write the address, end the links of an email
-            // change and the reset links, then delete the sessions and the devices. An error or a write that does not
-            // apply drops the transaction. Then no row changes.
-            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-            let written = replace_user_email(&mut transaction, user, email, at).await?;
-            if written.is_some() {
-                transaction.commit().await.map_err(|e| store_error(&e))?;
-            }
-            Ok(written)
-        })
-    }
-}
-
-/// Does the statements of `set_user_email` in the transaction of the caller (CRD-5, CRD-6). A
-/// batch of a feature that also writes the address calls it (STO-2).
-///
-/// For `None`, the caller must not commit the transaction.
-pub(crate) async fn replace_user_email(
-    transaction: &mut SqliteConnection,
-    user: UserId,
-    email: &Email,
-    at: Timestamp,
-) -> Result<Option<pqauth_core::user::EmailReplaced>, StoreError> {
-    // CRD-6: the address that the write replaces. On Postgres the read locks the user
-    // row. Thus a second batch at the same time waits, and then reads this write.
-    let current = sqlx::query_file_scalar!("sql/kernel/user_email_current.sql", text(user))
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(|e| store_error(&e))?;
-    let Some(replaced) = current else {
-        return Ok(None);
-    };
-    if !write_user_email(&mut *transaction, user, email, at).await? {
-        return Ok(None);
-    }
-    let now = at.unix_micros();
-    let owner = text(user);
-    sqlx::query_file!("sql/kernel/user_email_links_expire.sql", now, owner, now)
-        .execute(&mut *transaction)
-        .await
-        .map_err(|e| store_error(&e))?;
-    // SES-11: a pending sign-in or device confirmation stops in the same batch.
-    deny_user_sign_ins(&mut *transaction, user, at).await?;
-    let revoked = delete_user_sessions(&mut *transaction, user, None).await?;
-    delete_user_devices(&mut *transaction, user).await?;
-    Ok(Some((replaced.map(Email::new), revoked)))
-}
-
-/// Reads the user `user` with its image, in the executor of the caller (API-9).
-async fn read_profile<'c>(
-    executor: impl SqliteExecutor<'c>,
-    user: UserId,
-) -> Result<Option<UserProfile>, StoreError> {
-    let row = sqlx::query_file!("sql/kernel/user_profile_find.sql", text(user))
-        .fetch_optional(executor)
-        .await
-        .map_err(|e| store_error(&e))?;
-    row.map(|row| {
+impl ProfileRow {
+    fn profile(self) -> Result<UserProfile, StoreError> {
         Ok(UserProfile {
             user: User {
+                id: id(&self.id)?,
+                email: self.email.map(Email::new),
+                email_verified_at: optional_timestamp(self.email_verified_at)?,
+                name: self.name,
+            },
+            image_url: self.image_url,
+        })
+    }
+}
+
+pub async fn find_user(store: &impl ListStore, user: UserId) -> Result<Option<User>, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(statement!("sql/kernel/user_find.sql" => UserRow, text(user)));
+    list.run(store, |mut results| {
+        let row = results.first(&rows)?;
+        row.map(|row| {
+            Ok(User {
                 id: id(&row.id)?,
                 email: row.email.map(Email::new),
                 email_verified_at: optional_timestamp(row.email_verified_at)?,
                 name: row.name,
-            },
-            image_url: row.image_url,
+            })
         })
+        .transpose()
     })
-    .transpose()
+    .await
 }
 
-/// Clears the soft delete of `user`. Gives `false` if no deleted user `user` exists (STO-19).
-async fn clear_mark<'e>(
-    executor: impl SqliteExecutor<'e>,
+pub async fn find_user_profile(
+    store: &impl ListStore,
     user: UserId,
-) -> Result<bool, StoreError> {
-    let result = sqlx::query_file!("sql/kernel/user_restore.sql", text(user))
-        .execute(executor)
-        .await
-        .map_err(|e| store_error(&e))?;
-    Ok(result.rows_affected() == 1)
+) -> Result<Option<UserProfile>, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(read_profile(user));
+    list.run(store, |mut results| {
+        results.first(&rows)?.map(ProfileRow::profile).transpose()
+    })
+    .await
 }
 
-/// Writes the principal row and then the user row of `user`, in the transaction of the
-/// caller (ARC-13, STO-20).
-///
-/// This is the one helper that writes the user rows. A batch of a feature that also
-/// writes a user calls it in its transaction (STO-2).
-pub(crate) async fn insert_user(
-    connection: &mut SqliteConnection,
+pub async fn change_user_profile(
+    store: &impl ListStore,
+    user: UserId,
+    update: ProfileUpdate<'_>,
+    at: Timestamp,
+) -> Result<Option<ProfileChange>, StoreError> {
+    // Read the row, then write the given values if one of them is different (API-9, PLT-2). The
+    // condition is in the SQL. No other write is between the two statements. Thus the read gives
+    // the row that the update compared, and the names of the changed fields come from it.
+    let (name, image) = (update.name.flatten(), update.image_url.flatten());
+    let has_name = i64::from(update.name.is_some());
+    let has_image = i64::from(update.image_url.is_some());
+    let mut list = List::default();
+    let current = list.read(read_profile(user));
+    let changed = list.read(statement!(
+        "sql/kernel/user_profile_update.sql" => ProfileRow,
+        has_name,
+        name,
+        has_image,
+        image,
+        at.unix_micros(),
+        text(user),
+        has_name,
+        name,
+        has_image,
+        image,
+    ));
+    list.run(store, |mut results| {
+        let Some(current) = results.first(&current)? else {
+            return Ok(None);
+        };
+        let current = current.profile()?;
+        let fields = update.changes_of(&current).fields();
+        let profile = match results.first(&changed)? {
+            Some(row) => row.profile()?,
+            None => current,
+        };
+        Ok(Some(ProfileChange { profile, fields }))
+    })
+    .await
+}
+
+pub async fn create_user(
+    store: &impl ListStore,
     user: &User,
     created_at: Timestamp,
 ) -> Result<(), StoreError> {
-    let created_at = created_at.unix_micros();
-    sqlx::query_file!("sql/kernel/principal_create.sql", text(user.id), created_at,)
-        .execute(&mut *connection)
+    let mut list = List::default();
+    insert_user(&mut list, user, created_at);
+    list.run(store, |_| Ok(())).await
+}
+
+pub async fn delete_user(
+    store: &impl ListStore,
+    user: UserId,
+    at: Timestamp,
+) -> Result<bool, StoreError> {
+    // The mark on the principal, then the deletes (STO-19). The guard is false for an unknown
+    // user and for a deleted user.
+    let mut list = List::default();
+    list.write_one(
+        statement!("sql/kernel/user_delete.sql", at.unix_micros(), text(user)),
+        Ok(false),
+    );
+    list.write(statement!(
+        "sql/kernel/user_delete_sessions.sql",
+        text(user)
+    ));
+    list.write(statement!("sql/kernel/user_delete_devices.sql", text(user)));
+    // SES-11, PWL-1: a restore does not open a sign-in again.
+    list.write(deny_user_sign_ins(user, at));
+    // OAC-6: the delete erases the tokens of each provider.
+    #[cfg(feature = "oauth-client")]
+    list.write(statement!(
+        "sql/oauth_client/identities_erase_tokens.sql",
+        text(user)
+    ));
+    // ORG-4: an active organization keeps an active owner.
+    #[cfg(feature = "organizations")]
+    {
+        list.must_exist(
+            statement!("sql/organizations/user_is_not_last_owner.sql" => exists, text(user)),
+            Err(StoreError::LastOwner),
+        );
+        list.write(statement!(
+            "sql/organizations/user_owned_decrease.sql",
+            text(user)
+        ));
+    }
+    list.run(store, |_| Ok(true)).await
+}
+
+pub async fn restore_user(store: &impl ListStore, user: UserId) -> Result<bool, StoreError> {
+    // Clear the mark. The guard is false if no deleted user `user` exists (STO-19).
+    let mut list = List::default();
+    list.write_one(
+        statement!("sql/kernel/user_restore.sql", text(user)),
+        Ok(false),
+    );
+    // ORG-4: the user counts as an owner again.
+    #[cfg(feature = "organizations")]
+    list.write(statement!(
+        "sql/organizations/user_owned_increase.sql",
+        text(user)
+    ));
+    list.run(store, |_| Ok(true)).await
+}
+
+pub async fn purge_user(store: &impl ListStore, user: UserId) -> Result<bool, StoreError> {
+    let purge = statement!("sql/kernel/user_purge.sql", text(user));
+    changes_one(store, purge).await
+}
+
+pub async fn set_user_email(
+    store: &impl ListStore,
+    user: UserId,
+    email: &Email,
+    at: Timestamp,
+) -> Result<Option<EmailReplaced>, StoreError> {
+    let mut list = List::default();
+    let rows = replace_user_email(&mut list, user, email, at, Ok(None));
+    list.run(store, |mut results| rows.replaced(&mut results).map(Some))
         .await
-        .map_err(|e| store_error(&e))?;
-    sqlx::query_file!(
+}
+
+/// The rows of [`replace_user_email`].
+pub(crate) struct EmailRows {
+    current: Rows<EmailRow>,
+    sessions: Rows<DeletedRow>,
+}
+
+impl EmailRows {
+    /// Reads the address that the write replaced, and the identifiers of the deleted sessions.
+    pub(crate) fn replaced(&self, results: &mut Results) -> Result<EmailReplaced, StoreError> {
+        let current = results.first(&self.current)?;
+        let current = current.ok_or(StoreError::InvalidRow)?;
+        let sessions = deleted_ids(results, &self.sessions)?;
+        Ok((current.email.map(Email::new), sessions))
+    }
+}
+
+/// Reads the address, writes the new one, ends the links of an email change and the reset links,
+/// then deletes the sessions and the devices (CRD-5, CRD-6). If no user `user` that is not
+/// deleted exists, the function gives `otherwise`.
+pub(crate) fn replace_user_email<T>(
+    list: &mut List<T>,
+    user: UserId,
+    email: &Email,
+    at: Timestamp,
+    otherwise: Result<T, StoreError>,
+) -> EmailRows {
+    // CRD-6: the address that the write replaces.
+    let current =
+        list.read(statement!("sql/kernel/user_email_current.sql" => EmailRow, text(user)));
+    list.write_one(write_user_email(user, email, at), otherwise);
+    let now = at.unix_micros();
+    list.write(statement!(
+        "sql/kernel/user_email_links_expire.sql",
+        now,
+        text(user),
+        now
+    ));
+    // SES-11: a pending sign-in or device confirmation stops in the same batch.
+    list.write(deny_user_sign_ins(user, at));
+    let sessions = list.read(delete_user_sessions(user, None));
+    list.write(delete_user_devices(user));
+    EmailRows { current, sessions }
+}
+
+/// Reads the user `user` with its image (API-9).
+fn read_profile(user: UserId) -> Query<ProfileRow> {
+    statement!("sql/kernel/user_profile_find.sql" => ProfileRow, text(user))
+}
+
+/// Writes the principal row and then the user row of `user` (ARC-13, STO-20).
+pub(crate) fn insert_user<T>(list: &mut List<T>, user: &User, created_at: Timestamp) {
+    let created_at = created_at.unix_micros();
+    list.write(statement!(
+        "sql/kernel/principal_create.sql",
+        text(user.id),
+        created_at
+    ));
+    list.write(statement!(
         "sql/kernel/user_create.sql",
         text(user.id),
         user.email.as_ref().map(Email::as_str),
@@ -448,34 +265,114 @@ pub(crate) async fn insert_user(
         user.name.as_deref(),
         created_at,
         created_at,
-    )
-    .execute(&mut *connection)
-    .await
-    .map_err(|e| store_error(&e))?;
-    Ok(())
+    ));
 }
 
-/// Writes `email` as the address of `user`, verified at `at`, in the executor of the caller
-/// (CRD-6). Gives `false` if no user `user` that is not deleted exists.
-pub(crate) async fn write_user_email<'c>(
-    executor: impl sqlx::SqliteExecutor<'c>,
-    user: UserId,
-    email: &Email,
-    at: Timestamp,
-) -> Result<bool, StoreError> {
-    let normalized = normalized_email(email);
+/// Writes `email` as the address of `user`, verified at `at` (CRD-6). The statement changes one
+/// row if a user `user` that is not deleted exists.
+pub(crate) fn write_user_email(user: UserId, email: &Email, at: Timestamp) -> Statement {
     let at = at.unix_micros();
-    let user = text(user);
-    let result = sqlx::query_file!(
+    statement!(
         "sql/kernel/user_email_set.sql",
         email.as_str(),
-        normalized,
+        normalized_email(email),
         at,
         at,
-        user,
+        text(user),
     )
-    .execute(executor)
-    .await
-    .map_err(|e| store_error(&e))?;
-    Ok(result.rows_affected() == 1)
 }
+
+/// Implements `UserStore` for a store that implements
+/// [`ListStore`](crate::list::ListStore) (STO-2, STO-18).
+#[doc(hidden)]
+#[macro_export]
+macro_rules! user_store {
+    ($store:ty) => {
+        const _: () = {
+            use $crate::users as lists;
+            use $crate::users::reexport::{
+                BoxFuture, Email, EmailReplaced, ProfileChange, ProfileUpdate, StoreError,
+                TableRows, Timestamp, User, UserId, UserProfile, UserStore,
+            };
+
+            impl UserStore for $store {
+                fn find_user(
+                    &self,
+                    user: UserId,
+                ) -> BoxFuture<'_, Result<Option<User>, StoreError>> {
+                    Box::pin(lists::find_user(self, user))
+                }
+
+                fn find_user_profile(
+                    &self,
+                    user: UserId,
+                ) -> BoxFuture<'_, Result<Option<UserProfile>, StoreError>> {
+                    Box::pin(lists::find_user_profile(self, user))
+                }
+
+                fn change_user_profile<'a>(
+                    &'a self,
+                    user: UserId,
+                    update: ProfileUpdate<'a>,
+                    at: Timestamp,
+                ) -> BoxFuture<'a, Result<Option<ProfileChange>, StoreError>> {
+                    Box::pin(lists::change_user_profile(self, user, update, at))
+                }
+
+                fn create_user<'a>(
+                    &'a self,
+                    user: &'a User,
+                    created_at: Timestamp,
+                ) -> BoxFuture<'a, Result<(), StoreError>> {
+                    Box::pin(lists::create_user(self, user, created_at))
+                }
+
+                fn delete_user(
+                    &self,
+                    user: UserId,
+                    at: Timestamp,
+                ) -> BoxFuture<'_, Result<bool, StoreError>> {
+                    Box::pin(lists::delete_user(self, user, at))
+                }
+
+                fn restore_user(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+                    Box::pin(lists::restore_user(self, user))
+                }
+
+                fn count_purge(
+                    &self,
+                    user: UserId,
+                ) -> BoxFuture<'_, Result<Option<Vec<TableRows>>, StoreError>> {
+                    Box::pin(lists::count_purge(self, user))
+                }
+
+                fn purge_user(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+                    Box::pin(lists::purge_user(self, user))
+                }
+
+                fn set_user_email<'a>(
+                    &'a self,
+                    user: UserId,
+                    email: &'a Email,
+                    at: Timestamp,
+                ) -> BoxFuture<'a, Result<Option<EmailReplaced>, StoreError>> {
+                    Box::pin(lists::set_user_email(self, user, email, at))
+                }
+            }
+        };
+    };
+}
+
+/// The types of the signatures, for the macro `user_store!`.
+#[doc(hidden)]
+pub mod reexport {
+    pub use pqauth_core::ports::BoxFuture;
+    pub use pqauth_core::store::StoreError;
+    pub use pqauth_core::user::{
+        EmailReplaced, ProfileChange, ProfileUpdate, TableRows, User, UserProfile, UserStore,
+    };
+    pub use pqauth_types::{Email, Timestamp, UserId};
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+user_store!(crate::SqliteStore);

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Gives a row if a user is not the last owner of an active organization (ORG-4). It is a guard of\n-- the list of delete_user, before the change of a count (STO-3).\n-- Parameters: ? the user.\nSELECT 1 AS found\nWHERE NOT EXISTS (\n    SELECT 1\n    FROM pqauth_membership_roles AS r\n    JOIN pqauth_organizations AS o ON o.id = r.organization_id\n    JOIN pqauth_principals AS op ON op.id = o.id\n    WHERE r.user_id = ? AND r.role = 'owner' AND o.owner_count <= 1\n        AND op.deleted_at IS NULL\n)\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "found",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b367daa1f68025c87880ac46c8f8cb79a9882b08d949a4df1f75cee63ef1bafb"
+}

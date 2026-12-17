@@ -14,13 +14,13 @@ use pqauth_store_sql::rules::{
 };
 use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
 
-use crate::challenges::{claim, insert_challenge};
 use crate::convert::{
     count, digest, flag, id, optional_micros, optional_timestamp, text, timestamp,
 };
 use crate::error::store_error;
-use crate::sessions::{insert_session, rotate_session_row, session_columns};
+use crate::sessions::session_columns;
 use crate::store::SqliteStore;
+use crate::transaction::{claim, insert_challenge, insert_session, rotate_session_row};
 
 /// Makes the challenge and the flow row from a row of `email_sign_in_find.sql` or of
 /// `email_sign_in_find_by_token.sql`. The two files give the same columns.
@@ -607,51 +607,4 @@ async fn source_is_valid(
     .await
     .map_err(|e| store_error(&e))?;
     Ok(row.is_some())
-}
-
-/// Counts the email sign-in rows of `user` for the plan of a purge (STO-2, STO-19).
-pub(crate) async fn count_purge_email_sign_ins(
-    store: &SqliteStore,
-    user: UserId,
-) -> Result<i64, StoreError> {
-    sqlx::query_file_scalar!("sql/passwordless/email_sign_in_count_purge.sql", text(user))
-        .fetch_one(&store.pool)
-        .await
-        .map_err(|e| store_error(&e))
-}
-
-/// Counts the handoff rows of `user` for the plan of a purge (PWL-7, STO-2, STO-19).
-pub(crate) async fn count_purge_handoffs(
-    store: &SqliteStore,
-    user: UserId,
-) -> Result<i64, StoreError> {
-    sqlx::query_file_scalar!("sql/passwordless/handoff_count_purge.sql", text(user))
-        .fetch_one(&store.pool)
-        .await
-        .map_err(|e| store_error(&e))
-}
-
-/// Counts the step-up rows of `user` for the plan of a purge (SES-5, STO-2, STO-19).
-pub(crate) async fn count_purge_step_ups(
-    store: &SqliteStore,
-    user: UserId,
-) -> Result<i64, StoreError> {
-    sqlx::query_file_scalar!("sql/passwordless/step_up_count_purge.sql", text(user))
-        .fetch_one(&store.pool)
-        .await
-        .map_err(|e| store_error(&e))
-}
-
-/// Counts the email code rows of `user` for the plan of a purge (TFA-6, STO-2, STO-19).
-pub(crate) async fn count_purge_codes(
-    store: &SqliteStore,
-    user: UserId,
-) -> Result<i64, StoreError> {
-    sqlx::query_file_scalar!(
-        "sql/passwordless/second_factor_code_count_purge.sql",
-        text(user)
-    )
-    .fetch_one(&store.pool)
-    .await
-    .map_err(|e| store_error(&e))
 }

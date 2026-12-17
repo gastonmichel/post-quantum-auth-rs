@@ -34,6 +34,30 @@ impl ListStore for SqliteStore {
     }
 }
 
+/// Runs a list in the open transaction of a function that is not a list at this time (STO-3).
+///
+/// If a guard is false, the caller must not commit the transaction.
+pub(crate) async fn run_on<T>(
+    connection: &mut SqliteConnection,
+    list: List<T>,
+    done: impl FnOnce(Results) -> Result<T, StoreError>,
+) -> Result<T, StoreError> {
+    match run_steps(connection, list.into_steps()).await {
+        Ok(results) => done(results),
+        Err(otherwise) => otherwise,
+    }
+}
+
+/// Runs one write in the open transaction of a function that is not a list at this time
+/// (STO-3). Gives the count of the rows that it changed.
+pub(crate) async fn execute(
+    connection: &mut SqliteConnection,
+    statement: Statement,
+) -> Result<u64, StoreError> {
+    let result = query(statement).execute(connection).await;
+    Ok(result.map_err(|e| store_error(&e))?.rows_affected())
+}
+
 /// Gives the error of the database as the result of the function.
 #[expect(
     clippy::needless_pass_by_value,
@@ -80,7 +104,7 @@ async fn run_steps<T>(
     Ok(results)
 }
 
-fn query(statement: Statement) -> Query<'static, Sqlite, SqliteArguments> {
+pub(crate) fn query(statement: Statement) -> Query<'static, Sqlite, SqliteArguments> {
     let mut query = sqlx::query(statement.sql);
     for value in statement.values {
         query = match value {

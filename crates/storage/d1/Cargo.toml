@@ -11,13 +11,13 @@ repository.workspace = true
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 pqauth-core.workspace = true
 # The lists of statements and the SQL files (STO-17, STO-18). On wasm32, the crate has no sqlx.
-pqauth-store-sqlite = { workspace = true, optional = true }
+pqauth-store-sqlite.workspace = true
 serde_json.workspace = true
 worker = { workspace = true, features = ["d1"] }
 
 # One cargo feature for each feature crate (STO-2). It also enables the lists of the feature.
 [features]
-two-factor = ["dep:pqauth-store-sqlite", "pqauth-store-sqlite/two-factor"]
+two-factor = ["pqauth-store-sqlite/two-factor"]
 
 [lints]
 workspace = true

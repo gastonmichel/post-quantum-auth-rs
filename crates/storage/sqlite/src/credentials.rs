@@ -12,17 +12,16 @@ use pqauth_crypto::password::PasswordHash;
 use pqauth_store_sql::rules::{normalized_email, purpose_from_text};
 use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
 
-use crate::challenges::{
-    claim, deny_user_sign_ins, expire_user_challenges, insert_challenge, replace_user_challenge,
-};
 use crate::convert::{
     count, digest, flag, id, optional_micros, optional_timestamp, text, timestamp,
 };
-use crate::devices::delete_user_devices;
 use crate::error::store_error;
-use crate::sessions::delete_user_sessions;
 use crate::store::SqliteStore;
-use crate::users::{insert_user, write_user_email};
+use crate::transaction::{
+    claim, delete_user_devices, delete_user_sessions, deny_user_sign_ins, expire_user_challenges,
+    insert_challenge, insert_user, write_user_email,
+};
+use crate::{challenges, list};
 
 impl CredentialStore for SqliteStore {
     fn cancel_email_change(
@@ -483,7 +482,7 @@ impl CredentialStore for SqliteStore {
         &'a self,
         challenge: &'a Challenge,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
-        Box::pin(replace_user_challenge(self, challenge))
+        Box::pin(challenges::replace_challenge(self, challenge))
     }
 
     fn renew_verification_link<'a>(
@@ -670,12 +669,8 @@ impl CredentialStore for SqliteStore {
         user: UserId,
         now: Timestamp,
     ) -> BoxFuture<'_, Result<(), StoreError>> {
-        Box::pin(expire_user_challenges(
-            &self.pool,
-            user,
-            ChallengePurpose::PasswordReset,
-            now,
-        ))
+        let expire = challenges::expire_user_challenges(user, ChallengePurpose::PasswordReset, now);
+        Box::pin(list::write(self, expire))
     }
 }
 
@@ -832,29 +827,6 @@ async fn write_password<'c>(
     .await
     .map_err(|e| store_error(&e))?;
     Ok(result.rows_affected() == 1)
-}
-
-/// Counts the password rows of `user` for the plan of a purge (STO-2, STO-19).
-pub(crate) async fn count_purge_passwords(
-    store: &SqliteStore,
-    user: UserId,
-) -> Result<i64, StoreError> {
-    sqlx::query_file_scalar!("sql/credentials/password_count_purge.sql", text(user))
-        .fetch_one(&store.pool)
-        .await
-        .map_err(|e| store_error(&e))
-}
-
-/// Counts the pending email change rows of `user` for the plan of a purge (CRD-6, STO-2,
-/// STO-19).
-pub(crate) async fn count_purge_email_changes(
-    store: &SqliteStore,
-    user: UserId,
-) -> Result<i64, StoreError> {
-    sqlx::query_file_scalar!("sql/credentials/email_change_count_purge.sql", text(user))
-        .fetch_one(&store.pool)
-        .await
-        .map_err(|e| store_error(&e))
 }
 
 /// Marks the address of `user` as verified (CRD-4, ADM-4). Gives `false` if no row changed.
