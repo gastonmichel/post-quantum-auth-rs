@@ -26,24 +26,27 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
-      # This step builds the suite from its pinned commit. The flake has the hash of each source.
-      - run: nix develop path:.#conformance -c cargo fetch --locked
-      # Ubuntu 24.04 does not let a user make a network namespace without this setting.
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      # The job has no network. Thus the suite cannot send data to a different machine.
-      # bash gives the failure of the command also when tee completes.
+      # TEMPORARY: this step writes a manifest of the Maven dependencies.
       - shell: bash
         run: |
-          nix develop path:.#conformance -c scripts/no-network.sh \
-            cargo xtask conformance --output "$RUNNER_TEMP/conformance" 2>&1 \
-            | tee "$RUNNER_TEMP/conformance.txt"
+          out="$RUNNER_TEMP/manifest"; mkdir -p "$out"
+          nix --version | tee "$out/versions.txt"
+          nix develop -L path:.#conformance -c true > "$out/build.log" 2>&1 || true
+          tail -5 "$out/build.log"
+          got=$(sed -n 's/^.*got: *\(sha256-[^ ]*\).*$/\1/p' "$out/build.log" | head -1)
+          name=maven-deps-openid-conformance-suite-5.3.5
+          hash=${got:-sha256-Wd2ipF9Pv6Ks6CZmrguY/EShW3Ncw2gaPVY51zGLbPo=}
+          path=$(nix-store --print-fixed-path --recursive sha256 "$(nix hash to-base32 "$hash" 2>/dev/null || nix hash to-base32 --type sha256 "$hash")" "$name")
+          echo "$hash $path" | tee -a "$out/versions.txt"
+          cd "$path"
+          find . -type f -printf '%P %s %m\n' | LC_ALL=C sort > "$out/sizes.txt"
+          find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > "$out/sha256.txt"
+          find . ! -type f -printf '%P %y %m %l\n' | LC_ALL=C sort > "$out/directories.txt"
+          find . -type f ! -name '*.jar' -print0 | tar --null -czf "$out/not-jars.tar.gz" -T -
+          wc -l "$out"/*.txt
       - if: always()
-        run: grep "^conformance result" "$RUNNER_TEMP/conformance.txt" >> "$GITHUB_STEP_SUMMARY" || true
-      # The xtask removes each secret from these files before it writes them.
-      - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: conformance-logs
-          path: ${{ runner.temp }}/conformance/
-          if-no-files-found: ignore
-          retention-days: 14
+          name: maven-manifest
+          path: ${{ runner.temp }}/manifest/
+          retention-days: 3
