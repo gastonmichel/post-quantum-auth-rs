@@ -493,6 +493,7 @@ fn print_results(runs: &[ModuleRun], problems: &[Problem]) {
     for problem in problems {
         match problem {
             Problem::NotRun(module) => eprintln!("did not run: {module}"),
+            Problem::NotPlanned(module) => eprintln!("is not in the plan: {module}"),
             Problem::NotFinal(module, status) => {
                 eprintln!("no final result: {module} has the status {status}");
             }

@@ -69,6 +69,8 @@ pub struct ModuleRun {
 pub enum Problem {
     /// A module of the plan did not run.
     NotRun(String),
+    /// A module ran, but the plan does not have it.
+    NotPlanned(String),
     /// The plan or the results have this module more than one time.
     Repeated(String),
     /// A module has no final result. The text is the last status.
@@ -266,11 +268,15 @@ pub fn compare(plan: &[String], runs: &[ModuleRun], expected: &[Expected]) -> Ve
     if plan.is_empty() {
         problems.push(Problem::NotRun(PLAN.to_owned()));
     }
-    for module in plan.iter().collect::<BTreeSet<_>>() {
+    let ran_modules = runs.iter().map(|run| &run.module);
+    for module in plan.iter().chain(ran_modules).collect::<BTreeSet<_>>() {
         let planned = plan.iter().filter(|name| *name == module).count();
         let ran = runs.iter().filter(|run| run.module == *module).count();
         if ran == 0 {
             problems.push(Problem::NotRun(module.clone()));
+        }
+        if planned == 0 {
+            problems.push(Problem::NotPlanned(module.clone()));
         }
         if planned > 1 || ran > 1 {
             problems.push(Problem::Repeated(module.clone()));
@@ -908,6 +914,40 @@ mod tests {
         let two = [run("a", &[]), run("a", &[])];
         assert_eq!(compare(&plan(&["a"]), &two, &[]), repeated);
         assert_eq!(compare(&plan(&["a", "a"]), &two, &[]), repeated);
+    }
+
+    #[test]
+    fn qa_16_a_module_that_the_plan_does_not_have_fails_the_job() {
+        let runs = [run("a", &[]), run("b", &[])];
+        assert_eq!(
+            compare(&plan(&["a"]), &runs, &[]),
+            vec![Problem::NotPlanned("b".to_owned())]
+        );
+        let runs = [run("a", &[]), run("b", &[]), run("b", &[])];
+        assert_eq!(
+            compare(&plan(&["a"]), &runs, &[]),
+            vec![
+                Problem::NotPlanned("b".to_owned()),
+                Problem::Repeated("b".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn qa_16_each_detail_of_the_committed_list_names_the_cause_and_is_stable() {
+        let list =
+            parse_expected(include_str!("../../../../tests/conformance/expected.json")).unwrap();
+        for Expected { deviation, .. } in &list {
+            let detail = &deviation.detail;
+            assert_eq!(&redact(detail, &[]), detail);
+            // A port, a time and an address have four digits or a colon with two slashes.
+            let mut numbers = detail.split(|c: char| !c.is_ascii_digit());
+            assert!(numbers.all(|number| number.len() < 4), "{detail}");
+            assert!(!detail.contains("://"), "{detail}");
+            if deviation.condition == "WarnOnUnusableJwksKeys" {
+                assert!(detail.contains("(kty 'AKP')"), "{detail}");
+            }
+        }
     }
 
     #[test]
