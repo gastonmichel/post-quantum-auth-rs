@@ -173,7 +173,8 @@ pub trait ApiKeyStore: MaybeSend + MaybeSync {
     /// conditional statement (ARC-6).
     ///
     /// Only one caller gets `true` for each expiry time. Gives `false` if the key has the mark,
-    /// if it has a different expiry time now, or if it does not exist.
+    /// if it has a different expiry time now, if its owner is deleted (STO-19), or if it does not
+    /// exist.
     fn claim_expiry_notice(
         &self,
         id: ApiKeyId,

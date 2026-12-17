@@ -35,6 +35,7 @@ cases! { qa_3_d1_runs_each_case_of_the_api_keys_suite, API_KEYS_CASES;
     aky_3_find_key_owner_gives_the_kind_of_a_live_principal,
     aky_3_a_principal_that_is_not_a_user_can_own_a_key,
     sto_19_no_function_gives_a_key_of_a_deleted_owner,
+    sto_19_claim_expiry_notice_refuses_a_key_of_a_deleted_owner,
     aky_1_list_api_keys_gives_the_keys_of_the_owner_from_the_oldest,
     aky_1_touch_api_key_writes_only_when_the_last_use_is_old,
     aky_1_update_api_key_writes_only_the_given_fields,
