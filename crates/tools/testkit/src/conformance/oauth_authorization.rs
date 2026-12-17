@@ -893,10 +893,14 @@ pub async fn oap_7_approve_request_examines_the_consent_of_a_code_with_no_scope<
     S::Store: OAuthProviderStore,
 {
     let store = case.store();
-    let client = given_client(store, 1, &[]).await;
+    let resource = given_resource(store, 1).await;
+    let client = given_client(store, 1, &[1]).await;
+    let second = given_client(store, 2, &[1]).await;
     let user = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
     let session = given_session(store, 1, user.id).await.id;
-    for n in 1..=4 {
+    let session_b = given_session(store, 2, bob.id).await.id;
+    for n in 1..=7 {
         given_request(store, n, &client, None).await;
     }
     let bare = |n| Approving::new(n, &client, user.id, session).scopes(&[]);
@@ -910,6 +914,15 @@ pub async fn oap_7_approve_request_examines_the_consent_of_a_code_with_no_scope<
         (consent.id, consent.scopes, consent.updated_at),
         (consent_id(2), Vec::new(), at(60))
     );
+    // The consent is only of this user, this client and the issuer.
+    let refused = [
+        bare(5).resource(&resource),
+        Approving::new(6, &second, user.id, session).scopes(&[]),
+        Approving::new(7, &client, bob.id, session_b).scopes(&[]),
+    ];
+    for approving in refused.map(|approving| approving.consent(ConsentStep::Examine)) {
+        assert_eq!(approving.send(store).await, STALE, "{}", approving.request);
+    }
     let accepted = bare(4).consent(ConsentStep::Examine);
     assert_eq!(accepted.send(store).await, SAME_CONSENT);
 }
