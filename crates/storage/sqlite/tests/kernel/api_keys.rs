@@ -74,10 +74,16 @@ fn sto_19_creations_and_the_deletion_of_the_owner_at_the_same_time_give_the_corr
     given("owner", |store| async move {
         let mut found = race(&store, |store, n| async move {
             if n == MIDDLE {
-                store.delete_user(user_id(1), at(1)).await
-            } else {
-                create(&store, n, 50).await
+                return store.delete_user(user_id(1), at(1)).await;
             }
+            let found = create(&store, n, 50).await;
+            // After the deletion, each call must refuse the key.
+            while store.find_key_owner(owner()).await.unwrap().is_some() {
+                tokio::task::yield_now().await;
+            }
+            let refused = create(&store, 10 + n, 50).await;
+            assert_eq!(refused, Err(StoreError::Deleted));
+            found
         })
         .await;
         assert_eq!(found[usize::from(MIDDLE)], Ok(true));

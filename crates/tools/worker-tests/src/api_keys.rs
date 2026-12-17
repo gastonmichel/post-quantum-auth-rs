@@ -101,7 +101,14 @@ pub(crate) async fn call(db: D1Database, operation: &str, number: &str) -> Check
             equal(&deleted, &Ok(true))?;
             return Ok("deleted".to_owned());
         }
-        "delete_owner" => create(&store, n, 50).await?,
+        "delete_owner" => {
+            let found = create(&store, n, 50).await?;
+            // After the deletion, each call must refuse the key.
+            while store.find_key_owner(owner).await.map_err(text)?.is_some() {}
+            let refused = create(&store, 10 + n, 50).await?;
+            equal(&refused, &Err(StoreError::Deleted))?;
+            found
+        }
         // The first change makes the key expired for each other change.
         "end" => {
             update(KeyChanges {
