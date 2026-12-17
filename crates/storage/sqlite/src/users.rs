@@ -254,6 +254,9 @@ impl UserStore for SqliteStore {
                     ("pqauth_oauth_access_tokens", access_tokens),
                     #[cfg(feature = "oauth-provider")]
                     ("pqauth_oauth_access_token_scopes", access_scopes),
+                    // The purge keeps the logout requests, with no session (OAP-14).
+                    #[cfg(feature = "oauth-provider")]
+                    ("pqauth_oauth_logout_requests", 0),
                 ];
                 rows.into_iter()
                     .map(|(table, rows)| {

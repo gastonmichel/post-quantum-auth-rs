@@ -47,6 +47,7 @@ impl Service {
             jwks_uri: url("/v1/jwks"),
             introspection_endpoint: url("/oauth2/introspect"),
             revocation_endpoint: url("/oauth2/revoke"),
+            end_session_endpoint: url("/oauth2/end-session"),
             response_types_supported: list(&["code"]),
             response_modes_supported: list(&["query"]),
             grant_types_supported: list(&[

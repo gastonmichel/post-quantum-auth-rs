@@ -1,4 +1,5 @@
-//! The rows of an authorization: the request, the code and the consent (OAP-7, STO-12).
+//! The rows of an authorization: the request, the code and the consent (OAP-7, STO-12). Also
+//! the logout request (OAP-14).
 
 use core::fmt;
 
@@ -32,6 +33,8 @@ pub struct AuthorizationRequest {
     pub prompt: Option<RequestPrompt>,
     /// The maximum age of the authentication in seconds.
     pub max_age: Option<u32>,
+    /// The `sub` of the ID token that the client sent as a hint (OAP-14).
+    pub hint_subject: Option<String>,
     /// The digest of the cookie that binds the request to the browser.
     pub binding_digest: TokenDigest,
 }
@@ -167,4 +170,46 @@ pub enum Approved {
     /// The client, the resource or the consent is not the one that the feature read. The store
     /// wrote nothing.
     Stale,
+}
+
+/// The flow row of a logout request (OAP-14). The challenge of the row has no user and no token.
+#[derive(Clone)]
+pub struct LogoutRequest {
+    /// `true` if the client sent an ID token as a hint.
+    pub has_hint: bool,
+    /// The session that the hint names. It is `None` if the hint names no session, or if the
+    /// session ended.
+    pub session_id: Option<SessionId>,
+    /// The client, if the request names one.
+    pub client_id: Option<OAuthClientId>,
+    /// The post-logout URI of the request. The client registered it.
+    pub post_logout_redirect_uri: Option<String>,
+    /// The `state` of the client. The server gives it back without a change.
+    pub state: Option<String>,
+    /// The digest of the cookie that binds the request to the browser.
+    pub binding_digest: TokenDigest,
+}
+
+/// The `Debug` form does not show the values of the client (POL-8).
+impl fmt::Debug for LogoutRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LogoutRequest")
+            .field("has_hint", &self.has_hint)
+            .field("session_id", &self.session_id)
+            .field("client_id", &self.client_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The result of
+/// [`confirm_logout_request`](crate::store::OAuthProviderStore::confirm_logout_request).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogoutConfirmed {
+    /// The batch consumed the request.
+    Done {
+        /// `true` if the batch deleted the session.
+        session_ended: bool,
+    },
+    /// A caller consumed the request, or it expired. The store wrote nothing.
+    Gone,
 }

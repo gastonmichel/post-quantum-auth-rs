@@ -72,7 +72,7 @@ impl Service {
 
     /// Does the next step of a request. `decision` is the decision of the user, if there is one.
     ///
-    /// The function examines the session, `prompt` and `max_age` each time. An answer with a
+    /// The function examines the session, the hint, `prompt` and `max_age` each time. An answer with a
     /// redirect consumes the request.
     pub(crate) async fn advance(
         &self,
@@ -85,11 +85,12 @@ impl Service {
         let mut session = session(cx).await?;
         for _ in 0..ATTEMPTS {
             let open = self.open(cx, id).await?;
-            let consent = match session {
+            let current = self.hinted(cx, &open, session)?;
+            let consent = match current {
                 Some(session) => self.consent(&open, session).await?,
                 None => None,
             };
-            let valid = session.filter(|session| is_recent(&open, session));
+            let valid = current.filter(|session| is_recent(&open, session));
             let (grounds, valid) = match (
                 next(&open, valid.is_some(), consent.as_ref(), decision),
                 valid,
@@ -157,6 +158,21 @@ impl Service {
             client,
             resource,
         })
+    }
+
+    /// Gives the session if its user is the user of the hint. A request with no hint accepts each
+    /// user (OAP-14).
+    fn hinted<'a>(
+        &self,
+        cx: &Cx<'_>,
+        open: &Open,
+        session: Option<&'a Session>,
+    ) -> Result<Option<&'a Session>, AuthError> {
+        let (Some(subject), Some(session)) = (&open.request.hint_subject, session) else {
+            return Ok(session);
+        };
+        let own = self.subject(cx, &open.client, session.user_id)?;
+        Ok((own == *subject).then_some(session))
     }
 
     async fn consent(

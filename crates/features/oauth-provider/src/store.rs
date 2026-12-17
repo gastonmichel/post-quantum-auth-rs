@@ -32,13 +32,14 @@ use pqauth_core::describe::{Describe, Schema};
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_types::{
-    ChallengeId, OAuthClientId, OAuthConsentId, OAuthGrantId, OAuthResourceId, Timestamp, UserId,
+    ChallengeId, OAuthClientId, OAuthConsentId, OAuthGrantId, OAuthResourceId, SessionId,
+    Timestamp, UserId,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub use crate::flow::{
     Approval, Approved, AuthorizationCode, AuthorizationRequest, ConsentStep, ListedConsent,
-    StoredConsent,
+    LogoutConfirmed, LogoutRequest, StoredConsent,
 };
 pub use crate::grants::{
     Exchange, LiveAccessToken, NewAccessToken, NewRefreshToken, Parents, Refresh, RefreshStep,
@@ -613,4 +614,35 @@ pub trait OAuthProviderStore: MaybeSend + MaybeSync {
         version: u32,
         used_after: Timestamp,
     ) -> BoxFuture<'_, Result<u64, StoreError>>;
+
+    /// Writes the challenge of a logout request and its row. One batch (OAP-14, STO-12).
+    ///
+    /// The row has no session if the session of the request does not exist. Gives
+    /// [`StoreError::Constraint`], and writes nothing, if the client does not exist.
+    fn create_logout_request<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        request: &'a LogoutRequest,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
+
+    /// Finds a logout request. One statement (OAP-14).
+    ///
+    /// Gives the request also if it expired or a caller consumed it. A request is gone with its
+    /// client. It stays without its session.
+    fn find_logout_request(
+        &self,
+        id: ChallengeId,
+    ) -> BoxFuture<'_, Result<Option<(Challenge, LogoutRequest)>, StoreError>>;
+
+    /// Consumes a logout request, and deletes the session `session` of the user. One batch
+    /// (OAP-14, ARC-6, STO-3).
+    ///
+    /// The cascade deletes the codes and the grants of the session (OAP-12). Two batches of one
+    /// request end one session.
+    fn confirm_logout_request(
+        &self,
+        id: ChallengeId,
+        session: Option<(UserId, SessionId)>,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<LogoutConfirmed, StoreError>>;
 }

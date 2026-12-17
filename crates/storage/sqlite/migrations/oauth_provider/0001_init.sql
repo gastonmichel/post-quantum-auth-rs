@@ -76,8 +76,9 @@ CREATE INDEX pqauth_oauth_client_resources_resource_id
 -- The flow row of an authorization request (OAP-7, STO-12). resource_id is null for the issuer.
 -- state and nonce are the values of the client, and they are null if the client gave none.
 -- code_challenge is the PKCE challenge, a SHA-256 value. prompt has one of the four results of
--- the rules of OAP-7. max_age is in seconds. binding_digest is the digest of the cookie. A
--- deleted client or resource deletes its requests.
+-- the rules of OAP-7. max_age is in seconds. hint_subject is the sub of the ID token that the
+-- client sent as a hint (OAP-14). binding_digest is the digest of the cookie. A deleted client
+-- or resource deletes its requests.
 CREATE TABLE pqauth_oauth_authorization_requests (
     challenge_id TEXT PRIMARY KEY REFERENCES pqauth_challenges (id) ON DELETE CASCADE,
     client_id TEXT NOT NULL REFERENCES pqauth_oauth_clients (id) ON DELETE CASCADE,
@@ -88,6 +89,7 @@ CREATE TABLE pqauth_oauth_authorization_requests (
     nonce TEXT,
     prompt TEXT CHECK (prompt IN ('none', 'login', 'consent', 'login consent')),
     max_age INTEGER CHECK (max_age >= 0),
+    hint_subject TEXT,
     binding_digest BLOB NOT NULL CHECK (length(binding_digest) = 32)
 ) STRICT;
 
@@ -235,3 +237,24 @@ CREATE TABLE pqauth_oauth_access_token_scopes (
     scope TEXT NOT NULL CHECK (scope <> ''),
     PRIMARY KEY (token_digest, scope)
 ) STRICT;
+
+-- The flow row of a logout request (OAP-14, STO-12). The challenge has no user. has_hint tells
+-- if the client sent an ID token as a hint. session_id is the session that the hint names, and
+-- it is null if the hint names no session or if the session ended. state is the value of the
+-- client. binding_digest is the digest of the cookie. A deleted client deletes its requests.
+CREATE TABLE pqauth_oauth_logout_requests (
+    challenge_id TEXT PRIMARY KEY REFERENCES pqauth_challenges (id) ON DELETE CASCADE,
+    has_hint INTEGER NOT NULL CHECK (has_hint IN (0, 1)),
+    session_id TEXT REFERENCES pqauth_sessions (id) ON DELETE SET NULL,
+    client_id TEXT REFERENCES pqauth_oauth_clients (id) ON DELETE CASCADE,
+    post_logout_redirect_uri TEXT CHECK (post_logout_redirect_uri <> ''),
+    state TEXT,
+    binding_digest BLOB NOT NULL CHECK (length(binding_digest) = 32),
+    CHECK (session_id IS NULL OR has_hint = 1),
+    CHECK (post_logout_redirect_uri IS NULL OR client_id IS NOT NULL)
+) STRICT;
+
+CREATE INDEX pqauth_oauth_logout_requests_session_id
+    ON pqauth_oauth_logout_requests (session_id);
+CREATE INDEX pqauth_oauth_logout_requests_client_id
+    ON pqauth_oauth_logout_requests (client_id);

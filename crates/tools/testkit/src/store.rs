@@ -30,6 +30,7 @@ mod api_keys;
 mod invitations;
 mod oauth_authorization;
 mod oauth_client;
+mod oauth_logout;
 mod oauth_provider;
 mod oauth_token;
 mod organizations;
@@ -340,6 +341,7 @@ impl MemoryStore {
     fn lock(&self) -> MutexGuard<'_, State> {
         let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         state.delete_grants_of_ended_sessions();
+        state.clean_logout_requests();
         state
     }
 
@@ -731,6 +733,8 @@ impl UserStore for MemoryStore {
             ("pqauth_oauth_refresh_tokens", count(refresh_tokens)),
             ("pqauth_oauth_access_tokens", count(access_tokens)),
             ("pqauth_oauth_access_token_scopes", count(access_scopes)),
+            // The purge keeps the logout requests, with no session (OAP-14).
+            ("pqauth_oauth_logout_requests", 0),
         ];
         ready(Ok(Some(
             rows.map(|(table, rows)| TableRows { table, rows }).to_vec(),

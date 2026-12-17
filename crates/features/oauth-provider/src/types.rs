@@ -492,6 +492,10 @@ described! {
         /// The maximum age of the authentication in seconds.
         #[serde(default)]
         pub max_age: Option<Param>,
+        /// An ID token of the client. The signed-in user must be the user of the token. It can be
+        /// an expired token.
+        #[serde(default)]
+        pub id_token_hint: Option<Param>,
         /// The server does not support this parameter.
         #[serde(default)]
         pub request: Option<Param>,
@@ -516,6 +520,55 @@ impl fmt::Debug for RedirectUrl {
 impl Describe for RedirectUrl {
     fn describe() -> Schema {
         Schema::String
+    }
+}
+
+described! {
+    /// The parameters of `/oauth2/end-session` (OAP-14). Each one is optional. The server ignores
+    /// each other parameter.
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct EndSessionInput {
+        /// An ID token of the client. It can be an expired token.
+        #[serde(default)]
+        pub id_token_hint: Option<Param>,
+        /// The identifier of the client. It must be the client of the hint.
+        #[serde(default)]
+        pub client_id: Option<Param>,
+        /// A post-logout URI that the client registered.
+        #[serde(default)]
+        pub post_logout_redirect_uri: Option<Param>,
+        /// A value that the server gives back: a maximum of 1,024 bytes.
+        #[serde(default)]
+        pub state: Option<Param>,
+    }
+}
+
+described! {
+    /// The details of a logout request, for the logout page (OAP-14).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct LogoutRequestOutput {
+        /// The name of the client. It is absent if the request names no client.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub client_name: Option<String>,
+        /// The host of the post-logout URI. It is absent with no URI, and for a private-use
+        /// scheme.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub redirect_host: Option<String>,
+        /// `true` if the confirmation ends the session of this browser.
+        pub ends_session: bool,
+    }
+}
+
+described! {
+    /// The answer of the confirmation of a logout request (OAP-14).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct LogoutOutput {
+        /// `true` if the confirmation ended the session of this browser.
+        pub session_ended: bool,
+        /// The URL that returns the browser to the client. It is absent if the request has no
+        /// post-logout URI.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub redirect_to: Option<RedirectUrl>,
     }
 }
 
@@ -882,6 +935,8 @@ described! {
         pub introspection_endpoint: String,
         /// The URL of the revocation endpoint.
         pub revocation_endpoint: String,
+        /// The URL of the logout endpoint (OAP-14).
+        pub end_session_endpoint: String,
         /// The values of `response_type`.
         pub response_types_supported: Vec<String>,
         /// The values of `response_mode`.
