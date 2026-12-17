@@ -10,3 +10,4 @@ pub mod records_files;
 pub mod routes;
 pub mod sqlite;
 pub mod store_package;
+pub mod workers;

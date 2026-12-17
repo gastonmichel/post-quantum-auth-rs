@@ -134,6 +134,13 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
     <li>A build that is small enough for the bundle limit of Workers. A CI job monitors the compressed size.</li>
   </ul>
   <div class="note risk"><b class="tag">Risk</b>The risks are the cost of password hashing on Workers (<a href="04-cryptography.html#CRY-9">CRY-9</a>) and the secret store. The root keys come from Workers Secrets. Each isolate builds the <code>Auth</code> handle again. Thus, the construction of the handle must cost little (no I/O in <code>build</code>).</div>
+  <p><strong>What the build shows</strong> (2026-12-16).</p>
+  <ul>
+    <li><code>pqauth-store-d1</code> uses <code>worker</code> 0.9.0 with only the <code>d1</code> feature, and only on wasm32. A native build does not compile <code>worker</code> or <code>chrono</code>.</li>
+    <li>The macros of <code>worker</code> compile with <code>unsafe_code = "forbid"</code>. The macro <code>durable_object</code> must find the name <code>wasm_bindgen</code> in the module. <code>worker</code> exports it.</li>
+    <li>The test Worker has a size of 318 KB after gzip. It has the D1 binding, a Durable Object and the SQL text, but no cryptography and no feature. A CI job writes this size. The size of the adapter is not known.</li>
+    <li>The tests of D1 and of the Durable Object also passed on the real service (<a href="07-storage.html#STO-13">STO-13</a>). The measurements of the password hash and of the limits on the real service are open.</li>
+  </ul>
   <p>You confirmed this record on 2026-12-09, in a group of 26 records. The API for the <code>Timer</code> port was open, and we selected <code>worker::Delay</code> on 2026-12-09 after we read the documentation of the crate.</p>
 </article>
 
@@ -374,7 +381,8 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
     <li><code>pqauth-workers</code> has a second <code>EmailTransport</code> that uses the <code>send_email</code> binding. This crate already depends on the <code>worker</code> crate, thus no new dependency comes (<a href="#ADP-5">ADP-5</a>).</li>
     <li>On Workers, we recommend the binding. The Worker then holds no token, and a token that does not exist cannot leak. The binding configuration can also limit the sender addresses and the recipient addresses.</li>
   </ul>
-  <p>You decided this on 2026-12-09. The <code>worker</code> crate 0.9 has the types <code>SendEmail</code> and <code>SendEmailBuilder</code>. We read its source on 2026-12-09. The function is <code>send_with_builder(&amp;SendEmailBuilder)</code>, and it returns an <code>EmailSendResult</code> with the message identifier. <code>SendEmailBuilder</code> takes the sender, the recipient, the subject, the text and the HTML, thus raw MIME is not necessary. Not confirmed: the function that gets the binding from <code>Env</code>.</p>
+  <p>You decided this on 2026-12-09. The <code>worker</code> crate 0.9 has the types <code>SendEmail</code> and <code>SendEmailBuilder</code>. We read its source on 2026-12-09. The function is <code>send_with_builder(&amp;SendEmailBuilder)</code>, and it returns an <code>EmailSendResult</code> with the message identifier. <code>SendEmailBuilder</code> takes the sender, the recipient, the subject, the text and the HTML, thus raw MIME is not necessary.</p>
+  <p>The function <code>Env::send_email</code> gives the binding. We read it in the source of version 0.9.0 on 2026-12-16.</p>
   <p class="alt"><b>Rejected</b> (2026-12-09) Only the REST API. A Worker must then hold a long-lived token. Only the binding. An application on a usual server then cannot use Cloudflare for email through pqauth.</p>
 </article>
 
