@@ -156,5 +156,9 @@ pqauth_store_sqlite::challenge_store!(D1Store);
 pqauth_store_sqlite::device_store!(D1Store);
 pqauth_store_sqlite::maintenance_store!(D1Store);
 pqauth_store_sqlite::counter_store!(D1Store);
+#[cfg(feature = "organizations")]
+pqauth_store_sqlite::organization_store!(D1Store);
+#[cfg(feature = "organizations")]
+pqauth_store_sqlite::invitation_store!(D1Store);
 #[cfg(feature = "two-factor")]
 pqauth_store_sqlite::two_factor_store!(D1Store);
