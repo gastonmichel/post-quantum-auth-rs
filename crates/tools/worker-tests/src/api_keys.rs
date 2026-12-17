@@ -25,6 +25,10 @@ pub(crate) const PREFIX: &str = "api_keys_";
 /// requests can occur before it and after it.
 const MIDDLE: u8 = 4;
 
+/// The maximum count of the reads that wait for a deletion. A deletion that fails is never visible.
+/// Without this limit, the test does not end. D1 permits 1000 queries in one request.
+const MAX_READS: u32 = 500;
+
 cases! { qa_3_d1_runs_each_case_of_the_api_keys_suite, API_KEYS_CASES;
     aky_1_create_api_key_then_each_find_gives_the_same_key,
     sto_18_a_key_with_null_columns_reads_back_with_none,
@@ -105,7 +109,13 @@ pub(crate) async fn call(db: D1Database, operation: &str, number: &str) -> Check
         "delete_owner" => {
             let found = create(&store, n, 50).await?;
             // After the deletion, each call must refuse the key.
-            while store.find_key_owner(owner).await.map_err(text)?.is_some() {}
+            let mut reads = 0;
+            while store.find_key_owner(owner).await.map_err(text)?.is_some() {
+                reads += 1;
+                if reads == MAX_READS {
+                    return Err("the deletion of the owner is not visible".to_owned());
+                }
+            }
             let refused = create(&store, 10 + n, 50).await?;
             equal(&refused, &Err(StoreError::Deleted))?;
             found
@@ -134,7 +144,13 @@ pub(crate) async fn call(db: D1Database, operation: &str, number: &str) -> Check
             if operation.ends_with("delete_key") {
                 // After the deletion, each call must refuse the change.
                 let found_key = async || store.find_api_key(owner, id).await.map_err(text);
-                while found != Ok(false) && found_key().await?.is_some() {}
+                let mut reads = 0;
+                while found != Ok(false) && found_key().await?.is_some() {
+                    reads += 1;
+                    if reads == MAX_READS {
+                        return Err("the deletion of the key is not visible".to_owned());
+                    }
+                }
                 equal(&found_key().await?, &None)?;
                 equal(&update(changes()).await?, &Ok(false))?;
             }

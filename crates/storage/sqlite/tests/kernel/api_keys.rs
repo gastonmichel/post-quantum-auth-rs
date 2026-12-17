@@ -14,6 +14,10 @@ use crate::races::{CALLS, at, digest, given, race, user_id, winner};
 /// can occur before it and after it.
 const MIDDLE: u8 = 4;
 
+/// The maximum count of the reads that wait for a deletion. A deletion that fails is never visible.
+/// Without this limit, the test does not end.
+const MAX_READS: u32 = 10_000;
+
 fn key_id(n: u8) -> ApiKeyId {
     ApiKeyId::new(at(0), [n; 10]).unwrap()
 }
@@ -78,7 +82,13 @@ fn sto_19_creations_and_the_deletion_of_the_owner_at_the_same_time_give_the_corr
             }
             let found = create(&store, n, 50).await;
             // After the deletion, each call must refuse the key.
+            let mut reads = 0;
             while store.find_key_owner(owner()).await.unwrap().is_some() {
+                reads += 1;
+                assert!(
+                    reads < MAX_READS,
+                    "the deletion of the owner is not visible"
+                );
                 tokio::task::yield_now().await;
             }
             let refused = create(&store, 10 + n, 50).await;
@@ -166,7 +176,10 @@ fn aky_1_changes_and_a_deletion_of_a_key_at_the_same_time_leave_no_row() {
             // After the deletion, each call must refuse the change.
             let found_key = async || store.find_api_key(owner(), key_id(50)).await.unwrap();
             if found != Ok(false) {
+                let mut reads = 0;
                 while found_key().await.is_some() {
+                    reads += 1;
+                    assert!(reads < MAX_READS, "the deletion of the key is not visible");
                     tokio::task::yield_now().await;
                 }
             }
