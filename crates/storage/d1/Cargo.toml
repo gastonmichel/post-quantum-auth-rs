@@ -17,6 +17,8 @@ worker = { workspace = true, features = ["d1"] }
 
 # One cargo feature for each feature crate (STO-2). It also enables the lists of the feature.
 [features]
+api-keys = ["pqauth-store-sqlite/api-keys"]
+tokens = ["pqauth-store-sqlite/tokens"]
 two-factor = ["pqauth-store-sqlite/two-factor"]
 
 [lints]
