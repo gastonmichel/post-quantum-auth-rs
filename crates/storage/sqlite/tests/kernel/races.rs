@@ -39,7 +39,7 @@ pub fn digest(n: u8) -> TokenDigest {
 }
 
 /// The session `n` of the user 1. Its digest is also `n`.
-fn session(n: u8) -> SessionRows {
+pub fn session(n: u8) -> SessionRows {
     SessionRows {
         session: Session {
             id: SessionId::new(at(0), [n; 10]).unwrap(),

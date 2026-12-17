@@ -5,8 +5,7 @@
 //! statements as the lists of the kernel. When the last feature has lists, this module goes away.
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
-use pqauth_core::session::{Rotation, SessionRows};
-use pqauth_core::store::{StoreError, TokenDigest};
+use pqauth_core::store::StoreError;
 use pqauth_core::user::{EmailReplaced, User};
 use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
 use sqlx::{SqliteConnection, SqliteExecutor};
@@ -83,30 +82,6 @@ pub(crate) async fn delete_user_sessions<'c>(
 ) -> Result<Vec<SessionId>, StoreError> {
     let deleted = sessions::delete_user_sessions(user, except);
     sessions::deleted_ids(&fetch_all(executor, deleted).await?)
-}
-
-/// Writes a session row and one row for each method (STO-2, STO-11). For a deleted user, gives
-/// [`StoreError::Deleted`] (STO-19).
-pub(crate) async fn insert_session(
-    connection: &mut SqliteConnection,
-    rows: &SessionRows,
-) -> Result<(), StoreError> {
-    let mut list = List::default();
-    sessions::insert_session(&mut list, rows)?;
-    run_on(connection, list, |_| Ok(())).await
-}
-
-/// Replaces the token digest of a session and applies `rotation` (SES-3, SES-5). Gives `false` if
-/// the session has a digest that is not `old`.
-pub(crate) async fn rotate_session_row(
-    connection: &mut SqliteConnection,
-    session: SessionId,
-    old: &TokenDigest,
-    rotation: &Rotation,
-) -> Result<bool, StoreError> {
-    let mut list = List::default();
-    sessions::rotate_session_row(&mut list, session, old, rotation, Ok(false))?;
-    run_on(connection, list, |_| Ok(true)).await
 }
 
 /// Writes the principal row and then the user row of `user` (ARC-13, STO-20).

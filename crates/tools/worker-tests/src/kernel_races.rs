@@ -50,7 +50,7 @@ fn challenge_id() -> Check<ChallengeId> {
     ChallengeId::new(at(0)?, [1; 10]).map_err(text)
 }
 
-fn session_id(n: u8) -> Check<SessionId> {
+pub(crate) fn session_id(n: u8) -> Check<SessionId> {
     SessionId::new(at(0)?, [n; 10]).map_err(text)
 }
 
@@ -59,7 +59,7 @@ pub(crate) fn digest(n: u8) -> TokenDigest {
 }
 
 /// The session `n` of the user 1. Its digest is also `n`.
-fn session(n: u8) -> Check<SessionRows> {
+pub(crate) fn session(n: u8) -> Check<SessionRows> {
     let now = at(0)?;
     Ok(SessionRows {
         session: Session {
