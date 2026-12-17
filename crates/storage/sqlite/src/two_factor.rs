@@ -1,404 +1,354 @@
-//! `TwoFactorStore` on SQLite (TFA-3, TFA-4, TFA-8, STO-3, STO-12).
+//! The lists of `TwoFactorStore` for SQLite and D1 (TFA-3, TFA-4, TFA-8, STO-3, STO-12, STO-18).
+//!
+//! The macro [`two_factor_store!`](crate::two_factor_store) makes the implementation of the trait
+//! for a store that runs lists.
 
-use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
 use pqauth_crypto::mac::Tag;
 use pqauth_crypto::seal::Sealed;
-use pqauth_two_factor::store::{
-    NewRecoveryCode, StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore,
-};
+#[doc(hidden)]
+pub use pqauth_two_factor::store as types;
+use pqauth_two_factor::store::{NewRecoveryCode, StoredTotp, TotpAlgorithm, TotpStatus};
 use pqauth_types::{EnrollmentId, Timestamp, UserId};
 
 use crate::convert::{count, id, optional_micros, optional_timestamp, text, timestamp};
-use crate::error::store_error;
-use crate::store::SqliteStore;
+use crate::list::{List, ListStore, Query, row, statement};
 
-impl TwoFactorStore for SqliteStore {
-    fn find_totp(&self, user: UserId) -> BoxFuture<'_, Result<Option<StoredTotp>, StoreError>> {
-        Box::pin(async move {
-            let row = sqlx::query_file!("sql/two_factor/totp_find.sql", text(user))
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(|e| store_error(&e))?;
-            row.map(|row| {
-                Ok(StoredTotp {
-                    user_id: user,
-                    enrollment: id(&row.enrollment_id)?,
-                    secret: Sealed::from_bytes(&row.secret),
-                    algorithm: TotpAlgorithm::from_column(&row.algorithm)
-                        .ok_or(StoreError::InvalidRow)?,
-                    status: TotpStatus::from_column(&row.status).ok_or(StoreError::InvalidRow)?,
-                    last_step: row.last_step.map(step).transpose()?,
-                    created_at: timestamp(row.created_at)?,
-                    confirmed_at: optional_timestamp(row.confirmed_at)?,
-                })
+row! { TotpRow {
+    enrollment_id: String,
+    secret: Vec<u8>,
+    algorithm: String,
+    status: String,
+    last_step: Option<i64>,
+    created_at: i64,
+    confirmed_at: Option<i64>,
+} }
+row! { StatusRow { status: String } }
+row! { CodesRow { codes: i64 } }
+row! { TotpCountRow { totp: i64 } }
+
+pub async fn find_totp(
+    store: &impl ListStore,
+    user: UserId,
+) -> Result<Option<StoredTotp>, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(statement!("sql/two_factor/totp_find.sql" => TotpRow, text(user)));
+    list.run(store, |mut results| {
+        let row = results.first(&rows)?;
+        row.map(|row| {
+            Ok(StoredTotp {
+                user_id: user,
+                enrollment: id(&row.enrollment_id)?,
+                secret: Sealed::from_bytes(&row.secret),
+                algorithm: TotpAlgorithm::from_column(&row.algorithm)
+                    .ok_or(StoreError::InvalidRow)?,
+                status: TotpStatus::from_column(&row.status).ok_or(StoreError::InvalidRow)?,
+                last_step: row.last_step.map(step).transpose()?,
+                created_at: timestamp(row.created_at)?,
+                confirmed_at: optional_timestamp(row.confirmed_at)?,
             })
-            .transpose()
         })
-    }
+        .transpose()
+    })
+    .await
+}
 
-    fn write_pending_totp<'a>(
-        &'a self,
-        totp: &'a StoredTotp,
-    ) -> BoxFuture<'a, Result<bool, StoreError>> {
-        Box::pin(async move {
-            let version = totp.secret.key_version().ok_or(StoreError::InvalidRow)?;
-            let result = sqlx::query_file!(
-                "sql/two_factor/totp_write_pending.sql",
-                text(totp.user_id),
-                text(totp.enrollment),
-                totp.secret.as_bytes(),
-                i64::from(version),
-                totp.algorithm.as_str(),
-                totp.created_at.unix_micros(),
-            )
-            .execute(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(result.rows_affected() == 1)
-        })
-    }
+pub async fn write_pending_totp(
+    store: &impl ListStore,
+    totp: &StoredTotp,
+) -> Result<bool, StoreError> {
+    let mut list = List::default();
+    list.write_one(
+        statement!(
+            "sql/two_factor/totp_write_pending.sql",
+            text(totp.user_id),
+            text(totp.enrollment),
+            totp.secret.as_bytes(),
+            key_version(totp)?,
+            totp.algorithm.as_str(),
+            totp.created_at.unix_micros(),
+        ),
+        Ok(false),
+    );
+    list.run(store, |_| Ok(true)).await
+}
 
-    fn activate_totp<'a>(
-        &'a self,
-        totp: &'a StoredTotp,
-        step: u64,
-        now: Timestamp,
-        created_after: Timestamp,
-        codes: &'a [NewRecoveryCode],
-    ) -> BoxFuture<'a, Result<bool, StoreError>> {
-        let user = totp.user_id;
-        Box::pin(async move {
-            // One batch (TFA-3, TFA-4, STO-3): make the factor active, then replace the
-            // recovery codes. A factor that is not pending or that expired, and an error,
-            // drop the transaction. Then no row changes.
-            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-            let result = sqlx::query_file!(
-                "sql/two_factor/totp_activate.sql",
-                column_step(step)?,
-                now.unix_micros(),
-                totp.secret.as_bytes(),
-                key_version(totp)?,
-                text(user),
-                created_after.unix_micros(),
-                text(totp.enrollment),
-            )
-            .execute(&mut *transaction)
-            .await
-            .map_err(|e| store_error(&e))?;
-            if result.rows_affected() != 1 {
-                return Ok(false);
-            }
-            write_codes(&mut transaction, user, codes).await?;
-            end_skips(&mut transaction, user).await?;
-            transaction.commit().await.map_err(|e| store_error(&e))?;
-            Ok(true)
-        })
-    }
+pub async fn activate_totp(
+    store: &impl ListStore,
+    totp: &StoredTotp,
+    step: u64,
+    now: Timestamp,
+    created_after: Timestamp,
+    codes: &[NewRecoveryCode],
+) -> Result<bool, StoreError> {
+    // Make the factor active, then replace the recovery codes (TFA-3, TFA-4). The guard is
+    // false for a factor that is not pending or that expired.
+    let mut list = List::default();
+    list.write_one(
+        statement!(
+            "sql/two_factor/totp_activate.sql",
+            column_step(step)?,
+            now.unix_micros(),
+            totp.secret.as_bytes(),
+            key_version(totp)?,
+            text(totp.user_id),
+            created_after.unix_micros(),
+            text(totp.enrollment),
+        ),
+        Ok(false),
+    );
+    write_codes(&mut list, totp.user_id, codes);
+    end_skips(&mut list, totp.user_id);
+    list.run(store, |_| Ok(true)).await
+}
 
-    fn import_totp<'a>(
-        &'a self,
-        totp: &'a StoredTotp,
-        codes: &'a [NewRecoveryCode],
-    ) -> BoxFuture<'a, Result<bool, StoreError>> {
-        let user = totp.user_id;
-        Box::pin(async move {
-            // One batch (TFA-3, TFA-4, STO-3): find the user, write the active factor, then
-            // replace the recovery codes. An active factor and an error drop the
-            // transaction. Then no row changes.
-            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-            find_user(&mut transaction, user).await?;
-            let result = sqlx::query_file!(
-                "sql/two_factor/totp_import.sql",
-                text(user),
-                text(totp.enrollment),
-                totp.secret.as_bytes(),
-                key_version(totp)?,
-                totp.algorithm.as_str(),
-                totp.created_at.unix_micros(),
-                optional_micros(totp.confirmed_at)
-            )
-            .execute(&mut *transaction)
-            .await
-            .map_err(|e| store_error(&e))?;
-            if result.rows_affected() != 1 {
-                return Ok(false);
-            }
-            write_codes(&mut transaction, user, codes).await?;
-            end_skips(&mut transaction, user).await?;
-            transaction.commit().await.map_err(|e| store_error(&e))?;
-            Ok(true)
-        })
-    }
+pub async fn import_totp(
+    store: &impl ListStore,
+    totp: &StoredTotp,
+    codes: &[NewRecoveryCode],
+) -> Result<bool, StoreError> {
+    // Find the user, write the active factor, then replace the recovery codes (TFA-3, TFA-4).
+    // The second guard is false for a user with an active factor.
+    let mut list = List::default();
+    find_user(&mut list, totp.user_id);
+    list.write_one(
+        statement!(
+            "sql/two_factor/totp_import.sql",
+            text(totp.user_id),
+            text(totp.enrollment),
+            totp.secret.as_bytes(),
+            key_version(totp)?,
+            totp.algorithm.as_str(),
+            totp.created_at.unix_micros(),
+            optional_micros(totp.confirmed_at),
+        ),
+        Ok(false),
+    );
+    write_codes(&mut list, totp.user_id, codes);
+    end_skips(&mut list, totp.user_id);
+    list.run(store, |_| Ok(true)).await
+}
 
-    fn accept_totp_step<'a>(
-        &'a self,
-        totp: &'a StoredTotp,
-        step: u64,
-    ) -> BoxFuture<'a, Result<bool, StoreError>> {
-        Box::pin(async move {
-            let step = column_step(step)?;
-            let version = key_version(totp)?;
-            let result = sqlx::query_file!(
-                "sql/two_factor/totp_accept_step.sql",
-                step,
-                version,
-                totp.secret.as_bytes(),
-                version,
-                text(totp.user_id),
-                text(totp.enrollment),
-                step
-            )
-            .execute(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(result.rows_affected() == 1)
-        })
-    }
+pub async fn accept_totp_step(
+    store: &impl ListStore,
+    totp: &StoredTotp,
+    step: u64,
+) -> Result<bool, StoreError> {
+    let step = column_step(step)?;
+    let version = key_version(totp)?;
+    let mut list = List::default();
+    list.write_one(
+        statement!(
+            "sql/two_factor/totp_accept_step.sql",
+            step,
+            version,
+            totp.secret.as_bytes(),
+            version,
+            text(totp.user_id),
+            text(totp.enrollment),
+            step,
+        ),
+        Ok(false),
+    );
+    list.run(store, |_| Ok(true)).await
+}
 
-    fn delete_totp(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
-        Box::pin(async move {
-            // One batch (TFA-8, STO-3): delete the factor, then the recovery codes.
-            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-            let active = delete_factors(&mut transaction, user).await?;
-            if active {
-                end_skips(&mut transaction, user).await?;
-            }
-            transaction.commit().await.map_err(|e| store_error(&e))?;
-            Ok(active)
-        })
-    }
+pub async fn delete_totp(store: &impl ListStore, user: UserId) -> Result<bool, StoreError> {
+    // The statements of `end_skips` change rows only while the factor is active. Thus they are
+    // before the deletion (TFA-5, TFA-8).
+    let mut list = List::default();
+    end_skips(&mut list, user);
+    let status = list.read(delete_factor(user));
+    delete_codes(&mut list, user);
+    list.run(store, |mut results| {
+        Ok(is_active(results.first(&status)?.as_ref()))
+    })
+    .await
+}
 
-    fn delete_enrollment(
-        &self,
-        user: UserId,
-        enrollment: EnrollmentId,
-    ) -> BoxFuture<'_, Result<bool, StoreError>> {
-        Box::pin(async move {
-            // One batch (TFA-8, STO-3): delete the factor of the enrollment, then the recovery
-            // codes. A different enrollment drops the transaction. Then no row changes.
-            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-            let result = sqlx::query_file!(
-                "sql/two_factor/totp_delete_enrollment.sql",
-                text(user),
-                text(enrollment)
-            )
-            .execute(&mut *transaction)
-            .await
-            .map_err(|e| store_error(&e))?;
-            if result.rows_affected() != 1 {
-                return Ok(false);
-            }
-            delete_codes(&mut transaction, user).await?;
-            end_skips(&mut transaction, user).await?;
-            transaction.commit().await.map_err(|e| store_error(&e))?;
-            Ok(true)
-        })
-    }
+pub async fn delete_enrollment(
+    store: &impl ListStore,
+    user: UserId,
+    enrollment: EnrollmentId,
+) -> Result<bool, StoreError> {
+    // As `delete_totp`, but the guard is false for a different enrollment (TFA-8).
+    let mut list = List::default();
+    end_skips(&mut list, user);
+    list.write_one(
+        statement!(
+            "sql/two_factor/totp_delete_enrollment.sql",
+            text(user),
+            text(enrollment)
+        ),
+        Ok(false),
+    );
+    delete_codes(&mut list, user);
+    list.run(store, |_| Ok(true)).await
+}
 
-    fn remove_factors(
-        &self,
-        user: UserId,
-        now: Timestamp,
-    ) -> BoxFuture<'_, Result<bool, StoreError>> {
-        Box::pin(async move {
-            // One batch (TFA-4, STO-3): find the user, delete the factors, then end the
-            // sign-ins and the skips. An error drops the transaction.
-            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-            find_user(&mut transaction, user).await?;
-            let active = delete_factors(&mut transaction, user).await?;
-            if active {
-                sqlx::query_file!(
-                    "sql/two_factor/sign_ins_deny.sql",
-                    now.unix_micros(),
-                    text(user),
-                    now.unix_micros()
-                )
-                .execute(&mut *transaction)
-                .await
-                .map_err(|e| store_error(&e))?;
-                end_skips(&mut transaction, user).await?;
-            }
-            transaction.commit().await.map_err(|e| store_error(&e))?;
-            Ok(active)
-        })
-    }
+pub async fn remove_factors(
+    store: &impl ListStore,
+    user: UserId,
+    now: Timestamp,
+) -> Result<bool, StoreError> {
+    // Find the user, end the sign-ins and the skips while the factor is active, then delete the
+    // factors (TFA-4).
+    let mut list = List::default();
+    find_user(&mut list, user);
+    list.write(statement!(
+        "sql/two_factor/sign_ins_deny.sql",
+        now.unix_micros(),
+        text(user),
+        now.unix_micros()
+    ));
+    end_skips(&mut list, user);
+    let status = list.read(delete_factor(user));
+    delete_codes(&mut list, user);
+    list.run(store, |mut results| {
+        Ok(is_active(results.first(&status)?.as_ref()))
+    })
+    .await
+}
 
-    fn replace_recovery_codes<'a>(
-        &'a self,
-        user: UserId,
-        codes: &'a [NewRecoveryCode],
-    ) -> BoxFuture<'a, Result<bool, StoreError>> {
-        Box::pin(async move {
-            // One batch (TFA-4, STO-3). The transaction takes the write lock at its start.
-            // Thus two batches of one user run one after the other, and one set stays.
-            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-            let active =
-                sqlx::query_file_scalar!("sql/two_factor/totp_active_find.sql", text(user))
-                    .fetch_optional(&mut *transaction)
-                    .await
-                    .map_err(|e| store_error(&e))?;
-            if active.is_none() {
-                return Ok(false);
-            }
-            write_codes(&mut transaction, user, codes).await?;
-            end_skips(&mut transaction, user).await?;
-            transaction.commit().await.map_err(|e| store_error(&e))?;
-            Ok(true)
-        })
-    }
+pub async fn replace_recovery_codes(
+    store: &impl ListStore,
+    user: UserId,
+    codes: &[NewRecoveryCode],
+) -> Result<bool, StoreError> {
+    // Two lists of one user run one after the other, and one set stays (TFA-4).
+    let mut list = List::default();
+    list.must_exist(
+        statement!("sql/two_factor/totp_active_find.sql" => exists, text(user)),
+        Ok(false),
+    );
+    write_codes(&mut list, user, codes);
+    end_skips(&mut list, user);
+    list.run(store, |_| Ok(true)).await
+}
 
-    fn use_recovery_code<'a>(
-        &'a self,
-        user: UserId,
-        mac: &'a Tag,
-        now: Timestamp,
-    ) -> BoxFuture<'a, Result<Option<u32>, StoreError>> {
-        Box::pin(async move {
-            // One batch (TFA-4, STO-3): use the code, then count the codes that remain.
-            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-            let result = sqlx::query_file!(
-                "sql/two_factor/recovery_code_use.sql",
-                now.unix_micros(),
-                text(user),
-                i64::from(mac.version()),
-                mac.as_bytes().as_slice(),
-            )
-            .execute(&mut *transaction)
-            .await
-            .map_err(|e| store_error(&e))?;
-            if result.rows_affected() != 1 {
-                return Ok(None);
-            }
-            let remaining = count_codes(&mut *transaction, user).await?;
-            transaction.commit().await.map_err(|e| store_error(&e))?;
-            Ok(Some(remaining))
-        })
-    }
+pub async fn use_recovery_code(
+    store: &impl ListStore,
+    user: UserId,
+    mac: &Tag,
+    now: Timestamp,
+) -> Result<Option<u32>, StoreError> {
+    // Use the code, then count the codes that remain (TFA-4).
+    let mut list = List::default();
+    list.write_one(
+        statement!(
+            "sql/two_factor/recovery_code_use.sql",
+            now.unix_micros(),
+            text(user),
+            i64::from(mac.version()),
+            mac.as_bytes().as_slice(),
+        ),
+        Ok(None),
+    );
+    let remaining = list.read(codes_of(user));
+    list.run(store, |mut results| {
+        let row = results.first(&remaining)?.ok_or(StoreError::InvalidRow)?;
+        count(row.codes).map(Some)
+    })
+    .await
+}
 
-    fn count_recovery_codes(&self, user: UserId) -> BoxFuture<'_, Result<u32, StoreError>> {
-        Box::pin(async move { count_codes(&self.pool, user).await })
-    }
+pub async fn count_recovery_codes(store: &impl ListStore, user: UserId) -> Result<u32, StoreError> {
+    let mut list = List::default();
+    let codes = list.read(codes_of(user));
+    list.run(store, |mut results| {
+        let row = results.first(&codes)?.ok_or(StoreError::InvalidRow)?;
+        count(row.codes)
+    })
+    .await
+}
 
-    fn count_totp_with_key_version(&self, version: u32) -> BoxFuture<'_, Result<u64, StoreError>> {
-        Box::pin(async move {
-            let rows = sqlx::query_file_scalar!(
-                "sql/two_factor/totp_count_key_version.sql",
-                i64::from(version)
-            )
-            .fetch_one(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            u64::try_from(rows).map_err(|_| StoreError::InvalidRow)
-        })
-    }
+pub async fn count_totp_with_key_version(
+    store: &impl ListStore,
+    version: u32,
+) -> Result<u64, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(statement!(
+        "sql/two_factor/totp_count_key_version.sql" => TotpCountRow,
+        i64::from(version)
+    ));
+    list.run(store, |mut results| {
+        let row = results.first(&rows)?.ok_or(StoreError::InvalidRow)?;
+        u64::try_from(row.totp).map_err(|_| StoreError::InvalidRow)
+    })
+    .await
+}
 
-    fn count_recovery_codes_with_key_version(
-        &self,
-        version: u32,
-    ) -> BoxFuture<'_, Result<u64, StoreError>> {
-        Box::pin(async move {
-            let rows = sqlx::query_file_scalar!(
-                "sql/two_factor/recovery_codes_count_key_version.sql",
-                i64::from(version)
-            )
-            .fetch_one(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            u64::try_from(rows).map_err(|_| StoreError::InvalidRow)
-        })
-    }
+pub async fn count_recovery_codes_with_key_version(
+    store: &impl ListStore,
+    version: u32,
+) -> Result<u64, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(statement!(
+        "sql/two_factor/recovery_codes_count_key_version.sql" => CodesRow,
+        i64::from(version)
+    ));
+    list.run(store, |mut results| {
+        let row = results.first(&rows)?.ok_or(StoreError::InvalidRow)?;
+        u64::try_from(row.codes).map_err(|_| StoreError::InvalidRow)
+    })
+    .await
 }
 
 /// Deletes the recovery codes of `user`, then writes `codes` (TFA-4).
-async fn write_codes(
-    transaction: &mut sqlx::Transaction<'static, sqlx::Sqlite>,
-    user: UserId,
-    codes: &[NewRecoveryCode],
-) -> Result<(), StoreError> {
-    delete_codes(transaction, user).await?;
+fn write_codes<T>(list: &mut List<T>, user: UserId, codes: &[NewRecoveryCode]) {
+    delete_codes(list, user);
     for code in codes {
-        sqlx::query_file!(
+        list.write(statement!(
             "sql/two_factor/recovery_code_create.sql",
             text(code.id),
             text(user),
             i64::from(code.mac.version()),
             code.mac.as_bytes().as_slice(),
             code.created_at.unix_micros(),
-        )
-        .execute(&mut **transaction)
-        .await
-        .map_err(|e| store_error(&e))?;
+        ));
     }
-    Ok(())
 }
 
 /// Clears the skips of `user`, and refuses the skip of each sign-in that started (TFA-5).
-/// The batch of each change of a factor calls it last. The transaction
-/// holds the write lock of the database.
-async fn end_skips(
-    transaction: &mut sqlx::Transaction<'static, sqlx::Sqlite>,
-    user: UserId,
-) -> Result<(), StoreError> {
-    sqlx::query_file!("sql/two_factor/sign_ins_refuse_skip.sql", text(user))
-        .execute(&mut **transaction)
-        .await
-        .map_err(|e| store_error(&e))?;
-    sqlx::query_file!("sql/two_factor/device_skips_clear.sql", text(user))
-        .execute(&mut **transaction)
-        .await
-        .map_err(|e| store_error(&e))?;
-    Ok(())
+/// The list of each change of a factor has it at a place where the factor is active.
+fn end_skips<T>(list: &mut List<T>, user: UserId) {
+    list.write(statement!(
+        "sql/two_factor/sign_ins_refuse_skip.sql",
+        text(user)
+    ));
+    list.write(statement!(
+        "sql/two_factor/device_skips_clear.sql",
+        text(user)
+    ));
 }
 
-/// Finds the user `user` at the start of a batch (STO-19). Gives [`StoreError::Deleted`] for
-/// an unknown user and for a deleted user.
-async fn find_user(
-    transaction: &mut sqlx::Transaction<'static, sqlx::Sqlite>,
-    user: UserId,
-) -> Result<(), StoreError> {
-    sqlx::query_file_scalar!("sql/two_factor/user_find.sql", text(user))
-        .fetch_optional(&mut **transaction)
-        .await
-        .map_err(|e| store_error(&e))?
-        .map(|_| ())
-        .ok_or(StoreError::Deleted)
+/// Finds the user `user` at the start of a list (STO-19). The function gives
+/// [`StoreError::Deleted`] for an unknown user and for a deleted user.
+fn find_user<T>(list: &mut List<T>, user: UserId) {
+    list.must_exist(
+        statement!("sql/two_factor/user_find.sql" => exists, text(user)),
+        Err(StoreError::Deleted),
+    );
 }
 
-/// Deletes the TOTP factor and the recovery codes of `user` (TFA-4, TFA-8). Gives `true` if
-/// the factor was active.
-async fn delete_factors(
-    transaction: &mut sqlx::Transaction<'static, sqlx::Sqlite>,
-    user: UserId,
-) -> Result<bool, StoreError> {
-    let status = sqlx::query_file_scalar!("sql/two_factor/totp_delete.sql", text(user))
-        .fetch_optional(&mut **transaction)
-        .await
-        .map_err(|e| store_error(&e))?;
-    delete_codes(transaction, user).await?;
-    Ok(status.as_deref() == Some(TotpStatus::Active.as_str()))
+/// Deletes the TOTP factor of `user` in each state, and gives its state (TFA-4, TFA-8).
+fn delete_factor(user: UserId) -> Query<StatusRow> {
+    statement!("sql/two_factor/totp_delete.sql" => StatusRow, text(user))
 }
 
-async fn delete_codes(
-    transaction: &mut sqlx::Transaction<'static, sqlx::Sqlite>,
-    user: UserId,
-) -> Result<(), StoreError> {
-    sqlx::query_file!("sql/two_factor/recovery_codes_delete.sql", text(user))
-        .execute(&mut **transaction)
-        .await
-        .map_err(|e| store_error(&e))?;
-    Ok(())
+fn is_active(deleted: Option<&StatusRow>) -> bool {
+    deleted.is_some_and(|row| row.status == TotpStatus::Active.as_str())
 }
 
-async fn count_codes<'c>(
-    executor: impl sqlx::SqliteExecutor<'c>,
-    user: UserId,
-) -> Result<u32, StoreError> {
-    let codes = sqlx::query_file_scalar!("sql/two_factor/recovery_codes_count.sql", text(user))
-        .fetch_one(executor)
-        .await
-        .map_err(|e| store_error(&e))?;
-    count(codes)
+fn delete_codes<T>(list: &mut List<T>, user: UserId) {
+    list.write(statement!(
+        "sql/two_factor/recovery_codes_delete.sql",
+        text(user)
+    ));
+}
+
+fn codes_of(user: UserId) -> Query<CodesRow> {
+    statement!("sql/two_factor/recovery_codes_count.sql" => CodesRow, text(user))
 }
 
 /// Gives the column value of the key version of the sealed secret of `totp` (CRY-3).
@@ -417,21 +367,162 @@ fn step(value: i64) -> Result<u64, StoreError> {
     u64::try_from(value).map_err(|_| StoreError::InvalidRow)
 }
 
+/// Implements `TwoFactorStore` for a store that implements
+/// [`ListStore`](crate::list::ListStore) (STO-2, STO-18).
+#[doc(hidden)]
+#[macro_export]
+macro_rules! two_factor_store {
+    ($store:ty) => {
+        const _: () = {
+            use $crate::two_factor as lists;
+            use $crate::two_factor::reexport::{
+                BoxFuture, EnrollmentId, StoreError, Tag, Timestamp, UserId,
+            };
+            use $crate::two_factor::types::{NewRecoveryCode, StoredTotp, TwoFactorStore};
+
+            impl TwoFactorStore for $store {
+                fn find_totp(
+                    &self,
+                    user: UserId,
+                ) -> BoxFuture<'_, Result<Option<StoredTotp>, StoreError>> {
+                    Box::pin(lists::find_totp(self, user))
+                }
+
+                fn write_pending_totp<'a>(
+                    &'a self,
+                    totp: &'a StoredTotp,
+                ) -> BoxFuture<'a, Result<bool, StoreError>> {
+                    Box::pin(lists::write_pending_totp(self, totp))
+                }
+
+                fn activate_totp<'a>(
+                    &'a self,
+                    totp: &'a StoredTotp,
+                    step: u64,
+                    now: Timestamp,
+                    created_after: Timestamp,
+                    codes: &'a [NewRecoveryCode],
+                ) -> BoxFuture<'a, Result<bool, StoreError>> {
+                    Box::pin(lists::activate_totp(
+                        self,
+                        totp,
+                        step,
+                        now,
+                        created_after,
+                        codes,
+                    ))
+                }
+
+                fn import_totp<'a>(
+                    &'a self,
+                    totp: &'a StoredTotp,
+                    codes: &'a [NewRecoveryCode],
+                ) -> BoxFuture<'a, Result<bool, StoreError>> {
+                    Box::pin(lists::import_totp(self, totp, codes))
+                }
+
+                fn accept_totp_step<'a>(
+                    &'a self,
+                    totp: &'a StoredTotp,
+                    step: u64,
+                ) -> BoxFuture<'a, Result<bool, StoreError>> {
+                    Box::pin(lists::accept_totp_step(self, totp, step))
+                }
+
+                fn delete_totp(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+                    Box::pin(lists::delete_totp(self, user))
+                }
+
+                fn delete_enrollment(
+                    &self,
+                    user: UserId,
+                    enrollment: EnrollmentId,
+                ) -> BoxFuture<'_, Result<bool, StoreError>> {
+                    Box::pin(lists::delete_enrollment(self, user, enrollment))
+                }
+
+                fn remove_factors(
+                    &self,
+                    user: UserId,
+                    now: Timestamp,
+                ) -> BoxFuture<'_, Result<bool, StoreError>> {
+                    Box::pin(lists::remove_factors(self, user, now))
+                }
+
+                fn replace_recovery_codes<'a>(
+                    &'a self,
+                    user: UserId,
+                    codes: &'a [NewRecoveryCode],
+                ) -> BoxFuture<'a, Result<bool, StoreError>> {
+                    Box::pin(lists::replace_recovery_codes(self, user, codes))
+                }
+
+                fn use_recovery_code<'a>(
+                    &'a self,
+                    user: UserId,
+                    mac: &'a Tag,
+                    now: Timestamp,
+                ) -> BoxFuture<'a, Result<Option<u32>, StoreError>> {
+                    Box::pin(lists::use_recovery_code(self, user, mac, now))
+                }
+
+                fn count_recovery_codes(
+                    &self,
+                    user: UserId,
+                ) -> BoxFuture<'_, Result<u32, StoreError>> {
+                    Box::pin(lists::count_recovery_codes(self, user))
+                }
+
+                fn count_totp_with_key_version(
+                    &self,
+                    version: u32,
+                ) -> BoxFuture<'_, Result<u64, StoreError>> {
+                    Box::pin(lists::count_totp_with_key_version(self, version))
+                }
+
+                fn count_recovery_codes_with_key_version(
+                    &self,
+                    version: u32,
+                ) -> BoxFuture<'_, Result<u64, StoreError>> {
+                    Box::pin(lists::count_recovery_codes_with_key_version(self, version))
+                }
+            }
+        };
+    };
+}
+
+/// The types of the signatures, for the macro `two_factor_store!`.
+#[doc(hidden)]
+pub mod reexport {
+    pub use pqauth_core::ports::BoxFuture;
+    pub use pqauth_core::store::StoreError;
+    pub use pqauth_crypto::mac::Tag;
+    pub use pqauth_types::{EnrollmentId, Timestamp, UserId};
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+two_factor_store!(crate::SqliteStore);
+
 /// Counts the TOTP rows of `user` for the plan of a purge (STO-2, STO-19).
-pub(crate) async fn count_purge_totp(store: &SqliteStore, user: UserId) -> Result<i64, StoreError> {
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn count_purge_totp(
+    store: &crate::SqliteStore,
+    user: UserId,
+) -> Result<i64, StoreError> {
     sqlx::query_file_scalar!("sql/two_factor/totp_count_purge.sql", text(user))
         .fetch_one(&store.pool)
         .await
-        .map_err(|e| store_error(&e))
+        .map_err(|e| crate::error::store_error(&e))
 }
 
 /// Counts the recovery code rows of `user` for the plan of a purge (STO-2, STO-19).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn count_purge_recovery_codes(
-    store: &SqliteStore,
+    store: &crate::SqliteStore,
     user: UserId,
 ) -> Result<i64, StoreError> {
     sqlx::query_file_scalar!("sql/two_factor/recovery_codes_count_purge.sql", text(user))
         .fetch_one(&store.pool)
         .await
-        .map_err(|e| store_error(&e))
+        .map_err(|e| crate::error::store_error(&e))
 }

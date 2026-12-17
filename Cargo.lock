@@ -1808,6 +1808,9 @@ dependencies = [
 name = "pqauth-store-d1"
 version = "0.0.0"
 dependencies = [
+ "pqauth-core",
+ "pqauth-store-sqlite",
+ "serde_json",
  "worker",
 ]
 
@@ -1935,7 +1938,14 @@ dependencies = [
 name = "pqauth-worker-tests"
 version = "0.0.0"
 dependencies = [
+ "pqauth-core",
+ "pqauth-crypto",
+ "pqauth-store-d1",
+ "pqauth-store-sql",
  "pqauth-store-sqlite",
+ "pqauth-testkit",
+ "pqauth-two-factor",
+ "pqauth-types",
  "serde_json",
  "worker",
 ]

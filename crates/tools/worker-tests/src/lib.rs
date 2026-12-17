@@ -8,8 +8,15 @@
 //! The module `prototype` shows how three batches of the SQLite store can run on D1. It is test
 //! code. It is not the D1 store, because the design of that store is an open decision.
 //!
+//! The module `two_factor` runs the two-factor cases of the conformance suite on the D1 store
+//! `pqauth-store-d1`. The modules `kernel` and `lists` are for the same trial.
+//!
 //! A native build has only the lists of the SQL files, the check of the secret and their unit
 //! tests.
+
+// A native build does not use the conformance suite. See the manifest.
+#[cfg(not(target_arch = "wasm32"))]
+use pqauth_testkit as _;
 
 pub mod access;
 pub mod migrations;
@@ -26,6 +33,10 @@ mod database;
 #[cfg(target_arch = "wasm32")]
 mod facts;
 #[cfg(target_arch = "wasm32")]
+mod kernel;
+#[cfg(target_arch = "wasm32")]
+mod lists;
+#[cfg(target_arch = "wasm32")]
 mod object;
 #[cfg(target_arch = "wasm32")]
 mod prototype;
@@ -37,3 +48,5 @@ mod seed;
 mod serve;
 #[cfg(target_arch = "wasm32")]
 mod service;
+#[cfg(target_arch = "wasm32")]
+mod two_factor;
