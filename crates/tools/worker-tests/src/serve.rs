@@ -13,8 +13,9 @@ use crate::access::{BINDING, HEADER, permitted};
 use crate::check::Check;
 use crate::database::{clean, message};
 use crate::{
-    api_keys, applied, batches, counter_cases, facts, kernel_cases, kernel_races, lists,
-    oauth_client, passwordless, races, service, tokens, two_factor,
+    api_keys, applied, batches, counter_cases, credential_cases, credential_races, facts,
+    kernel_cases, kernel_races, lists, oauth_client, passwordless, races, service, tokens,
+    two_factor,
 };
 
 /// What each test gets.
@@ -226,6 +227,84 @@ const TESTS: &[(&str, Run)] = tests! {
         sto_8_concurrent_increments_give_each_count_one_time,
         sto_8_a_value_stays_until_it_expires_and_delete_removes_it,
         sto_8_a_selected_write_deletes_a_maximum_of_100_expired_rows,
+    }
+    credential_cases {
+        qa_3_d1_runs_each_case_of_the_credential_suite,
+        crd_1_create_pending_sign_up_then_find_gives_both_rows,
+        sto_18_a_pending_sign_up_with_null_columns_reads_back_with_none,
+        sto_3_a_pending_sign_up_with_a_duplicate_secret_digest_writes_nothing,
+        crd_4_expire_pending_sign_ups_ends_the_challenges_of_the_address_only,
+        crd_4_replace_pending_sign_up_leaves_only_the_newest_token_of_the_address_active,
+        crd_4_concurrent_replacements_of_one_address_leave_one_active_token,
+        crd_4_find_newest_pending_sign_up_gives_the_row_of_the_last_replacement,
+        crd_4_renew_pending_sign_up_replaces_only_the_newest_open_sign_up,
+        crd_4_renew_pending_sign_up_writes_nothing_when_an_account_has_the_address,
+        crd_4_renew_verification_link_needs_the_same_address_that_is_not_verified,
+        crd_1_find_user_by_email_compares_the_lowercase_form,
+        sto_19_find_user_by_email_gives_none_for_a_deleted_user,
+        sto_3_create_user_with_password_writes_the_user_and_its_password,
+        sto_18_a_password_with_null_columns_reads_back_with_none,
+        sto_3_a_user_with_password_and_a_duplicate_address_writes_nothing,
+        sto_19_find_password_gives_none_for_a_deleted_user,
+        cry_3_count_passwords_with_pepper_version_counts_the_rows_of_the_version,
+        sto_14_deleting_the_principal_deletes_the_password,
+        crd_6_create_password_writes_only_a_first_password,
+        ses_11_require_password_reset_keeps_the_first_mark,
+        cry_9_rehash_password_replaces_only_the_expected_hash,
+        crd_5_find_user_challenge_gives_the_challenge_of_a_live_user,
+        crd_4_mark_email_verified_keeps_an_earlier_time,
+        ses_11_mark_email_verified_gives_false_when_it_changes_no_row,
+        crd_5_replace_password_replaces_the_row_of_the_user,
+        crd_6_replace_unchanged_password_needs_the_hash_that_the_flow_read,
+        crd_5_complete_password_reset_claims_the_link_and_revokes_the_user,
+        crd_5_complete_password_reset_writes_a_first_password,
+        ses_11_each_batch_with_a_deny_marks_a_claimed_challenge_after_its_expiry,
+        crd_5_a_complete_password_reset_that_fails_writes_no_row,
+        crd_6_complete_password_change_writes_the_password_and_revokes_the_other_sessions,
+        crd_6_complete_first_password_writes_the_password_and_revokes_the_other_sessions,
+        crd_5_replace_user_challenge_leaves_one_open_challenge_of_the_user_and_purpose,
+        crd_5_end_reset_links_ends_the_reset_links_of_the_user_only,
+        crd_5_complete_password_reset_ends_each_other_reset_link_of_the_user,
+        adm_4_complete_password_reset_verifies_the_address,
+        adm_4_complete_first_password_ends_each_open_reset_link_of_the_user,
+        crd_1_find_deleted_user_by_email_gives_only_a_deleted_user,
+        crd_6_create_email_change_then_find_gives_the_change_from_each_link,
+        crd_6_answer_email_change_applies_the_change_after_both_links,
+        crd_6_answer_email_change_with_a_taken_address_writes_no_row,
+        crd_6_cancel_email_change_ends_the_two_links_of_the_user_only,
+        crd_6_answer_email_change_ends_each_open_reset_link_of_the_user,
+        crd_6_answer_email_change_marks_each_sign_in_challenge_of_the_user,
+        crd_6_answer_email_change_ends_each_open_verification_link_of_the_user,
+        pwl_1_answer_email_change_ends_each_email_sign_in_of_the_user,
+        pwl_1_a_password_change_ends_each_email_sign_in_of_the_user,
+        sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user_only,
+        qa_3_d1_runs_each_case_of_the_handoff_password_suite,
+        pwl_7_a_password_change_closes_the_code_of_the_kept_session,
+        pwl_7_a_first_password_closes_the_code_of_the_kept_session,
+        pwl_7_a_password_reset_closes_the_code_of_the_user,
+        ses_5_each_password_batch_ends_the_step_up_link,
+        tfa_6_each_password_batch_ends_the_step_up_code,
+    }
+    credential_races {
+        crd_5_one_of_the_resets_with_one_link_at_the_same_time_writes_its_password,
+        crd_6_one_of_the_password_changes_at_the_same_time_writes_its_password,
+        crd_6_one_of_the_first_passwords_at_the_same_time_is_written,
+        cry_9_one_of_the_rehashes_at_the_same_time_writes_its_hash,
+        crd_4_one_of_the_renewals_of_a_sign_up_at_the_same_time_replaces_it,
+        crd_4_no_verification_link_is_written_after_a_verification_at_the_same_time,
+        crd_4_each_verification_link_is_written_before_a_verification_at_the_same_time,
+        crd_4_a_renewal_after_the_verification_of_the_address_changes_no_row,
+        crd_6_one_of_the_answers_with_one_link_of_two_at_the_same_time_claims_it,
+        crd_6_one_of_the_answers_with_the_only_link_at_the_same_time_applies_the_change,
+        crd_6_one_of_the_two_links_at_the_same_time_waits_and_the_other_applies_the_change,
+        sto_3_an_answer_reads_again_after_an_answer_with_the_other_link,
+        sto_3_an_answer_reads_again_after_a_change_of_the_session_of_the_change,
+        sto_3_an_answer_reads_again_after_a_change_of_the_current_address,
+        sto_3_an_answer_reads_again_after_a_change_of_the_new_address,
+        sto_19_an_answer_gives_replaced_after_the_deletion_of_the_user,
+        crd_6_an_answer_gives_replaced_after_a_cancellation_or_a_new_change,
+        crd_6_an_answer_gives_replaced_when_the_change_belongs_to_a_different_user,
+        crd_6_an_answer_applies_a_change_with_no_session_and_no_current_address,
     }
     two_factor {
         qa_3_d1_runs_each_case_of_the_two_factor_suite,
@@ -488,6 +567,9 @@ async fn fetch(request: Request, env: Env, _: worker::Context) -> Result<Respons
         }
         ["call", index, operation, number] if operation.starts_with(api_keys::PREFIX) => {
             api_keys::call(database(&env, index)?, operation, number).await
+        }
+        ["call", index, operation, number] if operation.starts_with(credential_races::PREFIX) => {
+            credential_races::call(database(&env, index)?, operation, number).await
         }
         ["call", index, operation, number] if operation.starts_with(oauth_client::PREFIX) => {
             oauth_client::call(database(&env, index)?, operation, number).await

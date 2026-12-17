@@ -1,0 +1,36 @@
+[package]
+name = "pqauth-conformance-provider"
+description = "The test provider application of the OpenID conformance job (QA-5, QA-16)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# The facade crate is not here. A dependency on it enables features of the facade in each
+# workspace command, and then no CI command tests the facade with no feature (WS-3).
+pqauth-axum = { path = "../../adapters/axum" }
+pqauth-core.workspace = true
+pqauth-credentials.workspace = true
+pqauth-crypto = { workspace = true, features = ["os-entropy"] }
+pqauth-http = { path = "../../kernel/http" }
+pqauth-oauth-provider.workspace = true
+pqauth-runtime-tokio = { path = "../../runtime/tokio" }
+pqauth-store-sqlite = { path = "../../storage/sqlite", features = ["credentials", "oauth-provider", "tokens"] }
+pqauth-tokens.workspace = true
+pqauth-types.workspace = true
+serde_json.workspace = true
+tower-service.workspace = true
+# The feature http1 gives the server `axum::serve`.
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+# The workspace has no shared entry for sqlx. The store crates also give its version locally.
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite-bundled"] }
+tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
+
+[dev-dependencies]
+pqauth-testkit.workspace = true
+
+[lints]
+workspace = true
