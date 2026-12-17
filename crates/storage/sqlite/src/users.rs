@@ -210,7 +210,7 @@ impl EmailRows {
     pub(crate) fn replaced(&self, results: &mut Results) -> Result<EmailReplaced, StoreError> {
         let current = results.first(&self.current)?;
         let current = current.ok_or(StoreError::InvalidRow)?;
-        let sessions = deleted_ids(results, &self.sessions)?;
+        let sessions = deleted_ids(&results.all(&self.sessions)?)?;
         Ok((current.email.map(Email::new), sessions))
     }
 }

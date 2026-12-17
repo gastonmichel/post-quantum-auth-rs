@@ -9,84 +9,80 @@ use pqauth_core::session::{Rotation, SessionRows};
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::{EmailReplaced, User};
 use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
-use sqlx::SqliteConnection;
+use sqlx::{SqliteConnection, SqliteExecutor};
 
 use crate::list::List;
-use crate::list_run::{execute, run_on};
+use crate::list_run::{execute, fetch_all, run_on};
 use crate::{challenges, devices, sessions, users};
 
 /// Writes the challenge row (STO-12).
-pub(crate) async fn insert_challenge(
-    connection: &mut SqliteConnection,
+pub(crate) async fn insert_challenge<'c>(
+    executor: impl SqliteExecutor<'c>,
     challenge: &Challenge,
 ) -> Result<(), StoreError> {
-    execute(connection, challenges::insert_challenge(challenge)).await?;
+    execute(executor, challenges::insert_challenge(challenge)).await?;
     Ok(())
 }
 
 /// Claims the challenge `challenge` at `now` (ARC-6). Gives `true` if this call won the claim.
-pub(crate) async fn claim(
-    connection: &mut SqliteConnection,
+pub(crate) async fn claim<'c>(
+    executor: impl SqliteExecutor<'c>,
     challenge: ChallengeId,
     now: Timestamp,
 ) -> Result<bool, StoreError> {
-    Ok(execute(connection, challenges::claim(challenge, now)).await? == 1)
+    Ok(execute(executor, challenges::claim(challenge, now)).await? == 1)
 }
 
 /// Writes the deny mark on each sign-in challenge of `user` at `now` (SES-11).
-pub(crate) async fn deny_user_sign_ins(
-    connection: &mut SqliteConnection,
+pub(crate) async fn deny_user_sign_ins<'c>(
+    executor: impl SqliteExecutor<'c>,
     user: UserId,
     now: Timestamp,
 ) -> Result<(), StoreError> {
-    execute(connection, challenges::deny_user_sign_ins(user, now)).await?;
+    execute(executor, challenges::deny_user_sign_ins(user, now)).await?;
     Ok(())
 }
 
 /// Ends at `now` each challenge of `user` with the purpose `purpose` (CRD-4, CRD-5, SES-11).
-pub(crate) async fn expire_user_challenges(
-    connection: &mut SqliteConnection,
+pub(crate) async fn expire_user_challenges<'c>(
+    executor: impl SqliteExecutor<'c>,
     user: UserId,
     purpose: ChallengePurpose,
     now: Timestamp,
 ) -> Result<(), StoreError> {
     let expire = challenges::expire_user_challenges(user, purpose, now);
-    execute(connection, expire).await?;
+    execute(executor, expire).await?;
     Ok(())
 }
 
 /// Deletes each known device of `user` (SES-11).
-pub(crate) async fn delete_user_devices(
-    connection: &mut SqliteConnection,
+pub(crate) async fn delete_user_devices<'c>(
+    executor: impl SqliteExecutor<'c>,
     user: UserId,
 ) -> Result<(), StoreError> {
-    execute(connection, devices::delete_user_devices(user)).await?;
+    execute(executor, devices::delete_user_devices(user)).await?;
     Ok(())
 }
 
 /// Deletes one session of `user` (SES-6, OAP-14, STO-14). Gives `false` if the user does not have
 /// the session.
-pub(crate) async fn delete_session(
-    connection: &mut SqliteConnection,
+pub(crate) async fn delete_session<'c>(
+    executor: impl SqliteExecutor<'c>,
     user: UserId,
     session: SessionId,
 ) -> Result<bool, StoreError> {
-    Ok(execute(connection, sessions::delete_user_session(user, session)).await? == 1)
+    Ok(execute(executor, sessions::delete_user_session(user, session)).await? == 1)
 }
 
 /// Deletes each session of `user` but `except` (SES-6, STO-14). Gives the identifier of each
 /// deleted session.
-pub(crate) async fn delete_user_sessions(
-    connection: &mut SqliteConnection,
+pub(crate) async fn delete_user_sessions<'c>(
+    executor: impl SqliteExecutor<'c>,
     user: UserId,
     except: Option<SessionId>,
 ) -> Result<Vec<SessionId>, StoreError> {
-    let mut list = List::default();
-    let deleted = list.read(sessions::delete_user_sessions(user, except));
-    run_on(connection, list, |mut results| {
-        sessions::deleted_ids(&mut results, &deleted)
-    })
-    .await
+    let deleted = sessions::delete_user_sessions(user, except);
+    sessions::deleted_ids(&fetch_all(executor, deleted).await?)
 }
 
 /// Writes a session row and one row for each method (STO-2, STO-11). For a deleted user, gives
@@ -126,13 +122,13 @@ pub(crate) async fn insert_user(
 
 /// Writes `email` as the address of `user`, verified at `at` (CRD-6). Gives `false` if no user
 /// `user` that is not deleted exists.
-pub(crate) async fn write_user_email(
-    connection: &mut SqliteConnection,
+pub(crate) async fn write_user_email<'c>(
+    executor: impl SqliteExecutor<'c>,
     user: UserId,
     email: &Email,
     at: Timestamp,
 ) -> Result<bool, StoreError> {
-    Ok(execute(connection, users::write_user_email(user, email, at)).await? == 1)
+    Ok(execute(executor, users::write_user_email(user, email, at)).await? == 1)
 }
 
 /// Does the statements of `set_user_email` (CRD-5, CRD-6). For `None`, the caller must not commit

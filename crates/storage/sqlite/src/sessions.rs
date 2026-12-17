@@ -13,7 +13,7 @@ use pqauth_store_sql::rules::{method_from_text, method_text, strength_from_text,
 use pqauth_types::{Email, SessionId, Timestamp, UserId};
 
 use crate::convert::{digest, flag, id, ip, ip_text, optional_timestamp, small, text, timestamp};
-use crate::list::{List, ListStore, Query, Results, Rows, Statement, changes_one, row, statement};
+use crate::list::{List, ListStore, Query, Statement, changes_one, row, statement};
 
 row! { FoundRow {
     id: String,
@@ -286,7 +286,7 @@ pub async fn delete_sessions(
 ) -> Result<Vec<SessionId>, StoreError> {
     let mut list = List::default();
     let deleted = list.read(delete_user_sessions(user, except));
-    list.run(store, |mut results| deleted_ids(&mut results, &deleted))
+    list.run(store, |mut results| deleted_ids(&results.all(&deleted)?))
         .await
 }
 
@@ -307,11 +307,7 @@ pub(crate) fn delete_user_sessions(user: UserId, except: Option<SessionId>) -> Q
 }
 
 /// Reads the identifiers that [`delete_user_sessions`] gives.
-pub(crate) fn deleted_ids(
-    results: &mut Results,
-    rows: &Rows<DeletedRow>,
-) -> Result<Vec<SessionId>, StoreError> {
-    let rows = results.all(rows)?;
+pub(crate) fn deleted_ids(rows: &[DeletedRow]) -> Result<Vec<SessionId>, StoreError> {
     rows.iter().map(|row| id(&row.id)).collect()
 }
 
