@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Changes the values of a client (OAP-11). It changes no row if a value is not the value that the\n-- feature read (ARC-6). The batch compares the lists before it. The secret, the subject type and\n-- the time of creation do not change.\n-- Parameters: ? the name, ? the authentication method, ? the authorization code grant, ? the\n-- refresh grant, ? the client credentials grant, ? the consent policy, ? the token format or\n-- null, ? the token lifetime or null, ? the time now, ? the client. Then the values that the\n-- feature read: ? the name, ? the authentication method, ? the authorization code grant, ? the\n-- refresh grant, ? the client credentials grant, ? the consent policy, ? the subject type, ? the\n-- token format or null, ? the token lifetime or null, ? the time of creation, ? the time of the\n-- last change.\nUPDATE pqauth_oauth_clients\nSET\n    name = ?,\n    auth_method = ?,\n    grant_authorization_code = ?,\n    grant_refresh_token = ?,\n    grant_client_credentials = ?,\n    consent_policy = ?,\n    token_format = ?,\n    token_lifetime = ?,\n    updated_at = ?\nWHERE id = ?\n    AND name = ?\n    AND auth_method = ?\n    AND grant_authorization_code = ?\n    AND grant_refresh_token = ?\n    AND grant_client_credentials = ?\n    AND consent_policy = ?\n    AND subject_type = ?\n    AND token_format IS ?\n    AND token_lifetime IS ?\n    AND created_at = ?\n    AND updated_at = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 21
+    },
+    "nullable": []
+  },
+  "hash": "588fefd541678a8aa8565062ad0f10805dc4e384c1f08a952e570232f239c676"
+}
