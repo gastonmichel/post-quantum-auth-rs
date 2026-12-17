@@ -10,6 +10,8 @@
 
 #[cfg(feature = "admin")]
 mod admin_conformance;
+#[cfg(feature = "admin")]
+mod admin_races;
 // The conformance suite runs the cases of `CredentialStore` only with the credentials
 // feature on. The scenarios also run only with the feature (STO-2).
 mod conformance;
