@@ -70,6 +70,7 @@ jobs:
       - run: nix develop path:. -c cargo xtask check-graph
       - run: nix develop path:. -c cargo xtask check-store-package
       - run: nix develop path:. -c cargo xtask check-records
+      - run: nix develop path:. -c cargo xtask check-routes
       # The lockfile of the fuzz workspace must be current (DEP-3, lockfile gate).
       - run: nix develop path:. -c cargo metadata --format-version 1 --locked --manifest-path fuzz/Cargo.toml > /dev/null
 

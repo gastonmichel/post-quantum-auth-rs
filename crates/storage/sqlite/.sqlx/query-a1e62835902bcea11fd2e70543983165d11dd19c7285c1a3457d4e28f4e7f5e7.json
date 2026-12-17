@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds a user whose principal is not deleted, with the image of the user (API-9, STO-19, STO-20).\n-- Parameters: ? the identifier of the user.\nSELECT u.id, u.email, u.email_verified_at, u.name, u.image_url\nFROM pqauth_users AS u\nJOIN pqauth_principals AS pr ON pr.id = u.id\nWHERE u.id = ? AND pr.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "email",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "name": "email_verified_at",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "email_verified_at"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "image_url",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "image_url"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "a1e62835902bcea11fd2e70543983165d11dd19c7285c1a3457d4e28f4e7f5e7"
+}

@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use pqauth_core::contracts::{Contracts, FactorKind};
+use pqauth_core::deployment::{Capabilities, RoleView};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::operation::{Effects, Operation, OperationId, SessionEffect};
 use pqauth_core::ports::BoxFuture;
@@ -544,6 +545,14 @@ const CHANGE: &[ErrorCode] = &[
 ];
 
 impl Feature for AdminFeature {
+    fn capabilities(&self, document: &mut Capabilities) {
+        let roles = self.service.config.access.roles().into_iter();
+        document.global_roles.extend(roles.map(|role| RoleView {
+            name: role.name().to_owned(),
+            permissions: role.permissions(),
+        }));
+    }
+
     fn id(&self) -> FeatureId {
         FeatureId::Admin
     }

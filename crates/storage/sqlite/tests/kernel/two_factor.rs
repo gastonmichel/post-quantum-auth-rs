@@ -54,8 +54,8 @@ fn tfa_4_one_of_two_uses_of_a_code_at_the_same_time_gets_it() {
             })
         });
         let mut found = Vec::new();
-        for using in calls {
-            found.push(using.await.unwrap().unwrap());
+        for call in calls {
+            found.push(call.await.unwrap().unwrap());
         }
         found.sort_unstable();
         assert_eq!(found, [None, Some(1)]);

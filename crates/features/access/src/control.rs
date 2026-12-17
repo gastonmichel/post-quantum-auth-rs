@@ -18,6 +18,21 @@ pub struct Role {
     grants: PermissionSet,
 }
 
+impl Role {
+    /// Gives the name of the role, for the capabilities document (API-9).
+    #[must_use]
+    pub fn name(&self) -> &str {
+        self.name.as_str()
+    }
+
+    /// Gives the texts of the permissions in alphabetical sequence, for the capabilities
+    /// document (API-9).
+    #[must_use]
+    pub fn permissions(&self) -> Vec<String> {
+        self.grants.0.iter().map(ToString::to_string).collect()
+    }
+}
+
 /// The resources with their actions, and the roles with their permissions (ACC-1).
 ///
 /// Each check is a pure function. The default result is deny.

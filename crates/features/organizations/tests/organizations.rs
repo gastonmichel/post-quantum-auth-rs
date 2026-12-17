@@ -194,6 +194,32 @@ fn org_1_the_logo_uses_https_and_has_2048_characters_at_maximum() {
 }
 
 #[test]
+fn org_1_the_address_of_a_logo_must_have_a_host() {
+    let world = World::new();
+    let ada = world.client(1);
+    let org = ada.create(&world, "example");
+    let path = format!("{ORGANIZATIONS}/{org}");
+    let change = |logo: &str| ada.patch(&world, &path, &json!({ "logo_url": logo }));
+    for logo in [
+        "https://:443/avatar",
+        "https://[invalid/avatar",
+        "https://[]/avatar",
+        "https://[::1]a/avatar",
+        "https://a[::1]/avatar",
+    ] {
+        assert_eq!(change(logo).field(), ("logo_url", "invalid"), "{logo}");
+    }
+    for logo in [
+        "https://img.example.com/avatar",
+        "https://img.example.com:8443/avatar",
+        "https://[2001:db8::1]/avatar",
+        "https://[2001:db8::1]:8443/avatar",
+    ] {
+        assert_eq!(change(logo).body["logo_url"], logo);
+    }
+}
+
+#[test]
 fn org_4_a_slug_has_3_to_48_lower_case_letters_digits_and_hyphens() {
     let world = World::new();
     let ada = world.client(1);

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds a user that is not deleted and has an address that is not verified (CRD-4, STO-19,\n-- STO-20). The batch of renew_verification_link runs it first, with the write lock (STO-3).\n-- Parameters: ? the user, ? the address, as the user typed it.\nSELECT u.id\nFROM pqauth_users AS u\nJOIN pqauth_principals AS pr ON pr.id = u.id\nWHERE u.id = ?\n    AND u.email = ?\n    AND u.email_verified_at IS NULL\n    AND pr.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "253a491ded0ead6caf5eb656cc53af2ed17a0e34a33124e16ef122199a84222f"
+}

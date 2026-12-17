@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 serde_json.workspace = true
 # `cargo xtask openapi` makes the document from the route table of each feature (API-10).
+pqauth-core.workspace = true
 pqauth-credentials.workspace = true
 pqauth-oauth-client.workspace = true
 pqauth-oauth-provider.workspace = true

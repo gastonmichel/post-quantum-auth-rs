@@ -5,6 +5,7 @@
 
 use pqauth_admin::{AdminConfig, AdminFeature};
 use pqauth_api_keys::{ApiKeysConfig, ApiKeysFeature, PermissionSet};
+use pqauth_core::Auth;
 use pqauth_credentials::{Credentials, CredentialsConfig};
 use pqauth_oauth_client::{
     DISCORD, GITHUB, OAuthClient, OAuthClientConfig, ProviderConfig, Secret,
@@ -25,11 +26,20 @@ pub const FILE: &str = "openapi.json";
 ///
 /// Returns the text of the problem when the document cannot be made.
 pub fn generate() -> Result<String, String> {
+    pqauth_http::openapi::for_auth(&auth()?).map_err(|error| format!("{error:?}"))
+}
+
+/// Makes an `Auth` value with each feature and each route.
+///
+/// # Errors
+///
+/// Returns the text of the problem when the configuration is not correct.
+pub fn auth() -> Result<Auth, String> {
     let ports = TestPorts::new();
     // TFA-6: the document also has the routes that exist only with this setting.
     let mut passwordless = PasswordlessConfig::default();
     passwordless.second_factor = true;
-    let auth = builder(&ports)
+    builder(&ports)
         .and_then(|builder| {
             builder
                 .feature(Credentials::new(
@@ -63,10 +73,11 @@ pub fn generate() -> Result<String, String> {
                     OAuthProviderConfig::new("/authorize"),
                     ports.store.clone(),
                 ))
+                // API-9: the route does not exist without this setting.
+                .capabilities_document()
                 .build()
         })
-        .map_err(|error| format!("{error:?}"))?;
-    pqauth_http::openapi::for_auth(&auth).map_err(|error| format!("{error:?}"))
+        .map_err(|error| format!("{error:?}"))
 }
 
 /// The built-in providers, with client values that have no effect on the route table.
@@ -76,4 +87,62 @@ fn providers() -> OAuthClientConfig {
         ProviderConfig::new(GITHUB, "client", secret()),
         ProviderConfig::new(DISCORD, "client", secret()),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+    use super::*;
+
+    #[test]
+    fn api_9_the_capabilities_document_has_the_settings_of_each_feature() {
+        let auth = auth().unwrap();
+        let document = serde_json::to_value(pqauth_core::deployment::capabilities(&auth)).unwrap();
+        assert_eq!(document["api_version"], "v1");
+        assert_eq!(document["crypto_suite"], "level3");
+        assert_eq!(
+            document["features"],
+            serde_json::json!([
+                "credentials",
+                "passwordless",
+                "two_factor",
+                "oauth_client",
+                "tokens",
+                "api_keys",
+                "organizations",
+                "admin",
+                "oauth_provider",
+            ])
+        );
+        // PWL-2: the default configuration has no typed code.
+        assert_eq!(
+            document["sign_in_methods"],
+            serde_json::json!(["password", "email_link", "oauth"])
+        );
+        assert_eq!(document["relaxed_device_confirmation"], false);
+        assert_eq!(
+            document["providers"],
+            serde_json::json!([
+                { "id": "github", "name": "GitHub" },
+                { "id": "discord", "name": "Discord" },
+            ])
+        );
+        assert_eq!(
+            document["password_policy"],
+            serde_json::json!({ "min_length": 15, "max_length": 256 })
+        );
+        let names = |field: &str| -> Vec<String> {
+            let roles = document[field].as_array().unwrap().iter();
+            roles
+                .map(|role| role["name"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(names("organization_roles"), ["admin", "member", "owner"]);
+        assert_eq!(names("global_roles"), ["admin"]);
+        let permissions = document["global_roles"][0]["permissions"]
+            .as_array()
+            .unwrap();
+        assert!(permissions.contains(&serde_json::json!("user:ban")));
+    }
 }

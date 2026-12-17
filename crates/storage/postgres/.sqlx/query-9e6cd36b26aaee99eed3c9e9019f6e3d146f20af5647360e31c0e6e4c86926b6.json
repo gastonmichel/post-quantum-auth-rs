@@ -1,0 +1,81 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes the given fields of a user who is not deleted, and gives the new row\n-- (API-9, STO-19, STO-20). A field that is not given keeps its value. Null clears a field.\n-- Parameters: $1 true if the name is given, $2 the name or null, $3 true if the image is\n-- given, $4 the address of the image or null, $5 the time of the change, $6 the user.\nUPDATE pqauth_users\nSET name = CASE WHEN $1 THEN $2 ELSE name END,\n    image_url = CASE WHEN $3 THEN $4 ELSE image_url END,\n    updated_at = $5\nWHERE id = $6\n    AND EXISTS (\n        SELECT 1 FROM pqauth_principals AS pr\n        WHERE pr.id = pqauth_users.id AND pr.deleted_at IS NULL\n    )\nRETURNING id, email, email_verified_at, name, image_url\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "email_verified_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "email_verified_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "image_url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "image_url"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bool",
+        "Text",
+        "Bool",
+        "Text",
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "9e6cd36b26aaee99eed3c9e9019f6e3d146f20af5647360e31c0e6e4c86926b6"
+}

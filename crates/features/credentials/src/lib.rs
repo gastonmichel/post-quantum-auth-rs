@@ -24,6 +24,7 @@ pub mod sign_up;
 mod step_up;
 pub mod store;
 mod support;
+pub mod verification_request;
 pub mod verify;
 
 pub use config::CredentialsConfig;

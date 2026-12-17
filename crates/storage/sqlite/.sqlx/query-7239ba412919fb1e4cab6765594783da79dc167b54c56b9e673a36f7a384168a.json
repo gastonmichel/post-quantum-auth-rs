@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the given fields of a user who is not deleted, and gives the new row\n-- (API-9, STO-19, STO-20). A field that is not given keeps its value. Null clears a field.\n-- Parameters: ? true if the name is given, ? the name or null, ? true if the image is\n-- given, ? the address of the image or null, ? the time of the change, ? the user.\nUPDATE pqauth_users\nSET name = CASE WHEN ? THEN ? ELSE name END,\n    image_url = CASE WHEN ? THEN ? ELSE image_url END,\n    updated_at = ?\nWHERE id = ?\n    AND EXISTS (\n        SELECT 1 FROM pqauth_principals AS pr\n        WHERE pr.id = pqauth_users.id AND pr.deleted_at IS NULL\n    )\nRETURNING id, email, email_verified_at, name, image_url\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "email",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "name": "email_verified_at",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "email_verified_at"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "image_url",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "image_url"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "7239ba412919fb1e4cab6765594783da79dc167b54c56b9e673a36f7a384168a"
+}

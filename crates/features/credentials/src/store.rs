@@ -124,6 +124,38 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         pending: &'a PendingSignUp,
     ) -> BoxFuture<'a, Result<(), StoreError>>;
 
+    /// Finds the newest pending sign-up of the address `email` and its challenge (CRD-4). One
+    /// statement with a join (STO-15).
+    ///
+    /// The newest row is the row of the last [`replace_pending_sign_up`]. A row of
+    /// `create_pending_sign_up` is never the newest row. The store compares the lowercase form.
+    /// Gives the row also if it expired or a caller consumed it.
+    ///
+    /// [`replace_pending_sign_up`]: Self::replace_pending_sign_up
+    fn find_newest_pending_sign_up<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, PendingSignUp)>, StoreError>>;
+
+    /// Replaces the pending sign-up `earlier` with the challenge and its pending sign-up row, as
+    /// [`replace_pending_sign_up`] does (CRD-4). One batch (STO-2, STO-3).
+    ///
+    /// The batch writes only if `earlier` is the newest pending sign-up of the address, no
+    /// caller consumed it, and no account has the address. An account that is deleted also
+    /// has its address (CRD-1). An expired sign-up is not an obstacle. The batch examines this
+    /// under the locks of its write. Thus a concurrent sign-up or a concurrent verification
+    /// comes fully before the batch or fully after it.
+    ///
+    /// Gives `true` if the batch wrote the rows. Gives `false` if not, and then no row changes.
+    ///
+    /// [`replace_pending_sign_up`]: Self::replace_pending_sign_up
+    fn renew_pending_sign_up<'a>(
+        &'a self,
+        earlier: ChallengeId,
+        challenge: &'a Challenge,
+        pending: &'a PendingSignUp,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
     /// Finds the challenge with the secret digest `digest` and its pending
     /// sign-up row. One statement with a join (STO-15).
     ///
@@ -311,6 +343,25 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         challenge: &'a Challenge,
     ) -> BoxFuture<'a, Result<(), StoreError>>;
 
+    /// Makes the challenge `challenge` the only open verification link of its user, as
+    /// [`replace_user_challenge`] does, if the link is still necessary (CRD-4, SES-11). One
+    /// batch (STO-3).
+    ///
+    /// The batch writes only if `email` is the address of the user, the address is not
+    /// verified, and the user is not deleted (STO-19). The batch examines this after it has the
+    /// lock of the user row. Thus a concurrent verification or a concurrent change of the
+    /// address comes fully before the batch or fully after it.
+    ///
+    /// Gives `true` if the batch wrote the challenge. Gives `false` if not, and then no row
+    /// changes. Gives [`StoreError::Constraint`] for a challenge with no user.
+    ///
+    /// [`replace_user_challenge`]: Self::replace_user_challenge
+    fn renew_verification_link<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
     /// Writes the pending email change `pending` and its challenges (CRD-6). One batch
     /// (STO-3, STO-12).
     ///
@@ -334,6 +385,16 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         &'a self,
         digest: &'a TokenDigest,
     ) -> BoxFuture<'a, Result<Option<(Challenge, PendingEmailChange)>, StoreError>>;
+
+    /// Cancels the pending email change of `user` at `now` (CRD-6). One batch (STO-3).
+    ///
+    /// The batch deletes the pending change, and it ends each open challenge of its two links.
+    /// Thus no link finds the change. With no pending change, the batch deletes no row.
+    fn cancel_email_change(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>>;
 
     /// Answers the link `challenge` of the pending email change of the user `user` (CRD-6,
     /// SES-6). One batch (STO-3).
