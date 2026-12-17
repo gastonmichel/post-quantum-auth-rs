@@ -279,6 +279,22 @@ fn is_secret(word: &str) -> bool {
     prefix || random || word.starts_with("eyJ")
 }
 
+/// Replaces each secret in each text of `value`, also in the nested values and their names.
+fn redact_value(value: &Value, secrets: &[String]) -> Value {
+    match value {
+        Value::String(text) => Value::String(redact(text, secrets)),
+        Value::Array(values) => values
+            .iter()
+            .map(|value| redact_value(value, secrets))
+            .collect(),
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(name, value)| (redact(name, secrets), redact_value(value, secrets)))
+            .collect(),
+        Value::Null | Value::Bool(_) | Value::Number(_) => value.clone(),
+    }
+}
+
 /// The fields of the log that go to the artifact.
 const PUBLIC_FIELDS: [&str; 10] = [
     "time",
@@ -298,13 +314,9 @@ const PUBLIC_FIELDS: [&str; 10] = [
 pub fn public_log(log: &Value, secrets: &[String]) -> Value {
     let entries = log.as_array().map_or(&[][..], Vec::as_slice);
     let entries = entries.iter().map(|entry| {
-        let fields = PUBLIC_FIELDS.iter().filter_map(|&name| {
-            let value = match (name, entry.get(name)?) {
-                ("msg", Value::String(text)) => Value::String(redact(text, secrets)),
-                (_, value) => value.clone(),
-            };
-            Some((name.to_owned(), value))
-        });
+        let fields = PUBLIC_FIELDS
+            .iter()
+            .filter_map(|&name| Some((name.to_owned(), redact_value(entry.get(name)?, secrets))));
         Value::Object(fields.collect())
     });
     Value::Array(entries.collect())
@@ -776,6 +788,22 @@ mod tests {
                 "requirements": ["OIDCC-3.1"], "http": "response", "response_status_code": 400
             }])
         );
+    }
+
+    #[test]
+    fn qa_16_the_public_log_has_no_secret_in_each_field_that_it_keeps() {
+        let secrets = ["the password".to_owned()];
+        for name in PUBLIC_FIELDS {
+            for secret in ["the password", "pqo_secret"] {
+                let log = json!([{name: secret}]);
+                assert_eq!(public_log(&log, &secrets), json!([{name: "[removed]"}]));
+                let log = json!([{name: [1, true, {"a": [secret, "b"], secret: null}]}]);
+                assert_eq!(
+                    public_log(&log, &secrets),
+                    json!([{name: [1, true, {"a": ["[removed]", "b"], "[removed]": null}]}])
+                );
+            }
+        }
     }
 
     const PORTS: Ports = Ports {
