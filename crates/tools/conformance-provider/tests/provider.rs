@@ -102,6 +102,15 @@ fn oap_13_the_issuer_of_the_provider_is_the_address_of_the_proxy() {
 }
 
 #[test]
+fn tok_2_the_key_set_has_a_key_before_the_first_token() {
+    let path = "/auth/.well-known/jwks.json";
+    let (status, _, body) = send(&provider().router, &Method::GET, path, "", None);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let set: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(set["keys"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn oap_1_the_provider_refuses_a_request_of_the_suite_without_pkce() {
     let provider = provider();
     let id = provider.clients["client"]["client_id"].as_str().unwrap();

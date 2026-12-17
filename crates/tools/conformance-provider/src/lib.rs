@@ -32,7 +32,7 @@ use pqauth_oauth_provider::{
     OAuthProviderFeature,
 };
 use pqauth_tokens::store::TokenStore;
-use pqauth_tokens::{TokensConfig, TokensFeature};
+use pqauth_tokens::{AuthTokens as _, TokensConfig, TokensFeature};
 use pqauth_types::{Email, Secret};
 use serde_json::{Map, Value, json};
 
@@ -138,6 +138,8 @@ where
             store.clone(),
         ))
         .build()?;
+    // TOK-2: without this call, the key set is empty until the first token.
+    auth.tokens().rotate_key().await?;
     write_user(&auth, &store, settings, argon2).await?;
     let clients = write_clients(&auth, &settings.callback).await?;
     let service = AuthService::builder(auth)
