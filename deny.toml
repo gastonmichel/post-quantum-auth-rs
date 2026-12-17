@@ -12,6 +12,11 @@ all-features = true
 # CI runs this check one time each day (DEP-3).
 version = 2
 yanked = "deny"
+ignore = [
+    # The worker crate 0.9 depends on chrono, and no feature removes it. The advisory has no
+    # corrected version. The ban below permits chrono only below worker (DEP-2).
+    { id = "RUSTSEC-2026-0543", reason = "chrono is not maintained. It is in the tree only below worker (DEP-2)" },
+]
 
 [licenses]
 version = 2
@@ -50,6 +55,8 @@ skip = [
     { crate = "syn@2.0.119", reason = "The macros of sqlx 0.9 use syn 2 (DEP-1)" },
     # sqlx-core and hashlink use hashbrown 0.16. indexmap uses hashbrown 0.17.
     { crate = "hashbrown@0.16.1", reason = "sqlx-core 0.9 uses hashbrown 0.16 (DEP-1)" },
+    # worker uses matchit 0.7. axum uses matchit 0.8.
+    { crate = "matchit@0.7.3", reason = "The router of worker 0.9 uses matchit 0.7 (DEP-1)" },
 ]
 allow-wildcard-paths = true
 # A deny entry with wrappers permits the crate only when each parent is a wrapper.
@@ -66,6 +73,8 @@ deny = [
     { crate = "sha1", wrappers = ["pqauth-breach-hibp"] },
     # The time crate only in the store crates, below sqlx and below actix-web (DEP-2, STO-4).
     { crate = "time", wrappers = ["pqauth-store-postgres", "sqlx-core", "sqlx-postgres", "sqlx-sqlite", "actix-web"] },
+    # The chrono crate only below worker (DEP-2).
+    { crate = "chrono", wrappers = ["worker"] },
     # The banned crates of spec/03-dependencies.html.
     { crate = "openssl", reason = "C library and system dependency" },
     { crate = "native-tls", reason = "C library and system dependency" },

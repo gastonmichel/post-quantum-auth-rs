@@ -7,5 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+# D1 exists only in a Worker. Thus a native build does not compile the worker crate (ADP-5).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+worker = { workspace = true, features = ["d1"] }
+
 [lints]
 workspace = true

@@ -1,0 +1,25 @@
+[package]
+name = "pqauth-worker-tests"
+description = "The test Worker of pqauth. Its tests run in the local Workers runtime (QA-3, QA-16)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+# worker-build makes the Worker from the cdylib. The rlib is for the unit tests of the lists.
+crate-type = ["cdylib", "rlib"]
+
+# A native build compiles no Worker (ADP-5).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+serde_json.workspace = true
+worker = { workspace = true, features = ["d1"] }
+
+# The unit tests compare the list of the migration files with the list of the SQLite store.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+pqauth-store-sqlite = { path = "../../storage/sqlite", features = ["admin", "api-keys", "credentials", "oauth-client", "oauth-provider", "organizations", "passwordless", "tokens", "two-factor"] }
+
+[lints]
+workspace = true
