@@ -484,6 +484,7 @@ fn print_results(runs: &[ModuleRun], problems: &[Problem]) {
             Problem::NotFinal(module, status) => {
                 eprintln!("no final result: {module} has the status {status}");
             }
+            Problem::Repeated(module) => eprintln!("occurs more than one time: {module}"),
             Problem::NotAgreed(module, result) => {
                 eprintln!("the log does not agree with the result: {module} has {result}");
             }

@@ -54,8 +54,8 @@ pub struct ModuleRun {
     pub status: String,
     /// The last result, for example `PASSED`. It is empty if the suite gave no result.
     pub result: String,
-    /// The deviations in the log of the module.
-    pub deviations: BTreeSet<Deviation>,
+    /// The deviations in the log of the module, in the sequence of the log.
+    pub deviations: Vec<Deviation>,
 }
 
 /// A cause for the failure of the job.
@@ -63,6 +63,8 @@ pub struct ModuleRun {
 pub enum Problem {
     /// A module of the plan did not run.
     NotRun(String),
+    /// The plan or the results have this module more than one time.
+    Repeated(String),
     /// A module has no final result. The text is the last status.
     NotFinal(String, String),
     /// The result of a module does not agree with its log. The text is the result.
@@ -146,7 +148,7 @@ pub fn module_run(module: &str, info: &Value, log: &Value) -> Result<ModuleRun, 
     };
     let log = log.as_array().ok_or("the log is not an array")?;
     let mut blocks = BTreeMap::new();
-    let mut deviations = BTreeSet::new();
+    let mut deviations = Vec::new();
     for entry in log {
         let block = text(entry, "blockId");
         if entry.get("startBlock").and_then(Value::as_bool) == Some(true) {
@@ -166,7 +168,7 @@ pub fn module_run(module: &str, info: &Value, log: &Value) -> Result<ModuleRun, 
         if is_deviation(&result) {
             // A result of the module itself has the name of the module as its source.
             let source = text(entry, "src");
-            deviations.insert(Deviation {
+            deviations.push(Deviation {
                 module: module.to_owned(),
                 block: blocks.get(&block).cloned().unwrap_or_default(),
                 condition: if source == module {
@@ -180,7 +182,7 @@ pub fn module_run(module: &str, info: &Value, log: &Value) -> Result<ModuleRun, 
     }
     let result = text(info, "result");
     if deviations.is_empty() && is_deviation(&result) {
-        deviations.insert(Deviation {
+        deviations.push(Deviation {
             module: module.to_owned(),
             block: String::new(),
             condition: MODULE.to_owned(),
@@ -203,13 +205,16 @@ pub fn compare(plan: &[String], runs: &[ModuleRun], expected: &[Expected]) -> Ve
     if plan.is_empty() {
         problems.push(Problem::NotRun(PLAN.to_owned()));
     }
-    for module in plan {
-        if !runs.iter().any(|run| run.module == *module) {
+    for module in plan.iter().collect::<BTreeSet<_>>() {
+        let planned = plan.iter().filter(|name| *name == module).count();
+        let ran = runs.iter().filter(|run| run.module == *module).count();
+        if ran == 0 {
             problems.push(Problem::NotRun(module.clone()));
         }
+        if planned > 1 || ran > 1 {
+            problems.push(Problem::Repeated(module.clone()));
+        }
     }
-    let expected: BTreeSet<&Deviation> = expected.iter().map(|entry| &entry.deviation).collect();
-    let mut occurred = BTreeSet::new();
     for run in runs {
         if !is_final(run) {
             let (module, status) = (run.module.clone(), run.status.clone());
@@ -218,12 +223,18 @@ pub fn compare(plan: &[String], runs: &[ModuleRun], expected: &[Expected]) -> Ve
             let (module, result) = (run.module.clone(), run.result.clone());
             problems.push(Problem::NotAgreed(module, result));
         }
-        occurred.extend(&run.deviations);
     }
-    let not_expected = occurred.difference(&expected);
-    problems.extend(not_expected.map(|&deviation| Problem::NotExpected(deviation.clone())));
-    let absent = expected.difference(&occurred);
-    problems.extend(absent.map(|&deviation| Problem::DidNotOccur(deviation.clone())));
+    // One entry of the list permits one deviation. Thus a second deviation is not expected.
+    let mut open: Vec<&Deviation> = expected.iter().map(|entry| &entry.deviation).collect();
+    for deviation in runs.iter().flat_map(|run| &run.deviations) {
+        if let Some(index) = open.iter().position(|&entry| entry == deviation) {
+            open.remove(index);
+        } else {
+            problems.push(Problem::NotExpected(deviation.clone()));
+        }
+    }
+    let absent = open.into_iter().cloned();
+    problems.extend(absent.map(Problem::DidNotOccur));
     problems
 }
 
@@ -239,7 +250,7 @@ fn is_final(run: &ModuleRun) -> bool {
 
 /// Gives the result that the suite must give to a module with these deviations. The sequence is
 /// the sequence of `AbstractTestModule` in the suite: each result replaces the results below it.
-fn result_of(deviations: &BTreeSet<Deviation>) -> &'static str {
+fn result_of(deviations: &[Deviation]) -> &'static str {
     [
         ("FAILURE", "FAILED"),
         ("SKIPPED", "SKIPPED"),
@@ -716,6 +727,33 @@ mod tests {
         }
     }
 
+    #[test]
+    fn qa_16_a_module_that_occurs_two_times_fails_the_job() {
+        let repeated = vec![Problem::Repeated("a".to_owned())];
+        let one = [run("a", &[])];
+        assert_eq!(compare(&plan(&["a", "a"]), &one, &[]), repeated);
+        let two = [run("a", &[]), run("a", &[])];
+        assert_eq!(compare(&plan(&["a"]), &two, &[]), repeated);
+        assert_eq!(compare(&plan(&["a", "a"]), &two, &[]), repeated);
+    }
+
+    #[test]
+    fn qa_16_one_entry_of_the_list_permits_only_one_deviation() {
+        let module = "a";
+        let log = json!([
+            {"src": "Verify", "result": "FAILURE"},
+            {"src": "Verify", "result": "FAILURE"}
+        ]);
+        let info = json!({"status": "FINISHED", "result": "FAILED"});
+        let run = module_run(module, &info, &log).unwrap();
+        let failure = deviation(module, "", "Verify", "FAILURE");
+        assert_eq!(run.deviations.len(), 2);
+        assert_eq!(
+            compare(&plan(&[module]), &[run], &[entry(&failure)]),
+            vec![Problem::NotExpected(failure)]
+        );
+    }
+
     const KEYS: &str = "Validate the JWK set in server JWKS";
 
     #[test]
@@ -743,7 +781,7 @@ mod tests {
         let module = "oidcc-response-type-missing";
         assert_eq!(
             recorded(module).deviations,
-            [deviation(module, KEYS, "WarnOnUnusableJwksKeys", "WARNING")].into()
+            [deviation(module, KEYS, "WarnOnUnusableJwksKeys", "WARNING")]
         );
     }
 
@@ -764,7 +802,7 @@ mod tests {
         for result in ["SKIPPED", "REVIEW", "WARNING"] {
             let info = json!({"status": "FINISHED", "result": result});
             let run = module_run("a", &info, &json!([])).unwrap();
-            assert_eq!(run.deviations, [deviation("a", "", MODULE, result)].into());
+            assert_eq!(run.deviations, [deviation("a", "", MODULE, result)]);
         }
         let info = json!({"status": "FINISHED", "result": "PASSED"});
         assert!(
