@@ -1,18 +1,18 @@
-//! The races of the authorization code, the consents, the grants and the refresh tokens on Postgres
-//! (OAP-7, OAP-12, ARC-6, STO-3).
+//! The races of the authorization code, the consents, the grants, the refresh tokens and the
+//! logout requests on Postgres (OAP-7, OAP-12, OAP-14, ARC-6, STO-3).
 //!
 //! Each test starts a change in a transaction, and then it starts a decision. The decision waits
 //! for the lock of the change. After the commit, the decision must see the change.
 
-use pqauth_core::challenge::{Challenge, ChallengePurpose};
+use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
 use pqauth_core::session::{Session, SessionRows, SessionStore as _};
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::{User, UserStore as _};
 use pqauth_oauth_provider::store::{
     Approval, Approved, AuthorizationCode, AuthorizationRequest, ClientAuthMethod, ConsentPolicy,
-    ConsentStep, Exchange, Grants, NewAccessToken, NewRefreshToken, OAuthProviderStore as _,
-    Parents, Refresh, RefreshStep, StoredClient, StoredConsent, StoredGrant, StoredResource,
-    SubjectType, TokenFormat,
+    ConsentStep, Exchange, Grants, LogoutConfirmed, LogoutRequest, NewAccessToken, NewRefreshToken,
+    OAuthProviderStore as _, Parents, Refresh, RefreshStep, StoredClient, StoredConsent,
+    StoredGrant, StoredResource, SubjectType, TokenFormat,
 };
 use pqauth_store_postgres::PgStore;
 use pqauth_types::{
@@ -165,6 +165,7 @@ impl World {
                 nonce: None,
                 prompt: None,
                 max_age: None,
+                hint_subject: None,
                 binding_digest: digest(9),
             };
             let challenge = challenge(n, ChallengePurpose::OAuthAuthorizationRequest, None);
@@ -635,4 +636,156 @@ fn oap_13_the_deletion_of_a_token_that_waits_for_a_different_deletion_changes_no
         commit_when_a_connection_waits(&world.pool, first, &second).await;
         assert_eq!(second.await.unwrap(), Ok(false));
     });
+}
+
+type Confirmation = JoinHandle<Result<LogoutConfirmed, StoreError>>;
+
+impl World {
+    /// The logout request `n` with a hint for the session, and with the client.
+    fn logout(&self, n: u8) -> (Challenge, LogoutRequest) {
+        let request = LogoutRequest {
+            has_hint: true,
+            session_id: Some(self.session),
+            client_id: Some(self.client.id),
+            post_logout_redirect_uri: None,
+            state: None,
+            binding_digest: digest(9),
+        };
+        let challenge = challenge(50 + n, ChallengePurpose::OAuthLogoutRequest, None);
+        (challenge, request)
+    }
+
+    /// Starts the creation of the logout request `n` on a different connection.
+    fn create_logout(&self, n: u8) -> JoinHandle<Result<(), StoreError>> {
+        let store = self.store.clone();
+        let (challenge, request) = self.logout(n);
+        tokio::task::spawn(async move { store.create_logout_request(&challenge, &request).await })
+    }
+
+    /// Starts the confirmation of the logout request `n` on a different connection.
+    fn confirm_logout(&self, n: u8) -> Confirmation {
+        let store = self.store.clone();
+        let (id, session) = (self.logout(n).0.id, (self.user, self.session));
+        tokio::task::spawn(async move {
+            let confirmed = store.confirm_logout_request(id, Some(session), at(60));
+            confirmed.await
+        })
+    }
+
+    /// Deletes the session in a transaction that does not commit.
+    async fn delete_session(&self) -> Transaction<'_, Postgres> {
+        let mut change = self.pool.begin().await.unwrap();
+        let delete = sqlx::query(DELETE_SESSION).bind(uuid(self.user));
+        let delete = delete.bind(uuid(self.session));
+        let deleted = delete.execute(&mut *change).await.unwrap();
+        assert_eq!(deleted.rows_affected(), 1);
+        change
+    }
+}
+
+#[test]
+fn oap_14_two_confirmations_at_the_same_time_end_one_session() {
+    let database = TestDatabase::migrated("oap_14_confirmations");
+    run(async {
+        let world = World::new(&database).await;
+        assert_eq!(world.create_logout(1).await.unwrap(), Ok(()));
+        // The change holds the lock of the user. Thus the two confirmations start together.
+        let mut first = world.pool.begin().await.unwrap();
+        let lock = sqlx::query(LOCK_USER).bind(uuid(world.user));
+        lock.execute(&mut *first).await.unwrap();
+        let confirmations = [world.confirm_logout(1), world.confirm_logout(1)];
+        commit_when_connections_wait(&world.pool, first, 2, &confirmations).await;
+        let mut results = Vec::new();
+        for confirmation in confirmations {
+            results.push(confirmation.await.unwrap().unwrap());
+        }
+        let ended = LogoutConfirmed::Done {
+            session_ended: true,
+        };
+        let count = |expected| results.iter().filter(|result| **result == expected).count();
+        assert_eq!((count(ended), count(LogoutConfirmed::Gone)), (1, 1));
+    });
+}
+
+#[test]
+fn oap_14_a_confirmation_that_waits_for_the_end_of_the_session_ends_no_session() {
+    let database = TestDatabase::migrated("oap_14_session_gone");
+    run(async {
+        let world = World::new(&database).await;
+        assert_eq!(world.create_logout(1).await.unwrap(), Ok(()));
+        let first = world.delete_session().await;
+        let confirmation = world.confirm_logout(1);
+        commit_when_a_connection_waits(&world.pool, first, &confirmation).await;
+        let expected = LogoutConfirmed::Done {
+            session_ended: false,
+        };
+        assert_eq!(confirmation.await.unwrap(), Ok(expected));
+    });
+}
+
+#[test]
+fn oap_14_a_request_that_waits_for_the_end_of_the_session_has_no_session() {
+    let database = TestDatabase::migrated("oap_14_hint_gone");
+    run(async {
+        let world = World::new(&database).await;
+        let first = world.delete_session().await;
+        let created = world.create_logout(1);
+        commit_when_a_connection_waits(&world.pool, first, &created).await;
+        assert_eq!(created.await.unwrap(), Ok(()));
+        let found = world.store.find_logout_request(world.logout(1).0.id).await;
+        let (_, request) = found.unwrap().unwrap();
+        assert_eq!((request.has_hint, request.session_id), (true, None));
+    });
+}
+
+#[test]
+fn oap_14_a_request_that_waits_for_the_deletion_of_the_client_writes_nothing() {
+    let database = TestDatabase::migrated("oap_14_client_gone");
+    run(async {
+        let world = World::new(&database).await;
+        let mut first = world.pool.begin().await.unwrap();
+        let delete = sqlx::query(DELETE_CLIENT).bind(uuid(world.client.id));
+        delete.execute(&mut *first).await.unwrap();
+        let created = world.create_logout(1);
+        commit_when_a_connection_waits(&world.pool, first, &created).await;
+        assert_eq!(created.await.unwrap(), Err(StoreError::Constraint));
+        let id = world.logout(1).0.id;
+        assert!(world.store.find_logout_request(id).await.unwrap().is_none());
+    });
+}
+
+#[test]
+fn oap_14_a_confirmation_that_waits_for_the_deletion_of_the_client_ends_no_session() {
+    // With the hint, the deletion of the session waits for the row of the request. With no hint,
+    // only the lock of the request waits for it.
+    for (name, has_hint) in [
+        ("oap_14_confirm_gone", true),
+        ("oap_14_confirm_gone_bare", false),
+    ] {
+        let database = TestDatabase::migrated(name);
+        run(async {
+            let world = World::new(&database).await;
+            let (challenge, hinted) = world.logout(1);
+            let request = LogoutRequest {
+                has_hint,
+                session_id: hinted.session_id.filter(|_| has_hint),
+                ..hinted
+            };
+            let created = world.store.create_logout_request(&challenge, &request);
+            assert_eq!(created.await, Ok(()));
+            let mut first = world.pool.begin().await.unwrap();
+            let delete = sqlx::query(DELETE_CLIENT).bind(uuid(world.client.id));
+            let deleted = delete.execute(&mut *first).await.unwrap();
+            assert_eq!(deleted.rows_affected(), 1);
+            let confirmation = world.confirm_logout(1);
+            commit_when_a_connection_waits(&world.pool, first, &confirmation).await;
+            let confirmed = confirmation.await.unwrap();
+            assert_eq!(confirmed, Ok(LogoutConfirmed::Gone), "{name}");
+            let left = world.store.list_sessions(world.user, at(60)).await;
+            assert_eq!(left.unwrap().len(), 1, "{name}");
+            // The confirmation did not consume the challenge.
+            let claimed = world.store.claim_challenge(challenge.id, at(60)).await;
+            assert_eq!(claimed, Ok(true), "{name}");
+        });
+    }
 }

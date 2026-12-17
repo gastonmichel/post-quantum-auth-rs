@@ -1,0 +1,266 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds an authorization request with its challenge, one row for each scope (OAP-7, STO-12,\n-- STO-15). The row comes back also if it expired or a caller consumed it.\n-- Parameters: ? the challenge.\nSELECT\n    c.id, c.purpose, c.user_id, c.secret_digest, c.attempts, c.max_attempts,\n    c.created_at, c.expires_at, c.consumed_at, c.denied_after_sign_in,\n    r.client_id, r.redirect_uri, r.resource_id, r.state, r.code_challenge, r.nonce, r.prompt,\n    r.max_age, r.hint_subject, r.binding_digest, s.scope AS \"scope?\"\nFROM pqauth_challenges AS c\nJOIN pqauth_oauth_authorization_requests AS r ON r.challenge_id = c.id\nLEFT JOIN pqauth_oauth_authorization_request_scopes AS s ON s.challenge_id = r.challenge_id\nWHERE c.id = ?\nORDER BY s.scope\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "purpose",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "purpose"
+          }
+        }
+      },
+      {
+        "name": "user_id",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "name": "secret_digest",
+        "ordinal": 3,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "secret_digest"
+          }
+        }
+      },
+      {
+        "name": "attempts",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "name": "max_attempts",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "max_attempts"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "expires_at",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "name": "consumed_at",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "consumed_at"
+          }
+        }
+      },
+      {
+        "name": "denied_after_sign_in",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "denied_after_sign_in"
+          }
+        }
+      },
+      {
+        "name": "client_id",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_requests",
+            "name": "client_id"
+          }
+        }
+      },
+      {
+        "name": "redirect_uri",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_requests",
+            "name": "redirect_uri"
+          }
+        }
+      },
+      {
+        "name": "resource_id",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_requests",
+            "name": "resource_id"
+          }
+        }
+      },
+      {
+        "name": "state",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_requests",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "code_challenge",
+        "ordinal": 14,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_requests",
+            "name": "code_challenge"
+          }
+        }
+      },
+      {
+        "name": "nonce",
+        "ordinal": 15,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_requests",
+            "name": "nonce"
+          }
+        }
+      },
+      {
+        "name": "prompt",
+        "ordinal": 16,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_requests",
+            "name": "prompt"
+          }
+        }
+      },
+      {
+        "name": "max_age",
+        "ordinal": 17,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_requests",
+            "name": "max_age"
+          }
+        }
+      },
+      {
+        "name": "hint_subject",
+        "ordinal": 18,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_requests",
+            "name": "hint_subject"
+          }
+        }
+      },
+      {
+        "name": "binding_digest",
+        "ordinal": 19,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_requests",
+            "name": "binding_digest"
+          }
+        }
+      },
+      {
+        "name": "scope?",
+        "ordinal": 20,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_authorization_request_scopes",
+            "name": "scope"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "a006debdc2e8ae69f838604a3df290e3e59d3e2c0c0701a6c8988c321083100e"
+}

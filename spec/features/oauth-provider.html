@@ -494,6 +494,22 @@
     <li>The confirmation consumes the request. A session is not necessary. An API key cannot use these routes.</li>
   </ul>
   <p><strong>A hint in the authorization request.</strong> <code>/oauth2/authorize</code> also reads <code>id_token_hint</code>. A hint of a different client or an incorrect hint gives <code>invalid_request</code>. The request keeps the <code>sub</code> of the hint. If the signed-in user has a different <code>sub</code> for this client, the server acts as if there is no session. Thus <code>prompt=none</code> gives <code>login_required</code>.</p>
+  <p><strong>Details of the implementation</strong> (2026-12-16). You did not decide these rules.</p>
+  <ul>
+    <li>The application sets the path of the logout page in the configuration. The default is <code>/logout</code>. The path has the same rules as the path of the authorization page.</li>
+    <li>An incorrect hint, a hint with no <code>sub</code>, and an unknown client give <code>invalid_request</code>. A failure of the server redirects to the logout page with <code>error=server_error</code>.</li>
+    <li>The server also accepts the hint of a key that an operator revoked in an emergency (TOK-2). The store keeps no difference between this key and a retired key, and a hint gives no access.</li>
+    <li>A hint without <code>sid</code> names no session. An ID token of a refresh after the end of the session is such a token (OAP-12). Its confirmation ends no session. The same rule applies when the session of the hint ended.</li>
+    <li>The server examines the post-logout URI again at each step. If the client does not have it now, the request acts as a request with no such URI. The confirmation can still end the session. A deleted client deletes its requests.</li>
+    <li>A request that expired, that a call consumed or that a different browser made gives <code>not_found</code>. An unknown request gives the same answer.</li>
+    <li>The batch of the confirmation consumes the challenge only if the logout request exists. Thus, if an administrator deletes the client during the confirmation, the answer is <code>not_found</code> and the session stays.</li>
+    <li>The answer uses the client as the server read it at the start of the confirmation. Thus a URI that an administrator removes during the confirmation can still be in the answer.</li>
+    <li>The URL of the answer has only <code>state</code> as a new parameter. It has no <code>iss</code>. Without <code>state</code>, it is the registered URI.</li>
+    <li>The end of the session is a sign-out (SES-6). The confirmation emits <code>session_revoked</code> and clears the cookie of the session only if it deleted the session. One batch consumes the request and deletes the session.</li>
+    <li>The purge of a user deletes the sessions. The logout requests then have no session, and they stay until the cleanup of the expired challenges (STO-9). Thus the purge plan counts zero rows for this table.</li>
+    <li>In the authorization request, the server examines the hint after the client and the redirect URI. Thus the error goes to the redirect URI. Without <code>prompt=none</code>, a different user gets <code>sign_in_required</code>.</li>
+    <li>The discovery documents have <code>end_session_endpoint</code> (OAP-13).</li>
+  </ul>
   <p class="why"><b>Why the request keeps no strict link to the session</b> The session can end between the two steps. A cascade then removes the request, and the user stays on a page with an error. Thus the column of the session becomes null, and the request stays.</p>
   <p class="alt"><b>Rejected</b> A maximum age for the hint. The end of the session of the hint on a different device.</p>
 </article>

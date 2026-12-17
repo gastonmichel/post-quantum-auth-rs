@@ -15,6 +15,7 @@ use pqauth_testkit::{MemoryStore, now_or_never};
 use pqauth_types::{ChallengeId, OAuthClientId, OAuthResourceId, Timestamp};
 use serde_json::{Value, json};
 use world::flow::{API, CALLBACK, Client, LIFE, Params, STATE, Visitor, pairs, pkce, target};
+use world::tokens::{code_form, request};
 use world::{Answer, CONFLICT, DENIED, ISSUER, NOT_FOUND, World, public, with};
 
 const MALFORMED: (u16, &str) = (400, "malformed_request");
@@ -907,4 +908,79 @@ fn pol_8_oap_7_no_event_and_no_debug_form_has_a_secret() {
         assert!(!texts.contains(secret), "{secret}: {texts}");
         assert!(!error.contains(secret), "{secret}: {error}");
     }
+}
+
+/// Gives an ID token of `client` for a new authorization of `visitor`.
+fn id_token(world: &World, client: &Client, visitor: &Visitor) -> String {
+    let id = visitor.start(world, &request(client, "openid").without("resource"));
+    let code = visitor.decide(world, &id, true).code_of_redirect();
+    world.token(client, &code_form(&code)).ok().id().to_owned()
+}
+
+#[test]
+fn oap_14_a_hint_of_the_signed_in_user_changes_nothing() {
+    for subject_type in ["public", "pairwise"] {
+        let world = World::new();
+        let client = world.client_with(|body| with(body, "subject_type", json!(subject_type)));
+        let user = world.user(2, &[]);
+        let visitor = world.visitor(user);
+        let token = id_token(&world, &client, &visitor);
+        // A later session of the same user also has the subject of the hint. The token expired.
+        world.advance(86_400);
+        visitor.sign_in(&world, user);
+        let params = Params::new(&client).add("id_token_hint", &token);
+        for params in [params.clone(), params.add("prompt", "none")] {
+            let id = visitor.start(&world, &params);
+            let answer = visitor.resume(&world, &id);
+            assert!(world.code(&answer.code_of_redirect()).is_some());
+        }
+    }
+}
+
+#[test]
+fn oap_14_a_hint_of_a_different_user_acts_as_no_session() {
+    for subject_type in ["public", "pairwise"] {
+        let world = World::new();
+        let client = world.client_with(|body| with(body, "subject_type", json!(subject_type)));
+        let (user, other) = (world.user(2, &[]), world.user(3, &[]));
+        let token = id_token(&world, &client, &world.visitor(user));
+        let visitor = world.visitor(other);
+        // The other user also has a consent. Thus only the hint stops the code.
+        id_token(&world, &client, &visitor);
+        let params = Params::new(&client).add("id_token_hint", &token);
+        let none = visitor.start(&world, &params.clone().add("prompt", "none"));
+        let answer = visitor.resume(&world, &none);
+        assert_refused(&answer, "login_required", subject_type);
+
+        let id = visitor.start(&world, &params);
+        for answer in [
+            visitor.resume(&world, &id),
+            visitor.decide(&world, &id, true),
+            visitor.decide(&world, &id, false),
+        ] {
+            assert_eq!(answer.status_text(), "sign_in_required", "{subject_type}");
+        }
+        // The correct user signs in between the two steps.
+        visitor.sign_in(&world, user);
+        let code = visitor.resume(&world, &id).code_of_redirect();
+        assert_eq!(world.code(&code).unwrap().0, user);
+    }
+}
+
+#[test]
+fn oap_14_a_different_user_who_signs_in_after_the_request_gets_no_code() {
+    let world = World::new();
+    let client = world.client();
+    let (user, other) = (world.user(2, &[]), world.user(3, &[]));
+    let visitor = world.visitor(user);
+    let token = id_token(&world, &client, &visitor);
+    let id = visitor.start(&world, &Params::new(&client).add("id_token_hint", &token));
+    visitor.sign_in(&world, other);
+    for answer in [
+        visitor.resume(&world, &id),
+        visitor.decide(&world, &id, true),
+    ] {
+        assert_eq!(answer.status_text(), "sign_in_required");
+    }
+    assert_eq!(world.consent(other, &client, None), None);
 }

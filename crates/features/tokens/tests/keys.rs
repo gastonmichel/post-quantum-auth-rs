@@ -157,6 +157,31 @@ fn cry_4_a_retiring_key_stays_for_the_longest_life_of_a_token_and_the_skew() {
 }
 
 #[test]
+fn oap_14_a_different_feature_gets_also_the_retired_keys() {
+    use pqauth_tokens::SignToken as _;
+    let world = World::new();
+    let kids = || {
+        let set = now_or_never(world.auth.each_key()).unwrap().unwrap();
+        let kids = set.keys().iter().map(|key| key.kid().to_owned());
+        kids.collect::<Vec<_>>()
+    };
+    assert_eq!(kids(), Vec::<String>::new());
+    let first = rotate(&world).kid;
+    let second = rotate(&world).kid;
+    world.advance(300);
+    world.maintain();
+    world.advance(3_900);
+    world.maintain();
+    assert_eq!(
+        states(&world),
+        [SigningKeyState::Retired, SigningKeyState::Active]
+    );
+    // The public key set does not have the retired key (TOK-2).
+    assert_eq!(world.kids(), core::slice::from_ref(&second));
+    assert_eq!(kids(), [first, second]);
+}
+
+#[test]
 fn cry_4_the_maintenance_call_rotates_the_key_each_90_days() {
     let world = World::new();
     world.maintain();
@@ -525,7 +550,12 @@ fn tok_1_no_route_calls_a_server_side_operation() {
     let world = World::new();
     let cx = pqauth_core::Cx::new(&world.auth, pqauth_core::Caller::default());
     let feature = world.auth.features().next().unwrap();
-    for id in ["tokens.mint", "tokens.sign", "tokens.register_key"] {
+    for id in [
+        "tokens.mint",
+        "tokens.sign",
+        "tokens.register_key",
+        "tokens.each_key",
+    ] {
         assert!(
             world
                 .auth

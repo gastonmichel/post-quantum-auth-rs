@@ -716,6 +716,8 @@ fn api_11_the_committed_client_has_each_operation_but_not_the_redirects_and_the_
             "oauth_client.form_callback",
             "oauth_provider.authorize",
             "oauth_provider.authorize_form",
+            "oauth_provider.end_session",
+            "oauth_provider.end_session_form",
             "oauth_provider.introspect",
             "oauth_provider.openid_configuration",
             "oauth_provider.revoke",
@@ -749,6 +751,7 @@ fn api_11_an_operation_that_can_end_or_change_the_session_tells_the_session_stor
         "kernel.revoke_sessions",
         "credentials.reset_password",
         "credentials.verify_email",
+        "oauth_provider.confirm_logout_request",
         "organizations.prefer",
     ] {
         assert!(changes(id), "{id}");
@@ -767,7 +770,7 @@ fn api_11_an_operation_that_can_end_or_change_the_session_tells_the_session_stor
 /// Before you add an operation here, examine the code of the server. The operation must not end
 /// the session of the caller. It must not change the user, the session or the preferred
 /// organization in that answer. If it can do this, add it to `xtask::client::CHANGES_SESSION`.
-const KEEPS_SESSION: [&str; 94] = [
+const KEEPS_SESSION: [&str; 95] = [
     "admin.ban_user",
     "admin.count_users",
     "admin.create_user",
@@ -826,6 +829,7 @@ const KEEPS_SESSION: [&str; 94] = [
     "oauth_provider.delete_consent",
     "oauth_provider.delete_resource",
     "oauth_provider.get_client",
+    "oauth_provider.get_logout_request",
     "oauth_provider.get_request",
     "oauth_provider.get_resource",
     "oauth_provider.list_clients",

@@ -107,6 +107,7 @@ column pqauth_oauth_authorization_requests.binding_digest bytea not null default
 column pqauth_oauth_authorization_requests.challenge_id uuid not null default none
 column pqauth_oauth_authorization_requests.client_id uuid not null default none
 column pqauth_oauth_authorization_requests.code_challenge bytea not null default none
+column pqauth_oauth_authorization_requests.hint_subject text null default none
 column pqauth_oauth_authorization_requests.max_age bigint null default none
 column pqauth_oauth_authorization_requests.nonce text null default none
 column pqauth_oauth_authorization_requests.prompt text null default none
@@ -152,6 +153,13 @@ column pqauth_oauth_grants.resource_id uuid null default none
 column pqauth_oauth_grants.revoked_at timestamp with time zone null default none
 column pqauth_oauth_grants.session_id uuid null default none
 column pqauth_oauth_grants.user_id uuid not null default none
+column pqauth_oauth_logout_requests.binding_digest bytea not null default none
+column pqauth_oauth_logout_requests.challenge_id uuid not null default none
+column pqauth_oauth_logout_requests.client_id uuid null default none
+column pqauth_oauth_logout_requests.has_hint boolean not null default none
+column pqauth_oauth_logout_requests.post_logout_redirect_uri text null default none
+column pqauth_oauth_logout_requests.session_id uuid null default none
+column pqauth_oauth_logout_requests.state text null default none
 column pqauth_oauth_refresh_tokens.created_at timestamp with time zone not null default none
 column pqauth_oauth_refresh_tokens.digest bytea not null default none
 column pqauth_oauth_refresh_tokens.expires_at timestamp with time zone not null default none
@@ -309,7 +317,7 @@ constraint pqauth_bans.pqauth_bans_user_id_fkey FOREIGN KEY (user_id) REFERENCES
 constraint pqauth_challenges.pqauth_challenges_attempts_check CHECK ((attempts >= 0))
 constraint pqauth_challenges.pqauth_challenges_max_attempts_check CHECK ((max_attempts >= 0))
 constraint pqauth_challenges.pqauth_challenges_pkey PRIMARY KEY (id)
-constraint pqauth_challenges.pqauth_challenges_purpose_check CHECK ((purpose = ANY (ARRAY['sign_in_pending'::text, 'device_confirmation'::text, 'password_reset'::text, 'email_verification'::text, 'email_sign_in'::text, 'email_change_verify'::text, 'email_change_approve'::text, 'oauth_state'::text, 'handoff'::text, 'step_up'::text, 'oauth_authorization_request'::text, 'oauth_authorization_code'::text])))
+constraint pqauth_challenges.pqauth_challenges_purpose_check CHECK ((purpose = ANY (ARRAY['sign_in_pending'::text, 'device_confirmation'::text, 'password_reset'::text, 'email_verification'::text, 'email_sign_in'::text, 'email_change_verify'::text, 'email_change_approve'::text, 'oauth_state'::text, 'handoff'::text, 'step_up'::text, 'oauth_authorization_request'::text, 'oauth_authorization_code'::text, 'oauth_logout_request'::text])))
 constraint pqauth_challenges.pqauth_challenges_secret_digest_key UNIQUE (secret_digest)
 constraint pqauth_challenges.pqauth_challenges_user_id_fkey FOREIGN KEY (user_id) REFERENCES pqauth_users(id) ON DELETE CASCADE
 constraint pqauth_counters.pqauth_counters_pkey PRIMARY KEY (key)
@@ -422,6 +430,14 @@ constraint pqauth_oauth_grants.pqauth_oauth_grants_pkey PRIMARY KEY (id)
 constraint pqauth_oauth_grants.pqauth_oauth_grants_resource_id_fkey FOREIGN KEY (resource_id) REFERENCES pqauth_oauth_resources(id) ON DELETE CASCADE
 constraint pqauth_oauth_grants.pqauth_oauth_grants_session_id_fkey FOREIGN KEY (session_id) REFERENCES pqauth_sessions(id) ON DELETE CASCADE
 constraint pqauth_oauth_grants.pqauth_oauth_grants_user_id_fkey FOREIGN KEY (user_id) REFERENCES pqauth_users(id) ON DELETE CASCADE
+constraint pqauth_oauth_logout_requests.pqauth_oauth_logout_requests_binding_digest_check CHECK ((octet_length(binding_digest) = 32))
+constraint pqauth_oauth_logout_requests.pqauth_oauth_logout_requests_challenge_id_fkey FOREIGN KEY (challenge_id) REFERENCES pqauth_challenges(id) ON DELETE CASCADE
+constraint pqauth_oauth_logout_requests.pqauth_oauth_logout_requests_check CHECK (((session_id IS NULL) OR has_hint))
+constraint pqauth_oauth_logout_requests.pqauth_oauth_logout_requests_check1 CHECK (((post_logout_redirect_uri IS NULL) OR (client_id IS NOT NULL)))
+constraint pqauth_oauth_logout_requests.pqauth_oauth_logout_requests_client_id_fkey FOREIGN KEY (client_id) REFERENCES pqauth_oauth_clients(id) ON DELETE CASCADE
+constraint pqauth_oauth_logout_requests.pqauth_oauth_logout_requests_pkey PRIMARY KEY (challenge_id)
+constraint pqauth_oauth_logout_requests.pqauth_oauth_logout_requests_post_logout_redirect_uri_check CHECK ((post_logout_redirect_uri <> ''::text))
+constraint pqauth_oauth_logout_requests.pqauth_oauth_logout_requests_session_id_fkey FOREIGN KEY (session_id) REFERENCES pqauth_sessions(id) ON DELETE SET NULL
 constraint pqauth_oauth_refresh_tokens.pqauth_oauth_refresh_tokens_check CHECK (((used_at IS NULL) = (successor_key_version IS NULL)))
 constraint pqauth_oauth_refresh_tokens.pqauth_oauth_refresh_tokens_check1 CHECK (((repeated_at IS NULL) OR (used_at IS NOT NULL)))
 constraint pqauth_oauth_refresh_tokens.pqauth_oauth_refresh_tokens_digest_check CHECK ((octet_length(digest) = 32))
@@ -569,6 +585,8 @@ index CREATE INDEX pqauth_oauth_grants_created_at ON pqauth_oauth_grants USING b
 index CREATE INDEX pqauth_oauth_grants_resource_id ON pqauth_oauth_grants USING btree (resource_id)
 index CREATE INDEX pqauth_oauth_grants_session_id ON pqauth_oauth_grants USING btree (session_id)
 index CREATE INDEX pqauth_oauth_grants_user_id ON pqauth_oauth_grants USING btree (user_id)
+index CREATE INDEX pqauth_oauth_logout_requests_client_id ON pqauth_oauth_logout_requests USING btree (client_id)
+index CREATE INDEX pqauth_oauth_logout_requests_session_id ON pqauth_oauth_logout_requests USING btree (session_id)
 index CREATE INDEX pqauth_oauth_refresh_tokens_expires_at ON pqauth_oauth_refresh_tokens USING btree (expires_at)
 index CREATE INDEX pqauth_oauth_refresh_tokens_grant_id ON pqauth_oauth_refresh_tokens USING btree (grant_id)
 index CREATE INDEX pqauth_oauth_refresh_tokens_successor_key_version ON pqauth_oauth_refresh_tokens USING btree (successor_key_version)
@@ -626,6 +644,7 @@ index CREATE UNIQUE INDEX pqauth_oauth_consents_user_id_client_id_resource_id_ke
 index CREATE UNIQUE INDEX pqauth_oauth_grant_scopes_pkey ON pqauth_oauth_grant_scopes USING btree (grant_id, scope)
 index CREATE UNIQUE INDEX pqauth_oauth_grants_code_id_key ON pqauth_oauth_grants USING btree (code_id)
 index CREATE UNIQUE INDEX pqauth_oauth_grants_pkey ON pqauth_oauth_grants USING btree (id)
+index CREATE UNIQUE INDEX pqauth_oauth_logout_requests_pkey ON pqauth_oauth_logout_requests USING btree (challenge_id)
 index CREATE UNIQUE INDEX pqauth_oauth_refresh_tokens_pkey ON pqauth_oauth_refresh_tokens USING btree (digest)
 index CREATE UNIQUE INDEX pqauth_oauth_resource_scopes_pkey ON pqauth_oauth_resource_scopes USING btree (resource_id, scope)
 index CREATE UNIQUE INDEX pqauth_oauth_resources_identifier_key ON pqauth_oauth_resources USING btree (identifier)

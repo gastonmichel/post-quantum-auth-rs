@@ -1,4 +1,4 @@
-//! The configuration of the feature (OAP-7, OAP-11, CRY-3).
+//! The configuration of the feature (OAP-7, OAP-11, OAP-14, CRY-3).
 
 use pqauth_core::ConfigProblem;
 use pqauth_core::feature::FeatureId;
@@ -14,6 +14,7 @@ use pqauth_core::feature::FeatureId;
 #[derive(Debug, Clone)]
 pub struct OAuthProviderConfig {
     pub(crate) authorization_page: String,
+    pub(crate) logout_page: String,
     pub(crate) subject_key_version: Option<u32>,
 }
 
@@ -29,8 +30,19 @@ impl OAuthProviderConfig {
     pub fn new(authorization_page: impl Into<String>) -> Self {
         Self {
             authorization_page: authorization_page.into(),
+            logout_page: String::from("/logout"),
             subject_key_version: None,
         }
+    }
+
+    /// Sets the logout page of the application (OAP-14). The default is `/logout`.
+    ///
+    /// `logout_page` has the same rules as the authorization page. The server adds `request_id`
+    /// or `error` to it.
+    #[must_use]
+    pub fn logout_page(mut self, logout_page: impl Into<String>) -> Self {
+        self.logout_page = logout_page.into();
+        self
     }
 
     /// Sets the version of the root key that makes the pair-wise subjects (OAP-3, CRY-3).
@@ -45,13 +57,17 @@ impl OAuthProviderConfig {
 
     /// Gives the problems of the settings. `build` fails if there is one (ARC-10).
     pub(crate) fn problems(&self) -> Vec<ConfigProblem> {
-        if is_path(&self.authorization_page) {
-            return Vec::new();
-        }
-        vec![ConfigProblem::SettingOutOfRange {
-            feature: FeatureId::OAuthProvider,
-            setting: "authorization_page",
-        }]
+        let pages = [
+            ("authorization_page", &self.authorization_page),
+            ("logout_page", &self.logout_page),
+        ];
+        let incorrect = pages.into_iter().filter(|(_, page)| !is_path(page));
+        incorrect
+            .map(|(setting, _)| ConfigProblem::SettingOutOfRange {
+                feature: FeatureId::OAuthProvider,
+                setting,
+            })
+            .collect()
     }
 }
 

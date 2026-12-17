@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "-- Finds an authorization request with its challenge, one row for each scope (OAP-7, STO-12,\n-- STO-15). The row comes back also if it expired or a caller consumed it.\n-- Parameters: ? the challenge.\nSELECT\n    c.id, c.purpose, c.user_id, c.secret_digest, c.attempts, c.max_attempts,\n    c.created_at, c.expires_at, c.consumed_at, c.denied_after_sign_in,\n    r.client_id, r.redirect_uri, r.resource_id, r.state, r.code_challenge, r.nonce, r.prompt,\n    r.max_age, r.binding_digest, s.scope AS \"scope?\"\nFROM pqauth_challenges AS c\nJOIN pqauth_oauth_authorization_requests AS r ON r.challenge_id = c.id\nLEFT JOIN pqauth_oauth_authorization_request_scopes AS s ON s.challenge_id = r.challenge_id\nWHERE c.id = ?\nORDER BY s.scope\n",
+  "query": "-- Finds a logout request with its challenge (OAP-14, STO-12). The row comes back also if it\n-- expired or a caller consumed it.\n-- Parameters: ? the challenge.\nSELECT\n    c.id, c.purpose, c.user_id, c.secret_digest, c.attempts, c.max_attempts,\n    c.created_at, c.expires_at, c.consumed_at, c.denied_after_sign_in,\n    r.has_hint, r.session_id, r.client_id, r.post_logout_redirect_uri, r.state, r.binding_digest\nFROM pqauth_challenges AS c\nJOIN pqauth_oauth_logout_requests AS r ON r.challenge_id = c.id\nWHERE c.id = ?\n",
   "describe": {
     "columns": [
       {
@@ -114,112 +114,68 @@
         }
       },
       {
-        "name": "client_id",
+        "name": "has_hint",
         "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_logout_requests",
+            "name": "has_hint"
+          }
+        }
+      },
+      {
+        "name": "session_id",
+        "ordinal": 11,
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "pqauth_oauth_authorization_requests",
+            "table": "pqauth_oauth_logout_requests",
+            "name": "session_id"
+          }
+        }
+      },
+      {
+        "name": "client_id",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_logout_requests",
             "name": "client_id"
           }
         }
       },
       {
-        "name": "redirect_uri",
-        "ordinal": 11,
+        "name": "post_logout_redirect_uri",
+        "ordinal": 13,
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "pqauth_oauth_authorization_requests",
-            "name": "redirect_uri"
-          }
-        }
-      },
-      {
-        "name": "resource_id",
-        "ordinal": 12,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "pqauth_oauth_authorization_requests",
-            "name": "resource_id"
+            "table": "pqauth_oauth_logout_requests",
+            "name": "post_logout_redirect_uri"
           }
         }
       },
       {
         "name": "state",
-        "ordinal": 13,
+        "ordinal": 14,
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "pqauth_oauth_authorization_requests",
+            "table": "pqauth_oauth_logout_requests",
             "name": "state"
           }
         }
       },
       {
-        "name": "code_challenge",
-        "ordinal": 14,
-        "type_info": "Blob",
-        "origin": {
-          "Table": {
-            "table": "pqauth_oauth_authorization_requests",
-            "name": "code_challenge"
-          }
-        }
-      },
-      {
-        "name": "nonce",
-        "ordinal": 15,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "pqauth_oauth_authorization_requests",
-            "name": "nonce"
-          }
-        }
-      },
-      {
-        "name": "prompt",
-        "ordinal": 16,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "pqauth_oauth_authorization_requests",
-            "name": "prompt"
-          }
-        }
-      },
-      {
-        "name": "max_age",
-        "ordinal": 17,
-        "type_info": "Integer",
-        "origin": {
-          "Table": {
-            "table": "pqauth_oauth_authorization_requests",
-            "name": "max_age"
-          }
-        }
-      },
-      {
         "name": "binding_digest",
-        "ordinal": 18,
+        "ordinal": 15,
         "type_info": "Blob",
         "origin": {
           "Table": {
-            "table": "pqauth_oauth_authorization_requests",
+            "table": "pqauth_oauth_logout_requests",
             "name": "binding_digest"
-          }
-        }
-      },
-      {
-        "name": "scope?",
-        "ordinal": 19,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "pqauth_oauth_authorization_request_scopes",
-            "name": "scope"
           }
         }
       }
@@ -239,16 +195,12 @@
       true,
       true,
       false,
-      false,
-      true,
-      true,
-      false,
       true,
       true,
       true,
-      false,
-      true
+      true,
+      false
     ]
   },
-  "hash": "ae608afdda02e7c272d193d91af9ae6eba3af68f62a6554f7c8d25431a0ad281"
+  "hash": "4a497a294e50debd68359de747f793346e62e4723a35843e1446e1fb3b2f8a47"
 }

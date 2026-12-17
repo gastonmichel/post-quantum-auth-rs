@@ -79,6 +79,7 @@ pub(crate) async fn create_request(
         request.nonce,
         request.prompt.map(RequestPrompt::as_str),
         request.max_age.map(i64::from),
+        request.hint_subject,
         request.binding_digest.as_bytes().as_slice(),
     )
     .execute(&mut *transaction)
@@ -129,6 +130,7 @@ pub(crate) async fn find_request(
         nonce: row.nonce,
         prompt: prompt.map_err(|_| StoreError::InvalidRow)?,
         max_age: row.max_age.map(count).transpose()?,
+        hint_subject: row.hint_subject,
         binding_digest: digest(&row.binding_digest)?,
     };
     Ok(Some((challenge, request)))

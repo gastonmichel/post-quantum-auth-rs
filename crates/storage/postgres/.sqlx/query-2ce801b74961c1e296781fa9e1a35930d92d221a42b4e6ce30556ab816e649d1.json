@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks the row of a logout request (OAP-14, STO-3). It gives no row if the deletion of the\n-- client deleted the request (STO-14). A deletion that is in progress holds the row, thus this\n-- statement waits for it. After the lock, a deletion waits for the end of the transaction.\n-- Parameters: $1 the challenge.\nSELECT challenge_id FROM pqauth_oauth_logout_requests WHERE challenge_id = $1 FOR KEY SHARE\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "challenge_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_logout_requests",
+            "name": "challenge_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2ce801b74961c1e296781fa9e1a35930d92d221a42b4e6ce30556ab816e649d1"
+}

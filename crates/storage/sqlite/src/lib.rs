@@ -79,6 +79,8 @@ mod oauth_authorization;
 #[cfg(feature = "oauth-client")]
 mod oauth_client;
 #[cfg(feature = "oauth-provider")]
+mod oauth_logout;
+#[cfg(feature = "oauth-provider")]
 mod oauth_provider;
 #[cfg(feature = "oauth-provider")]
 mod oauth_token;

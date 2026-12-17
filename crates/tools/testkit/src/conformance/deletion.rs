@@ -194,6 +194,7 @@ pub async fn sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user
                 "pqauth_oauth_refresh_tokens",
                 "pqauth_oauth_access_tokens",
                 "pqauth_oauth_access_token_scopes",
+                "pqauth_oauth_logout_requests",
             ]
             .contains(&rows.table)
         })
