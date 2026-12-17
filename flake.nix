@@ -79,15 +79,38 @@
             pkgs.cargo-vet
           ];
 
+          # The tools that build the test Worker (QA-16). worker-build downloads each tool that
+          # its variable does not name. Thus the shell names all of them.
+          workerTools = [
+            pkgs.worker-build
+            pkgs.wasm-bindgen-cli
+            pkgs.binaryen
+            pkgs.esbuild
+          ]
+          # scripts/no-network.sh makes a network namespace with these two tools.
+          ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+            pkgs.util-linux
+            pkgs.iproute2
+          ];
+          workerVariables = {
+            WASM_BINDGEN_BIN = "${pkgs.wasm-bindgen-cli}/bin/wasm-bindgen";
+            WASM_OPT_BIN = "${pkgs.binaryen}/bin/wasm-opt";
+            ESBUILD_BIN = "${pkgs.esbuild}/bin/esbuild";
+          };
+
           shell =
             rust: postgres:
-            pkgs.mkShell {
-              packages = [
-                rust
-                pkgs."postgresql_${postgres}"
-              ]
-              ++ testTools;
-            };
+            pkgs.mkShell (
+              {
+                packages = [
+                  rust
+                  pkgs."postgresql_${postgres}"
+                ]
+                ++ testTools
+                ++ workerTools;
+              }
+              // workerVariables
+            );
 
           postgresShells = builtins.listToAttrs (
             map (version: {

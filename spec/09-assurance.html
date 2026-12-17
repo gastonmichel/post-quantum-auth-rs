@@ -276,7 +276,7 @@
   <ul>
     <li>The files <code>flake.nix</code> and <code>flake.lock</code> at the root of the repository give the exact build of PostgreSQL. Thus a contributor and CI run the same binary.</li>
     <li>The flake has one development shell for each supported major version of Postgres. On 2026-12-08, nixpkgs had the versions 15 to 19.</li>
-    <li>The same flake pins the other tools of the tests: Node, Go, <code>sqlx-cli</code> and the local Workers runtime. We did not confirm that nixpkgs has a package for the Workers runtime.</li>
+    <li>The same flake pins the other tools of the tests: Node, Go, <code>sqlx-cli</code> and the local Workers runtime. The pinned nixpkgs has the package <code>wrangler</code>, which contains the local Workers runtime. It also has <code>worker-build</code> and <code>wasm-bindgen-cli</code> (read on 2026-12-16).</li>
     <li>CI installs the tools only from the flake. A change of a version is a change of <code>flake.lock</code>, and a review examines it.</li>
     <li>The flake is for the tests and the tools only. An application that uses pqauth does not use it, and the crates build without Nix.</li>
   </ul>
@@ -305,7 +305,24 @@
   <ul>
     <li>SQLite has no server. A test uses a database in memory, and the build check uses a file that the xtask makes.</li>
     <li>D1 uses the local Workers runtime, which is a Node package and not a container.</li>
+    <li><code>cargo xtask test-workers</code> builds the test Worker of <code>crates/tools/worker-tests</code>, starts the runtime, runs the tests and stops the runtime. An argument selects the tests that have this text in their name.</li>
+    <li>The command uses miniflare and workerd from the <code>wrangler</code> package. Without the option <code>--remote</code>, it does not run <code>wrangler</code>, because that command sends telemetry and looks for a new version.</li>
+    <li>The run passes only if each selected test has exactly one result, the runtime stops correctly, and its process ends without an error (corrected on 2026-12-16). An incorrect event makes the run fail.</li>
+    <li><code>worker-build</code> downloads <code>wasm-bindgen</code>, <code>wasm-opt</code> and <code>esbuild</code> if their variables do not name a file. The shells of the flake set the three variables. The command refuses to start if one of them is not correct.</li>
+    <li>The runtime listens on a free port of <code>127.0.0.1</code>, and each test has its own database. Each run has its own directory. Thus two runs at the same time do not collide.</li>
+    <li>The runtime stops when its standard input closes. Thus it also stops when a signal kills the xtask. In this condition, the directory of the run stays.</li>
+    <li>Each request to the test Worker must have a secret in a header. Without it, the Worker gives the status 404. A Worker that has no secret refuses each request.</li>
+    <li>The CI job runs the command with <code>scripts/no-network.sh</code>, in a network namespace that has only a loopback interface. Thus a download or telemetry is not possible.</li>
     <li>In milestone 2, MySQL and the Redis reference server use the same procedure: the xtask starts their binaries with a Unix socket. We did not examine these binaries.</li>
+  </ul>
+  <p><strong>The run on the real Cloudflare service</strong> (2026-12-16).</p>
+  <ul>
+    <li><code>cargo xtask test-workers --remote</code> runs the same tests on the real D1 and the real Durable Object. A person starts it. It is never a part of CI. The first comment of <code>runtime/remote.cjs</code> gives the procedure and the permissions of the sign-in.</li>
+    <li>The command creates one D1 database and one Worker with the same random name, <code>pqauth-test-…</code>. It deletes them after the tests, after a failure and after a signal. Then it shows what it created and deleted, with a warning for a failed deletion.</li>
+    <li>The free plan permits 10 databases and 50 queries in one request. Thus all the tests use one database, and the Worker removes all the tables before each test. The command does not run <code>sto_17_d1_refuses_no_statement_of_a_migration</code>, which sends more than 100 queries, and the output shows this.</li>
+    <li>The Worker has a public URL during the run. Thus the secret is random for each run. It goes to Cloudflare as a Worker secret, through the standard input of <code>wrangler</code>. It is not in an argument, in a file or in the output.</li>
+    <li>The identifier of the account comes from the variable <code>CLOUDFLARE_ACCOUNT_ID</code>, and the output does not show it.</li>
+    <li>The tests of the command use a fake <code>wrangler</code> and a fake network.</li>
   </ul>
   <p><strong>The conformance job</strong> (you decided this on 2026-12-16, after we read the source of the suite). A scheduled job runs the suite. The job is not a check of a pull request.</p>
   <ul>

@@ -137,7 +137,7 @@ fn place(folder: &str) -> Place {
     let parts: Vec<&str> = folder.split('/').collect();
     let tier = match parts.as_slice() {
         ["crates", "pqauth"] | ["crates", "tools", "cli" | "testkit"] => Tier::Facade,
-        ["crates", "tools", "xtask"] => return Place::Tool,
+        ["crates", "tools", "xtask" | "worker-tests"] => return Place::Tool,
         ["crates", group, _] => match *group {
             "foundation" => Tier::Foundation,
             "kernel" => Tier::Kernel,
@@ -980,6 +980,19 @@ mod tests {
                 &[("pqauth-testkit", Some("dev"))],
             ),
             ("pqauth-testkit", "crates/tools/testkit", &[]),
+        ]);
+        assert_eq!(check(&metadata), vec![]);
+    }
+
+    #[test]
+    fn ws_1_the_test_worker_is_a_tool_and_can_use_a_crate_of_each_tier() {
+        let metadata = metadata(&[
+            (
+                "pqauth-worker-tests",
+                "crates/tools/worker-tests",
+                &[("pqauth-store-d1", None)],
+            ),
+            ("pqauth-store-d1", "crates/storage/d1", &[]),
         ]);
         assert_eq!(check(&metadata), vec![]);
     }
