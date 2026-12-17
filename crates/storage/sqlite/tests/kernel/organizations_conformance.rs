@@ -50,7 +50,7 @@ impl OrganizationFixture for Case {
     fn owner_count(&self, organization: OrganizationId) -> BoxFuture<'_, Option<u64>> {
         Box::pin(async move {
             let count: Option<i64> =
-                sqlx::query_scalar(include_str!("../../sql/organizations/owner_count_find.sql"))
+                sqlx::query_scalar(include_str!("../sql/organization_owner_count.sql"))
                     .bind(organization.to_string())
                     .fetch_optional(&self.pool)
                     .await
