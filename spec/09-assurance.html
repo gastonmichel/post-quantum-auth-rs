@@ -94,6 +94,14 @@
     <li><strong>TOTP:</strong> the vectors in the appendix of RFC 6238.</li>
   </ul>
   <p>You confirmed this record on 2026-12-09, in a group of 26 records. A scheduled job runs the OpenID conformance suite, and <a href="#QA-16">QA-16</a> gives its rules.</p>
+  <p><strong>The result of the suite</strong> (first run on 2026-12-17). The basic test plan has 35 modules for static clients. Each module ran to its end:</p>
+  <ul>
+    <li>26 modules have the result FAILED. The only failed condition is <code>ValidateIdTokenSignature</code>, because the suite cannot verify ML-DSA (<a href="features/oauth-provider.html#OAP-3">OAP-3</a>). It occurs 32 times, because some modules get two ID tokens.</li>
+    <li>3 modules have the result WARNING, and 2 have the result REVIEW. For REVIEW, a person must look at a page of the application.</li>
+    <li>The suite skipped 4 modules: the scopes <code>address</code>, <code>phone</code> and all the scopes together (<a href="features/oauth-provider.html#OAP-11">OAP-11</a>), and request objects (<a href="features/oauth-provider.html#OAP-7">OAP-7</a>).</li>
+    <li>A warning in each module tells that the library of the suite does not know the key type of our key set. Two more warnings are about claims that userinfo does not give (<a href="features/oauth-provider.html#OAP-13">OAP-13</a>).</li>
+    <li>The run found no defect of the provider. A decision record explains each entry of the list.</li>
+  </ul>
 </article>
 
 <article class="decision" id="QA-6">
@@ -329,15 +337,29 @@
     <li>The suite is a Spring Boot application for Java 21. At run time, it uses MongoDB (the container file names version 6.0.13) and an HTTPS proxy.</li>
     <li>Its documentation has a procedure with no container: Nix and Devenv install the tools, and <code>mvn spring-boot:run</code> starts the suite. Thus the suite agrees with our Nix flake. The documentation says that the first start can use 30 minutes, because it compiles MongoDB.</li>
     <li>The script <code>scripts/run-test-plan.py</code> runs a test plan from CI. It reads the address of the suite from the variable <code>CONFORMANCE_SERVER</code>.</li>
-    <li>The suite uses the library Nimbus JOSE+JWT 10.9, which has no ML-DSA. Thus it cannot verify the signature of our ID tokens now. This is one failure in each module, and the module then continues. All the other checks have value.</li>
-    <li>The job has a committed list of the expected failures, with one entry for each module. Any other failure makes the job fail.</li>
+    <li>The suite uses the library Nimbus JOSE+JWT 10.9, which has no ML-DSA. Thus it cannot verify the signature of our ID tokens now. This is one failure for each ID token, and the module then continues (corrected on 2026-12-17). All the other checks have value.</li>
+    <li>The job has a committed list of the expected failures, with one entry for each module and condition. Any other failure makes the job fail.</li>
     <li>Nimbus 11.0 adds ML-DSA and RFC 9964, but it had no release on 2026-12-16. After its release, the job uses a small patch on its pinned copy of the suite. Then the suite verifies our signatures, and the missing RS256 is the only expected failure (<a href="features/oauth-provider.html#OAP-3">OAP-3</a>).</li>
-    <li>Only one module of the basic plan sends a PKCE challenge, and PKCE is mandatory (<a href="features/oauth-provider.html#OAP-1">OAP-1</a>). Thus the job must add PKCE to the other modules from its first version. We found this in the source after your decision.</li>
+    <li>Only one module of the basic plan sends a PKCE challenge, and PKCE is mandatory (<a href="features/oauth-provider.html#OAP-1">OAP-1</a>). Thus the job must add PKCE to the other modules from its first version. We found this in the source after your decision. The patch adds three lines of code to one file of the suite.</li>
     <li>The plans have no module for client credentials, RFC 9068 tokens, introspection and revocation. They also do not test the refusal of a request without PKCE or the second use of a refresh token. Our own tests show these behaviors.</li>
     <li>The OpenID Foundation does not certify a provider with a failed module. Thus pqauth cannot get this certificate.</li>
     <li>MongoDB has the SSPL license. Only the job uses it, and no part of it is in pqauth.</li>
   </ul>
-  <p>We did not run the suite. The first run can change the list of the modules.</p>
+  <p><strong>How the job operates</strong> (2026-12-17, with the first run):</p>
+  <ul>
+    <li>The command is <code>scripts/dev.sh -s conformance cargo xtask conformance</code>. The workflow <code>conformance.yml</code> runs it one time each week, and a person can start it by hand.</li>
+    <li>A run takes approximately 3 minutes after the build. The flake builds the suite from source in approximately 3 minutes. MongoDB is a binary package, thus nothing compiles it.</li>
+    <li>The flake pins the release 5.3.5 of the suite to its commit, with a hash of the source and a hash of the Maven dependencies. The release is more than 14 days old (<a href="03-dependencies.html#DEP-3">DEP-3</a>).</li>
+    <li>The shell <code>conformance</code> is separate. The flake permits only MongoDB as a package with a license that is not free, and only in this shell.</li>
+    <li>The command does not use <code>run-test-plan.py</code> or <code>mvn spring-boot:run</code>. It starts the JAR file, and it calls the API of the suite with <code>curl</code>.</li>
+    <li>The provider is <code>crates/tools/conformance-provider</code>: the real routes, SQLite, one test user and three clients. It makes its signing key before the first token (<a href="features/tokens.html#TOK-2">TOK-2</a>).</li>
+    <li>Each server listens only on <code>127.0.0.1</code>, on a free port. In CI, the job runs in a network namespace with only a loopback interface.</li>
+    <li>A supervisor process stops the servers and deletes the directory of the run. It does this also if a signal stops the xtask.</li>
+    <li>The list is <code>tests/conformance/expected.json</code>. Each entry has a module, a block, a condition, a result, a decision record and a reason.</li>
+    <li>The job also fails if an entry of the list does not occur, or if a module of the plan has no final result.</li>
+    <li>With <code>--output</code>, the command writes the results and the logs. It removes passwords, client secrets and tokens from them. CI keeps these files only after a failure.</li>
+    <li>With static clients, the plan omits three modules: two about the signature of the ID token, and one about an unsigned <code>request_uri</code>. They must have dynamic registration, which is off by default (<a href="features/oauth-provider.html#OAP-8">OAP-8</a>).</li>
+  </ul>
   <p class="alt"><b>Rejected</b> (2026-12-16) The original suite with no patch at any time. A run by hand before a release. Only our own tests.</p>
   <p class="why"><b>Why</b> A contributor can run all database tests with no container service. The tests also start faster, and each machine runs the same database version.</p>
   <p class="alt"><b>Rejected</b> Service containers in CI (the earlier draft). A crate that starts containers from a test. The PostgreSQL of the system package manager (the first recommendation), because the version can be different on each machine. A crate that downloads a PostgreSQL build during a test. Docker with an image digest, which pins only the database and must have a daemon. The <code>mise</code> tool, which one person maintains.</p>
