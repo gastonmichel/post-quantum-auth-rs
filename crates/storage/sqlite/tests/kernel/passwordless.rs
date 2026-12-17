@@ -213,10 +213,12 @@ fn pwl_7_no_session_stays_when_a_revocation_and_exchanges_occur_at_the_same_time
                 (0, exchange(&store, n).await)
             })
             .await;
+            let results: Vec<_> = found.iter().map(|(_, result)| *result).collect();
+            let won = winners(&results);
+            assert!(won.len() <= 1, "{found:?}");
             // The revocation deletes the source session, and the new session if an exchange was
             // first.
-            let results: Vec<_> = found.iter().map(|(_, result)| *result).collect();
-            assert_eq!(found[0].0, 1 + winners(&results).len());
+            assert_eq!(found[0].0, 1 + won.len());
             assert_eq!(store.list_sessions(user_id(1), at(2)).await, Ok(vec![]));
         });
     }

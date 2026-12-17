@@ -350,7 +350,8 @@ async fn revocation(context: &Context, operation: &str) -> Check<D1Store> {
     let (_, won) = race_with_middle(context, operation, &["1 sessions"]).await?;
     let mut open = Vec::new();
     for n in 0..8 {
-        if store.claim_challenge(challenge_id(n)?, at(1)?).await == Ok(true) {
+        let claimed = store.claim_challenge(challenge_id(n)?, at(1)?).await;
+        if claimed.map_err(text)? {
             open.push(n);
         }
     }
