@@ -569,6 +569,7 @@
     <li>The declaration has the rules and the errors of the creation (<a href="#OAP-11">OAP-11</a>). It emits <code>oauth_resource_created</code> or <code>oauth_resource_changed</code> with the actor <code>system</code>. With two calls at the same time, only the call that writes emits an event.</li>
     <li>After three different changes at the same time, the declaration gives <code>conflict</code>. A declaration never changes a row that has the identifier of the issuer.</li>
     <li><strong>The document of pqauth.</strong> The HTTP service accepts these paths without its mount point, as the path of RFC 8414 (OAP-13). It also accepts them below the mount point, because it does not know the prefix that an adapter removes.</li>
+    <li>Do not use a mount point below <code>/.well-known/oauth-protected-resource</code>. Such a mount point has priority over the document of a resource with the same path.</li>
     <li>The server ignores the query of the request. The client compares <code>resource</code> with the identifier that it knows (RFC 9728, section 3.3). Thus the document of <code>/mcp</code> does not operate for <code>/mcp?t=1</code>.</li>
     <li>A resource with opaque tokens also has a document.</li>
     <li><strong>The helper.</strong> It is the module <code>pqauth_jose::resource</code>. The server must also give a clock. The clock skew is the default of <a href="tokens.html#TOK-3">TOK-3</a>.</li>
@@ -577,7 +578,12 @@
     <li>The scheme <code>Bearer</code> can have each letter case, and one or more spaces can follow it. The token has only the characters of RFC 6750. A very long token has a correct form, thus its answer is <code>invalid_token</code>.</li>
     <li>For two <code>Authorization</code> headers, the application makes the refusal <code>invalid_request</code>.</li>
     <li>A token must have exactly one audience. A token with <code>sid</code>, <code>amr</code> or <code>acr</code> does not operate, also with the claims of a client. A token with no <code>auth_time</code> must have the client as its subject. Introspection has the same rules (OAP-13).</li>
-    <li>The scopes of a request can be different from the scopes of the document. A text that RFC 6749 does not permit as a scope refuses each request, and it is not in the header.</li>
+    <li>The scopes of a request can be different from the scopes of the document. A text that RFC 6749 does not permit as a scope refuses each request, and it is not in the header. This applies also if a signed token has the same text.</li>
+    <li>Each scope in the claim <code>scope</code> must obey the rules of OAP-11 for a scope, and one space separates two scopes. If not, the answer is <code>invalid_token</code>. An empty text is a token with no scope.</li>
+    <li>The claims <code>iat</code> and <code>jti</code> are necessary (RFC 9068, section 2.2). A token without one of them gives <code>invalid_token</code>. The general verifier of TOK-3 does not examine if they are present.</li>
+    <li>The helper sorts the scopes of the document and removes each duplicate, as the provider does. Thus the helper and pqauth make the same document from the same values.</li>
+    <li><strong>The key set.</strong> The application fetches the key set again when its cache time is over (<code>max-age=300</code>, <a href="tokens.html#TOK-2">TOK-2</a>). If not, a key that the operator revoked stays in the helper until an unknown key comes.</li>
+    <li>Two fetches of the key set must not overlap. If they overlap, an old answer can replace a newer key set. If a fetch fails, the old key set stays, and the next fetch is a minimum of one minute later. The example in the documentation of the module shows these rules.</li>
     <li>The header has no <code>realm</code> and no <code>error_description</code>. An inactive opaque token has its own cause for the log.</li>
     <li>The helper has its own copy of the rules for the identifier, because it has no dependency on the provider. A test of the provider compares the two copies.</li>
   </ul>

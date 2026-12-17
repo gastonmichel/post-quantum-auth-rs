@@ -208,11 +208,15 @@ fn oap_9_oap_15_the_document_of_pqauth_and_of_the_helper_are_the_same() {
     let client = world.client();
     let identifier = format!("{}/mcp", fixtures::BASE_URL);
     let (path, _) = client.admin.resource(&world, &identifier);
-    let scopes = json!({"scopes": ["project:write", "project:read"]});
-    assert_eq!(client.admin.patch(&world, &path, &scopes).status, 200);
+    let scopes = ["project:write", "project:read", "project:write"];
+    let change = json!({ "scopes": scopes });
+    assert_eq!(client.admin.patch(&world, &path, &change).status, 200);
     let server = server(&world, &identifier);
     let metadata = server.metadata();
     assert_eq!(fetch(&world, metadata.path()), metadata.to_json());
+    // The two documents are equal also for a list with a duplicate and a different sequence.
+    let same = ResourceMetadata::new(&identifier, ISSUER, "API").and_then(|m| m.scopes(scopes));
+    assert_eq!(fetch(&world, metadata.path()), same.unwrap().to_json());
     // A client finds the document from the challenge.
     let refusal = server.verify(None, &[]).unwrap_err();
     let challenge = refusal.www_authenticate();

@@ -9,9 +9,14 @@
 //!    the root of its host. The route has no authentication.
 //! 2. It verifies each other request with [`ResourceServer::verify`]. For a [`Refusal`], it sends
 //!    the status and the header `WWW-Authenticate`.
-//! 3. After [`RefusalCause::UnknownKey`], it fetches the key set again and verifies the request
-//!    one more time. Do not fetch the key set more than one time in each minute. An attacker can
-//!    send many tokens with an unknown key.
+//! 3. It fetches the key set again in these two cases:
+//!    - Before a verification, if the cache time of the key set is over. `/v1/jwks` gives this time
+//!      in `max-age=300`. Thus a key that the operator revoked stops after five minutes.
+//!    - After [`RefusalCause::UnknownKey`]. Then it verifies the request one more time.
+//!
+//! Do not fetch the key set more than one time in each minute. An attacker can send many tokens
+//! with an unknown key. Do not start a fetch before the last fetch ends. An old answer can then
+//! replace a newer key set. Set a time limit for the fetch, because other requests wait for it.
 //!
 //! ```
 //! use std::sync::{Arc, Mutex};
@@ -20,12 +25,23 @@
 //! use pqauth_jose::resource::{AccessClaims, Refusal, RefusalCause, ResourceMetadata, ResourceServer};
 //! use pqauth_jose::{Clock, JoseError, KeySet};
 //!
+//! /// The cache time of `/v1/jwks`.
+//! const CACHE_TIME: Duration = Duration::from_secs(300);
+//! /// The minimum time between two fetches.
+//! const INTERVAL: Duration = Duration::from_secs(60);
+//!
+//! /// The times of the last fetch and of the last fetch that gave a key set.
+//! struct Fetches {
+//!     last: Duration,
+//!     last_success: Duration,
+//! }
+//!
 //! /// The state of the application. `fetch` gets the body of `/v1/jwks` with the HTTP client of
 //! /// the application.
 //! struct App<F> {
 //!     server: Mutex<ResourceServer>,
 //!     clock: Arc<dyn Clock>,
-//!     fetched_at: Mutex<Duration>,
+//!     fetches: Mutex<Fetches>,
 //!     fetch: F,
 //! }
 //!
@@ -37,10 +53,11 @@
 //!             "Notes",
 //!         )?
 //!         .scopes(["notes:read", "notes:write"])?;
+//!         let now = clock.now();
 //!         let keys = KeySet::from_json(&fetch())?;
 //!         Ok(Self {
 //!             server: Mutex::new(ResourceServer::new(metadata, keys, Arc::clone(&clock))?),
-//!             fetched_at: Mutex::new(clock.now()),
+//!             fetches: Mutex::new(Fetches { last: now, last_success: now }),
 //!             clock,
 //!             fetch,
 //!         })
@@ -65,34 +82,38 @@
 //!     }
 //!
 //!     fn verify(&self, header: Option<&str>, scopes: &[&str]) -> Result<AccessClaims, Refusal> {
-//!         let result = self.server.lock().unwrap().verify(header, scopes);
-//!         match result {
+//!         // Step 3: the cache time is possibly over.
+//!         self.refresh(false);
+//!         let verify = || self.server.lock().unwrap().verify(header, scopes);
+//!         match verify() {
 //!             // Step 3: the key is not in the set. The issuer possibly rotated its key.
-//!             Err(refusal) if refusal.cause() == RefusalCause::UnknownKey && self.refresh() => {
-//!                 self.server.lock().unwrap().verify(header, scopes)
+//!             Err(refusal) if refusal.cause() == RefusalCause::UnknownKey => {
+//!                 self.refresh(true);
+//!                 verify()
 //!             }
 //!             result => result,
 //!         }
 //!     }
 //!
-//!     /// Fetches the key set again, a maximum of one time in each minute.
-//!     fn refresh(&self) -> bool {
+//!     /// Fetches the key set again, if its cache time is over or if a key is unknown.
+//!     fn refresh(&self, unknown_key: bool) {
+//!         // The lock stays closed during the fetch. Thus two fetches never overlap.
+//!         let mut fetches = self.fetches.lock().unwrap();
 //!         let now = self.clock.now();
-//!         {
-//!             let mut fetched_at = self.fetched_at.lock().unwrap();
-//!             if now < *fetched_at + Duration::from_secs(60) {
-//!                 return false;
-//!             }
-//!             *fetched_at = now;
+//!         let is_necessary = unknown_key || now >= fetches.last_success + CACHE_TIME;
+//!         if !is_necessary || now < fetches.last + INTERVAL {
+//!             return;
 //!         }
-//!         // If the fetch fails, the old key set stays.
-//!         let Ok(keys) = KeySet::from_json(&(self.fetch)()) else {
-//!             return false;
-//!         };
-//!         self.server.lock().unwrap().set_keys(keys);
-//!         true
+//!         fetches.last = now;
+//!         // If the fetch fails, the old key set stays, and the next fetch is one minute later.
+//!         if let Ok(keys) = KeySet::from_json(&(self.fetch)()) {
+//!             self.server.lock().unwrap().set_keys(keys);
+//!             fetches.last_success = now;
+//!         }
 //!     }
 //! }
+//! # use std::cell::{OnceCell, RefCell};
+//! # use std::rc::Rc;
 //! # use std::sync::atomic::{AtomicU64, Ordering};
 //! # struct TestClock(AtomicU64);
 //! # impl Clock for TestClock {
@@ -111,25 +132,49 @@
 //! # let key = pqauth_crypto::sig::generate(&TestEntropy(1)).unwrap();
 //! # let jwk = pqauth_jose::PublicJwk::new("k1", key.verifying_key()).unwrap();
 //! # let claims = r#"{"iss":"https://app.example.com/auth","aud":"https://mcp.example.com/mcp",
-//! #     "sub":"ada","client_id":"c1","scope":"notes:read","auth_time":900,"exp":2000}"#;
+//! #     "sub":"ada","client_id":"c1","scope":"notes:read","auth_time":900,"iat":1000,"exp":2000,
+//! #     "jti":"j1"}"#;
 //! # let token = pqauth_jose::jws::sign_compact(
 //! #     &key, "k1", Some("at+jwt"), claims.as_bytes(), &TestEntropy(2),
 //! # ).unwrap();
-//! # let count = AtomicU64::new(0);
-//! # let fetch = || {
-//! #     let first = count.fetch_add(1, Ordering::Relaxed) == 0;
-//! #     KeySet::new(if first { vec![] } else { vec![jwk.clone()] }).unwrap().to_json()
+//! # let header = format!("Bearer {token}");
+//! # // The answers of `/v1/jwks`, the last one first. The operator revokes the key after the second
+//! # // answer, and the third fetch fails.
+//! # let without_key = KeySet::new(vec![]).unwrap().to_json();
+//! # let with_key = KeySet::new(vec![jwk]).unwrap().to_json();
+//! # let answers = vec![without_key.clone(), String::new(), with_key, without_key];
+//! # let answers = Rc::new(RefCell::new(answers));
+//! # let app: Rc<OnceCell<App<Box<dyn Fn() -> String>>>> = Rc::default();
+//! # let (next, running) = (Rc::clone(&answers), Rc::clone(&app));
+//! # let fetch = move || {
+//! #     // Two fetches never overlap: the lock is closed during the fetch.
+//! #     assert!(running.get().is_none_or(|app| app.fetches.try_lock().is_err()));
+//! #     next.borrow_mut().pop().unwrap()
 //! # };
-//! # let app = App::new(Arc::<TestClock>::clone(&clock), fetch).unwrap();
+//! # let new = App::new(Arc::<TestClock>::clone(&clock), Box::new(fetch) as Box<_>).unwrap();
+//! # assert!(app.set(new).is_ok());
+//! # let app = app.get().unwrap();
 //! # let document = app.get("/.well-known/oauth-protected-resource/mcp", None);
 //! # assert_eq!(document.0, 200);
 //! # assert!(document.2.contains("notes:write"));
 //! # assert_eq!(app.get("/mcp", None).0, 401);
-//! # let header = format!("Bearer {token}");
-//! # assert_eq!(app.get("/mcp", Some(&header)).0, 401);
-//! # clock.0.store(1_060, Ordering::Relaxed);
-//! # assert_eq!(app.get("/mcp", Some(&header)), (200, None, String::from("The notes of ada")));
-//! # assert_eq!(count.load(Ordering::Relaxed), 2);
+//! # for (now, status, answers_left) in [
+//! #     // An unknown key: a maximum of one fetch in each minute.
+//! #     (1_059, 401, 3),
+//! #     (1_060, 200, 2),
+//! #     // The cache time is over after 300 seconds. After a failure, the next fetch is one minute
+//! #     // later. Then the revoked key does not operate.
+//! #     (1_359, 200, 2),
+//! #     (1_360, 200, 1),
+//! #     (1_419, 200, 1),
+//! #     (1_420, 401, 0),
+//! #     (1_479, 401, 0),
+//! # ] {
+//! #     clock.0.store(now, Ordering::Relaxed);
+//! #     let answer = app.get("/mcp", Some(&header));
+//! #     assert_eq!((answer.0, answers.borrow().len()), (status, answers_left), "{now}");
+//! #     assert_eq!(answer.2, if status == 200 { "The notes of ada" } else { "" });
+//! # }
 //! ```
 //!
 //! # Opaque tokens
@@ -213,7 +258,8 @@ impl ResourceMetadata {
         })
     }
 
-    /// Sets the scopes that the resource defines.
+    /// Sets the scopes that the resource defines. The document has them sorted and with no
+    /// duplicate, as the document of pqauth.
     ///
     /// # Errors
     ///
@@ -229,6 +275,8 @@ impl ResourceMetadata {
         if self.scopes.len() > MAX_SCOPES || !self.scopes.iter().all(is_own) {
             return Err(JoseError::InvalidConfig);
         }
+        self.scopes.sort_unstable();
+        self.scopes.dedup();
         Ok(self)
     }
 
@@ -364,8 +412,16 @@ const SESSION_CLAIMS: [&str; 3] = ["sid", "amr", "acr"];
 impl AccessClaims {
     fn read(claims: Claims<Map<String, Value>>) -> Result<Self, JoseError> {
         let Claims {
-            subject, custom, ..
+            subject,
+            issued_at,
+            jwt_id,
+            custom,
+            ..
         } = claims;
+        // RFC 9068, section 2.2. The general verifier accepts a token without these claims.
+        if issued_at.is_none() || jwt_id.is_none() {
+            return Err(JoseError::InvalidClaims);
+        }
         let necessary = |claim: Option<String>| claim.ok_or(JoseError::InvalidClaims);
         let subject = necessary(subject)?;
         let client_id = necessary(string_claim(&custom, "client_id")?)?;
@@ -376,11 +432,18 @@ impl AccessClaims {
         if of_session || (authenticated_at.is_none() && subject != client_id) {
             return Err(JoseError::InvalidClaims);
         }
-        let scopes = scope.split(' ').filter(|scope| !scope.is_empty());
+        // An empty text is a token with no scope.
+        let scopes: Vec<&str> = match &*scope {
+            "" => Vec::new(),
+            scope => scope.split(' ').collect(),
+        };
+        if !scopes.iter().all(|scope| is_scope(scope)) {
+            return Err(JoseError::InvalidClaims);
+        }
         Ok(Self {
             subject,
             client_id,
-            scopes: scopes.map(str::to_owned).collect(),
+            scopes: scopes.into_iter().map(str::to_owned).collect(),
             authenticated_at,
         })
     }
@@ -422,7 +485,8 @@ impl ResourceServer {
         &self.metadata
     }
 
-    /// Replaces the key set, after the application fetched it again.
+    /// Replaces the key set, after the application fetched it again. The server does not know the
+    /// cache time of the key set: the application must fetch it again when that time is over.
     pub fn set_keys(&mut self, keys: KeySet) {
         self.verifier.set_keys(keys);
     }
@@ -439,6 +503,8 @@ impl ResourceServer {
     ///
     /// Returns the [`Refusal`] of the request. After [`RefusalCause::UnknownKey`], fetch the key
     /// set, call [`set_keys`](Self::set_keys) and verify the request one more time.
+    /// [`RefusalCause::InvalidToken`] with `InvalidClaims` is also the answer for a token without
+    /// `iat`, `jti`, `client_id` or `scope`, and for a token with an incorrect scope.
     pub fn verify(
         &self,
         authorization: Option<&str>,
@@ -452,7 +518,8 @@ impl ResourceServer {
                 error => RefusalCause::InvalidToken(error),
             })
         })?;
-        let has_scope = |scope: &&str| claims.scopes.iter().any(|own| own == scope);
+        let has_scope =
+            |scope: &&str| is_scope(scope) && claims.scopes.iter().any(|own| own == scope);
         if !scopes.iter().all(has_scope) {
             return Err(refuse(RefusalCause::InsufficientScope));
         }
@@ -1002,6 +1069,59 @@ mod tests {
         let claims = server().verify(Some(&empty), &[]).unwrap();
         assert_eq!(claims.scopes, Vec::<String>::new());
         assert_eq!(cause(&empty, &[""]), RefusalCause::InsufficientScope);
+    }
+
+    #[test]
+    fn oap_15_an_incorrect_scope_of_the_request_refuses_each_request() {
+        // The issuer signed a token with the same incorrect text.
+        for scope in ["a\"b", "a\\b", "a\tb", "\u{e9}", &"a".repeat(129)] {
+            let header = token(&with(user(), "scope", json!(scope)));
+            assert!(
+                server().verify(Some(&header), &[scope]).is_err(),
+                "{scope:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn oap_15_a_token_with_an_incorrect_scope_does_not_operate() {
+        let long = "a".repeat(129);
+        // One space separates two scopes.
+        let incorrect = ["a\"b", "a\\b", "a\tb", "\u{e9}", " ", " ok", "ok ", "ok  b"];
+        for scope in incorrect.into_iter().chain([&*long]) {
+            // A correct scope of the same token also does not operate.
+            for scope in [scope, &format!("notes:read {scope}")] {
+                let header = token(&with(user(), "scope", json!(scope)));
+                let expected = RefusalCause::InvalidToken(JoseError::InvalidClaims);
+                assert_eq!(cause(&header, &["notes:read"]), expected, "{scope:?}");
+            }
+        }
+        let header = token(&with(user(), "scope", json!(&long[1..])));
+        assert!(server().verify(Some(&header), &[&long[1..]]).is_ok());
+    }
+
+    #[test]
+    fn oap_15_a_token_without_iat_or_jti_does_not_operate() {
+        for name in ["iat", "jti"] {
+            let header = token(&without(user(), name));
+            // The claim is optional for the general verifier.
+            let text = header.strip_prefix("Bearer ").unwrap();
+            assert!(server().verifier.verify::<Value>(text).is_ok(), "{name}");
+            let result = server().verify(Some(&header), &[]);
+            let result = result.map_err(|refusal| (refusal.cause(), refusal.status()));
+            let expected = RefusalCause::InvalidToken(JoseError::InvalidClaims);
+            assert_eq!(result, Err((expected, 401)), "{name}");
+        }
+    }
+
+    #[test]
+    fn oap_15_the_scopes_of_the_document_are_sorted_with_no_duplicate() {
+        let scopes = ["b", "a", "b", "B"];
+        let document = metadata(MCP).unwrap().scopes(scopes).unwrap().to_json();
+        let document: Value = serde_json::from_str(&document).unwrap();
+        assert_eq!(document["scopes_supported"], json!(["B", "a", "b"]));
+        // The maximum count includes each duplicate (OAP-11).
+        assert!(metadata(MCP).unwrap().scopes(["a"; 101]).is_err());
     }
 
     #[test]
