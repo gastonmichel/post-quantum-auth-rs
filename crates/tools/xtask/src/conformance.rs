@@ -32,6 +32,12 @@ pub struct Deviation {
     pub condition: String,
     /// The result: `FAILURE`, `WARNING`, `REVIEW` or `SKIPPED`.
     pub result: String,
+    /// The cause. A module run has the full text of the log entry here. The committed list has a
+    /// part of that text, which is the same in each run.
+    pub detail: String,
+    /// Each item that the log entry names, in alphabetical sequence. Examples: the absent claims,
+    /// the algorithm of a token.
+    pub items: Vec<String>,
 }
 
 /// One entry of the committed list.
@@ -100,6 +106,8 @@ pub fn parse_expected(text: &str) -> Result<Vec<Expected>, String> {
                 block: field("block").ok_or_else(|| incorrect("block"))?.into(),
                 condition: full("condition")?,
                 result: full("result")?,
+                detail: full("detail")?,
+                items: expected_items(value).ok_or_else(|| incorrect("items"))?,
             },
             record: full("record")?,
             reason: full("reason")?,
@@ -112,13 +120,62 @@ pub fn parse_expected(text: &str) -> Result<Vec<Expected>, String> {
         }
         if expected
             .iter()
-            .any(|other| other.deviation == entry.deviation)
+            .any(|other| is_same_place(&other.deviation, &entry.deviation))
         {
             return Err(format!("the list has two entries for {value}"));
         }
         expected.push(entry);
     }
     Ok(expected)
+}
+
+/// Gives the items of an entry of the list in alphabetical sequence. The answer is `None` if the
+/// field is absent, or if an item is not a text or is empty.
+fn expected_items(value: &Value) -> Option<Vec<String>> {
+    let items = value.get("items")?.as_array()?.iter();
+    let mut items: Vec<String> = items
+        .map(|item| Some(item.as_str().filter(|item| !item.is_empty())?.to_owned()))
+        .collect::<Option<_>>()?;
+    items.sort();
+    Some(items)
+}
+
+/// Gives `true` if the two deviations have the same module, block, condition and result.
+fn is_same_place(one: &Deviation, other: &Deviation) -> bool {
+    one.module == other.module
+        && one.block == other.block
+        && one.condition == other.condition
+        && one.result == other.result
+}
+
+/// Gives `true` if the entry of the list permits the deviation. The text of the log contains the
+/// detail of the entry, and the items are exactly the same.
+fn permits(entry: &Deviation, deviation: &Deviation) -> bool {
+    is_same_place(entry, deviation)
+        && deviation.detail.contains(&entry.detail)
+        && entry.items == deviation.items
+}
+
+/// The fields of a log entry that name items: the absent claims, the problems of the keys, the
+/// algorithm of a token, and the text that the browser found on a page.
+const ITEM_FIELDS: [&str; 4] = ["missing_items", "issues", "alg", "matched_regexp"];
+
+/// Gives each item that the log entry names, in alphabetical sequence, because the suite gives
+/// the claims in a random sequence. A problem of a key has its text in the field `detail`.
+fn items_of(entry: &Value) -> Vec<String> {
+    let mut items = Vec::new();
+    for value in ITEM_FIELDS.iter().filter_map(|&name| entry.get(name)) {
+        let one = std::slice::from_ref(value);
+        for item in value.as_array().map_or(one, Vec::as_slice) {
+            let text = item.get("detail").unwrap_or(item);
+            items.push(
+                text.as_str()
+                    .map_or_else(|| text.to_string(), str::to_owned),
+            );
+        }
+    }
+    items.sort();
+    items
 }
 
 /// Gives `true` for a result that is not a pass.
@@ -177,6 +234,8 @@ pub fn module_run(module: &str, info: &Value, log: &Value) -> Result<ModuleRun, 
                     source
                 },
                 result,
+                detail: text(entry, "msg"),
+                items: items_of(entry),
             });
         }
     }
@@ -187,6 +246,8 @@ pub fn module_run(module: &str, info: &Value, log: &Value) -> Result<ModuleRun, 
             block: String::new(),
             condition: MODULE.to_owned(),
             result: result.clone(),
+            detail: String::new(),
+            items: Vec::new(),
         });
     }
     Ok(ModuleRun {
@@ -227,7 +288,7 @@ pub fn compare(plan: &[String], runs: &[ModuleRun], expected: &[Expected]) -> Ve
     // One entry of the list permits one deviation. Thus a second deviation is not expected.
     let mut open: Vec<&Deviation> = expected.iter().map(|entry| &entry.deviation).collect();
     for deviation in runs.iter().flat_map(|run| &run.deviations) {
-        if let Some(index) = open.iter().position(|&entry| entry == deviation) {
+        if let Some(index) = open.iter().position(|entry| permits(entry, deviation)) {
             open.remove(index);
         } else {
             problems.push(Problem::NotExpected(deviation.clone()));
@@ -322,7 +383,7 @@ fn redact_value(value: &Value, secrets: &[String]) -> Value {
 }
 
 /// The fields of the log that go to the artifact.
-const PUBLIC_FIELDS: [&str; 10] = [
+const PUBLIC_FIELDS: [&str; 14] = [
     "time",
     "src",
     "msg",
@@ -333,6 +394,10 @@ const PUBLIC_FIELDS: [&str; 10] = [
     "http",
     "response_status_code",
     "image_no_longer_required",
+    "missing_items",
+    "issues",
+    "alg",
+    "matched_regexp",
 ];
 
 /// Gives the part of the log that goes to the artifact: only the named fields, with no secret.
@@ -555,7 +620,7 @@ mod tests {
     use std::process::Command;
     use std::time::Duration;
 
-    /// The answers of the suite for four modules, from the first run on 2026-12-17. Only the entries
+    /// The answers of the suite for six modules, from the first runs on 2026-12-17. Only the entries
     /// that matter are here, with the fields of the public log.
     const SAMPLES: &str = include_str!("../samples/conformance-runs.json");
 
@@ -572,7 +637,115 @@ mod tests {
             block: block.to_owned(),
             condition: condition.to_owned(),
             result: result.to_owned(),
+            detail: "the cause".to_owned(),
+            items: Vec::new(),
         }
+    }
+
+    /// Gives the same deviation with a different cause.
+    fn with_cause(mut deviation: Deviation, detail: &str, items: &[&str]) -> Deviation {
+        detail.clone_into(&mut deviation.detail);
+        deviation.items = items.iter().map(|&item| item.to_owned()).collect();
+        deviation
+    }
+
+    /// Gives the warning that each recorded module has about the key set.
+    fn key_warning(module: &str) -> Deviation {
+        with_cause(
+            deviation(module, KEYS, "WarnOnUnusableJwksKeys", "WARNING"),
+            "The JWK set in server JWKS contains 2 key(s) that the test suite cannot use (e.g. \
+             unsupported key type, curve, or algorithm). The key at index 0 uses an unsupported \
+             key type (kty 'AKP').",
+            &[
+                "uses an unrecognised algorithm (alg 'ML-DSA-65')",
+                "uses an unsupported key type (kty 'AKP')",
+            ],
+        )
+    }
+
+    /// Compares the results of one module with the entries that the committed list has for it.
+    fn compare_with_the_list(module: &str, info: &Value, log: &Value) -> Vec<Problem> {
+        let list = include_str!("../../../../tests/conformance/expected.json");
+        let mut list = parse_expected(list).unwrap();
+        list.retain(|entry| entry.deviation.module == module);
+        let run = module_run(module, info, log).unwrap();
+        compare(&plan(&[module]), &[run], &list)
+    }
+
+    /// Makes sure that the committed list permits the recorded log of `module`. Then changes one
+    /// field of the entry of `condition`, and makes sure that the list does not permit the log.
+    fn change_fails_the_job(module: &str, condition: &str, pointer: &str, value: &Value) {
+        let samples: Value = serde_json::from_str(SAMPLES).unwrap();
+        let (info, mut log) = (&samples[module]["info"], samples[module]["log"].clone());
+        assert_eq!(compare_with_the_list(module, info, &log), vec![]);
+        let entries = log.as_array_mut().unwrap().iter_mut();
+        let mut entries = entries.filter(|entry| entry["src"] == condition);
+        let field = entries.next().unwrap().pointer_mut(pointer).unwrap();
+        assert_ne!(field, value);
+        *field = value.clone();
+        let problems = compare_with_the_list(module, info, &log);
+        assert!(
+            matches!(
+                problems.as_slice(),
+                [Problem::NotExpected(new), Problem::DidNotOccur(old)]
+                    if new.condition == condition && old.condition == condition
+            ),
+            "{pointer}: {problems:?}"
+        );
+    }
+
+    #[test]
+    fn qa_16_the_items_that_a_log_entry_names_must_be_the_items_of_the_list() {
+        // The log has the absent claims in a sequence that changes in each run.
+        let absent = [
+            "website",
+            "zoneinfo",
+            "birthdate",
+            "gender",
+            "profile",
+            "preferred_username",
+            "given_name",
+            "middle_name",
+            "locale",
+            "nickname",
+            "family_name",
+        ];
+        let more = [absent.as_slice(), &["picture"]].concat();
+        for items in [&more[..], &more[2..], &absent[1..], &[]] {
+            change_fails_the_job(
+                "oidcc-scope-profile",
+                "VerifyScopesReturnedInUserInfoClaims",
+                "/missing_items",
+                &json!(items),
+            );
+        }
+        let keys = "WarnOnUnusableJwksKeys";
+        let detail = json!("uses an unrecognised algorithm (alg 'ML-DSA-44')");
+        let module = "oidcc-userinfo-get";
+        change_fails_the_job(module, keys, "/issues/1/detail", &detail);
+        let signature = "ValidateIdTokenSignature";
+        change_fails_the_job(module, signature, "/alg", &json!("ML-DSA-44"));
+        let (module, page) = (
+            "oidcc-ensure-registered-redirect-uri",
+            "ExpectRedirectUriErrorPage",
+        );
+        change_fails_the_job(module, page, "/matched_regexp", &json!("invalid_request"));
+    }
+
+    #[test]
+    fn qa_16_a_different_cause_of_an_expected_failure_fails_the_job() {
+        change_fails_the_job(
+            "oidcc-userinfo-get",
+            "ValidateIdTokenSignature",
+            "/msg",
+            &json!("Unable to verify id_token signature based on server keys"),
+        );
+        change_fails_the_job(
+            "oidcc-scope-profile",
+            "VerifyScopesReturnedInUserInfoClaims",
+            "/msg",
+            &json!("'scope' not found in authorization endpoint request"),
+        );
     }
 
     fn run(module: &str, deviations: &[Deviation]) -> ModuleRun {
@@ -741,8 +914,8 @@ mod tests {
     fn qa_16_one_entry_of_the_list_permits_only_one_deviation() {
         let module = "a";
         let log = json!([
-            {"src": "Verify", "result": "FAILURE"},
-            {"src": "Verify", "result": "FAILURE"}
+            {"src": "Verify", "result": "FAILURE", "msg": "the cause"},
+            {"src": "Verify", "result": "FAILURE", "msg": "the cause"}
         ]);
         let info = json!({"status": "FINISHED", "result": "FAILED"});
         let run = module_run(module, &info, &log).unwrap();
@@ -767,8 +940,13 @@ mod tests {
                 status: "FINISHED".to_owned(),
                 result: "FAILED".to_owned(),
                 deviations: [
-                    deviation(module, KEYS, "WarnOnUnusableJwksKeys", "WARNING"),
-                    deviation(module, token, "ValidateIdTokenSignature", "FAILURE"),
+                    key_warning(module),
+                    with_cause(
+                        deviation(module, token, "ValidateIdTokenSignature", "FAILURE"),
+                        "The 'id_token' JWS header 'alg' is not a registered JWS signature or MAC \
+                         algorithm, so its signature cannot be verified",
+                        &["ML-DSA-65"],
+                    ),
                 ]
                 .into(),
             }
@@ -779,21 +957,27 @@ mod tests {
     #[test]
     fn qa_16_an_image_that_the_suite_no_longer_needs_is_not_a_deviation() {
         let module = "oidcc-response-type-missing";
-        assert_eq!(
-            recorded(module).deviations,
-            [deviation(module, KEYS, "WarnOnUnusableJwksKeys", "WARNING")]
-        );
+        assert_eq!(recorded(module).deviations, [key_warning(module)]);
     }
 
     #[test]
     fn qa_16_an_entry_of_the_module_itself_has_one_name_in_each_module() {
         let module = "oidcc-scope-address";
-        let skipped = deviation(module, "", MODULE, "SKIPPED");
+        let skipped = with_cause(
+            deviation(module, "", MODULE, "SKIPPED"),
+            "The test was skipped: scopes_supported from the discovery endpoint indicates the \
+             server doesn't support the scopes required for this test; so the test has been skipped",
+            &[],
+        );
         assert!(recorded(module).deviations.contains(&skipped));
         let module = "oidcc-ensure-request-object-with-redirect-uri";
         let stopped = recorded(module);
         assert_eq!(stopped.status, "INTERRUPTED");
-        let failure = deviation(module, "", MODULE, "FAILURE");
+        let failure = with_cause(
+            deviation(module, "", MODULE, "FAILURE"),
+            "Web Runner Exception: WebRunner unexpected url for task: Verify complete",
+            &[],
+        );
         assert!(stopped.deviations.contains(&failure));
     }
 
@@ -802,7 +986,8 @@ mod tests {
         for result in ["SKIPPED", "REVIEW", "WARNING"] {
             let info = json!({"status": "FINISHED", "result": result});
             let run = module_run("a", &info, &json!([])).unwrap();
-            assert_eq!(run.deviations, [deviation("a", "", MODULE, result)]);
+            let no_cause = with_cause(deviation("a", "", MODULE, result), "", &[]);
+            assert_eq!(run.deviations, [no_cause]);
         }
         let info = json!({"status": "FINISHED", "result": "PASSED"});
         assert!(
@@ -821,7 +1006,7 @@ mod tests {
     fn qa_16_each_entry_of_the_list_names_a_record_and_a_reason() {
         let correct = json!({
             "module": "a", "block": "", "condition": "Verify", "result": "FAILURE",
-            "record": "OAP-3", "reason": "a reason"
+            "detail": "the cause", "items": [], "record": "OAP-3", "reason": "a reason"
         });
         let parsed = parse_expected(&json!([correct]).to_string()).unwrap();
         assert_eq!(parsed, [entry(&deviation("a", "", "Verify", "FAILURE"))]);
@@ -830,6 +1015,11 @@ mod tests {
             ("condition", Value::Null),
             ("block", Value::Null),
             ("result", json!("PASSED")),
+            ("detail", Value::Null),
+            ("detail", json!(" ")),
+            ("items", Value::Null),
+            ("items", json!([""])),
+            ("items", json!([1])),
             ("record", json!("a record")),
             ("record", json!("OAP")),
             ("reason", json!(" ")),

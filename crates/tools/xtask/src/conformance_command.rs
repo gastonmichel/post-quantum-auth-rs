@@ -15,7 +15,7 @@ use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
-use xtask::conformance::{self, ModuleRun, PlanInput, Ports, Problem};
+use xtask::conformance::{self, Deviation, ModuleRun, PlanInput, Ports, Problem};
 use xtask::postgres::path_is_safe;
 use xtask::workers::Running;
 
@@ -438,8 +438,9 @@ impl Servers {
             Ok((last || Instant::now() > end).then_some(info))
         })?;
         let log = self.get(&format!("log/{id}"))?;
+        // The results come from the public log. Thus no output can have a secret.
+        let log = conformance::public_log(&log, &self.secrets);
         if let Some(output) = output {
-            let log = conformance::public_log(&log, &self.secrets);
             std::fs::write(output.join(format!("{name}.json")), format!("{log:#}"))
                 .map_err(text)?;
         }
@@ -455,6 +456,16 @@ impl Servers {
             std::fs::write(output.join(file.file_name()), log).map_err(text)?;
         }
         Ok(())
+    }
+}
+
+/// Gives the text and the items of a deviation.
+fn cause(deviation: &Deviation) -> String {
+    let Deviation { detail, items, .. } = deviation;
+    if items.is_empty() {
+        detail.clone()
+    } else {
+        format!("{detail} [{}]", items.join(", "))
     }
 }
 
@@ -474,8 +485,9 @@ fn print_results(runs: &[ModuleRun], problems: &[Problem]) {
         };
         let (module, condition) = (&deviation.module, &deviation.condition);
         eprintln!(
-            "{expected}: {module}: {condition} {}{block}",
-            deviation.result
+            "{expected}: {module}: {condition} {}{block}: {}",
+            deviation.result,
+            cause(deviation)
         );
     }
     for problem in problems {
@@ -489,8 +501,12 @@ fn print_results(runs: &[ModuleRun], problems: &[Problem]) {
                 eprintln!("the log does not agree with the result: {module} has {result}");
             }
             Problem::DidNotOccur(deviation) => eprintln!(
-                "an entry of {EXPECTED} did not occur: {}: {} {} \"{}\"",
-                deviation.module, deviation.condition, deviation.result, deviation.block
+                "an entry of {EXPECTED} did not occur: {}: {} {} \"{}\": {}",
+                deviation.module,
+                deviation.condition,
+                deviation.result,
+                deviation.block,
+                cause(deviation)
             ),
             Problem::NotExpected(_) => {}
         }
@@ -499,12 +515,14 @@ fn print_results(runs: &[ModuleRun], problems: &[Problem]) {
 
 /// Gives the results as JSON. An entry of `not_expected` has the form of the committed list.
 fn report(runs: &[ModuleRun], problems: &[Problem]) -> String {
-    let value = |deviation: &conformance::Deviation| {
+    let value = |deviation: &Deviation| {
         json!({
             "module": deviation.module,
             "block": deviation.block,
             "condition": deviation.condition,
             "result": deviation.result,
+            "detail": deviation.detail,
+            "items": deviation.items,
         })
     };
     let modules = runs

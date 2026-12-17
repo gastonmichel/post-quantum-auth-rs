@@ -32,6 +32,30 @@
         "blockId": "51e8a5",
         "requirements": [
           "RFC7517-1.1"
+        ],
+        "issues": [
+          {
+            "detail": "uses an unsupported key type (kty 'AKP')",
+            "index": 0,
+            "key": {
+              "alg": "ML-DSA-65",
+              "kid": "[removed]",
+              "kty": "AKP",
+              "pub": "[removed]",
+              "use": "sig"
+            }
+          },
+          {
+            "detail": "uses an unrecognised algorithm (alg 'ML-DSA-65')",
+            "index": 0,
+            "key": {
+              "alg": "ML-DSA-65",
+              "kid": "[removed]",
+              "kty": "AKP",
+              "pub": "[removed]",
+              "use": "sig"
+            }
+          }
         ]
       },
       {
@@ -46,7 +70,8 @@
         "src": "ValidateIdTokenSignature",
         "msg": "The 'id_token' JWS header 'alg' is not a registered JWS signature or MAC algorithm, so its signature cannot be verified",
         "result": "FAILURE",
-        "blockId": "cb357a"
+        "blockId": "cb357a",
+        "alg": "ML-DSA-65"
       }
     ]
   },
@@ -83,6 +108,30 @@
         "blockId": "7f1fc5",
         "requirements": [
           "RFC7517-1.1"
+        ],
+        "issues": [
+          {
+            "detail": "uses an unsupported key type (kty 'AKP')",
+            "index": 0,
+            "key": {
+              "alg": "ML-DSA-65",
+              "kid": "[removed]",
+              "kty": "AKP",
+              "pub": "[removed]",
+              "use": "sig"
+            }
+          },
+          {
+            "detail": "uses an unrecognised algorithm (alg 'ML-DSA-65')",
+            "index": 0,
+            "key": {
+              "alg": "ML-DSA-65",
+              "kid": "[removed]",
+              "kty": "AKP",
+              "pub": "[removed]",
+              "use": "sig"
+            }
+          }
         ]
       },
       {
@@ -138,6 +187,30 @@
         "blockId": "2fdfa9",
         "requirements": [
           "RFC7517-1.1"
+        ],
+        "issues": [
+          {
+            "detail": "uses an unsupported key type (kty 'AKP')",
+            "index": 0,
+            "key": {
+              "alg": "ML-DSA-65",
+              "kid": "[removed]",
+              "kty": "AKP",
+              "pub": "[removed]",
+              "use": "sig"
+            }
+          },
+          {
+            "detail": "uses an unrecognised algorithm (alg 'ML-DSA-65')",
+            "index": 0,
+            "key": {
+              "alg": "ML-DSA-65",
+              "kid": "[removed]",
+              "kty": "AKP",
+              "pub": "[removed]",
+              "use": "sig"
+            }
+          }
         ]
       },
       {
@@ -181,6 +254,30 @@
         "blockId": "ddbbd1",
         "requirements": [
           "RFC7517-1.1"
+        ],
+        "issues": [
+          {
+            "detail": "uses an unsupported key type (kty 'AKP')",
+            "index": 0,
+            "key": {
+              "alg": "ML-DSA-65",
+              "kid": "[removed]",
+              "kty": "AKP",
+              "pub": "[removed]",
+              "use": "sig"
+            }
+          },
+          {
+            "detail": "uses an unrecognised algorithm (alg 'ML-DSA-65')",
+            "index": 0,
+            "key": {
+              "alg": "ML-DSA-65",
+              "kid": "[removed]",
+              "kty": "AKP",
+              "pub": "[removed]",
+              "use": "sig"
+            }
+          }
         ]
       },
       {
@@ -217,6 +314,159 @@
         "src": "oidcc-ensure-request-object-with-redirect-uri",
         "msg": "Web Runner Exception: WebRunner unexpected url for task: Verify complete",
         "result": "FAILURE"
+      }
+    ]
+  },
+  "oidcc-scope-profile": {
+    "info": {
+      "status": "FINISHED",
+      "result": "FAILED"
+    },
+    "log": [
+      {
+        "time": 1797518410505,
+        "src": "-START-BLOCK-",
+        "msg": "Validate the JWK set in server JWKS",
+        "blockId": "065b2b",
+        "startBlock": true
+      },
+      {
+        "time": 1797518410523,
+        "src": "WarnOnUnusableJwksKeys",
+        "msg": "The JWK set in server JWKS contains 2 key(s) that the test suite cannot use (e.g. unsupported key type, curve, or algorithm). The key at index 0 uses an unsupported key type (kty 'AKP').",
+        "result": "WARNING",
+        "blockId": "065b2b",
+        "requirements": [
+          "RFC7517-1.1"
+        ],
+        "issues": [
+          {
+            "detail": "uses an unsupported key type (kty 'AKP')",
+            "index": 0,
+            "key": {
+              "alg": "ML-DSA-65",
+              "kid": "[removed]",
+              "kty": "AKP",
+              "pub": "[removed]",
+              "use": "sig"
+            }
+          },
+          {
+            "detail": "uses an unrecognised algorithm (alg 'ML-DSA-65')",
+            "index": 0,
+            "key": {
+              "alg": "ML-DSA-65",
+              "kid": "[removed]",
+              "kty": "AKP",
+              "pub": "[removed]",
+              "use": "sig"
+            }
+          }
+        ]
+      },
+      {
+        "time": 1797518415964,
+        "src": "-START-BLOCK-",
+        "msg": "Verify authorization endpoint response",
+        "blockId": "abc842",
+        "startBlock": true
+      },
+      {
+        "time": 1797518416222,
+        "src": "ValidateIdTokenSignature",
+        "msg": "The 'id_token' JWS header 'alg' is not a registered JWS signature or MAC algorithm, so its signature cannot be verified",
+        "result": "FAILURE",
+        "blockId": "abc842",
+        "alg": "ML-DSA-65"
+      },
+      {
+        "time": 1797518416402,
+        "src": "VerifyScopesReturnedInUserInfoClaims",
+        "msg": "'claims' in userinfo doesn't contain all scope items of scope in authorization request(corresponds to scope standard claims)",
+        "result": "WARNING",
+        "requirements": [
+          "OIDCC-5.4"
+        ],
+        "missing_items": [
+          "website",
+          "zoneinfo",
+          "birthdate",
+          "gender",
+          "profile",
+          "preferred_username",
+          "given_name",
+          "middle_name",
+          "locale",
+          "nickname",
+          "family_name"
+        ]
+      }
+    ]
+  },
+  "oidcc-ensure-registered-redirect-uri": {
+    "info": {
+      "status": "FINISHED",
+      "result": "REVIEW"
+    },
+    "log": [
+      {
+        "time": 1797518563287,
+        "src": "-START-BLOCK-",
+        "msg": "Validate the JWK set in server JWKS",
+        "blockId": "9b9c0b",
+        "startBlock": true
+      },
+      {
+        "time": 1797518563291,
+        "src": "WarnOnUnusableJwksKeys",
+        "msg": "The JWK set in server JWKS contains 2 key(s) that the test suite cannot use (e.g. unsupported key type, curve, or algorithm). The key at index 0 uses an unsupported key type (kty 'AKP').",
+        "result": "WARNING",
+        "blockId": "9b9c0b",
+        "requirements": [
+          "RFC7517-1.1"
+        ],
+        "issues": [
+          {
+            "detail": "uses an unsupported key type (kty 'AKP')",
+            "index": 0,
+            "key": {
+              "alg": "ML-DSA-65",
+              "kid": "[removed]",
+              "kty": "AKP",
+              "pub": "[removed]",
+              "use": "sig"
+            }
+          },
+          {
+            "detail": "uses an unrecognised algorithm (alg 'ML-DSA-65')",
+            "index": 0,
+            "key": {
+              "alg": "ML-DSA-65",
+              "kid": "[removed]",
+              "kty": "AKP",
+              "pub": "[removed]",
+              "use": "sig"
+            }
+          }
+        ]
+      },
+      {
+        "time": 1797518563305,
+        "src": "-START-BLOCK-",
+        "msg": "Make request to authorization endpoint",
+        "blockId": "02ef2e",
+        "startBlock": true
+      },
+      {
+        "time": 1797518563313,
+        "src": "ExpectRedirectUriErrorPage",
+        "msg": "Show redirect URI error page",
+        "result": "REVIEW",
+        "blockId": "02ef2e",
+        "requirements": [
+          "OIDCC-3.1.2.1"
+        ],
+        "matched_regexp": "invalid_redirect_uri"
       }
     ]
   }
