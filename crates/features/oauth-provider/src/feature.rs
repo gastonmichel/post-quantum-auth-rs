@@ -12,7 +12,7 @@ use pqauth_tokens::KEY_SET_LIFETIME;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::api::REVOKE_USER_GRANTS;
+use crate::api::{DECLARE_RESOURCE, REVOKE_USER_GRANTS};
 use crate::config::OAuthProviderConfig;
 use crate::store::OAuthProviderStore;
 use crate::support::internal;
@@ -20,9 +20,10 @@ use crate::types::{
     AuthorizeInput, ChangeClientInput, ChangeResourceInput, ClientList, ClientOutput, ConsentList,
     CreateClientInput, CreateResourceInput, CreatedClient, DecisionInput, EndSessionInput, IdInput,
     InteractionOutput, ListInput, LogoutOutput, LogoutRequestOutput, OAuthIntrospectionOutput,
-    OAuthMetadataInput, OAuthMetadataOutput, OAuthRevocationOutput, OAuthTokenInput,
-    OAuthTokenOutput, OAuthTokenReference, OAuthUserInfoInput, OAuthUserInfoOutput, RequestOutput,
-    ResourceList, ResourceOutput, RotatedSecret,
+    OAuthMetadataInput, OAuthMetadataOutput, OAuthResourceMetadataInput,
+    OAuthResourceMetadataOutput, OAuthRevocationOutput, OAuthTokenInput, OAuthTokenOutput,
+    OAuthTokenReference, OAuthUserInfoInput, OAuthUserInfoOutput, RequestOutput, ResourceList,
+    ResourceOutput, RotatedSecret,
 };
 
 /// The store and the configuration of the feature.
@@ -111,6 +112,15 @@ operation! {
     /// The operation of `GET /.well-known/oauth-authorization-server/{issuer}`, at the root of the
     /// host.
     RootServerMetadata = "oauth_provider.root_server_metadata": OAuthMetadataInput => OAuthMetadataOutput
+}
+operation! {
+    /// The operation of `GET /.well-known/oauth-protected-resource`, at the root of the host.
+    ResourceMetadata = "oauth_provider.resource_metadata": () => OAuthResourceMetadataOutput
+}
+operation! {
+    /// The operation of `GET /.well-known/oauth-protected-resource/{resource}`, at the root of the
+    /// host.
+    PathResourceMetadata = "oauth_provider.path_resource_metadata": OAuthResourceMetadataInput => OAuthResourceMetadataOutput
 }
 operation! {
     /// The operation of `GET /v1/oauth/requests/{id}`.
@@ -296,7 +306,7 @@ const CHANGE: &[ErrorCode] = &[
     ErrorCode::Unavailable,
 ];
 
-static ROUTES: [Route; 30] = [
+static ROUTES: [Route; 32] = [
     authorize_route(
         Method::Get,
         "/oauth2/authorize",
@@ -471,6 +481,36 @@ static ROUTES: [Route; 30] = [
             || {
                 OperationDoc::of::<RootServerMetadata>(
                     "Gives the metadata at the location of RFC 8414 for an issuer with a path. The application sends this path at the root of the host to the server.",
+                    &[ErrorCode::NotFound, ErrorCode::Unavailable],
+                )
+            },
+        )
+    },
+    Route {
+        requires: Requirement::Anonymous,
+        ..route(
+            Method::Get,
+            "/.well-known/oauth-protected-resource",
+            ResourceMetadata::ID,
+            InputSource::None,
+            || {
+                OperationDoc::of::<ResourceMetadata>(
+                    "Gives the metadata of the OAuth resource at the root of the host of the server (RFC 9728).",
+                    &[ErrorCode::NotFound, ErrorCode::Unavailable],
+                )
+            },
+        )
+    },
+    Route {
+        requires: Requirement::Anonymous,
+        ..route(
+            Method::Get,
+            "/.well-known/oauth-protected-resource/{*resource}",
+            PathResourceMetadata::ID,
+            InputSource::Path,
+            || {
+                OperationDoc::of::<PathResourceMetadata>(
+                    "Gives the metadata of an OAuth resource with a path on the host of the server (RFC 9728). The application sends this path at the root of the host to the server.",
                     &[ErrorCode::NotFound, ErrorCode::Unavailable],
                 )
             },
@@ -827,6 +867,14 @@ impl OAuthProviderFeature {
                 let input: OAuthMetadataInput = decode(input)?;
                 return cached(&service.root_metadata(cx, &input.issuer).await?);
             }
+            ResourceMetadata::ID => {
+                return Ok(cached_text(service.resource_metadata(cx, None).await?));
+            }
+            PathResourceMetadata::ID => {
+                let input: OAuthResourceMetadataInput = decode(input)?;
+                let path = Some(input.resource.as_str());
+                return Ok(cached_text(service.resource_metadata(cx, path).await?));
+            }
             GetRequest::ID => {
                 let input: IdInput = decode(input)?;
                 return reply(&service.request_details(cx, &input.id).await?);
@@ -843,6 +891,9 @@ impl OAuthProviderFeature {
             DeleteConsent::ID => return reply(&service.delete_consent(cx, &decode(input)?).await?),
             REVOKE_USER_GRANTS => {
                 return reply(&service.revoke_user_grants(cx, &decode(input)?).await?);
+            }
+            DECLARE_RESOURCE => {
+                return reply(&service.declare_resource(cx, decode(input)?).await?);
             }
             _ => {}
         }
@@ -883,6 +934,17 @@ fn cached(value: &impl Serialize) -> Result<RawReply, AuthError> {
     let mut reply = reply(value)?;
     reply.effects.cache_for = Some(KEY_SET_LIFETIME);
     Ok(reply)
+}
+
+/// Makes the same reply as [`cached`] for a JSON text (OAP-15).
+fn cached_text(body: String) -> RawReply {
+    RawReply {
+        body: body.into_bytes(),
+        effects: Effects {
+            cache_for: Some(KEY_SET_LIFETIME),
+            ..Effects::default()
+        },
+    }
 }
 
 fn reply(value: &impl Serialize) -> Result<RawReply, AuthError> {

@@ -882,6 +882,7 @@ mod tests {
             "Bearer \ta",
             "Bearer,a",
             "Bearer=a",
+            "Bearer/a",
             "Bearer a=b",
             "Bearer =",
             "Bearer \"a\"",

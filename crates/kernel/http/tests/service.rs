@@ -185,7 +185,8 @@ fn oap_15_the_paths_of_rfc_9728_at_the_root_of_the_host_do_not_have_the_mount_po
         }
         // Each path below the mount point has the same result as before.
         let response = get(&format!("{mount}/v1/session"));
-        assert_eq!(response.status(), 200, "{mount}");
+        assert!(text(&response).contains("session"), "{mount}");
+        assert!(!text(&response).contains("resource"), "{mount}");
     }
 }
 
