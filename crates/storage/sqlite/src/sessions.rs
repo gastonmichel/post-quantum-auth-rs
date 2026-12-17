@@ -249,14 +249,7 @@ impl SessionStore for SqliteStore {
         user: UserId,
         session: SessionId,
     ) -> BoxFuture<'_, Result<bool, StoreError>> {
-        Box::pin(async move {
-            let result =
-                sqlx::query_file!("sql/kernel/session_delete.sql", text(user), text(session))
-                    .execute(&self.pool)
-                    .await
-                    .map_err(|e| store_error(&e))?;
-            Ok(result.rows_affected() > 0)
-        })
+        Box::pin(delete_session(&self.pool, user, session))
     }
 
     fn delete_sessions(
@@ -266,6 +259,20 @@ impl SessionStore for SqliteStore {
     ) -> BoxFuture<'_, Result<Vec<SessionId>, StoreError>> {
         Box::pin(delete_user_sessions(&self.pool, user, except))
     }
+}
+
+/// Deletes one session of `user`, in the executor of the caller (SES-6, OAP-14, STO-14). Gives
+/// `false` if the user does not have the session.
+pub(crate) async fn delete_session<'e>(
+    executor: impl SqliteExecutor<'e>,
+    user: UserId,
+    session: SessionId,
+) -> Result<bool, StoreError> {
+    let result = sqlx::query_file!("sql/kernel/session_delete.sql", text(user), text(session))
+        .execute(executor)
+        .await
+        .map_err(|e| store_error(&e))?;
+    Ok(result.rows_affected() > 0)
 }
 
 /// Deletes each session of `user` but `except`, in the executor of the caller (SES-6,

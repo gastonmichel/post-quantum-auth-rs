@@ -9,7 +9,3 @@
 
 # The other endpoints of the OAuth provider (OAP-5, OAP-7, OAP-9, OAP-12).
 GET /.well-known/oauth-protected-resource not yet implemented: issue 43
-GET /oauth2/end-session not yet implemented: issue 43
-POST /oauth2/end-session not yet implemented: issue 43
-GET /v1/oauth/logout-requests/{id} not yet implemented: issue 43
-POST /v1/oauth/logout-requests/{id}/confirm not yet implemented: issue 43

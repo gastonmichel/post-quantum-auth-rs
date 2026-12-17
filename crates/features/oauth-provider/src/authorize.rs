@@ -17,6 +17,7 @@ use pqauth_tokens::SignToken as _;
 use pqauth_types::{ChallengeId, OAuthClientId, Timestamp};
 
 use crate::feature::Service;
+use crate::hint;
 use crate::resources::PROVIDER_SCOPES;
 use crate::store::{AuthorizationRequest, RequestPrompt, StoredClient, StoredResource};
 use crate::support::{after, internal, new_id, new_token, now};
@@ -29,11 +30,11 @@ const REQUEST_LIFE: Duration = Duration::from_mins(30);
 const MAX_VALUE_LEN: usize = 1_024;
 
 /// The error code of a redirect (RFC 6749, RFC 8707, `OpenID` Connect Core).
-type Code = &'static str;
+pub(crate) type Code = &'static str;
 
-const INVALID_REQUEST: Code = "invalid_request";
+pub(crate) const INVALID_REQUEST: Code = "invalid_request";
 const INVALID_TARGET: Code = "invalid_target";
-const SERVER_ERROR: Code = "server_error";
+pub(crate) const SERVER_ERROR: Code = "server_error";
 
 /// The client of a request with its redirect URI. The client registered the URI.
 struct Target {
@@ -50,13 +51,14 @@ impl Service {
         input: &AuthorizeInput,
     ) -> Result<Effects, AuthError> {
         let mut effects = Effects::default();
+        let page = &self.config.authorization_page;
         let redirect = match self.target(cx.auth(), input).await {
             // No redirect goes to a URI that the client did not register.
-            Err(code) => self.page(cx.auth(), "error", code)?,
+            Err(code) => Self::page(cx.auth(), page, "error", code)?,
             Ok(target) => match self.store_request(cx, &target, input).await {
                 Ok((id, cookie)) => {
                     effects.client_state.push(cookie);
-                    self.page(cx.auth(), "request_id", &id.to_string())?
+                    Self::page(cx.auth(), page, "request_id", &id.to_string())?
                 }
                 Err(code) => {
                     let state = state(input).ok().flatten();
@@ -69,10 +71,14 @@ impl Service {
         Ok(effects)
     }
 
-    /// Makes the redirect to the authorization page with one parameter.
-    fn page(&self, auth: &Auth, name: &str, value: &str) -> Result<RedirectTarget, AuthError> {
+    /// Makes the redirect to a page of the application with one parameter.
+    pub(crate) fn page(
+        auth: &Auth,
+        page: &str,
+        name: &str,
+        value: &str,
+    ) -> Result<RedirectTarget, AuthError> {
         let policy = RedirectPolicy::new(auth.base_url().clone(), TrustedOrigins::default());
-        let page = &self.config.authorization_page;
         let url = format!("{page}?{}", encode_form([(name, value)]));
         policy.validate(&url).map_err(|_| internal())
     }
@@ -127,6 +133,16 @@ impl Service {
         let code_challenge = code_challenge(input)?;
         let prompt = prompt(single(input.prompt.as_ref())?)?;
         let max_age = max_age(single(input.max_age.as_ref())?)?;
+        let hint = match single(input.id_token_hint.as_ref())? {
+            Some(token) => Some(hint::verify(cx.auth(), token).await?),
+            None => None,
+        };
+        if hint
+            .as_ref()
+            .is_some_and(|hint| hint.client_id != client.id)
+        {
+            return Err(INVALID_REQUEST);
+        }
         let scope = single(input.scope.as_ref())?;
         let resource = self
             .requested_resource(target, input.resource.as_ref())
@@ -145,20 +161,19 @@ impl Service {
             nonce: nonce.map(str::to_owned),
             prompt,
             max_age,
+            hint_subject: hint.map(|hint| hint.subject),
             binding_digest: token::digest(&binding),
         };
-        let challenge = now(auth).and_then(|now| challenge(auth, now));
+        let challenge = now(auth).and_then(|now| {
+            let purpose = ChallengePurpose::OAuthAuthorizationRequest;
+            challenge(auth, purpose, now)
+        });
         let challenge = challenge.map_err(|_| SERVER_ERROR)?;
         let written = self
             .store
             .create_authorization_request(&challenge, &request);
         written.await.map_err(|_| SERVER_ERROR)?;
-        let cookie = ClientState {
-            name: OAUTH_AUTHORIZE_COOKIE,
-            value: Some(binding.expose_secret().to_owned()),
-            max_age: REQUEST_LIFE,
-        };
-        Ok((challenge.id, cookie))
+        Ok((challenge.id, browser_cookie(&binding)))
     }
 
     /// Finds the resource of the request. `None` is the issuer (OAP-11).
@@ -220,8 +235,17 @@ pub(crate) fn client_redirect(
 ) -> Result<RedirectTarget, AuthError> {
     let state = state.map(|state| ("state", state));
     let last = state.into_iter().chain([("iss", issuer)]);
-    let added = encode_form(fields.iter().copied().chain(last));
+    add_query(redirect_uri, fields.iter().copied().chain(last))
+}
+
+/// Adds `fields` to the query of a registered URI. Its own query stays.
+pub(crate) fn add_query<'a>(
+    redirect_uri: &str,
+    fields: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Result<RedirectTarget, AuthError> {
+    let added = encode_form(fields);
     let separator = match redirect_uri.split_once('?') {
+        _ if added.is_empty() => "",
         None => "?",
         Some((_, query)) if query.is_empty() || query.ends_with('&') => "",
         Some(_) => "&",
@@ -241,7 +265,7 @@ pub(crate) fn single(param: Option<&Param>) -> Result<Option<&str>, Code> {
 
 /// Examines a value that goes back to the client: a maximum of 1,024 bytes of visible ASCII and
 /// spaces (RFC 6749, appendix A.5).
-fn client_value(param: Option<&Param>) -> Result<Option<&str>, Code> {
+pub(crate) fn client_value(param: Option<&Param>) -> Result<Option<&str>, Code> {
     let value = single(param)?;
     let permitted = |value: &str| {
         value.len() <= MAX_VALUE_LEN && value.bytes().all(|byte| matches!(byte, b' '..=b'~'))
@@ -322,17 +346,31 @@ fn scopes(
 
 /// Gives the value of the cookie, or a new value if the browser sent no valid one (OAP-7). Thus
 /// two tabs of one browser can each complete a request.
-fn binding(cx: &Cx<'_>) -> Result<SecretToken, AuthError> {
+pub(crate) fn binding(cx: &Cx<'_>) -> Result<SecretToken, AuthError> {
     let sent = cx.caller().oauth_authorize.as_ref();
     let sent =
         sent.and_then(|text| SecretToken::parse(TokenKind::OneTime, text.expose_secret()).ok());
     sent.map_or_else(|| new_token(cx.auth()), Ok)
 }
 
-fn challenge(auth: &Auth, now: Timestamp) -> Result<Challenge, AuthError> {
+/// Makes the cookie that binds a request to the browser (OAP-7).
+pub(crate) fn browser_cookie(binding: &SecretToken) -> ClientState {
+    ClientState {
+        name: OAUTH_AUTHORIZE_COOKIE,
+        value: Some(binding.expose_secret().to_owned()),
+        max_age: REQUEST_LIFE,
+    }
+}
+
+/// Makes the challenge of an authorization request or of a logout request.
+pub(crate) fn challenge(
+    auth: &Auth,
+    purpose: ChallengePurpose,
+    now: Timestamp,
+) -> Result<Challenge, AuthError> {
     Ok(Challenge {
         id: new_id(auth, now, ChallengeId::new)?,
-        purpose: ChallengePurpose::OAuthAuthorizationRequest,
+        purpose,
         user_id: None,
         secret_digest: None,
         attempts: 0,

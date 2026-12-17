@@ -28,6 +28,7 @@ export type AuthorizeInput = {
   client_id?: string | null;
   code_challenge?: string | null;
   code_challenge_method?: string | null;
+  id_token_hint?: string | null;
   max_age?: string | null;
   nonce?: string | null;
   prompt?: string | null;
@@ -231,6 +232,13 @@ export type DeviceSummary = {
   skip_second_factor_until?: string | null;
 };
 
+export type EndSessionInput = {
+  client_id?: string | null;
+  id_token_hint?: string | null;
+  post_logout_redirect_uri?: string | null;
+  state?: string | null;
+};
+
 export type EnrollmentOutput = {
   recovery_codes: Array<string>;
   session: SessionView;
@@ -299,6 +307,17 @@ export type KeySetOutput = {
   keys: Array<PublicKey>;
 };
 
+export type LogoutOutput = {
+  redirect_to?: string | null;
+  session_ended: boolean;
+};
+
+export type LogoutRequestOutput = {
+  client_name?: string | null;
+  ends_session: boolean;
+  redirect_host?: string | null;
+};
+
 export type MemberCount = {
   count: number;
 };
@@ -334,6 +353,7 @@ export type OAuthMetadataOutput = {
   claims_parameter_supported: boolean;
   claims_supported: Array<string>;
   code_challenge_methods_supported: Array<string>;
+  end_session_endpoint: string;
   grant_types_supported: Array<string>;
   id_token_signing_alg_values_supported: Array<string>;
   introspection_endpoint: string;
@@ -2091,6 +2111,26 @@ const oauthProviderChangeResource: Operation<OauthProviderChangeResourceCode> = 
   changesSession: false,
 };
 
+export type OauthProviderConfirmLogoutRequestInput = {
+  id: string;
+};
+
+export type OauthProviderConfirmLogoutRequestOutput = LogoutOutput;
+
+export type OauthProviderConfirmLogoutRequestCode = "internal" | "malformed_request" | "not_found" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "unavailable" | "validation_failed";
+
+const oauthProviderConfirmLogoutRequest: Operation<OauthProviderConfirmLogoutRequestCode> = {
+  id: "oauth_provider.confirm_logout_request",
+  method: "POST",
+  path: "/v1/oauth/logout-requests/{id}/confirm",
+  query: [],
+  body: [],
+  answer: "json",
+  codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: true,
+};
+
 export type OauthProviderContinueRequestInput = {
   id: string;
 };
@@ -2262,6 +2302,26 @@ const oauthProviderGetClient: Operation<OauthProviderGetClientCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
+};
+
+export type OauthProviderGetLogoutRequestInput = {
+  id: string;
+};
+
+export type OauthProviderGetLogoutRequestOutput = LogoutRequestOutput;
+
+export type OauthProviderGetLogoutRequestCode = "internal" | "malformed_request" | "not_found" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "unavailable" | "validation_failed";
+
+const oauthProviderGetLogoutRequest: Operation<OauthProviderGetLogoutRequestCode> = {
+  id: "oauth_provider.get_logout_request",
+  method: "GET",
+  path: "/v1/oauth/logout-requests/{id}",
+  query: [],
+  body: null,
+  answer: "json",
+  codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unavailable", "validation_failed"],
   issuesSession: false,
   changesSession: false,
 };
@@ -3597,6 +3657,12 @@ export interface Operations {
      */
     changeResource(input: OauthProviderChangeResourceInput, options?: CallOptions): Promise<Result<OauthProviderChangeResourceOutput, OauthProviderChangeResourceCode>>;
     /**
+     * Confirms a logout request. It ends the session of the browser if the request has no hint, or if the hint names this session.
+     *
+     * `POST /v1/oauth/logout-requests/{id}/confirm`
+     */
+    confirmLogoutRequest(input: OauthProviderConfirmLogoutRequestInput, options?: CallOptions): Promise<Result<OauthProviderConfirmLogoutRequestOutput, OauthProviderConfirmLogoutRequestCode>>;
+    /**
      * Gives the next step of an authorization request: sign_in_required, consent_required or redirect.
      *
      * `POST /v1/oauth/requests/{id}/continue`
@@ -3644,6 +3710,12 @@ export interface Operations {
      * `GET /v1/oauth/clients/{id}`
      */
     getClient(input: OauthProviderGetClientInput, options?: CallOptions): Promise<Result<OauthProviderGetClientOutput, OauthProviderGetClientCode>>;
+    /**
+     * Gives the details of a logout request. The browser must have the cookie of the request.
+     *
+     * `GET /v1/oauth/logout-requests/{id}`
+     */
+    getLogoutRequest(input: OauthProviderGetLogoutRequestInput, options?: CallOptions): Promise<Result<OauthProviderGetLogoutRequestOutput, OauthProviderGetLogoutRequestCode>>;
     /**
      * Gives the details of an authorization request. The browser must have the cookie of the request.
      *
@@ -4010,6 +4082,7 @@ export function operations(send: Send): Operations {
     oauthProvider: {
       changeClient: (input, options) => send<OauthProviderChangeClientOutput, OauthProviderChangeClientCode>(oauthProviderChangeClient, input, options),
       changeResource: (input, options) => send<OauthProviderChangeResourceOutput, OauthProviderChangeResourceCode>(oauthProviderChangeResource, input, options),
+      confirmLogoutRequest: (input, options) => send<OauthProviderConfirmLogoutRequestOutput, OauthProviderConfirmLogoutRequestCode>(oauthProviderConfirmLogoutRequest, input, options),
       continueRequest: (input, options) => send<OauthProviderContinueRequestOutput, OauthProviderContinueRequestCode>(oauthProviderContinueRequest, input, options),
       createClient: (input, options) => send<OauthProviderCreateClientOutput, OauthProviderCreateClientCode>(oauthProviderCreateClient, input, options),
       createResource: (input, options) => send<OauthProviderCreateResourceOutput, OauthProviderCreateResourceCode>(oauthProviderCreateResource, input, options),
@@ -4018,6 +4091,7 @@ export function operations(send: Send): Operations {
       deleteConsent: (input, options) => send<OauthProviderDeleteConsentOutput, OauthProviderDeleteConsentCode>(oauthProviderDeleteConsent, input, options),
       deleteResource: (input, options) => send<OauthProviderDeleteResourceOutput, OauthProviderDeleteResourceCode>(oauthProviderDeleteResource, input, options),
       getClient: (input, options) => send<OauthProviderGetClientOutput, OauthProviderGetClientCode>(oauthProviderGetClient, input, options),
+      getLogoutRequest: (input, options) => send<OauthProviderGetLogoutRequestOutput, OauthProviderGetLogoutRequestCode>(oauthProviderGetLogoutRequest, input, options),
       getRequest: (input, options) => send<OauthProviderGetRequestOutput, OauthProviderGetRequestCode>(oauthProviderGetRequest, input, options),
       getResource: (input, options) => send<OauthProviderGetResourceOutput, OauthProviderGetResourceCode>(oauthProviderGetResource, input, options),
       listClients: (input, options) => send<OauthProviderListClientsOutput, OauthProviderListClientsCode>(oauthProviderListClients, input, options),

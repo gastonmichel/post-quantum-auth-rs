@@ -8,12 +8,14 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_oauth_provider::store::{
     Approval, Approved, AuthorizationCode, AuthorizationRequest, Exchange, ListedConsent,
-    LiveAccessToken, NewAccessToken, OAuthProviderStore, Refresh, StoredClient, StoredConsent,
-    StoredGrant, StoredRefreshToken, StoredResource, UserProfile, Written,
+    LiveAccessToken, LogoutConfirmed, LogoutRequest, NewAccessToken, OAuthProviderStore, Refresh,
+    StoredClient, StoredConsent, StoredGrant, StoredRefreshToken, StoredResource, UserProfile,
+    Written,
 };
 use pqauth_testkit::MemoryStore;
 use pqauth_types::{
-    ChallengeId, OAuthClientId, OAuthConsentId, OAuthGrantId, OAuthResourceId, Timestamp, UserId,
+    ChallengeId, OAuthClientId, OAuthConsentId, OAuthGrantId, OAuthResourceId, SessionId,
+    Timestamp, UserId,
 };
 
 type Change = Box<dyn FnMut(&MemoryStore) + Send>;
@@ -265,5 +267,29 @@ impl OAuthProviderStore for Racing {
 
     fn count_successor_key_version(&self, version: u32, used_after: Timestamp) -> Stored<'_, u64> {
         self.store.count_successor_key_version(version, used_after)
+    }
+
+    fn create_logout_request<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        request: &'a LogoutRequest,
+    ) -> Stored<'a, ()> {
+        self.write(|store| store.create_logout_request(challenge, request))
+    }
+
+    fn find_logout_request(
+        &self,
+        id: ChallengeId,
+    ) -> Stored<'_, Option<(Challenge, LogoutRequest)>> {
+        self.store.find_logout_request(id)
+    }
+
+    fn confirm_logout_request(
+        &self,
+        id: ChallengeId,
+        session: Option<(UserId, SessionId)>,
+        now: Timestamp,
+    ) -> Stored<'_, LogoutConfirmed> {
+        self.write(|store| store.confirm_logout_request(id, session, now))
     }
 }

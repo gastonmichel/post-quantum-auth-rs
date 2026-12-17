@@ -9,11 +9,13 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_oauth_provider::store::{
     Approval, Approved, AuthorizationCode, AuthorizationRequest, Exchange, Grants, ListedConsent,
-    LiveAccessToken, NewAccessToken, OAuthProviderStore, Refresh, StoredClient, StoredConsent,
-    StoredGrant, StoredRefreshToken, StoredResource, TokenFormat, UserProfile, Written,
+    LiveAccessToken, LogoutConfirmed, LogoutRequest, NewAccessToken, OAuthProviderStore, Refresh,
+    StoredClient, StoredConsent, StoredGrant, StoredRefreshToken, StoredResource, TokenFormat,
+    UserProfile, Written,
 };
 use pqauth_types::{
-    ChallengeId, OAuthClientId, OAuthConsentId, OAuthGrantId, OAuthResourceId, Timestamp, UserId,
+    ChallengeId, OAuthClientId, OAuthConsentId, OAuthGrantId, OAuthResourceId, SessionId,
+    Timestamp, UserId,
 };
 use sqlx::types::Uuid;
 use sqlx::{PgConnection, PgExecutor};
@@ -22,7 +24,7 @@ use time::OffsetDateTime;
 use crate::convert::{count, id, time as time_value, timestamp, uuid};
 use crate::error::store_error;
 use crate::store::PgStore;
-use crate::{oauth_authorization, oauth_token};
+use crate::{oauth_authorization, oauth_logout, oauth_token};
 
 /// The value of `kind` for a redirect URI.
 const REDIRECT: &str = "redirect";
@@ -688,5 +690,29 @@ impl OAuthProviderStore for PgStore {
         Box::pin(oauth_token::count_successor_key_version(
             self, version, used_after,
         ))
+    }
+
+    fn create_logout_request<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        request: &'a LogoutRequest,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(oauth_logout::create(self, challenge, request))
+    }
+
+    fn find_logout_request(
+        &self,
+        id: ChallengeId,
+    ) -> BoxFuture<'_, Result<Option<(Challenge, LogoutRequest)>, StoreError>> {
+        Box::pin(oauth_logout::find(self, id))
+    }
+
+    fn confirm_logout_request(
+        &self,
+        id: ChallengeId,
+        session: Option<(UserId, SessionId)>,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<LogoutConfirmed, StoreError>> {
+        Box::pin(oauth_logout::confirm(self, id, session, now))
     }
 }

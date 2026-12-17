@@ -14,7 +14,7 @@ use pqauth_core::session::SessionStore as _;
 use pqauth_oauth_provider::store::{OAuthProviderStore as _, RequestPrompt};
 use pqauth_oauth_provider::{OAuthProviderConfig, OAuthProviderFeature};
 use pqauth_testkit::{TestPorts, now_or_never};
-use pqauth_tokens::{TokensConfig, TokensFeature};
+use pqauth_tokens::{SignToken as _, TokensConfig, TokensFeature};
 use pqauth_types::ChallengeId;
 use serde_json::{Value, json};
 use world::flow::{API, CALLBACK, Client, PAGE, Params, Redirect, STATE, Visitor, pairs, pkce};
@@ -568,6 +568,57 @@ fn oap_7_a_failure_of_the_server_is_also_a_redirect() {
     world.racing.fail_reads();
     let answer = visitor.authorize(&world, &Params::new(&client));
     assert_page_error(&answer, "server_error", "the client is not known");
+}
+
+/// Signs an ID token for the audience `client`.
+fn id_token(world: &World, client: &str) -> String {
+    let claims = json!({"aud": client, "sub": "u-1"});
+    let claims = claims.as_object().unwrap().clone();
+    let life = core::time::Duration::from_mins(10);
+    let signed = now_or_never(world.auth.sign_token("JWT", life, claims));
+    signed.unwrap().unwrap().expose_secret().clone()
+}
+
+#[test]
+fn oap_14_the_request_keeps_the_subject_of_the_hint() {
+    let world = World::new();
+    let client = world.client();
+    let visitor = Visitor::new();
+    let token = id_token(&world, &client.id);
+    let params = Params::new(&client).add("id_token_hint", &token);
+    for answer in [
+        visitor.authorize(&world, &params),
+        visitor.authorize_form(&world, &params),
+    ] {
+        let (_, request) = stored(&world, &answer.request());
+        assert_eq!(request.hint_subject.as_deref(), Some("u-1"));
+    }
+    let empty = Params::new(&client).add("id_token_hint", "");
+    let (_, request) = stored(&world, &visitor.start(&world, &empty));
+    assert_eq!(request.hint_subject, None);
+}
+
+#[test]
+fn oap_14_an_incorrect_hint_gives_invalid_request_to_the_client() {
+    let world = World::new();
+    let client = world.client();
+    let (_, other) = client.admin.client(&world, &world::confidential());
+    let other = other["client"]["client_id"].as_str().unwrap();
+    let token = id_token(&world, &client.id);
+    let visitor = Visitor::new();
+    let params = |hint: &str| Params::new(&client).add("id_token_hint", hint);
+    for (name, params) in [
+        ("no token", params("x")),
+        ("no signature", params(token.rsplit_once('.').unwrap().0)),
+        ("a different client", params(&id_token(&world, other))),
+        ("two hints", params(&token).add("id_token_hint", &token)),
+    ] {
+        let answer = visitor.authorize(&world, &params);
+        assert_client_error(&answer, "invalid_request", name);
+        let answer = visitor.authorize_form(&world, &params);
+        assert_client_error(&answer, "invalid_request", name);
+    }
+    assert!(visitor.cookie.borrow().is_none());
 }
 
 fn problems(page: &str) -> Vec<ConfigProblem> {

@@ -99,6 +99,7 @@ pub fn purpose_from_text(text: &str) -> Result<ChallengePurpose, StoreError> {
         ChallengePurpose::StepUp,
         ChallengePurpose::OAuthAuthorizationRequest,
         ChallengePurpose::OAuthAuthorizationCode,
+        ChallengePurpose::OAuthLogoutRequest,
     ]
     .into_iter()
     .find(|purpose| purpose.as_str() == text)
@@ -290,6 +291,13 @@ mod tests {
         assert_eq!(code.as_str(), "oauth_authorization_code");
         assert_eq!(purpose_from_text(request.as_str()), Ok(request));
         assert_eq!(purpose_from_text(code.as_str()), Ok(code));
+    }
+
+    #[test]
+    fn oap_14_the_purpose_of_a_logout_request_reads_back_from_its_text() {
+        let purpose = ChallengePurpose::OAuthLogoutRequest;
+        assert_eq!(purpose.as_str(), "oauth_logout_request");
+        assert_eq!(purpose_from_text("oauth_logout_request"), Ok(purpose));
     }
 
     #[test]

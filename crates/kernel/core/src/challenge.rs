@@ -40,6 +40,8 @@ pub enum ChallengePurpose {
     OAuthAuthorizationRequest,
     /// An authorization code of the OAuth provider that waits for its exchange (OAP-7).
     OAuthAuthorizationCode,
+    /// A logout request of a client of the OAuth provider that waits for the user (OAP-14).
+    OAuthLogoutRequest,
 }
 
 impl ChallengePurpose {
@@ -59,6 +61,7 @@ impl ChallengePurpose {
             Self::StepUp => "step_up",
             Self::OAuthAuthorizationRequest => "oauth_authorization_request",
             Self::OAuthAuthorizationCode => "oauth_authorization_code",
+            Self::OAuthLogoutRequest => "oauth_logout_request",
         }
     }
 }

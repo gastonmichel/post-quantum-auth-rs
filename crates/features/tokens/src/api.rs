@@ -28,6 +28,9 @@ pub(crate) const REGISTER: OperationId = OperationId::new("tokens.register_key")
 /// The operation behind [`SignToken::issuer`].
 pub(crate) const ISSUER: OperationId = OperationId::new("tokens.issuer");
 
+/// The operation behind [`SignToken::each_key`].
+pub(crate) const EACH_KEY: OperationId = OperationId::new("tokens.each_key");
+
 /// Gives the tokens functions of an [`Auth`] value (TOK-1).
 pub trait AuthTokens {
     /// Gives the server-side functions of the tokens feature.
@@ -194,6 +197,16 @@ pub trait SignToken {
     ///
     /// Returns `unavailable` with no tokens feature, or the error of the store.
     fn key_set(&self) -> BoxFuture<'_, Result<KeySet, AuthError>>;
+
+    /// Gives each key of the server, also the retired keys (OAP-14).
+    ///
+    /// Use this set only to verify a token that gives no access, for example the hint of a
+    /// logout request. It also has a key that an operator revoked (TOK-2).
+    ///
+    /// # Errors
+    ///
+    /// Returns `unavailable` with no tokens feature, or the error of the store.
+    fn each_key(&self) -> BoxFuture<'_, Result<KeySet, AuthError>>;
 }
 
 impl SignToken for Auth {
@@ -220,6 +233,13 @@ impl SignToken for Auth {
     fn key_set(&self) -> BoxFuture<'_, Result<KeySet, AuthError>> {
         Box::pin(async move {
             let set: Value = call(self, GetKeySet::ID, &()).await?;
+            KeySet::from_json(&set.to_string()).map_err(|_| internal())
+        })
+    }
+
+    fn each_key(&self) -> BoxFuture<'_, Result<KeySet, AuthError>> {
+        Box::pin(async move {
+            let set: Value = call(self, EACH_KEY, &()).await?;
             KeySet::from_json(&set.to_string()).map_err(|_| internal())
         })
     }

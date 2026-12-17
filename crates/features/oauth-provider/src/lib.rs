@@ -1,8 +1,7 @@
 //! The `OAuth` 2.1 and `OpenID` Connect provider: the clients, the resources and their
 //! management (OAP-11), the authorization requests and the consents (OAP-7), the token endpoint
-//! (OAP-12), and userinfo, discovery, introspection and revocation (OAP-13).
-//!
-//! The logout endpoint is not in this version.
+//! (OAP-12), userinfo, discovery, introspection and revocation (OAP-13), and the logout that a
+//! relying party starts (OAP-14).
 //!
 //! # The setup
 //!
@@ -61,6 +60,29 @@
 //!
 //! `GET /v1/oauth/requests/{id}` gives the details of the request with no session. The text of
 //! `client_name` comes from an administrator. Show it as text, not as HTML.
+//!
+//! A client can send an ID token as `id_token_hint`. The signed-in user must then be the user of
+//! the token. If not, the answer is `sign_in_required`, also if there is a session. The page then
+//! must sign out that session, or it must let the user select an account.
+//!
+//! # The logout page
+//!
+//! A relying party sends the browser to `/oauth2/end-session`. The server examines the request,
+//! stores it and redirects the browser to the logout page of the application. The default path is
+//! `/logout`, and [`OAuthProviderConfig::logout_page`] changes it. The endpoint ends no session.
+//!
+//! The query of the page has `request_id`, or only `error`: `invalid_request` or `server_error`.
+//! The page does these steps:
+//!
+//! 1. It gets `GET /v1/oauth/logout-requests/{id}` and shows `client_name` and `redirect_host`.
+//!    `ends_session` tells if the confirmation ends the session of this browser.
+//! 2. When the user confirms, it calls `POST /v1/oauth/logout-requests/{id}/confirm`.
+//! 3. If the answer has `redirect_to`, it sends the browser to this URL. If not, it shows its own
+//!    text.
+//!
+//! Do not call step 2 without an action of the user. A different site can start a logout request.
+//!
+//! The end of the session also stops its grants, but not a grant with `offline_access`.
 //!
 //! # The consents
 //!
@@ -166,9 +188,11 @@ mod discovery;
 mod feature;
 mod flow;
 mod grants;
+mod hint;
 mod interaction;
 mod introspection;
 mod issue;
+mod logout;
 mod page;
 mod resources;
 mod revocation;
@@ -188,19 +212,20 @@ pub use api::{
 };
 pub use config::OAuthProviderConfig;
 pub use feature::{
-    Authorize, AuthorizeForm, ChangeClient, ChangeResource, ContinueRequest, CreateClient,
-    CreateResource, DecideRequest, DeleteClient, DeleteConsent, DeleteResource, GetClient,
-    GetRequest, GetResource, Introspect, ListClients, ListConsents, ListResources,
-    OAuthProviderFeature, OpenIdConfiguration, Revoke, RootServerMetadata, RotateClientSecret,
-    ServerMetadata, Token, UserInfo, UserInfoForm,
+    Authorize, AuthorizeForm, ChangeClient, ChangeResource, ConfirmLogoutRequest, ContinueRequest,
+    CreateClient, CreateResource, DecideRequest, DeleteClient, DeleteConsent, DeleteResource,
+    EndSession, EndSessionForm, GetClient, GetLogoutRequest, GetRequest, GetResource, Introspect,
+    ListClients, ListConsents, ListResources, OAuthProviderFeature, OpenIdConfiguration, Revoke,
+    RootServerMetadata, RotateClientSecret, ServerMetadata, Token, UserInfo, UserInfoForm,
 };
 pub use store::{ClientAuthMethod, ConsentPolicy, GrantType, SubjectType, TokenFormat};
 pub use types::{
     AuthorizeInput, Change, ChangeClientInput, ChangeResourceInput, ClientList, ClientOutput,
     ClientSecret, ConsentList, ConsentOutput, CreateClientInput, CreateResourceInput,
-    CreatedClient, DecisionInput, Given, IdInput, InteractionOutput, InteractionStatus, Limit,
-    ListInput, OAuthIntrospectionOutput, OAuthMetadataInput, OAuthMetadataOutput,
-    OAuthRevocationOutput, OAuthTokenInput, OAuthTokenOutput, OAuthTokenReference,
-    OAuthUserInfoInput, OAuthUserInfoOutput, Param, RedirectUrl, RequestOutput, ResourceList,
-    ResourceOutput, RotatedSecret,
+    CreatedClient, DecisionInput, EndSessionInput, Given, IdInput, InteractionOutput,
+    InteractionStatus, Limit, ListInput, LogoutOutput, LogoutRequestOutput,
+    OAuthIntrospectionOutput, OAuthMetadataInput, OAuthMetadataOutput, OAuthRevocationOutput,
+    OAuthTokenInput, OAuthTokenOutput, OAuthTokenReference, OAuthUserInfoInput,
+    OAuthUserInfoOutput, Param, RedirectUrl, RequestOutput, ResourceList, ResourceOutput,
+    RotatedSecret,
 };

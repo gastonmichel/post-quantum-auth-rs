@@ -54,6 +54,7 @@ fn request(client: &StoredClient, resource: Option<u8>) -> AuthorizationRequest 
         nonce: Some(String::from("n-1")),
         prompt: Some(RequestPrompt::LoginConsent),
         max_age: Some(u32::MAX),
+        hint_subject: None,
         binding_digest: digest(200),
     }
 }
@@ -259,6 +260,26 @@ pub async fn oap_7_create_authorization_request_then_find_gives_the_same_request
     }
     let unknown = store.find_authorization_request(challenge_id(9)).await;
     assert!(unknown.unwrap().is_none());
+}
+
+/// OAP-14, STO-12: a request keeps the `sub` of its hint.
+pub async fn oap_14_an_authorization_request_keeps_the_subject_of_its_hint<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let client = given_client(store, 1, &[]).await;
+    for (n, subject) in [(1, Some("a-B_1")), (2, None)] {
+        let request = AuthorizationRequest {
+            hint_subject: subject.map(str::to_owned),
+            ..request(&client, None)
+        };
+        assert_eq!(write_request(store, n, &request).await, Ok(()));
+        let found = store.find_authorization_request(challenge_id(n)).await;
+        let (_, found) = found.unwrap().unwrap();
+        assert_eq!(found.hint_subject.as_deref(), subject);
+    }
 }
 
 /// STO-14, STO-3: a request has a client and a resource that exist.

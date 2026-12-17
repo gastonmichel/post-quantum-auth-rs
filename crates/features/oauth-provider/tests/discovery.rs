@@ -49,6 +49,7 @@ fn oap_13_the_two_documents_have_the_same_content() {
         "jwks_uri": "https://app.example/auth/v1/jwks",
         "introspection_endpoint": "https://app.example/auth/oauth2/introspect",
         "revocation_endpoint": "https://app.example/auth/oauth2/revoke",
+        "end_session_endpoint": "https://app.example/auth/oauth2/end-session",
         "response_types_supported": ["code"],
         "response_modes_supported": ["query"],
         "grant_types_supported": ["authorization_code", "refresh_token", "client_credentials"],
@@ -179,7 +180,7 @@ fn oap_13_each_listed_endpoint_is_a_route() {
         );
         count += 1;
     }
-    assert_eq!(count, 6);
+    assert_eq!(count, 7);
 }
 
 #[test]

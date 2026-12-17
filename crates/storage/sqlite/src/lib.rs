@@ -92,6 +92,8 @@ mod oauth_authorization;
 #[cfg(all(feature = "oauth-client", not(target_arch = "wasm32")))]
 mod oauth_client;
 #[cfg(all(feature = "oauth-provider", not(target_arch = "wasm32")))]
+mod oauth_logout;
+#[cfg(all(feature = "oauth-provider", not(target_arch = "wasm32")))]
 mod oauth_provider;
 #[cfg(all(feature = "oauth-provider", not(target_arch = "wasm32")))]
 mod oauth_token;

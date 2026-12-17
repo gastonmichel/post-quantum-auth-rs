@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Claims the challenge of a logout request with one conditional update (OAP-14, ARC-6, STO-3).\n-- The statement does not claim the challenge if the request does not exist. The deletion of a\n-- client deletes its requests, but not their challenges (STO-14). The challenge has no user.\n-- Parameters: ? the time now, ? the challenge, ? the time now.\nUPDATE pqauth_challenges\nSET consumed_at = ?\nWHERE id = ?\n    AND consumed_at IS NULL\n    AND expires_at > ?\n    AND EXISTS (\n        SELECT 1 FROM pqauth_oauth_logout_requests AS r\n        WHERE r.challenge_id = pqauth_challenges.id\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "d1c36fea82154b88694a56fa992bed21a7b84f36d9ad4ea366a0341b360c0275"
+}

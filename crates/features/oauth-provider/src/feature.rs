@@ -18,11 +18,11 @@ use crate::store::OAuthProviderStore;
 use crate::support::internal;
 use crate::types::{
     AuthorizeInput, ChangeClientInput, ChangeResourceInput, ClientList, ClientOutput, ConsentList,
-    CreateClientInput, CreateResourceInput, CreatedClient, DecisionInput, IdInput,
-    InteractionOutput, ListInput, OAuthIntrospectionOutput, OAuthMetadataInput,
-    OAuthMetadataOutput, OAuthRevocationOutput, OAuthTokenInput, OAuthTokenOutput,
-    OAuthTokenReference, OAuthUserInfoInput, OAuthUserInfoOutput, RequestOutput, ResourceList,
-    ResourceOutput, RotatedSecret,
+    CreateClientInput, CreateResourceInput, CreatedClient, DecisionInput, EndSessionInput, IdInput,
+    InteractionOutput, ListInput, LogoutOutput, LogoutRequestOutput, OAuthIntrospectionOutput,
+    OAuthMetadataInput, OAuthMetadataOutput, OAuthRevocationOutput, OAuthTokenInput,
+    OAuthTokenOutput, OAuthTokenReference, OAuthUserInfoInput, OAuthUserInfoOutput, RequestOutput,
+    ResourceList, ResourceOutput, RotatedSecret,
 };
 
 /// The store and the configuration of the feature.
@@ -92,6 +92,14 @@ operation! {
     Revoke = "oauth_provider.revoke": OAuthTokenReference => OAuthRevocationOutput
 }
 operation! {
+    /// The operation of `GET /oauth2/end-session`.
+    EndSession = "oauth_provider.end_session": EndSessionInput => ()
+}
+operation! {
+    /// The operation of `POST /oauth2/end-session`.
+    EndSessionForm = "oauth_provider.end_session_form": EndSessionInput => ()
+}
+operation! {
     /// The operation of `GET /.well-known/openid-configuration`.
     OpenIdConfiguration = "oauth_provider.openid_configuration": () => OAuthMetadataOutput
 }
@@ -115,6 +123,14 @@ operation! {
 operation! {
     /// The operation of `POST /v1/oauth/requests/{id}/decision`.
     DecideRequest = "oauth_provider.decide_request": DecisionInput => InteractionOutput
+}
+operation! {
+    /// The operation of `GET /v1/oauth/logout-requests/{id}`.
+    GetLogoutRequest = "oauth_provider.get_logout_request": IdInput => LogoutRequestOutput
+}
+operation! {
+    /// The operation of `POST /v1/oauth/logout-requests/{id}/confirm`.
+    ConfirmLogoutRequest = "oauth_provider.confirm_logout_request": IdInput => LogoutOutput
 }
 operation! {
     /// The operation of `GET /v1/oauth/consents`.
@@ -208,9 +224,11 @@ const fn route(
     }
 }
 
-/// Makes a route of the authorization endpoint (OAP-7). It reads no session.
+/// Makes a route of the authorization endpoint or of the logout endpoint (OAP-7, OAP-14). It
+/// reads no session.
 const fn authorize_route(
     method: Method,
+    path: &'static str,
     operation: OperationId,
     input: InputSource,
     describe: fn() -> OperationDoc,
@@ -219,11 +237,11 @@ const fn authorize_route(
         requires: Requirement::Anonymous,
         rate_class: RateClass::Token,
         browser_only: true,
-        ..route(method, "/oauth2/authorize", operation, input, describe)
+        ..route(method, path, operation, input, describe)
     }
 }
 
-/// Makes a route of the authorization page (OAP-7). The operation reads the session, because a
+/// Makes a route of the authorization page or of the logout page (OAP-7, OAP-14). The operation reads the session, because a
 /// request with no session is not an error.
 const fn page_route(
     method: Method,
@@ -278,21 +296,33 @@ const CHANGE: &[ErrorCode] = &[
     ErrorCode::Unavailable,
 ];
 
-static ROUTES: [Route; 26] = [
-    authorize_route(Method::Get, Authorize::ID, InputSource::Query, || {
-        OperationDoc::of::<Authorize>(
+static ROUTES: [Route; 30] = [
+    authorize_route(
+        Method::Get,
+        "/oauth2/authorize",
+        Authorize::ID,
+        InputSource::Query,
+        || {
+            OperationDoc::of::<Authorize>(
             "Starts an authorization, and redirects the browser to the authorization page. An error is also a redirect.",
             &[],
         )
         .redirects()
-    }),
-    authorize_route(Method::Post, AuthorizeForm::ID, InputSource::Form, || {
-        OperationDoc::of::<AuthorizeForm>(
-            "Starts an authorization with a form. The form can come from a different site.",
-            &[],
-        )
-        .redirects()
-    }),
+        },
+    ),
+    authorize_route(
+        Method::Post,
+        "/oauth2/authorize",
+        AuthorizeForm::ID,
+        InputSource::Form,
+        || {
+            OperationDoc::of::<AuthorizeForm>(
+                "Starts an authorization with a form. The form can come from a different site.",
+                &[],
+            )
+            .redirects()
+        },
+    ),
     Route {
         requires: Requirement::Anonymous,
         rate_class: RateClass::Token,
@@ -375,6 +405,32 @@ static ROUTES: [Route; 26] = [
             },
         )
     },
+    authorize_route(
+        Method::Get,
+        "/oauth2/end-session",
+        EndSession::ID,
+        InputSource::Query,
+        || {
+            OperationDoc::of::<EndSession>(
+                "Starts the logout of a relying party, and redirects the browser to the logout page. It ends no session. An error is also a redirect.",
+                &[],
+            )
+            .redirects()
+        },
+    ),
+    authorize_route(
+        Method::Post,
+        "/oauth2/end-session",
+        EndSessionForm::ID,
+        InputSource::Form,
+        || {
+            OperationDoc::of::<EndSessionForm>(
+                "Starts the logout of a relying party with a form. The form can come from a different site.",
+                &[],
+            )
+            .redirects()
+        },
+    ),
     Route {
         requires: Requirement::Anonymous,
         ..route(
@@ -453,6 +509,30 @@ static ROUTES: [Route; 26] = [
             OperationDoc::of::<DecideRequest>(
                 "Accepts or refuses an authorization request. The answer is redirect or sign_in_required.",
                 ADVANCE,
+            )
+        },
+    ),
+    page_route(
+        Method::Get,
+        "/v1/oauth/logout-requests/{id}",
+        GetLogoutRequest::ID,
+        InputSource::Path,
+        || {
+            OperationDoc::of::<GetLogoutRequest>(
+                "Gives the details of a logout request. The browser must have the cookie of the request.",
+                PAGE,
+            )
+        },
+    ),
+    page_route(
+        Method::Post,
+        "/v1/oauth/logout-requests/{id}/confirm",
+        ConfirmLogoutRequest::ID,
+        InputSource::Path,
+        || {
+            OperationDoc::of::<ConfirmLogoutRequest>(
+                "Confirms a logout request. It ends the session of the browser if the request has no hint, or if the hint names this session.",
+                PAGE,
             )
         },
     ),
@@ -668,8 +748,8 @@ impl Feature for OAuthProviderFeature {
         &[FeatureId::Tokens]
     }
 
-    /// A client can send the browser to the endpoint with a form of its own site (OAP-7). The
-    /// endpoint reads no session. The endpoints of a client and userinfo read no cookie
+    /// A client can send the browser to the authorization endpoint and to the logout endpoint with a
+    /// form of its own site (OAP-7, OAP-14). The two endpoints read no session. The endpoints of a client and userinfo read no cookie
     /// (OAP-12, OAP-13).
     fn accepts_each_site(&self, op: OperationId) -> bool {
         matches!(
@@ -681,6 +761,8 @@ impl Feature for OAuthProviderFeature {
                 | UserInfoForm::ID
                 | Introspect::ID
                 | Revoke::ID
+                | EndSession::ID
+                | EndSessionForm::ID
         )
     }
 
@@ -720,6 +802,24 @@ impl OAuthProviderFeature {
             UserInfoForm::ID => return reply(&service.userinfo(cx, &decode(input)?).await?),
             Introspect::ID => return reply(&service.introspect(cx, &decode(input)?).await?),
             Revoke::ID => return reply(&service.revoke(cx, &decode(input)?).await?),
+            EndSession::ID | EndSessionForm::ID => {
+                return Ok(RawReply {
+                    effects: service.end_session(cx, &decode(input)?).await?,
+                    ..reply(&())?
+                });
+            }
+            GetLogoutRequest::ID => {
+                let input: IdInput = decode(input)?;
+                return reply(&service.logout_details(cx, &input.id).await?);
+            }
+            ConfirmLogoutRequest::ID => {
+                let input: IdInput = decode(input)?;
+                let (output, effects) = service.confirm_logout(cx, &input.id).await?;
+                return Ok(RawReply {
+                    effects,
+                    ..reply(&output)?
+                });
+            }
             OpenIdConfiguration::ID | ServerMetadata::ID => {
                 return cached(&service.metadata(cx).await?);
             }

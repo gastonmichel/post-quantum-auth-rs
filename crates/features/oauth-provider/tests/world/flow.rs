@@ -294,7 +294,7 @@ impl Visitor {
         now_or_never(world.service.handle(request)).expect("the request waits for nothing")
     }
 
-    fn redirect(&self, response: &Response<Buffered>) -> Redirect {
+    pub fn redirect(&self, response: &Response<Buffered>) -> Redirect {
         let cookies = response.headers().get_all(SET_COOKIE).iter();
         let cookies: Vec<String> = cookies
             .map(|value| value.to_str().unwrap().to_owned())

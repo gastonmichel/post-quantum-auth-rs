@@ -94,6 +94,17 @@ impl Keys {
         KeySet::new(keys).map_err(|error| internal().with_source(error))
     }
 
+    /// Gives each key, also the retired keys (OAP-14). This function writes nothing.
+    pub(crate) async fn each_key(&self) -> Result<KeySet, AuthError> {
+        let keys = self.store.list_signing_keys().await?;
+        let keys = keys
+            .into_iter()
+            .map(|key| PublicJwk::new(key.kid, key.public_key))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| internal().with_source(error))?;
+        KeySet::new(keys).map_err(|error| internal().with_source(error))
+    }
+
     /// Signs `message` with `key` (CRY-4, CRY-13).
     pub(crate) async fn sign(
         &self,

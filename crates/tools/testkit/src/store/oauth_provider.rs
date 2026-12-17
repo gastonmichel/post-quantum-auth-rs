@@ -7,16 +7,18 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_oauth_provider::store::{
     Approval, Approved, AuthorizationCode, AuthorizationRequest, Exchange, ListedConsent,
-    LiveAccessToken, NewAccessToken, OAuthProviderStore, Refresh, StoredClient, StoredConsent,
-    StoredGrant, StoredRefreshToken, StoredResource, UserProfile, Written,
+    LiveAccessToken, LogoutConfirmed, LogoutRequest, NewAccessToken, OAuthProviderStore, Refresh,
+    StoredClient, StoredConsent, StoredGrant, StoredRefreshToken, StoredResource, UserProfile,
+    Written,
 };
 use pqauth_types::{
-    ChallengeId, OAuthClientId, OAuthConsentId, OAuthGrantId, OAuthResourceId, Timestamp, UserId,
+    ChallengeId, OAuthClientId, OAuthConsentId, OAuthGrantId, OAuthResourceId, SessionId,
+    Timestamp, UserId,
 };
 
 use super::oauth_authorization::Rows;
-use super::oauth_token;
 use super::{MemoryStore, ready};
+use super::{oauth_logout, oauth_token};
 
 /// A row of `pqauth_oauth_clients` with its lists.
 #[derive(Debug)]
@@ -34,6 +36,8 @@ pub(super) struct Tables {
     pub(super) authorizations: Rows,
     /// The grants and their tokens (OAP-12).
     pub(super) tokens: oauth_token::Rows,
+    /// The logout requests (OAP-14).
+    pub(super) logouts: oauth_logout::Rows,
 }
 
 impl Tables {
@@ -201,6 +205,7 @@ impl OAuthProviderStore for MemoryStore {
         let tables = &mut self.lock().oauth_provider;
         tables.authorizations.delete_client(id);
         tables.tokens.delete_client(id);
+        tables.logouts.delete_client(id);
         ready(Ok(tables.clients.remove(&id).is_some()))
     }
 
@@ -440,5 +445,29 @@ impl OAuthProviderStore for MemoryStore {
         ready(Ok(self
             .lock()
             .count_successor_key_version(version, used_after)))
+    }
+
+    fn create_logout_request<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        request: &'a LogoutRequest,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        ready(self.lock().create_logout(challenge, request))
+    }
+
+    fn find_logout_request(
+        &self,
+        id: ChallengeId,
+    ) -> BoxFuture<'_, Result<Option<(Challenge, LogoutRequest)>, StoreError>> {
+        ready(Ok(self.lock().logout(id)))
+    }
+
+    fn confirm_logout_request(
+        &self,
+        id: ChallengeId,
+        session: Option<(UserId, SessionId)>,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<LogoutConfirmed, StoreError>> {
+        ready(Ok(self.lock().confirm_logout(id, session, now)))
     }
 }
