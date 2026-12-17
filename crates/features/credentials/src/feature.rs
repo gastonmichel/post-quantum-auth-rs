@@ -5,6 +5,7 @@ use std::sync::Arc;
 use pqauth_core::contracts::{
     Contracts, CredentialLock, FirstFactorStatus, KeyUse, StepUpMethod, StepUpOffer,
 };
+use pqauth_core::deployment::{Capabilities, PasswordPolicyView};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
@@ -17,7 +18,8 @@ use serde::de::DeserializeOwned;
 use crate::change::{ChangePassword, SetPassword, change_password, set_password};
 use crate::config::CredentialsConfig;
 use crate::email_change::{
-    ConfirmEmailChange, RequestEmailChange, confirm_email_change, request_email_change,
+    CancelEmailChange, ConfirmEmailChange, RequestEmailChange, cancel_email_change,
+    confirm_email_change, request_email_change,
 };
 use crate::links::AdministratorLinks;
 use crate::reset::{
@@ -28,6 +30,7 @@ use crate::sign_up::{SignUp, sign_up};
 use crate::step_up::StepUpPasswords;
 use crate::store::CredentialStore;
 use crate::support::now;
+use crate::verification_request::{RequestVerification, request_verification};
 use crate::verify::{VerifyEmailAddress, verify_email};
 
 /// The credentials feature: password sign-up and email verification (CRD-1, CRD-4).
@@ -46,7 +49,7 @@ impl Credentials {
     }
 }
 
-static ROUTES: [Route; 10] = [
+static ROUTES: [Route; 12] = [
     Route {
         method: Method::Post,
         path: "/v1/sign-up/password",
@@ -83,6 +86,21 @@ static ROUTES: [Route; 10] = [
                     ErrorCode::AccountDisabled,
                     ErrorCode::Unavailable,
                 ],
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/email/verification-request",
+        operation: RequestVerification::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Send,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<RequestVerification>(
+                "Asks for a new verification link. The response does not show if the address waits for one.",
+                &[ErrorCode::ValidationFailed, ErrorCode::RateLimited],
             )
         },
     },
@@ -233,6 +251,21 @@ static ROUTES: [Route; 10] = [
         },
     },
     Route {
+        method: Method::Delete,
+        path: "/v1/email/change",
+        operation: CancelEmailChange::ID,
+        input: InputSource::None,
+        requires: Requirement::Session,
+        rate_class: RateClass::Default,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<CancelEmailChange>(
+                "Cancels the pending email change. Its two links then stop.",
+                &[ErrorCode::Unauthenticated],
+            )
+        },
+    },
+    Route {
         method: Method::Post,
         path: "/v1/email/change/confirm",
         operation: ConfirmEmailChange::ID,
@@ -256,6 +289,16 @@ static ROUTES: [Route; 10] = [
 ];
 
 impl Feature for Credentials {
+    fn capabilities(&self, document: &mut Capabilities) {
+        // CRD-2: the lengths are in characters.
+        let length = |length: usize| u64::try_from(length).unwrap_or(u64::MAX);
+        document.sign_in_methods.push(String::from("password"));
+        document.password_policy = Some(PasswordPolicyView {
+            min_length: length(self.config.policy.min_length()),
+            max_length: length(crate::policy::MAX_LENGTH),
+        });
+    }
+
     fn id(&self) -> FeatureId {
         FeatureId::Credentials
     }
@@ -305,6 +348,10 @@ impl Feature for Credentials {
                     let reply = verify_email(cx, &self.config, store, decode(input)?).await?;
                     encode(reply)
                 }
+                RequestVerification::ID => {
+                    let input = decode(input)?;
+                    encode(request_verification(cx, &self.config, &self.store, &input)?)
+                }
                 SignIn::ID => {
                     let reply = sign_in(cx, &self.config, store, decode(input)?).await?;
                     encode(reply)
@@ -328,6 +375,7 @@ impl Feature for Credentials {
                         request_email_change(cx, &self.config, store, &decode(input)?).await?;
                     encode(reply)
                 }
+                CancelEmailChange::ID => encode(cancel_email_change(cx, store).await?),
                 ConfirmEmailChange::ID => {
                     encode(confirm_email_change(cx, store, &decode(input)?).await?)
                 }

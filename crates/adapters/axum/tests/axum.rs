@@ -18,9 +18,9 @@ use axum::http::{Method, Request, Response, StatusCode};
 use axum::routing::{get, post};
 use pqauth_core::contracts::{Bearer, Contracts, CredentialResolver, KeyOwner};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
-use pqauth_core::operation::OperationId;
+use pqauth_core::operation::{Effects, Operation, OperationId};
 use pqauth_core::ports::BoxFuture;
-use pqauth_core::route::Route;
+use pqauth_core::route::{InputSource, OperationDoc, RateClass, Requirement, Route};
 use pqauth_core::session::{
     ResolvedSession, Session as SessionRow, SessionRows, SessionStore as _,
 };
@@ -573,4 +573,73 @@ fn cry_5_adp_3_the_client_gets_the_session_cookie_and_the_debug_form_does_not_sh
     let text = format!("{response:?}");
     assert!(text.contains("set-cookie"), "{text}");
     assert!(!text.contains(TOKEN), "{text}");
+}
+
+/// A feature with the metadata route at the root of the host (OAP-13).
+struct Metadata;
+
+const METADATA: &str = "/.well-known/oauth-authorization-server/auth";
+
+impl Operation for Metadata {
+    const ID: OperationId = OperationId::new("test.metadata");
+    type Input = ();
+    type Output = ();
+}
+
+impl Feature for Metadata {
+    fn id(&self) -> FeatureId {
+        FeatureId::OAuthProvider
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        static ROUTES: [Route; 1] = [Route {
+            method: pqauth_core::route::Method::Get,
+            path: "/.well-known/oauth-authorization-server/{*issuer}",
+            operation: Metadata::ID,
+            input: InputSource::Path,
+            requires: Requirement::Anonymous,
+            rate_class: RateClass::Default,
+            browser_only: false,
+            describe: || OperationDoc::of::<Metadata>("A test route.", &[]),
+        }];
+        &ROUTES
+    }
+
+    fn contracts(&self, _reg: &mut Contracts) {}
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        let body = input.body.to_vec();
+        Box::pin(async {
+            Ok(RawReply {
+                body,
+                effects: Effects::default(),
+            })
+        })
+    }
+}
+
+/// The service of [`Metadata`], with no mount point.
+fn metadata_service() -> AuthService {
+    let builder = pqauth_testkit::builder(&TestPorts::new()).unwrap();
+    let auth = builder.feature(Metadata).build().unwrap();
+    AuthService::builder(auth)
+        .client_address(ClientAddressSource::Socket)
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn oap_13_adp_3_the_application_sends_the_metadata_path_at_the_root_to_the_service() {
+    let service = metadata_service();
+    let app = Router::new()
+        .nest_service("/auth", pqauth_axum::service(service.clone()))
+        .route_service(METADATA, pqauth_axum::service(service));
+    let (status, _, body) = bytes(send(&app, request(METADATA)));
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"{\"issuer\":\"auth\"}");
 }

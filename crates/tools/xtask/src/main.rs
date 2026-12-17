@@ -5,6 +5,7 @@
 //! - `check-graph`: examines the dependency graph of the workspace (WS-2, STO-2).
 //! - `check-allowlist`: each dependency that a workspace crate names is on the allowlist (DEP-1).
 //! - `check-records`: each Agreed decision record has a test with its name (QA-15).
+//! - `check-routes`: the spec and the code have the same routes (QA-15).
 //! - `test` and `db prepare`: start the Postgres server of the tests (QA-16, STO-18).
 //! - `check-store-package`: builds an application from the packed store crate (QA-12).
 //! - `test-workers`: runs the tests of the Cloudflare code in the local Workers runtime (QA-16).
@@ -16,6 +17,7 @@ mod client_command;
 mod openapi_command;
 mod postgres_commands;
 mod records_command;
+mod routes_command;
 mod store_package_command;
 mod workers_command;
 
@@ -24,6 +26,9 @@ use std::process::{Command, ExitCode};
 
 fn main() -> ExitCode {
     if let Some(code) = records_command::dispatch() {
+        return code;
+    }
+    if let Some(code) = routes_command::dispatch() {
         return code;
     }
     if let Some(code) = postgres_commands::dispatch() {

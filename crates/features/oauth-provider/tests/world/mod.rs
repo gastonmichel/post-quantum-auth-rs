@@ -2,6 +2,7 @@
 //! feature, the HTTP service, and browsers with a session.
 #![allow(dead_code, unreachable_pub)]
 
+pub mod endpoints;
 pub mod flow;
 pub mod racing;
 pub mod tokens;

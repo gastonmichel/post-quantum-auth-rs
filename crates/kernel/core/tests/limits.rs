@@ -706,6 +706,31 @@ fn adp_20_with_no_mailer_a_new_lock_sends_nothing_and_does_not_fail() {
 struct NoUserLookup(MemoryStore);
 
 impl UserStore for NoUserLookup {
+    fn find_user_profile(
+        &self,
+        id: UserId,
+    ) -> BoxFuture<'_, Result<Option<pqauth_core::user::UserProfile>, StoreError>> {
+        self.0.find_user_profile(id)
+    }
+
+    fn change_user_profile<'a>(
+        &'a self,
+        id: UserId,
+        update: pqauth_core::user::ProfileUpdate<'a>,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<pqauth_core::user::ProfileChange>, StoreError>> {
+        self.0.change_user_profile(id, update, at)
+    }
+
+    fn update_user_profile<'a>(
+        &'a self,
+        id: UserId,
+        update: pqauth_core::user::ProfileUpdate<'a>,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<pqauth_core::user::UserProfile>, StoreError>> {
+        self.0.update_user_profile(id, update, at)
+    }
+
     fn find_user(&self, _id: UserId) -> BoxFuture<'_, Result<Option<User>, StoreError>> {
         Box::pin(async { Err(StoreError::Unavailable) })
     }

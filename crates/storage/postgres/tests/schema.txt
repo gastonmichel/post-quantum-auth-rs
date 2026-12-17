@@ -86,6 +86,7 @@ column pqauth_migrations.version integer not null default none
 column pqauth_oauth_access_token_scopes.scope text not null default none
 column pqauth_oauth_access_token_scopes.token_digest bytea not null default none
 column pqauth_oauth_access_tokens.client_id uuid not null default none
+column pqauth_oauth_access_tokens.created_at timestamp with time zone not null default none
 column pqauth_oauth_access_tokens.digest bytea not null default none
 column pqauth_oauth_access_tokens.expires_at timestamp with time zone not null default none
 column pqauth_oauth_access_tokens.grant_id uuid null default none
@@ -151,6 +152,7 @@ column pqauth_oauth_grants.resource_id uuid null default none
 column pqauth_oauth_grants.revoked_at timestamp with time zone null default none
 column pqauth_oauth_grants.session_id uuid null default none
 column pqauth_oauth_grants.user_id uuid not null default none
+column pqauth_oauth_refresh_tokens.created_at timestamp with time zone not null default none
 column pqauth_oauth_refresh_tokens.digest bytea not null default none
 column pqauth_oauth_refresh_tokens.expires_at timestamp with time zone not null default none
 column pqauth_oauth_refresh_tokens.grant_id uuid not null default none

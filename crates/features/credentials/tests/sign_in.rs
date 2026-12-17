@@ -506,3 +506,22 @@ fn ses_5_a_password_is_a_step_up_method_also_with_an_address_that_is_not_verifie
     assert_eq!(list(user), []);
     assert!(!weak(user));
 }
+
+#[test]
+fn crd_4_a_sign_in_sends_no_link_after_the_address_of_the_user_changed() {
+    for address in [None, Some("new@example.com")] {
+        let second = world::SecondRequest::default();
+        let request = second.clone();
+        let world = World::with_store(move |memory| world::Hooked::racing(memory, request));
+        let user = world.unverified_password_user(1, GOOD);
+        second.set(world::address_changes(user, address, world.now()));
+        let response = Browser::default().post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+        assert_eq!(
+            problem(&response),
+            (403, String::from("email_not_verified"))
+        );
+        assert_eq!(world.messages(), []);
+        assert!(second.ran());
+        assert!(world.ports.store.challenges().is_empty());
+    }
+}

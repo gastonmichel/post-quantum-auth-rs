@@ -26,9 +26,11 @@ use crate::device::DeviceStore;
 use crate::events::EventSink;
 use crate::feature::{Feature, FeatureId, RequiredPort};
 use crate::hooks::{DEFAULT_TIME_LIMIT, Hooks};
+use crate::kernel_routes::{GetCapabilities, GetOpenApi, KERNEL_ROUTES};
 use crate::limits::RateLimits;
 use crate::mail::Mailer;
 use crate::maintenance::MaintenanceStore;
+use crate::operation::Operation as _;
 use crate::ports::{
     Blocking, Clock, Duration, Entropy, HttpClient, KeyValue, MaybeSend, MaybeSync, Spawner, Timer,
 };
@@ -126,6 +128,8 @@ struct Inner {
     hook_time_limit: Duration,
     breach_checker: Option<Arc<dyn BreachChecker>>,
     retention_time: Option<Duration>,
+    openapi_document: bool,
+    capabilities_document: bool,
 }
 
 /// The handle of pqauth. It has no type parameters, and a clone of it costs little (ARC-3).
@@ -172,6 +176,8 @@ impl Auth {
             breach_checker: None,
             no_breach_check: false,
             retention_time: None,
+            openapi_document: true,
+            capabilities_document: false,
             sign_in_features: None,
         }
     }
@@ -245,6 +251,20 @@ impl Auth {
     /// Gives the route table: the routes of each feature.
     pub fn routes(&self) -> impl Iterator<Item = &Route> {
         self.0.features.iter().flat_map(|feature| feature.routes())
+    }
+
+    /// Gives the kernel routes that the configuration enables (API-9, API-10).
+    #[doc(hidden)]
+    pub fn kernel_routes(&self) -> impl Iterator<Item = &'static Route> + use<> {
+        let openapi = self.0.openapi_document;
+        let capabilities = self.0.capabilities_document;
+        KERNEL_ROUTES
+            .iter()
+            .filter(move |route| match route.operation {
+                GetOpenApi::ID => openapi,
+                GetCapabilities::ID => capabilities,
+                _ => true,
+            })
     }
 
     /// Gives the features, in the sequence of registration.
@@ -372,6 +392,8 @@ pub struct AuthBuilder<U, S> {
     breach_checker: Option<Arc<dyn BreachChecker>>,
     no_breach_check: bool,
     retention_time: Option<Duration>,
+    openapi_document: bool,
+    capabilities_document: bool,
     sign_in_features: Option<&'static [&'static str]>,
 }
 
@@ -398,6 +420,8 @@ impl<U, S> AuthBuilder<U, S> {
             breach_checker: self.breach_checker,
             no_breach_check: self.no_breach_check,
             retention_time: self.retention_time,
+            openapi_document: self.openapi_document,
+            capabilities_document: self.capabilities_document,
             sign_in_features: self.sign_in_features,
         }
     }
@@ -535,6 +559,24 @@ impl<U, S> AuthBuilder<U, S> {
     #[must_use]
     pub fn no_breach_check(mut self) -> Self {
         self.no_breach_check = true;
+        self
+    }
+
+    /// Enables the route `GET /v1/config`: the capabilities document (API-9). By default, the
+    /// route does not exist.
+    ///
+    /// The route has no authentication. Thus each person can read the features, the password
+    /// policy and the role definitions of the deployment.
+    #[must_use]
+    pub fn capabilities_document(mut self) -> Self {
+        self.capabilities_document = true;
+        self
+    }
+
+    /// Disables the route `GET /v1/openapi.json` (API-10). By default, the route exists.
+    #[must_use]
+    pub fn no_openapi_document(mut self) -> Self {
+        self.openapi_document = false;
         self
     }
 
@@ -705,6 +747,8 @@ impl<T: Store> AuthBuilder<BaseUrl, WithStore<T>> {
             hook_time_limit: self.hook_time_limit,
             breach_checker: self.breach_checker,
             retention_time: self.retention_time,
+            openapi_document: self.openapi_document,
+            capabilities_document: self.capabilities_document,
         })))
     }
 }

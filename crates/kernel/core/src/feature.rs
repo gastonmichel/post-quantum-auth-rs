@@ -11,6 +11,7 @@ use pqauth_codec::origin::Origin;
 use crate::auth::{ConfigProblem, ConfigWarning};
 use crate::context::Cx;
 use crate::contracts::{Contracts, FactorKind};
+use crate::deployment::Capabilities;
 use crate::error::AuthError;
 use crate::operation::{Effects, OperationId};
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
@@ -107,6 +108,14 @@ pub trait Feature: MaybeSend + MaybeSync + 'static {
     /// its warnings (ARC-10). For example, the feature accepts a typed code (SES-10).
     fn config_warnings(&self) -> Vec<ConfigWarning> {
         Vec::new()
+    }
+
+    /// Adds the settings of the feature to the capabilities document (API-9). The default adds
+    /// nothing.
+    ///
+    /// Each person can read the document. Do not write a secret or the data of a user.
+    fn capabilities(&self, document: &mut Capabilities) {
+        let _ = document;
     }
 }
 

@@ -192,6 +192,7 @@ CREATE TABLE pqauth_oauth_grant_scopes (
 CREATE TABLE pqauth_oauth_refresh_tokens (
     digest bytea PRIMARY KEY CHECK (octet_length(digest) = 32),
     grant_id uuid NOT NULL REFERENCES pqauth_oauth_grants (id) ON DELETE CASCADE,
+    created_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL,
     used_at timestamptz,
     repeated_at timestamptz,
@@ -213,6 +214,7 @@ CREATE TABLE pqauth_oauth_access_tokens (
     client_id uuid NOT NULL REFERENCES pqauth_oauth_clients (id) ON DELETE CASCADE,
     grant_id uuid REFERENCES pqauth_oauth_grants (id) ON DELETE CASCADE,
     resource_id uuid REFERENCES pqauth_oauth_resources (id) ON DELETE CASCADE,
+    created_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL
 );
 

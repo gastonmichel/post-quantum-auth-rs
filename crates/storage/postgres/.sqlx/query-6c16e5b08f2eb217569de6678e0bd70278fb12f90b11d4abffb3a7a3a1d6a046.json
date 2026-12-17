@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes an opaque access token of a client (OAP-13, ARC-6). Its scopes go with it. The grant\n-- stays.\n-- Parameters: $1 the digest of the token, $2 the client.\nDELETE FROM pqauth_oauth_access_tokens WHERE digest = $1 AND client_id = $2\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6c16e5b08f2eb217569de6678e0bd70278fb12f90b11d4abffb3a7a3a1d6a046"
+}

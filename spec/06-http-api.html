@@ -176,6 +176,16 @@ Content-Type: application/problem+json
     <li>The password policy, the crypto suite and the API version.</li>
     <li>The settings that other records name: the role definitions (<a href="features/organizations.html#ACC-1">ACC-1</a>), a relaxed device confirmation (<a href="features/sessions.html#SES-10">SES-10</a>), and if the server accepts classical passkeys (<a href="features/passkeys.html#PKY-3">PKY-3</a>).</li>
   </ul>
+  <p><strong>The first version of the document</strong> (decided on 2026-12-16). The function <code>capabilities_document()</code> of the builder enables the route. While the route is disabled, it gives <code>404</code>, and the OpenAPI document does not have it. These are the fields:</p>
+  <ul>
+    <li><code>api_version</code>, <code>crypto_suite</code> and <code>features</code>.</li>
+    <li><code>sign_in_methods</code>: <code>password</code>, <code>email_link</code>, <code>email_code</code> and <code>oauth</code>, if they are enabled.</li>
+    <li><code>providers</code>: the identifier and the name of each provider.</li>
+    <li><code>password_policy</code>: the minimum and the maximum length.</li>
+    <li><code>relaxed_device_confirmation</code>: <code>true</code> if the application permits a typed code in place of the link.</li>
+    <li><code>organization_roles</code> and <code>global_roles</code>: the name and the permissions of each role.</li>
+  </ul>
+  <p>Each feature adds its own values through the kernel trait <code>Feature</code>. The item for classical passkeys comes with the passkeys in milestone 2.</p>
   <p>Clients can use this document to show the correct options. Without the document, the application configures the options of its client itself.</p>
   <p>Other pages say that the capabilities document shows a setting. Those statements apply only when the route is enabled. The warnings of the builder do not depend on this route.</p>
   <p class="alt"><b>Rejected</b> A public document with all fields (the earlier draft). A public document with only the fields that a sign-in page uses, and a second document for administrators (this was the recommendation).</p>
@@ -187,7 +197,7 @@ Content-Type: application/problem+json
 <thead><tr><th>Method and path</th><th>Necessary access</th><th>Purpose</th></tr></thead>
 <tbody>
 <tr><td><code>GET /v1/config</code></td><td>none</td><td>The capabilities document. Off by default (<a href="#API-9">API-9</a>).</td></tr>
-<tr><td><code>GET /v1/health</code></td><td>none</td><td>Liveness. No database access.</td></tr>
+<tr><td><code>GET /v1/health</code></td><td>none</td><td>Liveness. The answer is <code>{"status":"ok"}</code>. No database access, no rate limit and no version of the software.</td></tr>
 <tr><td><code>GET /v1/session</code></td><td>none</td><td>The current session and user, or an anonymous marker (<a href="#API-13">API-13</a>)</td></tr>
 <tr><td><code>DELETE /v1/session</code></td><td>session</td><td>Sign out</td></tr>
 <tr><td><code>GET /v1/sessions</code></td><td>fresh session (<a href="features/sessions.html#SES-5">SES-5</a>)</td><td>List the sessions of the user (never their tokens)</td></tr>
@@ -199,10 +209,25 @@ Content-Type: application/problem+json
 <tr><td><code>POST /v1/challenges/{id}/verify</code></td><td>challenge binding (<a href="#API-7">API-7</a>)</td><td>Answer a pending challenge with a factor</td></tr>
 <tr><td><code>POST /v1/challenges/{id}/deny</code></td><td>link token (<a href="features/sessions.html#SES-11">SES-11</a>)</td><td>Stop a pending sign-in that the user did not start</td></tr>
 <tr><td><code>GET /v1/user</code></td><td>session</td><td>The signed-in user</td></tr>
-<tr><td><code>PATCH /v1/user</code></td><td>session</td><td>Change the name and the image</td></tr>
-<tr><td><code>GET /v1/user/sign-in-methods</code></td><td>session</td><td>Password, linked providers, factors</td></tr>
+<tr><td><code>PATCH /v1/user</code></td><td>session</td><td>Change the name and the image. The rules are after this table.</td></tr>
+<tr><td><code>GET /v1/user/sign-in-methods</code></td><td>session</td><td>Password, linked providers, factors (<a href="features/oauth-client.html#OAC-5">OAC-5</a>)</td></tr>
 <tr><td><code>GET /v1/openapi.json</code></td><td>none (you can disable it)</td><td>The OpenAPI 3.1 document for the enabled features</td></tr>
 </tbody></table></div>
+<p><strong>The routes of the current user</strong> (decided on 2026-12-16). <code>GET /v1/user</code> gives <code>id</code>, <code>email</code>, <code>email_verified</code>, <code>name</code> and <code>image_url</code>. <code>PATCH /v1/user</code> changes only <code>name</code> and <code>image_url</code>, and it gives the user after the change.</p>
+<ul>
+<li>A field that is not in the body stays. The value <code>null</code> clears the field.</li>
+<li>The name has the rules of the admin routes. It is not empty, it has a maximum of 100 characters, and it has no control character.</li>
+<li>The image has the rules of the logo of an organization. It is an <code>https</code> URL with a host and no user data, and it has a maximum of 2,048 bytes. The server does not fetch it.</li>
+<li>A change emits the event <code>user_changed</code> with the names of the fields. An equal value is not a change.</li>
+<li>The address has its own route (<a href="features/credentials.html#CRD-6">CRD-6</a>). No route lets a user change a role of that user.</li>
+<li>An API key and a signed token cannot use these routes, because a session is necessary.</li>
+</ul>
+<p><strong>More rules of the change</strong> (details of the implementation, 2026-12-16):</p>
+<ul>
+<li>The store gets all the given fields. It compares them with the row and writes the changes in one batch, with the lock of the row. Thus two requests at the same time have the result of one request after the other.</li>
+<li>The store tells which fields changed. If no field changed, the store writes nothing, the time of the last change stays, and there is no event.</li>
+<li>The host of an image is a name or an IPv6 address in brackets. A port can follow it. An address with only a port, or with a bracket that has no IPv6 address, gives <code>validation_failed</code>.</li>
+</ul>
 
 <h2>OpenAPI and client</h2>
 
@@ -229,6 +254,7 @@ Content-Type: application/problem+json
     <li>The success response has the status <code>2XX</code> or <code>204</code>, because a route declaration does not give the exact status.</li>
   </ul>
     <p><strong>Path parameters</strong> (decided on 2026-12-15). The router puts the path parameters into the input of the operation. Thus the document shows them only as path parameters, and not in the body or the query. The body of such a route has its own schema with no component name.</p>
+  <p><strong>The route of the document</strong> (decided on 2026-12-16). <code>GET /v1/openapi.json</code> gives the document of the routes that are enabled in this server. The server makes the document one time, at the first request, and keeps the text. The function <code>no_openapi_document()</code> of the builder disables the route. A disabled route gives <code>404</code>, and no document shows it. The committed <code>openapi.json</code> has all the features and all the routes.</p>
   <p><strong>The code of a factor</strong> (2026-12-16). The kernel gives the complete body of <code>/v1/challenges/{id}/verify</code> and of <code>/v1/reauthenticate</code> to the verifier of the factor. Thus the input types of the kernel do not have the field <code>code</code>. The routes add it to the description as an optional text. Without it, a generated client cannot send a TOTP code, a recovery code or an email code.</p>
   <p class="alt"><b>Alternative</b> <code>utoipa</code> or <code>schemars</code>. Both work. But both add proc-macro dependencies that are not necessary.</p>
   <p>You confirmed this record on 2026-12-09.</p>
@@ -251,7 +277,7 @@ Content-Type: application/problem+json
     <li><strong>The files.</strong> The package is in <code>clients/ts/</code>. <code>cargo xtask client</code> writes <code>src/generated.ts</code>, and a test fails if the committed file is different from the generated text. The transport and the session store are files that we write by hand. The package is private until its first release.</li>
     <li><strong>The generator</strong> reads the same document as <code>openapi.json</code> (<a href="#API-10">API-10</a>). It fails for a schema that it does not know. Thus it never writes an incorrect type in silence.</li>
     <li><strong>The names.</strong> The operation <code>credentials.sign_in</code> is <code>client.credentials.signIn()</code>. The fields keep their names from the API. Thus the client does not change a message.</li>
-    <li><strong>The operations.</strong> The client does not contain an operation that answers with a redirect or takes a form. A browser or a standard OAuth library uses those operations.</li>
+    <li><strong>The operations.</strong> The client does not contain an operation that answers with a redirect or takes a form. It also does not contain an operation that takes the OAuth access token or has a path that starts with <code>/.well-known/</code>. A browser or a standard OAuth library uses those operations.</li>
     <li><strong>The result.</strong> A call gives <code>{ code: "ok", data }</code> or an error with its <code>code</code> and its problem document. The type lists only the codes that the operation can give. A code that the client does not know becomes <code>unknown_error</code>, and the problem document keeps it. A failure of the network gives <code>network_error</code>, and an answer that is not a pqauth answer gives <code>invalid_response</code>. A call does not throw for these cases.</li>
     <li><strong>The credentials.</strong> With the cookie transport, the browser sends the cookies, and the client never sees the token. With the bearer transport, the application gives a function that returns the token. The client does not store a token and does not write one in a log or an error.</li>
     <li><strong>The session store</strong> has the states <code>loading</code>, <code>anonymous</code>, <code>signed_in</code> and <code>error</code>. It has the functions <code>get</code>, <code>subscribe</code> and <code>refresh</code>. It reads <code>GET /v1/session</code> again after an operation that can change the session, and after the code <code>unauthenticated</code>. An old answer never replaces a newer one.</li>
@@ -261,6 +287,7 @@ Content-Type: application/problem+json
   <p><strong>Details of the alpha version</strong> (2026-12-16). These are details of the implementation. We found them during the work, and you did not decide them.</p>
   <ul>
     <li><strong>Two more codes.</strong> A call that the application stops with its signal gives <code>aborted</code>. A request that the client cannot send gives <code>request_not_sent</code>, with a <code>reason</code> that contains no value of the input. The generator refuses a code of the server with the name of a code of the client.</li>
+    <li><strong>The operations for an OAuth library</strong> (2026-12-16). The client omits each operation with the security scheme <code>oauth_access_token</code>, for example <code>GET /oauth2/userinfo</code>. The client has only the session credentials of its user. It also omits each operation with a path that starts with <code>/.well-known/</code>. A standard OAuth library reads these documents, and one of them is at the root of the host, outside the base URL of the client. The key set stays available at <code>/v1/jwks</code>.</li>
     <li><strong>The input.</strong> One object has the fields of the path, the query and the body. The client sends only the fields of the operation. It does not send a path parameter that is empty, <code>.</code> or <code>..</code>, because a URL parser removes these segments.</li>
     <li><strong>The answer.</strong> The client accepts only <code>application/json</code> with an object, <code>application/problem+json</code> with the mandatory members, and 204. It does not follow a redirect, because a redirect can send the secrets to a different server. It reads <code>Retry-After</code> only in its form with seconds.</li>
     <li><strong>The field <code>token_transport</code></strong> (<a href="#API-4">API-4</a>) is not in the types of the input. The client sets it from its transport. Thus a client with the cookie transport never gets a token.</li>

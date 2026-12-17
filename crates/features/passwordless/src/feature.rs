@@ -5,6 +5,7 @@ use std::sync::Arc;
 use pqauth_core::contracts::{
     Contracts, CredentialLock, FirstFactorStatus, StepUpMethod, StepUpOffer,
 };
+use pqauth_core::deployment::Capabilities;
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
@@ -233,6 +234,15 @@ static ROUTES: [Route; 8] = [
 ];
 
 impl Feature for Passwordless {
+    fn capabilities(&self, document: &mut Capabilities) {
+        document.sign_in_methods.push(String::from("email_link"));
+        if !self.config.same_device {
+            // PWL-2, SES-10: a typed code completes the sign-in on a different device.
+            document.sign_in_methods.push(String::from("email_code"));
+            document.relaxed_device_confirmation = true;
+        }
+    }
+
     fn id(&self) -> FeatureId {
         FeatureId::Passwordless
     }
