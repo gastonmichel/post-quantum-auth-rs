@@ -95,6 +95,7 @@ pub const OAUTH_PROVIDER_CASES: &[&str] = &[
     "oap_14_a_logout_request_keeps_a_hint_of_an_ended_session",
     "oap_14_confirm_logout_request_consumes_the_request_and_ends_the_session",
     "oap_14_confirm_logout_request_of_a_closed_request_ends_no_session",
+    "oap_14_confirm_logout_request_of_a_deleted_client_ends_no_session",
     "arc_6_exactly_one_of_n_concurrent_confirmations_of_a_logout_wins",
     "sto_14_a_logout_request_is_gone_with_its_challenge_and_its_client",
     "sto_19_a_purge_keeps_a_logout_request_with_no_session",

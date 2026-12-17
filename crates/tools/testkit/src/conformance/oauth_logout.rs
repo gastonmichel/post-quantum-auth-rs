@@ -215,6 +215,34 @@ pub async fn oap_14_confirm_logout_request_of_a_closed_request_ends_no_session<
     assert_eq!(store.list_sessions(user.id, at(60)).await.unwrap().len(), 1);
 }
 
+/// OAP-14, STO-14: the deletion of the client deletes the request, but not its challenge. The
+/// confirmation ends no session, and it does not consume the challenge.
+pub async fn oap_14_confirm_logout_request_of_a_deleted_client_ends_no_session<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let client = given_client(store, 1, &[]).await;
+    let user = given_user(store, 1).await;
+    let session = given_session(store, 1, user.id).await.id;
+    let request = LogoutRequest {
+        client_id: Some(client.id),
+        ..hint(Some(session))
+    };
+    assert_eq!(write(store, 1, &request).await, Ok(()));
+    assert_eq!(store.delete_client(client.id).await, Ok(true));
+    assert_eq!(confirm(store, 1, Some((user.id, session))).await, GONE);
+    let left = store.list_sessions(user.id, at(60)).await.unwrap();
+    let left: Vec<_> = left.iter().map(|(session, _)| session.id).collect();
+    assert_eq!(left, [session]);
+    // The challenge is still open. Thus this claim is the first one.
+    let claimed = store.claim_challenge(challenge_id(1), at(60)).await;
+    assert_eq!(claimed, Ok(true));
+}
+
 /// ARC-6, OAP-14: N confirmations of one request give one answer, and one ends the session.
 pub async fn arc_6_exactly_one_of_n_concurrent_confirmations_of_a_logout_wins<S: ConformanceStore>(
     case: S,

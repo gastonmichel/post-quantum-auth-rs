@@ -210,6 +210,6 @@ pub enum LogoutConfirmed {
         /// `true` if the batch deleted the session.
         session_ended: bool,
     },
-    /// A caller consumed the request, or it expired. The store wrote nothing.
+    /// A caller consumed the request, it expired, or it does not exist. The store wrote nothing.
     Gone,
 }

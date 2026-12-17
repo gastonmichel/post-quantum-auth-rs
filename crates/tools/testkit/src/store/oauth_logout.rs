@@ -60,6 +60,10 @@ impl State {
         session: Option<(UserId, SessionId)>,
         now: Timestamp,
     ) -> LogoutConfirmed {
+        // The deletion of the client deletes the request, but not its challenge (STO-14).
+        if !self.oauth_provider.logouts.0.contains_key(&id) {
+            return LogoutConfirmed::Gone;
+        }
         let challenge = self.challenges.get_mut(&id);
         let Some(challenge) = challenge.filter(|challenge| open(challenge, now)) else {
             return LogoutConfirmed::Gone;

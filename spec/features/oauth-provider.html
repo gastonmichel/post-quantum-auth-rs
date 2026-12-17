@@ -502,6 +502,8 @@
     <li>A hint without <code>sid</code> names no session. An ID token of a refresh after the end of the session is such a token (OAP-12). Its confirmation ends no session. The same rule applies when the session of the hint ended.</li>
     <li>The server examines the post-logout URI again at each step. If the client does not have it now, the request acts as a request with no such URI. The confirmation can still end the session. A deleted client deletes its requests.</li>
     <li>A request that expired, that a call consumed or that a different browser made gives <code>not_found</code>. An unknown request gives the same answer.</li>
+    <li>The batch of the confirmation consumes the challenge only if the logout request exists. Thus, if an administrator deletes the client during the confirmation, the answer is <code>not_found</code> and the session stays.</li>
+    <li>The answer uses the client as the server read it at the start of the confirmation. Thus a URI that an administrator removes during the confirmation can still be in the answer.</li>
     <li>The URL of the answer has only <code>state</code> as a new parameter. It has no <code>iss</code>. Without <code>state</code>, it is the registered URI.</li>
     <li>The end of the session is a sign-out (SES-6). The confirmation emits <code>session_revoked</code> and clears the cookie of the session only if it deleted the session. One batch consumes the request and deletes the session.</li>
     <li>The purge of a user deletes the sessions. The logout requests then have no session, and they stay until the cleanup of the expired challenges (STO-9). Thus the purge plan counts zero rows for this table.</li>

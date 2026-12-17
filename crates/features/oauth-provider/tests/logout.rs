@@ -921,6 +921,36 @@ fn oap_14_a_change_of_the_client_removes_the_uri_or_the_request() {
 }
 
 #[test]
+fn oap_14_the_deletion_of_the_client_during_the_confirmation_ends_no_session() {
+    let world = World::new();
+    let client = new_client(&world);
+    let user = world.user(2, &[]);
+    let visitor = world.visitor(user);
+    let params = form(&[("client_id", client.id.as_str())]);
+    let id = start(&world, &visitor, &params);
+    let session = sessions(&world, user)[0];
+    let key: OAuthClientId = client.id.parse().unwrap();
+    // The administrator deletes the client after the read of the confirmation.
+    world.racing.before_write(move |store| {
+        assert_eq!(now_or_never(store.delete_client(key)).unwrap(), Ok(true));
+    });
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri(confirm_path(&id))
+        .header(CONTENT_TYPE, "application/json")
+        .header(ORIGIN, fixtures::BASE_URL)
+        .header("sec-fetch-site", "same-origin");
+    let request = request.body(Buffered::from(b"{}".to_vec())).unwrap();
+    let response = visitor.send(&world, request);
+    let cookies = response.headers().get_all(SET_COOKIE).iter().count();
+    let body: Value = serde_json::from_slice(response.body().bytes()).unwrap();
+    let answer = (response.status().as_u16(), &body["code"], cookies);
+    assert_eq!(answer, (404, &json!("not_found"), 0));
+    assert_eq!(sessions(&world, user), [session]);
+    assert_eq!(revocations(&world).len(), 0);
+}
+
+#[test]
 fn oap_14_a_write_that_fails_ends_no_session_and_emits_no_event() {
     let world = World::new();
     let user = world.user(2, &[]);

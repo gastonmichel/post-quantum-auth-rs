@@ -4,7 +4,7 @@
 //! Each test starts a change in a transaction, and then it starts a decision. The decision waits
 //! for the lock of the change. After the commit, the decision must see the change.
 
-use pqauth_core::challenge::{Challenge, ChallengePurpose};
+use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
 use pqauth_core::session::{Session, SessionRows, SessionStore as _};
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::{User, UserStore as _};
@@ -752,4 +752,40 @@ fn oap_14_a_request_that_waits_for_the_deletion_of_the_client_writes_nothing() {
         let id = world.logout(1).0.id;
         assert!(world.store.find_logout_request(id).await.unwrap().is_none());
     });
+}
+
+#[test]
+fn oap_14_a_confirmation_that_waits_for_the_deletion_of_the_client_ends_no_session() {
+    // With the hint, the deletion of the session waits for the row of the request. With no hint,
+    // only the lock of the request waits for it.
+    for (name, has_hint) in [
+        ("oap_14_confirm_gone", true),
+        ("oap_14_confirm_gone_bare", false),
+    ] {
+        let database = TestDatabase::migrated(name);
+        run(async {
+            let world = World::new(&database).await;
+            let (challenge, hinted) = world.logout(1);
+            let request = LogoutRequest {
+                has_hint,
+                session_id: hinted.session_id.filter(|_| has_hint),
+                ..hinted
+            };
+            let created = world.store.create_logout_request(&challenge, &request);
+            assert_eq!(created.await, Ok(()));
+            let mut first = world.pool.begin().await.unwrap();
+            let delete = sqlx::query(DELETE_CLIENT).bind(uuid(world.client.id));
+            let deleted = delete.execute(&mut *first).await.unwrap();
+            assert_eq!(deleted.rows_affected(), 1);
+            let confirmation = world.confirm_logout(1);
+            commit_when_a_connection_waits(&world.pool, first, &confirmation).await;
+            let confirmed = confirmation.await.unwrap();
+            assert_eq!(confirmed, Ok(LogoutConfirmed::Gone), "{name}");
+            let left = world.store.list_sessions(world.user, at(60)).await;
+            assert_eq!(left.unwrap().len(), 1, "{name}");
+            // The confirmation did not consume the challenge.
+            let claimed = world.store.claim_challenge(challenge.id, at(60)).await;
+            assert_eq!(claimed, Ok(true), "{name}");
+        });
+    }
 }

@@ -2,7 +2,14 @@
 //!
 //! The batch of a confirmation takes the locks in this sequence: the principal and the user, the
 //! challenge of the request, and then the session. The foreign keys then change the rows of the
-//! session. Thus two batches of one user run one after the other.
+//! session. Thus two batches of one user run one after the other. The lock of the request is last.
+//!
+//! The deletion of a client holds no user, no challenge and no session. It locks the client, and
+//! then the foreign keys delete the codes, the grants and the logout requests of the client. The
+//! end of a session changes the same tables in the same sequence. Thus the first row that the two
+//! transactions share decides which one waits, and we know of no deadlock. The lock of the request
+//! is the last lock of the batch, thus it adds none. If a deadlock occurs, Postgres stops one of
+//! the two transactions. That transaction then writes nothing, and the caller can try again.
 
 use pqauth_core::challenge::Challenge;
 use pqauth_core::store::StoreError;
@@ -94,6 +101,19 @@ pub(crate) async fn confirm(
         Some((user, session)) => delete_session(&mut *transaction, user, session).await?,
         None => false,
     };
+    // The deletion of the client deletes the request, but not its challenge (STO-14). This lock
+    // comes after the session, because the rows of a feature are last in the sequence. An early
+    // return drops the transaction. Thus the claim and the deletion of the session have no effect.
+    let request = sqlx::query_file!(
+        "sql/oauth_provider/logout_request_lock.sql",
+        uuid(challenge)?
+    )
+    .fetch_optional(&mut *transaction)
+    .await
+    .map_err(|e| store_error(&e))?;
+    if request.is_none() {
+        return Ok(LogoutConfirmed::Gone);
+    }
     transaction.commit().await.map_err(|e| store_error(&e))?;
     Ok(LogoutConfirmed::Done { session_ended })
 }

@@ -638,7 +638,8 @@ pub trait OAuthProviderStore: MaybeSend + MaybeSync {
     /// (OAP-14, ARC-6, STO-3).
     ///
     /// The cascade deletes the codes and the grants of the session (OAP-12). Two batches of one
-    /// request end one session.
+    /// request end one session. The deletion of the client deletes the request, but not its
+    /// challenge. The batch then gives [`LogoutConfirmed::Gone`], and the session stays.
     fn confirm_logout_request(
         &self,
         id: ChallengeId,

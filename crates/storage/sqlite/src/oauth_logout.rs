@@ -8,7 +8,7 @@ use pqauth_oauth_provider::store::{LogoutConfirmed, LogoutRequest};
 use pqauth_store_sql::rules::purpose_from_text;
 use pqauth_types::{ChallengeId, SessionId, Timestamp, UserId};
 
-use crate::challenges::{claim, insert_challenge};
+use crate::challenges::insert_challenge;
 use crate::convert::{count, digest, flag, id, optional_timestamp, text, timestamp};
 use crate::error::store_error;
 use crate::sessions::delete_session;
@@ -82,7 +82,18 @@ pub(crate) async fn confirm(
     now: Timestamp,
 ) -> Result<LogoutConfirmed, StoreError> {
     let mut transaction = store.begin().await.map_err(|e| store_error(&e))?;
-    if !claim(&mut *transaction, challenge, now).await? {
+    // The claim also examines that the request exists (STO-14).
+    let at = now.unix_micros();
+    let claimed = sqlx::query_file!(
+        "sql/oauth_provider/logout_request_claim.sql",
+        at,
+        text(challenge),
+        at
+    )
+    .execute(&mut *transaction)
+    .await
+    .map_err(|e| store_error(&e))?;
+    if claimed.rows_affected() != 1 {
         return Ok(LogoutConfirmed::Gone);
     }
     let session_ended = match session {
