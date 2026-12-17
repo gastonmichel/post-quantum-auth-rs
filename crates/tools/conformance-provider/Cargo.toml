@@ -24,7 +24,7 @@ pqauth-types.workspace = true
 serde_json.workspace = true
 tower-service.workspace = true
 # The feature http1 gives the server `axum::serve`.
-axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 # The workspace has no shared entry for sqlx. The store crates also give its version locally.
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite-bundled"] }
 tokio = { workspace = true, features = ["net", "rt-multi-thread"] }

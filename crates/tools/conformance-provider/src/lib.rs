@@ -13,9 +13,9 @@ use core::time::Duration;
 use std::error::Error;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use axum::Router;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::routing::get;
-use axum::{Json, Router};
 use pqauth_core::limits::{Limit, RateLimits};
 use pqauth_core::mail::{DeliveryError, Mailer, OutboundEmail};
 use pqauth_core::ports::BoxFuture;
@@ -155,7 +155,10 @@ where
         .route("/authorize", page.clone())
         .route("/sign-in", page.clone())
         .route("/consent", page)
-        .route("/mail", get(move || async move { Json(mailbox.take()) }));
+        .route(
+            "/mail",
+            get(move || async move { json!(mailbox.take()).to_string() }),
+        );
     Ok(Provider { router, clients })
 }
 

@@ -348,7 +348,7 @@
   <p><strong>How the job operates</strong> (2026-12-17, with the first run):</p>
   <ul>
     <li>The command is <code>scripts/dev.sh -s conformance cargo xtask conformance</code>. The workflow <code>conformance.yml</code> runs it one time each week, and a person can start it by hand.</li>
-    <li>A run takes approximately 3 minutes after the build. The flake builds the suite from source in approximately 3 minutes. MongoDB is a binary package, thus nothing compiles it.</li>
+    <li>A run takes 3 to 4 minutes after the build. The flake builds the suite from source in approximately 3 minutes. MongoDB is a binary package, thus nothing compiles it.</li>
     <li>The flake pins the release 5.3.5 of the suite to its commit, with a hash of the source and a hash of the Maven dependencies. The release is more than 14 days old (<a href="03-dependencies.html#DEP-3">DEP-3</a>).</li>
     <li>The shell <code>conformance</code> is separate. The flake permits only MongoDB as a package with a license that is not free, and only in this shell.</li>
     <li>The command does not use <code>run-test-plan.py</code> or <code>mvn spring-boot:run</code>. It starts the JAR file, and it calls the API of the suite with <code>curl</code>.</li>
