@@ -104,8 +104,10 @@ mod oauth_token;
 #[doc(hidden)]
 #[allow(missing_docs, clippy::missing_errors_doc)]
 pub mod organizations;
-#[cfg(all(feature = "passwordless", not(target_arch = "wasm32")))]
-mod passwordless;
+#[cfg(feature = "passwordless")]
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod passwordless;
 #[allow(clippy::missing_errors_doc)]
 mod purge_plan;
 #[doc(hidden)]

@@ -14,7 +14,7 @@ use crate::check::Check;
 use crate::database::{clean, message};
 use crate::{
     applied, batches, counter_cases, facts, kernel_cases, kernel_races, lists, organizations,
-    races, service, two_factor,
+    passwordless, races, service, two_factor,
 };
 
 /// What each test gets.
@@ -345,6 +345,73 @@ const TESTS: &[(&str, Run)] = tests! {
         org_3_one_of_the_answers_to_an_invitation_at_the_same_time_wins,
         org_3_one_of_the_acceptances_at_the_same_time_gives_one_owner,
     }
+    passwordless {
+        qa_3_d1_runs_each_case_of_the_passwordless_suite,
+        pwl_1_replace_email_sign_in_then_find_gives_both_rows,
+        sto_18_an_email_sign_in_with_null_columns_reads_back_with_none,
+        pwl_1_find_email_sign_in_gives_none_for_a_challenge_with_no_flow_row,
+        sto_3_an_email_sign_in_with_a_duplicate_secret_digest_writes_nothing,
+        pwl_1_replace_email_sign_in_leaves_only_the_newest_challenge_of_the_address_active,
+        pwl_1_concurrent_replacements_of_one_address_leave_one_active_challenge,
+        pwl_1_a_replaced_challenge_cannot_be_claimed_at_an_earlier_time,
+        ses_11_deny_sign_ins_marks_each_email_sign_in_of_the_user,
+        pwl_1_deny_email_sign_ins_marks_only_the_email_sign_ins_of_the_user,
+        pwl_1_ses_11_deny_email_sign_ins_marks_a_claimed_challenge_after_its_expiry,
+        ses_11_delete_user_ends_the_email_sign_ins_of_the_user,
+        sto_19_find_email_sign_in_gives_none_for_a_deleted_user,
+        sto_14_deleting_the_challenge_deletes_the_email_sign_in,
+        cry_7_the_kernel_claims_and_counts_an_email_sign_in_challenge,
+        pwl_1_find_user_by_email_compares_the_lowercase_form,
+        pwl_3_mark_email_verified_keeps_an_earlier_time,
+        pwl_1_mark_email_verified_needs_the_address_of_the_challenge,
+        pwl_3_find_deleted_user_by_email_gives_only_a_deleted_user,
+        sto_19_count_purge_counts_the_email_sign_ins_of_a_deleted_user,
+        pwl_7_replace_handoff_then_find_gives_the_source_session,
+        pwl_7_a_new_code_replaces_the_earlier_code_of_the_session,
+        pwl_7_concurrent_requests_of_one_session_leave_one_open_code,
+        pwl_7_a_code_needs_a_valid_source_session,
+        pwl_7_find_handoff_gives_only_an_open_code,
+        pwl_7_find_handoff_gives_none_without_a_valid_source_session,
+        pwl_7_an_exchange_writes_the_session_one_time,
+        pwl_7_concurrent_exchanges_give_one_session,
+        pwl_7_an_exchange_without_a_valid_source_session_writes_nothing,
+        pwl_7_an_exchange_after_the_expiry_of_the_code_writes_nothing,
+        sto_3_an_exchange_with_a_duplicate_token_digest_keeps_the_code,
+        pwl_7_ses_11_a_deny_closes_the_code_and_keeps_the_session,
+        sto_19_count_purge_counts_the_handoffs_of_a_deleted_user,
+        ses_5_replace_step_up_then_find_gives_the_challenge_and_the_session,
+        ses_5_a_sign_in_link_and_a_handoff_code_are_not_step_up_links,
+        ses_5_a_new_step_up_link_ends_the_earlier_link_of_the_session,
+        ses_5_concurrent_step_up_requests_of_one_session_leave_one_link,
+        ses_5_a_step_up_link_needs_a_valid_session_and_the_verified_address,
+        ses_5_a_step_up_completion_rotates_the_token_one_time,
+        ses_5_concurrent_step_up_completions_rotate_one_time,
+        ses_5_a_step_up_completion_that_does_not_apply_writes_nothing,
+        ses_5_a_step_up_completion_after_the_end_of_the_session_writes_nothing,
+        ses_5_ses_11_a_deny_ends_the_step_up_link_and_keeps_the_session,
+        ses_5_a_change_of_the_address_and_a_deletion_end_the_step_up_link,
+        sto_19_count_purge_counts_the_step_up_links_of_a_deleted_user,
+        tfa_6_a_new_sign_in_code_replaces_the_earlier_code_of_the_challenge,
+        tfa_6_a_sign_in_code_needs_an_open_challenge_and_the_verified_address,
+        tfa_6_concurrent_codes_of_one_sign_in_leave_one_code,
+        tfa_6_the_cleanup_of_a_challenge_deletes_its_code,
+        tfa_6_a_new_step_up_code_ends_the_earlier_code_of_the_session,
+        tfa_6_a_step_up_code_and_a_step_up_link_stay_separate,
+        tfa_6_concurrent_step_up_codes_of_one_session_leave_one_code,
+        tfa_6_a_step_up_code_needs_a_valid_session_and_the_verified_address,
+        tfa_6_a_deny_a_new_address_and_a_deletion_end_the_step_up_code,
+        sto_19_count_purge_counts_the_second_factor_codes_of_a_deleted_user,
+        pwl_1_each_email_sign_in_at_the_same_time_is_written_and_one_stays_open,
+        pwl_1_a_new_address_ends_the_verification_of_the_old_address_at_the_same_time,
+        pwl_7_one_of_the_handoff_exchanges_at_the_same_time_writes_its_session,
+        pwl_7_no_session_stays_when_a_revocation_and_exchanges_occur_at_the_same_time,
+        pwl_7_no_handoff_code_stays_when_a_revocation_and_requests_occur_at_the_same_time,
+        ses_5_no_step_up_link_stays_when_a_revocation_and_requests_occur_at_the_same_time,
+        tfa_6_no_step_up_code_stays_when_a_revocation_and_requests_occur_at_the_same_time,
+        ses_5_one_of_the_step_up_completions_at_the_same_time_writes_its_digest,
+        ses_5_a_completion_that_loses_to_a_rotation_at_the_same_time_keeps_the_link,
+        tfa_6_the_last_wrong_answer_ends_the_sign_in_codes_at_the_same_time,
+    }
     service {
         qa_16_the_worker_refuses_a_request_without_the_secret,
         qa_16_the_worker_removes_each_table_between_two_tests,
@@ -403,6 +470,9 @@ async fn fetch(request: Request, env: Env, _: worker::Context) -> Result<Respons
         }
         ["call", index, operation, number] if operation.starts_with(organizations::PREFIX) => {
             organizations::call(database(&env, index)?, operation, number).await
+        }
+        ["call", index, operation, number] if operation.starts_with(passwordless::PREFIX) => {
+            passwordless::call(database(&env, index)?, operation, number).await
         }
         ["call", index, operation, number] => {
             let db = database(&env, index)?;
