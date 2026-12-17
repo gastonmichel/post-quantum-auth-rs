@@ -20,20 +20,20 @@ use crate::seed::NOW;
 use crate::serve::{Context, database};
 
 /// The count of the requests at the same time.
-const REQUESTS: u64 = 8;
+pub(crate) const REQUESTS: u64 = 8;
 
 /// The start of the name of each operation of this module.
 pub(crate) const PREFIX: &str = "kernel_";
 
-fn text(error: impl core::fmt::Debug) -> String {
+pub(crate) fn text(error: impl core::fmt::Debug) -> String {
     format!("{error:?}")
 }
 
-fn at(micros: i64) -> Check<Timestamp> {
+pub(crate) fn at(micros: i64) -> Check<Timestamp> {
     Timestamp::from_unix_micros(NOW + micros).map_err(text)
 }
 
-fn user_id(n: u8) -> Check<UserId> {
+pub(crate) fn user_id(n: u8) -> Check<UserId> {
     UserId::new(at(0)?, [n; 10]).map_err(text)
 }
 
@@ -50,16 +50,16 @@ fn challenge_id() -> Check<ChallengeId> {
     ChallengeId::new(at(0)?, [1; 10]).map_err(text)
 }
 
-fn session_id(n: u8) -> Check<SessionId> {
+pub(crate) fn session_id(n: u8) -> Check<SessionId> {
     SessionId::new(at(0)?, [n; 10]).map_err(text)
 }
 
-fn digest(n: u8) -> TokenDigest {
+pub(crate) fn digest(n: u8) -> TokenDigest {
     TokenDigest::from_bytes([n; 32])
 }
 
 /// The session `n` of the user 1. Its digest is also `n`.
-fn session(n: u8) -> Check<SessionRows> {
+pub(crate) fn session(n: u8) -> Check<SessionRows> {
     let now = at(0)?;
     Ok(SessionRows {
         session: Session {
@@ -149,7 +149,7 @@ pub(crate) async fn call(db: D1Database, operation: &str, number: &str) -> Check
 }
 
 /// Makes the tables and the user 1 with the address `user@example.com`.
-async fn given(context: &Context) -> Check<D1Store> {
+pub(crate) async fn given(context: &Context) -> Check<D1Store> {
     migrate(&context.db).await?;
     let store = D1Store::new(database(&context.env, context.index).map_err(message)?);
     let first = user(1, "user@example.com")?;
@@ -158,7 +158,7 @@ async fn given(context: &Context) -> Check<D1Store> {
 }
 
 /// Gives a sorted list with one time `one`, and `other` for each other request.
-fn one_of(one: &str, other: &str) -> Vec<String> {
+pub(crate) fn one_of(one: &str, other: &str) -> Vec<String> {
     let mut expected = vec![one.to_owned()];
     expected.extend((1..REQUESTS).map(|_| other.to_owned()));
     expected.sort();
