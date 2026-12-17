@@ -2,6 +2,7 @@
 //! connection (STO-3). Each test examines the answer of each call, also of a call that loses.
 
 use core::future::Future;
+use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -17,7 +18,7 @@ use pqauth_credentials::store::{
 use pqauth_crypto::password::PasswordHash;
 use pqauth_store_sqlite::SqliteStore;
 use pqauth_store_sqlite::list::{List, ListStore, Results, Statement, Value};
-use pqauth_types::{ChallengeId, Email, SessionId};
+use pqauth_types::{ChallengeId, Email, SessionId, Timestamp};
 
 use crate::races::{CALLS, at, digest, given, race, session, user_id};
 
@@ -302,11 +303,12 @@ fn crd_6_one_of_the_two_links_at_the_same_time_waits_and_the_other_applies_the_c
     });
 }
 
-/// A store that makes one change after its first list. Thus the change is always between the read
-/// of a function and its second list.
+/// A store that makes the next change after each read of `answer_email_change`. An attempt of that
+/// function has two lists, and the first one is the read. Thus each change is always between the
+/// read of an attempt and its second list.
 struct ChangeAfterRead {
     store: SqliteStore,
-    change: Mutex<Option<BoxFuture<'static, ()>>>,
+    changes: Mutex<VecDeque<BoxFuture<'static, ()>>>,
     lists: AtomicU32,
 }
 
@@ -319,9 +321,11 @@ impl ListStore for ChangeAfterRead {
             let lists = self.lists.fetch_add(1, Ordering::Relaxed);
             assert!(lists < 10, "the function reads again with no end");
             let found = self.store.run_list(list).await;
-            let change = self.change.lock().unwrap().take();
-            if let Some(change) = change {
-                change.await;
+            if lists.is_multiple_of(2) {
+                let change = self.changes.lock().unwrap().pop_front();
+                if let Some(change) = change {
+                    change.await;
+                }
             }
             found
         })
@@ -345,7 +349,9 @@ fn answer_with_change<F: Future<Output = ()> + Send + 'static>(
             let session = by_session.then(|| session_id(1));
             given_email_change_of(&store, session, 1, "new@example.com", approve).await;
             let store = ChangeAfterRead {
-                change: Mutex::new(Some(Box::pin(change(store.clone())))),
+                changes: Mutex::new(VecDeque::from([
+                    Box::pin(change(store.clone())) as BoxFuture<'static, ()>
+                ])),
                 store,
                 lists: AtomicU32::new(0),
             };
@@ -399,22 +405,131 @@ fn sto_3_an_answer_reads_again_after_a_change_of_the_current_address() {
     assert_eq!(found, (Ok(expected), 4));
 }
 
+/// Changes the new address of the pending change of the user 1.
+async fn set_new_address(store: &SqliteStore, email: &str) {
+    let mut list = List::default();
+    let set = Statement {
+        sql: include_str!("../sql/email_change_set_email.sql"),
+        values: vec![Value::from(email), Value::from(user_id(1).to_string())],
+    };
+    list.write_one(set, Err(StoreError::InvalidRow));
+    assert_eq!(list.run(store, |_| Ok(())).await, Ok(()));
+}
+
 #[test]
 fn sto_3_an_answer_reads_again_after_a_change_of_the_new_address() {
     let found = answer_with_change(false, true, |store| async move {
-        let mut list = List::default();
-        let set = Statement {
-            sql: include_str!("../sql/email_change_set_email.sql"),
-            values: vec![
-                Value::from("other@example.com"),
-                Value::from(user_id(1).to_string()),
-            ],
-        };
-        list.write_one(set, Err(StoreError::InvalidRow));
-        assert_eq!(list.run(&store, |_| Ok(())).await, Ok(()));
+        set_new_address(&store, "other@example.com").await;
     });
     let expected = applied("user@example.com", "other@example.com", &[2]);
     assert_eq!(found, (Ok(expected), 4));
+}
+
+/// The end of a challenge, and the time of its claim.
+type LinkState = (Timestamp, Option<Timestamp>);
+
+async fn link_state(store: &SqliteStore, n: u8, purpose: ChallengePurpose) -> Option<LinkState> {
+    let found = store.find_user_challenge(&digest(n), purpose).await;
+    found
+        .unwrap()
+        .map(|link| (link.expires_at, link.consumed_at))
+}
+
+/// The rows that an answer of the user 1 can change.
+#[derive(Debug, Clone, PartialEq)]
+struct AnswerRows {
+    user: Option<User>,
+    change: Option<(LinkState, PendingEmailChange)>,
+    /// The open links that an answer ends: a reset link and a verification link.
+    links: Vec<Option<LinkState>>,
+    /// If each of the sessions 1 and 2 is there.
+    sessions: Vec<bool>,
+}
+
+async fn answer_rows(store: &SqliteStore) -> AnswerRows {
+    let mut links = Vec::new();
+    for (n, purpose) in [
+        (20, ChallengePurpose::PasswordReset),
+        (21, ChallengePurpose::EmailVerification),
+    ] {
+        links.push(link_state(store, n, purpose).await);
+    }
+    let mut sessions = Vec::new();
+    for n in [1, 2] {
+        let found = store.find_session(&digest(n), at(1)).await.unwrap();
+        sessions.push(found.is_some());
+    }
+    let change = store.find_email_change(&digest(1)).await.unwrap();
+    AnswerRows {
+        user: store.find_user(user_id(1)).await.unwrap(),
+        change: change.map(|(link, change)| ((link.expires_at, link.consumed_at), change)),
+        links,
+        sessions,
+    }
+}
+
+/// Answers the only link of a change to `new@example.com`. A different call changes the new address
+/// to `other<n>@example.com` after the read `n`, for each `n` from 1 to `changes`. Gives the
+/// result, the count of the lists, and the rows before and after the answer.
+fn answer_with_changes(changes: u8) -> (Result<EmailChangeStep, StoreError>, u32, [AnswerRows; 2]) {
+    let mut result = None;
+    given("change-after-each-read", |store| {
+        let result = &mut result;
+        async move {
+            store.create_session(&session(1)).await.unwrap();
+            store.create_session(&session(2)).await.unwrap();
+            for (n, purpose) in [
+                (20, ChallengePurpose::PasswordReset),
+                (21, ChallengePurpose::EmailVerification),
+            ] {
+                store.create_challenge(&link(n, purpose)).await.unwrap();
+            }
+            given_email_change(&store, 1, "new@example.com", false).await;
+            let before = answer_rows(&store).await;
+            let changes = (1..=changes).map(|n| {
+                let store = store.clone();
+                let email = format!("other{n}@example.com");
+                let change = async move { set_new_address(&store, &email).await };
+                Box::pin(change) as BoxFuture<'static, ()>
+            });
+            let store = ChangeAfterRead {
+                changes: Mutex::new(changes.collect()),
+                store,
+                lists: AtomicU32::new(0),
+            };
+            let (user, link) = (user_id(1), challenge_id(1));
+            let step = pqauth_store_sqlite::credentials::answer_email_change;
+            let step = step(&store, user, link, at(1)).await;
+            let after = answer_rows(&store.store).await;
+            *result = Some((step, store.lists.into_inner(), [before, after]));
+        }
+    });
+    result.unwrap()
+}
+
+/// An attempt has two lists, thus 10 lists are 5 attempts.
+#[test]
+fn sto_3_an_answer_gives_unavailable_after_five_attempts_and_changes_no_row() {
+    let (found, lists, [before, after]) = answer_with_changes(5);
+    assert_eq!((found, lists), (Err(StoreError::Unavailable), 10));
+    // Only the new address is different, because the other call wrote it.
+    let mut expected = before;
+    expected.change.as_mut().unwrap().1.email = Email::new("other5@example.com");
+    assert_eq!(expected.links, [Some((at(1000), None)); 2]);
+    assert_eq!(expected.sessions, [true, true]);
+    assert_eq!(after, expected);
+}
+
+#[test]
+fn sto_3_an_answer_applies_the_change_in_the_fifth_attempt() {
+    let (found, lists, [_, after]) = answer_with_changes(4);
+    let expected = applied("user@example.com", "other4@example.com", &[2]);
+    assert_eq!((found, lists), (Ok(expected), 10));
+    let address = after.user.unwrap().email;
+    assert_eq!(address, Some(Email::new("other4@example.com")));
+    assert_eq!(after.change, None);
+    assert_eq!(after.links, [Some((at(1), None)); 2]);
+    assert_eq!(after.sessions, [true, false]);
 }
 
 /// The deletion also ends the sessions, thus no session asked for the change.
@@ -478,7 +593,7 @@ fn crd_6_an_answer_applies_a_change_with_no_session_and_no_current_address() {
         assert_eq!(written, Ok(()));
         let store = ChangeAfterRead {
             store,
-            change: Mutex::new(None),
+            changes: Mutex::default(),
             lists: AtomicU32::new(0),
         };
         let step = pqauth_store_sqlite::credentials::answer_email_change;

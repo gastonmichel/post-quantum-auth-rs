@@ -363,6 +363,10 @@ pub trait ListStore: MaybeSend + MaybeSync {
     ) -> BoxFuture<'a, Result<Results, Result<T, StoreError>>>;
 }
 
+/// The count of the attempts of a function that reads before its list (STO-3). If the guard of the
+/// list is false in each attempt, the function gives [`StoreError::Unavailable`].
+pub const ATTEMPTS: u8 = 5;
+
 /// Runs one write that has no guard.
 pub(crate) async fn write(store: &impl ListStore, statement: Statement) -> Result<(), StoreError> {
     let mut list = List::default();

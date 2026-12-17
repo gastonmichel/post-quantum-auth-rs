@@ -22,7 +22,9 @@ use crate::convert::{
     count, digest, flag, id, optional_micros, optional_timestamp, text, timestamp,
 };
 use crate::devices::delete_user_devices;
-use crate::list::{List, ListStore, Query, Statement, changes_one, row, statement, write};
+use crate::list::{
+    ATTEMPTS, List, ListStore, Query, Statement, changes_one, row, statement, write,
+};
 use crate::sessions::{delete_user_sessions, deleted_ids};
 use crate::users::{insert_user, write_user_email};
 
@@ -574,7 +576,7 @@ pub async fn answer_email_change(
 ) -> Result<EmailChangeStep, StoreError> {
     // Read the pending change, then run the list for it (CRD-6, STO-3). If a different call
     // changed the data between the two, the list changes no row, and the loop reads again.
-    loop {
+    for _ in 0..ATTEMPTS {
         let Some(row) = read_answer(store, user, challenge).await? else {
             return Ok(EmailChangeStep::Replaced);
         };
@@ -582,6 +584,7 @@ pub async fn answer_email_change(
             return Ok(step);
         }
     }
+    Err(StoreError::Unavailable)
 }
 
 /// Reads the pending change of `user`, if `challenge` is one of its links (CRD-6).
