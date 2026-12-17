@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+# The feature crate is a dependency on each platform, because only it brings the password code (WS-3).
+[dependencies]
+pqauth-credentials = { workspace = true, optional = true }
+
 # D1 exists only in a Worker. Thus a native build does not compile the worker crate (ADP-5).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 pqauth-core.workspace = true
@@ -17,6 +21,7 @@ worker = { workspace = true, features = ["d1"] }
 
 # One cargo feature for each feature crate (STO-2). It also enables the lists of the feature.
 [features]
+credentials = ["dep:pqauth-credentials", "pqauth-store-sqlite/credentials"]
 oauth-client = ["pqauth-store-sqlite/oauth-client"]
 passwordless = ["pqauth-store-sqlite/passwordless"]
 two-factor = ["pqauth-store-sqlite/two-factor"]
