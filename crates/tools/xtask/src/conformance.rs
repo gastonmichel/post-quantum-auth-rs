@@ -758,7 +758,7 @@ mod tests {
                 "FAILED"
             }
             .to_owned(),
-            deviations: deviations.iter().cloned().collect(),
+            deviations: deviations.to_vec(),
         }
     }
 
@@ -990,12 +990,8 @@ mod tests {
             assert_eq!(run.deviations, [no_cause]);
         }
         let info = json!({"status": "FINISHED", "result": "PASSED"});
-        assert!(
-            module_run("a", &info, &json!([]))
-                .unwrap()
-                .deviations
-                .is_empty()
-        );
+        let run = module_run("a", &info, &json!([])).unwrap();
+        assert_eq!(run.deviations, vec![]);
         // A module that still operates has no result, and no deviation.
         let info = json!({"status": "WAITING"});
         let run = module_run("a", &info, &json!([])).unwrap();
