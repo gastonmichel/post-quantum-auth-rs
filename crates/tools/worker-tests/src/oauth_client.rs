@@ -31,6 +31,7 @@ cases! { qa_3_d1_runs_each_case_of_the_oauth_client_suite, OAUTH_CLIENT_CASES;
     oac_5_concurrent_sign_ups_of_one_subject_write_one_identity,
     oac_5_link_identity_needs_the_session_of_the_user,
     oac_5_link_identity_needs_the_verified_address_of_the_user,
+    oac_5_link_identity_refuses_the_verified_address_of_a_different_user,
     oac_5_a_link_of_an_identity_that_exists_is_a_constraint_error,
     oac_6_update_identity_replaces_the_address_the_tokens_and_the_scopes,
     oac_5_list_identities_gives_the_first_linked_identity_first,
@@ -186,10 +187,13 @@ pub(crate) async fn call(db: D1Database, operation: &str, number: &str) -> Check
             let first = link(&store, &identity(n, ada)?, n, ADDRESS).await;
             let email = Email::new(format!("new{number}@example.com"));
             let replaced = store.set_user_email(ada, &email, now).await;
+            let old = replaced.as_ref().ok().and_then(Option::as_ref);
+            let old = old.and_then(|(old, _)| old.as_ref()).map(Email::as_str);
+            let removed = text(old == Some(ADDRESS));
             let replaced = replaced.map(|replaced| replaced.is_some());
             let second = 20 + number;
             let second = link(&store, &identity(second, ada)?, second, ADDRESS).await;
-            [text(first), text(replaced), text(second)].join(" ")
+            [text(first), text(replaced), text(second), removed].join(" ")
         }
         "link_subject" => {
             let address = if number.is_multiple_of(2) {
@@ -290,11 +294,14 @@ pub(crate) async fn sto_19_no_sign_in_writes_the_identity_of_a_user_that_a_call_
 ) -> Check {
     let store = linked(&context, &[1]).await?;
     let found = race(&context, "delete_user").await?;
-    winner(&column(&found, 1), "Ok(true)", "Ok(false)")?;
+    let winner = winner(&column(&found, 1), "Ok(true)", "Ok(false)")?;
     equal(&column(&found, 2), &vec!["Ok(false)".to_owned(); 8])?;
+    // The request that deleted the user made its first update before the deletion.
+    let updates = won(&column(&found, 0))?;
+    equal(&(updates.contains(&winner), winner), &(true, winner))?;
     // The identity has the time and the scope of one update that won, and no tokens (OAC-6).
     let mut expected = Vec::new();
-    for number in won(&column(&found, 0))? {
+    for number in updates {
         let (row, scopes) = written(10 + number)?;
         expected.push((
             Identity {
@@ -323,10 +330,14 @@ pub(crate) async fn oac_5_one_of_the_unlinks_of_the_two_last_identities_at_the_s
 }
 
 /// Examines that no second link won, and that the rows are the rows of the first links that won.
-async fn only_the_first_links(store: &D1Store, found: &[Vec<String>]) -> Check {
+/// The request `winner` removed the condition of the links. It made its first link before that,
+/// thus this link must win.
+async fn only_the_first_links(store: &D1Store, found: &[Vec<String>], winner: u8) -> Check {
     equal(&column(found, 2), &vec!["Ok(false)".to_owned(); 8])?;
+    let links = won(&column(found, 0))?;
+    equal(&(links.contains(&winner), winner), &(true, winner))?;
     let mut expected = Vec::new();
-    for number in won(&column(found, 0))? {
+    for number in links {
         expected.push((identity(10 + number, user_id(1)?)?, scope(10 + number)));
     }
     equal(&expected.is_empty(), &false)?;
@@ -339,8 +350,8 @@ pub(crate) async fn oac_5_no_link_is_written_after_a_call_deleted_its_session_at
     let store = given(&context).await?;
     equal(&store.create_session(&session(1)?).await, &Ok(()))?;
     let found = race(&context, "link_session").await?;
-    winner(&column(&found, 1), "Ok(true)", "Ok(false)")?;
-    only_the_first_links(&store, &found).await
+    let winner = winner(&column(&found, 1), "Ok(true)", "Ok(false)")?;
+    only_the_first_links(&store, &found, winner).await
 }
 
 pub(crate) async fn oac_5_no_link_is_written_after_a_call_changed_the_address_at_the_same_time(
@@ -349,7 +360,9 @@ pub(crate) async fn oac_5_no_link_is_written_after_a_call_changed_the_address_at
     let store = linked(&context, &[]).await?;
     let found = race(&context, "link_address").await?;
     equal(&column(&found, 1), &vec!["Ok(true)".to_owned(); 8])?;
-    only_the_first_links(&store, &found).await
+    // One request replaced the address of the links. Each other one replaced a later address.
+    let winner = winner(&column(&found, 3), "true", "false")?;
+    only_the_first_links(&store, &found, winner).await
 }
 
 pub(crate) async fn oac_5_one_of_the_links_of_one_subject_to_two_users_at_the_same_time_is_written(

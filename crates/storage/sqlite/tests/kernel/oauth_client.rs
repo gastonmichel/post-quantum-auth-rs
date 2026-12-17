@@ -176,11 +176,13 @@ fn sto_19_no_sign_in_writes_the_identity_of_a_user_that_a_call_deleted_at_the_sa
         })
         .await;
         let deletes: Vec<_> = found.iter().map(|calls| calls.1).collect();
-        winner(&deletes, &Ok(true), &Ok(false));
+        let winner = winner(&deletes, &Ok(true), &Ok(false));
         assert!(found.iter().all(|calls| calls.2 == Ok(false)), "{found:?}");
         let updates: Vec<_> = found.iter().map(|calls| calls.0).collect();
         let won = numbers(&updates, &Ok(true));
         assert_eq!(won.len() + numbers(&updates, &Ok(false)).len(), 8);
+        // The call that deleted the user made its first update before the deletion.
+        assert!(won.contains(&winner), "{found:?}");
 
         // The identity has the time and the scope of one update that won, and no tokens (OAC-6).
         assert_eq!(store.restore_user(user_id(1)).await, Ok(true));
@@ -231,12 +233,18 @@ fn oac_5_one_of_the_unlinks_of_the_two_last_identities_at_the_same_time_wins() {
 
 /// Each call links its first identity, removes the condition of the links, and then links its
 /// second identity. Examines that the second link never wins, and that the rows are the rows of
-/// the first links that won.
-async fn only_the_first_links(store: &SqliteStore, found: &[[Result<bool, StoreError>; 2]]) {
+/// the first links that won. The call `winner` removed the condition. It made its first link
+/// before that, thus this link must win.
+async fn only_the_first_links(
+    store: &SqliteStore,
+    found: &[[Result<bool, StoreError>; 2]],
+    winner: u8,
+) {
     assert!(found.iter().all(|links| links[1] == Ok(false)), "{found:?}");
     let first: Vec<_> = found.iter().map(|links| links[0]).collect();
     let won = numbers(&first, &Ok(true));
     assert_eq!(won.len() + numbers(&first, &Ok(false)).len(), 8);
+    assert!(won.contains(&winner), "{winner} {found:?}");
     let expected: Vec<_> = won
         .iter()
         .map(|number| (identity(10 + number, user_id(1)), scope(10 + number)))
@@ -263,8 +271,8 @@ fn oac_5_no_link_is_written_after_a_call_deleted_its_session_at_the_same_time() 
         })
         .await;
         let (links, deletes): (Vec<_>, Vec<_>) = found.into_iter().unzip();
-        winner(&deletes, &Ok(true), &Ok(false));
-        only_the_first_links(&store, &links).await;
+        let winner = winner(&deletes, &Ok(true), &Ok(false));
+        only_the_first_links(&store, &links, winner).await;
     });
 }
 
@@ -277,12 +285,15 @@ fn oac_5_no_link_is_written_after_a_call_changed_the_address_at_the_same_time() 
             let first = link(&store, &identity(10 + number, user), 10 + number, ADDRESS).await;
             let email = Email::new(format!("new{number}@example.com"));
             let replaced = store.set_user_email(user, &email, at(1)).await;
-            assert!(replaced.unwrap().is_some());
+            let (old, _) = replaced.unwrap().unwrap();
             let second = link(&store, &identity(20 + number, user), 20 + number, ADDRESS).await;
-            [first, second]
+            ([first, second], old.unwrap().as_str() == ADDRESS)
         })
         .await;
-        only_the_first_links(&store, &found).await;
+        // One call replaced the address of the links. Each other call replaced a later address.
+        let (links, replaced): (Vec<_>, Vec<_>) = found.into_iter().unzip();
+        let winner = winner(&replaced, &true, &false);
+        only_the_first_links(&store, &links, winner).await;
     });
 }
 
