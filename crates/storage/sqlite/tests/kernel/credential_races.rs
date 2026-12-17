@@ -9,7 +9,7 @@ use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::SessionStore as _;
 use pqauth_core::store::StoreError;
-use pqauth_core::user::UserStore as _;
+use pqauth_core::user::{User, UserStore as _};
 use pqauth_credentials::store::{
     CompletedReset, CredentialStore as _, EmailChangeStep, PendingEmailChange, PendingSignUp,
     StoredPassword,
@@ -73,6 +73,17 @@ fn sign_up(n: u8) -> (Challenge, PendingSignUp) {
 /// challenge `n`, and the link to the old address is the challenge `n + 1`, if `approve` is true.
 /// The session 1 asked for the change.
 async fn given_email_change(store: &SqliteStore, n: u8, email: &str, approve: bool) {
+    given_email_change_of(store, Some(session_id(1)), n, email, approve).await;
+}
+
+/// As [`given_email_change`], but the session `session` asked for the change.
+async fn given_email_change_of(
+    store: &SqliteStore,
+    session: Option<SessionId>,
+    n: u8,
+    email: &str,
+    approve: bool,
+) {
     let verify = link(n, ChallengePurpose::EmailChangeVerify);
     let approve = approve.then(|| link(n + 1, ChallengePurpose::EmailChangeApprove));
     let pending = PendingEmailChange {
@@ -80,7 +91,7 @@ async fn given_email_change(store: &SqliteStore, n: u8, email: &str, approve: bo
         email: Email::new(email),
         verify: verify.id,
         approve: approve.as_ref().map(|link| link.id),
-        session: Some(session_id(1)),
+        session,
     };
     let written = store.create_email_change(&pending, &verify, approve.as_ref());
     assert_eq!(written.await, Ok(()));
@@ -305,7 +316,8 @@ impl ListStore for ChangeAfterRead {
         list: List<T>,
     ) -> BoxFuture<'a, Result<Results, Result<T, StoreError>>> {
         Box::pin(async move {
-            self.lists.fetch_add(1, Ordering::Relaxed);
+            let lists = self.lists.fetch_add(1, Ordering::Relaxed);
+            assert!(lists < 10, "the function reads again with no end");
             let found = self.store.run_list(list).await;
             let change = self.change.lock().unwrap().take();
             if let Some(change) = change {
@@ -317,10 +329,11 @@ impl ListStore for ChangeAfterRead {
 }
 
 /// Answers the link 1 of a change to `new@example.com`, and runs `change` after the read. The
-/// change has the link 2 to the old address if `approve` is true. Gives the result and the count
-/// of the lists.
+/// change has the link 2 to the old address if `approve` is true, and the session 1 asked for it if
+/// `by_session` is true. Gives the result and the count of the lists.
 fn answer_with_change<F: Future<Output = ()> + Send + 'static>(
     approve: bool,
+    by_session: bool,
     change: impl FnOnce(SqliteStore) -> F,
 ) -> (Result<EmailChangeStep, StoreError>, u32) {
     let mut result = None;
@@ -329,7 +342,8 @@ fn answer_with_change<F: Future<Output = ()> + Send + 'static>(
         async move {
             store.create_session(&session(1)).await.unwrap();
             store.create_session(&session(2)).await.unwrap();
-            given_email_change(&store, 1, "new@example.com", approve).await;
+            let session = by_session.then(|| session_id(1));
+            given_email_change_of(&store, session, 1, "new@example.com", approve).await;
             let store = ChangeAfterRead {
                 change: Mutex::new(Some(Box::pin(change(store.clone())))),
                 store,
@@ -354,7 +368,7 @@ fn applied(old: &str, new: &str, revoked: &[u8]) -> Result<EmailChangeStep, Stor
 
 #[test]
 fn sto_3_an_answer_reads_again_after_an_answer_with_the_other_link() {
-    let found = answer_with_change(true, |store| async move {
+    let found = answer_with_change(true, true, |store| async move {
         let other = store.answer_email_change(user_id(1), challenge_id(2), at(1));
         assert_eq!(other.await, Ok(EmailChangeStep::Waiting));
     });
@@ -364,7 +378,7 @@ fn sto_3_an_answer_reads_again_after_an_answer_with_the_other_link() {
 
 #[test]
 fn sto_3_an_answer_reads_again_after_the_end_of_the_session_of_the_change() {
-    let found = answer_with_change(false, |store| async move {
+    let found = answer_with_change(false, true, |store| async move {
         let deleted = store.delete_session(user_id(1), session_id(1)).await;
         assert_eq!(deleted, Ok(true));
     });
@@ -372,10 +386,11 @@ fn sto_3_an_answer_reads_again_after_the_end_of_the_session_of_the_change() {
     assert_eq!(found, (expected, 4));
 }
 
-/// The other change of the address has a later time. Thus the link is still open for the answer.
+/// The other change of the address has a later time. Thus the link is still open for the answer. It
+/// also ends the sessions, thus no session asked for the change.
 #[test]
 fn sto_3_an_answer_reads_again_after_a_change_of_the_current_address() {
-    let found = answer_with_change(false, |store| async move {
+    let found = answer_with_change(false, false, |store| async move {
         let other = Email::new("other@example.com");
         let written = store.set_user_email(user_id(1), &other, at(2)).await;
         assert!(written.unwrap().is_some());
@@ -386,7 +401,7 @@ fn sto_3_an_answer_reads_again_after_a_change_of_the_current_address() {
 
 #[test]
 fn sto_3_an_answer_reads_again_after_a_change_of_the_new_address() {
-    let found = answer_with_change(false, |store| async move {
+    let found = answer_with_change(false, true, |store| async move {
         let mut list = List::default();
         let set = Statement {
             sql: include_str!("../sql/email_change_set_email.sql"),
@@ -402,9 +417,10 @@ fn sto_3_an_answer_reads_again_after_a_change_of_the_new_address() {
     assert_eq!(found, (expected, 4));
 }
 
+/// The deletion also ends the sessions, thus no session asked for the change.
 #[test]
 fn sto_19_an_answer_gives_replaced_after_the_deletion_of_the_user() {
-    let found = answer_with_change(false, |store| async move {
+    let found = answer_with_change(false, false, |store| async move {
         assert_eq!(store.delete_user(user_id(1), at(1)).await, Ok(true));
     });
     assert_eq!(found, (Ok(EmailChangeStep::Replaced), 3));
@@ -412,23 +428,66 @@ fn sto_19_an_answer_gives_replaced_after_the_deletion_of_the_user() {
 
 #[test]
 fn crd_6_an_answer_gives_replaced_after_a_cancellation_or_a_new_change() {
-    let found = answer_with_change(false, |store| async move {
+    let found = answer_with_change(false, true, |store| async move {
         assert_eq!(store.cancel_email_change(user_id(1), at(1)).await, Ok(()));
     });
     assert_eq!(found, (Ok(EmailChangeStep::Replaced), 3));
-    let found = answer_with_change(false, |store| async move {
-        given_email_change(&store, 3, "new@example.com", false).await;
-    });
-    assert_eq!(found, (Ok(EmailChangeStep::Replaced), 3));
+    // The new change has one open link, as the earlier change after a claim of its link 1.
+    for approve in [false, true] {
+        let found = answer_with_change(approve, true, |store| async move {
+            given_email_change(&store, 3, "new@example.com", false).await;
+        });
+        assert_eq!(found, (Ok(EmailChangeStep::Replaced), 3));
+    }
 }
 
 #[test]
 fn arc_6_an_answer_gives_not_claimed_after_a_claim_of_its_link() {
     for approve in [false, true] {
-        let found = answer_with_change(approve, |store| async move {
+        let found = answer_with_change(approve, true, |store| async move {
             let claimed = store.claim_challenge(challenge_id(1), at(1)).await;
             assert_eq!(claimed, Ok(true));
         });
         assert_eq!(found, (Ok(EmailChangeStep::NotClaimed), 2));
     }
+}
+
+/// The session and the current address of the change are NULL.
+#[test]
+fn crd_6_an_answer_applies_a_change_with_no_session_and_no_current_address() {
+    given("null-columns", |store| async move {
+        let owner = User {
+            id: user_id(2),
+            email: None,
+            email_verified_at: None,
+            name: None,
+        };
+        store.create_user(&owner, at(0)).await.unwrap();
+        let verify = Challenge {
+            user_id: Some(owner.id),
+            ..link(1, ChallengePurpose::EmailChangeVerify)
+        };
+        let pending = PendingEmailChange {
+            user_id: owner.id,
+            email: Email::new("new@example.com"),
+            verify: verify.id,
+            approve: None,
+            session: None,
+        };
+        let written = store.create_email_change(&pending, &verify, None).await;
+        assert_eq!(written, Ok(()));
+        let store = ChangeAfterRead {
+            store,
+            change: Mutex::new(None),
+            lists: AtomicU32::new(0),
+        };
+        let step = pqauth_store_sqlite::credentials::answer_email_change;
+        let expected = EmailChangeStep::Applied {
+            old: None,
+            new: pending.email,
+            revoked: vec![],
+        };
+        assert_eq!(step(&store, owner.id, verify.id, at(1)).await, Ok(expected));
+        assert_eq!(store.lists.into_inner(), 2);
+    });
 }

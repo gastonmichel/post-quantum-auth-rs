@@ -289,6 +289,7 @@ const TESTS: &[(&str, Run)] = tests! {
         crd_6_one_of_the_answers_with_the_only_link_at_the_same_time_applies_the_change,
         crd_6_one_of_the_two_links_at_the_same_time_waits_and_the_other_applies_the_change,
         sto_3_an_answer_reads_again_after_an_answer_with_the_other_link,
+        crd_6_an_answer_applies_a_change_with_no_session_and_no_current_address,
     }
     two_factor {
         qa_3_d1_runs_each_case_of_the_two_factor_suite,

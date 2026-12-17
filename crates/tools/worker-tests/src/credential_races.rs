@@ -8,6 +8,7 @@ use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::SessionStore as _;
 use pqauth_core::store::StoreError;
+use pqauth_core::user::{User, UserStore as _};
 use pqauth_credentials::store::{
     CompletedReset, CredentialStore as _, EmailChangeStep, PendingEmailChange, PendingSignUp,
     StoredPassword,
@@ -341,5 +342,39 @@ pub(crate) async fn sto_3_an_answer_reads_again_after_an_answer_with_the_other_l
     };
     let found = answer_email_change(&store, user_id(1)?, challenge_id(1)?, at(1)?).await;
     let expected = applied("user@example.com", "new@example.com", &[2])?;
+    equal(&found, &Ok(expected))
+}
+
+/// The session and the current address of the change are NULL.
+pub(crate) async fn crd_6_an_answer_applies_a_change_with_no_session_and_no_current_address(
+    context: Context,
+) -> Check {
+    let store = given(&context).await?;
+    let owner = User {
+        id: user_id(2)?,
+        email: None,
+        email_verified_at: None,
+        name: None,
+    };
+    equal(&store.create_user(&owner, at(0)?).await, &Ok(()))?;
+    let verify = Challenge {
+        user_id: Some(owner.id),
+        ..link(1, ChallengePurpose::EmailChangeVerify)?
+    };
+    let pending = PendingEmailChange {
+        user_id: owner.id,
+        email: Email::new("new@example.com"),
+        verify: verify.id,
+        approve: None,
+        session: None,
+    };
+    let written = store.create_email_change(&pending, &verify, None).await;
+    equal(&written, &Ok(()))?;
+    let found = store.answer_email_change(owner.id, verify.id, at(1)?).await;
+    let expected = EmailChangeStep::Applied {
+        old: None,
+        new: pending.email,
+        revoked: vec![],
+    };
     equal(&found, &Ok(expected))
 }
