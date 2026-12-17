@@ -4,8 +4,8 @@
 //! one batch of D1.
 //!
 //! At this time, the store has the functions of the kernel, of the passwordless feature, of the
-//! two-factor feature and of the sign-in with a provider (the cargo features `passwordless`,
-//! `two-factor` and `oauth-client`). The kernel functions are always there: the users, the
+//! two-factor feature, of the sign-in with a provider and of the administration (the cargo features
+//! `passwordless`, `two-factor`, `oauth-client` and `admin`). The kernel functions are always there: the users, the
 //! sessions, the challenges, the known devices, the attempt counters and the maintenance. Issue
 //! 209 has the remaining groups. A native build is
 //! empty, because D1 exists only in a Worker.
