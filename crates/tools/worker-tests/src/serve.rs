@@ -291,10 +291,18 @@ const TESTS: &[(&str, Run)] = tests! {
         cry_9_one_of_the_rehashes_at_the_same_time_writes_its_hash,
         crd_4_one_of_the_renewals_of_a_sign_up_at_the_same_time_replaces_it,
         crd_4_no_verification_link_is_written_after_a_verification_at_the_same_time,
+        crd_4_each_verification_link_is_written_before_a_verification_at_the_same_time,
+        crd_4_a_renewal_after_the_verification_of_the_address_changes_no_row,
         crd_6_one_of_the_answers_with_one_link_of_two_at_the_same_time_claims_it,
         crd_6_one_of_the_answers_with_the_only_link_at_the_same_time_applies_the_change,
         crd_6_one_of_the_two_links_at_the_same_time_waits_and_the_other_applies_the_change,
         sto_3_an_answer_reads_again_after_an_answer_with_the_other_link,
+        sto_3_an_answer_reads_again_after_a_change_of_the_session_of_the_change,
+        sto_3_an_answer_reads_again_after_a_change_of_the_current_address,
+        sto_3_an_answer_reads_again_after_a_change_of_the_new_address,
+        sto_19_an_answer_gives_replaced_after_the_deletion_of_the_user,
+        crd_6_an_answer_gives_replaced_after_a_cancellation_or_a_new_change,
+        crd_6_an_answer_gives_replaced_when_the_change_belongs_to_a_different_user,
         crd_6_an_answer_applies_a_change_with_no_session_and_no_current_address,
     }
     two_factor {

@@ -2,7 +2,8 @@
 //! request to the Worker. The tests of the SQLite store in
 //! `crates/storage/sqlite/tests/kernel/credential_races.rs` give the same results.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::future::Future;
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
 use pqauth_core::ports::BoxFuture;
@@ -15,23 +16,23 @@ use pqauth_credentials::store::{
 };
 use pqauth_crypto::password::PasswordHash;
 use pqauth_store_d1::D1Store;
-use pqauth_store_sqlite::credentials::answer_email_change;
+use pqauth_store_sqlite::credentials::{answer_email_change, renew_verification_link};
 use pqauth_store_sqlite::list::{List, ListStore, Results};
-use pqauth_types::{ChallengeId, Email};
+use pqauth_types::{ChallengeId, Email, Timestamp};
 use worker::D1Database;
 
 use crate::check::{Check, equal};
-use crate::database::count;
+use crate::database::{Batch, Value, clean, count, message, query};
 use crate::kernel_races::{
     REQUESTS, at, digest, given, one_of, session, session_id, text, user_id,
 };
 use crate::races::race_of;
-use crate::serve::Context;
+use crate::serve::{Context, database};
 
 /// The start of the name of each operation of this module.
 pub(crate) const PREFIX: &str = "credential_";
 
-/// The rounds of the test with two links.
+/// The rounds of a test with more than one race.
 const ROUNDS: u8 = 3;
 
 fn challenge_id(n: u8) -> Check<ChallengeId> {
@@ -82,6 +83,17 @@ fn sign_up(n: u8) -> Check<(Challenge, PendingSignUp)> {
 /// challenge `n`, and the link to the old address is the challenge `n + 1`, if `approve` is true.
 /// The session 1 asked for the change.
 async fn given_email_change(store: &D1Store, n: u8, email: &str, approve: bool) -> Check {
+    given_email_change_of(store, Some(1), n, email, approve).await
+}
+
+/// As [`given_email_change`], but the session `session` asked for the change.
+async fn given_email_change_of(
+    store: &D1Store,
+    session: Option<u8>,
+    n: u8,
+    email: &str,
+    approve: bool,
+) -> Check {
     let verify = link(n, ChallengePurpose::EmailChangeVerify)?;
     let approve = if approve {
         Some(link(n + 1, ChallengePurpose::EmailChangeApprove)?)
@@ -93,7 +105,7 @@ async fn given_email_change(store: &D1Store, n: u8, email: &str, approve: bool) 
         email: Email::new(email),
         verify: verify.id,
         approve: approve.as_ref().map(|link| link.id),
-        session: Some(session_id(1)?),
+        session: session.map(session_id).transpose()?,
     };
     let written = store.create_email_change(&pending, &verify, approve.as_ref());
     equal(&written.await, &Ok(()))
@@ -146,6 +158,17 @@ pub(crate) async fn call(db: D1Database, operation: &str, number: &str) -> Check
             let email = Email::new("user@example.com");
             let renewed = store.renew_verification_link(&new, &email).await;
             text((verified, renewed))
+        }
+        // The requests 3 and 7 only verify the address. Each other request only asks for a link.
+        "apart" if number % 4 == 3 => {
+            let verified = store.mark_email_verified(user, now).await;
+            format!("verify {verified:?}")
+        }
+        "apart" => {
+            let new = link(10 + number, ChallengePurpose::EmailVerification)?;
+            let email = Email::new("user@example.com");
+            let renewed = store.renew_verification_link(&new, &email).await;
+            format!("renew {number} {renewed:?}")
         }
         "answer" => text(store.answer_email_change(user, challenge_id(1)?, now).await),
         // The number after the name is the first link of the round.
@@ -262,6 +285,78 @@ pub(crate) async fn crd_4_no_verification_link_is_written_after_a_verification_a
     equal(&count(&context.db, "pqauth_challenges").await?, &0)
 }
 
+/// The end of a verification link, and the time of its claim.
+type LinkState = (Timestamp, Option<Timestamp>);
+
+async fn link_state(store: &D1Store, n: u8) -> Check<Option<LinkState>> {
+    let purpose = ChallengePurpose::EmailVerification;
+    let found = store.find_user_challenge(&digest(n), purpose).await;
+    let found = found.map_err(text)?;
+    Ok(found.map(|link| (link.expires_at, link.consumed_at)))
+}
+
+/// The trigger writes the count of the links at the time of the verification. Thus the test knows
+/// that each written link came before the verification.
+pub(crate) async fn crd_4_each_verification_link_is_written_before_a_verification_at_the_same_time(
+    context: Context,
+) -> Check {
+    for _ in 0..ROUNDS {
+        clean(&context.db).await?;
+        let store = given(&context).await?;
+        let trigger =
+            include_str!("../../../storage/sqlite/tests/sql/verification_count_trigger.sql");
+        query(&context.db, trigger, []).await?;
+        let found = race_of(&context, "credential_apart", REQUESTS).await?;
+
+        let mut expected = vec!["verify Ok(false)".to_owned(), "verify Ok(true)".to_owned()];
+        let (mut written, mut open) = (0, 0);
+        for number in [0, 1, 2, 4, 5, 6] {
+            let state = link_state(&store, 10 + number).await?;
+            if let Some((end, claim)) = state {
+                equal(&claim, &None)?;
+                written += 1;
+                // A later link ends an earlier one at its own time of creation.
+                if end == at(1000)? {
+                    open += 1;
+                } else {
+                    equal(&end, &at(0)?)?;
+                }
+            }
+            expected.push(format!("renew {number} Ok({})", state.is_some()));
+        }
+        expected.sort();
+        equal(&found, &expected)?;
+        equal(&open, &written.min(1))?;
+        let user = store.find_user(user_id(1)?).await.map_err(text)?;
+        let user = user.map(|user| (user.email_verified_at, user.name));
+        equal(&user, &Some((Some(at(1)?), Some(written.to_string()))))?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn crd_4_a_renewal_after_the_verification_of_the_address_changes_no_row(
+    context: Context,
+) -> Check {
+    let store = given(&context).await?;
+    let earlier = link(1, ChallengePurpose::EmailVerification)?;
+    equal(&store.create_challenge(&earlier).await, &Ok(()))?;
+    let store = ChangeAtFirstList::new(&context, When::Before, |store, _| async move {
+        let verified = store.mark_email_verified(user_id(1)?, at(1)?).await;
+        equal(&verified, &Ok(true))
+    })?;
+    let new = link(2, ChallengePurpose::EmailVerification)?;
+    let email = Email::new("user@example.com");
+    let found = renew_verification_link(&store, &new, &email).await;
+    store.changed()?;
+    equal(&found, &Ok(false))?;
+    let store = store.store;
+    equal(&link_state(&store, 1).await?, &Some((at(1000)?, None)))?;
+    equal(&link_state(&store, 2).await?, &None)?;
+    let user = store.find_user(user_id(1)?).await.map_err(text)?;
+    let verified = user.and_then(|user| user.email_verified_at);
+    equal(&verified, &Some(at(1)?))
+}
+
 pub(crate) async fn crd_6_one_of_the_answers_with_one_link_of_two_at_the_same_time_claims_it(
     context: Context,
 ) -> Check {
@@ -305,28 +400,131 @@ pub(crate) async fn crd_6_one_of_the_two_links_at_the_same_time_waits_and_the_ot
     Ok(())
 }
 
-/// A store that answers the link 2 after its first list. Thus the answer is always between the
-/// read of the function and its second list.
-struct AnswerAfterRead {
-    store: D1Store,
-    answer: RefCell<Option<ChallengeId>>,
+/// The place of the change of a [`ChangeAtFirstList`].
+#[derive(PartialEq)]
+enum When {
+    Before,
+    After,
 }
 
-impl ListStore for AnswerAfterRead {
+/// A store that makes one change before or after its first list. The first list of
+/// `answer_email_change` is its read. Thus a change after it is always between the read and the
+/// second list.
+struct ChangeAtFirstList {
+    store: D1Store,
+    when: When,
+    change: RefCell<Option<BoxFuture<'static, Check>>>,
+    /// The result of the change. It is an error until the change ran.
+    changed: Cell<Check>,
+    lists: Cell<u32>,
+}
+
+impl ChangeAtFirstList {
+    fn new<F: Future<Output = Check> + 'static>(
+        context: &Context,
+        when: When,
+        change: impl FnOnce(D1Store, D1Database) -> F,
+    ) -> Check<Self> {
+        let open = || database(&context.env, context.index).map_err(message);
+        let change = change(D1Store::new(open()?), open()?);
+        Ok(Self {
+            store: D1Store::new(open()?),
+            when,
+            change: RefCell::new(Some(Box::pin(change))),
+            changed: Cell::new(Err("the change did not run".to_owned())),
+            lists: Cell::new(0),
+        })
+    }
+
+    /// Gives the result of the change.
+    fn changed(&self) -> Check {
+        self.changed.replace(Ok(()))
+    }
+
+    async fn run_change(&self, now: When) {
+        if self.when == now {
+            let change = self.change.take();
+            if let Some(change) = change {
+                self.changed.set(change.await);
+            }
+        }
+    }
+}
+
+impl ListStore for ChangeAtFirstList {
     fn run_list<'a, T: 'a>(
         &'a self,
         list: List<T>,
     ) -> BoxFuture<'a, Result<Results, Result<T, StoreError>>> {
         Box::pin(async move {
+            self.lists.set(self.lists.get() + 1);
+            self.run_change(When::Before).await;
             let found = self.store.run_list(list).await;
-            let answer = self.answer.take();
-            if let (Some(link), Ok(user), Ok(now)) = (answer, user_id(1), at(1)) {
-                let step = self.store.answer_email_change(user, link, now).await;
-                assert_eq!(step, Ok(EmailChangeStep::Waiting));
-            }
+            self.run_change(When::After).await;
             found
         })
     }
+}
+
+/// The change of the address before an answer. Its new address is `new@example.com`.
+struct Given {
+    /// If the change also has the link 2 to the old address.
+    approve: bool,
+    /// The session that asked for the change.
+    session: Option<u8>,
+    /// If the user has the current address `user@example.com`. If not, the address is NULL.
+    address: bool,
+}
+
+/// The change that most of the tests use.
+const ONE_LINK: Given = Given {
+    approve: false,
+    session: Some(1),
+    address: true,
+};
+
+/// Makes a new database with the sessions 1 and 2. Answers the link 1 of the change `given_change`,
+/// and runs `change` after the read. The result must be `step` after `lists` lists. An attempt has
+/// two lists, but the last attempt has only one list if its read finds no change.
+async fn answer_with_change<F: Future<Output = Check> + 'static>(
+    context: &Context,
+    given_change: Given,
+    (step, lists): (EmailChangeStep, u32),
+    change: impl FnOnce(D1Store, D1Database) -> F,
+) -> Check {
+    clean(&context.db).await?;
+    let store = given(context).await?;
+    equal(&store.create_session(&session(1)?).await, &Ok(()))?;
+    equal(&store.create_session(&session(2)?).await, &Ok(()))?;
+    if !given_change.address {
+        remove_address(&context.db).await?;
+    }
+    let (session, approve) = (given_change.session, given_change.approve);
+    given_email_change_of(&store, session, 1, "new@example.com", approve).await?;
+    let store = ChangeAtFirstList::new(context, When::After, change)?;
+    let found = answer_email_change(&store, user_id(1)?, challenge_id(1)?, at(1)?).await;
+    store.changed()?;
+    equal(&(found, store.lists.get()), &(Ok(step), lists))
+}
+
+/// Runs a write that must change one row.
+async fn write_one<const N: usize>(db: &D1Database, sql: &str, values: [Value; N]) -> Check {
+    let mut batch = Batch::default();
+    let index = batch.add(sql, values);
+    equal(&batch.run(db).await?.changes(index)?, &1)
+}
+
+/// Removes the current address of the user 1. No function of the store does this.
+async fn remove_address(db: &D1Database) -> Check {
+    let sql = "UPDATE pqauth_users SET email = NULL, email_normalized = NULL WHERE id = ?";
+    write_one(db, sql, [(&user_id(1)?.to_string()).into()]).await
+}
+
+/// Writes the session `n` into the change of the user 1. No function of the store does this.
+async fn set_session(db: &D1Database, n: u8) -> Check {
+    let sql = "UPDATE pqauth_pending_email_changes SET session_id = ? WHERE user_id = ?";
+    let (session, user) = (session_id(n)?.to_string(), user_id(1)?.to_string());
+    write_one(db, sql, [(&session).into(), (&user).into()]).await
 }
 
 pub(crate) async fn sto_3_an_answer_reads_again_after_an_answer_with_the_other_link(
@@ -336,13 +534,146 @@ pub(crate) async fn sto_3_an_answer_reads_again_after_an_answer_with_the_other_l
     equal(&store.create_session(&session(1)?).await, &Ok(()))?;
     equal(&store.create_session(&session(2)?).await, &Ok(()))?;
     given_email_change(&store, 1, "new@example.com", true).await?;
-    let store = AnswerAfterRead {
-        store,
-        answer: RefCell::new(Some(challenge_id(2)?)),
-    };
+    let store = ChangeAtFirstList::new(&context, When::After, |store, _| async move {
+        let other = store.answer_email_change(user_id(1)?, challenge_id(2)?, at(1)?);
+        equal(&other.await, &Ok(EmailChangeStep::Waiting))
+    })?;
     let found = answer_email_change(&store, user_id(1)?, challenge_id(1)?, at(1)?).await;
+    store.changed()?;
     let expected = applied("user@example.com", "new@example.com", &[2])?;
-    equal(&found, &Ok(expected))
+    equal(&found, &Ok(expected))?;
+    equal(&store.lists.get(), &4)
+}
+
+/// The session becomes NULL, a different session, and a session after NULL.
+pub(crate) async fn sto_3_an_answer_reads_again_after_a_change_of_the_session_of_the_change(
+    context: Context,
+) -> Check {
+    let keeps = |other: u8| applied("user@example.com", "new@example.com", &[other]);
+    answer_with_change(&context, ONE_LINK, (keeps(2)?, 4), |store, _| async move {
+        let deleted = store.delete_session(user_id(1)?, session_id(1)?).await;
+        equal(&deleted, &Ok(true))
+    })
+    .await?;
+    answer_with_change(&context, ONE_LINK, (keeps(1)?, 4), |_, db| async move {
+        set_session(&db, 2).await
+    })
+    .await?;
+    let no_session = Given {
+        session: None,
+        ..ONE_LINK
+    };
+    answer_with_change(&context, no_session, (keeps(2)?, 4), |_, db| async move {
+        set_session(&db, 1).await
+    })
+    .await
+}
+
+/// The address becomes a different address, NULL, and an address after NULL. The other change of
+/// the address has a later time. Thus the link is still open for the answer. It also ends the
+/// sessions, thus no session asked for the change.
+pub(crate) async fn sto_3_an_answer_reads_again_after_a_change_of_the_current_address(
+    context: Context,
+) -> Check {
+    for address in [true, false] {
+        let before = Given {
+            address,
+            session: None,
+            ..ONE_LINK
+        };
+        let step = applied("other@example.com", "new@example.com", &[])?;
+        answer_with_change(&context, before, (step, 4), |store, _| async move {
+            let other = Email::new("other@example.com");
+            let written = store.set_user_email(user_id(1)?, &other, at(2)?).await;
+            equal(&written.map_err(text)?.is_some(), &true)
+        })
+        .await?;
+    }
+    let step = EmailChangeStep::Applied {
+        old: None,
+        new: Email::new("new@example.com"),
+        revoked: vec![session_id(2)?],
+    };
+    answer_with_change(&context, ONE_LINK, (step, 4), |_, db| async move {
+        remove_address(&db).await
+    })
+    .await
+}
+
+pub(crate) async fn sto_3_an_answer_reads_again_after_a_change_of_the_new_address(
+    context: Context,
+) -> Check {
+    let step = applied("user@example.com", "other@example.com", &[2])?;
+    answer_with_change(&context, ONE_LINK, (step, 4), |_, db| async move {
+        let sql = include_str!("../../../storage/sqlite/tests/sql/email_change_set_email.sql");
+        let user = user_id(1)?.to_string();
+        write_one(&db, sql, ["other@example.com".into(), (&user).into()]).await
+    })
+    .await
+}
+
+/// The deletion also ends the sessions, thus no session asked for the change.
+pub(crate) async fn sto_19_an_answer_gives_replaced_after_the_deletion_of_the_user(
+    context: Context,
+) -> Check {
+    let no_session = Given {
+        session: None,
+        ..ONE_LINK
+    };
+    let expected = (EmailChangeStep::Replaced, 3);
+    answer_with_change(&context, no_session, expected, |store, _| async move {
+        equal(&store.delete_user(user_id(1)?, at(1)?).await, &Ok(true))
+    })
+    .await
+}
+
+pub(crate) async fn crd_6_an_answer_gives_replaced_after_a_cancellation_or_a_new_change(
+    context: Context,
+) -> Check {
+    let expected = (EmailChangeStep::Replaced, 3);
+    answer_with_change(&context, ONE_LINK, expected, |store, _| async move {
+        let canceled = store.cancel_email_change(user_id(1)?, at(1)?).await;
+        equal(&canceled, &Ok(()))
+    })
+    .await?;
+    // The new change has one open link, as the earlier change after a claim of its link 1.
+    for approve in [false, true] {
+        let before = Given {
+            approve,
+            ..ONE_LINK
+        };
+        let expected = (EmailChangeStep::Replaced, 3);
+        answer_with_change(&context, before, expected, |store, _| async move {
+            given_email_change(&store, 3, "new@example.com", false).await
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+/// No function of the store moves a change to a different user. The two users have no address, thus
+/// only the user of the change is different.
+pub(crate) async fn crd_6_an_answer_gives_replaced_when_the_change_belongs_to_a_different_user(
+    context: Context,
+) -> Check {
+    let before = Given {
+        session: None,
+        address: false,
+        ..ONE_LINK
+    };
+    let expected = (EmailChangeStep::Replaced, 3);
+    answer_with_change(&context, before, expected, |store, db| async move {
+        let other = User {
+            id: user_id(2)?,
+            email: None,
+            email_verified_at: None,
+            name: None,
+        };
+        equal(&store.create_user(&other, at(0)?).await, &Ok(()))?;
+        let sql = "UPDATE pqauth_pending_email_changes SET user_id = ?";
+        write_one(&db, sql, [(&user_id(2)?.to_string()).into()]).await
+    })
+    .await
 }
 
 /// The session and the current address of the change are NULL.

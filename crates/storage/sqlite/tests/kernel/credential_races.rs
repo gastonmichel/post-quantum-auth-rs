@@ -230,6 +230,117 @@ fn crd_4_no_verification_link_is_written_after_a_verification_at_the_same_time()
     });
 }
 
+/// The end of a challenge, and the time of its claim.
+type LinkState = (Timestamp, Option<Timestamp>);
+
+async fn link_state(store: &SqliteStore, n: u8, purpose: ChallengePurpose) -> Option<LinkState> {
+    let found = store.find_user_challenge(&digest(n), purpose).await;
+    found
+        .unwrap()
+        .map(|link| (link.expires_at, link.consumed_at))
+}
+
+/// The calls 3 and 7 only verify the address, and each other call only asks for a new link. The
+/// trigger writes the count of the links at the time of the verification. Thus the test knows that
+/// each written link came before the verification.
+#[test]
+fn crd_4_each_verification_link_is_written_before_a_verification_at_the_same_time() {
+    for _ in 0..10 {
+        given("verification-and-renewals", |store| async move {
+            let mut list = List::<()>::default();
+            list.write(Statement {
+                sql: include_str!("../sql/verification_count_trigger.sql"),
+                values: vec![],
+            });
+            assert_eq!(list.run(&store, |_| Ok(())).await, Ok(()));
+            let found = race(&store, |store, number| async move {
+                if number % 4 == 3 {
+                    return store.mark_email_verified(user_id(1), at(1)).await;
+                }
+                let new = link(10 + number, ChallengePurpose::EmailVerification);
+                let email = Email::new("user@example.com");
+                store.renew_verification_link(&new, &email).await
+            })
+            .await;
+            let (_, done) = one_winner(&[found[3], found[7]], &Ok(false));
+            assert_eq!(done, Ok(true));
+
+            let (mut written, mut open) = (0, 0);
+            for number in (0..CALLS).filter(|number| number % 4 != 3) {
+                let purpose = ChallengePurpose::EmailVerification;
+                let state = link_state(&store, 10 + number, purpose).await;
+                // A later link ends an earlier one at its own time of creation.
+                let expected = match state {
+                    Some((end, None)) if end == at(1000) => {
+                        open += 1;
+                        true
+                    }
+                    Some((end, None)) if end == at(0) => true,
+                    None => false,
+                    state => panic!("the link of the call {number} is {state:?}"),
+                };
+                written += u32::from(expected);
+                assert_eq!(
+                    found[usize::from(number)],
+                    Ok(expected),
+                    "{number}: {found:?}"
+                );
+            }
+            assert_eq!(open, written.min(1), "{found:?}");
+            let user = store.find_user(user_id(1)).await.unwrap().unwrap();
+            assert_eq!(user.email_verified_at, Some(at(1)));
+            let at_verification = user.name.unwrap();
+            assert_eq!(at_verification, written.to_string(), "{found:?}");
+        });
+    }
+}
+
+/// A store that makes one change before its first list.
+struct ChangeBeforeList {
+    store: SqliteStore,
+    change: Mutex<Option<BoxFuture<'static, ()>>>,
+}
+
+impl ListStore for ChangeBeforeList {
+    fn run_list<'a, T: Send + 'a>(
+        &'a self,
+        list: List<T>,
+    ) -> BoxFuture<'a, Result<Results, Result<T, StoreError>>> {
+        Box::pin(async move {
+            let change = self.change.lock().unwrap().take();
+            if let Some(change) = change {
+                change.await;
+            }
+            self.store.run_list(list).await
+        })
+    }
+}
+
+#[test]
+fn crd_4_a_renewal_after_the_verification_of_the_address_changes_no_row() {
+    given("verification-before-renewal", |store| async move {
+        let purpose = ChallengePurpose::EmailVerification;
+        store.create_challenge(&link(1, purpose)).await.unwrap();
+        let other = store.clone();
+        let store = ChangeBeforeList {
+            store,
+            change: Mutex::new(Some(Box::pin(async move {
+                let verified = other.mark_email_verified(user_id(1), at(1)).await;
+                assert_eq!(verified, Ok(true));
+            }))),
+        };
+        let (new, email) = (link(2, purpose), Email::new("user@example.com"));
+        let renew = pqauth_store_sqlite::credentials::renew_verification_link;
+        assert_eq!(renew(&store, &new, &email).await, Ok(false));
+        assert!(store.change.lock().unwrap().is_none());
+        let store = store.store;
+        assert_eq!(link_state(&store, 1, purpose).await, Some((at(1000), None)));
+        assert_eq!(link_state(&store, 2, purpose).await, None);
+        let user = store.find_user(user_id(1)).await.unwrap().unwrap();
+        assert_eq!(user.email_verified_at, Some(at(1)));
+    });
+}
+
 #[test]
 fn crd_6_one_of_the_answers_with_one_link_of_two_at_the_same_time_claims_it() {
     given("one-link-of-two", |store| async move {
@@ -423,16 +534,6 @@ fn sto_3_an_answer_reads_again_after_a_change_of_the_new_address() {
     });
     let expected = applied("user@example.com", "other@example.com", &[2]);
     assert_eq!(found, (Ok(expected), 4));
-}
-
-/// The end of a challenge, and the time of its claim.
-type LinkState = (Timestamp, Option<Timestamp>);
-
-async fn link_state(store: &SqliteStore, n: u8, purpose: ChallengePurpose) -> Option<LinkState> {
-    let found = store.find_user_challenge(&digest(n), purpose).await;
-    found
-        .unwrap()
-        .map(|link| (link.expires_at, link.consumed_at))
 }
 
 /// The rows that an answer of the user 1 can change.
