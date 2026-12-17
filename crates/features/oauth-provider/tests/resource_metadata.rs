@@ -219,7 +219,7 @@ fn oap_15_a_row_with_the_identifier_of_a_new_issuer_has_no_document() {
     create(&world, &admin, "https://app.example/api", &json!([]));
     for (mount, end, found) in [("", "", "/api"), ("/api", "/api", "")] {
         let world = World::on(world.ports.clone(), |parts| {
-            parts.tokens.mount = mount.into()
+            parts.tokens.mount = mount.into();
         });
         not_found(&world, end);
         assert_eq!(get(&world, found).status, 200, "{mount}");

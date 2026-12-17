@@ -52,7 +52,7 @@ fn verify(
 }
 
 #[test]
-fn oap_15_the_helper_verifies_a_token_of_the_code_flow() {
+fn oap_9_oap_15_the_helper_verifies_a_token_of_the_code_flow() {
     let world = World::new();
     let client = world.client();
     let signed_in_at = world.ports.clock.now().as_secs();
@@ -203,7 +203,7 @@ fn oap_15_after_a_key_rotation_the_resource_server_fetches_the_key_set_again() {
 }
 
 #[test]
-fn oap_15_the_document_of_pqauth_and_of_the_helper_are_the_same() {
+fn oap_9_oap_15_the_document_of_pqauth_and_of_the_helper_are_the_same() {
     let world = World::new();
     let client = world.client();
     let identifier = format!("{}/mcp", fixtures::BASE_URL);
