@@ -129,7 +129,7 @@ macro_rules! session_columns {
         }
     };
 }
-#[cfg(all(feature = "passwordless", not(target_arch = "wasm32")))]
+#[cfg(feature = "passwordless")]
 pub(crate) use session_columns;
 
 fn method(

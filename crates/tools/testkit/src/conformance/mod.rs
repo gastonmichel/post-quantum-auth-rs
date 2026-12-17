@@ -314,6 +314,7 @@ pub const PASSWORDLESS_CASES: &[&str] = &[
     "ses_5_a_step_up_completion_rotates_the_token_one_time",
     "ses_5_concurrent_step_up_completions_rotate_one_time",
     "ses_5_a_step_up_completion_that_does_not_apply_writes_nothing",
+    "ses_5_a_step_up_completion_after_the_end_of_the_session_writes_nothing",
     "ses_5_ses_11_a_deny_ends_the_step_up_link_and_keeps_the_session",
     "ses_5_a_change_of_the_address_and_a_deletion_end_the_step_up_link",
     "sto_19_count_purge_counts_the_step_up_links_of_a_deleted_user",

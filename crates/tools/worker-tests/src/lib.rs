@@ -8,11 +8,12 @@
 //! The module `prototype` shows how three batches of the SQLite store can run on D1. It is test
 //! code. The D1 store is `pqauth-store-d1`, and it runs the lists of the SQLite store (STO-3).
 //!
-//! Four modules run the conformance suite on the D1 store: `kernel_cases`, `counter_cases`,
-//! `two_factor` and `oauth_client`. The module `kernel` has their fixtures. The module
-//! `kernel_races` has the calls of the kernel functions at the same time, and the module `lists` has
-//! the tests of the lists. The D1 store has the kernel group, the two-factor group and the group of
-//! the sign-in with a provider at this time. Issue 209 has the remaining groups.
+//! Five modules run the conformance suite on the D1 store: `kernel_cases`, `counter_cases`,
+//! `two_factor`, `oauth_client` and `passwordless`. The module `kernel` has their fixtures. The
+//! module `kernel_races` has the calls of the kernel functions at the same time, and the module
+//! `lists` has the tests of the lists. The D1 store has the kernel group, the two-factor group, the
+//! passwordless group and the group of the sign-in with a provider at this time. Issue 209 has the
+//! remaining groups.
 //!
 //! A native build has only the lists of the SQL files, the check of the secret and their unit
 //! tests.
@@ -49,6 +50,8 @@ mod lists;
 mod oauth_client;
 #[cfg(target_arch = "wasm32")]
 mod object;
+#[cfg(target_arch = "wasm32")]
+mod passwordless;
 #[cfg(target_arch = "wasm32")]
 mod prototype;
 #[cfg(target_arch = "wasm32")]

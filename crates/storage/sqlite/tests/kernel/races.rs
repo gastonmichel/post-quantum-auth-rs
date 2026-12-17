@@ -34,7 +34,7 @@ pub fn user(n: u8, email: &str) -> User {
     }
 }
 
-fn digest(n: u8) -> TokenDigest {
+pub fn digest(n: u8) -> TokenDigest {
     TokenDigest::from_bytes([n; 32])
 }
 

@@ -54,7 +54,7 @@ pub(crate) fn session_id(n: u8) -> Check<SessionId> {
     SessionId::new(at(0)?, [n; 10]).map_err(text)
 }
 
-fn digest(n: u8) -> TokenDigest {
+pub(crate) fn digest(n: u8) -> TokenDigest {
     TokenDigest::from_bytes([n; 32])
 }
 
