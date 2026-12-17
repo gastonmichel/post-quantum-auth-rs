@@ -167,6 +167,12 @@ pub enum OAuthError {
     InvalidScope,
     /// A resource is not permitted (RFC 8707).
     InvalidTarget,
+    /// The access token does not operate (RFC 6750).
+    InvalidToken,
+    /// The access token does not have the necessary scope (RFC 6750).
+    InsufficientScope,
+    /// The server cannot revoke a token of this type (RFC 7009).
+    UnsupportedTokenType,
 }
 
 impl OAuthError {
@@ -181,6 +187,9 @@ impl OAuthError {
             Self::UnsupportedGrantType => "unsupported_grant_type",
             Self::InvalidScope => "invalid_scope",
             Self::InvalidTarget => "invalid_target",
+            Self::InvalidToken => "invalid_token",
+            Self::InsufficientScope => "insufficient_scope",
+            Self::UnsupportedTokenType => "unsupported_token_type",
         }
     }
 }
@@ -188,7 +197,8 @@ impl OAuthError {
 impl From<OAuthError> for AuthError {
     fn from(error: OAuthError) -> Self {
         let code = match error {
-            OAuthError::InvalidClient => ErrorCode::Unauthenticated,
+            OAuthError::InvalidClient | OAuthError::InvalidToken => ErrorCode::Unauthenticated,
+            OAuthError::InsufficientScope => ErrorCode::PermissionDenied,
             _ => ErrorCode::MalformedRequest,
         };
         Self {

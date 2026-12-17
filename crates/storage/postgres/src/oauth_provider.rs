@@ -10,7 +10,7 @@ use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_oauth_provider::store::{
     Approval, Approved, AuthorizationCode, AuthorizationRequest, Exchange, Grants, ListedConsent,
     LiveAccessToken, NewAccessToken, OAuthProviderStore, Refresh, StoredClient, StoredConsent,
-    StoredGrant, StoredRefreshToken, StoredResource, TokenFormat, Written,
+    StoredGrant, StoredRefreshToken, StoredResource, TokenFormat, UserProfile, Written,
 };
 use pqauth_types::{
     ChallengeId, OAuthClientId, OAuthConsentId, OAuthGrantId, OAuthResourceId, Timestamp, UserId,
@@ -611,6 +611,21 @@ impl OAuthProviderStore for PgStore {
         now: Timestamp,
     ) -> BoxFuture<'a, Result<Option<LiveAccessToken>, StoreError>> {
         Box::pin(oauth_token::find_access_token(self, digest, now))
+    }
+
+    fn find_user_profile(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<Option<UserProfile>, StoreError>> {
+        Box::pin(oauth_token::find_user_profile(self, user))
+    }
+
+    fn delete_access_token<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+        client: OAuthClientId,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        Box::pin(oauth_token::delete_access_token(self, digest, client))
     }
 
     fn revoke_grant(

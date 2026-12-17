@@ -233,6 +233,7 @@ impl AdminStore for MemoryStore {
             && let Some(row) = state.users.get_mut(&target.user)
         {
             row.user.name = name.map(str::to_owned);
+            state.user_updated_at.insert(target.user, at);
         }
         ready(Ok(Written::Done(replaced)))
     }

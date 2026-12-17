@@ -295,6 +295,45 @@ export type MemberOutput = {
   user_id: string;
 };
 
+export type OAuthIntrospectionOutput = {
+  active: boolean;
+  aud?: string | null;
+  client_id?: string | null;
+  exp?: number | null;
+  iat?: number | null;
+  iss?: string | null;
+  scope?: string | null;
+  sub?: string | null;
+  token_type?: string | null;
+};
+
+export type OAuthMetadataOutput = {
+  authorization_endpoint: string;
+  authorization_response_iss_parameter_supported: boolean;
+  claims_parameter_supported: boolean;
+  claims_supported: Array<string>;
+  code_challenge_methods_supported: Array<string>;
+  grant_types_supported: Array<string>;
+  id_token_signing_alg_values_supported: Array<string>;
+  introspection_endpoint: string;
+  introspection_endpoint_auth_methods_supported: Array<string>;
+  issuer: string;
+  jwks_uri: string;
+  request_parameter_supported: boolean;
+  request_uri_parameter_supported: boolean;
+  response_modes_supported: Array<string>;
+  response_types_supported: Array<string>;
+  revocation_endpoint: string;
+  revocation_endpoint_auth_methods_supported: Array<string>;
+  scopes_supported: Array<string>;
+  subject_types_supported: Array<string>;
+  token_endpoint: string;
+  token_endpoint_auth_methods_supported: Array<string>;
+  userinfo_endpoint: string;
+};
+
+export type OAuthRevocationOutput = Record<string, unknown>;
+
 export type OAuthTokenInput = {
   client_assertion?: string | null;
   client_id?: string | null;
@@ -315,6 +354,26 @@ export type OAuthTokenOutput = {
   refresh_token?: string | null;
   scope: string;
   token_type: string;
+};
+
+export type OAuthTokenReference = {
+  client_assertion?: string | null;
+  client_id?: string | null;
+  client_secret?: string | null;
+  token?: string | null;
+};
+
+export type OAuthUserInfoInput = {
+  access_token?: string | null;
+};
+
+export type OAuthUserInfoOutput = {
+  email?: string | null;
+  email_verified?: boolean | null;
+  name?: string | null;
+  picture?: string | null;
+  sub: string;
+  updated_at?: number | null;
 };
 
 export type OrganizationList = {
@@ -2790,22 +2849,6 @@ const tokensJwks: Operation<TokensJwksCode> = {
   changesSession: false,
 };
 
-export type TokensWellKnownJwksOutput = KeySetOutput;
-
-export type TokensWellKnownJwksCode = "internal" | "malformed_request" | "origin_not_allowed" | "rate_limited" | "unavailable" | "validation_failed";
-
-const tokensWellKnownJwks: Operation<TokensWellKnownJwksCode> = {
-  id: "tokens.well_known_jwks",
-  method: "GET",
-  path: "/.well-known/jwks.json",
-  query: [],
-  body: null,
-  answer: "json",
-  codes: ["internal", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
-  issuesSession: false,
-  changesSession: false,
-};
-
 export type TwoFactorClearTrustedDeviceInput = {
   id: string;
 };
@@ -3590,12 +3633,6 @@ export interface Operations {
      * `GET /v1/jwks`
      */
     jwks(options?: CallOptions): Promise<Result<TokensJwksOutput, TokensJwksCode>>;
-    /**
-     * Gives the same key set as `/v1/jwks`, at the well-known path.
-     *
-     * `GET /.well-known/jwks.json`
-     */
-    wellKnownJwks(options?: CallOptions): Promise<Result<TokensWellKnownJwksOutput, TokensWellKnownJwksCode>>;
   };
   twoFactor: {
     /**
@@ -3772,7 +3809,6 @@ export function operations(send: Send): Operations {
     tokens: {
       create: (input, options) => send<TokensCreateOutput, TokensCreateCode>(tokensCreate, input, options),
       jwks: (options) => send<TokensJwksOutput, TokensJwksCode>(tokensJwks, undefined, options),
-      wellKnownJwks: (options) => send<TokensWellKnownJwksOutput, TokensWellKnownJwksCode>(tokensWellKnownJwks, undefined, options),
     },
     twoFactor: {
       clearTrustedDevice: (input, options) => send<TwoFactorClearTrustedDeviceOutput, TwoFactorClearTrustedDeviceCode>(twoFactorClearTrustedDevice, input, options),

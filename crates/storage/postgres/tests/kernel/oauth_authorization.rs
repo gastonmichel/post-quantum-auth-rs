@@ -10,9 +10,9 @@ use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::{User, UserStore as _};
 use pqauth_oauth_provider::store::{
     Approval, Approved, AuthorizationCode, AuthorizationRequest, ClientAuthMethod, ConsentPolicy,
-    ConsentStep, Exchange, Grants, NewRefreshToken, OAuthProviderStore as _, Parents, Refresh,
-    RefreshStep, StoredClient, StoredConsent, StoredGrant, StoredResource, SubjectType,
-    TokenFormat,
+    ConsentStep, Exchange, Grants, NewAccessToken, NewRefreshToken, OAuthProviderStore as _,
+    Parents, Refresh, RefreshStep, StoredClient, StoredConsent, StoredGrant, StoredResource,
+    SubjectType, TokenFormat,
 };
 use pqauth_store_postgres::PgStore;
 use pqauth_types::{
@@ -35,6 +35,7 @@ const DELETE_CLIENT: &str = include_str!("../../sql/oauth_provider/client_delete
 const ROTATE: &str = include_str!("../../sql/oauth_provider/client_secret_rotate.sql");
 const DELETE_RESOURCE: &str = include_str!("../../sql/oauth_provider/resource_delete.sql");
 const REVOKE: &str = include_str!("../../sql/oauth_provider/grant_revoke.sql");
+const DELETE_ACCESS: &str = include_str!("../../sql/oauth_provider/access_token_delete.sql");
 const UPDATE_RESOURCE: &str = include_str!("../../sql/oauth_provider/resource_update.sql");
 const LOCK_USER: &str = include_str!("../../sql/oauth_provider/approval_user_lock.sql");
 const DELETE_CONSENT: &str = include_str!("../../sql/oauth_provider/consent_delete.sql");
@@ -433,6 +434,7 @@ impl World {
                 grant: &grant,
                 refresh: Some(&NewRefreshToken {
                     digest: digest(20 + id),
+                    created_at: at(60),
                     expires_at: at(600),
                 }),
                 access: None,
@@ -459,6 +461,7 @@ impl World {
                 step,
                 successor: &NewRefreshToken {
                     digest: digest(31),
+                    created_at: at(62),
                     expires_at: at(600),
                 },
                 access: None,
@@ -582,5 +585,54 @@ fn oap_12_a_refresh_that_waits_for_the_revocation_of_the_grant_gives_no_token() 
         commit_when_a_connection_waits(&world.pool, first, &refresh).await;
         assert_eq!(refresh.await.unwrap(), Ok(false));
         assert!(!world.has_refresh_token(31).await);
+    });
+}
+
+#[test]
+fn oap_13_a_revocation_that_waits_for_a_different_revocation_changes_nothing() {
+    let database = TestDatabase::migrated("oap_13_revocation");
+    run(async {
+        let world = World::new(&database).await;
+        world.given_code().await;
+        assert_eq!(world.exchange(1, 1).await.unwrap(), Ok(true));
+        let grant = world.grant(1, 1).id;
+        let mut first = world.pool.begin().await.unwrap();
+        let revoke = sqlx::query(REVOKE).bind(uuid(grant)).bind(time(62));
+        revoke.execute(&mut *first).await.unwrap();
+        let store = world.store.clone();
+        let second = tokio::task::spawn(async move { store.revoke_grant(grant, at(63)).await });
+        commit_when_a_connection_waits(&world.pool, first, &second).await;
+        assert_eq!(second.await.unwrap(), Ok(false));
+        let found = world.store.find_refresh_token(&digest(21)).await.unwrap();
+        assert_eq!(found.unwrap().1.revoked_at, Some(at(62)));
+    });
+}
+
+#[test]
+fn oap_13_the_deletion_of_a_token_that_waits_for_a_different_deletion_changes_nothing() {
+    let database = TestDatabase::migrated("oap_13_deletion");
+    run(async {
+        let world = World::new(&database).await;
+        let (client, resource) = (&world.client, &world.resource);
+        let token = NewAccessToken {
+            digest: digest(41),
+            resource_id: Some(resource.id),
+            scopes: scopes(),
+            created_at: at(60),
+            expires_at: at(600),
+        };
+        let created = world
+            .store
+            .create_client_token(client, resource, Some(&token));
+        assert_eq!(created.await, Ok(true));
+        let mut first = world.pool.begin().await.unwrap();
+        let delete = sqlx::query(DELETE_ACCESS).bind([41_u8; 32].as_slice());
+        let delete = delete.bind(uuid(client.id));
+        delete.execute(&mut *first).await.unwrap();
+        let (store, id) = (world.store.clone(), client.id);
+        let second =
+            tokio::task::spawn(async move { store.delete_access_token(&digest(41), id).await });
+        commit_when_a_connection_waits(&world.pool, first, &second).await;
+        assert_eq!(second.await.unwrap(), Ok(false));
     });
 }

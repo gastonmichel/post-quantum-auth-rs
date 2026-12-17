@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes an opaque access token of a client (OAP-13, ARC-6). Its scopes go with it. The grant\n-- stays.\n-- Parameters: ? the digest of the token, ? the client.\nDELETE FROM pqauth_oauth_access_tokens WHERE digest = ? AND client_id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "b61d71ddd3eff0c1f0e6bbe29ad7756f917a2b4adb7c6d4cbf501ef52c85ffd0"
+}

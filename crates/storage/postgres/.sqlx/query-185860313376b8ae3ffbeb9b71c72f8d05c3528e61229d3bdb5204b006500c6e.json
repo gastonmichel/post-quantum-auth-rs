@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "-- Finds an opaque access token that operates now, one row for each scope (OAP-12, STO-15). The\n-- grant must not be revoked, its session must be valid, and its user must not be deleted\n-- (STO-19). A token with no grant is of the client credentials grant.\n-- Parameters: $1 the digest of the token, $2 the time now.\nSELECT\n    t.client_id, t.resource_id, t.expires_at,\n    g.id AS \"grant_id?\", g.user_id AS \"user_id?\", g.session_id,\n    g.authenticated_at AS \"authenticated_at?\", s.scope AS \"scope?\"\nFROM pqauth_oauth_access_tokens AS t\nLEFT JOIN pqauth_oauth_grants AS g ON g.id = t.grant_id\nLEFT JOIN pqauth_principals AS pr ON pr.id = g.user_id\nLEFT JOIN pqauth_sessions AS e ON e.id = g.session_id\nLEFT JOIN pqauth_oauth_access_token_scopes AS s ON s.token_digest = t.digest\nWHERE t.digest = $1 AND t.expires_at > $2\n    AND (\n        t.grant_id IS NULL\n        OR (\n            g.revoked_at IS NULL\n            AND pr.deleted_at IS NULL\n            AND (\n                g.session_id IS NULL\n                OR (e.idle_expires_at > $2 AND e.absolute_expires_at > $2)\n            )\n        )\n    )\nORDER BY s.scope COLLATE \"C\"\n",
+  "query": "-- Finds an opaque access token that operates now, one row for each scope (OAP-12, STO-15). The\n-- grant must not be revoked, its session must be valid, and its user must not be deleted\n-- (STO-19). A token with no grant is of the client credentials grant.\n-- Parameters: $1 the digest of the token, $2 the time now.\nSELECT\n    t.client_id, t.resource_id, t.created_at, t.expires_at,\n    g.id AS \"grant_id?\", g.user_id AS \"user_id?\", g.session_id,\n    g.authenticated_at AS \"authenticated_at?\", s.scope AS \"scope?\"\nFROM pqauth_oauth_access_tokens AS t\nLEFT JOIN pqauth_oauth_grants AS g ON g.id = t.grant_id\nLEFT JOIN pqauth_principals AS pr ON pr.id = g.user_id\nLEFT JOIN pqauth_sessions AS e ON e.id = g.session_id\nLEFT JOIN pqauth_oauth_access_token_scopes AS s ON s.token_digest = t.digest\nWHERE t.digest = $1 AND t.expires_at > $2\n    AND (\n        t.grant_id IS NULL\n        OR (\n            g.revoked_at IS NULL\n            AND pr.deleted_at IS NULL\n            AND (\n                g.session_id IS NULL\n                OR (e.idle_expires_at > $2 AND e.absolute_expires_at > $2)\n            )\n        )\n    )\nORDER BY s.scope COLLATE \"C\"\n",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_access_tokens",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "expires_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "grant_id?",
         "type_info": "Uuid",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "user_id?",
         "type_info": "Uuid",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "session_id",
         "type_info": "Uuid",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "authenticated_at?",
         "type_info": "Timestamptz",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "scope?",
         "type_info": "Text",
         "origin": {
@@ -104,10 +115,11 @@
       false,
       false,
       false,
+      false,
       true,
       false,
       false
     ]
   },
-  "hash": "2af98372336b1193e34522d5384d37a213b9f3cfcf0b2c1f4dece357f0515d8b"
+  "hash": "185860313376b8ae3ffbeb9b71c72f8d05c3528e61229d3bdb5204b006500c6e"
 }

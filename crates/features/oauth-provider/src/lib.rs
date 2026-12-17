@@ -1,9 +1,8 @@
 //! The `OAuth` 2.1 and `OpenID` Connect provider: the clients, the resources and their
-//! management (OAP-11), the authorization requests and the consents (OAP-7), and the token
-//! endpoint (OAP-12).
+//! management (OAP-11), the authorization requests and the consents (OAP-7), the token endpoint
+//! (OAP-12), and userinfo, discovery, introspection and revocation (OAP-13).
 //!
-//! The userinfo endpoint, the discovery document, the introspection and the revocation endpoint
-//! are not in this version.
+//! The logout endpoint is not in this version.
 //!
 //! # The setup
 //!
@@ -88,10 +87,37 @@
 //! Without `offline_access`, a refresh token stops with the session of the user. With it, the
 //! token lives 30 days from its issue, and the grant has a limit of 90 days.
 //!
+//! # Userinfo
+//!
+//! `GET` and `POST /oauth2/userinfo` give the claims of the user. The client sends an access token
+//! for the issuer, with the scope `openid`, in the header `Authorization: Bearer`. The server
+//! never reads a token from the query. The scopes `profile` and `email` add claims.
+//!
+//! # The discovery documents
+//!
+//! `/.well-known/openid-configuration` and `/.well-known/oauth-authorization-server` have the same
+//! content. If the issuer has a path, RFC 8414 puts the document at the root of the host, not
+//! under the mount point. For example, the path for the mount point `/auth` is
+//! `/.well-known/oauth-authorization-server/auth`. The application must send this one path to
+//! pqauth. The documentation of each adapter shows how.
+//!
+//! # Introspection
+//!
+//! A resource server sends a token to `POST /oauth2/introspect`, and it gets the state of the
+//! token (RFC 7662). Use it for opaque tokens. The resource server must be a confidential client
+//! with its resource in the list of the client and with the client credentials grant. We recommend
+//! that it has no other grant. A client without the client credentials grant sees only its own
+//! tokens. A token that the client cannot see gives only `{"active": false}`.
+//!
 //! # The revocation
 //!
-//! These events revoke all grants of a user: a change or a reset of the password, a deletion, a
-//! ban, and a deny of a sign-in. The application can do the same with
+//! A client sends a token to `POST /oauth2/revoke` (RFC 7009). A refresh token stops its grant and
+//! all opaque tokens of the grant, and the audit log has the event `oauth_grant_revoked`. An
+//! opaque access token stops alone. The server cannot revoke a JWT.
+//!
+//! These events revoke all grants of a user: a change or a reset of the password, a change of the
+//! address, a deletion, a ban, a deny of a sign-in, and the end of all sessions by an
+//! administrator. The application can do the same with
 //! [`OAuthProvider::revoke_user_grants`]. A JWT access token operates until its expiry.
 //!
 //! A client that uses an old refresh token again revokes the grant, because two persons can have
@@ -129,16 +155,19 @@
     )
 )]
 
+mod access;
 mod api;
 mod authenticate;
 mod authorize;
 mod clients;
 mod config;
 mod consents;
+mod discovery;
 mod feature;
 mod flow;
 mod grants;
 mod interaction;
+mod introspection;
 mod issue;
 mod page;
 mod resources;
@@ -146,9 +175,11 @@ mod revocation;
 pub mod store;
 mod support;
 mod token;
+mod token_revocation;
 mod types;
 #[doc(hidden)]
 pub mod uri;
+mod userinfo;
 mod values;
 
 pub use api::{
@@ -159,14 +190,17 @@ pub use config::OAuthProviderConfig;
 pub use feature::{
     Authorize, AuthorizeForm, ChangeClient, ChangeResource, ContinueRequest, CreateClient,
     CreateResource, DecideRequest, DeleteClient, DeleteConsent, DeleteResource, GetClient,
-    GetRequest, GetResource, ListClients, ListConsents, ListResources, OAuthProviderFeature,
-    RotateClientSecret, Token,
+    GetRequest, GetResource, Introspect, ListClients, ListConsents, ListResources,
+    OAuthProviderFeature, OpenIdConfiguration, Revoke, RootServerMetadata, RotateClientSecret,
+    ServerMetadata, Token, UserInfo, UserInfoForm,
 };
 pub use store::{ClientAuthMethod, ConsentPolicy, GrantType, SubjectType, TokenFormat};
 pub use types::{
     AuthorizeInput, Change, ChangeClientInput, ChangeResourceInput, ClientList, ClientOutput,
     ClientSecret, ConsentList, ConsentOutput, CreateClientInput, CreateResourceInput,
     CreatedClient, DecisionInput, Given, IdInput, InteractionOutput, InteractionStatus, Limit,
-    ListInput, OAuthTokenInput, OAuthTokenOutput, Param, RedirectUrl, RequestOutput, ResourceList,
+    ListInput, OAuthIntrospectionOutput, OAuthMetadataInput, OAuthMetadataOutput,
+    OAuthRevocationOutput, OAuthTokenInput, OAuthTokenOutput, OAuthTokenReference,
+    OAuthUserInfoInput, OAuthUserInfoOutput, Param, RedirectUrl, RequestOutput, ResourceList,
     ResourceOutput, RotatedSecret,
 };

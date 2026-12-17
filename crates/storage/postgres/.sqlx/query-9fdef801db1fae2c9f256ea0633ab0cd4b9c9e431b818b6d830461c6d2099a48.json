@@ -1,12 +1,23 @@
 {
-  "db_name": "SQLite",
-  "query": "-- Finds a refresh token with its grant, one row for each scope (OAP-12, STO-15). The row comes\n-- back also if the token expired, if a client used it or if the grant is revoked. A grant of a\n-- deleted user gives no row (STO-19).\n-- Parameters: ? the digest of the token.\nSELECT\n    t.expires_at, t.used_at, t.repeated_at, t.successor_key_version,\n    g.id, g.user_id, g.client_id, g.resource_id, g.session_id, g.code_id,\n    g.authenticated_at, g.created_at, g.revoked_at, s.scope AS \"scope?\"\nFROM pqauth_oauth_refresh_tokens AS t\nJOIN pqauth_oauth_grants AS g ON g.id = t.grant_id\nJOIN pqauth_principals AS pr ON pr.id = g.user_id AND pr.deleted_at IS NULL\nLEFT JOIN pqauth_oauth_grant_scopes AS s ON s.grant_id = g.id\nWHERE t.digest = ?\nORDER BY s.scope\n",
+  "db_name": "PostgreSQL",
+  "query": "-- Finds a refresh token with its grant, one row for each scope (OAP-12, STO-15). The row comes\n-- back also if the token expired, if a client used it or if the grant is revoked. A grant of a\n-- deleted user gives no row (STO-19).\n-- Parameters: $1 the digest of the token.\nSELECT\n    t.created_at AS token_created_at, t.expires_at, t.used_at, t.repeated_at,\n    t.successor_key_version,\n    g.id, g.user_id, g.client_id, g.resource_id, g.session_id, g.code_id,\n    g.authenticated_at, g.created_at, g.revoked_at, s.scope AS \"scope?\"\nFROM pqauth_oauth_refresh_tokens AS t\nJOIN pqauth_oauth_grants AS g ON g.id = t.grant_id\nJOIN pqauth_principals AS pr ON pr.id = g.user_id AND pr.deleted_at IS NULL\nLEFT JOIN pqauth_oauth_grant_scopes AS s ON s.grant_id = g.id\nWHERE t.digest = $1\nORDER BY s.scope COLLATE \"C\"\n",
   "describe": {
     "columns": [
       {
-        "name": "expires_at",
         "ordinal": 0,
-        "type_info": "Integer",
+        "name": "token_created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_refresh_tokens",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "pqauth_oauth_refresh_tokens",
@@ -15,9 +26,9 @@
         }
       },
       {
+        "ordinal": 2,
         "name": "used_at",
-        "ordinal": 1,
-        "type_info": "Integer",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "pqauth_oauth_refresh_tokens",
@@ -26,9 +37,9 @@
         }
       },
       {
+        "ordinal": 3,
         "name": "repeated_at",
-        "ordinal": 2,
-        "type_info": "Integer",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "pqauth_oauth_refresh_tokens",
@@ -37,9 +48,9 @@
         }
       },
       {
+        "ordinal": 4,
         "name": "successor_key_version",
-        "ordinal": 3,
-        "type_info": "Integer",
+        "type_info": "Int8",
         "origin": {
           "Table": {
             "table": "pqauth_oauth_refresh_tokens",
@@ -48,9 +59,9 @@
         }
       },
       {
+        "ordinal": 5,
         "name": "id",
-        "ordinal": 4,
-        "type_info": "Text",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "pqauth_oauth_grants",
@@ -59,9 +70,9 @@
         }
       },
       {
+        "ordinal": 6,
         "name": "user_id",
-        "ordinal": 5,
-        "type_info": "Text",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "pqauth_oauth_grants",
@@ -70,9 +81,9 @@
         }
       },
       {
+        "ordinal": 7,
         "name": "client_id",
-        "ordinal": 6,
-        "type_info": "Text",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "pqauth_oauth_grants",
@@ -81,9 +92,9 @@
         }
       },
       {
+        "ordinal": 8,
         "name": "resource_id",
-        "ordinal": 7,
-        "type_info": "Text",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "pqauth_oauth_grants",
@@ -92,9 +103,9 @@
         }
       },
       {
+        "ordinal": 9,
         "name": "session_id",
-        "ordinal": 8,
-        "type_info": "Text",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "pqauth_oauth_grants",
@@ -103,9 +114,9 @@
         }
       },
       {
+        "ordinal": 10,
         "name": "code_id",
-        "ordinal": 9,
-        "type_info": "Text",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "pqauth_oauth_grants",
@@ -114,9 +125,9 @@
         }
       },
       {
+        "ordinal": 11,
         "name": "authenticated_at",
-        "ordinal": 10,
-        "type_info": "Integer",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "pqauth_oauth_grants",
@@ -125,9 +136,9 @@
         }
       },
       {
+        "ordinal": 12,
         "name": "created_at",
-        "ordinal": 11,
-        "type_info": "Integer",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "pqauth_oauth_grants",
@@ -136,9 +147,9 @@
         }
       },
       {
+        "ordinal": 13,
         "name": "revoked_at",
-        "ordinal": 12,
-        "type_info": "Integer",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "pqauth_oauth_grants",
@@ -147,8 +158,8 @@
         }
       },
       {
+        "ordinal": 14,
         "name": "scope?",
-        "ordinal": 13,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -159,24 +170,27 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Left": [
+        "Bytea"
+      ]
     },
     "nullable": [
       false,
-      true,
-      true,
-      true,
       false,
-      false,
-      false,
+      true,
       true,
       true,
       false,
       false,
       false,
       true,
-      true
+      true,
+      false,
+      false,
+      false,
+      true,
+      false
     ]
   },
-  "hash": "267cc754cb060575b02b08e720f65908469cf3c5555f83775c8f8b70a630f416"
+  "hash": "9fdef801db1fae2c9f256ea0633ab0cd4b9c9e431b818b6d830461c6d2099a48"
 }
