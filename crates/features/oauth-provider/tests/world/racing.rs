@@ -149,6 +149,10 @@ impl OAuthProviderStore for Racing {
         &'a self,
         identifier: &'a str,
     ) -> Stored<'a, Option<StoredResource>> {
+        // Postgres refuses this character in a text.
+        if identifier.contains('\0') {
+            return Box::pin(async { Err(StoreError::Unavailable) });
+        }
         self.store.find_resource_by_identifier(identifier)
     }
     fn create_authorization_request<'a>(

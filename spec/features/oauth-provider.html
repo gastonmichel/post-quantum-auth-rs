@@ -514,6 +514,83 @@
   <p class="alt"><b>Rejected</b> A maximum age for the hint. The end of the session of the hint on a different device.</p>
 </article>
 
+<article class="decision" id="OAP-15">
+  <header><span class="id">OAP-15</span><span class="chip agreed">Agreed</span><h3>Rules for the metadata of a resource and for the resource-server helper</h3></header>
+  <p>We wrote these rules on 2026-12-17 for the sixth part of slice 1.6. They follow from <a href="#OAP-9">OAP-9</a>, RFC 9728, RFC 6750 and the MCP specification of 2025-11-25. You did not decide them one by one.</p>
+  <p><strong>The declaration of a resource.</strong> An MCP server is a resource (<a href="#OAP-11">OAP-11</a>). It has no type of its own.</p>
+  <ul>
+    <li>An administrator creates it with the management routes.</li>
+    <li>The application can also declare it at its start with <code>auth.oauth_provider().declare_resource()</code>. The function creates the resource if it does not exist. If it exists, the function changes the values that are different.</li>
+    <li>Two instances of the application can declare one resource at the same time. The two calls then succeed, and there is one resource.</li>
+    <li>A declaration that changes nothing writes nothing and emits no event.</li>
+  </ul>
+  <p><strong>The document of pqauth.</strong> <code>GET /.well-known/oauth-protected-resource</code>, followed by the path of the resource, is at the root of the host. A path that is only a slash is not in the path of the document (RFC 9728, section 3.1).</p>
+  <ul>
+    <li>pqauth gives the document only for a resource that has the same scheme, host and port as the base URL. Each other path gives <code>not_found</code>. The answer does not tell that a resource exists on a different host.</li>
+    <li>The comparison of the path is exact. <code>/mcp</code> and <code>/mcp/</code> are two different resources. For the root of the host, the server looks for the identifier without the last slash first, and then for the identifier with it.</li>
+    <li>pqauth gives no document for the issuer, and no document for a resource with a query.</li>
+    <li>The server compares the identifier of the resource with the configured base URL, never with the host of the request.</li>
+    <li>The cache rule is the rule of the discovery documents (<a href="#OAP-13">OAP-13</a>).</li>
+  </ul>
+  <p><strong>The content of the document.</strong></p>
+  <ul>
+    <li><code>resource</code> is the identifier, with no change. <code>authorization_servers</code> has only the issuer.</li>
+    <li><code>scopes_supported</code> has the scopes of the resource. It is absent if there are none. <code>resource_name</code> is the name of the resource.</li>
+    <li><code>bearer_methods_supported</code> has only <code>header</code>.</li>
+    <li>The document has no signature (<code>signed_metadata</code>) and no <code>jwks_uri</code>, because the resource signs nothing.</li>
+  </ul>
+  <p><strong>The helper.</strong> It is a module of <code>pqauth-jose</code>. Thus a resource server uses this crate alone, and it has no database and no HTTP client. The helper gives and gets text. Thus it operates with each web framework.</p>
+  <ul>
+    <li>The server makes it with the identifier of the resource, the issuer, the name, the scopes and the key set. The rules for the identifier are the rules of OAP-11. An incorrect value is an error at the start.</li>
+    <li>It gives the path and the URL of the document, and the document as JSON. pqauth makes its own document with the same function.</li>
+    <li>It gets the value of the <code>Authorization</code> header and the scopes that the request must have. It gives the claims of the token or a refusal.</li>
+    <li>It verifies the signature, the type <code>at+jwt</code>, the issuer, the audience and the expiry. The audience is the identifier of the resource, and the comparison is exact.</li>
+    <li>The token must also have <code>client_id</code> and <code>scope</code>. Thus a token that the <code>tokens</code> feature made for a session does not operate.</li>
+    <li>The claims give the subject, the client, the scopes and, for a user, the time of the authentication. For a machine client, the subject is the client (<a href="#OAP-12">OAP-12</a>).</li>
+  </ul>
+  <p><strong>The refusal</strong> has the status and the value of the <code>WWW-Authenticate</code> header. The value always has <code>resource_metadata</code> with the URL of the document.</p>
+  <div class="scroll"><table>
+  <thead><tr><th>Cause</th><th>Status</th><th>Error code</th><th><code>scope</code></th></tr></thead>
+  <tbody>
+  <tr><td>No <code>Authorization</code> header, or a different scheme</td><td>401</td><td>None (RFC 6750)</td><td>The scopes of the request, if there are any</td></tr>
+  <tr><td>A header with the scheme <code>Bearer</code> and with no token or an incorrect form</td><td>400</td><td><code>invalid_request</code></td><td>Absent</td></tr>
+  <tr><td>A token that does not operate</td><td>401</td><td><code>invalid_token</code></td><td>The scopes of the request, if there are any</td></tr>
+  <tr><td>A token without one of the scopes</td><td>403</td><td><code>insufficient_scope</code></td><td>All the scopes of the request</td></tr>
+  </tbody></table></div>
+  <ul>
+    <li>The header does not give the exact cause of <code>invalid_token</code>. The application can read the cause from the refusal for its log. The refusal never contains the token.</li>
+    <li>An unknown key has its own cause. The application then fetches the key set again and makes the verification one more time. We recommend a maximum of one fetch in each minute, because an attacker can send a token with an unknown key.</li>
+    <li>The helper never reads a token from the query or from a form.</li>
+  </ul>
+  <p><strong>Opaque tokens.</strong> The helper does not verify them. The resource server uses introspection (<a href="#OAP-13">OAP-13</a>). For this case, the helper makes each refusal of the table without a token.</p>
+  <p><strong>Details of the implementation</strong> (2026-12-17). You did not decide these rules.</p>
+  <ul>
+    <li><strong>The declaration.</strong> It has all the values of the resource. Thus the next start of the application replaces a change of an administrator.</li>
+    <li>The declaration has the rules and the errors of the creation (<a href="#OAP-11">OAP-11</a>). It emits <code>oauth_resource_created</code> or <code>oauth_resource_changed</code> with the actor <code>system</code>. With two calls at the same time, only the call that writes emits an event.</li>
+    <li>After three different changes at the same time, the declaration gives <code>conflict</code>. A declaration never changes a row that has the identifier of the issuer.</li>
+    <li><strong>The document of pqauth.</strong> The HTTP service accepts these paths without its mount point, as the path of RFC 8414 (OAP-13). It also accepts them below the mount point, because it does not know the prefix that an adapter removes.</li>
+    <li>Do not use a mount point below <code>/.well-known/oauth-protected-resource</code>. Such a mount point has priority over the document of a resource with the same path.</li>
+    <li>The server ignores the query of the request. The client compares <code>resource</code> with the identifier that it knows (RFC 9728, section 3.3). Thus the document of <code>/mcp</code> does not operate for <code>/mcp?t=1</code>.</li>
+    <li>A resource with opaque tokens also has a document.</li>
+    <li><strong>The helper.</strong> It is the module <code>pqauth_jose::resource</code>. The server must also give a clock. The clock skew is the default of <a href="tokens.html#TOK-3">TOK-3</a>.</li>
+    <li>The rules for the issuer are the rules for the identifier, and the issuer has no query. The identifier cannot be the issuer. The rules for the name and the scopes are the rules of OAP-11.</li>
+    <li>The path of the document has no query, because a web framework finds a route by its path. The URL of the document has the query of the identifier.</li>
+    <li>The scheme <code>Bearer</code> can have each letter case, and one or more spaces can follow it. The token has only the characters of RFC 6750. A very long token has a correct form, thus its answer is <code>invalid_token</code>.</li>
+    <li>For two <code>Authorization</code> headers, the application makes the refusal <code>invalid_request</code>.</li>
+    <li>A token must have exactly one audience. A token with <code>sid</code>, <code>amr</code> or <code>acr</code> does not operate, also with the claims of a client. A token with no <code>auth_time</code> must have the client as its subject. Introspection has the same rules (OAP-13).</li>
+    <li>The scopes of a request can be different from the scopes of the document. A text that RFC 6749 does not permit as a scope refuses each request, and it is not in the header. This applies also if a signed token has the same text.</li>
+    <li>Each scope in the claim <code>scope</code> must obey the rules of OAP-11 for a scope, and one space separates two scopes. If not, the answer is <code>invalid_token</code>. An empty text is a token with no scope.</li>
+    <li>The claims <code>iat</code> and <code>jti</code> are necessary (RFC 9068, section 2.2). A token without one of them gives <code>invalid_token</code>. The general verifier of TOK-3 does not examine if they are present.</li>
+    <li>The helper sorts the scopes of the document and removes each duplicate, as the provider does. Thus the helper and pqauth make the same document from the same values.</li>
+    <li><strong>The key set.</strong> The application fetches the key set again when its cache time is over (<code>max-age=300</code>, <a href="tokens.html#TOK-2">TOK-2</a>). If not, a key that the operator revoked stays in the helper until an unknown key comes.</li>
+    <li>Two fetches of the key set must not overlap. If they overlap, an old answer can replace a newer key set. If a fetch fails, the old key set stays, and the next fetch is a minimum of one minute later. The example in the documentation of the module shows these rules.</li>
+    <li>The header has no <code>realm</code> and no <code>error_description</code>. An inactive opaque token has its own cause for the log.</li>
+    <li>The helper has its own copy of the rules for the identifier, because it has no dependency on the provider. A test of the provider compares the two copies.</li>
+  </ul>
+  <p class="why"><b>Why pqauth does not fetch the key set</b> An HTTP client is a large dependency (<a href="../03-dependencies.html#DEP-1">DEP-1</a>), and each MCP server has its own runtime.</p>
+  <p class="alt"><b>Rejected</b> A crate of its own for the helper. It has no dependency that <code>pqauth-jose</code> does not have. A middleware for each web framework, because the application can call the helper from its own middleware.</p>
+</article>
+
 <article class="decision" id="OAP-9">
   <header><span class="id">OAP-9</span><span class="chip agreed">Agreed</span><h3>MCP authorization is a configuration of this feature and a resource-server helper</h3></header>
   <ul>
@@ -532,7 +609,7 @@
 <tbody>
 <tr><td><code>GET /.well-known/openid-configuration</code>, <code>/.well-known/oauth-authorization-server</code></td><td>Discovery</td></tr>
 <tr><td><code>GET /.well-known/oauth-authorization-server/{*issuer}</code> (at the root of the host, not under the mount)</td><td>The location that RFC 8414 gives for an issuer with a path. For the path <code>/auth</code>, it is <code>/.well-known/oauth-authorization-server/auth</code>: the well-known segment comes before the path of the issuer. The application must send this one path to pqauth. You decided this route on 2026-12-08.</td></tr>
-<tr><td><code>GET /.well-known/oauth-protected-resource[/…]</code></td><td>Resource metadata, only for a resource on the host of pqauth (<a href="#OAP-9">OAP-9</a>)</td></tr>
+<tr><td><code>GET /.well-known/oauth-protected-resource</code>, <code>GET /.well-known/oauth-protected-resource/{*resource}</code> (at the root of the host, not under the mount)</td><td>Resource metadata, only for a resource on the host of pqauth (<a href="#OAP-9">OAP-9</a>, <a href="#OAP-15">OAP-15</a>). The application must send the path of each such resource to pqauth.</td></tr>
 <tr><td><code>GET, POST /oauth2/authorize</code></td><td>Start authorization. Only for browsers.</td></tr>
 <tr><td><code>POST /oauth2/token</code></td><td>Code, refresh and client-credentials grants. The RFC specifies form encoding.</td></tr>
 <tr><td><code>GET, POST /oauth2/userinfo</code></td><td>Claims for the subject of the access token</td></tr>

@@ -210,6 +210,16 @@ where
 /// The start of the path of RFC 8414, section 3.1, for an issuer with a path.
 const ROOT_METADATA: &str = "/.well-known/oauth-authorization-server/";
 
+/// The path of RFC 9728, section 3.1, for a resource with no path. The path of the resource can
+/// follow it (OAP-15).
+const RESOURCE_METADATA: &str = "/.well-known/oauth-protected-resource";
+
+/// Gives `true` if `path` is the path of the metadata of a resource.
+fn is_resource_metadata(path: &str) -> bool {
+    let end = path.strip_prefix(RESOURCE_METADATA);
+    end.is_some_and(|end| end.is_empty() || end.starts_with('/'))
+}
+
 /// The longest request identifier that the service uses again.
 const REQUEST_ID_LEN: usize = 128;
 
@@ -391,11 +401,14 @@ where
     };
     let path = parts.uri.path();
     // RFC 8414: the mount point is at the end of this path, not at its start (OAP-13).
-    let at_root = || path.starts_with(ROOT_METADATA).then_some(path);
+    // RFC 9728: the path of a resource is at the end of its path (OAP-15).
+    let at_root =
+        || (path.starts_with(ROOT_METADATA) || is_resource_metadata(path)).then_some(path);
     // The mount point can be the start of this path, for example `/.well-known`.
     let mount = settings.mount.as_str();
     let end = path.strip_prefix(ROOT_METADATA);
-    let is_document = end.is_some() && end == mount.strip_prefix('/');
+    let is_document = end.is_some() && end == mount.strip_prefix('/')
+        || is_resource_metadata(path) && !is_resource_metadata(mount);
     let relative = path.strip_prefix(mount).filter(|_| !is_document);
     let Some(path) = relative.or_else(at_root) else {
         return reply.problem(&AuthError::new(ErrorCode::NotFound));

@@ -76,7 +76,7 @@ where
 async fn me(session: pqauth_axum::Session) -&gt; Json&lt;Me&gt; { … }                     // 401 problem if absent
 async fn home(session: pqauth_axum::OptionalSession) -&gt; Html&lt;String&gt; { … }
 async fn billing(_: pqauth_axum::Fresh, session: pqauth_axum::Session) -&gt; … { … }  // 403 if not fresh</code></pre>
-  <p>The application also sends the metadata path of the OAuth provider at the root of the host to the same service, with <code>route_service</code> (<a href="features/oauth-provider.html#OAP-13">OAP-13</a>).</p>
+  <p>The application also sends the metadata path of the OAuth provider at the root of the host to the same service, with <code>route_service</code> (<a href="features/oauth-provider.html#OAP-13">OAP-13</a>). It does the same for the metadata path of each OAuth resource on this host (<a href="features/oauth-provider.html#OAP-15">OAP-15</a>).</p>
   <p>The crate contains the nest helper, the extractors and their rejection types, and the extractor that gets the client address from <code>ConnectInfo</code>. A rejection is the same problem document that the auth routes return.</p>
   <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
 </article>
@@ -94,7 +94,7 @@ async fn me(session: pqauth_actix::Session) -&gt; impl Responder { … }</code><
   <ul>
     <li>actix-web does not use tower, and it has its own HTTP types. The adapter reads the payload with the size limit of the service, and it stops when the payload is larger. It puts the bytes in <code>pqauth_http::Buffered</code>, a body type of <code>pqauth-http</code> that implements <code>http_body::Body</code>. The earlier draft used <code>Bytes</code>, which does not implement this trait. Then the adapter calls the same <code>AuthService</code> and converts the response back to the actix-web types. The conversion is some tens of lines of code, and it is all of the integration.</li>
     <li>The extractors implement <code>FromRequest</code>. They have the same names and the same semantics as the axum extractors.</li>
-    <li>The application also sends the metadata path of the OAuth provider at the root of the host to the same service. It uses a scope with an empty path and a guard for this one path (<a href="features/oauth-provider.html#OAP-13">OAP-13</a>).</li>
+    <li>The application also sends the metadata path of the OAuth provider at the root of the host to the same service. It uses a scope with an empty path and a guard for this one path (<a href="features/oauth-provider.html#OAP-13">OAP-13</a>). The guard also accepts the metadata path of each OAuth resource on this host (<a href="features/oauth-provider.html#OAP-15">OAP-15</a>).</li>
     <li>Each actix worker runs a single-threaded tokio runtime. Thus, <code>pqauth-runtime-tokio</code> and the sqlx store crates work without changes.</li>
   </ul>
   <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>

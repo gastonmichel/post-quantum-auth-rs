@@ -388,6 +388,24 @@ mod tests {
         }
     }
 
+    /// The helper for a resource server has its own copy of the rules, because it has no dependency
+    /// on this crate. This test shows that the two copies agree.
+    #[test]
+    fn oap_15_the_resource_server_helper_has_the_same_rules_for_an_identifier() {
+        use pqauth_tokens::jose::resource::ResourceMetadata;
+        let accepts = |text: &str| ResourceMetadata::new(text, "https://i.example", "API").is_ok();
+        let long = format!("https://app.example.com/{}", "a".repeat(MAX_URI_LEN));
+        let texts = HTTPS.iter().chain(&LOOPBACK_URIS).chain(&PRIVATE);
+        for text in texts
+            .chain(INCORRECT)
+            .copied()
+            .chain([&long[..MAX_URI_LEN], &long[..=MAX_URI_LEN]])
+        {
+            let is_identifier = matches!(form(text), Some(UriForm::Https | UriForm::Loopback));
+            assert_eq!(accepts(text), is_identifier, "{text:?}");
+        }
+    }
+
     /// Puts each character that a URI cannot have in each position of a correct URI.
     #[test]
     fn oap_11_a_character_that_is_not_permitted_is_refused_in_each_position() {

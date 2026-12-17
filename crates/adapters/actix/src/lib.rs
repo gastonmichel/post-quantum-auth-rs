@@ -54,6 +54,10 @@
 //!     .service(pqauth_actix::scope("/auth", auth.clone()))
 //! ```
 //!
+//! If an OAuth resource is on the host of pqauth, let the guard also accept its path. RFC 9728
+//! puts the metadata of the resource `/mcp` at `/.well-known/oauth-protected-resource/mcp`
+//! (OAP-15).
+//!
 //! # The cookies
 //!
 //! The adapter writes and parses no cookie itself. `pqauth-http` writes the

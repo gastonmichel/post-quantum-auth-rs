@@ -720,6 +720,8 @@ fn api_11_the_committed_client_has_each_operation_but_not_the_redirects_and_the_
             "oauth_provider.end_session_form",
             "oauth_provider.introspect",
             "oauth_provider.openid_configuration",
+            "oauth_provider.path_resource_metadata",
+            "oauth_provider.resource_metadata",
             "oauth_provider.revoke",
             "oauth_provider.root_server_metadata",
             "oauth_provider.server_metadata",

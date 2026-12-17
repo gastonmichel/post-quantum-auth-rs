@@ -97,8 +97,8 @@
 //! `client_credentials`. The body is a form, and the errors have the form of RFC 6749. The client
 //! authenticates with the method of its registration. The endpoint reads no cookie and no session.
 //!
-//! - An access token is a JWT for 5 minutes by default. A resource server verifies it with
-//!   `pqauth-jose`, with the type `at+jwt` and its own identifier as the audience.
+//! - An access token is a JWT for 5 minutes by default. A resource server verifies it with the
+//!   module `resource` of `pqauth-jose`.
 //! - If the client or the resource has the format `opaque`, the token is a random text with the
 //!   prefix `pqa_`. A token for the issuer is always opaque.
 //! - With `openid`, the client also gets an ID token. It is a JWT with the type `JWT`, and its
@@ -122,6 +122,30 @@
 //! under the mount point. For example, the path for the mount point `/auth` is
 //! `/.well-known/oauth-authorization-server/auth`. The application must send this one path to
 //! pqauth. The documentation of each adapter shows how.
+//!
+//! # An MCP server
+//!
+//! An MCP server is a resource. An administrator creates it, or the application declares it at its
+//! start (OAP-15):
+//!
+//! ```no_run
+//! # async fn start(auth: pqauth_core::Auth) -> Result<(), pqauth_core::AuthError> {
+//! use pqauth_oauth_provider::{AuthOAuthProvider as _, ResourceCreation};
+//!
+//! let mut notes = ResourceCreation::new("https://mcp.example.com/mcp", "Notes");
+//! notes.scopes = vec![String::from("notes:read")];
+//! auth.oauth_provider().declare_resource(&notes).await?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! The MCP server serves the metadata of the resource on its own host, and it verifies each
+//! request. The module `resource` of `pqauth-jose` does the two tasks.
+//!
+//! If the resource has the same scheme, host and port as the base URL, pqauth also gives its
+//! metadata. RFC 9728 puts the document at the root of the host. For example, the path for the
+//! resource `/mcp` is `/.well-known/oauth-protected-resource/mcp`. The application must send this
+//! path to pqauth.
 //!
 //! # Introspection
 //!
@@ -215,8 +239,9 @@ pub use feature::{
     Authorize, AuthorizeForm, ChangeClient, ChangeResource, ConfirmLogoutRequest, ContinueRequest,
     CreateClient, CreateResource, DecideRequest, DeleteClient, DeleteConsent, DeleteResource,
     EndSession, EndSessionForm, GetClient, GetLogoutRequest, GetRequest, GetResource, Introspect,
-    ListClients, ListConsents, ListResources, OAuthProviderFeature, OpenIdConfiguration, Revoke,
-    RootServerMetadata, RotateClientSecret, ServerMetadata, Token, UserInfo, UserInfoForm,
+    ListClients, ListConsents, ListResources, OAuthProviderFeature, OpenIdConfiguration,
+    PathResourceMetadata, ResourceMetadata, Revoke, RootServerMetadata, RotateClientSecret,
+    ServerMetadata, Token, UserInfo, UserInfoForm,
 };
 pub use store::{ClientAuthMethod, ConsentPolicy, GrantType, SubjectType, TokenFormat};
 pub use types::{
@@ -224,8 +249,8 @@ pub use types::{
     ClientSecret, ConsentList, ConsentOutput, CreateClientInput, CreateResourceInput,
     CreatedClient, DecisionInput, EndSessionInput, Given, IdInput, InteractionOutput,
     InteractionStatus, Limit, ListInput, LogoutOutput, LogoutRequestOutput,
-    OAuthIntrospectionOutput, OAuthMetadataInput, OAuthMetadataOutput, OAuthRevocationOutput,
-    OAuthTokenInput, OAuthTokenOutput, OAuthTokenReference, OAuthUserInfoInput,
-    OAuthUserInfoOutput, Param, RedirectUrl, RequestOutput, ResourceList, ResourceOutput,
-    RotatedSecret,
+    OAuthIntrospectionOutput, OAuthMetadataInput, OAuthMetadataOutput, OAuthResourceMetadataInput,
+    OAuthResourceMetadataOutput, OAuthRevocationOutput, OAuthTokenInput, OAuthTokenOutput,
+    OAuthTokenReference, OAuthUserInfoInput, OAuthUserInfoOutput, Param, RedirectUrl,
+    RequestOutput, ResourceList, ResourceOutput, RotatedSecret,
 };
