@@ -46,7 +46,7 @@ fn tfa_4_one_of_two_uses_of_a_code_at_the_same_time_gets_it() {
         assert_eq!(store.import_totp(&totp, &codes).await, Ok(true));
 
         // Two tasks, each one with its own connection.
-        let uses = [(); 2].map(|()| {
+        let calls = [(); 2].map(|()| {
             let store = store.clone();
             tokio::spawn(async move {
                 let mac = Tag::new(1, [3; 32]);
@@ -54,7 +54,7 @@ fn tfa_4_one_of_two_uses_of_a_code_at_the_same_time_gets_it() {
             })
         });
         let mut found = Vec::new();
-        for using in uses {
+        for using in calls {
             found.push(using.await.unwrap().unwrap());
         }
         found.sort_unstable();
