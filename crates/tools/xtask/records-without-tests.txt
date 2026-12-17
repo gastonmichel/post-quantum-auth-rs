@@ -51,7 +51,6 @@ ADP-13 not yet implemented: issue 44
 ADP-14 not yet implemented: issue 44
 ENT-4 not yet implemented: issue 45
 OAC-3 not yet implemented: issue 44
-OAP-4 not yet implemented: issue 43
 PKY-8 not yet implemented: issue 44
 PKY-5 not yet implemented: issue 44
 PWL-4 not yet implemented: issue 40
