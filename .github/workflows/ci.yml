@@ -185,7 +185,8 @@ jobs:
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
       - run: nix develop path:. -c cargo fetch --locked
-      - run: nix develop path:. -c cargo clippy -p pqauth-worker-tests -p pqauth-store-d1 --target wasm32-unknown-unknown --locked -- -D warnings
+      # The other crates of the Worker have no clippy run for wasm32. Thus the command omits them.
+      - run: nix develop path:. -c cargo clippy --no-deps -p pqauth-worker-tests -p pqauth-store-d1 -p pqauth-store-sqlite --target wasm32-unknown-unknown --locked -- -D warnings
       # Ubuntu 24.04 does not let a user make a network namespace without this setting.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # bash gives the failure of the command also when tee completes.

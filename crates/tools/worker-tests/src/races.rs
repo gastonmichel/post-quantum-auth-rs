@@ -83,10 +83,19 @@ async fn text(response: Check<Response>) -> Check<String> {
     }
 }
 
-/// Sends the requests at the same time, and gives the sorted results.
+/// Sends [`REQUESTS`] requests at the same time, and gives the sorted results.
 async fn race(context: &Context, operation: &str) -> Check<Vec<String>> {
+    race_of(context, operation, REQUESTS).await
+}
+
+/// Sends `requests` requests at the same time, and gives the sorted results.
+pub(crate) async fn race_of(
+    context: &Context,
+    operation: &str,
+    requests: u64,
+) -> Check<Vec<String>> {
     let secret = &context.secret()?;
-    let calls = (0..REQUESTS).map(|number| {
+    let calls = (0..requests).map(|number| {
         let path = format!("call/{}/{operation}/{number}", context.index);
         async move { text(fetch(&context.env, &path, Some(secret)).await).await }
     });

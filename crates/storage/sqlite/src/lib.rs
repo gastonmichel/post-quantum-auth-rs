@@ -59,46 +59,67 @@
     )
 )]
 
-#[cfg(feature = "admin")]
+#[cfg(all(feature = "admin", not(target_arch = "wasm32")))]
 mod admin;
-#[cfg(feature = "api-keys")]
+#[cfg(all(feature = "api-keys", not(target_arch = "wasm32")))]
 mod api_keys;
+#[cfg(not(target_arch = "wasm32"))]
 mod challenges;
+// The lists of `two_factor` use only a part of the conversions.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod convert;
+#[cfg(not(target_arch = "wasm32"))]
 mod counters;
-#[cfg(feature = "credentials")]
+#[cfg(all(feature = "credentials", not(target_arch = "wasm32")))]
 mod credentials;
+#[cfg(not(target_arch = "wasm32"))]
 mod devices;
+#[cfg(not(target_arch = "wasm32"))]
 mod error;
-#[cfg(feature = "organizations")]
+#[cfg(all(feature = "organizations", not(target_arch = "wasm32")))]
 mod invitations;
+#[cfg(feature = "two-factor")]
+#[doc(hidden)]
+pub mod list;
+#[cfg(all(feature = "two-factor", not(target_arch = "wasm32")))]
+mod list_run;
+#[cfg(not(target_arch = "wasm32"))]
 mod maintenance;
+#[cfg(not(target_arch = "wasm32"))]
 mod migrate;
-#[cfg(feature = "oauth-provider")]
+#[cfg(all(feature = "oauth-provider", not(target_arch = "wasm32")))]
 mod oauth_authorization;
-#[cfg(feature = "oauth-client")]
+#[cfg(all(feature = "oauth-client", not(target_arch = "wasm32")))]
 mod oauth_client;
-#[cfg(feature = "oauth-provider")]
+#[cfg(all(feature = "oauth-provider", not(target_arch = "wasm32")))]
 mod oauth_logout;
-#[cfg(feature = "oauth-provider")]
+#[cfg(all(feature = "oauth-provider", not(target_arch = "wasm32")))]
 mod oauth_provider;
-#[cfg(feature = "oauth-provider")]
+#[cfg(all(feature = "oauth-provider", not(target_arch = "wasm32")))]
 mod oauth_token;
-#[cfg(feature = "organizations")]
+#[cfg(all(feature = "organizations", not(target_arch = "wasm32")))]
 mod organizations;
-#[cfg(feature = "passwordless")]
+#[cfg(all(feature = "passwordless", not(target_arch = "wasm32")))]
 mod passwordless;
+#[cfg(not(target_arch = "wasm32"))]
 mod sessions;
+#[cfg(not(target_arch = "wasm32"))]
 mod store;
-#[cfg(feature = "tokens")]
+#[cfg(all(feature = "tokens", not(target_arch = "wasm32")))]
 mod tokens;
 #[cfg(feature = "two-factor")]
-mod two_factor;
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod two_factor;
+#[cfg(not(target_arch = "wasm32"))]
 mod users;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub use migrate::{CheckError, MIGRATIONS};
+#[cfg(not(target_arch = "wasm32"))]
 pub use store::SqliteStore;
 
+#[cfg(not(target_arch = "wasm32"))]
 use sqlx::SqlitePool;
 
 /// Adds one to the counter `key` and gives the new count and the end of the window
@@ -111,6 +132,7 @@ use sqlx::SqlitePool;
 /// # Errors
 ///
 /// An error of the database.
+#[cfg(not(target_arch = "wasm32"))]
 pub async fn counter_increment(
     pool: &SqlitePool,
     key: &str,
