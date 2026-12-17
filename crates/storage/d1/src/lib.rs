@@ -3,7 +3,8 @@
 //! The crate runs the SQL files and the lists of statements of `pqauth-store-sqlite`. A list is
 //! one batch of D1.
 //!
-//! At this time, the store has the functions of the kernel and of the two-factor feature. The
+//! At this time, the store has the functions of the kernel, of the two-factor feature and of the
+//! sign-in with a provider (the cargo features `two-factor` and `oauth-client`). The
 //! kernel functions are always there: the users, the sessions, the challenges, the known devices,
 //! the attempt counters and the maintenance. Issue 209 has the remaining groups. A native build is
 //! empty, because D1 exists only in a Worker.
