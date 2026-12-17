@@ -147,6 +147,9 @@ fn ses_3_one_of_the_rotations_at_the_same_time_writes_its_digest_and_its_method(
         let [winner] = winners[..] else {
             panic!("{found:?}");
         };
+        // Each other call gives an answer and not an error.
+        let lost = found.iter().filter(|result| **result == Ok(false)).count();
+        assert_eq!(lost, 7, "{found:?}");
         let rotated = store.find_session(&digest(100 + winner), at(2)).await;
         assert!(rotated.unwrap().is_some());
         let listed = store.list_sessions(user_id(1), at(2)).await.unwrap();
