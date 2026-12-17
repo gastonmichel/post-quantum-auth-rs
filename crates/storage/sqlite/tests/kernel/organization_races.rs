@@ -3,6 +3,7 @@
 //! `crates/tools/worker-tests/src/organizations.rs` give the same results.
 
 use core::fmt::Debug;
+use std::collections::BTreeMap;
 
 use pqauth_core::session::SessionStore as _;
 use pqauth_core::store::StoreError;
@@ -497,6 +498,53 @@ fn org_3_one_of_the_invitations_at_the_same_time_gets_the_last_place() {
     });
 }
 
+/// Goes from the invitation `last` back through the replaced invitations. Each call has its
+/// invitation and the identifier that it returned. Gives `true` if one chain contains each call
+/// one time and ends with a call that replaced no invitation.
+fn is_one_chain(last: InvitationId, calls: &[(InvitationId, Option<InvitationId>)]) -> bool {
+    let mut open: BTreeMap<_, _> = calls.iter().copied().collect();
+    let mut next = Some(last);
+    while let Some(replaced) = next.and_then(|id| open.remove(&id)) {
+        next = replaced;
+    }
+    next.is_none() && open.is_empty()
+}
+
+#[test]
+fn org_3_the_chain_of_the_replaced_invitations_contains_each_call_one_time() {
+    let chain = |last: u8, calls: &[(u8, Option<u8>)]| {
+        let calls = calls.iter();
+        let calls = calls.map(|(id, replaced)| (invitation_id(*id), replaced.map(invitation_id)));
+        is_one_chain(invitation_id(last), &calls.collect::<Vec<_>>())
+    };
+    assert!(chain(1, &[(0, Some(2)), (1, Some(0)), (2, None)]));
+    // Each call after the first one returned its own identifier.
+    let own: Vec<_> = (0..CALLS).map(|n| (n, (n > 0).then_some(n))).collect();
+    assert!(!chain(0, &own));
+    // The calls 1 and 2 replaced each other.
+    assert!(!chain(0, &[(0, None), (1, Some(2)), (2, Some(1))]));
+    // The chain does not end, or it ends with an invitation of no call.
+    assert!(!chain(0, &[(0, Some(1)), (1, Some(0))]));
+    assert!(!chain(0, &[(0, Some(1)), (1, Some(9))]));
+    // The chain starts at an invitation that a call replaced.
+    assert!(!chain(0, &[(0, None), (1, Some(0))]));
+}
+
+/// Gives the calls that wrote the invitations `first`, `first + 1` and so on. Each call must have
+/// written its invitation.
+fn written(
+    first: u8,
+    found: &[Result<Invited, StoreError>],
+) -> Vec<(InvitationId, Option<InvitationId>)> {
+    let calls = (first..).zip(found).map(|(n, result)| {
+        let Ok(Invited::Done { replaced }) = result else {
+            panic!("{result:?}");
+        };
+        (invitation_id(n), *replaced)
+    });
+    calls.collect()
+}
+
 #[test]
 fn org_3_each_invitation_to_one_address_at_the_same_time_replaces_a_different_one() {
     given("org-replace", |store| async move {
@@ -509,19 +557,13 @@ fn org_3_each_invitation_to_one_address_at_the_same_time_replaces_a_different_on
         let listed = store.list_invitations(organization, None, MANY).await;
         let pending = listed.unwrap().into_iter();
         let pending = pending.filter(|row| row.status == InvitationStatus::Pending);
+        let pending: Vec<_> = pending.map(|row| row.id).collect();
+        assert_eq!(pending.len(), 1);
         // A later call replaced each invitation, or the invitation is the pending one.
-        let mut ids: Vec<_> = pending.map(|row| Some(row.id)).collect();
-        assert_eq!(ids.len(), 1);
-        for result in found {
-            let Ok(Invited::Done { replaced }) = result else {
-                panic!("{result:?}");
-            };
-            ids.push(replaced);
-        }
-        ids.sort();
-        let mut expected = vec![None];
-        expected.extend((0..CALLS).map(|n| Some(invitation_id(n))));
-        assert_eq!(ids, expected);
+        assert!(
+            is_one_chain(pending[0], &written(0, &found)),
+            "{pending:?} {found:?}"
+        );
     });
 }
 
@@ -544,17 +586,29 @@ fn org_3_no_invitation_to_a_member_stays_open_after_an_acceptance_at_the_same_ti
         let accepted = found[0].0.unwrap();
         let invited: Vec<_> = found.iter().filter_map(|call| call.1).collect();
         let listed = store.list_invitations(organization, None, MANY).await;
-        let pending = listed.unwrap().into_iter();
-        let pending = pending.filter(|row| row.status == InvitationStatus::Pending);
+        let listed = listed.unwrap();
+        let with = |status| {
+            let rows = listed.iter().filter(move |row| row.status == status);
+            rows.map(|row| row.id).collect::<Vec<_>>()
+        };
+        let pending = with(InvitationStatus::Pending);
+        let mut calls = written(100, &[first]);
         // The acceptance is the first call, or a new invitation replaced the invitation.
         if accepted == Ok(Answered::Done) {
             assert_eq!(invited, [Ok(Invited::AlreadyMember); 7]);
-            assert_eq!(pending.count(), 0);
+            assert_eq!(pending, []);
+            // The chain has only the invitation that the person accepted.
+            let accepted = with(InvitationStatus::Accepted);
+            assert_eq!(accepted.len(), 1);
+            assert!(is_one_chain(accepted[0], &calls), "{accepted:?}");
         } else {
             assert_eq!(accepted, Ok(Answered::Closed));
             let done = |result: &_| matches!(result, Ok(Invited::Done { replaced: Some(_) }));
             assert!(invited.iter().all(done), "{invited:?}");
-            assert_eq!(pending.count(), 1);
+            assert_eq!(pending.len(), 1);
+            // The chain goes from the pending invitation back to the first one.
+            calls.extend(written(1, &invited));
+            assert!(is_one_chain(pending[0], &calls), "{pending:?} {calls:?}");
             assert_eq!(store.count_members(organization).await, Ok(1));
         }
     });

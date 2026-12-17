@@ -462,6 +462,7 @@ const TESTS: &[(&str, Run)] = tests! {
         org_4_no_organization_comes_back_without_its_owner_who_is_deleted_at_the_same_time,
         org_2_no_session_gets_an_organization_after_its_user_left_at_the_same_time,
         org_3_one_of_the_invitations_at_the_same_time_gets_the_last_place,
+        org_3_the_chain_of_the_replaced_invitations_contains_each_call_one_time,
         org_3_each_invitation_to_one_address_at_the_same_time_replaces_a_different_one,
         org_3_no_invitation_to_a_member_stays_open_after_an_acceptance_at_the_same_time,
         org_3_one_of_the_answers_to_an_invitation_at_the_same_time_wins,

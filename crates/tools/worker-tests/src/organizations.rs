@@ -3,6 +3,8 @@
 //! ORG-4, STO-3). Each call is a different request to the Worker. The tests of the SQLite store in
 //! `crates/storage/sqlite/tests/kernel/organization_races.rs` give the same results.
 
+use std::collections::BTreeMap;
+
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::SessionStore as _;
 use pqauth_core::store::StoreError;
@@ -451,12 +453,41 @@ fn winner(found: &[String], won: &str, lost: &str) -> Check<u8> {
 
 /// Gives the identifiers of the pending invitations of the organization 1.
 async fn pending(store: &D1Store) -> Check<Vec<InvitationId>> {
+    with_status(store, InvitationStatus::Pending).await
+}
+
+/// Gives the identifiers of the invitations of the organization 1 with the status `status`.
+async fn with_status(store: &D1Store, status: InvitationStatus) -> Check<Vec<InvitationId>> {
     let listed = store
         .list_invitations(organization_id(1)?, None, MANY)
         .await;
     let listed = listed.map_err(text)?.into_iter();
-    let pending = listed.filter(|row| row.status == InvitationStatus::Pending);
-    Ok(pending.map(|row| row.id).collect())
+    let listed = listed.filter(|row| row.status == status);
+    Ok(listed.map(|row| row.id).collect())
+}
+
+/// The result of an invitation that replaced the invitation `id`.
+fn replaced(id: InvitationId) -> String {
+    text(Ok::<_, StoreError>(Invited::Done { replaced: Some(id) }))
+}
+
+/// Goes from the invitation `last` back through the replaced invitations. Each call has the number
+/// of its invitation and its result. Gives an error if no chain contains each call one time and
+/// ends with a call that replaced no invitation.
+fn one_chain(last: InvitationId, calls: &[(u8, String)]) -> Check {
+    // The key is the result of a call that replaced the invitation.
+    let mut open = BTreeMap::new();
+    for (n, result) in calls {
+        open.insert(replaced(invitation_id(*n)?), result.clone());
+    }
+    let mut next = replaced(last);
+    while let Some(result) = open.remove(&next) {
+        next = result;
+    }
+    if next == NEW && open.is_empty() {
+        return Ok(());
+    }
+    Err(format!("no chain from {last:?}: {calls:?}"))
 }
 
 /// Gives the roles of a member of the organization 1.
@@ -696,25 +727,42 @@ pub(crate) async fn org_3_one_of_the_invitations_at_the_same_time_gets_the_last_
     equal(&pending(&store).await?, &vec![invitation_id(winner)?])
 }
 
+pub(crate) async fn org_3_the_chain_of_the_replaced_invitations_contains_each_call_one_time(
+    _: Context,
+) -> Check {
+    let chain = |last: u8, calls: &[(u8, Option<u8>)]| {
+        let mut results = Vec::new();
+        for (n, id) in calls {
+            let result = id.map(|id| invitation_id(id).map(replaced)).transpose()?;
+            results.push((*n, result.unwrap_or_else(|| NEW.to_owned())));
+        }
+        Ok::<_, String>(one_chain(invitation_id(last)?, &results).is_ok())
+    };
+    equal(&chain(1, &[(0, Some(2)), (1, Some(0)), (2, None)])?, &true)?;
+    // Each call after the first one returned its own identifier.
+    let own: Vec<_> = (0..8).map(|n| (n, (n > 0).then_some(n))).collect();
+    equal(&chain(0, &own)?, &false)?;
+    // The calls 1 and 2 replaced each other.
+    equal(&chain(0, &[(0, None), (1, Some(2)), (2, Some(1))])?, &false)?;
+    // The chain does not end, or it ends with an invitation of no call.
+    equal(&chain(0, &[(0, Some(1)), (1, Some(0))])?, &false)?;
+    equal(&chain(0, &[(0, Some(1)), (1, Some(9))])?, &false)?;
+    // The chain starts at an invitation that a call replaced.
+    equal(&chain(0, &[(0, None), (1, Some(0))])?, &false)
+}
+
 pub(crate) async fn org_3_each_invitation_to_one_address_at_the_same_time_replaces_a_different_one(
     context: Context,
 ) -> Check {
     let store = owned(&context).await?;
     // The maximum is one. Thus a replaced invitation does not count.
-    let mut found = race_one(&context, "replace").await?;
+    let found = race_one(&context, "replace").await?;
     let pending = pending(&store).await?;
-    equal(&pending.len(), &1)?;
+    let [last] = pending[..] else {
+        return Err(text(pending));
+    };
     // A later request replaced each invitation, or the invitation is the pending one.
-    let replaced =
-        |id: Option<InvitationId>| text(Ok::<_, StoreError>(Invited::Done { replaced: id }));
-    found.extend(pending.into_iter().map(|id| replaced(Some(id))));
-    found.sort();
-    let mut expected = vec![replaced(None)];
-    for n in 0..8 {
-        expected.push(replaced(Some(invitation_id(n)?)));
-    }
-    expected.sort();
-    equal(&found, &expected)
+    one_chain(last, &(0..).zip(found).collect::<Vec<_>>())
 }
 
 pub(crate) async fn org_3_no_invitation_to_a_member_stays_open_after_an_acceptance_at_the_same_time(
@@ -722,19 +770,32 @@ pub(crate) async fn org_3_no_invitation_to_a_member_stays_open_after_an_acceptan
 ) -> Check {
     let store = owned(&context).await?;
     verified(&store, 2).await?;
-    is(&invite(&store, 100, &address(2), MEMBER, MANY).await?, NEW)?;
+    let first = invite(&store, 100, &address(2), MEMBER, MANY).await?;
+    is(&first, NEW)?;
+    let mut calls = vec![(100, first)];
     let mut found = race_one(&context, "accept").await?;
     let accepted = found.remove(0);
     let pending = pending(&store).await?;
     // The acceptance is the first call, or a new invitation replaced the invitation.
     if accepted == DONE {
         equal(&found, &vec!["Ok(AlreadyMember)".to_owned(); 7])?;
-        return equal(&pending, &vec![]);
+        equal(&pending, &vec![])?;
+        // The chain has only the invitation that the person accepted.
+        let accepted = with_status(&store, InvitationStatus::Accepted).await?;
+        let [last] = accepted[..] else {
+            return Err(text(accepted));
+        };
+        return one_chain(last, &calls);
     }
     is(&accepted, "Ok(Closed)")?;
     let done = |result: &String| result.starts_with("Ok(Done { replaced: Some(");
     equal(&found.iter().all(done), &true)?;
-    equal(&pending.len(), &1)?;
+    let [last] = pending[..] else {
+        return Err(text(pending));
+    };
+    // The chain goes from the pending invitation back to the first one.
+    calls.extend((1..).zip(found));
+    one_chain(last, &calls)?;
     equal(&store.count_members(organization_id(1)?).await, &Ok(1))
 }
 
