@@ -854,6 +854,66 @@ pub async fn oap_7_delete_consent_deletes_the_open_codes_of_the_same_resource<S:
     assert_eq!(consent.scopes, texts(&["openid"]));
 }
 
+/// STO-14, OAP-7: the end of a session deletes the rows of its codes, but not their challenges.
+/// Thus the deletion of the consent finds no such code, and the challenge stays until the cleanup.
+pub async fn sto_14_delete_consent_keeps_the_challenge_of_a_code_whose_session_ended<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let client = given_client(store, 1, &[]).await;
+    let user = given_user(store, 1).await;
+    let ended = given_session(store, 1, user.id).await.id;
+    let other = given_session(store, 2, user.id).await.id;
+    given_request(store, 1, &client, None).await;
+    given_request(store, 2, &client, None).await;
+    let gone = Approving::new(1, &client, user.id, ended);
+    let open = Approving::new(2, &client, user.id, other);
+    assert_eq!(gone.send(store).await, DONE);
+    assert_eq!(open.send(store).await, SAME_CONSENT);
+    assert_eq!(store.delete_session(user.id, ended).await, Ok(true));
+    let removed = store.delete_consent(user.id, consent_id(1)).await;
+    assert!(matches!(removed, Ok(Some(_))), "{removed:?}");
+    for (approving, stays) in [(&gone, true), (&open, false)] {
+        let claimed = store.claim_challenge(approving.challenge.id, at(61)).await;
+        assert_eq!(claimed, Ok(stays), "{}", approving.request);
+    }
+}
+
+/// OAP-7: a code with no scope also needs a consent with the step `Examine`. A decision with no
+/// scope writes a consent one time.
+pub async fn oap_7_approve_request_examines_the_consent_of_a_code_with_no_scope<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let client = given_client(store, 1, &[]).await;
+    let user = given_user(store, 1).await;
+    let session = given_session(store, 1, user.id).await.id;
+    for n in 1..=4 {
+        given_request(store, n, &client, None).await;
+    }
+    let bare = |n| Approving::new(n, &client, user.id, session).scopes(&[]);
+    let refused = bare(1).consent(ConsentStep::Examine);
+    assert_eq!(refused.send(store).await, STALE);
+    assert!(is_open(store, 1).await && !refused.has_code(store).await);
+    assert_eq!(bare(2).send(store).await, DONE);
+    assert_eq!(bare(3).at(61).send(store).await, SAME_CONSENT);
+    let consent = consent_of(store, user.id, &client, None).await.unwrap();
+    assert_eq!(
+        (consent.id, consent.scopes, consent.updated_at),
+        (consent_id(2), Vec::new(), at(60))
+    );
+    let accepted = bare(4).consent(ConsentStep::Examine);
+    assert_eq!(accepted.send(store).await, SAME_CONSENT);
+}
+
 /// STO-14: the deletion of a client or a resource deletes its requests, codes and consents. A new
 /// row with the same identifier has none of them.
 pub async fn sto_14_delete_client_and_delete_resource_delete_the_authorizations<
