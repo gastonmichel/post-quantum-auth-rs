@@ -81,8 +81,7 @@ pub trait ConformanceStore {
     /// The other rows of the user stay.
     fn mark_user_deleted(&self, id: UserId, at: Timestamp) -> BoxFuture<'_, ()>;
 
-    /// Writes the column `image_url` of the user `id`. No repository function of this version
-    /// writes it (OAP-13).
+    /// Writes the column `image_url` of the user `id`, with no repository function (OAP-13).
     fn set_user_image<'a>(&'a self, id: UserId, url: &'a str) -> BoxFuture<'a, ()>;
 
     /// Gives the kind of the principal `id`, or `None` if the principal does not exist (STO-20).
@@ -126,6 +125,10 @@ pub const CASES: &[&str] = &[
     "crd_6_set_user_email_ends_each_open_verification_link_of_the_user",
     "pwl_1_set_user_email_ends_each_email_sign_in_of_the_user",
     "crd_6_set_user_email_gives_the_address_that_it_replaced",
+    "api_9_find_user_profile_gives_the_user_and_its_image",
+    "api_9_update_user_profile_changes_only_the_given_fields",
+    "sto_19_update_user_profile_writes_nothing_for_a_deleted_user",
+    "plt_2_change_user_profile_tells_the_fields_that_changed",
     "sto_15_find_session_gives_the_session_and_its_user",
     "sto_18_a_session_with_null_columns_reads_back_with_none",
     "ses_2_find_session_gives_none_at_the_idle_limit",
@@ -213,6 +216,10 @@ pub const CREDENTIAL_CASES: &[&str] = &[
     "crd_4_expire_pending_sign_ups_ends_the_challenges_of_the_address_only",
     "crd_4_replace_pending_sign_up_leaves_only_the_newest_token_of_the_address_active",
     "crd_4_concurrent_replacements_of_one_address_leave_one_active_token",
+    "crd_4_find_newest_pending_sign_up_gives_the_row_of_the_last_replacement",
+    "crd_4_renew_pending_sign_up_replaces_only_the_newest_open_sign_up",
+    "crd_4_renew_pending_sign_up_writes_nothing_when_an_account_has_the_address",
+    "crd_4_renew_verification_link_needs_the_same_address_that_is_not_verified",
     "crd_1_find_user_by_email_compares_the_lowercase_form",
     "sto_19_find_user_by_email_gives_none_for_a_deleted_user",
     "sto_3_create_user_with_password_writes_the_user_and_its_password",
@@ -244,6 +251,7 @@ pub const CREDENTIAL_CASES: &[&str] = &[
     "crd_6_create_email_change_then_find_gives_the_change_from_each_link",
     "crd_6_answer_email_change_applies_the_change_after_both_links",
     "crd_6_answer_email_change_with_a_taken_address_writes_no_row",
+    "crd_6_cancel_email_change_ends_the_two_links_of_the_user_only",
     "crd_6_answer_email_change_ends_each_open_reset_link_of_the_user",
     "crd_6_answer_email_change_marks_each_sign_in_challenge_of_the_user",
     "crd_6_answer_email_change_ends_each_open_verification_link_of_the_user",

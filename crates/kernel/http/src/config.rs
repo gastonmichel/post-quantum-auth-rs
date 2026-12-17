@@ -1,10 +1,10 @@
 //! The configuration of the HTTP service (ADP-1, ADP-8, API-1, API-4, API-5, ARC-7).
 
 use core::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use pqauth_codec::origin::{Origin, TrustedOrigins};
-use pqauth_core::Auth;
+use pqauth_core::{Auth, AuthError, ErrorCode};
 
 use crate::address::ClientAddressSource;
 use crate::service::AuthService;
@@ -23,11 +23,26 @@ pub(crate) struct Settings {
     pub(crate) problem_base: String,
     /// `true` for a base URL on plain HTTP: the cookies then have no `__Host-` prefix and no `Secure` (API-4).
     pub(crate) local: bool,
+    /// The document of `GET /v1/openapi.json`. The first request makes it, and the route table
+    /// does not change after that (API-10).
+    pub(crate) openapi: OnceLock<Option<String>>,
     /// The identity of the service. Its address is different for each service (ADP-1).
     pub(crate) identity: Arc<()>,
 }
 
 impl Settings {
+    /// Gives the `OpenAPI` document of the enabled features (API-10).
+    ///
+    /// # Errors
+    ///
+    /// Returns an internal error if the route table has a problem.
+    pub(crate) fn openapi(&self) -> Result<&str, AuthError> {
+        self.openapi
+            .get_or_init(|| crate::openapi::for_auth(&self.auth).ok())
+            .as_deref()
+            .ok_or_else(|| AuthError::new(ErrorCode::Internal))
+    }
+
     /// Returns `true` if the server trusts `origin` for a request that a browser sends (API-5).
     pub(crate) fn trusts(&self, origin: &Origin) -> bool {
         origin == self.auth.base_url() || self.trusted_origins.contains(origin)
@@ -146,6 +161,7 @@ impl AuthServiceBuilder {
             body_limit: self.body_limit,
             client_address,
             problem_base,
+            openapi: OnceLock::new(),
             identity: Arc::new(()),
         })))
     }

@@ -1,13 +1,16 @@
 //! The route table and the call of the operation of a route (API-1, API-10).
 
 use pqauth_codec::origin::Origin;
+use pqauth_core::deployment::capabilities;
 use pqauth_core::devices::{DenySignInInput, deny_sign_in, list_devices, revoke_device};
 use pqauth_core::feature::{Feature, RawInput};
 use pqauth_core::kernel_routes::{
-    DenySignIn, GetSession, KERNEL_ROUTES, ListDevices, ListSessions, Reauthenticate, RevokeDevice,
-    RevokeSession, RevokeSessions, SignOut, VerifyChallenge,
+    ChangeUser, DenySignIn, GetCapabilities, GetSession, GetSignInMethods, GetUser, ListDevices,
+    ListSessions, Reauthenticate, RevokeDevice, RevokeSession, RevokeSessions, SignOut,
+    VerifyChallenge,
 };
 use pqauth_core::operation::{Effects, Operation, Reply};
+use pqauth_core::profile::{ChangeUserInput, change_user, get_user, sign_in_methods};
 use pqauth_core::route::{InputSource, Method, Route};
 use pqauth_core::sessions::{
     RevokeSessionsInput, StepUpInput, get_session, list_sessions, reauthenticate_with,
@@ -108,7 +111,7 @@ pub(crate) fn find<'a>(
 ) -> Result<Matched<'a>, AuthError> {
     let not_found = || AuthError::new(ErrorCode::NotFound);
     let method = method_of(method).ok_or_else(not_found)?;
-    let kernel = KERNEL_ROUTES.iter().map(|route| (route, None));
+    let kernel = auth.kernel_routes().map(|route| (route, None));
     let features = auth.features().flat_map(|feature| {
         feature
             .routes()
@@ -133,8 +136,7 @@ pub(crate) fn find<'a>(
 /// An empty result means that the path is unknown.
 pub(crate) fn allowed(auth: &Auth, path: &str) -> Vec<&'static str> {
     let features = auth.features().flat_map(|feature| feature.routes().iter());
-    KERNEL_ROUTES
-        .iter()
+    auth.kernel_routes()
         .chain(features)
         .filter(|route| matches(route.path, path).is_some())
         .map(|route| match route.method {
@@ -280,6 +282,13 @@ pub(crate) async fn call(
         DenySignIn::ID => {
             let input: DenySignInInput = json(body)?;
             encode(deny_sign_in(cx, id(matched)?, &input).await?)
+        }
+        GetCapabilities::ID => encode(Reply::new(capabilities(cx.auth()))),
+        GetSignInMethods::ID => encode(sign_in_methods(cx).await?),
+        GetUser::ID => encode(get_user(cx).await?),
+        ChangeUser::ID => {
+            let input: ChangeUserInput = json(body)?;
+            encode(change_user(cx, input).await?)
         }
         _ => Err(AuthError::new(ErrorCode::NotFound)),
     }

@@ -324,3 +324,24 @@ fn aky_1_adp_1_the_bearer_of_a_different_service_is_not_a_bearer() {
     // The inner service asked its own feature.
     assert_eq!(inner_keys.0.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn aky_1_a_key_cannot_use_the_routes_of_the_current_user() {
+    let (world, _) = world();
+    world.user(1);
+    for (method, path) in [
+        (Method::GET, "/v1/user"),
+        (Method::PATCH, "/v1/user"),
+        (Method::GET, "/v1/user/sign-in-methods"),
+    ] {
+        let mut request = with_key(plain(method.clone(), path, "{}"), GOOD);
+        let media_type = "application/json".parse().unwrap();
+        request.headers_mut().insert("content-type", media_type);
+        let response = world.send(request);
+        assert_eq!(
+            problem(&response),
+            (403, String::from("permission_denied")),
+            "{method} {path}"
+        );
+    }
+}

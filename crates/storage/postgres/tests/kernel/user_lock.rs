@@ -720,6 +720,30 @@ mod credentials {
         });
     }
 
+    /// The request of a new verification link locks the user row before it ends the earlier
+    /// link (CRD-4).
+    #[test]
+    fn crd_4_a_new_link_and_a_change_of_the_address_do_not_block_each_other() {
+        let database = TestDatabase::migrated("crd_4_link_lock");
+        run(async {
+            let world = World::new(&database).await;
+            world.given(1, ChallengePurpose::PasswordReset).await;
+            world.given(2, ChallengePurpose::EmailVerification).await;
+            let link = Challenge {
+                created_at: at(5),
+                ..challenge(3, world.user, ChallengePurpose::EmailVerification)
+            };
+            let store = world.store.clone();
+            let renew = async move {
+                let email = Email::new("ada@example.com");
+                store.renew_verification_link(&link, &email).await
+            };
+            let (changed, renewed) = world.race(world.set_email(), renew).await;
+            assert_eq!(changed, Ok(Some(1)));
+            assert_eq!(renewed, Ok(false));
+        });
+    }
+
     /// The request of an email change deletes the earlier pending row, and then the insert of
     /// the link locks the user row. A delete of the session changes the pending row.
     #[test]

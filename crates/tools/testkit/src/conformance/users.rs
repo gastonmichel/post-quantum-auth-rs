@@ -8,7 +8,7 @@ use pqauth_core::{
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::store::StoreError;
-use pqauth_core::user::User;
+use pqauth_core::user::{ProfileUpdate, User, UserProfile};
 use pqauth_types::Email;
 
 use super::ConformanceStore;
@@ -373,4 +373,123 @@ pub async fn crd_6_set_user_email_gives_the_address_that_it_replaced<S: Conforma
         .unwrap()
         .unwrap();
     assert_eq!(none.0, None);
+}
+
+/// API-9: a new user has no image.
+pub async fn api_9_find_user_profile_gives_the_user_and_its_image<S: ConformanceStore>(case: S) {
+    let store = case.store();
+    let ada = user(1, Some("Ada@Example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let expected = UserProfile {
+        user: ada.clone(),
+        image_url: None,
+    };
+    assert_eq!(store.find_user_profile(ada.id).await, Ok(Some(expected)));
+    assert_eq!(store.find_user_profile(user_id(9)).await, Ok(None));
+    let image = "https://img.example.com/ada.png";
+    let update = ProfileUpdate {
+        image_url: Some(Some(image)),
+        ..ProfileUpdate::default()
+    };
+    store
+        .update_user_profile(ada.id, update, at(1))
+        .await
+        .unwrap();
+    let found = store.find_user_profile(ada.id).await.unwrap().unwrap();
+    assert_eq!(found.image_url.as_deref(), Some(image));
+    assert_eq!(found.user, ada);
+}
+
+/// API-9: a field that is not given stays, null clears a field, and no other user changes.
+pub async fn api_9_update_user_profile_changes_only_the_given_fields<S: ConformanceStore>(case: S) {
+    let store = case.store();
+    let (ada, bob) = (
+        user(1, Some("ada@example.com")),
+        user(2, Some("bob@example.com")),
+    );
+    store.create_user(&ada, at(0)).await.unwrap();
+    store.create_user(&bob, at(0)).await.unwrap();
+    let write = async |name, image_url, seconds| {
+        let update = ProfileUpdate { name, image_url };
+        let written = store.update_user_profile(ada.id, update, at(seconds)).await;
+        let written = written.unwrap().unwrap();
+        // The answer is the new row.
+        assert_eq!(
+            store.find_user_profile(ada.id).await,
+            Ok(Some(written.clone()))
+        );
+        assert_eq!(written.user.email, ada.email);
+        assert_eq!(written.user.email_verified_at, ada.email_verified_at);
+        (written.user.name, written.image_url)
+    };
+    let some = |text: &str| Some(text.to_owned());
+    let image = "https://img.example.com/a";
+    assert_eq!(
+        write(Some(Some("Ada")), Some(Some(image)), 1).await,
+        (some("Ada"), some(image))
+    );
+    assert_eq!(write(Some(None), None, 2).await, (None, some(image)));
+    assert_eq!(
+        write(Some(Some("Eve")), Some(None), 3).await,
+        (some("Eve"), None)
+    );
+    let unchanged = store.find_user_profile(bob.id).await.unwrap().unwrap();
+    assert_eq!((unchanged.user, unchanged.image_url), (bob, None));
+}
+
+/// STO-19: the update of a deleted user or of an unknown user writes nothing.
+pub async fn sto_19_update_user_profile_writes_nothing_for_a_deleted_user<S: ConformanceStore>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    case.mark_user_deleted(ada.id, at(1)).await;
+    let update = ProfileUpdate {
+        name: Some(None),
+        image_url: None,
+    };
+    assert_eq!(store.find_user_profile(ada.id).await, Ok(None));
+    assert_eq!(
+        store.update_user_profile(ada.id, update, at(2)).await,
+        Ok(None)
+    );
+    assert_eq!(
+        store.update_user_profile(user_id(9), update, at(2)).await,
+        Ok(None)
+    );
+    assert_eq!(store.restore_user(ada.id).await, Ok(true));
+    assert_eq!(store.find_user(ada.id).await, Ok(Some(ada)));
+}
+
+/// API-9, PLT-2: the batch tells only the fields that changed. An equal value is not a change.
+pub async fn plt_2_change_user_profile_tells_the_fields_that_changed<S: ConformanceStore>(case: S) {
+    let store = case.store();
+    let ada = user(1, Some("ada@example.com"));
+    store.create_user(&ada, at(0)).await.unwrap();
+    let change = async |name, image_url| {
+        let update = ProfileUpdate { name, image_url };
+        let changed = store.change_user_profile(ada.id, update, at(1)).await;
+        let changed = changed.unwrap().unwrap();
+        // The answer is the stored row, also when no field changed.
+        assert_eq!(
+            store.find_user_profile(ada.id).await,
+            Ok(Some(changed.profile))
+        );
+        changed.fields
+    };
+    let (x, y) = (
+        Some(Some("https://img.example.com/x")),
+        Some(Some("https://img.example.com/y")),
+    );
+    assert_eq!(change(Some(Some("Ada")), x).await, ["name", "image_url"]);
+    assert_eq!(change(Some(Some("Ada")), y).await, ["image_url"]);
+    assert_eq!(change(Some(Some("Bob")), y).await, ["name"]);
+    assert_eq!(change(Some(Some("Bob")), y).await, [""; 0]);
+    assert_eq!(change(Some(None), None).await, ["name"]);
+    assert_eq!(change(Some(None), Some(None)).await, ["image_url"]);
+    assert_eq!(change(Some(None), Some(None)).await, [""; 0]);
+    let update = ProfileUpdate::default();
+    let unknown = store.change_user_profile(user_id(9), update, at(1)).await;
+    assert_eq!(unknown, Ok(None));
 }

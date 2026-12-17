@@ -159,6 +159,27 @@ fn oap_13_the_path_of_rfc_8414_operates_with_a_mount_point_at_its_start() {
 }
 
 #[test]
+fn api_9_oap_13_the_health_route_and_the_path_of_rfc_8414_operate_together() {
+    let root = "/.well-known/oauth-authorization-server";
+    for mount in ["/auth", "/.well-known/oauth-authorization-server/v1"] {
+        let world = World::with(TestFeature { two_factor: false }, |builder| {
+            builder.mount(mount)
+        });
+        let response = world.send(plain(Method::GET, &format!("{mount}/v1/health"), ""));
+        assert_eq!(text(&response), r#"{"status":"ok"}"#, "{mount}");
+        let response = world.send(plain(Method::GET, &format!("{root}{mount}"), ""));
+        let expected = format!(r#"{{"issuer":"{}"}}"#, &mount[1..]);
+        assert_eq!(text(&response), expected);
+    }
+    // The liveness route is only below the mount point.
+    let world = World::with(TestFeature { two_factor: false }, |builder| {
+        builder.mount("/auth")
+    });
+    let response = world.send(plain(Method::GET, "/v1/health", ""));
+    expect_problem(&response, 404, "not_found");
+}
+
+#[test]
 fn api_1_a_mount_point_with_an_incorrect_form_is_a_configuration_error() {
     let world = World::new();
     for mount in ["auth", "/auth/"] {

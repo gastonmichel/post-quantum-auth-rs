@@ -55,6 +55,18 @@ export type CallbackInput = {
   state?: string | null;
 };
 
+export type Capabilities = {
+  api_version: string;
+  crypto_suite: string;
+  features: Array<string>;
+  global_roles: Array<RoleView>;
+  organization_roles: Array<RoleView>;
+  password_policy?: PasswordPolicyView | null;
+  providers: Array<ProviderView>;
+  relaxed_device_confirmation: boolean;
+  sign_in_methods: Array<string>;
+};
+
 export type ChallengeView = {
   binding?: string | null;
   expires_at: string;
@@ -66,6 +78,11 @@ export type ChallengeView = {
 export type ChangePasswordInput = {
   current_password: string;
   new_password: string;
+};
+
+export type ChangeUserInput = {
+  image_url?: string | null;
+  name?: string | null;
 };
 
 export type CheckResetOutput = {
@@ -226,6 +243,10 @@ export type ExchangeHandoffInput = {
   code_verifier: string;
 };
 
+export type Health = {
+  status: string;
+};
+
 export type IdentityList = {
   identities: Array<IdentityView>;
 };
@@ -376,6 +397,10 @@ export type OAuthUserInfoOutput = {
   updated_at?: number | null;
 };
 
+export type OpenApiDocument = {
+  openapi: string;
+};
+
 export type OrganizationList = {
   items: Array<OrganizationOutput>;
   next_cursor?: string | null;
@@ -389,6 +414,11 @@ export type OrganizationOutput = {
   roles: Array<string>;
   slug: string;
   updated_at: string;
+};
+
+export type PasswordPolicyView = {
+  max_length: number;
+  min_length: number;
 };
 
 export type PermissionsOutput = {
@@ -428,6 +458,11 @@ export type Problem = {
   status: number;
   title: string;
   type: string;
+};
+
+export type ProviderView = {
+  id: string;
+  name: string;
 };
 
 export type PublicKey = {
@@ -501,6 +536,12 @@ export type RequestResetInput = {
 
 export type RequestResetOutput = Record<string, unknown>;
 
+export type RequestVerificationInput = {
+  email: string;
+};
+
+export type RequestVerificationOutput = Record<string, unknown>;
+
 export type ResetPasswordInput = {
   password: string;
   token: string;
@@ -528,6 +569,11 @@ export type ResourceOutput = {
 
 export type RevokeSessionsInput = {
   keep_current?: boolean;
+};
+
+export type RoleView = {
+  name: string;
+  permissions: Array<string>;
 };
 
 export type RotatedSecret = {
@@ -564,6 +610,12 @@ export type SignInInput = {
   email: string;
   password: string;
   remember_me?: boolean;
+};
+
+export type SignInMethods = {
+  factors: Array<string>;
+  password: boolean;
+  providers: Array<ProviderView>;
 };
 
 export type SignInOutput = {
@@ -665,6 +717,14 @@ export type UserItem = {
 export type UserList = {
   items: Array<UserItem>;
   next_cursor?: string | null;
+};
+
+export type UserOutput = {
+  email?: string | null;
+  email_verified: boolean;
+  id: string;
+  image_url?: string | null;
+  name?: string | null;
 };
 
 export type UserView = {
@@ -1326,6 +1386,22 @@ const apiKeysRevokeForPrincipal: Operation<ApiKeysRevokeForPrincipalCode> = {
   changesSession: false,
 };
 
+export type CredentialsCancelEmailChangeOutput = undefined;
+
+export type CredentialsCancelEmailChangeCode = "internal" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "unauthenticated" | "unavailable" | "validation_failed";
+
+const credentialsCancelEmailChange: Operation<CredentialsCancelEmailChangeCode> = {
+  id: "credentials.cancel_email_change",
+  method: "DELETE",
+  path: "/v1/email/change",
+  query: [],
+  body: null,
+  answer: "none",
+  codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
+};
+
 export type CredentialsChangePasswordInput = {
   current_password: string;
   new_password: string;
@@ -1421,6 +1497,26 @@ const credentialsRequestReset: Operation<CredentialsRequestResetCode> = {
   id: "credentials.request_reset",
   method: "POST",
   path: "/v1/password/reset-request",
+  query: [],
+  body: ["email"],
+  answer: "json",
+  codes: ["internal", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
+};
+
+export type CredentialsRequestVerificationInput = {
+  email: string;
+};
+
+export type CredentialsRequestVerificationOutput = RequestVerificationOutput;
+
+export type CredentialsRequestVerificationCode = "internal" | "malformed_request" | "origin_not_allowed" | "rate_limited" | "unavailable" | "validation_failed";
+
+const credentialsRequestVerification: Operation<CredentialsRequestVerificationCode> = {
+  id: "credentials.request_verification",
+  method: "POST",
+  path: "/v1/email/verification-request",
   query: [],
   body: ["email"],
   answer: "json",
@@ -1537,6 +1633,27 @@ const credentialsVerifyEmail: Operation<CredentialsVerifyEmailCode> = {
   changesSession: true,
 };
 
+export type KernelChangeUserInput = {
+  image_url?: string | null;
+  name?: string | null;
+};
+
+export type KernelChangeUserOutput = UserOutput;
+
+export type KernelChangeUserCode = "internal" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "unauthenticated" | "unavailable" | "validation_failed";
+
+const kernelChangeUser: Operation<KernelChangeUserCode> = {
+  id: "kernel.change_user",
+  method: "PATCH",
+  path: "/v1/user",
+  query: [],
+  body: ["image_url", "name"],
+  answer: "json",
+  codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: true,
+};
+
 export type KernelDenySignInInput = {
   id: string;
   token: string;
@@ -1558,6 +1675,54 @@ const kernelDenySignIn: Operation<KernelDenySignInCode> = {
   changesSession: true,
 };
 
+export type KernelGetCapabilitiesOutput = Capabilities;
+
+export type KernelGetCapabilitiesCode = "internal" | "malformed_request" | "origin_not_allowed" | "rate_limited" | "unavailable" | "validation_failed";
+
+const kernelGetCapabilities: Operation<KernelGetCapabilitiesCode> = {
+  id: "kernel.get_capabilities",
+  method: "GET",
+  path: "/v1/config",
+  query: [],
+  body: null,
+  answer: "json",
+  codes: ["internal", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
+};
+
+export type KernelGetHealthOutput = Health;
+
+export type KernelGetHealthCode = "internal" | "malformed_request" | "origin_not_allowed" | "rate_limited" | "unavailable" | "validation_failed";
+
+const kernelGetHealth: Operation<KernelGetHealthCode> = {
+  id: "kernel.get_health",
+  method: "GET",
+  path: "/v1/health",
+  query: [],
+  body: null,
+  answer: "json",
+  codes: ["internal", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
+};
+
+export type KernelGetOpenapiOutput = OpenApiDocument;
+
+export type KernelGetOpenapiCode = "internal" | "malformed_request" | "origin_not_allowed" | "rate_limited" | "unavailable" | "validation_failed";
+
+const kernelGetOpenapi: Operation<KernelGetOpenapiCode> = {
+  id: "kernel.get_openapi",
+  method: "GET",
+  path: "/v1/openapi.json",
+  query: [],
+  body: null,
+  answer: "json",
+  codes: ["internal", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
+};
+
 export type KernelGetSessionOutput = CurrentSession;
 
 export type KernelGetSessionCode = "internal" | "malformed_request" | "origin_not_allowed" | "rate_limited" | "unavailable" | "validation_failed";
@@ -1570,6 +1735,38 @@ const kernelGetSession: Operation<KernelGetSessionCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
+};
+
+export type KernelGetSignInMethodsOutput = SignInMethods;
+
+export type KernelGetSignInMethodsCode = "internal" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "unauthenticated" | "unavailable" | "validation_failed";
+
+const kernelGetSignInMethods: Operation<KernelGetSignInMethodsCode> = {
+  id: "kernel.get_sign_in_methods",
+  method: "GET",
+  path: "/v1/user/sign-in-methods",
+  query: [],
+  body: null,
+  answer: "json",
+  codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
+};
+
+export type KernelGetUserOutput = UserOutput;
+
+export type KernelGetUserCode = "internal" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "unauthenticated" | "unavailable" | "validation_failed";
+
+const kernelGetUser: Operation<KernelGetUserCode> = {
+  id: "kernel.get_user",
+  method: "GET",
+  path: "/v1/user",
+  query: [],
+  body: null,
+  answer: "json",
+  codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
   issuesSession: false,
   changesSession: false,
 };
@@ -3184,6 +3381,12 @@ export interface Operations {
   };
   credentials: {
     /**
+     * Cancels the pending email change. Its two links then stop.
+     *
+     * `DELETE /v1/email/change`
+     */
+    cancelEmailChange(options?: CallOptions): Promise<Result<CredentialsCancelEmailChangeOutput, CredentialsCancelEmailChangeCode>>;
+    /**
      * Changes the password, revokes the other sessions and rotates the session token.
      *
      * `POST /v1/password/change`
@@ -3213,6 +3416,12 @@ export interface Operations {
      * `POST /v1/password/reset-request`
      */
     requestReset(input: CredentialsRequestResetInput, options?: CallOptions): Promise<Result<CredentialsRequestResetOutput, CredentialsRequestResetCode>>;
+    /**
+     * Asks for a new verification link. The response does not show if the address waits for one.
+     *
+     * `POST /v1/email/verification-request`
+     */
+    requestVerification(input: CredentialsRequestVerificationInput, options?: CallOptions): Promise<Result<CredentialsRequestVerificationOutput, CredentialsRequestVerificationCode>>;
     /**
      * Sets a new password with a reset token, and revokes each session.
      *
@@ -3246,17 +3455,53 @@ export interface Operations {
   };
   kernel: {
     /**
+     * Changes the name and the image of the current user. Null removes a value.
+     *
+     * `PATCH /v1/user`
+     */
+    changeUser(input?: KernelChangeUserInput, options?: CallOptions): Promise<Result<KernelChangeUserOutput, KernelChangeUserCode>>;
+    /**
      * Cancels a sign-in that the user did not start, and stops the first factor of this sign-in.
      *
      * `POST /v1/challenges/{id}/deny`
      */
     denySignIn(input: KernelDenySignInInput, options?: CallOptions): Promise<Result<KernelDenySignInOutput, KernelDenySignInCode>>;
     /**
+     * Gives the capabilities document, if the application enabled it.
+     *
+     * `GET /v1/config`
+     */
+    getCapabilities(options?: CallOptions): Promise<Result<KernelGetCapabilitiesOutput, KernelGetCapabilitiesCode>>;
+    /**
+     * Shows that the server is in operation. It reads no database.
+     *
+     * `GET /v1/health`
+     */
+    getHealth(options?: CallOptions): Promise<Result<KernelGetHealthOutput, KernelGetHealthCode>>;
+    /**
+     * Gives the OpenAPI 3.1 document of the enabled features.
+     *
+     * `GET /v1/openapi.json`
+     */
+    getOpenapi(options?: CallOptions): Promise<Result<KernelGetOpenapiOutput, KernelGetOpenapiCode>>;
+    /**
      * Gives the current session and user.
      *
      * `GET /v1/session`
      */
     getSession(options?: CallOptions): Promise<Result<KernelGetSessionOutput, KernelGetSessionCode>>;
+    /**
+     * Shows the password, the linked providers and the second factors of the current user.
+     *
+     * `GET /v1/user/sign-in-methods`
+     */
+    getSignInMethods(options?: CallOptions): Promise<Result<KernelGetSignInMethodsOutput, KernelGetSignInMethodsCode>>;
+    /**
+     * Gives the current user.
+     *
+     * `GET /v1/user`
+     */
+    getUser(options?: CallOptions): Promise<Result<KernelGetUserOutput, KernelGetUserCode>>;
     /**
      * Lists the known devices of the user.
      *
@@ -3724,11 +3969,13 @@ export function operations(send: Send): Operations {
       revokeForPrincipal: (input, options) => send<ApiKeysRevokeForPrincipalOutput, ApiKeysRevokeForPrincipalCode>(apiKeysRevokeForPrincipal, input, options),
     },
     credentials: {
+      cancelEmailChange: (options) => send<CredentialsCancelEmailChangeOutput, CredentialsCancelEmailChangeCode>(credentialsCancelEmailChange, undefined, options),
       changePassword: (input, options) => send<CredentialsChangePasswordOutput, CredentialsChangePasswordCode>(credentialsChangePassword, input, options),
       checkReset: (input, options) => send<CredentialsCheckResetOutput, CredentialsCheckResetCode>(credentialsCheckReset, input, options),
       confirmEmailChange: (input, options) => send<CredentialsConfirmEmailChangeOutput, CredentialsConfirmEmailChangeCode>(credentialsConfirmEmailChange, input, options),
       requestEmailChange: (input, options) => send<CredentialsRequestEmailChangeOutput, CredentialsRequestEmailChangeCode>(credentialsRequestEmailChange, input, options),
       requestReset: (input, options) => send<CredentialsRequestResetOutput, CredentialsRequestResetCode>(credentialsRequestReset, input, options),
+      requestVerification: (input, options) => send<CredentialsRequestVerificationOutput, CredentialsRequestVerificationCode>(credentialsRequestVerification, input, options),
       resetPassword: (input, options) => send<CredentialsResetPasswordOutput, CredentialsResetPasswordCode>(credentialsResetPassword, input, options),
       setPassword: (input, options) => send<CredentialsSetPasswordOutput, CredentialsSetPasswordCode>(credentialsSetPassword, input, options),
       signIn: (input, options) => send<CredentialsSignInOutput, CredentialsSignInCode>(credentialsSignIn, input, options),
@@ -3736,8 +3983,14 @@ export function operations(send: Send): Operations {
       verifyEmail: (input, options) => send<CredentialsVerifyEmailOutput, CredentialsVerifyEmailCode>(credentialsVerifyEmail, input, options),
     },
     kernel: {
+      changeUser: (input, options) => send<KernelChangeUserOutput, KernelChangeUserCode>(kernelChangeUser, input, options),
       denySignIn: (input, options) => send<KernelDenySignInOutput, KernelDenySignInCode>(kernelDenySignIn, input, options),
+      getCapabilities: (options) => send<KernelGetCapabilitiesOutput, KernelGetCapabilitiesCode>(kernelGetCapabilities, undefined, options),
+      getHealth: (options) => send<KernelGetHealthOutput, KernelGetHealthCode>(kernelGetHealth, undefined, options),
+      getOpenapi: (options) => send<KernelGetOpenapiOutput, KernelGetOpenapiCode>(kernelGetOpenapi, undefined, options),
       getSession: (options) => send<KernelGetSessionOutput, KernelGetSessionCode>(kernelGetSession, undefined, options),
+      getSignInMethods: (options) => send<KernelGetSignInMethodsOutput, KernelGetSignInMethodsCode>(kernelGetSignInMethods, undefined, options),
+      getUser: (options) => send<KernelGetUserOutput, KernelGetUserCode>(kernelGetUser, undefined, options),
       listDevices: (options) => send<KernelListDevicesOutput, KernelListDevicesCode>(kernelListDevices, undefined, options),
       listSessions: (options) => send<KernelListSessionsOutput, KernelListSessionsCode>(kernelListSessions, undefined, options),
       reauthenticate: (input, options) => send<KernelReauthenticateOutput, KernelReauthenticateCode>(kernelReauthenticate, input, options),

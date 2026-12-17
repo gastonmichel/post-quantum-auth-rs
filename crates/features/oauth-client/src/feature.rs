@@ -4,8 +4,10 @@ use std::sync::Arc;
 
 use pqauth_codec::origin::Origin;
 use pqauth_core::contracts::{
-    Contracts, CredentialLock, FirstFactorStatus, IdentityUnlink, KeyUse, StepUpMethod, StepUpOffer,
+    Contracts, CredentialLock, FirstFactorStatus, IdentityUnlink, KeyUse, ProviderView,
+    StepUpMethod, StepUpOffer,
 };
+use pqauth_core::deployment::Capabilities;
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
@@ -171,6 +173,17 @@ struct IdentityPath {
 }
 
 impl Feature for OAuthClient {
+    fn capabilities(&self, document: &mut Capabilities) {
+        document.sign_in_methods.push(String::from("oauth"));
+        let providers = self.config.providers.iter();
+        document
+            .providers
+            .extend(providers.map(|provider| ProviderView {
+                id: provider.definition.id.clone().into_owned(),
+                name: provider.definition.name.clone().into_owned(),
+            }));
+    }
+
     fn id(&self) -> FeatureId {
         FeatureId::OAuthClient
     }
@@ -195,6 +208,12 @@ impl Feature for OAuthClient {
                 .providers
                 .iter()
                 .map(|provider| provider.definition.id.clone().into_owned())
+                .collect(),
+            names: self
+                .config
+                .providers
+                .iter()
+                .map(|provider| provider.definition.name.clone().into_owned())
                 .collect(),
             store: Arc::clone(&self.store),
         }));
@@ -330,6 +349,8 @@ impl IdentityUnlink for DeniedIdentity {
 struct LinkedProvider {
     /// The identifiers of the providers of the configuration.
     providers: Vec<String>,
+    /// The names of these providers, in the same sequence.
+    names: Vec<String>,
     store: Arc<dyn OAuthClientStore>,
 }
 
@@ -349,6 +370,24 @@ impl FirstFactorStatus for LinkedProvider {
             Ok(rows
                 .iter()
                 .any(|(row, _)| self.providers.contains(&row.provider)))
+        })
+    }
+
+    fn linked_providers<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<Vec<ProviderView>, AuthError>> {
+        Box::pin(async move {
+            let rows = self.store.list_identities(user).await?;
+            let configured = self.providers.iter().zip(&self.names);
+            Ok(configured
+                .filter(|(id, _)| rows.iter().any(|(row, _)| row.provider == **id))
+                .map(|(id, name)| ProviderView {
+                    id: id.clone(),
+                    name: name.clone(),
+                })
+                .collect())
         })
     }
 
