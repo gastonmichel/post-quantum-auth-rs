@@ -10,10 +10,13 @@
 //! - `check-store-package`: builds an application from the packed store crate (QA-12).
 //! - `test-workers`: runs the tests of the Cloudflare code in the local Workers runtime (QA-16).
 //!   With `--remote`, a person runs them on the real service. CI must never use this option.
+//! - `conformance`: runs the `OpenID` conformance suite against the test provider application
+//!   (QA-5, QA-16).
 //! - `openapi`: writes `openapi.json` again from the route table (API-10).
 //! - `client`: writes `clients/ts/src/generated.ts` again from the route table (API-11).
 
 mod client_command;
+mod conformance_command;
 mod openapi_command;
 mod postgres_commands;
 mod records_command;
@@ -38,6 +41,9 @@ fn main() -> ExitCode {
         return code;
     }
     if let Some(code) = workers_command::dispatch() {
+        return code;
+    }
+    if let Some(code) = conformance_command::dispatch() {
         return code;
     }
     if let Some(code) = openapi_command::dispatch() {

@@ -1,0 +1,223 @@
+{
+  "oidcc-userinfo-get": {
+    "info": {
+      "status": "FINISHED",
+      "result": "FAILED"
+    },
+    "log": [
+      {
+        "time": 1797513943669,
+        "src": "TEST-RUNNER",
+        "msg": "Test instance NLFtPAnrcGMFxF9 created",
+        "result": "INFO"
+      },
+      {
+        "time": 1797513943671,
+        "src": "CreateRedirectUri",
+        "msg": "Created redirect URI",
+        "result": "SUCCESS"
+      },
+      {
+        "time": 1797513943755,
+        "src": "-START-BLOCK-",
+        "msg": "Validate the JWK set in server JWKS",
+        "blockId": "51e8a5",
+        "startBlock": true
+      },
+      {
+        "time": 1797513943765,
+        "src": "WarnOnUnusableJwksKeys",
+        "msg": "The JWK set in server JWKS contains 2 key(s) that the test suite cannot use (e.g. unsupported key type, curve, or algorithm). The key at index 0 uses an unsupported key type (kty 'AKP').",
+        "result": "WARNING",
+        "blockId": "51e8a5",
+        "requirements": [
+          "RFC7517-1.1"
+        ]
+      },
+      {
+        "time": 1797513946101,
+        "src": "-START-BLOCK-",
+        "msg": "Verify authorization endpoint response",
+        "blockId": "cb357a",
+        "startBlock": true
+      },
+      {
+        "time": 1797513946225,
+        "src": "ValidateIdTokenSignature",
+        "msg": "The 'id_token' JWS header 'alg' is not a registered JWS signature or MAC algorithm, so its signature cannot be verified",
+        "result": "FAILURE",
+        "blockId": "cb357a"
+      }
+    ]
+  },
+  "oidcc-response-type-missing": {
+    "info": {
+      "status": "FINISHED",
+      "result": "WARNING"
+    },
+    "log": [
+      {
+        "time": 1797513943058,
+        "src": "TEST-RUNNER",
+        "msg": "Test instance AmNVx6Ak63ghoij created",
+        "result": "INFO"
+      },
+      {
+        "time": 1797513943060,
+        "src": "CreateRedirectUri",
+        "msg": "Created redirect URI",
+        "result": "SUCCESS"
+      },
+      {
+        "time": 1797513943124,
+        "src": "-START-BLOCK-",
+        "msg": "Validate the JWK set in server JWKS",
+        "blockId": "7f1fc5",
+        "startBlock": true
+      },
+      {
+        "time": 1797513943133,
+        "src": "WarnOnUnusableJwksKeys",
+        "msg": "The JWK set in server JWKS contains 2 key(s) that the test suite cannot use (e.g. unsupported key type, curve, or algorithm). The key at index 0 uses an unsupported key type (kty 'AKP').",
+        "result": "WARNING",
+        "blockId": "7f1fc5",
+        "requirements": [
+          "RFC7517-1.1"
+        ]
+      },
+      {
+        "time": 1797513943149,
+        "src": "-START-BLOCK-",
+        "msg": "Make request to authorization endpoint",
+        "blockId": "b1e97a",
+        "startBlock": true
+      },
+      {
+        "time": 1797513943165,
+        "src": "ExpectResponseTypeMissingErrorPage",
+        "msg": "Upload a screenshot of the error page showing a missing response type error.",
+        "result": "REVIEW",
+        "blockId": "b1e97a",
+        "requirements": [
+          "RFC6749-3.1.1"
+        ],
+        "image_no_longer_required": true
+      }
+    ]
+  },
+  "oidcc-scope-address": {
+    "info": {
+      "status": "FINISHED",
+      "result": "SKIPPED"
+    },
+    "log": [
+      {
+        "time": 1797513959850,
+        "src": "TEST-RUNNER",
+        "msg": "Test instance 7YDkpxi9wkr1HMz created",
+        "result": "INFO"
+      },
+      {
+        "time": 1797513959851,
+        "src": "CreateRedirectUri",
+        "msg": "Created redirect URI",
+        "result": "SUCCESS"
+      },
+      {
+        "time": 1797513959883,
+        "src": "-START-BLOCK-",
+        "msg": "Validate the JWK set in server JWKS",
+        "blockId": "2fdfa9",
+        "startBlock": true
+      },
+      {
+        "time": 1797513959885,
+        "src": "WarnOnUnusableJwksKeys",
+        "msg": "The JWK set in server JWKS contains 2 key(s) that the test suite cannot use (e.g. unsupported key type, curve, or algorithm). The key at index 0 uses an unsupported key type (kty 'AKP').",
+        "result": "WARNING",
+        "blockId": "2fdfa9",
+        "requirements": [
+          "RFC7517-1.1"
+        ]
+      },
+      {
+        "time": 1797513959893,
+        "src": "oidcc-scope-address",
+        "msg": "The test was skipped: scopes_supported from the discovery endpoint indicates the server doesn't support the scopes required for this test; so the test has been skipped",
+        "result": "SKIPPED"
+      }
+    ]
+  },
+  "oidcc-ensure-request-object-with-redirect-uri": {
+    "info": {
+      "status": "INTERRUPTED",
+      "result": "FAILED"
+    },
+    "log": [
+      {
+        "time": 1797514083097,
+        "src": "CreateRedirectUri",
+        "msg": "Created redirect URI",
+        "result": "SUCCESS"
+      },
+      {
+        "time": 1797514083097,
+        "src": "TEST-RUNNER",
+        "msg": "Test instance tCoOb4Tvrd5S04W created",
+        "result": "INFO"
+      },
+      {
+        "time": 1797514083137,
+        "src": "-START-BLOCK-",
+        "msg": "Validate the JWK set in server JWKS",
+        "blockId": "ddbbd1",
+        "startBlock": true
+      },
+      {
+        "time": 1797514083140,
+        "src": "WarnOnUnusableJwksKeys",
+        "msg": "The JWK set in server JWKS contains 2 key(s) that the test suite cannot use (e.g. unsupported key type, curve, or algorithm). The key at index 0 uses an unsupported key type (kty 'AKP').",
+        "result": "WARNING",
+        "blockId": "ddbbd1",
+        "requirements": [
+          "RFC7517-1.1"
+        ]
+      },
+      {
+        "time": 1797514083149,
+        "src": "-START-BLOCK-",
+        "msg": "Make request to authorization endpoint",
+        "blockId": "8d1c4a",
+        "startBlock": true
+      },
+      {
+        "time": 1797514083165,
+        "src": "ExpectRedirectUriErrorPage",
+        "msg": "Show redirect URI error page",
+        "result": "REVIEW",
+        "blockId": "8d1c4a",
+        "requirements": [
+          "RFC6749-3.1.2"
+        ]
+      },
+      {
+        "time": 1797514083220,
+        "src": "WebRunner",
+        "msg": "Unexpected URL for non-optional task",
+        "result": "FAILURE"
+      },
+      {
+        "time": 1797514083232,
+        "src": "WebRunner",
+        "msg": "WebRunner unexpected url for task: Verify complete",
+        "result": "FAILURE"
+      },
+      {
+        "time": 1797514083237,
+        "src": "oidcc-ensure-request-object-with-redirect-uri",
+        "msg": "Web Runner Exception: WebRunner unexpected url for task: Verify complete",
+        "result": "FAILURE"
+      }
+    ]
+  }
+}
