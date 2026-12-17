@@ -3,9 +3,9 @@
 //! The crate runs the SQL files and the lists of statements of `pqauth-store-sqlite`. A list is
 //! one batch of D1.
 //!
-//! At this time, the store has the functions of the kernel and of the two-factor feature. The
-//! kernel functions are always there: the users, the sessions, the challenges, the known devices,
-//! the attempt counters and the maintenance. Issue 209 has the remaining groups. A native build is
+//! At this time, the store has the functions of the kernel, of the passwordless feature and of the
+//! two-factor feature. The kernel functions are always there: the users, the sessions, the
+//! challenges, the known devices, the attempt counters and the maintenance. Issue 209 has the remaining groups. A native build is
 //! empty, because D1 exists only in a Worker.
 //!
 //! D1 gives each integer as a JavaScript number, which is exact only to 2^53 - 1. The store gives
