@@ -368,13 +368,12 @@ pub(crate) async fn call(db: D1Database, operation: &str, number: &str) -> Check
             }]
         }
         "delete" => vec![delete(&store, even).await?],
-        "restore" => vec![text(store.restore_organization(organization_id(1)?).await)],
         "purge" => vec![text(
             store.purge_organization(organization_id(1)?, None).await,
         )],
         // The first request deletes the owner. Each other request restores the organization.
         "owner" if number == 0 => vec![text(store.delete_user(ada, at(3)?).await)],
-        "owner" => vec![text(store.restore_organization(organization_id(1)?).await)],
+        "owner" | "restore" => vec![text(store.restore_organization(organization_id(1)?).await)],
         "session" => {
             let (session, organization) = (session_id(1)?, organization_id(1)?);
             vec![

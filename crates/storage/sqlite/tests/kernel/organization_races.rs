@@ -376,19 +376,15 @@ fn org_4_the_last_owner_stays_when_all_the_owners_go_at_the_same_time() {
         let found = race(&store, |store, number| async move {
             let user = user_id(1 + number);
             // An owner leaves, loses the role, or is deleted.
-            match number % 3 {
-                kind @ (0 | 1) => {
-                    let to = [None, Some(MEMBER)][usize::from(kind)];
-                    let written = change(&store, user, (user, OWNER), to).await;
-                    assert!(matches!(written, Ok(Written::Done | Written::LastOwner)));
-                    written == Ok(Written::Done)
-                }
-                _ => {
-                    let deleted = store.delete_user(user, at(1)).await;
-                    assert!(matches!(deleted, Ok(true) | Err(StoreError::LastOwner)));
-                    deleted == Ok(true)
-                }
+            if number % 3 == 2 {
+                let deleted = store.delete_user(user, at(1)).await;
+                assert!(matches!(deleted, Ok(true) | Err(StoreError::LastOwner)));
+                return deleted == Ok(true);
             }
+            let to = (number % 3 == 1).then_some(MEMBER);
+            let written = change(&store, user, (user, OWNER), to).await;
+            assert!(matches!(written, Ok(Written::Done | Written::LastOwner)));
+            written == Ok(Written::Done)
         })
         .await;
         let last = user_id(1 + winner(&found, &false, &true));
