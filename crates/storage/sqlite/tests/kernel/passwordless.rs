@@ -321,7 +321,7 @@ fn ses_5_a_completion_that_loses_to_a_rotation_at_the_same_time_keeps_the_link()
     given_session("rotation-completion", |store| async move {
         assert_eq!(write_step_up(&store, 50).await, Ok(true));
         let found = race(&store, |store, n| async move {
-            if n % 2 == 0 {
+            if n.is_multiple_of(2) {
                 let id = session(1).session.id;
                 return store.rotate_session(id, &digest(1), &rotation(n)).await;
             }
@@ -333,7 +333,7 @@ fn ses_5_a_completion_that_loses_to_a_rotation_at_the_same_time_keeps_the_link()
         };
         // The link is open only if a rotation with no link won.
         let again = complete(&store, 100 + winner, 99).await;
-        assert_eq!(again, Ok(winner % 2 == 0));
+        assert_eq!(again, Ok(winner.is_multiple_of(2)));
     });
 }
 

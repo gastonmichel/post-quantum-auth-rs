@@ -204,7 +204,7 @@ pub(crate) async fn call(db: D1Database, operation: &str, number: &str) -> Check
             let row = challenge(n, ChallengePurpose::StepUp)?;
             store.replace_step_up_code(&row, source, &code(n)?).await
         }
-        "rotate" if n % 2 == 0 => {
+        "rotate" if n.is_multiple_of(2) => {
             store
                 .rotate_session(source, &digest(1), &rotation(n)?)
                 .await
@@ -421,7 +421,7 @@ pub(crate) async fn ses_5_a_completion_that_loses_to_a_rotation_at_the_same_time
     for n in won {
         // The link is open only if a rotation with no link won.
         let again = complete(&store, 100 + n, 99).await?;
-        equal(&again, &Ok(n % 2 == 0))?;
+        equal(&again, &Ok(n.is_multiple_of(2)))?;
     }
     Ok(())
 }
