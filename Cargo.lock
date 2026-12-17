@@ -1942,6 +1942,7 @@ dependencies = [
  "pqauth-core",
  "pqauth-credentials",
  "pqauth-crypto",
+ "pqauth-passwordless",
  "pqauth-store-d1",
  "pqauth-store-sql",
  "pqauth-store-sqlite",

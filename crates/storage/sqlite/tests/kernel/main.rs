@@ -26,6 +26,8 @@ mod organizations;
 #[cfg(feature = "organizations")]
 mod organizations_conformance;
 #[cfg(feature = "passwordless")]
+mod passwordless;
+#[cfg(feature = "passwordless")]
 mod passwordless_scenarios;
 mod profile;
 mod purge;

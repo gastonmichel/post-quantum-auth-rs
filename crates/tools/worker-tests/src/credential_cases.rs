@@ -52,3 +52,12 @@ cases! { qa_3_d1_runs_each_case_of_the_credential_suite, CREDENTIAL_CASES;
     pwl_1_a_password_change_ends_each_email_sign_in_of_the_user,
     sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user_only,
 }
+
+// These cases use the credentials feature and the passwordless feature.
+cases! { qa_3_d1_runs_each_case_of_the_handoff_password_suite, HANDOFF_PASSWORD_CASES;
+    pwl_7_a_password_change_closes_the_code_of_the_kept_session,
+    pwl_7_a_first_password_closes_the_code_of_the_kept_session,
+    pwl_7_a_password_reset_closes_the_code_of_the_user,
+    ses_5_each_password_batch_ends_the_step_up_link,
+    tfa_6_each_password_batch_ends_the_step_up_code,
+}
