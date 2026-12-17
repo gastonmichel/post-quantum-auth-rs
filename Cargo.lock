@@ -222,6 +222,7 @@ dependencies = [
  "http 1.6.0",
  "http-body",
  "http-body-util",
+ "hyper",
  "hyper-util",
  "itoa",
  "matchit 0.8.4",
@@ -1545,6 +1546,28 @@ dependencies = [
  "form_urlencoded",
  "percent-encoding",
  "url",
+]
+
+[[package]]
+name = "pqauth-conformance-provider"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "pqauth-axum",
+ "pqauth-core",
+ "pqauth-credentials",
+ "pqauth-crypto",
+ "pqauth-http",
+ "pqauth-oauth-provider",
+ "pqauth-runtime-tokio",
+ "pqauth-store-sqlite",
+ "pqauth-testkit",
+ "pqauth-tokens",
+ "pqauth-types",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tower-service",
 ]
 
 [[package]]

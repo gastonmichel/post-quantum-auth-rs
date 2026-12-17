@@ -31,6 +31,7 @@ members = [
     "crates/tools/testkit",
     "crates/tools/xtask",
     "crates/tools/worker-tests",
+    "crates/tools/conformance-provider",
     "crates/features/two-factor",
     "crates/features/oauth-client",
     "crates/features/tokens",

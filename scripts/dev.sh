@@ -6,8 +6,8 @@
 #
 # Do not run `nix develop path:.` in a worktree. It copies the full worktree, with target/,
 # into the Nix store. Nix cannot read the SHA-256 Git objects of this repository, thus
-# `nix develop` with no path does not operate. This script gives Nix only the three files
-# that the flake reads.
+# `nix develop` with no path does not operate. This script gives Nix only the files that the
+# flake reads.
 set -euo pipefail
 
 shell=default
@@ -23,8 +23,8 @@ fi
 root=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # The folder is in target/, thus Git ignores it.
 flake=$root/target/nix-flake
-mkdir -p "$flake"
-for file in flake.nix flake.lock Cargo.toml; do
+mkdir -p "$flake/tests/conformance"
+for file in flake.nix flake.lock Cargo.toml tests/conformance/suite.nix tests/conformance/pkce.patch; do
   # A move is atomic. Thus a run at the same time never reads a part of a file.
   cmp -s "$root/$file" "$flake/$file" || { cp "$root/$file" "$flake/$file.$$" && mv -f "$flake/$file.$$" "$flake/$file"; }
 done
