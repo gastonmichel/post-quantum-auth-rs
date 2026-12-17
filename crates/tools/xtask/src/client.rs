@@ -18,13 +18,14 @@ pub const FILE: &str = "clients/ts/src/generated.ts";
 ///
 /// Add an operation here if it can end the session of the caller, or if it can change the user
 /// or the preferred organization of this session.
-pub const CHANGES_SESSION: [&str; 17] = [
+pub const CHANGES_SESSION: [&str; 18] = [
     "admin.change_user",
     "admin.restore_organization",
     "admin.revoke_user_sessions",
     "credentials.confirm_email_change",
     "credentials.reset_password",
     "credentials.verify_email",
+    "kernel.change_user",
     "kernel.deny_sign_in",
     "kernel.revoke_session",
     "kernel.revoke_sessions",

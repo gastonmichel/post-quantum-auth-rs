@@ -10,8 +10,10 @@ use http::header::{ALLOW, CONTENT_TYPE};
 use http::request::Parts;
 use http::{Request, Response};
 use http_body::Body;
+use pqauth_core::deployment::health;
+use pqauth_core::kernel_routes::{GetHealth, GetOpenApi};
 use pqauth_core::limits::limit_address;
-use pqauth_core::operation::{Effects, SessionEffect};
+use pqauth_core::operation::{Effects, Operation as _, SessionEffect};
 use pqauth_core::ports::{BoxFuture, MaybeSend};
 use pqauth_core::route::{InputSource, Method, Requirement, Route};
 use pqauth_core::session::ResolvedSession;
@@ -415,6 +417,14 @@ where
             return response;
         }
     };
+    // API-9: the liveness route answers before the read of a credential, of the client address
+    // and of a counter. Thus it never uses the database.
+    if matched.route.operation == GetHealth::ID {
+        return match serde_json::to_vec(&health()) {
+            Ok(body) => reply.success(body, &Effects::default()),
+            Err(_) => reply.problem(&AuthError::new(ErrorCode::Internal)),
+        };
+    }
     // OAP-12: the client of such a route authenticates in the request, and the route reads no cookie.
     let mut client_credentials = None;
     let mut access_token = None;
@@ -514,6 +524,13 @@ where
     reply.refresh_until = cx
         .session()
         .and_then(|session| session.refresh_cookie_until);
+    // API-10: the binding makes the document, because the kernel does not know HTTP.
+    if matched.route.operation == GetOpenApi::ID {
+        return match settings.openapi() {
+            Ok(document) => reply.success(document.as_bytes().to_vec(), &Effects::default()),
+            Err(error) => reply.problem(&error),
+        };
+    }
     match call(&cx, &matched, &body, parts.uri.query()).await {
         Ok((_, effects)) if undeclared_session(&matched, reply.transport, &effects) => {
             reply.problem(&AuthError::new(ErrorCode::Internal))

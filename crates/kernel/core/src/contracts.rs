@@ -280,6 +280,17 @@ pub trait SecondFactorRemoval: MaybeSend + MaybeSync {
     ) -> BoxFuture<'a, Result<bool, AuthError>>;
 }
 
+crate::described! {
+    /// A provider of the configuration in a response. It never has a secret or a subject.
+    #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+    pub struct ProviderView {
+        /// The identifier of the provider, as in the path of its routes.
+        pub id: String,
+        /// The name of the provider for a person.
+        pub name: String,
+    }
+}
+
 /// The value "the user has a first factor of this feature" that a feature gives to the kernel (OAC-5).
 ///
 /// A feature asks for this value through [`has_first_factor_outside`] before it removes a
@@ -294,6 +305,18 @@ pub trait FirstFactorStatus: MaybeSend + MaybeSync {
         cx: &'a Cx<'a>,
         user: UserId,
     ) -> BoxFuture<'a, Result<bool, AuthError>>;
+
+    /// Gives the providers of this feature that `user` linked, each one time (OAC-5).
+    ///
+    /// The kernel shows them to the user: `GET /v1/user/sign-in-methods`. The default is no
+    /// provider.
+    fn linked_providers<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+    ) -> BoxFuture<'a, Result<Vec<ProviderView>, AuthError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 
     /// Gives the step-up method of this feature if the account of `user` has it (SES-5).
     ///
@@ -1155,6 +1178,18 @@ pub async fn second_factor_rule(cx: &Cx<'_>, user: UserId) -> Result<SecondFacto
         strictest = strictest.max(requirement.rule(cx, user).await?);
     }
     Ok(strictest)
+}
+
+/// Gives the providers that `user` linked, from each feature (OAC-5).
+pub(crate) async fn linked_providers(
+    cx: &Cx<'_>,
+    user: UserId,
+) -> Result<Vec<ProviderView>, AuthError> {
+    let mut providers = Vec::new();
+    for status in &cx.auth().contracts().first_factor_statuses {
+        providers.extend(status.linked_providers(cx, user).await?);
+    }
+    Ok(providers)
 }
 
 /// Gives the step-up methods that the features give for `user` (SES-5).

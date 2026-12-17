@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Finds a pending sign-up that a new link can replace, and locks its challenge (CRD-4). The\n-- sign-up is the newest one of its address, no caller consumed it, and no account has the\n-- address. An account that is deleted keeps its address until the purge (CRD-1). The batch of\n-- renew_pending_sign_up runs it after the lock of the address. The statement waits for a\n-- concurrent claim of the link, and then it gives no row (STO-3).\n-- Parameters: $1 the lowercase form of the address, $2 the challenge of the sign-up.\nSELECT c.id\nFROM pqauth_pending_sign_ups AS s\nJOIN pqauth_challenges AS c ON c.id = s.challenge_id\nWHERE s.newest_for = $1\n    AND c.id = $2\n    AND c.consumed_at IS NULL\n    AND NOT EXISTS (SELECT 1 FROM pqauth_users AS u WHERE u.email_normalized = $1)\nFOR UPDATE OF c\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_challenges",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d31f7d8c141a46ab5ea8de18086ffc2268d5c3f6b075c06a1e7bdaaf846999dc"
+}

@@ -2,7 +2,7 @@
 
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
-use pqauth_core::user::{TableRows, User, UserStore};
+use pqauth_core::user::{ProfileChange, ProfileUpdate, TableRows, User, UserProfile, UserStore};
 use pqauth_store_sql::rules::normalized_email;
 use pqauth_types::{Email, Timestamp, UserId};
 use sqlx::{SqliteConnection, SqliteExecutor};
@@ -15,6 +15,62 @@ use crate::sessions::delete_user_sessions;
 use crate::store::SqliteStore;
 
 impl UserStore for SqliteStore {
+    fn find_user_profile(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<Option<UserProfile>, StoreError>> {
+        Box::pin(read_profile(&self.pool, user))
+    }
+
+    fn change_user_profile<'a>(
+        &'a self,
+        user: UserId,
+        update: ProfileUpdate<'a>,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<ProfileChange>, StoreError>> {
+        Box::pin(async move {
+            // One batch (API-9, PLT-2, STO-3): compare the given values with the row, then write
+            // the fields that changed. The transaction holds the write lock at its start. Thus
+            // the read gives the write of a concurrent change.
+            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
+            let Some(current) = read_profile(&mut *transaction, user).await? else {
+                return Ok(None);
+            };
+            let update = update.changes_of(&current);
+            let fields = update.fields();
+            if fields.is_empty() {
+                let profile = current;
+                return Ok(Some(ProfileChange { profile, fields }));
+            }
+            let row = sqlx::query_file!(
+                "sql/kernel/user_profile_update.sql",
+                update.name.is_some(),
+                update.name.flatten(),
+                update.image_url.is_some(),
+                update.image_url.flatten(),
+                at.unix_micros(),
+                text(user),
+            )
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            row.map(|row| {
+                let profile = UserProfile {
+                    user: User {
+                        id: id(&row.id)?,
+                        email: row.email.map(Email::new),
+                        email_verified_at: optional_timestamp(row.email_verified_at)?,
+                        name: row.name,
+                    },
+                    image_url: row.image_url,
+                };
+                Ok(ProfileChange { profile, fields })
+            })
+            .transpose()
+        })
+    }
+
     fn find_user(&self, user: UserId) -> BoxFuture<'_, Result<Option<User>, StoreError>> {
         Box::pin(async move {
             let row = sqlx::query_file!("sql/kernel/user_find.sql", text(user))
@@ -331,6 +387,29 @@ pub(crate) async fn replace_user_email(
     let revoked = delete_user_sessions(&mut *transaction, user, None).await?;
     delete_user_devices(&mut *transaction, user).await?;
     Ok(Some((replaced.map(Email::new), revoked)))
+}
+
+/// Reads the user `user` with its image, in the executor of the caller (API-9).
+async fn read_profile<'c>(
+    executor: impl SqliteExecutor<'c>,
+    user: UserId,
+) -> Result<Option<UserProfile>, StoreError> {
+    let row = sqlx::query_file!("sql/kernel/user_profile_find.sql", text(user))
+        .fetch_optional(executor)
+        .await
+        .map_err(|e| store_error(&e))?;
+    row.map(|row| {
+        Ok(UserProfile {
+            user: User {
+                id: id(&row.id)?,
+                email: row.email.map(Email::new),
+                email_verified_at: optional_timestamp(row.email_verified_at)?,
+                name: row.name,
+            },
+            image_url: row.image_url,
+        })
+    })
+    .transpose()
 }
 
 /// Clears the soft delete of `user`. Gives `false` if no deleted user `user` exists (STO-19).

@@ -3,8 +3,8 @@
 #![allow(dead_code, unreachable_pub)]
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use http::header::{CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE};
 use http::{Method, Request, Response};
@@ -27,7 +27,7 @@ use pqauth_crypto::password::{Argon2Params, PasswordHash};
 use pqauth_crypto::token::{self, TokenKind};
 use pqauth_http::{AuthService, Buffered, ClientAddressSource, PeerAddress};
 use pqauth_testkit::{FakeEntropy, TestPorts, fixtures, now_or_never};
-use pqauth_types::{DeviceId, Email, Secret, SessionId, Timestamp, UserId};
+use pqauth_types::{ChallengeId, DeviceId, Email, Secret, SessionId, Timestamp, UserId};
 
 /// The address of the test client.
 pub const CLIENT: &str = "192.0.2.10";
@@ -396,6 +396,33 @@ pub fn breach_check_down() -> World {
 /// The hook of [`Hooked`]: it gets the memory store and the user.
 pub type PasswordHook = Box<dyn Fn(&pqauth_testkit::MemoryStore, UserId) + Send + Sync + 'static>;
 
+/// The second request of a race. The store [`Hooked`] runs it one time, immediately before the
+/// next write of a verification link. Thus it comes between the read and the write of the
+/// flow (CRD-4).
+#[derive(Clone, Default)]
+pub struct SecondRequest(Arc<Mutex<Option<LinkHook>>>);
+
+/// The hook of [`SecondRequest`]: it gets the memory store.
+type LinkHook = Box<dyn FnOnce(&pqauth_testkit::MemoryStore) + Send + 'static>;
+
+impl SecondRequest {
+    pub fn set(&self, request: impl FnOnce(&pqauth_testkit::MemoryStore) + Send + 'static) {
+        *self.0.lock().unwrap() = Some(Box::new(request));
+    }
+
+    /// Gives `true` if the store ran the request.
+    pub fn ran(&self) -> bool {
+        self.0.lock().unwrap().is_none()
+    }
+
+    fn run(&self, store: &pqauth_testkit::MemoryStore) {
+        let request = self.0.lock().unwrap().take();
+        if let Some(request) = request {
+            request(store);
+        }
+    }
+}
+
 /// A store that runs a hook after each read of a password. The hook gets the memory
 /// store and the user. Thus a test can change the row between the read and the write of
 /// a flow, as a concurrent request does.
@@ -406,6 +433,7 @@ pub struct Hooked {
     pub inner: pqauth_testkit::MemoryStore,
     pub after_find_password: PasswordHook,
     pub fail_password_writes: Arc<AtomicBool>,
+    pub second_request: SecondRequest,
 }
 
 impl Hooked {
@@ -417,6 +445,15 @@ impl Hooked {
             inner,
             after_find_password: Box::new(hook),
             fail_password_writes: Arc::new(AtomicBool::new(false)),
+            second_request: SecondRequest::default(),
+        }
+    }
+
+    /// A store that runs `request` before the next write of a verification link.
+    pub fn racing(inner: pqauth_testkit::MemoryStore, request: SecondRequest) -> Self {
+        Self {
+            second_request: request,
+            ..Self::new(inner, |_, _| {})
         }
     }
 
@@ -426,6 +463,7 @@ impl Hooked {
             inner,
             after_find_password: Box::new(|_, _| {}),
             fail_password_writes: switch,
+            second_request: SecondRequest::default(),
         }
     }
 
@@ -435,6 +473,21 @@ impl Hooked {
 }
 
 impl CredentialStore for Hooked {
+    fn cancel_email_change(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.inner.cancel_email_change(user, now)
+    }
+
+    fn find_newest_pending_sign_up<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, PendingSignUp)>, StoreError>> {
+        self.inner.find_newest_pending_sign_up(email)
+    }
+
     fn find_user_by_email<'a>(
         &'a self,
         email: &'a Email,
@@ -462,7 +515,19 @@ impl CredentialStore for Hooked {
         challenge: &'a Challenge,
         pending: &'a PendingSignUp,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.second_request.run(&self.inner);
         self.inner.replace_pending_sign_up(challenge, pending)
+    }
+
+    fn renew_pending_sign_up<'a>(
+        &'a self,
+        earlier: ChallengeId,
+        challenge: &'a Challenge,
+        pending: &'a PendingSignUp,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        self.second_request.run(&self.inner);
+        self.inner
+            .renew_pending_sign_up(earlier, challenge, pending)
     }
 
     fn find_pending_sign_up<'a>(
@@ -613,6 +678,7 @@ impl CredentialStore for Hooked {
         &'a self,
         challenge: &'a Challenge,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.second_request.run(&self.inner);
         self.inner.replace_user_challenge(challenge)
     }
 
@@ -622,6 +688,15 @@ impl CredentialStore for Hooked {
         now: Timestamp,
     ) -> BoxFuture<'_, Result<(), StoreError>> {
         self.inner.end_reset_links(user, now)
+    }
+
+    fn renew_verification_link<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        self.second_request.run(&self.inner);
+        self.inner.renew_verification_link(challenge, email)
     }
 
     fn create_email_change<'a>(
@@ -680,4 +755,25 @@ pub fn confirm_device(
 ) -> Response<Buffered> {
     let body = serde_json::json!({"method": "device_confirmation", "token": token}).to_string();
     browser.post(world, &format!("/v1/challenges/{challenge}/verify"), &body)
+}
+
+/// The second request that changes the address of the user 1: it verifies the address, or it
+/// writes the address `new`, which is not verified (CRD-4).
+pub fn address_changes(
+    user: UserId,
+    new: Option<&'static str>,
+    now: Timestamp,
+) -> impl FnOnce(&pqauth_testkit::MemoryStore) + Send + 'static {
+    move |store| match new {
+        None => {
+            let verified = now_or_never(store.mark_email_verified(user, now));
+            assert_eq!(verified, Some(Ok(true)));
+        }
+        Some(new) => store.insert_user(User {
+            id: user,
+            email: Some(Email::new(new)),
+            email_verified_at: None,
+            name: None,
+        }),
+    }
 }

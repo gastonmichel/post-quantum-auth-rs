@@ -1,6 +1,7 @@
 //! The organizations: creation, read, change and deletion by a member (ORG-1, ORG-4).
 
 use core::future::poll_fn;
+use core::net::Ipv6Addr;
 use core::task::Poll;
 use std::sync::Arc;
 
@@ -358,6 +359,20 @@ fn checked_name(name: String) -> Result<String, AuthError> {
     Ok(name)
 }
 
+/// Examines if the authority of a URL has a host: a name, or an IPv6 address in brackets
+/// (API-9, ORG-1). A port can follow the host.
+fn has_host(authority: &str) -> bool {
+    match authority.strip_prefix('[') {
+        Some(rest) => rest.split_once(']').is_some_and(|(address, port)| {
+            address.parse::<Ipv6Addr>().is_ok() && (port.is_empty() || port.starts_with(':'))
+        }),
+        None => authority
+            .split(':')
+            .next()
+            .is_some_and(|host| !host.is_empty() && !host.contains(['[', ']'])),
+    }
+}
+
 /// Examines the address of a logo: `https`, a host, and 2,048 characters at maximum (ORG-1).
 ///
 /// The server does not fetch the address. A page shows it as the source of an image.
@@ -374,7 +389,7 @@ fn checked_logo(url: String) -> Result<String, AuthError> {
         .bytes()
         .all(|b| b.is_ascii_graphic() && !matches!(b, b'"' | b'\'' | b'<' | b'>' | b'\\' | b'`'));
     // A user name in the address can show a false host.
-    if !is_visible || host.is_none_or(|host| host.is_empty() || host.contains('@')) {
+    if !is_visible || host.is_none_or(|host| !has_host(host) || host.contains('@')) {
         return Err(invalid("logo_url", "invalid"));
     }
     Ok(url)

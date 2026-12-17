@@ -529,7 +529,7 @@
 <thead><tr><th>Method and path (under the mount)</th><th>Purpose</th></tr></thead>
 <tbody>
 <tr><td><code>GET /.well-known/openid-configuration</code>, <code>/.well-known/oauth-authorization-server</code></td><td>Discovery</td></tr>
-<tr><td><code>GET /.well-known/oauth-authorization-server/auth</code> (at the root of the host, not under the mount)</td><td>The location that RFC 8414 gives for an issuer with the path <code>/auth</code>: the well-known segment comes before the path of the issuer. The application must send this one path to pqauth. You decided this route on 2026-12-08.</td></tr>
+<tr><td><code>GET /.well-known/oauth-authorization-server/{*issuer}</code> (at the root of the host, not under the mount)</td><td>The location that RFC 8414 gives for an issuer with a path. For the path <code>/auth</code>, it is <code>/.well-known/oauth-authorization-server/auth</code>: the well-known segment comes before the path of the issuer. The application must send this one path to pqauth. You decided this route on 2026-12-08.</td></tr>
 <tr><td><code>GET /.well-known/oauth-protected-resource[/…]</code></td><td>Resource metadata, only for a resource on the host of pqauth (<a href="#OAP-9">OAP-9</a>)</td></tr>
 <tr><td><code>GET, POST /oauth2/authorize</code></td><td>Start authorization. Only for browsers.</td></tr>
 <tr><td><code>POST /oauth2/token</code></td><td>Code, refresh and client-credentials grants. The RFC specifies form encoding.</td></tr>

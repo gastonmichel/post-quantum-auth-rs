@@ -688,6 +688,76 @@ fn crd_6_a_change_of_the_address_during_a_change_request_sends_no_link() {
     assert_eq!(open.len(), 0, "{open:?}");
 }
 
+// DELETE /v1/email/change
+
+/// Cancels the pending change with the cookies of `browser`.
+fn cancel(world: &World, browser: &Browser) -> Response<Buffered> {
+    let mut request = browser.request(CHANGE, "");
+    *request.method_mut() = http::Method::DELETE;
+    request.headers_mut().remove("content-type");
+    world.send(request)
+}
+
+#[test]
+fn crd_6_a_cancel_ends_the_two_links_of_the_change() {
+    let world = World::new();
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.session_browser(user, 1);
+    browser.post(&world, CHANGE, &email_body(NEW));
+    let (verify, approve) = links(&world);
+    let approve = approve.unwrap();
+    // One of the links already has an answer.
+    assert_eq!(answer(&world, &approve).status(), 200);
+    let response = cancel(&world, &browser);
+    assert_eq!(response.status(), 204, "{}", world::text(&response));
+    assert_eq!(world::text(&response), "");
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    for token in [&verify, &approve] {
+        let response = answer(&world, token);
+        assert_eq!(problem(&response), (401, String::from("invalid_token")));
+    }
+    assert_eq!(address(&world, user), "user1@example.com");
+    // A second cancel gives the same answer. A new request operates.
+    assert_eq!(cancel(&world, &browser).status(), 204);
+    browser.post(&world, CHANGE, &email_body("other@example.com"));
+    let (verify, approve) = links(&world);
+    assert_eq!(answer(&world, &verify).status(), 200);
+    assert_eq!(answer(&world, &approve.unwrap()).status(), 200);
+    assert_eq!(address(&world, user), "other@example.com");
+}
+
+#[test]
+fn crd_6_a_cancel_with_no_pending_change_is_204_and_changes_no_other_user() {
+    let world = World::new();
+    let user = world.password_user(1, GOOD);
+    let other = world.password_user(2, GOOD);
+    let mut browser = world.session_browser(user, 1);
+    browser.post(&world, CHANGE, &email_body(NEW));
+    let (verify, _) = links(&world);
+    assert_eq!(
+        cancel(&world, &world.session_browser(other, 2)).status(),
+        204
+    );
+    assert_eq!(answer(&world, &verify).status(), 200);
+}
+
+#[test]
+fn crd_6_a_cancel_needs_a_session_and_not_a_fresh_session() {
+    let world = World::new();
+    let user = world.password_user(1, GOOD);
+    let browser = world.session_browser(user, 1);
+    world.ports.clock.advance(Duration::from_mins(16));
+    assert_eq!(cancel(&world, &browser).status(), 204);
+    let response = cancel(&world, &Browser::default());
+    assert_eq!(problem(&response), (401, String::from("unauthenticated")));
+    // STO-19: the session of a deleted account does not operate.
+    now_or_never(world.ports.store.delete_user(user, world.now()))
+        .unwrap()
+        .unwrap();
+    let response = cancel(&world, &browser);
+    assert_eq!(problem(&response), (401, String::from("unauthenticated")));
+}
+
 /// A feature that keeps each kernel event.
 struct Listening(Arc<Mutex<Vec<KernelEvent>>>);
 

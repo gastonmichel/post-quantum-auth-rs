@@ -5,7 +5,7 @@ use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
 use pqauth_core::maintenance::MaintenanceStore as _;
 use pqauth_core::session::SessionStore as _;
 use pqauth_core::store::StoreError;
-use pqauth_core::user::{TableRows, User, UserStore as _};
+use pqauth_core::user::{ProfileUpdate, TableRows, User, UserStore as _};
 use pqauth_oauth_provider::store::{
     ConsentPolicy, Exchange, LiveAccessToken, NewAccessToken, NewRefreshToken, OAuthProviderStore,
     Parents, Refresh, RefreshStep, StoredClient, StoredGrant, StoredRefreshToken, StoredResource,
@@ -938,7 +938,7 @@ where
     store.create_user(&full, at(4)).await.unwrap();
     let image = "https://example.com/ada.png";
     case.set_user_image(full.id, image).await;
-    let found = store.find_user_profile(bare.id).await;
+    let found = OAuthProviderStore::find_user_profile(store, bare.id).await;
     let expected = UserProfile {
         email: None,
         email_verified: false,
@@ -947,7 +947,7 @@ where
         updated_at: at(3),
     };
     assert_eq!(found, Ok(Some(expected)));
-    let found = store.find_user_profile(full.id).await;
+    let found = OAuthProviderStore::find_user_profile(store, full.id).await;
     let expected = UserProfile {
         email: full.email.clone(),
         email_verified: true,
@@ -957,8 +957,45 @@ where
     };
     assert_eq!(found, Ok(Some(expected)));
     case.mark_user_deleted(full.id, at(5)).await;
-    assert_eq!(store.find_user_profile(full.id).await, Ok(None));
-    assert_eq!(store.find_user_profile(user_id(9)).await, Ok(None));
+    assert_eq!(
+        OAuthProviderStore::find_user_profile(store, full.id).await,
+        Ok(None)
+    );
+    assert_eq!(
+        OAuthProviderStore::find_user_profile(store, user_id(9)).await,
+        Ok(None)
+    );
+}
+
+/// OAP-13, API-9: a change of the profile by the user also gives the new `updated_at`.
+pub async fn oap_13_a_change_of_the_profile_gives_the_time_of_the_change<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await.id;
+    let profile = async || {
+        let found = OAuthProviderStore::find_user_profile(store, ada).await;
+        found.unwrap().unwrap()
+    };
+    let before = profile().await;
+    let image = "https://example.com/ada.png";
+    let update = ProfileUpdate {
+        name: Some(Some("Ada")),
+        image_url: Some(Some(image)),
+    };
+    store.change_user_profile(ada, update, at(7)).await.unwrap();
+    let expected = UserProfile {
+        name: Some(String::from("Ada")),
+        image_url: Some(image.to_owned()),
+        updated_at: at(7),
+        ..before
+    };
+    assert_eq!(profile().await, expected);
+    // The same values change no field. Thus the time stays.
+    store.change_user_profile(ada, update, at(8)).await.unwrap();
+    assert_eq!(profile().await, expected);
 }
 
 /// OAP-12: an access token stops at its expiry, at the end of its session, and with its grant.

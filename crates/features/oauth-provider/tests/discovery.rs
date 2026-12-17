@@ -116,6 +116,28 @@ fn oap_13_the_document_is_also_at_the_root_of_the_host() {
 }
 
 #[test]
+fn api_10_oap_13_the_openapi_document_of_the_server_has_the_operations_of_the_standard() {
+    let world = World::new();
+    let paths = &get(&world, "/v1/openapi.json").ok().body["paths"];
+    for (path, method, operation) in [
+        ("/oauth2/userinfo", "get", "userinfo"),
+        ("/oauth2/userinfo", "post", "userinfo_form"),
+        ("/oauth2/introspect", "post", "introspect"),
+        ("/oauth2/revoke", "post", "revoke"),
+        (OPENID, "get", "openid_configuration"),
+        (OAUTH, "get", "server_metadata"),
+        (
+            "/.well-known/oauth-authorization-server/{issuer}",
+            "get",
+            "root_server_metadata",
+        ),
+    ] {
+        let id = format!("oauth_provider.{operation}");
+        assert_eq!(paths[path][method]["operationId"], id, "{method} {path}");
+    }
+}
+
+#[test]
 fn oap_13_an_issuer_with_no_path_has_no_document_at_a_longer_path() {
     let world = World::with(|parts| parts.tokens.mount = String::new());
     let body = document(&world);

@@ -14,7 +14,7 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
 use pqauth_credentials::store::{CredentialStore, PendingSignUp, StoredPassword};
-use pqauth_types::{Email, Timestamp, UserId};
+use pqauth_types::{ChallengeId, Email, Timestamp, UserId};
 use serde_json::json;
 use world::{Browser, World, json};
 
@@ -160,6 +160,21 @@ fn crd_1_sign_up_with_two_at_signs_or_a_space_gives_validation_failed() {
 struct LosesTheRace(pqauth_testkit::MemoryStore);
 
 impl CredentialStore for LosesTheRace {
+    fn cancel_email_change(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.0.cancel_email_change(user, now)
+    }
+
+    fn find_newest_pending_sign_up<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, PendingSignUp)>, StoreError>> {
+        self.0.find_newest_pending_sign_up(email)
+    }
+
     fn find_user_by_email<'a>(
         &'a self,
         email: &'a Email,
@@ -188,6 +203,15 @@ impl CredentialStore for LosesTheRace {
         _pending: &'a PendingSignUp,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(async { Err(StoreError::Constraint) })
+    }
+
+    fn renew_pending_sign_up<'a>(
+        &'a self,
+        earlier: ChallengeId,
+        challenge: &'a Challenge,
+        pending: &'a PendingSignUp,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        self.0.renew_pending_sign_up(earlier, challenge, pending)
     }
 
     fn find_pending_sign_up<'a>(
@@ -329,6 +353,14 @@ impl CredentialStore for LosesTheRace {
         now: Timestamp,
     ) -> BoxFuture<'_, Result<(), StoreError>> {
         self.0.end_reset_links(user, now)
+    }
+
+    fn renew_verification_link<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        self.0.renew_verification_link(challenge, email)
     }
 
     fn create_email_change<'a>(

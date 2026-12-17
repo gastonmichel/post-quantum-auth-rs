@@ -51,6 +51,31 @@ pub struct Held {
 }
 
 impl UserStore for Held {
+    fn find_user_profile(
+        &self,
+        id: UserId,
+    ) -> BoxFuture<'_, Result<Option<pqauth_core::user::UserProfile>, StoreError>> {
+        self.inner.find_user_profile(id)
+    }
+
+    fn change_user_profile<'a>(
+        &'a self,
+        id: UserId,
+        update: pqauth_core::user::ProfileUpdate<'a>,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<pqauth_core::user::ProfileChange>, StoreError>> {
+        self.inner.change_user_profile(id, update, at)
+    }
+
+    fn update_user_profile<'a>(
+        &'a self,
+        id: UserId,
+        update: pqauth_core::user::ProfileUpdate<'a>,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<pqauth_core::user::UserProfile>, StoreError>> {
+        self.inner.update_user_profile(id, update, at)
+    }
+
     fn find_user(&self, id: UserId) -> BoxFuture<'_, Result<Option<User>, StoreError>> {
         Box::pin(async move {
             if self.gate.down.load(Ordering::SeqCst) {

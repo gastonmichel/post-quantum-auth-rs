@@ -260,3 +260,28 @@ fn ses_5_a_provider_is_a_step_up_method_only_with_an_identity_at_a_provider_of_t
         assert!(!first_factor(user));
     }
 }
+
+#[test]
+fn oac_5_the_sign_in_methods_have_each_linked_provider_of_the_configuration_one_time() {
+    let world = World::new();
+    let user = world.user(1, true);
+    link(&world, user, 2, "discord");
+    link(&world, user, 3, "github");
+    link(&world, user, 4, "github");
+    link(&world, user, 5, "removed");
+    let mut browser = world.session_browser(user, 6);
+    let response = browser.call(&world, Method::GET, "/v1/user/sign-in-methods", "");
+    assert_eq!(response.status(), 200);
+    // The answer has no subject and no address of the provider.
+    assert_eq!(
+        json(&response),
+        json!({
+            "password": false,
+            "providers": [
+                { "id": "github", "name": "GitHub" },
+                { "id": "discord", "name": "Discord" },
+            ],
+            "factors": [],
+        })
+    );
+}

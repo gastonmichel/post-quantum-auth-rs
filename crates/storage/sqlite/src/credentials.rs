@@ -25,6 +25,26 @@ use crate::store::SqliteStore;
 use crate::users::{insert_user, write_user_email};
 
 impl CredentialStore for SqliteStore {
+    fn cancel_email_change(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        Box::pin(async move {
+            // One batch (CRD-6, STO-3): delete the pending change, then end its links. An error
+            // drops the transaction, and no row changes.
+            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
+            delete_email_change(&mut *transaction, user).await?;
+            for purpose in [
+                ChallengePurpose::EmailChangeVerify,
+                ChallengePurpose::EmailChangeApprove,
+            ] {
+                expire_user_challenges(&mut *transaction, user, purpose, now).await?;
+            }
+            transaction.commit().await.map_err(|e| store_error(&e))
+        })
+    }
+
     fn find_user_by_email<'a>(
         &'a self,
         email: &'a Email,
@@ -97,36 +117,56 @@ impl CredentialStore for SqliteStore {
         pending: &'a PendingSignUp,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(async move {
-            // One batch (CRD-4, STO-3): end the newest mark of the address, end the earlier
-            // challenges, then write the new rows. A batch that loses the race to the newest
-            // mark gets a unique violation, and the transaction writes no row.
-            let normalized = normalized_email(&pending.email);
-            let now = challenge.created_at.unix_micros();
-            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-            sqlx::query_file!("sql/credentials/pending_sign_up_unmark.sql", normalized)
-                .execute(&mut *transaction)
-                .await
-                .map_err(|e| store_error(&e))?;
-            expire_sign_ups(&mut *transaction, &normalized, now).await?;
-            insert_challenge(&mut *transaction, challenge).await?;
-            sqlx::query_file!(
-                "sql/credentials/pending_sign_up_replace.sql",
-                text(challenge.id),
-                pending.email.as_str(),
-                normalized,
-                pending.name.as_deref(),
-                pending
-                    .invitation_digest
-                    .as_ref()
-                    .map(|d| d.as_bytes().as_slice()),
-                pending.binding_digest.as_bytes().as_slice(),
-                normalized,
+            replace_sign_up(self, None, challenge, pending).await?;
+            Ok(())
+        })
+    }
+
+    fn find_newest_pending_sign_up<'a>(
+        &'a self,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<Option<(Challenge, PendingSignUp)>, StoreError>> {
+        Box::pin(async move {
+            let normalized = normalized_email(email);
+            let row = sqlx::query_file!(
+                "sql/credentials/pending_sign_up_find_newest.sql",
+                normalized
             )
-            .execute(&mut *transaction)
+            .fetch_optional(&self.pool)
             .await
             .map_err(|e| store_error(&e))?;
-            transaction.commit().await.map_err(|e| store_error(&e))
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            let challenge = Challenge {
+                id: id(&row.id)?,
+                purpose: purpose_from_text(&row.purpose)?,
+                user_id: row.user_id.as_deref().map(id).transpose()?,
+                secret_digest: row.secret_digest.as_deref().map(digest).transpose()?,
+                attempts: count(row.attempts)?,
+                max_attempts: count(row.max_attempts)?,
+                created_at: timestamp(row.created_at)?,
+                expires_at: timestamp(row.expires_at)?,
+                consumed_at: optional_timestamp(row.consumed_at)?,
+                denied_after_sign_in: row.denied_after_sign_in.map(flag).transpose()?,
+            };
+            let pending = PendingSignUp {
+                email: Email::new(row.email),
+                name: row.name,
+                invitation_digest: row.invitation_digest.as_deref().map(digest).transpose()?,
+                binding_digest: digest(&row.binding_digest)?,
+            };
+            Ok(Some((challenge, pending)))
         })
+    }
+
+    fn renew_pending_sign_up<'a>(
+        &'a self,
+        earlier: ChallengeId,
+        challenge: &'a Challenge,
+        pending: &'a PendingSignUp,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        Box::pin(replace_sign_up(self, Some(earlier), challenge, pending))
     }
 
     fn find_pending_sign_up<'a>(
@@ -446,6 +486,38 @@ impl CredentialStore for SqliteStore {
         Box::pin(replace_user_challenge(self, challenge))
     }
 
+    fn renew_verification_link<'a>(
+        &'a self,
+        challenge: &'a Challenge,
+        email: &'a Email,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        Box::pin(async move {
+            // One batch (CRD-4, SES-11, STO-3): examine if the link is still necessary, end the
+            // earlier links, then write the new link. If the link is not necessary, the
+            // transaction writes no row.
+            let Some(user) = challenge.user_id else {
+                return Err(StoreError::Constraint);
+            };
+            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
+            let found = sqlx::query_file_scalar!(
+                "sql/credentials/user_email_unverified.sql",
+                text(user),
+                email.as_str()
+            )
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            if found.is_none() {
+                return Ok(false);
+            }
+            let now = challenge.created_at;
+            expire_user_challenges(&mut *transaction, user, challenge.purpose, now).await?;
+            insert_challenge(&mut *transaction, challenge).await?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(true)
+        })
+    }
+
     fn create_email_change<'a>(
         &'a self,
         pending: &'a PendingEmailChange,
@@ -605,6 +677,63 @@ impl CredentialStore for SqliteStore {
             now,
         ))
     }
+}
+
+/// Makes the challenge and its pending sign-up row the only active sign-up of the address
+/// (CRD-4). `replace_pending_sign_up` and `renew_pending_sign_up` call it.
+///
+/// With `earlier`, the batch writes only if a new link can replace this sign-up. Gives `false`
+/// if not, and then the transaction writes no row.
+async fn replace_sign_up(
+    store: &SqliteStore,
+    earlier: Option<ChallengeId>,
+    challenge: &Challenge,
+    pending: &PendingSignUp,
+) -> Result<bool, StoreError> {
+    // One batch (CRD-4, STO-3): end the newest mark of the address, end the earlier
+    // challenges, then write the new rows. A batch that loses the race to the newest
+    // mark gets a unique violation, and the transaction writes no row.
+    let normalized = normalized_email(&pending.email);
+    let now = challenge.created_at.unix_micros();
+    let mut transaction = store.begin().await.map_err(|e| store_error(&e))?;
+    if let Some(earlier) = earlier {
+        let found = sqlx::query_file_scalar!(
+            "sql/credentials/pending_sign_up_renewable.sql",
+            normalized,
+            text(earlier),
+            normalized,
+        )
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(|e| store_error(&e))?;
+        if found.is_none() {
+            return Ok(false);
+        }
+    }
+    sqlx::query_file!("sql/credentials/pending_sign_up_unmark.sql", normalized)
+        .execute(&mut *transaction)
+        .await
+        .map_err(|e| store_error(&e))?;
+    expire_sign_ups(&mut *transaction, &normalized, now).await?;
+    insert_challenge(&mut *transaction, challenge).await?;
+    sqlx::query_file!(
+        "sql/credentials/pending_sign_up_replace.sql",
+        text(challenge.id),
+        pending.email.as_str(),
+        normalized,
+        pending.name.as_deref(),
+        pending
+            .invitation_digest
+            .as_ref()
+            .map(|d| d.as_bytes().as_slice()),
+        pending.binding_digest.as_bytes().as_slice(),
+        normalized,
+    )
+    .execute(&mut *transaction)
+    .await
+    .map_err(|e| store_error(&e))?;
+    transaction.commit().await.map_err(|e| store_error(&e))?;
+    Ok(true)
 }
 
 /// Deletes the pending email change of `user`, in the executor of the caller (CRD-6).
