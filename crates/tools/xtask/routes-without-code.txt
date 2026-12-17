@@ -6,6 +6,3 @@
 # The check fails when a line has a different form, when a route is not in a table of the
 # spec for this milestone, and when a route in this file exists in the code. Thus this file
 # can only get smaller. When you add a route, remove its line.
-
-# The other endpoints of the OAuth provider (OAP-5, OAP-7, OAP-9, OAP-12).
-GET /.well-known/oauth-protected-resource not yet implemented: issue 43

@@ -1,11 +1,14 @@
-//! The two discovery documents (OAP-13, RFC 8414, `OpenID` Connect Discovery 1.0).
+//! The two discovery documents (OAP-13, RFC 8414, `OpenID` Connect Discovery 1.0), and the
+//! metadata of a resource on the host of pqauth (OAP-15, RFC 9728).
 
 use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_tokens::SignToken as _;
+use pqauth_tokens::jose::resource::ResourceMetadata;
 
 use crate::feature::Service;
 use crate::resources::PROVIDER_SCOPES;
 use crate::store::ClientAuthMethod;
+use crate::support::{internal, not_found};
 use crate::types::OAuthMetadataOutput;
 
 /// The claims of the ID token and of userinfo.
@@ -85,6 +88,38 @@ impl Service {
         } else {
             Err(AuthError::new(ErrorCode::NotFound))
         }
+    }
+
+    /// Gives the document of a resource with the origin of the base URL (OAP-15). `path` is the
+    /// end of the path of the request, or `None` for the root of the host.
+    ///
+    /// The host of the request has no effect. The error never tells that a resource exists.
+    pub(crate) async fn resource_metadata(
+        &self,
+        cx: &Cx<'_>,
+        path: Option<&str>,
+    ) -> Result<String, AuthError> {
+        let issuer = cx.auth().issuer().await?;
+        let host = cx.auth().base_url().as_str();
+        let identifiers = match path {
+            Some(path) => vec![format!("{host}/{path}")],
+            // RFC 9728, section 3.1: these two identifiers have the same document path.
+            None => vec![host.to_owned(), format!("{host}/")],
+        };
+        for identifier in identifiers {
+            if identifier == issuer {
+                continue;
+            }
+            let found = self.store.find_resource_by_identifier(&identifier).await?;
+            if let Some(resource) = found {
+                let metadata = ResourceMetadata::new(&identifier, &issuer, &resource.name)
+                    .and_then(|metadata| metadata.scopes(resource.scopes));
+                return metadata
+                    .map(|metadata| metadata.to_json())
+                    .map_err(|_| internal());
+            }
+        }
+        Err(not_found())
     }
 }
 

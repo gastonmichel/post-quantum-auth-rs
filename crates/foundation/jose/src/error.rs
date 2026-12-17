@@ -46,7 +46,8 @@ pub enum JoseError {
     /// two keys with the same `kid`.
     InvalidKey,
     /// The configuration of the verifier is not complete, or the clock skew is
-    /// more than 60 seconds.
+    /// more than 60 seconds. Also, a value of the metadata of a resource is not
+    /// correct (OAP-15).
     InvalidConfig,
 }
 

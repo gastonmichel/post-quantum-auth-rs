@@ -969,3 +969,30 @@ described! {
         pub request_uri_parameter_supported: bool,
     }
 }
+
+described! {
+    /// The end of the path of the metadata of a resource (RFC 9728, OAP-15).
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct OAuthResourceMetadataInput {
+        /// The path of the resource, with no slash at its start.
+        pub resource: String,
+    }
+}
+
+described! {
+    /// The metadata of a protected resource (RFC 9728, OAP-15).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct OAuthResourceMetadataOutput {
+        /// The identifier of the resource.
+        pub resource: String,
+        /// The issuer. The list has one value.
+        pub authorization_servers: Vec<String>,
+        /// The scopes that the resource defines, if there are any.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub scopes_supported: Option<Vec<String>>,
+        /// Only `header`: the resource reads a token only from the header `Authorization`.
+        pub bearer_methods_supported: Vec<String>,
+        /// The name of the resource.
+        pub resource_name: String,
+    }
+}

@@ -24,6 +24,10 @@ use crate::types::{
 pub(crate) const REVOKE_USER_GRANTS: OperationId =
     OperationId::new("oauth_provider.revoke_user_grants");
 
+/// The operation behind [`OAuthProvider::declare_resource`]. No route has it.
+pub(crate) const DECLARE_RESOURCE: OperationId =
+    OperationId::new("oauth_provider.declare_resource");
+
 /// The values of a new client (OAP-11).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ClientCreation {
@@ -303,6 +307,24 @@ impl OAuthProvider<'_> {
         resource: &ResourceCreation,
     ) -> Result<ResourceOutput, AuthError> {
         self.call(CreateResource::ID, value(resource)?).await
+    }
+
+    /// Creates a resource, or changes the resource with the same identifier (OAP-15).
+    ///
+    /// Call this function at the start of the application, for example for an MCP server. The
+    /// resource then has exactly the values of `resource`. Thus a change of an administrator does
+    /// not stay after the next start. If no value is different, the function writes nothing and
+    /// emits no event. Two instances of the application can call it at the same time.
+    ///
+    /// # Errors
+    ///
+    /// Returns `validation_failed` with an error for each field that is not valid, `conflict`
+    /// after three different changes at the same time, or an internal error.
+    pub async fn declare_resource(
+        &self,
+        resource: &ResourceCreation,
+    ) -> Result<ResourceOutput, AuthError> {
+        self.call(DECLARE_RESOURCE, value(resource)?).await
     }
 
     /// Changes a resource, and gives the new values.

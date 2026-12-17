@@ -373,6 +373,14 @@ export type OAuthMetadataOutput = {
   userinfo_endpoint: string;
 };
 
+export type OAuthResourceMetadataOutput = {
+  authorization_servers: Array<string>;
+  bearer_methods_supported: Array<string>;
+  resource: string;
+  resource_name: string;
+  scopes_supported?: Array<string> | null;
+};
+
 export type OAuthRevocationOutput = Record<string, unknown>;
 
 export type OAuthTokenInput = {

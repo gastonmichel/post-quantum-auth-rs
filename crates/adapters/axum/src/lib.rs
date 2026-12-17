@@ -46,6 +46,9 @@
 //!     );
 //! ```
 //!
+//! If an OAuth resource is on the host of pqauth, add its path in the same way. RFC 9728 puts the
+//! metadata of the resource `/mcp` at `/.well-known/oauth-protected-resource/mcp` (OAP-15).
+//!
 //! # The `tower-http` feature
 //!
 //! The optional `tower-http` feature gives preconfigured layers of
