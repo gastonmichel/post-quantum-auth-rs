@@ -37,7 +37,7 @@ pub(crate) fn user_id(n: u8) -> Check<UserId> {
     UserId::new(at(0)?, [n; 10]).map_err(text)
 }
 
-fn user(n: u8, email: &str) -> Check<User> {
+pub(crate) fn user(n: u8, email: &str) -> Check<User> {
     Ok(User {
         id: user_id(n)?,
         email: Some(Email::new(email)),

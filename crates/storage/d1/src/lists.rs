@@ -158,6 +158,8 @@ pqauth_store_sqlite::maintenance_store!(D1Store);
 pqauth_store_sqlite::counter_store!(D1Store);
 #[cfg(feature = "credentials")]
 pqauth_store_sqlite::credential_store!(D1Store);
+#[cfg(feature = "oauth-client")]
+pqauth_store_sqlite::oauth_client_store!(D1Store);
 #[cfg(feature = "passwordless")]
 pqauth_store_sqlite::passwordless_store!(D1Store);
 #[cfg(feature = "two-factor")]

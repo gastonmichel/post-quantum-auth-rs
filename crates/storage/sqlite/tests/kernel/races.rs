@@ -25,7 +25,7 @@ pub fn user_id(n: u8) -> UserId {
     UserId::new(at(0), [n; 10]).unwrap()
 }
 
-fn user(n: u8, email: &str) -> User {
+pub fn user(n: u8, email: &str) -> User {
     User {
         id: user_id(n),
         email: Some(Email::new(email)),

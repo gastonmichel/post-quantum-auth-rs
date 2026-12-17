@@ -14,7 +14,7 @@ use crate::check::Check;
 use crate::database::{clean, message};
 use crate::{
     applied, batches, counter_cases, credential_cases, credential_races, facts, kernel_cases,
-    kernel_races, lists, passwordless, races, service, two_factor,
+    kernel_races, lists, oauth_client, passwordless, races, service, two_factor,
 };
 
 /// What each test gets.
@@ -339,6 +339,45 @@ const TESTS: &[(&str, Run)] = tests! {
         tfa_3_concurrent_imports_give_one_success,
         tfa_4_one_of_two_uses_of_a_code_at_the_same_time_gets_it,
     }
+    oauth_client {
+        qa_3_d1_runs_each_case_of_the_oauth_client_suite,
+        oac_1_create_flow_then_find_flow_gives_both_rows,
+        sto_3_a_flow_that_breaks_a_constraint_writes_nothing,
+        oac_5_a_link_flow_goes_away_with_its_session,
+        ses_5_a_step_up_flow_has_its_session_and_goes_away_with_it,
+        oac_1_exactly_one_of_n_concurrent_callbacks_claims_a_flow,
+        oac_5_create_user_with_identity_then_find_gives_the_same_rows,
+        oac_5_an_identity_is_unique_on_provider_and_subject,
+        oac_5_concurrent_sign_ups_of_one_subject_write_one_identity,
+        oac_5_link_identity_needs_the_session_of_the_user,
+        oac_5_link_identity_needs_the_verified_address_of_the_user,
+        oac_5_link_identity_refuses_the_verified_address_of_a_different_user,
+        oac_5_a_link_of_an_identity_that_exists_is_a_constraint_error,
+        oac_6_update_identity_replaces_the_address_the_tokens_and_the_scopes,
+        oac_5_list_identities_gives_the_first_linked_identity_first,
+        oac_5_delete_identity_deletes_one_identity_of_the_user,
+        oac_5_delete_identity_needs_the_other_identity,
+        oac_5_two_concurrent_deletes_leave_one_identity,
+        oac_6_claim_refresh_gives_one_claim_until_its_end,
+        oac_6_release_refresh_ends_only_the_claim_of_its_caller,
+        oac_6_finish_refresh_never_replaces_newer_tokens,
+        oac_6_a_sign_in_during_a_refresh_keeps_its_tokens,
+        cry_3_count_sealed_with_key_version_counts_the_identities_and_the_flows,
+        oac_6_delete_user_erases_the_tokens_and_hides_the_identities,
+        oac_5_the_finds_by_address_tell_a_live_user_from_a_deleted_user,
+        sto_14_deleting_the_principal_deletes_the_identities,
+        sto_19_count_purge_counts_the_rows_of_the_provider_sign_in,
+        sto_9_the_cleanup_deletes_the_flow_of_an_expired_challenge,
+        oac_6_one_of_the_claims_of_a_refresh_at_the_same_time_wins,
+        oac_6_one_of_the_refreshes_at_the_same_time_writes_its_tokens_and_its_scopes,
+        oac_6_a_sign_in_keeps_its_tokens_when_refreshes_occur_at_the_same_time,
+        sto_19_no_sign_in_writes_the_identity_of_a_user_that_a_call_deleted_at_the_same_time,
+        oac_5_one_of_the_unlinks_of_the_two_last_identities_at_the_same_time_wins,
+        oac_5_no_link_is_written_after_a_call_deleted_its_session_at_the_same_time,
+        oac_5_no_link_is_written_after_a_call_changed_the_address_at_the_same_time,
+        oac_5_one_of_the_links_of_one_subject_to_two_users_at_the_same_time_is_written,
+        oac_5_one_of_the_sign_ups_of_one_subject_at_the_same_time_is_written,
+    }
     passwordless {
         qa_3_d1_runs_each_case_of_the_passwordless_suite,
         pwl_1_replace_email_sign_in_then_find_gives_both_rows,
@@ -464,6 +503,9 @@ async fn fetch(request: Request, env: Env, _: worker::Context) -> Result<Respons
         }
         ["call", index, operation, number] if operation.starts_with(credential_races::PREFIX) => {
             credential_races::call(database(&env, index)?, operation, number).await
+        }
+        ["call", index, operation, number] if operation.starts_with(oauth_client::PREFIX) => {
+            oauth_client::call(database(&env, index)?, operation, number).await
         }
         ["call", index, operation, number] if operation.starts_with(passwordless::PREFIX) => {
             passwordless::call(database(&env, index)?, operation, number).await
