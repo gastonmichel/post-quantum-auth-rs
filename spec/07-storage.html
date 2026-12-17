@@ -110,6 +110,7 @@ impl SessionStore for PgStore {
     <li>A guard examines that a write changed one row, or that a row exists. If the guard is false, no row of the list changes, and the function gives the result of that guard.</li>
     <li>Rust examines the input before the list runs. Thus an input that is not valid gives its error before a guard, and no row changes. A value that only one database cannot store has the same rule in that database. An example is an integer above 2<sup>53</sup> - 1 on D1.</li>
     <li>An empty list has no statement and no error.</li>
+    <li>Rust reads the rows after the commit, because D1 gives them only then. If a row has a value that pqauth cannot read, the function gives the error <code>InvalidRow</code>, and the writes of the list stay. pqauth does not write such a value. Only a different program can write it. For example, the change of an address revokes the sessions of the user also when one session row is corrupt. Thus the failure goes in the safe direction.</li>
     <li>If a decision uses a read before the list, a guard compares all the data of that read. If the data is different, the function reads it again and makes a new list.</li>
     <li>The migration runner is an exception. It runs full migration files, and D1 has its own runner.</li>
     <li>The functions change one group at a time. Until then, a SQLite function can have a transaction with Rust decisions, and D1 does not have that group.</li>
