@@ -191,6 +191,8 @@ pub const SQL_FILES: &[(&str, &str)] = files![
     "oauth_provider/grants_delete_consented.sql",
     "oauth_provider/grants_delete_ended.sql",
     "oauth_provider/grants_revoke_user.sql",
+    "oauth_provider/logout_request_create.sql",
+    "oauth_provider/logout_request_find.sql",
     "oauth_provider/refresh_token_create.sql",
     "oauth_provider/refresh_token_find.sql",
     "oauth_provider/refresh_token_repeat.sql",
