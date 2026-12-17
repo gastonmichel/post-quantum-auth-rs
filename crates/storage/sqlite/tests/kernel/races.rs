@@ -15,13 +15,13 @@ use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
 use crate::support::{TestFile, run};
 
 /// The count of the calls at the same time.
-const CALLS: u8 = 8;
+pub const CALLS: u8 = 8;
 
-fn at(seconds: i64) -> Timestamp {
+pub fn at(seconds: i64) -> Timestamp {
     Timestamp::from_unix_micros(1_796_460_191_000_000 + seconds * 1_000_000).unwrap()
 }
 
-fn user_id(n: u8) -> UserId {
+pub fn user_id(n: u8) -> UserId {
     UserId::new(at(0), [n; 10]).unwrap()
 }
 
@@ -34,12 +34,12 @@ fn user(n: u8, email: &str) -> User {
     }
 }
 
-fn digest(n: u8) -> TokenDigest {
+pub fn digest(n: u8) -> TokenDigest {
     TokenDigest::from_bytes([n; 32])
 }
 
 /// The session `n` of the user 1. Its digest is also `n`.
-fn session(n: u8) -> SessionRows {
+pub fn session(n: u8) -> SessionRows {
     SessionRows {
         session: Session {
             id: SessionId::new(at(0), [n; 10]).unwrap(),
@@ -62,7 +62,7 @@ fn session(n: u8) -> SessionRows {
 }
 
 /// Runs a test on a new database file that has the user 1 with the address `user@example.com`.
-fn given<F: Future<Output = ()>>(name: &str, test: impl FnOnce(SqliteStore) -> F) {
+pub fn given<F: Future<Output = ()>>(name: &str, test: impl FnOnce(SqliteStore) -> F) {
     let file = TestFile::new(name);
     run(async {
         let pool = file.pool().await;
@@ -77,7 +77,7 @@ fn given<F: Future<Output = ()>>(name: &str, test: impl FnOnce(SqliteStore) -> F
 
 /// Calls `call` in [`CALLS`] tasks at the same time. Each task has its own connection. Gives the
 /// results in the sequence of the numbers.
-async fn race<T: Send + 'static, F: Future<Output = T> + Send + 'static>(
+pub async fn race<T: Send + 'static, F: Future<Output = T> + Send + 'static>(
     store: &SqliteStore,
     call: impl Fn(SqliteStore, u8) -> F,
 ) -> Vec<T> {

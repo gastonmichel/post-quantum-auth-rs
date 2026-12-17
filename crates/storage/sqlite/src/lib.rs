@@ -70,8 +70,10 @@ mod convert;
 #[doc(hidden)]
 #[allow(missing_docs, clippy::missing_errors_doc)]
 pub mod counters;
-#[cfg(all(feature = "credentials", not(target_arch = "wasm32")))]
-mod credentials;
+#[cfg(feature = "credentials")]
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod credentials;
 #[doc(hidden)]
 #[allow(missing_docs, clippy::missing_errors_doc)]
 pub mod devices;
