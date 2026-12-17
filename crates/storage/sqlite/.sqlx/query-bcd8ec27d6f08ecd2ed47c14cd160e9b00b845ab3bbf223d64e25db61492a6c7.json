@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Gives a row if email_change_answer_find.sql gives the same row as before (CRD-6, STO-3,\n-- STO-19). It is the guard of the list of answer_email_change, thus it compares all the data\n-- of that read. The session and the current address can be NULL.\n-- Parameters: ? the user, ? the challenge of the link, ? the challenge of the link, ? the new\n-- address, ? the session or NULL, ? the current address or NULL, ? the challenge of the link,\n-- ? the count of the other open links.\nSELECT p.user_id\nFROM pqauth_pending_email_changes AS p\nJOIN pqauth_users AS u ON u.id = p.user_id\nJOIN pqauth_principals AS pr ON pr.id = p.user_id\nWHERE p.user_id = ?\n    AND (p.verify_challenge_id = ? OR p.approve_challenge_id = ?)\n    AND pr.deleted_at IS NULL\n    AND p.email = ?\n    AND p.session_id IS ?\n    AND u.email IS ?\n    AND (\n        SELECT count(*) FROM pqauth_challenges AS c\n        WHERE (c.id = p.verify_challenge_id OR c.id = p.approve_challenge_id)\n            AND c.id <> ?\n            AND c.consumed_at IS NULL\n    ) = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "user_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_pending_email_changes",
+            "name": "user_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "bcd8ec27d6f08ecd2ed47c14cd160e9b00b845ab3bbf223d64e25db61492a6c7"
+}
