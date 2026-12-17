@@ -102,6 +102,17 @@ impl SessionStore for PgStore {
     <li><strong>Claim, then act.</strong> One conditional update claims a resource. The count of affected rows tells the caller if it won the claim: <code>UPDATE pqauth_challenges SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND expires_at &gt; ?</code>. If the next batch fails, the claim stays in effect and no other request can use the resource. Then the user tries again. A failure always goes in the safe direction.</li>
   </ul>
   <p>On sqlx, a batch is a database transaction. On D1, a batch is <code>db.batch()</code>. If an adapter has no transactions, the generic adapter of upstream runs the "transactions" one step after the other, without rollback and without a warning.</p>
+  <p><strong>A batch is a list of statements on SQLite and D1</strong> (decided on 2026-12-17, after a trial with the two-factor functions).</p>
+  <ul>
+    <li>Rust makes the full list before the first statement runs. A loop or an option of the input is permitted.</li>
+    <li>No Rust code decides between two statements. A decision on data of the database is a condition in the SQL or a guard of the list.</li>
+    <li>SQLite runs the list in one write transaction. D1 runs the same list as one <code>db.batch()</code>.</li>
+    <li>A guard examines that a write changed one row, or that a row exists. If the guard is false, no row of the list changes, and the function gives the result of that guard.</li>
+    <li>If a decision uses a read before the list, a guard compares all the data of that read. If the data is different, the function reads it again and makes a new list.</li>
+    <li>The migration runner is an exception. It runs full migration files, and D1 has its own runner.</li>
+    <li>The functions change one group at a time. Until then, a SQLite function can have a transaction with Rust decisions, and D1 does not have that group.</li>
+  </ul>
+  <p><strong>Postgres keeps its transactions and its row locks.</strong> A measurement of 2026-12-16 showed that a list has the same number of round trips. Thus it gives no benefit there. Do not join a row lock and the statements that depend on it into one Postgres statement. One statement has one snapshot, and the statement does not see the changes that it waited for. In the trial, such a statement left 20 recovery codes after two calls at the same time, and the correct number is 10.</p>
 <p><strong>Advisory locks</strong> (confirmed on 2026-12-14). A batch on Postgres can use an advisory lock of its transaction to put the batches of one key in a sequence. The sign-up batch does this for the address (<a href="features/credentials.html#CRD-4">CRD-4</a>). An advisory lock of a session is not permitted.</p>
   </article>
 
@@ -525,23 +536,23 @@ pqauth_users
     <li>CI fails if the committed data does not agree with the files and the schema.</li>
   </ul>
   <p><strong>Nullable columns and type overrides.</strong> A statement with an outer join or an expression gives each such column an explicit override in its alias (<code>"name?"</code> or <code>"name!"</code>). The conformance suite has one test with a null value for each column that can be null.</p>
-  <p><strong>D1.</strong> We propose these rules. You did not decide them.</p>
+  <p><strong>D1</strong> (decided on 2026-12-17).</p>
   <ul>
-    <li><code>pqauth-store-sqlite</code> holds the SQLite files and one row type for each statement. Its dependency on sqlx is optional.</li>
-    <li><code>pqauth-store-d1</code> depends on that crate without sqlx. It runs the same files and uses the same row types.</li>
-    <li>A declarative macro (<code>macro_rules!</code>) defines each row type and its D1 decoder from one list of fields. Thus the two decoders cannot disagree, and no procedural macro of ours is necessary.</li>
-    <li>The D1 decoder reads the columns by position. Thus an override in an alias has no effect on it. We read the source of the <code>worker</code> crate on 2026-12-09. The function <code>raw&lt;T&gt;()</code> returns <code>Vec&lt;Vec&lt;T&gt;&gt;</code>, one inner list for each row, in column order. The function <code>raw_js_value()</code> returns each row with no conversion.</li>
-    <li><strong>The decoder by position does not operate for a batch</strong> (tested on 2026-12-16). The two functions exist only for one statement alone. A batch gives each row as an object, and the key is the column name with its override. For example, the key is <code>scope?</code> or <code>last!: i64</code>.</li>
+    <li><code>pqauth-store-sqlite</code> holds the SQLite files, the lists of statements (<a href="#STO-3">STO-3</a>) and one row type for each statement that gives rows. On <code>wasm32</code>, the crate does not depend on sqlx.</li>
+    <li><code>pqauth-store-d1</code> depends on that crate. It runs the same lists, and it has only the code that runs a list as a batch.</li>
+    <li>A declarative macro (<code>macro_rules!</code>) defines each row type and its decoder from one list of fields. SQLite and D1 use the same decoder. Thus no procedural macro of ours is necessary.</li>
+    <li>The decoder reads each column by its name, and it removes the override of sqlx from the name.</li>
+    <li>The macro of a list contains a checked macro of sqlx that never runs. Thus the compiler examines the SQL, the count of the parameters and the result columns for the two databases. It does not examine the types of the parameters, because sqlx gives no parameter types for SQLite.</li>
+    <li><strong>A decoder by position does not operate for a batch</strong> (tested on 2026-12-16). The functions of the <code>worker</code> crate that give columns by position exist only for one statement alone. A batch gives each row as an object, and the key is the column name with its override. For example, the key is <code>scope?</code> or <code>last!: i64</code>.</li>
     <li>An object loses a column if two columns have the same name. No SQLite file has two result columns with the same name. 72 of the 303 files have an override in an alias.</li>
     <li>The local D1 compiles 301 of the 303 SQLite files. It refuses <code>kernel/transaction_begin.sql</code> and <code>runner/plan_commit.sql</code>, which D1 does not use. A test of 2026-12-16 shows this. It sends each file with <code>EXPLAIN</code>, which compiles the statement and does not execute it. A native test fails if a file is not in the list of this test.</li>
-    <li><strong>The decisions in a transaction.</strong> The SQLite store has 63 functions with a transaction. 13 of them are a list of writes. In the other 50, Rust decides between two statements.</li>
-    <li>A prototype shows that such a function can run as one batch with the present files. After a claim or a read, a guard statement examines the condition. If the condition is false, the guard fails, and its error has the name of the guard. The prototype has three functions: <code>create_user</code>, <code>exchange_handoff</code> and <code>approve</code>.</li>
+    <li>A prototype shows that a function with decisions can run as one batch. After a claim or a read, a guard statement examines the condition. If the condition is false, the guard fails, and its error has the name of the guard. The prototype has three functions: <code>create_user</code>, <code>exchange_handoff</code> and <code>approve</code>.</li>
     <li><strong>A guard must compare all the data that the decision uses</strong> (corrected on 2026-12-16). <code>approve</code> reads the consent before its batch, and the new scopes come from this read. Thus its guard compares the identifier of the consent and the full set of scopes. A comparison of the identifier alone gave an incorrect result after a change at the same time.</li>
     <li>If the consent is different, <code>approve</code> reads it again. With 8 approvals of one consent at the same time, the last approval can read the consent 8 times.</li>
     <li>A second prototype runs <code>exchange_handoff</code> in a Durable Object with <code>transactionSync</code>. Rust decides between the statements there. The <code>worker</code> crate has no function for <code>transactionSync</code>, thus the prototype calls it through JavaScript.</li>
     <li>D1 gives a <code>BLOB</code> to the Worker as an array of numbers, and it gives each integer as a JavaScript number. A JavaScript number is exact only to 2<sup>53</sup>. Thus no integer column of pqauth can hold a larger value on D1. A timestamp in Unix microseconds stays below this limit until after the year 2250.</li>
     <li>D1 permits a maximum of 100 bound parameters in one query. Each SQLite statement must stay below this limit.</li>
-    <li>The compiler does not check the D1 path. The conformance suite runs each function on a local Workers runtime (<a href="09-assurance.html#QA-3">QA-3</a>).</li>
+    <li>The compiler does not check the SQL text of the guards and of the test Worker. The conformance suite runs each function on a local Workers runtime (<a href="09-assurance.html#QA-3">QA-3</a>).</li>
   </ul>
   <p class="alt"><b>Rejected</b> The macros only examine the files, in a crate that we do not publish, and the executor port stays. With that design, the code still decodes each row by hand.</p>
 </article>
@@ -581,7 +592,7 @@ pqauth_users
   </ul>
   <p><strong>The limits that Cloudflare publishes</strong> (read on 2026-12-16). A batch is one query in the limit of queries for each request: 1000 on the paid plan and 50 on the free plan. The other limits apply to each statement of a batch: 100 parameters, 100 columns in a result, 100 KB of SQL text and 30 seconds. A compound <code>SELECT</code> has a maximum of five terms. The documentation gives no maximum count of statements in a batch.</p>
   <p><strong>The real service</strong> (2026-12-16). We ran the same tests one time on the real D1 and the real Durable Object of a Cloudflare account. The result was 49 passed tests and no failure. The run skipped one test, because it sends 106 queries in one request. The text of a guard error and the count of <code>changes()</code> after a cascade are the same as in the local runtime. A person can run the tests again with <code>cargo xtask test-workers --remote</code> (<a href="09-assurance.html#QA-16">QA-16</a>).</p>
-  <div class="note open"><b class="tag">Open</b>You asked on 2026-12-16 for a trial of one form of the batches. The store makes a list of statements with guards, and no Rust code decides between two statements. SQLite runs the list in a transaction, and D1 runs the same list as a batch. The trial changes only the two-factor functions. After the trial, you decide about the D1 store and the other functions.</div>
+  <p><strong>The result of the trial</strong> (2026-12-17). You decided that SQLite and D1 use the same lists of statements (<a href="#STO-3">STO-3</a>, <a href="#STO-18">STO-18</a>). The 28 conformance tests of the two-factor functions pass on D1 in the local runtime.</p>
 </article>
 
 <h2>Kernel schema</h2>
