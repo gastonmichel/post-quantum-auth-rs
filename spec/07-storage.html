@@ -580,7 +580,8 @@ pqauth_users
     <li>The local runtime accepts a batch of 5000 statements.</li>
   </ul>
   <p><strong>The limits that Cloudflare publishes</strong> (read on 2026-12-16). A batch is one query in the limit of queries for each request: 1000 on the paid plan and 50 on the free plan. The other limits apply to each statement of a batch: 100 parameters, 100 columns in a result, 100 KB of SQL text and 30 seconds. A compound <code>SELECT</code> has a maximum of five terms. The documentation gives no maximum count of statements in a batch.</p>
-  <div class="note open"><b class="tag">Open</b>No test ran on the real service at this time (2026-12-16), and the service can be different from the local runtime. A person can run the same tests on the service with <code>cargo xtask test-workers --remote</code> (<a href="09-assurance.html#QA-16">QA-16</a>). The output shows the exact text of a guard error and the count of <code>changes()</code> after a cascade.</div>
+  <p><strong>The real service</strong> (2026-12-16). We ran the same tests one time on the real D1 and the real Durable Object of a Cloudflare account. The result was 49 passed tests and no failure. The run skipped one test, because it sends 106 queries in one request. The text of a guard error and the count of <code>changes()</code> after a cascade are the same as in the local runtime. A person can run the tests again with <code>cargo xtask test-workers --remote</code> (<a href="09-assurance.html#QA-16">QA-16</a>).</p>
+  <div class="note open"><b class="tag">Open</b>You asked on 2026-12-16 for a trial of one form of the batches. The store makes a list of statements with guards, and no Rust code decides between two statements. SQLite runs the list in a transaction, and D1 runs the same list as a batch. The trial changes only the two-factor functions. After the trial, you decide about the D1 store and the other functions.</div>
 </article>
 
 <h2>Kernel schema</h2>
