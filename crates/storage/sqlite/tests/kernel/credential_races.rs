@@ -358,12 +358,12 @@ fn answer_with_change<F: Future<Output = ()> + Send + 'static>(
     result.unwrap()
 }
 
-fn applied(old: &str, new: &str, revoked: &[u8]) -> Result<EmailChangeStep, StoreError> {
-    Ok(EmailChangeStep::Applied {
+fn applied(old: &str, new: &str, revoked: &[u8]) -> EmailChangeStep {
+    EmailChangeStep::Applied {
         old: Some(Email::new(old)),
         new: Email::new(new),
         revoked: revoked.iter().map(|n| session_id(*n)).collect(),
-    })
+    }
 }
 
 #[test]
@@ -373,7 +373,7 @@ fn sto_3_an_answer_reads_again_after_an_answer_with_the_other_link() {
         assert_eq!(other.await, Ok(EmailChangeStep::Waiting));
     });
     let expected = applied("user@example.com", "new@example.com", &[2]);
-    assert_eq!(found, (expected, 4));
+    assert_eq!(found, (Ok(expected), 4));
 }
 
 #[test]
@@ -383,7 +383,7 @@ fn sto_3_an_answer_reads_again_after_the_end_of_the_session_of_the_change() {
         assert_eq!(deleted, Ok(true));
     });
     let expected = applied("user@example.com", "new@example.com", &[2]);
-    assert_eq!(found, (expected, 4));
+    assert_eq!(found, (Ok(expected), 4));
 }
 
 /// The other change of the address has a later time. Thus the link is still open for the answer. It
@@ -396,7 +396,7 @@ fn sto_3_an_answer_reads_again_after_a_change_of_the_current_address() {
         assert!(written.unwrap().is_some());
     });
     let expected = applied("other@example.com", "new@example.com", &[]);
-    assert_eq!(found, (expected, 4));
+    assert_eq!(found, (Ok(expected), 4));
 }
 
 #[test]
@@ -414,7 +414,7 @@ fn sto_3_an_answer_reads_again_after_a_change_of_the_new_address() {
         assert_eq!(list.run(&store, |_| Ok(())).await, Ok(()));
     });
     let expected = applied("user@example.com", "other@example.com", &[2]);
-    assert_eq!(found, (expected, 4));
+    assert_eq!(found, (Ok(expected), 4));
 }
 
 /// The deletion also ends the sessions, thus no session asked for the change.

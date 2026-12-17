@@ -12,6 +12,10 @@
 //! D1 gives each integer as a JavaScript number, which is exact only to 2^53 - 1. The store gives
 //! an error for a larger parameter, and then it runs no statement.
 
+// The lists of the SQLite store name the types of this crate. See the manifest.
+#[cfg(feature = "credentials")]
+use pqauth_credentials as _;
+
 #[cfg(target_arch = "wasm32")]
 mod lists;
 #[cfg(target_arch = "wasm32")]
