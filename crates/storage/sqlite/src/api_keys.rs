@@ -119,7 +119,7 @@ pub async fn create_api_key(
     // second guard is false for an owner that has `max` keys.
     let mut list = List::default();
     list.must_exist(
-        statement!("sql/api_keys/owner_find.sql" => exists, text(key.owner_id)),
+        statement!("sql/api_keys/owner_is_active.sql" => exists, text(key.owner_id)),
         Err(StoreError::Deleted),
     );
     list.write_one(

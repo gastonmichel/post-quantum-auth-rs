@@ -44,6 +44,7 @@ pub const SQL_FILES: &[(&str, &str)] = files![
     "api_keys/keys_list_expiring.sql",
     "api_keys/notice_claim.sql",
     "api_keys/owner_find.sql",
+    "api_keys/owner_is_active.sql",
     "api_keys/scope_create.sql",
     "api_keys/scopes_delete.sql",
     "credentials/email_change_count_purge.sql",
