@@ -39,6 +39,8 @@ PLT-1 no behavior
 # examine them.
 CRY-1 no behavior
 QA-1 no behavior
+# TOK-4 is a table for the documentation. The README of `pqauth-tokens` has it.
+TOK-4 no behavior
 
 # Records that a later issue implements.
 CRY-10 not yet implemented: issue 40
@@ -53,4 +55,3 @@ OAC-3 not yet implemented: issue 44
 PKY-8 not yet implemented: issue 44
 PKY-5 not yet implemented: issue 44
 PWL-4 not yet implemented: issue 40
-TOK-4 not yet implemented: issue 10

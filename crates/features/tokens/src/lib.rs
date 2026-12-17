@@ -6,6 +6,9 @@
 //! `GET /v1/jwks` and verifies the token with `pqauth-jose`. Code of the application makes a
 //! token for a service identity with [`Tokens::mint`].
 //!
+//! The `README.md` of this crate has the table of the libraries that can verify these tokens, and
+//! two alternatives for a service that has no such library (TOK-4).
+//!
 //! # The methods and the assurance of a token
 //!
 //! The claim `amr` shows the methods of the session: `pwd` for a password, `otp` for a TOTP
