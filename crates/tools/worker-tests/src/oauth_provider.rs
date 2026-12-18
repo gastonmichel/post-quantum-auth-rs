@@ -523,6 +523,7 @@ async fn remove(store: &D1Store, row: &str) -> Check<String> {
 }
 
 /// Runs the operation of the request `number`. Gives the number, then the result of each call.
+#[allow(clippy::too_many_lines)] // It is a table of operations.
 pub(crate) async fn call(db: D1Database, operation: &str, number: &str) -> Check<String> {
     let store = D1Store::new(db);
     let number: u8 = number.parse().map_err(text)?;
@@ -839,7 +840,7 @@ pub(crate) async fn oap_7_each_scope_is_in_the_deleted_consent_or_in_the_new_con
     let is_old = new.as_ref().map(|new| new.id) == Some(consent_id(1)?);
     equal(&is_old, &false)?;
     let expected: Vec<_> = after.iter().map(|n| scope(n - 10)).collect();
-    equal(&new.map(|new| new.scopes).unwrap_or_default(), &expected)?;
+    equal(&new.map_or_else(Vec::new, |new| new.scopes), &expected)?;
     let old = [0, 2, 4, 6].into_iter();
     let old = old.filter(|number| !after.contains(&(10 + number)));
     let mut expected: Vec<_> = old.map(scope).collect();
