@@ -25,13 +25,13 @@ impl ListStore for SqliteStore {
             // One statement with no guard is atomic. Thus a read does not take the write lock.
             if let [Step::Write(_) | Step::Read(_)] = steps.as_slice() {
                 let mut connection = self.pool.acquire().await.map_err(failed)?;
-                return run_steps(&mut connection, steps).await;
+                return run_steps(&mut connection, steps).await?.map_err(Err);
             }
             let mut transaction = self.begin().await.map_err(failed)?;
             // A false guard and an error drop the transaction. Then no row changes.
             let results = run_steps(&mut transaction, steps).await?;
             transaction.commit().await.map_err(failed)?;
-            Ok(results)
+            results.map_err(Err)
         })
     }
 }
@@ -55,12 +55,16 @@ fn failed<T>(error: sqlx::Error) -> Result<T, StoreError> {
     Err(store_error(&error))
 }
 
-/// Runs the steps and stops at the first guard that is false.
+/// Runs the steps and stops at the first guard that is false, or at an error of the database.
+///
+/// A row that pqauth cannot read does not stop the steps. Its error is the inner result. Thus the
+/// caller can commit the writes before it gives the error (STO-3).
 async fn run_steps<T>(
     connection: &mut SqliteConnection,
     steps: Vec<Step<T>>,
-) -> Result<Results, Result<T, StoreError>> {
+) -> Result<Result<Results, StoreError>, Result<T, StoreError>> {
     let mut results = Results::default();
+    let mut invalid = None;
     for step in steps {
         let mut rows = Vec::new();
         match step {
@@ -83,13 +87,18 @@ async fn run_steps<T>(
             Step::Read(statement) => {
                 let query = query(statement).fetch_all(&mut *connection);
                 for row in query.await.map_err(failed)? {
-                    rows.push(columns(&row).map_err(Err)?);
+                    match columns(&row) {
+                        Ok(row) => rows.push(row),
+                        Err(error) => {
+                            invalid.get_or_insert(error);
+                        }
+                    }
                 }
             }
         }
         results.add(rows);
     }
-    Ok(results)
+    Ok(invalid.map_or(Ok(results), Err))
 }
 
 pub(crate) fn query(statement: Statement) -> Query<'static, Sqlite, SqliteArguments> {
