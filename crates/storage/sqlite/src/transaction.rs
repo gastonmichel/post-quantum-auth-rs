@@ -42,8 +42,6 @@ pub(crate) async fn deny_user_sign_ins<'c>(
     Ok(())
 }
 
-}
-
 /// Deletes each session of `user` but `except` (SES-6, STO-14). Gives the identifier of each
 /// deleted session.
 pub(crate) async fn delete_user_sessions<'c>(

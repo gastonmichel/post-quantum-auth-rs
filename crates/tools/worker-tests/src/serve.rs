@@ -14,8 +14,8 @@ use crate::check::Check;
 use crate::database::{clean, message};
 use crate::{
     api_keys, applied, batches, counter_cases, credential_cases, credential_races, facts,
-    kernel_cases, kernel_races, lists, oauth_client, oauth_provider, passwordless, races, service, tokens,
-    two_factor,
+    kernel_cases, kernel_races, lists, oauth_client, oauth_provider, passwordless, races, service,
+    tokens, two_factor,
 };
 
 /// What each test gets.
