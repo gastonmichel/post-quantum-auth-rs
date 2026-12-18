@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Gives a row if a user who is not deleted still has the name, the address and the time of the\n-- verification that the feature read (ADM-1, ADM-4, STO-3, STO-19). It is a guard. Each of the\n-- three values can be NULL.\n-- Parameters: ? the user, ? the address or NULL, ? the time of the verification or NULL, ? the\n-- name or NULL.\nSELECT u.id\nFROM pqauth_users AS u\nWHERE u.id = ?\n    AND u.email IS ?\n    AND u.email_verified_at IS ?\n    AND u.name IS ?\n    AND EXISTS (\n        SELECT 1 FROM pqauth_principals AS pr\n        WHERE pr.id = u.id AND pr.deleted_at IS NULL\n    )\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2e964eeaab0b1ceebea633627fe2af928d6200f83b31d670fca111907bcbaf30"
+}

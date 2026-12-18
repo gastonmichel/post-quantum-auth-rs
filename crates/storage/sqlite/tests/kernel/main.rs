@@ -10,6 +10,10 @@
 
 #[cfg(feature = "admin")]
 mod admin_conformance;
+#[cfg(feature = "admin")]
+mod admin_races;
+#[cfg(feature = "api-keys")]
+mod api_keys;
 // The conformance suite runs the cases of `CredentialStore` only with the credentials
 // feature on. The scenarios also run only with the feature (STO-2).
 mod conformance;
@@ -39,5 +43,7 @@ mod races;
 #[cfg(feature = "credentials")]
 mod scenarios;
 mod support;
+#[cfg(feature = "tokens")]
+mod tokens;
 #[cfg(feature = "two-factor")]
 mod two_factor;

@@ -91,6 +91,17 @@ pub async fn race<T: Send + 'static, F: Future<Output = T> + Send + 'static>(
     found
 }
 
+/// Gives the number of the one call that gave `Ok(true)`. Each other call must give `Ok(false)`.
+#[cfg(any(feature = "api-keys", feature = "tokens"))]
+pub fn winner(found: &[Result<bool, StoreError>]) -> u8 {
+    let won = found.iter().position(|result| *result == Ok(true));
+    let won = won.unwrap_or_else(|| panic!("no call won: {found:?}"));
+    let mut expected = vec![Ok(false); usize::from(CALLS)];
+    expected[won] = Ok(true);
+    assert_eq!(found, expected);
+    u8::try_from(won).unwrap()
+}
+
 #[test]
 fn arc_6_one_of_the_claims_at_the_same_time_wins() {
     given("claims", |store| async move {
