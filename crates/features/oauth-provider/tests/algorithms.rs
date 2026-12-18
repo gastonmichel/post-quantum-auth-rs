@@ -13,10 +13,14 @@ use pqauth_codec::base64url;
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
 use pqauth_http::Buffered;
 use pqauth_oauth_provider::OAuthProviderConfig;
+use pqauth_oauth_provider::store::{
+    ClientAuthMethod, ConsentPolicy, Grants, OAuthProviderStore as _, StoredClient, SubjectType,
+};
+use pqauth_testkit::{MemoryStore, StoreSnapshot, changed_tables, now_or_never};
 use serde_json::{Value, json};
 use world::flow::{API, Client, Params};
 use world::tokens::*;
-use world::{CLIENTS, World, public, with};
+use world::{CLIENTS, World, confidential, public, with};
 
 const ALGORITHM: &str = "ML-DSA-65";
 const METHODS: [&str; 3] = ["client_secret_basic", "client_secret_post", "none"];
@@ -219,5 +223,84 @@ fn oap_4_the_store_has_only_the_digest_of_a_client_secret() {
         let parsed = SecretToken::parse(TokenKind::OAuthClientSecret, secret).unwrap();
         let digest = format!("{:?}", token::digest(&parsed).as_bytes());
         assert_eq!(stored.contains(&digest), is_stored);
+    }
+}
+
+/// Makes sure that the request since `start` did one write, and that this write stored only
+/// `client` and the digest of `secret`.
+///
+/// The test makes the expected row in a new store from the values of the request and from the
+/// digest. Thus each other value makes the test fail: a copy of the secret, a sealed copy, or a
+/// value of the earlier secret.
+fn assert_one_write(world: &World, start: &StoreSnapshot, client: &StoredClient, secret: &str) {
+    let writes = world.racing.take_recorded();
+    let [(before, after)] = &writes[..] else {
+        panic!("the request did {} writes", writes.len());
+    };
+    assert_eq!(changed_tables(start, before), [""; 0]);
+    assert_eq!(changed_tables(before, after), ["oauth_clients"]);
+    assert_eq!(
+        changed_tables(after, &world.ports.store.snapshot()),
+        [""; 0]
+    );
+
+    let secret = SecretToken::parse(TokenKind::OAuthClientSecret, secret).unwrap();
+    let expected = MemoryStore::new();
+    let digest = token::digest(&secret);
+    let created = expected.create_client(client, Some(&digest));
+    assert_eq!(now_or_never(created), Some(Ok(true)));
+    assert!(
+        after["oauth_clients"] == expected.snapshot()["oauth_clients"],
+        "the row has a value that is not from the request and not the digest"
+    );
+}
+
+#[test]
+fn oap_4_each_write_of_a_client_has_only_the_digest_of_the_secret() {
+    for (method, auth_method) in [
+        ("client_secret_basic", ClientAuthMethod::SecretBasic),
+        ("client_secret_post", ClientAuthMethod::SecretPost),
+    ] {
+        let world = World::new();
+        let admin = world.administrator(1, &["admin"]);
+        world.racing.record_writes();
+
+        let start = world.ports.store.snapshot();
+        let body = with(confidential(), "token_endpoint_auth_method", json!(method));
+        let (path, created) = admin.client(&world, &body);
+        let mut client = StoredClient {
+            id: created["client"]["client_id"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap(),
+            name: String::from("Web"),
+            auth_method,
+            grants: Grants {
+                authorization_code: true,
+                refresh_token: true,
+                client_credentials: true,
+            },
+            consent_policy: ConsentPolicy::Required,
+            subject_type: SubjectType::Public,
+            token_format: None,
+            token_lifetime: None,
+            redirect_uris: vec![String::from("https://app.example.com/callback")],
+            post_logout_redirect_uris: Vec::new(),
+            scopes: Vec::new(),
+            resources: Vec::new(),
+            created_at: world.at(0),
+            updated_at: world.at(0),
+        };
+        let old = created["client_secret"].as_str().unwrap();
+        assert_one_write(&world, &start, &client, old);
+
+        world.advance(60);
+        let start = world.ports.store.snapshot();
+        let rotated = admin.post(&world, &format!("{path}/rotate-secret"), &json!({}));
+        let new = rotated.body["client_secret"].as_str().unwrap();
+        assert_ne!(new, old);
+        client.updated_at = world.at(0);
+        assert_one_write(&world, &start, &client, new);
     }
 }

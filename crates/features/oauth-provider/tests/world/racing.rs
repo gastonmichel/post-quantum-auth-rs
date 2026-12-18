@@ -12,13 +12,15 @@ use pqauth_oauth_provider::store::{
     StoredClient, StoredConsent, StoredGrant, StoredRefreshToken, StoredResource, UserProfile,
     Written,
 };
-use pqauth_testkit::MemoryStore;
+use pqauth_testkit::{MemoryStore, StoreSnapshot};
 use pqauth_types::{
     ChallengeId, OAuthClientId, OAuthConsentId, OAuthGrantId, OAuthResourceId, SessionId,
     Timestamp, UserId,
 };
 
 type Change = Box<dyn FnMut(&MemoryStore) + Send>;
+/// The state of the store immediately before a write and immediately after it.
+pub type Recorded = (StoreSnapshot, StoreSnapshot);
 type Stored<'a, T> = BoxFuture<'a, Result<T, StoreError>>;
 
 #[derive(Clone)]
@@ -28,6 +30,8 @@ pub struct Racing {
     writes: Arc<Mutex<usize>>,
     failed: Arc<Mutex<bool>>,
     no_reads: Arc<Mutex<bool>>,
+    /// The state at each write, after the call of [`Racing::record_writes`].
+    recorded: Arc<Mutex<Option<Vec<Recorded>>>>,
 }
 
 impl Racing {
@@ -38,6 +42,7 @@ impl Racing {
             writes: Arc::default(),
             failed: Arc::default(),
             no_reads: Arc::default(),
+            recorded: Arc::default(),
         }
     }
 
@@ -56,6 +61,17 @@ impl Racing {
         *self.no_reads.lock().unwrap() = true;
     }
 
+    /// Starts to record the state of the store at each write.
+    pub fn record_writes(&self) {
+        *self.recorded.lock().unwrap() = Some(Vec::new());
+    }
+
+    /// Gives the state at each write after the last call, and continues to record.
+    pub fn take_recorded(&self) -> Vec<Recorded> {
+        let mut recorded = self.recorded.lock().unwrap();
+        std::mem::take(recorded.as_mut().expect("the test records the writes"))
+    }
+
     /// Gives the count of the writes.
     pub fn writes(&self) -> usize {
         *self.writes.lock().unwrap()
@@ -72,7 +88,15 @@ impl Racing {
         if *self.failed.lock().unwrap() {
             return Box::pin(async { Err(StoreError::Unavailable) });
         }
-        write(&self.store)
+        let mut recorded = self.recorded.lock().unwrap();
+        let Some(recorded) = recorded.as_mut() else {
+            return write(&self.store);
+        };
+        // The store in memory writes before it gives the future.
+        let before = self.store.snapshot();
+        let written = write(&self.store);
+        recorded.push((before, self.store.snapshot()));
+        written
     }
 }
 
