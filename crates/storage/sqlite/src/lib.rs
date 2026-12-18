@@ -131,10 +131,6 @@ mod store;
 #[doc(hidden)]
 #[allow(missing_docs, clippy::missing_errors_doc)]
 pub mod tokens;
-// Each feature uses only a part of this module.
-#[cfg(not(target_arch = "wasm32"))]
-#[allow(dead_code)]
-mod transaction;
 #[cfg(feature = "two-factor")]
 #[doc(hidden)]
 #[allow(missing_docs, clippy::missing_errors_doc)]
