@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Gives a row if a user is not deleted and has a given count of global roles (ADM-1, STO-3,\n-- STO-19). Each list of an administrator has it as a guard for the user and for the administrator.\n-- The guard global_role_exists.sql then finds each role of the read. Thus the user has exactly\n-- these roles.\n-- Parameters: ? the user, ? the count.\nSELECT 1 AS \"active!: i64\"\nFROM pqauth_users AS u\nJOIN pqauth_principals AS pr ON pr.id = u.id\nWHERE u.id = ?\n    AND pr.deleted_at IS NULL\n    AND (SELECT count(*) FROM pqauth_global_roles AS r WHERE r.user_id = u.id) = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "active!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3eec729389f9a180c463cedb472595f8681a174df4ce5c6e9d0744054103f22a"
+}

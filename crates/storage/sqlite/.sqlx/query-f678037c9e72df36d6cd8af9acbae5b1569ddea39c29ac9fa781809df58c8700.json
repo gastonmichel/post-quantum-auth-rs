@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Gives a row if a user has a global role (ADM-1, STO-3). It is a guard, one time for each role\n-- that the feature read. The guard user_role_count_is.sql examines that the user is not deleted.\n-- Parameters: ? the user, ? the role.\nSELECT role FROM pqauth_global_roles WHERE user_id = ? AND role = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "role",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_global_roles",
+            "name": "role"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f678037c9e72df36d6cd8af9acbae5b1569ddea39c29ac9fa781809df58c8700"
+}

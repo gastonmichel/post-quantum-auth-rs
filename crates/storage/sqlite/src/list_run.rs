@@ -9,7 +9,7 @@ use sqlx::{
 };
 
 use crate::error::store_error;
-use crate::list::{Columns, List, ListStore, Results, Row, Statement, Step, Value};
+use crate::list::{Columns, List, ListStore, Results, Statement, Step, Value};
 use crate::store::SqliteStore;
 
 impl ListStore for SqliteStore {
@@ -36,20 +36,6 @@ impl ListStore for SqliteStore {
     }
 }
 
-/// Runs a list in the open transaction of a function that is not a list at this time (STO-3).
-///
-/// If a guard is false, the caller must not commit the transaction.
-pub(crate) async fn run_on<T>(
-    connection: &mut SqliteConnection,
-    list: List<T>,
-    done: impl FnOnce(Results) -> Result<T, StoreError>,
-) -> Result<T, StoreError> {
-    match run_steps(connection, list.into_steps()).await {
-        Ok(results) => done(results),
-        Err(otherwise) => otherwise,
-    }
-}
-
 /// Runs one write in the open transaction of a function that is not a list at this time
 /// (STO-3). Gives the count of the rows that it changed.
 pub(crate) async fn execute<'c>(
@@ -58,16 +44,6 @@ pub(crate) async fn execute<'c>(
 ) -> Result<u64, StoreError> {
     let result = query(statement).execute(executor).await;
     Ok(result.map_err(|e| store_error(&e))?.rows_affected())
-}
-
-/// Runs one statement that gives rows, as [`execute`].
-pub(crate) async fn fetch_all<'c, R: Row>(
-    executor: impl SqliteExecutor<'c>,
-    statement: crate::list::Query<R>,
-) -> Result<Vec<R>, StoreError> {
-    let rows = query(statement.into_statement()).fetch_all(executor).await;
-    let rows = rows.map_err(|e| store_error(&e))?;
-    rows.iter().map(|row| R::read(columns(row)?)).collect()
 }
 
 /// Gives the error of the database as the result of the function.
