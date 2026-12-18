@@ -2,7 +2,7 @@
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore};
 use pqauth_core::maintenance::MaintenanceStore as _;
-use pqauth_core::session::SessionStore as _;
+use pqauth_core::session::{Session, SessionStore as _};
 use pqauth_core::store::StoreError;
 use pqauth_core::user::{TableRows, UserStore as _};
 use pqauth_oauth_provider::store::{
@@ -13,8 +13,8 @@ use pqauth_types::{OAuthConsentId, OAuthResourceId, PrincipalId, SessionId, User
 
 use super::ConformanceStore;
 use super::fixtures::{
-    assert_same_challenge, at, challenge, challenge_id, digest, given_session, given_user,
-    session_id, user_id,
+    assert_same_challenge, at, challenge, challenge_id, digest, given_session, given_user, rows,
+    session, session_id, user_id,
 };
 use super::join::join_all;
 use super::oauth_provider::{client, given_client, given_resource, resource_id, texts};
@@ -881,6 +881,102 @@ pub async fn sto_14_delete_consent_keeps_the_challenge_of_a_code_whose_session_e
         let claimed = store.claim_challenge(approving.challenge.id, at(61)).await;
         assert_eq!(claimed, Ok(stays), "{}", approving.request);
     }
+}
+
+/// STO-19, OAP-7: a deleted user has no consent that a call can delete. The consent comes back
+/// with the user.
+pub async fn sto_19_delete_consent_finds_no_consent_of_a_deleted_user<S: ConformanceStore>(case: S)
+where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let client = given_client(store, 1, &[]).await;
+    let user = given_user(store, 1).await;
+    let session = given_session(store, 1, user.id).await.id;
+    given_request(store, 1, &client, None).await;
+    let approving = Approving::new(1, &client, user.id, session);
+    assert_eq!(approving.send(store).await, DONE);
+    let consent = consent_of(store, user.id, &client, None).await;
+    case.mark_user_deleted(user.id, at(61)).await;
+    let removed = store.delete_consent(user.id, consent_id(1)).await;
+    assert_eq!(removed, Ok(None));
+    assert_eq!(store.restore_user(user.id).await, Ok(true));
+    assert_eq!(consent_of(store, user.id, &client, None).await, consent);
+    assert!(consent.is_some() && approving.has_code(store).await);
+}
+
+/// OAP-7: each user, client and resource has its own consent. The examination and the write of one
+/// consent do not use the scopes of the others.
+pub async fn oap_7_approve_request_uses_only_the_consent_of_its_user_client_and_resource<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let resource = given_resource(store, 1).await;
+    let first = given_client(store, 1, &[1]).await;
+    let second = given_client(store, 2, &[1]).await;
+    let ada = given_user(store, 1).await.id;
+    let bob = given_user(store, 2).await.id;
+    let session_a = given_session(store, 1, ada).await.id;
+    let session_b = given_session(store, 2, bob).await.id;
+    for n in 1..=9 {
+        given_request(store, n, &first, None).await;
+    }
+    for approving in [
+        Approving::new(1, &first, ada, session_a).scopes(&["own"]),
+        Approving::new(2, &first, bob, session_b).scopes(&["of a user"]),
+        Approving::new(3, &second, ada, session_a).scopes(&["of a client"]),
+        Approving::new(4, &first, ada, session_a)
+            .scopes(&["of a resource"])
+            .resource(&resource),
+    ] {
+        assert_eq!(approving.send(store).await, DONE);
+    }
+    for (n, scope) in [(5, "of a user"), (6, "of a client"), (7, "of a resource")] {
+        let examine = Approving::new(n, &first, ada, session_a)
+            .scopes(&[scope])
+            .consent(ConsentStep::Examine);
+        assert_eq!(examine.send(store).await, STALE, "{scope}");
+    }
+    let write = Approving::new(8, &first, ada, session_a).scopes(&["new"]);
+    assert_eq!(write.at(70).send(store).await, DONE);
+    for (user, client, resource, scopes, updated) in [
+        (ada, &first, None, &["new", "own"][..], 70),
+        (bob, &first, None, &["of a user"], 60),
+        (ada, &second, None, &["of a client"], 60),
+        (ada, &first, Some(resource.id), &["of a resource"], 60),
+    ] {
+        let found = consent_of(store, user, client, resource).await.unwrap();
+        assert_eq!(found.scopes, texts(scopes));
+        assert_eq!(found.updated_at, at(updated), "{scopes:?}");
+    }
+}
+
+/// OAP-7, SES-2: the batch examines the two limits of the session.
+pub async fn oap_7_approve_request_gives_no_code_at_the_absolute_limit_of_the_session<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let client = given_client(store, 1, &[]).await;
+    let user = given_user(store, 1).await.id;
+    let session = Session {
+        absolute_expires_at: at(100),
+        ..session(1, user)
+    };
+    let id = session.id;
+    let written = store.create_session(&rows(session, 1, Vec::new())).await;
+    assert_eq!(written, Ok(()));
+    given_request(store, 1, &client, None).await;
+    let approving = Approving::new(1, &client, user, id);
+    assert_eq!(approving.at(100).send(store).await, GONE);
+    assert!(is_open(store, 1).await);
 }
 
 /// OAP-7: a code with no scope also needs a consent with the step `Examine`. A decision with no
