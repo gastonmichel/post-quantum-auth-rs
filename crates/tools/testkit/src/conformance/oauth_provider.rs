@@ -439,6 +439,9 @@ where
     assert_eq!(store.list_clients(None, 9).await, Ok(vec![stored]));
 }
 
+/// The name of a change of a read value, and the change.
+type Edit<'a, T> = (&'a str, &'a dyn Fn(&mut T));
+
 /// OAP-11: the batch compares each column and each entry of each list. It also compares the
 /// sequence of the entries, because a store gives each list in its sequence.
 pub async fn oap_11_update_client_compares_each_column_and_each_entry<S: ConformanceStore>(case: S)
@@ -461,10 +464,10 @@ where
         ..stored.clone()
     };
     let added = || String::from("https://z.example.com");
-    let edits: [(&str, &dyn Fn(&mut StoredClient)); 17] = [
+    let edits: [Edit<'_, StoredClient>; 17] = [
         ("code", &|seen| seen.grants.authorization_code = false),
         ("credentials", &|seen| {
-            seen.grants.client_credentials = false
+            seen.grants.client_credentials = false;
         }),
         ("subject type", &|seen| {
             seen.subject_type = SubjectType::Public;
@@ -868,7 +871,7 @@ pub async fn oap_11_update_resource_compares_each_column_and_each_scope<S: Confo
         updated_at: at(50),
         ..stored.clone()
     };
-    let edits: [(&str, &dyn Fn(&mut StoredResource)); 6] = [
+    let edits: [Edit<'_, StoredResource>; 6] = [
         ("identifier", &|seen| seen.identifier.push('x')),
         ("no lifetime", &|seen| seen.token_lifetime = None),
         ("creation", &|seen| seen.created_at = at(40)),

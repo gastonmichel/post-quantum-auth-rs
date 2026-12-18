@@ -469,7 +469,9 @@ pub async fn list_consents(
         for row in results.all(&rows)? {
             let key: OAuthConsentId = id(&row.id)?;
             match found.last_mut() {
-                Some(last) if last.consent.id == key => last.consent.scopes.extend(row.scope),
+                Some(previous) if previous.consent.id == key => {
+                    previous.consent.scopes.extend(row.scope);
+                }
                 _ => found.push(ListedConsent {
                     consent: consent_from_row!(row),
                     client_name: row.client_name,
