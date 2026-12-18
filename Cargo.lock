@@ -1962,6 +1962,7 @@ dependencies = [
 name = "pqauth-worker-tests"
 version = "0.0.0"
 dependencies = [
+ "pqauth-admin",
  "pqauth-api-keys",
  "pqauth-core",
  "pqauth-credentials",

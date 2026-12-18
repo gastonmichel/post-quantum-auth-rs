@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Gives a row if a user has no ban in effect (ADM-1, ADM-2, STO-3). It is the guard for the\n-- administrator of a change.\n-- Parameters: ? the user, ? the time now.\nSELECT 1 AS \"absent!: i64\"\nWHERE NOT EXISTS (\n    SELECT 1 FROM pqauth_bans\n    WHERE user_id = ? AND (expires_at IS NULL OR expires_at > ?)\n)\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "absent!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c8e9e132fc4de7aecf935fcc02dc700c2d80448c4399fb6708c67601b963816f"
+}

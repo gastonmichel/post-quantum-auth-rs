@@ -13,7 +13,7 @@ use crate::access::{BINDING, HEADER, permitted};
 use crate::check::Check;
 use crate::database::{clean, message};
 use crate::{
-    api_keys, applied, batches, counter_cases, credential_cases, credential_races, facts,
+    admin, api_keys, applied, batches, counter_cases, credential_cases, credential_races, facts,
     kernel_cases, kernel_races, lists, oauth_client, passwordless, races, service, tokens,
     two_factor,
 };
@@ -506,6 +506,50 @@ const TESTS: &[(&str, Run)] = tests! {
         ses_5_a_completion_that_loses_to_a_rotation_at_the_same_time_keeps_the_link,
         tfa_6_the_last_wrong_answer_ends_the_sign_in_codes_at_the_same_time,
     }
+    admin {
+        qa_3_d1_runs_each_case_of_the_admin_suite,
+        adm_1_set_global_roles_replaces_the_roles,
+        adm_1_a_deleted_user_has_no_global_role,
+        adm_1_a_change_with_roles_that_changed_after_the_read_writes_nothing,
+        adm_1_a_change_of_a_deleted_user_or_by_a_deleted_administrator_writes_nothing,
+        adm_1_a_change_by_a_banned_administrator_writes_nothing,
+        adm_1_adm_4_a_change_of_a_user_who_changed_after_the_read_writes_nothing,
+        adm_1_two_role_changes_at_the_same_time_write_one_time,
+        adm_1_find_any_user_gives_the_roles_the_ban_and_the_time_of_the_deletion,
+        adm_1_the_list_gives_the_pages_in_sequence_and_only_the_users_who_are_not_deleted,
+        adm_1_the_pages_of_the_list_have_the_filter,
+        adm_1_each_filter_of_the_list_is_also_a_filter_of_the_count,
+        adm_1_the_filter_for_the_address_has_no_special_character,
+        adm_1_update_user_changes_only_the_given_fields,
+        adm_1_update_user_with_an_address_has_the_effects_of_set_user_email,
+        adm_1_update_user_refuses_the_address_of_a_different_user,
+        adm_2_ban_user_deletes_the_sessions_and_ends_the_open_sign_ins,
+        adm_2_a_second_ban_replaces_the_first_ban,
+        adm_2_a_ban_stops_at_its_end_time,
+        adm_2_unban_user_deletes_only_a_ban_in_effect,
+        sto_14_the_purge_of_an_administrator_keeps_the_ban,
+        sto_14_the_purge_of_a_user_deletes_the_roles_and_the_ban,
+        sto_19_count_purge_counts_the_roles_and_the_ban,
+        adm_4_find_user_id_by_email_gives_only_an_active_user,
+        adm_4_find_deleted_user_id_by_email_gives_only_a_deleted_user,
+        adm_4_create_account_writes_the_user_the_roles_and_the_link,
+        adm_4_a_create_account_that_fails_writes_nothing,
+        adm_4_create_account_by_an_administrator_who_changed_writes_nothing,
+        adm_4_two_create_accounts_at_the_same_time_write_one_user,
+        adm_1_a_change_with_different_roles_of_the_same_count_or_in_a_different_sequence_is_stale,
+        adm_1_a_change_with_the_row_of_a_deleted_or_unknown_user_is_stale,
+        adm_1_one_of_the_role_changes_at_the_same_time_writes_its_roles,
+        adm_1_one_of_the_changes_of_one_row_at_the_same_time_is_written,
+        adm_1_one_of_the_users_gets_an_address_at_the_same_time,
+        adm_1_one_of_two_administrators_who_remove_the_roles_of_each_other_stays,
+        adm_2_one_of_two_administrators_who_ban_each_other_stays,
+        adm_2_one_of_the_bans_at_the_same_time_gives_the_deleted_sessions,
+        adm_2_one_of_the_ends_of_a_ban_at_the_same_time_deletes_it,
+        adm_4_one_of_the_accounts_with_one_address_at_the_same_time_is_written,
+        adm_1_no_account_is_written_after_the_end_of_the_roles_at_the_same_time,
+        adm_1_no_account_is_written_after_the_ban_of_its_administrator_at_the_same_time,
+        sto_19_no_account_is_written_after_the_deletion_of_its_administrator_at_the_same_time,
+    }
     service {
         qa_16_the_worker_refuses_a_request_without_the_secret,
         qa_16_the_worker_removes_each_table_between_two_tests,
@@ -559,6 +603,9 @@ async fn fetch(request: Request, env: Env, _: worker::Context) -> Result<Respons
         },
         ["clean"] => clean(&env.d1(SHARED)?).await.map(|()| "ok".to_owned()),
         ["call", index, "use_code", _] => two_factor::use_code(database(&env, index)?).await,
+        ["call", index, operation, number] if operation.starts_with(admin::PREFIX) => {
+            admin::call(database(&env, index)?, operation, number).await
+        }
         ["call", index, operation, number] if operation.starts_with(kernel_races::PREFIX) => {
             kernel_races::call(database(&env, index)?, operation, number).await
         }
