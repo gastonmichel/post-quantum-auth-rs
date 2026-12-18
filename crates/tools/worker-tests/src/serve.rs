@@ -13,8 +13,9 @@ use crate::access::{BINDING, HEADER, permitted};
 use crate::check::Check;
 use crate::database::{clean, message};
 use crate::{
-    applied, batches, counter_cases, credential_cases, credential_races, facts, kernel_cases,
-    kernel_races, lists, oauth_client, passwordless, races, service, two_factor,
+    api_keys, applied, batches, counter_cases, credential_cases, credential_races, facts,
+    kernel_cases, kernel_races, lists, oauth_client, passwordless, races, service, tokens,
+    two_factor,
 };
 
 /// What each test gets.
@@ -339,6 +340,66 @@ const TESTS: &[(&str, Run)] = tests! {
         tfa_3_concurrent_imports_give_one_success,
         tfa_4_one_of_two_uses_of_a_code_at_the_same_time_gets_it,
     }
+    tokens {
+        qa_3_d1_runs_each_case_of_the_tokens_suite,
+        cry_4_insert_active_signing_key_then_list_gives_the_same_row,
+        cry_13_an_external_key_reads_back_with_no_seed,
+        cry_4_only_one_key_can_be_active,
+        tok_2_insert_published_signing_key_needs_the_expected_active_key,
+        tok_2_activate_signing_key_changes_the_two_keys_in_one_batch,
+        tok_2_activate_signing_key_with_no_active_key_makes_the_published_key_active,
+        tok_2_revoke_signing_key_retires_a_key_in_each_state_one_time,
+        cry_4_retire_signing_keys_retires_only_the_keys_past_their_time,
+        cry_3_reseal_signing_key_needs_the_expected_key_version,
+        cry_3_count_signing_keys_with_key_version_counts_the_seeds_of_the_version,
+        tok_2_concurrent_first_keys_leave_one_active_key,
+        tok_2_concurrent_rotations_leave_one_published_key,
+        tok_2_concurrent_activations_give_one_success,
+        tok_2_an_activation_and_a_revocation_at_the_same_time_leave_no_revoked_key,
+        cry_4_one_of_the_first_keys_at_the_same_time_is_written,
+        tok_2_one_of_the_servers_that_rotate_at_the_same_time_makes_the_next_key,
+        tok_2_one_of_the_activations_at_the_same_time_writes_its_times,
+        tok_2_activations_and_a_revocation_at_the_same_time_give_the_correct_answers,
+        tok_2_one_of_the_revocations_at_the_same_time_writes_its_time,
+        cry_3_one_of_the_new_seals_at_the_same_time_is_written,
+        cry_4_one_of_the_cleanups_at_the_same_time_counts_the_key,
+    }
+    api_keys {
+        qa_3_d1_runs_each_case_of_the_api_keys_suite,
+        aky_1_create_api_key_then_each_find_gives_the_same_key,
+        sto_18_a_key_with_null_columns_reads_back_with_none,
+        aky_1_create_api_key_refuses_a_duplicate_and_writes_nothing,
+        aky_1_create_api_key_stops_at_the_maximum_count_of_the_owner,
+        aky_1_concurrent_creations_do_not_pass_the_maximum_count,
+        sto_19_create_api_key_refuses_a_deleted_and_an_unknown_owner,
+        aky_3_find_key_owner_gives_the_kind_of_a_live_principal,
+        aky_3_a_principal_that_is_not_a_user_can_own_a_key,
+        sto_19_no_function_gives_a_key_of_a_deleted_owner,
+        sto_19_claim_expiry_notice_refuses_a_key_of_a_deleted_owner,
+        aky_1_list_api_keys_gives_the_keys_of_the_owner_from_the_oldest,
+        aky_1_touch_api_key_writes_only_when_the_last_use_is_old,
+        aky_1_update_api_key_writes_only_the_given_fields,
+        aky_1_update_api_key_refuses_an_expired_key_and_a_different_owner,
+        aky_1_delete_api_key_deletes_the_key_of_the_owner_one_time,
+        aky_1_count_active_api_keys_has_no_expired_key,
+        aky_1_list_expiring_api_keys_gives_the_keys_that_must_get_a_notice,
+        aky_1_list_expiring_api_keys_gives_batches_in_sequence,
+        arc_6_exactly_one_of_n_concurrent_claims_of_a_notice_wins,
+        aky_1_a_new_expiry_time_clears_the_mark_of_the_notice,
+        sto_9_delete_expired_api_keys_deletes_the_old_keys_in_batches,
+        sto_14_deleting_the_owner_deletes_the_keys,
+        aky_3_deleting_the_creator_keeps_the_key_of_a_different_owner,
+        sto_19_count_purge_counts_the_api_keys_and_their_scopes,
+        aky_1_creations_at_the_same_time_stop_at_the_maximum_count,
+        sto_19_creations_and_the_deletion_of_the_owner_give_the_correct_answers,
+        aky_1_one_of_the_changes_that_end_the_key_at_the_same_time_is_written,
+        aky_1_changes_of_the_scopes_at_the_same_time_leave_the_scopes_of_one_change,
+        aky_1_changes_and_a_deletion_of_a_key_at_the_same_time_leave_no_row,
+        aky_1_one_of_the_deletions_at_the_same_time_deletes_the_key,
+        aky_1_one_of_the_uses_at_the_same_time_writes_the_last_use,
+        arc_6_one_of_the_claims_of_a_notice_at_the_same_time_wins,
+        sto_9_the_cleanups_at_the_same_time_count_each_expired_key_one_time,
+    }
     oauth_client {
         qa_3_d1_runs_each_case_of_the_oauth_client_suite,
         oac_1_create_flow_then_find_flow_gives_both_rows,
@@ -500,6 +561,12 @@ async fn fetch(request: Request, env: Env, _: worker::Context) -> Result<Respons
         ["call", index, "use_code", _] => two_factor::use_code(database(&env, index)?).await,
         ["call", index, operation, number] if operation.starts_with(kernel_races::PREFIX) => {
             kernel_races::call(database(&env, index)?, operation, number).await
+        }
+        ["call", index, operation, number] if operation.starts_with(tokens::PREFIX) => {
+            tokens::call(database(&env, index)?, operation, number).await
+        }
+        ["call", index, operation, number] if operation.starts_with(api_keys::PREFIX) => {
+            api_keys::call(database(&env, index)?, operation, number).await
         }
         ["call", index, operation, number] if operation.starts_with(credential_races::PREFIX) => {
             credential_races::call(database(&env, index)?, operation, number).await

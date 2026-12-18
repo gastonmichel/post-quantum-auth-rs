@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Gives a row if the principal exists and is not deleted (AKY-1, STO-19). It is the first guard\n-- of create_api_key.\n-- Parameters: ? the principal.\nSELECT id FROM pqauth_principals WHERE id = ? AND deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_principals",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "442ff6af1060ad697b0a1a671bfda4c69e2bbbbff0ca0aca13364994944566f5"
+}

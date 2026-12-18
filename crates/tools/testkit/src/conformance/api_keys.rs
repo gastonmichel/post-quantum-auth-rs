@@ -21,6 +21,7 @@ pub const API_KEYS_CASES: &[&str] = &[
     "aky_3_find_key_owner_gives_the_kind_of_a_live_principal",
     "aky_3_a_principal_that_is_not_a_user_can_own_a_key",
     "sto_19_no_function_gives_a_key_of_a_deleted_owner",
+    "sto_19_claim_expiry_notice_refuses_a_key_of_a_deleted_owner",
     "aky_1_list_api_keys_gives_the_keys_of_the_owner_from_the_oldest",
     "aky_1_touch_api_key_writes_only_when_the_last_use_is_old",
     "aky_1_update_api_key_writes_only_the_given_fields",
@@ -277,6 +278,43 @@ where
     assert_eq!(store.restore_user(ada.id).await, Ok(true));
     let found = store.find_api_key_by_digest(&digest(1)).await;
     assert_eq!(found, Ok(Some((written, KeyOwner::from(ada.id)))));
+}
+
+/// STO-19, ARC-6: while the owner is deleted, no caller gets the notice, and the store writes no
+/// mark. The owner is a user or an organization. After a restore, a caller gets the notice.
+pub async fn sto_19_claim_expiry_notice_refuses_a_key_of_a_deleted_owner<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: ApiKeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let organization = given_organization(&case, 8).await;
+    let of_organization = StoredApiKey {
+        owner_id: organization.id,
+        ..key(2, ada.id)
+    };
+    given_key(store, 1, &key(1, ada.id)).await;
+    given_key(store, 2, &of_organization).await;
+    let claim = async |n| {
+        let (expires_at, now) = (at(90 * DAY), at(85 * DAY));
+        store.claim_expiry_notice(key_id(n), expires_at, now).await
+    };
+    assert_eq!(store.delete_user(ada.id, at(5)).await, Ok(true));
+    assert_eq!(claim(1).await, Ok(false));
+    // The creator of this key is deleted, but its owner is not deleted.
+    assert_eq!(claim(2).await, Ok(true));
+    assert_eq!(store.restore_user(ada.id).await, Ok(true));
+    assert_eq!(claim(1).await, Ok(true));
+
+    let of_organization = StoredApiKey {
+        id: key_id(3),
+        ..of_organization
+    };
+    given_key(store, 3, &of_organization).await;
+    // The principal of the organization 8 has the identifier of the user 8.
+    case.mark_user_deleted(user_id(8), at(6)).await;
+    assert_eq!(claim(3).await, Ok(false));
 }
 
 /// AKY-1: the list has the keys of one owner, also the expired keys, from the oldest.

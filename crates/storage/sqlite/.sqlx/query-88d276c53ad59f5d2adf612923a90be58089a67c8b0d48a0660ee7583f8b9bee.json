@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the mark of the expiry notice for one expiry time (AKY-1, ARC-6). Only one caller\n-- changes the row. A key of a deleted owner does not change (STO-19).\n-- Parameters: ? the time now, ? the key, ? the expiry time.\nUPDATE pqauth_api_keys\nSET expiry_notice_at = ?\nWHERE id = ? AND expires_at = ? AND expiry_notice_at IS NULL\n    AND owner_id IN (SELECT id FROM pqauth_principals WHERE deleted_at IS NULL)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "88d276c53ad59f5d2adf612923a90be58089a67c8b0d48a0660ee7583f8b9bee"
+}

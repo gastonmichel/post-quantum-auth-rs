@@ -8,12 +8,13 @@
 //! The module `prototype` shows how three batches of the SQLite store can run on D1. It is test
 //! code. The D1 store is `pqauth-store-d1`, and it runs the lists of the SQLite store (STO-3).
 //!
-//! Six modules run the conformance suite on the D1 store: `kernel_cases`, `counter_cases`,
-//! `credential_cases`, `two_factor`, `oauth_client` and `passwordless`. The module `kernel` has
-//! their fixtures. The modules `kernel_races` and `credential_races` have the calls of the functions
-//! at the same time, and the module `lists` has the tests of the lists. The D1 store has the kernel
-//! group, the credentials group, the passwordless group, the two-factor group and the group of the
-//! sign-in with a provider at this time. Issue 209 has the remaining groups.
+//! These modules run the conformance suite on the D1 store: `kernel_cases`, `counter_cases`,
+//! `credential_cases`, `two_factor`, `oauth_client`, `passwordless`, `tokens` and `api_keys`. The
+//! module `kernel` has their fixtures. The modules `kernel_races` and `credential_races` have the
+//! calls of the functions at the same time, and the module `lists` has the tests of the lists. The
+//! D1 store has these groups at this time: the kernel, the credentials, the passwordless group, the
+//! two-factor group, the sign-in with a provider, and the tokens and the API keys. Issue 209 has
+//! the remaining groups.
 //!
 //! A native build has only the lists of the SQL files, the check of the secret and their unit
 //! tests.
@@ -26,6 +27,8 @@ pub mod access;
 pub mod migrations;
 pub mod sql_files;
 
+#[cfg(target_arch = "wasm32")]
+mod api_keys;
 #[cfg(target_arch = "wasm32")]
 mod applied;
 #[cfg(target_arch = "wasm32")]
@@ -66,5 +69,7 @@ mod seed;
 mod serve;
 #[cfg(target_arch = "wasm32")]
 mod service;
+#[cfg(target_arch = "wasm32")]
+mod tokens;
 #[cfg(target_arch = "wasm32")]
 mod two_factor;

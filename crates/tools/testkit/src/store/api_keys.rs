@@ -249,9 +249,11 @@ impl ApiKeyStore for MemoryStore {
         now: Timestamp,
     ) -> BoxFuture<'_, Result<bool, StoreError>> {
         let mut state = self.lock();
-        let row = state.api_keys.get_mut(&id);
-        let row =
-            row.filter(|row| row.notice_at.is_none() && row.key.expires_at == Some(expires_at));
+        let owner = state.api_keys.get(&id).map(|row| row.key.owner_id);
+        let live = owner.is_some_and(|owner| state.key_owner(owner).is_some());
+        let row = state.api_keys.get_mut(&id).filter(|row| {
+            live && row.notice_at.is_none() && row.key.expires_at == Some(expires_at)
+        });
         ready(Ok(row.map(|row| row.notice_at = Some(now)).is_some()))
     }
 
