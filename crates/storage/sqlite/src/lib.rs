@@ -63,8 +63,10 @@
 #[doc(hidden)]
 #[allow(missing_docs, clippy::missing_errors_doc)]
 pub mod admin;
-#[cfg(all(feature = "api-keys", not(target_arch = "wasm32")))]
-mod api_keys;
+#[cfg(feature = "api-keys")]
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod api_keys;
 #[doc(hidden)]
 #[allow(missing_docs, clippy::missing_errors_doc)]
 pub mod challenges;
@@ -117,8 +119,10 @@ mod purge_plan;
 pub mod sessions;
 #[cfg(not(target_arch = "wasm32"))]
 mod store;
-#[cfg(all(feature = "tokens", not(target_arch = "wasm32")))]
-mod tokens;
+#[cfg(feature = "tokens")]
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod tokens;
 // Each feature uses only a part of this module.
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(dead_code)]
