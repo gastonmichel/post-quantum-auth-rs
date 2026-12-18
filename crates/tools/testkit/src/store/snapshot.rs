@@ -21,13 +21,27 @@ use pqauth_two_factor::store::StoredTotp;
 
 use super::{MemoryStore, State};
 
-/// The state of one table, with each value of each row.
+/// The state of one table: the text of each row, with each value.
 ///
 /// The `Debug` form shows only the name of the table.
 #[derive(Clone, PartialEq, Eq)]
 pub struct TableState {
     name: &'static str,
-    text: String,
+    rows: Vec<String>,
+}
+
+impl TableState {
+    /// Gives the count of the rows that are only in `self`, if each row of `before` is also in
+    /// `self` with no change. Gives `None` if a row of `before` changed or is not in `self`.
+    #[must_use]
+    pub fn added_since(&self, before: &Self) -> Option<usize> {
+        let mut rows = self.rows.clone();
+        for row in &before.rows {
+            let index = rows.iter().position(|other| other == row)?;
+            rows.remove(index);
+        }
+        Some(rows.len())
+    }
 }
 
 impl fmt::Debug for TableState {
@@ -57,18 +71,24 @@ const HIDDEN: [&str; 2] = ["REDACTED", ".. }"];
 pub(super) struct Builder(StoreSnapshot);
 
 impl Builder {
-    /// Adds the table `name` with the `Debug` text of `rows`.
+    /// Adds the table `name` with the `Debug` text of each row of `rows`.
     ///
     /// # Panics
     ///
-    /// If the `Debug` text hides a value, or if a table has the name `name`.
-    pub(super) fn table(&mut self, name: &'static str, rows: &dyn fmt::Debug) {
-        let text = format!("{rows:?}");
+    /// If the `Debug` text of a row hides a value, or if a table has the name `name`.
+    pub(super) fn table<I>(&mut self, name: &'static str, rows: I)
+    where
+        I: IntoIterator,
+        I::Item: fmt::Debug,
+    {
+        let rows: Vec<String> = rows.into_iter().map(|row| format!("{row:?}")).collect();
         assert!(
-            !HIDDEN.iter().any(|hidden| text.contains(hidden)),
+            !rows
+                .iter()
+                .any(|row| HIDDEN.iter().any(|hidden| row.contains(hidden))),
             "the Debug form of the table {name} hides a value: add a Reveal to the snapshot"
         );
-        let old = self.0.insert(name, TableState { name, text });
+        let old = self.0.insert(name, TableState { name, rows });
         assert!(old.is_none(), "the snapshot has two tables {name}");
     }
 
@@ -78,8 +98,7 @@ impl Builder {
         name: &'static str,
         rows: &BTreeMap<K, V>,
     ) {
-        let rows: Vec<(&K, String)> = rows.iter().map(|(k, v)| (k, v.reveal())).collect();
-        self.table(name, &rows);
+        self.table(name, rows.iter().map(|(k, v)| (k, v.reveal())));
     }
 }
 
@@ -342,7 +361,7 @@ mod tests {
     use pqauth_tokens::store::{PrivateKey, StoredSigningKey, TokenStore as _};
     use pqauth_types::{ChallengeId, OAuthClientId, Secret, Timestamp};
 
-    use super::{Builder, MemoryStore, StoreSnapshot, changed_tables};
+    use super::{Builder, MemoryStore, StoreSnapshot, TableState, changed_tables};
     use crate::now_or_never;
 
     fn at(seconds: i64) -> Timestamp {
@@ -456,6 +475,36 @@ mod tests {
         assert_eq!(changed, ["oauth_clients"]);
     }
 
+    fn rows(rows: &[&str]) -> TableState {
+        let rows = rows.iter().map(|row| (*row).to_owned()).collect();
+        TableState { name: "t", rows }
+    }
+
+    #[test]
+    fn api_6_added_since_counts_the_new_rows_when_each_earlier_row_stays() {
+        assert_eq!(rows(&["a", "b"]).added_since(&rows(&["a", "b"])), Some(0));
+        assert_eq!(
+            rows(&["a", "c", "b"]).added_since(&rows(&["a", "b"])),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn api_6_added_since_refuses_a_change_or_a_removal_of_an_earlier_row() {
+        assert_eq!(rows(&["a", "c", "x"]).added_since(&rows(&["a", "b"])), None);
+        assert_eq!(rows(&["a"]).added_since(&rows(&["a", "b"])), None);
+    }
+
+    #[test]
+    fn api_6_a_change_of_the_pkce_challenge_changes_one_row_of_the_requests() {
+        let (before, after) = (store(1, 1, 1), store(1, 2, 1));
+        let requests = after["oauth_requests"].added_since(&before["oauth_requests"]);
+        assert_eq!(requests, None);
+        let empty = MemoryStore::new().snapshot();
+        let requests = after["oauth_requests"].added_since(&empty["oauth_requests"]);
+        assert_eq!(requests, Some(1));
+    }
+
     #[test]
     fn api_6_a_table_that_is_only_in_one_snapshot_is_a_change() {
         let empty = MemoryStore::new().snapshot();
@@ -482,13 +531,13 @@ mod tests {
     #[should_panic(expected = "the Debug form of the table hidden hides a value")]
     fn api_6_the_snapshot_refuses_a_table_whose_debug_form_hides_a_value() {
         let mut out = Builder::default();
-        out.table("hidden", &Secret::new(String::from("value")));
+        out.table("hidden", [Secret::new(String::from("value"))]);
     }
 
     #[test]
     #[should_panic(expected = "the Debug form of the table hidden hides a value")]
     fn api_6_the_snapshot_refuses_a_debug_form_that_is_not_exhaustive() {
         let mut out = Builder::default();
-        out.table("hidden", &request([1; 32]));
+        out.table("hidden", [request([1; 32])]);
     }
 }
