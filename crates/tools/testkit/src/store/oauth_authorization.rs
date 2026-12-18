@@ -10,6 +10,7 @@ use pqauth_oauth_provider::store::{
 };
 use pqauth_types::{ChallengeId, OAuthClientId, OAuthConsentId, OAuthResourceId, UserId};
 
+use super::snapshot::Builder;
 use super::{State, live, open};
 
 /// The rows of the authorizations.
@@ -23,6 +24,18 @@ pub(super) struct Rows {
 }
 
 impl Rows {
+    /// Adds the requests, the codes and the consents to a snapshot (API-6).
+    pub(super) fn snapshot(&self, out: &mut Builder) {
+        let Self {
+            requests,
+            codes,
+            consents,
+        } = self;
+        out.revealed("oauth_requests", requests);
+        out.revealed("oauth_codes", codes);
+        out.table("oauth_consents", consents);
+    }
+
     fn consent(
         &self,
         user: UserId,

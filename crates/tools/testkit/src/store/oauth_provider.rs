@@ -17,6 +17,7 @@ use pqauth_types::{
 };
 
 use super::oauth_authorization::Rows;
+use super::snapshot::Builder;
 use super::{MemoryStore, ready};
 use super::{oauth_logout, oauth_token};
 
@@ -41,6 +42,22 @@ pub(super) struct Tables {
 }
 
 impl Tables {
+    /// Adds the tables of the provider to a snapshot (API-6).
+    pub(super) fn snapshot(&self, out: &mut Builder) {
+        let Self {
+            clients,
+            resources,
+            authorizations,
+            tokens,
+            logouts,
+        } = self;
+        out.table("oauth_clients", clients);
+        out.table("oauth_resources", resources);
+        authorizations.snapshot(out);
+        tokens.snapshot(out);
+        logouts.snapshot(out);
+    }
+
     pub(super) fn has_client(&self, id: OAuthClientId) -> bool {
         self.clients.contains_key(&id)
     }
