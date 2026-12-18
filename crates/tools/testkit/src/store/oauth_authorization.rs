@@ -25,6 +25,7 @@ pub(super) struct Rows {
 
 impl Rows {
     /// Adds the requests, the codes and the consents to a snapshot (API-6).
+    #[deny(unused_variables)]
     pub(super) fn snapshot(&self, out: &mut Builder) {
         let Self {
             requests,

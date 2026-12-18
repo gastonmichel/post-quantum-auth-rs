@@ -43,6 +43,7 @@ pub(super) struct Tables {
 
 impl Tables {
     /// Adds the tables of the provider to a snapshot (API-6).
+    #[deny(unused_variables)]
     pub(super) fn snapshot(&self, out: &mut Builder) {
         let Self {
             clients,

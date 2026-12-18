@@ -6,8 +6,10 @@
 //! [`TableState`] shows only the name of the table. Thus a failure message shows no secret.
 //!
 //! The function [`MemoryStore::snapshot`] names each field of the state. Thus a new table does
-//! not compile until the snapshot has it. If the `Debug` text of a table hides a value, the
-//! snapshot panics: add a [`Reveal`] for the row of that table.
+//! not compile until the snapshot has it. The lint `unused_variables` is an error here. Thus a
+//! field that has a name but no table in the snapshot also does not compile. If the `Debug` text
+//! of a table hides a value, the snapshot panics: add a [`Reveal`] for the row of that table.
+#![deny(unused_variables)]
 
 use core::fmt;
 use std::collections::{BTreeMap, BTreeSet};

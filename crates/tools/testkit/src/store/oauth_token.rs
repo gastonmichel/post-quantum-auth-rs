@@ -41,6 +41,7 @@ pub(super) struct Rows {
 
 impl Rows {
     /// Adds the grants and the tokens to a snapshot (API-6).
+    #[deny(unused_variables)]
     pub(super) fn snapshot(&self, out: &mut Builder) {
         let Self {
             grants,
