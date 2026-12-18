@@ -32,10 +32,12 @@ use pqauth::admin::AdminConfig;
 use pqauth::admin::store::{AdminStore as _, Target, Written};
 use pqauth::api_keys::store::ApiKeyStore as _;
 use pqauth::api_keys::{ApiKeysConfig, PermissionSet};
+use pqauth::challenge::ChallengePurpose;
 use pqauth::credentials::CredentialsConfig;
 use pqauth::limits::{Limit, RateLimits};
 use pqauth::oauth_client::{GITHUB, OAuthClientConfig, ProviderConfig, Secret};
 use pqauth::oauth_provider::OAuthProviderConfig;
+use pqauth::oauth_provider::store::OAuthProviderStore as _;
 use pqauth::organizations::OrganizationsConfig;
 use pqauth::passwordless::PasswordlessConfig;
 use pqauth::ports::{
@@ -48,23 +50,27 @@ use pqauth::session::{
 use pqauth::tokens::TokensConfig;
 use pqauth::two_factor::TwoFactorConfig;
 use pqauth::user::{User, UserStore as _};
+use pqauth_crypto::digest::pkce_s256;
 use pqauth_crypto::token::{self, TokenKind};
 use pqauth_http::{AuthService, Buffered, ClientAddressSource, PeerAddress};
 use pqauth_testkit::{
     FakeEntropy, FakeHttpClient, MemoryEventSink, MemoryKeyValue, StoreSnapshot, TestPorts,
     changed_tables, fixtures, now_or_never,
 };
-use pqauth_types::{Email, SessionId, Timestamp, UserId};
+use pqauth_types::{ChallengeId, Email, OAuthClientId, SessionId, Timestamp, UserId};
 use serde_json::{Value, json};
 
 const AUTHORIZE: &str = "/oauth2/authorize";
 const END_SESSION: &str = "/oauth2/end-session";
+const PROVIDER_CALLBACK: &str = "/v1/oauth/callback/{provider}";
 const CALLBACK: &str = "https://client.example.com/callback";
+/// The client address of each request.
+const ADDRESS: &str = "192.0.2.10";
 /// The verifier of RFC 7636, appendix B, and its challenge.
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 /// The routes that a protocol specifies, and that can have an effect (API-6).
-const EXCEPTIONS: [&str; 3] = [AUTHORIZE, END_SESSION, "/v1/oauth/callback/{provider}"];
+const EXCEPTIONS: [&str; 3] = [AUTHORIZE, END_SESSION, PROVIDER_CALLBACK];
 
 /// A key-value store that keeps the name and the key of each write.
 #[derive(Clone)]
@@ -125,6 +131,30 @@ fn changed(before: &State, after: &State) -> Vec<&'static str> {
     names
 }
 
+/// A response, with the state before and after its request.
+struct Observed {
+    response: Response<Buffered>,
+    before: State,
+    after: State,
+}
+
+impl Observed {
+    fn changed(&self) -> Vec<&'static str> {
+        changed(&self.before, &self.after)
+    }
+
+    /// Gives the count of the new rows of a table. Gives `None` if an earlier row changed.
+    fn added(&self, table: &str) -> Option<usize> {
+        self.after.store[table].added_since(&self.before.store[table])
+    }
+
+    /// Gives the target of the redirect.
+    fn location(&self) -> &str {
+        assert_eq!(self.response.status(), 303);
+        self.response.headers()[LOCATION].to_str().unwrap()
+    }
+}
+
 /// An application with each feature, and the administrator 1 with a row for each route.
 struct World {
     ports: TestPorts,
@@ -157,7 +187,7 @@ impl World {
         let org = text(&post("/v1/organizations", organization)["id"]);
         let body = json!({"email": "new@example.com", "roles": ["member"]});
         let invitation = text(&post(&format!("/v1/organizations/{org}/invitations"), body)["id"]);
-        let body = json!({"name": "User", "scopes": ["project:read"]});
+        let body = json!({"name": "User", "scopes": ["project:read"], "rate_limit": 100});
         let user_key = post("/v1/api-keys", body);
         let body = json!({"name": "Organization", "scopes": ["member:read"]});
         let org_key = post(&format!("/v1/principals/{org}/api-keys"), body);
@@ -223,7 +253,7 @@ impl World {
                 "/v1/organizations/{org}/members/{user}",
                 format!("{org} {}", world.user),
             ),
-            ("/v1/oauth/callback/{provider}", String::from("github")),
+            (PROVIDER_CALLBACK, String::from("github")),
             (
                 "/.well-known/oauth-authorization-server/{*issuer}",
                 String::from("auth"),
@@ -245,6 +275,11 @@ impl World {
 
     /// The application with no row.
     fn empty() -> Self {
+        Self::with_second_factor(true)
+    }
+
+    /// The application with no row. `second_factor` makes the email code a second factor.
+    fn with_second_factor(second_factor: bool) -> Self {
         let ports = TestPorts::new();
         let events = MemoryEventSink::new();
         let provider = github();
@@ -254,7 +289,7 @@ impl World {
         };
         let scopes: PermissionSet = ["project:read".parse().unwrap()].into_iter().collect();
         let mut passwordless = PasswordlessConfig::default();
-        passwordless.second_factor = true;
+        passwordless.second_factor = second_factor;
         let mut tokens = TokensConfig::new([]);
         tokens.mount = String::from("/auth");
         let secret = Secret::new(String::from("client-secret"));
@@ -369,7 +404,7 @@ impl World {
 
     /// Sends a request, and waits for its tasks. The cookies are only those of the request.
     fn send(&self, request: http::request::Builder, body: Vec<u8>) -> Response<Buffered> {
-        let address = PeerAddress("192.0.2.10".parse().unwrap());
+        let address = PeerAddress(ADDRESS.parse().unwrap());
         let request = request.extension(address).body(Buffered::from(body));
         let response = now_or_never(self.service.handle(request.unwrap()));
         while self.ports.spawner.run_until_idle() > 0 {}
@@ -398,11 +433,7 @@ impl World {
     /// Starts a request at an endpoint of the provider, keeps its cookie, and gives its identifier.
     fn start(&self, path: &str) -> String {
         let response = self.send(self.signed_in(Request::get(path)), Vec::new());
-        for cookie in response.headers().get_all(SET_COOKIE) {
-            let pair = cookie.to_str().unwrap().split(';').next().unwrap();
-            let (name, value) = pair.split_once('=').unwrap();
-            self.jar.borrow_mut().insert(name.into(), value.into());
-        }
+        self.jar.borrow_mut().extend(cookies(&response));
         let location = response.headers()[LOCATION].to_str().unwrap();
         query(location, "request_id").to_owned()
     }
@@ -432,6 +463,25 @@ impl World {
             path = format!("{start}{value}{}", rest.split_once('}').unwrap().1);
         }
         path
+    }
+
+    /// Sends a request with no body, and examines its writes in the key-value store.
+    ///
+    /// `counters` has each write that ARC-7 or the record of the route permits for this request,
+    /// in the sequence of the writes. Thus a counter of a different user, a second increment of
+    /// the same counter and a different write make the test fail.
+    fn observe(&self, request: http::request::Builder, counters: &[String]) -> Observed {
+        let before = self.state();
+        self.key_value.writes.lock().unwrap().clear();
+        let response = self.send(request, Vec::new());
+        let writes = self.key_value.writes.lock().unwrap().clone();
+        assert_eq!(writes, counters, "the writes in the key-value store");
+        let after = self.state();
+        Observed {
+            response,
+            before,
+            after,
+        }
     }
 
     /// Reads the full state. A message, an event and a request never change after the write.
@@ -473,6 +523,34 @@ fn github() -> FakeHttpClient {
         )
 }
 
+/// The counter of the client address in the class `class` (ARC-7), with one increment.
+fn address_counter(class: &str) -> String {
+    format!("increment pqauth:rate:{class}:{ADDRESS}")
+}
+
+/// Gives the writes in the key-value store that the records permit for a `GET` of `route`, when
+/// the caller has no API key with a limit.
+fn counters(route: &str) -> Vec<String> {
+    match route {
+        // API-9: the liveness route uses no counter.
+        "/v1/health" => Vec::new(),
+        // ARC-7: the class `token` of a route that a browser opens for a protocol.
+        _ if EXCEPTIONS.contains(&route) => vec![address_counter("token")],
+        _ => vec![address_counter("default")],
+    }
+}
+
+/// Gives the cookies that a response sets.
+fn cookies(response: &Response<Buffered>) -> Vec<(String, String)> {
+    let cookies = response.headers().get_all(SET_COOKIE).iter();
+    let cookies = cookies.map(|cookie| {
+        let pair = cookie.to_str().unwrap().split(';').next().unwrap();
+        let (name, value) = pair.split_once('=').unwrap();
+        (name.to_owned(), value.to_owned())
+    });
+    cookies.collect()
+}
+
 /// A correct request at the authorization endpoint.
 fn authorize(client: &str) -> String {
     format!(
@@ -504,19 +582,15 @@ fn api_6_the_test_has_each_get_route_of_the_openapi_document() {
 }
 
 /// Sends the request, and makes sure that it changes nothing. Gives the status.
-fn status_with_no_change(world: &World, request: http::request::Builder, path: &str) -> u16 {
-    let before = world.state();
-    world.key_value.writes.lock().unwrap().clear();
-    let response = world.send(request, Vec::new());
-    assert_eq!(changed(&before, &world.state()), [""; 0], "{path}");
-    // The exception of ARC-7: the rate limit counts each request of a client address.
-    for write in world.key_value.writes.lock().unwrap().iter() {
-        assert!(
-            write.starts_with("increment pqauth:rate:"),
-            "{path} {write}"
-        );
-    }
-    response.status().as_u16()
+fn status_with_no_change(
+    world: &World,
+    request: http::request::Builder,
+    path: &str,
+    counters: &[String],
+) -> u16 {
+    let observed = world.observe(request, counters);
+    assert_eq!(observed.changed(), [""; 0], "{path}");
+    observed.response.status().as_u16()
 }
 
 #[test]
@@ -530,14 +604,17 @@ fn api_6_no_get_route_changes_the_store() {
                 let token = format!("Bearer {}", world.access_token);
                 request = Request::get(&path).header(AUTHORIZATION, token);
             }
-            let status = status_with_no_change(&world, request, &path);
+            let status = status_with_no_change(&world, request, &path, &counters(route));
             assert_eq!(status, 200, "{path}");
-            let status = status_with_no_change(&world, Request::get(&path), &path);
+            let status =
+                status_with_no_change(&world, Request::get(&path), &path, &counters(route));
             assert!(matches!(status, 200 | 401 | 404), "{path} {status}");
         }
-        // API-3: the server does not answer HEAD.
+        // API-3: the server does not answer HEAD. No route has this method, thus no class of
+        // ARC-7 applies.
         let request = world.signed_in(Request::head(&path));
-        assert_eq!(status_with_no_change(&world, request, &path), 405, "{path}");
+        let status = status_with_no_change(&world, request, &path, &[]);
+        assert_eq!(status, 405, "{path}");
     }
 }
 
@@ -549,31 +626,59 @@ fn api_6_no_get_route_creates_a_row_that_is_missing() {
     for route in world.routes() {
         if !EXCEPTIONS.contains(&route) && !route.contains('{') {
             let request = world.signed_in(Request::get(route));
-            let status = status_with_no_change(&world, request, route);
+            let status = status_with_no_change(&world, request, route, &counters(route));
             assert!(matches!(status, 200 | 401 | 404), "{route} {status}");
         }
     }
 }
 
-/// The two endpoints of the provider only store a request in the challenge store.
+/// The two endpoints of the provider only store a request in the challenge store: one new
+/// challenge and its row. Each earlier row stays the same.
 #[test]
 fn api_6_the_endpoints_of_the_provider_change_no_session_and_no_account() {
     let world = World::new();
+    let client: OAuthClientId = world.client.parse().unwrap();
+    let store = &world.ports.store;
     for (route, table) in [
         (AUTHORIZE, "oauth_requests"),
         (END_SESSION, "oauth_logouts"),
     ] {
         for signed_in in [true, false] {
-            let before = world.state();
+            // Thus the time of the new challenge is different from the time of each earlier one.
+            world.ports.clock.advance(Duration::from_secs(1));
             let mut request = Request::get(world.path(route));
             if signed_in {
                 request = world.signed_in(request);
             }
-            let response = world.send(request, Vec::new());
-            assert_eq!(response.status(), 303, "{route}");
-            let location = response.headers()[LOCATION].to_str().unwrap();
-            assert_ne!(query(location, "request_id"), "");
-            assert_eq!(changed(&before, &world.state()), ["challenges", table]);
+            let observed = world.observe(request, &counters(route));
+            assert_eq!(observed.changed(), ["challenges", table]);
+            assert_eq!(observed.added("challenges"), Some(1), "{route}");
+            assert_eq!(observed.added(table), Some(1), "{route}");
+
+            // The new row belongs to the new challenge, and the answer has their identifier.
+            let id: ChallengeId = query(observed.location(), "request_id").parse().unwrap();
+            let challenge = if route == AUTHORIZE {
+                let found = now_or_never(store.find_authorization_request(id)).unwrap();
+                let (challenge, request) = found.unwrap().expect("the new request");
+                assert_eq!(request.client_id, client);
+                assert_eq!(request.redirect_uri, CALLBACK);
+                assert_eq!(request.code_challenge, pkce_s256(VERIFIER));
+                assert_eq!(
+                    challenge.purpose,
+                    ChallengePurpose::OAuthAuthorizationRequest
+                );
+                challenge
+            } else {
+                let found = now_or_never(store.find_logout_request(id)).unwrap();
+                let (challenge, request) = found.unwrap().expect("the new request");
+                assert_eq!(request.client_id, Some(client));
+                assert_eq!(request.session_id, None);
+                assert_eq!(challenge.purpose, ChallengePurpose::OAuthLogoutRequest);
+                challenge
+            };
+            assert_eq!(challenge.id, id);
+            assert_eq!(challenge.created_at, world.at(0), "{route}");
+            assert_eq!((challenge.user_id, challenge.consumed_at), (None, None));
         }
     }
 }
@@ -582,16 +687,70 @@ fn api_6_the_endpoints_of_the_provider_change_no_session_and_no_account() {
 #[test]
 fn api_6_the_oauth_callback_with_no_flow_of_the_browser_changes_nothing() {
     let world = World::new();
-    let before = world.state();
-    let path = world.path("/v1/oauth/callback/{provider}");
+    let path = world.path(PROVIDER_CALLBACK);
     let path = format!("{path}?code=code&state={CHALLENGE}");
     for request in [world.signed_in(Request::get(&path)), Request::get(&path)] {
-        let response = world.send(request, Vec::new());
-        assert_eq!(response.status(), 303);
-        let location = response.headers()[LOCATION].to_str().unwrap();
-        assert_ne!(query(location, "error"), "");
-        assert_eq!(changed(&before, &world.state()), [""; 0]);
+        let observed = world.observe(request, &counters(PROVIDER_CALLBACK));
+        assert_ne!(query(observed.location(), "error"), "");
+        assert_eq!(observed.changed(), [""; 0]);
     }
+}
+
+/// A different browser with the correct state has no effect, and the flow stays open. Thus a
+/// link scanner cannot stop the sign-in of the user.
+#[test]
+fn api_6_the_oauth_callback_from_a_different_browser_keeps_the_flow_open() {
+    // With no second factor, the callback completes the sign-in.
+    let world = World::with_second_factor(false);
+    world.sign_in();
+    let start = |request: http::request::Builder| {
+        let body = json!({"redirect_to": "/after", "error_redirect_to": "/failed"});
+        let request = request.header(CONTENT_TYPE, "application/json");
+        let started = world.send(request, body.to_string().into_bytes());
+        assert_eq!(started.status(), 200);
+        let output: Value = serde_json::from_slice(started.body().bytes()).unwrap();
+        let url = output["authorization_url"].as_str().unwrap();
+        let cookies = cookies(&started);
+        assert_eq!(cookies.len(), 1);
+        (query(url, "state").to_owned(), cookies)
+    };
+    let route = "/v1/sign-in/oauth/github";
+    // The browser of the user has no session and no other cookie.
+    let request = Request::post(route)
+        .header(ORIGIN, fixtures::BASE_URL)
+        .header("sec-fetch-site", "same-origin");
+    let (state, flow) = start(request);
+    // A different browser has a session and the cookie of its own flow.
+    let (_, other) = start(world.signed_in(Request::post(route)));
+    world.jar.borrow_mut().extend(other);
+
+    let path = format!("/v1/oauth/callback/github?code=code&state={state}");
+    let counters = counters(PROVIDER_CALLBACK);
+    for request in [world.signed_in(Request::get(&path)), Request::get(&path)] {
+        let observed = world.observe(request, &counters);
+        assert_eq!(observed.changed(), [""; 0]);
+        assert_eq!(query(observed.location(), "error"), "wrong_browser");
+        assert_eq!(cookies(&observed.response), []);
+    }
+
+    let (name, value) = &flow[0];
+    let request = Request::get(&path).header(COOKIE, format!("{name}={value}"));
+    let observed = world.observe(request, &counters);
+    assert_eq!(observed.location(), format!("{}/after", fixtures::BASE_URL));
+    assert!(
+        cookies(&observed.response)
+            .iter()
+            .any(|(name, value)| name == SESSION_COOKIE && !value.is_empty())
+    );
+    for table in ["users", "identities", "sessions"] {
+        assert_eq!(observed.added(table), Some(1), "{table}");
+    }
+    // The code exchange, the profile and the addresses.
+    let requests = |state: &State| state.others["the provider"];
+    assert_eq!(
+        (requests(&observed.before), requests(&observed.after)),
+        (0, 3)
+    );
 }
 
 /// The exception of SES-2: each use extends the session, one time in each touch interval.
@@ -605,10 +764,10 @@ fn api_6_ses_2_a_get_changes_only_the_two_times_of_the_use_of_a_session() {
         sessions.remove(0)
     };
     let get = || {
-        let before = world.state();
         let request = world.signed_in(Request::get("/v1/session"));
-        assert_eq!(world.send(request, Vec::new()).status(), 200);
-        changed(&before, &world.state())
+        let observed = world.observe(request, &counters("/v1/session"));
+        assert_eq!(observed.response.status(), 200);
+        observed.changed()
     };
     world.ports.clock.advance(Duration::from_mins(6));
     let mut expected = session();
@@ -628,12 +787,18 @@ fn api_6_aky_1_a_get_changes_only_the_last_use_of_an_api_key() {
         let keys = world.ports.store.list_api_keys(world.user.into());
         now_or_never(keys).unwrap().unwrap()
     };
+    // The key has a limit, thus the server counts the request also for the key (AKY-1).
+    let id = &world.values["/v1/api-keys/{id}"];
+    let counters = [
+        address_counter("default"),
+        format!("increment pqauth:api-key:{id}"),
+    ];
     let get = || {
-        let before = world.state();
         let key = format!("Bearer {}", world.api_key);
         let request = Request::get("/v1/identity").header(AUTHORIZATION, key);
-        assert_eq!(world.send(request, Vec::new()).status(), 200);
-        changed(&before, &world.state())
+        let observed = world.observe(request, &counters);
+        assert_eq!(observed.response.status(), 200);
+        observed.changed()
     };
     let mut expected = keys();
     assert_eq!(get(), ["api_keys"]);
