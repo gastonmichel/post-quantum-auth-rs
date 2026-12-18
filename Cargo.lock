@@ -1962,6 +1962,7 @@ dependencies = [
 name = "pqauth-worker-tests"
 version = "0.0.0"
 dependencies = [
+ "pqauth-api-keys",
  "pqauth-core",
  "pqauth-credentials",
  "pqauth-crypto",
@@ -1971,6 +1972,7 @@ dependencies = [
  "pqauth-store-sql",
  "pqauth-store-sqlite",
  "pqauth-testkit",
+ "pqauth-tokens",
  "pqauth-two-factor",
  "pqauth-types",
  "serde_json",

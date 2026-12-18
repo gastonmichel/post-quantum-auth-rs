@@ -1,8 +1,10 @@
 # The conformance suite of the OpenID Foundation, from its source (QA-5, QA-16).
 #
 # The commit, the hash of the source and the hash of the Maven dependencies are exact. Thus the
-# build is the same on each machine, if the dependencies contain no checksum file of Maven (refer
-# to `mvnFetchExtraArgs`). Only the two fixed-output derivations use the network.
+# build is the same on each machine. One known cause of a difference is not there: the checksum
+# files of Maven (refer to `mvnFetchExtraArgs`). A version range or a SNAPSHOT dependency can be
+# a different cause, and Nix then refuses the build. Only the two fixed-output derivations use
+# the network.
 # A new commit must be 14 days old or more (DEP-3). After a change of the commit, make `mvnHash`
 # empty, build the shell, and write the hash that Nix shows.
 {
