@@ -394,7 +394,6 @@ impl MemoryStore {
     /// of each session that an earlier method deleted is complete (STO-14).
     fn lock(&self) -> MutexGuard<'_, State> {
         let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        state.delete_codes_of_ended_sessions();
         state.delete_grants_of_ended_sessions();
         state.clean_logout_requests();
         state

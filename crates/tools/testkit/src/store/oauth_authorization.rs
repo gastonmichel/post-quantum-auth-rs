@@ -16,7 +16,8 @@ use super::{State, live, open};
 #[derive(Debug, Default)]
 pub(super) struct Rows {
     requests: BTreeMap<ChallengeId, AuthorizationRequest>,
-    /// A row with a challenge that does not exist is not used, as a row of `handoffs`.
+    /// A row with a challenge or a session that does not exist is not used, as a row of
+    /// `handoffs`.
     codes: BTreeMap<ChallengeId, AuthorizationCode>,
     consents: BTreeMap<OAuthConsentId, StoredConsent>,
 }
@@ -61,14 +62,6 @@ impl Rows {
 }
 
 impl State {
-    /// Deletes each code whose session does not exist, as `ON DELETE CASCADE` does (STO-14). The
-    /// challenge of the code stays.
-    pub(super) fn delete_codes_of_ended_sessions(&mut self) {
-        let sessions = &self.sessions;
-        let rows = &mut self.oauth_provider.authorizations.codes;
-        rows.retain(|_, row| sessions.contains_key(&row.session_id));
-    }
-
     fn parents_exist(&self, client: OAuthClientId, resource: Option<OAuthResourceId>) -> bool {
         let tables = &self.oauth_provider;
         tables.has_client(client) && resource.is_none_or(|id| tables.has_resource(id))
@@ -163,7 +156,8 @@ impl State {
 
     fn codes(&self) -> impl Iterator<Item = (&Challenge, &AuthorizationCode)> {
         let rows = self.oauth_provider.authorizations.codes.iter();
-        rows.filter_map(|(id, code)| Some((self.challenges.get(id)?, code)))
+        rows.filter(|(_, code)| self.sessions.contains_key(&code.session_id))
+            .filter_map(|(id, code)| Some((self.challenges.get(id)?, code)))
     }
 
     pub(super) fn code(&self, digest: &TokenDigest) -> Option<(Challenge, AuthorizationCode)> {
@@ -200,11 +194,14 @@ impl State {
         rows.consents.get(&id).filter(|row| row.user_id == user)?;
         let consent = rows.consents.remove(&id)?;
         let challenges = &mut self.challenges;
+        let sessions = &self.sessions;
         rows.codes.retain(|challenge, code| {
             let is_open = challenges.get(challenge).is_some_and(|challenge| {
                 challenge.user_id == Some(user) && challenge.consumed_at.is_none()
             });
+            // The end of a session deletes its codes, but not their challenges (STO-14).
             let is_removed = is_open
+                && sessions.contains_key(&code.session_id)
                 && code.client_id == consent.client_id
                 && code.resource_id == consent.resource_id;
             if is_removed {
