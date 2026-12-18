@@ -1,14 +1,18 @@
 //! The lists of statements on D1 (STO-3, STO-18). The tests of the SQLite store in
 //! `crates/storage/sqlite/tests/kernel/lists.rs` give the same results.
 
+use pqauth_core::session::SessionStore as _;
 use pqauth_core::store::StoreError;
+use pqauth_core::user::UserStore as _;
 use pqauth_store_d1::D1Store;
 use pqauth_store_sqlite::list::{Columns, List, Query, Row, Statement, Value};
+use pqauth_types::Email;
 use worker::D1Database;
 
 use crate::applied::migrate;
 use crate::check::{Check, equal};
-use crate::database::{count, message};
+use crate::database::{Value as Parameter, count, message, query};
+use crate::kernel_races::{at, given, user_id};
 use crate::serve::{Context, database};
 
 /// The largest integer that a JavaScript number has with no change (STO-4).
@@ -189,4 +193,83 @@ impl Row for Number {
     fn read(mut columns: Columns) -> Result<Self, StoreError> {
         columns.take("number").map(Self)
     }
+}
+
+/// D1 gives the rows after the commit. Thus an integer that is not exact does not stop the writes.
+pub(crate) async fn sto_3_a_row_that_pqauth_cannot_read_gives_invalid_row_and_the_writes_stay(
+    context: Context,
+) -> Check {
+    let mut list = List::default();
+    list.write(insert("a"));
+    list.read(Query::<Number>::new(large()));
+    list.write(insert("b"));
+    equal(
+        &run(context, list).await?,
+        &(Err(StoreError::InvalidRow), 2),
+    )
+}
+
+/// A row with one text.
+struct Text(String);
+
+impl Row for Text {
+    fn read(mut columns: Columns) -> Result<Self, StoreError> {
+        columns.take("text").map(Self)
+    }
+}
+
+/// D1 replaces the bytes that are not UTF-8. Thus the decoder of the list gets a usual text, and
+/// only a function that parses the text gives the error.
+pub(crate) async fn sto_3_d1_gives_a_text_that_is_not_utf_8_with_a_replacement_character(
+    context: Context,
+) -> Check {
+    let mut list = List::default();
+    let rows = list.read(Query::<Text>::new(Statement {
+        sql: include_str!("../../../storage/sqlite/tests/sql/text_not_utf8.sql"),
+        values: Vec::new(),
+    }));
+    let store = D1Store::new(context.db);
+    let found = list.run(&store, |mut results| results.first(&rows)).await;
+    let found = found.map(|row| row.map(|row| row.0));
+    equal(&found, &Ok(Some("\u{FFFD}".to_owned())))
+}
+
+/// Makes a store. Its user 1 has one session that pqauth can read and one session whose identifier
+/// is not UTF-8.
+async fn given_a_corrupt_session(context: &Context) -> Check<D1Store> {
+    let store = given(context).await?;
+    let readable = b"00000000-0000-7000-8000-000000000001".to_vec();
+    for (n, id) in [(1_u8, readable), (2, vec![0xFF; 36])] {
+        let values = [
+            Parameter::Blob(id),
+            Parameter::Text(user_id(1)?.to_string()),
+            Parameter::Blob(vec![n; 32]),
+        ];
+        let sql = include_str!("../../../storage/sqlite/tests/sql/session_insert_bytes.sql");
+        query(&context.db, sql, values).await?;
+    }
+    equal(&count(&context.db, "pqauth_sessions").await?, &2)?;
+    Ok(store)
+}
+
+pub(crate) async fn sto_3_delete_sessions_deletes_each_session_also_when_one_row_is_corrupt(
+    context: Context,
+) -> Check {
+    let store = given_a_corrupt_session(&context).await?;
+    let found = store.delete_sessions(user_id(1)?, None).await;
+    equal(&found.err(), &Some(StoreError::InvalidRow))?;
+    equal(&count(&context.db, "pqauth_sessions").await?, &0)
+}
+
+pub(crate) async fn sto_3_set_user_email_writes_the_address_also_when_one_session_row_is_corrupt(
+    context: Context,
+) -> Check {
+    let store = given_a_corrupt_session(&context).await?;
+    let email = Email::new("new@example.com");
+    let found = store.set_user_email(user_id(1)?, &email, at(1)?).await;
+    equal(&found.err(), &Some(StoreError::InvalidRow))?;
+    equal(&count(&context.db, "pqauth_sessions").await?, &0)?;
+    let changed = store.find_user(user_id(1)?).await;
+    let changed = changed.map(|user| user.and_then(|user| user.email));
+    equal(&changed, &Ok(Some(email)))
 }

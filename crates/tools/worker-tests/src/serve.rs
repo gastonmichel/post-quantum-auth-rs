@@ -116,6 +116,10 @@ const TESTS: &[(&str, Run)] = tests! {
         sto_4_a_value_of_each_type_binds_and_reads_back,
         sto_4_the_store_writes_no_integer_that_is_not_exact,
         sto_4_an_integer_that_is_not_exact_is_an_invalid_row,
+        sto_3_a_row_that_pqauth_cannot_read_gives_invalid_row_and_the_writes_stay,
+        sto_3_d1_gives_a_text_that_is_not_utf_8_with_a_replacement_character,
+        sto_3_delete_sessions_deletes_each_session_also_when_one_row_is_corrupt,
+        sto_3_set_user_email_writes_the_address_also_when_one_session_row_is_corrupt,
     }
     kernel_cases {
         qa_3_d1_runs_each_case_of_the_kernel_suite,
