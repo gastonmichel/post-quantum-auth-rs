@@ -489,7 +489,7 @@ pub async fn delete_consent(
 ) -> Result<Option<StoredConsent>, StoreError> {
     let (key, owner) = (text(consent_id), text(user));
     // The user, the consent for the result, the open codes, the grants, then the consent (STO-3).
-    // The last guard is false if the user does not have the consent.
+    // Each statement also compares the user. Thus a consent of a different user stays.
     let mut list = List::default();
     list.must_exist(find_user(user), Ok(None));
     let rows = list.read(statement!(
@@ -508,10 +508,11 @@ pub async fn delete_consent(
         key.as_str(),
         owner.as_str()
     ));
-    list.write_one(
-        statement!("sql/oauth_provider/consent_delete.sql", key, owner),
-        Ok(None),
-    );
+    list.write(statement!(
+        "sql/oauth_provider/consent_delete.sql",
+        key,
+        owner
+    ));
     list.run(store, |mut results| consent(results.all(&rows)?))
         .await
 }

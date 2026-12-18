@@ -63,16 +63,6 @@ pub(crate) async fn delete_user_devices<'c>(
     Ok(())
 }
 
-/// Deletes one session of `user` (SES-6, OAP-14, STO-14). Gives `false` if the user does not have
-/// the session.
-pub(crate) async fn delete_session<'c>(
-    executor: impl SqliteExecutor<'c>,
-    user: UserId,
-    session: SessionId,
-) -> Result<bool, StoreError> {
-    Ok(execute(executor, sessions::delete_user_session(user, session)).await? == 1)
-}
-
 /// Deletes each session of `user` but `except` (SES-6, STO-14). Gives the identifier of each
 /// deleted session.
 pub(crate) async fn delete_user_sessions<'c>(
