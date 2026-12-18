@@ -38,7 +38,9 @@ use pqauth::oauth_client::{GITHUB, OAuthClientConfig, ProviderConfig, Secret};
 use pqauth::oauth_provider::OAuthProviderConfig;
 use pqauth::organizations::OrganizationsConfig;
 use pqauth::passwordless::PasswordlessConfig;
-use pqauth::ports::{BoxFuture, Clock as _, Counted, KeyValue, KvError};
+use pqauth::ports::{
+    BoxFuture, Clock as _, Counted, KeyValue, KvError, OutboundMethod, OutboundResponse,
+};
 use pqauth::prelude::*;
 use pqauth::session::{
     AuthMethod, MethodRecord, SESSION_COOKIE, Session, SessionRows, SessionStore as _, Strength,
@@ -49,7 +51,8 @@ use pqauth::user::{User, UserStore as _};
 use pqauth_crypto::token::{self, TokenKind};
 use pqauth_http::{AuthService, Buffered, ClientAddressSource, PeerAddress};
 use pqauth_testkit::{
-    FakeEntropy, FakeHttpClient, MemoryEventSink, MemoryKeyValue, TestPorts, fixtures, now_or_never,
+    FakeEntropy, FakeHttpClient, MemoryEventSink, MemoryKeyValue, StoreSnapshot, TestPorts,
+    changed_tables, fixtures, now_or_never,
 };
 use pqauth_types::{Email, SessionId, Timestamp, UserId};
 use serde_json::{Value, json};
@@ -103,23 +106,31 @@ impl KeyValue for KeyValueLog {
     }
 }
 
-/// The state of the server: each table of the store, with its name, and each other effect.
-type State = BTreeMap<String, String>;
+/// The state of the server: each table of the store with each value, and each other effect.
+struct State {
+    store: StoreSnapshot,
+    /// The other effects: the count of the rows of each one.
+    others: BTreeMap<&'static str, usize>,
+}
 
-/// Gives the names of the tables that are different.
-fn changed(before: &State, after: &State) -> Vec<String> {
-    let names: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
-    let names = names.into_iter();
+/// Gives the names of the tables and of the other effects that are different.
+fn changed(before: &State, after: &State) -> Vec<&'static str> {
+    let mut names = changed_tables(&before.store, &after.store);
+    let others = after.others.iter();
+    names.extend(
+        others
+            .filter(|(name, count)| before.others[*name] != **count)
+            .map(|(name, _)| *name),
+    );
     names
-        .filter(|name| before.get(*name) != after.get(*name))
-        .cloned()
-        .collect()
 }
 
 /// An application with each feature, and the administrator 1 with a row for each route.
 struct World {
     ports: TestPorts,
     events: MemoryEventSink,
+    /// The HTTP client with the answers of the provider of the sign-in.
+    provider: FakeHttpClient,
     key_value: KeyValueLog,
     auth: pqauth::Auth,
     service: AuthService,
@@ -236,6 +247,7 @@ impl World {
     fn empty() -> Self {
         let ports = TestPorts::new();
         let events = MemoryEventSink::new();
+        let provider = github();
         let key_value = KeyValueLog {
             store: Arc::new(MemoryKeyValue::new(Arc::new(ports.clock.clone()))),
             writes: Arc::default(),
@@ -255,7 +267,7 @@ impl World {
             .runtime(ports.runtime())
             .entropy(ports.entropy())
             .mailer(ports.outbox.clone())
-            .http_client(FakeHttpClient::new())
+            .http_client(provider.clone())
             .key_value(key_value.clone())
             .event_sink(events.clone())
             .rate_limits(RateLimits {
@@ -286,6 +298,7 @@ impl World {
         Self {
             ports,
             events,
+            provider,
             key_value,
             auth,
             service,
@@ -421,33 +434,43 @@ impl World {
         path
     }
 
-    /// Reads the full state. The store gives each of its tables through its `Debug` form.
+    /// Reads the full state. A message, an event and a request never change after the write.
+    /// Thus the count of them is sufficient.
     fn state(&self) -> State {
-        let mut state = State::new();
-        // The name of a table is a field of the form with one of these indents.
-        let (mut table, mut group) = (String::new(), String::new());
-        for line in format!("{:#?}", self.ports.store).lines() {
-            let text = line.trim_start();
-            let indent = line.len() - text.len();
-            let field = text.split_once(": ").map(|(name, _)| name);
-            match (indent, field) {
-                (12, Some(name)) => {
-                    name.clone_into(&mut table);
-                    name.clone_into(&mut group);
-                }
-                (16, Some(name)) if group == "oauth_provider" => table = format!("{group}.{name}"),
-                _ => {}
-            }
-            let rows = state.entry(table.clone()).or_default();
-            rows.push_str(line);
-            rows.push('\n');
+        State {
+            store: self.ports.store.snapshot(),
+            others: BTreeMap::from([
+                ("the outbox", self.ports.outbox.messages().len()),
+                ("the events", self.events.events().len()),
+                ("the provider", self.provider.requests().len()),
+            ]),
         }
-        let messages = format!("{:?}", self.ports.outbox.messages());
-        state.insert(String::from("the outbox"), messages);
-        let events = format!("{:?}", self.events.events());
-        state.insert(String::from("the events"), events);
-        state
     }
+}
+
+/// The answers of the provider of the sign-in for one person with a verified address.
+fn github() -> FakeHttpClient {
+    let api = "https://api.github.com/user";
+    let token = "https://github.com/login/oauth/access_token";
+    let answer = |body: &Value| OutboundResponse {
+        status: 200,
+        headers: Vec::new(),
+        body: body.to_string().into_bytes(),
+    };
+    let tokens = json!({"access_token": "access", "token_type": "bearer"});
+    let emails = json!([{"email": "person@example.com", "primary": true, "verified": true}]);
+    FakeHttpClient::new()
+        .answer(OutboundMethod::Post, token, answer(&tokens))
+        .answer(
+            OutboundMethod::Get,
+            api,
+            answer(&json!({"id": 7, "login": "person"})),
+        )
+        .answer(
+            OutboundMethod::Get,
+            format!("{api}/emails"),
+            answer(&emails),
+        )
 }
 
 /// A correct request at the authorization endpoint.
@@ -499,8 +522,6 @@ fn status_with_no_change(world: &World, request: http::request::Builder, path: &
 #[test]
 fn api_6_no_get_route_changes_the_store() {
     let world = World::new();
-    let state = world.state();
-    assert!(state.contains_key("sessions") && state.contains_key("oauth_provider.clients"));
     for route in world.routes() {
         let path = world.path(route);
         if !EXCEPTIONS.contains(&route) {
@@ -539,8 +560,8 @@ fn api_6_no_get_route_creates_a_row_that_is_missing() {
 fn api_6_the_endpoints_of_the_provider_change_no_session_and_no_account() {
     let world = World::new();
     for (route, table) in [
-        (AUTHORIZE, "oauth_provider.authorizations"),
-        (END_SESSION, "oauth_provider.logouts"),
+        (AUTHORIZE, "oauth_requests"),
+        (END_SESSION, "oauth_logouts"),
     ] {
         for signed_in in [true, false] {
             let before = world.state();
