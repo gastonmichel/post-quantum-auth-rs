@@ -19,14 +19,17 @@ pqauth-testkit.workspace = true
 
 # A native build compiles no Worker (ADP-5).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+pqauth-api-keys.workspace = true
 pqauth-core.workspace = true
+pqauth-credentials.workspace = true
 pqauth-crypto.workspace = true
 pqauth-oauth-client.workspace = true
 pqauth-oauth-provider.workspace = true
 pqauth-passwordless.workspace = true
-pqauth-store-d1 = { path = "../../storage/d1", features = ["oauth-client", "oauth-provider", "passwordless", "two-factor"] }
+pqauth-store-d1 = { path = "../../storage/d1", features = ["api-keys", "credentials", "oauth-client", "oauth-provider", "passwordless", "tokens", "two-factor"] }
 pqauth-store-sql.workspace = true
-pqauth-store-sqlite = { path = "../../storage/sqlite", features = ["oauth-client", "oauth-provider", "passwordless", "two-factor"] }
+pqauth-store-sqlite = { path = "../../storage/sqlite", features = ["api-keys", "credentials", "oauth-client", "oauth-provider", "passwordless", "tokens", "two-factor"] }
+pqauth-tokens.workspace = true
 pqauth-two-factor.workspace = true
 pqauth-types.workspace = true
 serde_json.workspace = true

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the password of a user who can have a password (CRD-5). It replaces the password, or\n-- it writes a first password. The foreign key refuses an unknown user.\n-- Parameters: ? the user, ? the PHC string, ? the pepper version,\n-- ? reset_required_at, ? updated_at.\nINSERT INTO pqauth_passwords (user_id, hash, pepper_version, reset_required_at, updated_at)\nVALUES (?, ?, ?, ?, ?)\nON CONFLICT (user_id) DO UPDATE\nSET hash = excluded.hash,\n    pepper_version = excluded.pepper_version,\n    reset_required_at = excluded.reset_required_at,\n    updated_at = excluded.updated_at\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "1cc4130b51068580c693a1356629a8661c22395f304176444d0a26ca10973280"
+}

@@ -49,10 +49,8 @@ ADP-11 not yet implemented: issue 44
 ADP-12 not yet implemented: issue 44
 ADP-13 not yet implemented: issue 44
 ADP-14 not yet implemented: issue 44
-QA-5 not yet implemented: issue 43
 ENT-4 not yet implemented: issue 45
 OAC-3 not yet implemented: issue 44
-OAP-1 not yet implemented: issue 43
 OAP-4 not yet implemented: issue 43
 PKY-8 not yet implemented: issue 44
 PKY-5 not yet implemented: issue 44

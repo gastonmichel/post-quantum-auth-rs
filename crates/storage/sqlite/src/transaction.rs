@@ -4,7 +4,7 @@
 //! with Rust decisions, and they call the functions of this module. Each function runs the same
 //! statements as the lists of the kernel. When the last feature has lists, this module goes away.
 
-use pqauth_core::challenge::{Challenge, ChallengePurpose};
+use pqauth_core::challenge::Challenge;
 use pqauth_core::store::StoreError;
 use pqauth_core::user::{EmailReplaced, User};
 use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
@@ -12,7 +12,7 @@ use sqlx::{SqliteConnection, SqliteExecutor};
 
 use crate::list::List;
 use crate::list_run::{execute, fetch_all, run_on};
-use crate::{challenges, devices, sessions, users};
+use crate::{challenges, sessions, users};
 
 /// Writes the challenge row (STO-12).
 pub(crate) async fn insert_challenge<'c>(
@@ -42,25 +42,6 @@ pub(crate) async fn deny_user_sign_ins<'c>(
     Ok(())
 }
 
-/// Ends at `now` each challenge of `user` with the purpose `purpose` (CRD-4, CRD-5, SES-11).
-pub(crate) async fn expire_user_challenges<'c>(
-    executor: impl SqliteExecutor<'c>,
-    user: UserId,
-    purpose: ChallengePurpose,
-    now: Timestamp,
-) -> Result<(), StoreError> {
-    let expire = challenges::expire_user_challenges(user, purpose, now);
-    execute(executor, expire).await?;
-    Ok(())
-}
-
-/// Deletes each known device of `user` (SES-11).
-pub(crate) async fn delete_user_devices<'c>(
-    executor: impl SqliteExecutor<'c>,
-    user: UserId,
-) -> Result<(), StoreError> {
-    execute(executor, devices::delete_user_devices(user)).await?;
-    Ok(())
 }
 
 /// Deletes each session of `user` but `except` (SES-6, STO-14). Gives the identifier of each
@@ -83,17 +64,6 @@ pub(crate) async fn insert_user(
     let mut list = List::default();
     users::insert_user(&mut list, user, created_at);
     run_on(connection, list, |_| Ok(())).await
-}
-
-/// Writes `email` as the address of `user`, verified at `at` (CRD-6). Gives `false` if no user
-/// `user` that is not deleted exists.
-pub(crate) async fn write_user_email<'c>(
-    executor: impl SqliteExecutor<'c>,
-    user: UserId,
-    email: &Email,
-    at: Timestamp,
-) -> Result<bool, StoreError> {
-    Ok(execute(executor, users::write_user_email(user, email, at)).await? == 1)
 }
 
 /// Does the statements of `set_user_email` (CRD-5, CRD-6). For `None`, the caller must not commit

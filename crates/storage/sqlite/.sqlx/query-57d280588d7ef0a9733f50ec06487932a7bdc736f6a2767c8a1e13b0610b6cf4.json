@@ -1,0 +1,57 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Reads what an answer to a link of an email change must know (CRD-6, STO-3): the pending\n-- change of the user, the current address, and the count of the other links that no caller\n-- consumed. The change applies when the count is 0. The row is there only if the link belongs\n-- to the change. A change of a deleted user gives no row (STO-19).\n-- The statement runs before the list. email_change_answer_unchanged.sql compares each column.\n-- Parameters: ? the challenge of the link, ? the user, ? the challenge of the link,\n-- ? the challenge of the link.\nSELECT\n    p.email, p.session_id, u.email AS old_email,\n    (\n        SELECT count(*) FROM pqauth_challenges AS c\n        WHERE (c.id = p.verify_challenge_id OR c.id = p.approve_challenge_id)\n            AND c.id <> ?\n            AND c.consumed_at IS NULL\n    ) AS \"open!: i64\"\nFROM pqauth_pending_email_changes AS p\nJOIN pqauth_users AS u ON u.id = p.user_id\nJOIN pqauth_principals AS pr ON pr.id = p.user_id\nWHERE p.user_id = ?\n    AND (p.verify_challenge_id = ? OR p.approve_challenge_id = ?)\n    AND pr.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "email",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_pending_email_changes",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "name": "session_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_pending_email_changes",
+            "name": "session_id"
+          }
+        }
+      },
+      {
+        "name": "old_email",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_users",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "name": "open!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "57d280588d7ef0a9733f50ec06487932a7bdc736f6a2767c8a1e13b0610b6cf4"
+}
