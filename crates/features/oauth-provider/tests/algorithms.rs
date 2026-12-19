@@ -376,7 +376,7 @@ fn oap_4_the_store_has_only_the_digest_of_a_client_secret() {
     for (secret, is_stored) in [(&old, false), (&new, true)] {
         let text = secret.strip_prefix("pqo_").unwrap();
         for answer in &texts {
-            assert!(!answer.contains(text), "{answer}");
+            assert!(!answer.contains(text), "a response has the client secret");
         }
         assert!(!stored.contains(text));
         let bytes = format!("{:?}", base64url::decode(text).unwrap());
@@ -460,7 +460,7 @@ fn oap_4_each_write_of_a_client_has_only_the_digest_of_the_secret() {
         let start = world.ports.store.snapshot();
         let rotated = admin.post(&world, &format!("{path}/rotate-secret"), &json!({}));
         let new = rotated.body["client_secret"].as_str().unwrap();
-        assert_ne!(new, old);
+        assert!(new != old, "the rotation gave the old secret again");
         client.updated_at = world.at(0);
         assert_one_write(&world, &start, &client, new);
     }
