@@ -5,7 +5,9 @@
 //! does that decision in the batch. If its condition is false, the guard fails, and D1 rolls the
 //! full batch back. The error has the name of the guard.
 //!
-//! Each `.sql` file is a file of the SQLite store with no change.
+//! Each `.sql` file is a file of the SQLite store with no change. The only exceptions are the two
+//! files of `sql/` that add a scope to a consent. The lists of the store find the consent with its
+//! user, its client and its resource, but the prototype reads the consent first.
 
 use serde_json::{Value as Json, json};
 use worker::D1Database;
@@ -401,12 +403,13 @@ fn add_consent(batch: &mut Batch, approval: &Approval, found: &ReadConsent) -> V
         .scopes
         .iter()
         .map(|scope| {
-            let sql = sql!("oauth_provider/consent_scope_create.sql");
+            let sql = include_str!("../sql/consent_scope_create.sql");
             batch.add(sql, [key.into(), scope.into()])
         })
         .collect();
     if found.id.is_some() && !new.is_empty() {
-        batch.add(sql!("oauth_provider/consent_touch.sql"), [now, key.into()]);
+        let sql = include_str!("../sql/consent_touch.sql");
+        batch.add(sql, [now, key.into()]);
     }
     scopes
 }

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds one scope of the consent of a user for a client and a resource (OAP-7).\n-- Parameters: ? the user, ? the client, ? the resource or null for the issuer, ? the scope.\nSELECT s.scope\nFROM pqauth_oauth_consents AS c\nJOIN pqauth_oauth_consent_scopes AS s ON s.consent_id = c.id\nWHERE c.user_id = ? AND c.client_id = ? AND c.resource_id IS ? AND s.scope = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "scope",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_consent_scopes",
+            "name": "scope"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "bf891abecc1b9fa7598f1faf3db37801352447eb11c76c8a5f9515a2696450f3"
+}

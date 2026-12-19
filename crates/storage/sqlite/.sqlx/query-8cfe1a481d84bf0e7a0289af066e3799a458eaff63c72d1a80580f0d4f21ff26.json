@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Gives a row if a resource has no scope (OAP-11). The batch of a change deleted each scope that\n-- the feature read. If a scope stays, the resource changed after the read.\n-- Parameters: ? the resource.\nSELECT 1 AS \"found!: i64\"\nWHERE NOT EXISTS (SELECT 1 FROM pqauth_oauth_resource_scopes WHERE resource_id = ?)\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "found!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8cfe1a481d84bf0e7a0289af066e3799a458eaff63c72d1a80580f0d4f21ff26"
+}

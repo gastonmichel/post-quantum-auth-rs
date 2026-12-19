@@ -320,8 +320,7 @@ pub(crate) async fn oap_7_an_approval_reads_the_consent_again_after_each_of_seve
         if reads > 7 {
             return Ok(());
         }
-        let sql =
-            include_str!("../../../storage/sqlite/sql/oauth_provider/consent_scope_create.sql");
+        let sql = include_str!("../sql/consent_scope_create.sql");
         let scope = format!("scope{reads}");
         let values = [(&written.new_consent).into(), (&scope).into()];
         query(db, sql, values).await.map(drop)

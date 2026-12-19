@@ -22,8 +22,10 @@ pub const OAUTH_PROVIDER_CASES: &[&str] = &[
     "api_8_list_clients_gives_each_client_one_time_across_pages",
     "oap_11_update_client_replaces_each_value_and_each_list",
     "oap_11_update_client_with_a_stale_read_writes_nothing",
+    "oap_11_update_client_compares_each_column_and_each_entry",
     "oap_11_update_client_with_an_unknown_resource_writes_nothing",
     "oap_11_update_client_after_the_removal_of_its_resource_gives_stale",
+    "oap_11_update_client_with_a_different_identifier_changes_only_the_seen_client",
     "arc_6_exactly_one_of_n_concurrent_updates_of_a_client_wins",
     "oap_11_rotate_client_secret_replaces_the_secret",
     "oap_11_rotate_client_secret_refuses_a_stale_read_and_a_public_client",
@@ -36,6 +38,8 @@ pub const OAUTH_PROVIDER_CASES: &[&str] = &[
     "api_8_list_resources_gives_each_resource_one_time_across_pages",
     "oap_11_update_resource_replaces_each_value_and_the_scopes",
     "oap_11_update_resource_with_a_stale_read_writes_nothing",
+    "oap_11_update_resource_compares_each_column_and_each_scope",
+    "oap_11_update_resource_with_a_different_identifier_changes_only_the_seen_resource",
     "arc_6_exactly_one_of_n_concurrent_updates_of_a_resource_wins",
     "sto_14_delete_resource_deletes_its_scopes_and_its_link_to_each_client",
     "oap_11_a_concurrent_removal_of_a_resource_leaves_no_link_to_it",
@@ -48,6 +52,9 @@ pub const OAUTH_PROVIDER_CASES: &[&str] = &[
     "oap_7_approve_request_consumes_the_request_and_writes_the_code",
     "oap_7_approve_request_writes_one_consent_and_adds_scopes_to_it",
     "oap_7_approve_request_examines_the_consent_again",
+    "oap_7_approve_request_examines_the_consent_of_a_code_with_no_scope",
+    "oap_7_approve_request_uses_only_the_consent_of_its_user_client_and_resource",
+    "oap_7_approve_request_gives_no_code_at_the_absolute_limit_of_the_session",
     "oap_7_approve_request_gives_no_code_if_the_request_or_the_session_is_gone",
     "oap_7_approve_request_with_a_stale_client_or_resource_writes_nothing",
     "arc_6_exactly_one_of_n_concurrent_approvals_of_a_request_wins",
@@ -55,11 +62,14 @@ pub const OAUTH_PROVIDER_CASES: &[&str] = &[
     "oap_7_a_code_is_gone_with_its_session_and_the_consent_stays",
     "api_8_list_consents_gives_each_consent_of_the_user_one_time_across_pages",
     "oap_7_delete_consent_deletes_the_open_codes_of_the_same_resource",
+    "sto_14_delete_consent_keeps_the_challenge_of_a_code_whose_session_ended",
+    "sto_19_delete_consent_finds_no_consent_of_a_deleted_user",
     "sto_14_delete_client_and_delete_resource_delete_the_authorizations",
     "sto_19_count_purge_counts_the_codes_and_the_consents_of_the_user",
     "oap_12_exchange_code_writes_the_grant_and_its_tokens",
     "oap_12_exchange_code_with_a_changed_row_writes_nothing",
     "oap_12_exchange_code_needs_a_live_session_and_user",
+    "sto_19_an_exchange_needs_the_live_user_of_the_grant",
     "oap_12_a_duplicate_token_digest_writes_nothing",
     "arc_6_exactly_one_of_n_concurrent_exchanges_of_a_code_wins",
     "oap_2_refresh_grant_rotates_the_token",
@@ -69,6 +79,10 @@ pub const OAUTH_PROVIDER_CASES: &[&str] = &[
     "arc_6_exactly_one_of_n_concurrent_uses_of_a_refresh_token_wins",
     "oap_12_refresh_grant_with_a_changed_row_writes_nothing",
     "oap_7_delete_consent_deletes_the_grants_of_the_same_resource",
+    "oap_7_a_grant_with_no_scope_needs_its_consent",
+    "oap_7_refresh_grant_needs_each_scope_of_the_grant_in_the_consent",
+    "oap_2_refresh_grant_refuses_a_repeated_request_with_a_token_of_a_different_grant",
+    "oap_7_delete_consent_keeps_the_grants_of_a_different_client",
     "oap_12_create_client_token_writes_a_token_with_no_grant",
     "oap_12_create_client_token_without_a_row_examines_the_parents",
     "oap_13_each_token_keeps_the_time_of_its_creation",
@@ -427,6 +441,76 @@ where
     assert_eq!(store.list_clients(None, 9).await, Ok(vec![stored]));
 }
 
+/// The name of a change of a read value, and the change.
+type Edit<'a, T> = (&'a str, &'a dyn Fn(&mut T));
+
+/// OAP-11: the batch compares each column and each entry of each list. It also compares the
+/// sequence of the entries, because a store gives each list in its sequence.
+pub async fn oap_11_update_client_compares_each_column_and_each_entry<S: ConformanceStore>(case: S)
+where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    given_resource(store, 1).await;
+    given_resource(store, 2).await;
+    given_resource(store, 3).await;
+    let stored = StoredClient {
+        post_logout_redirect_uris: texts(&["https://app.example.com/a", "https://b.example.com"]),
+        ..client(1, &[1, 2])
+    };
+    let written = store.create_client(&stored, Some(&digest(1))).await;
+    assert_eq!(written, Ok(true));
+    let new = StoredClient {
+        name: String::from("New"),
+        updated_at: at(50),
+        ..stored.clone()
+    };
+    let added = || String::from("https://z.example.com");
+    let edits: [Edit<'_, StoredClient>; 17] = [
+        ("code", &|seen| seen.grants.authorization_code = false),
+        ("credentials", &|seen| {
+            seen.grants.client_credentials = false;
+        }),
+        ("subject type", &|seen| {
+            seen.subject_type = SubjectType::Public;
+        }),
+        ("no lifetime", &|seen| seen.token_lifetime = None),
+        ("creation", &|seen| seen.created_at = at(40)),
+        ("more URIs", &|seen| seen.redirect_uris.push(added())),
+        ("a different URI", &|seen| seen.redirect_uris[1] = added()),
+        ("reverse URIs", &|seen| seen.redirect_uris.reverse()),
+        ("more logout URIs", &|seen| {
+            seen.post_logout_redirect_uris.push(added());
+        }),
+        ("fewer logout URIs", &|seen| {
+            seen.post_logout_redirect_uris.truncate(1);
+        }),
+        ("reverse logout URIs", &|seen| {
+            seen.post_logout_redirect_uris.reverse();
+        }),
+        ("a URI in the other list", &|seen| {
+            let uri = seen.redirect_uris.remove(0);
+            seen.post_logout_redirect_uris.insert(0, uri);
+        }),
+        ("fewer scopes", &|seen| seen.scopes.truncate(2)),
+        ("reverse scopes", &|seen| seen.scopes.reverse()),
+        ("more resources", &|seen| {
+            seen.resources.push(resource_id(3));
+        }),
+        ("fewer resources", &|seen| seen.resources.truncate(1)),
+        ("reverse resources", &|seen| seen.resources.reverse()),
+    ];
+    for (name, edit) in edits {
+        let mut seen = stored.clone();
+        edit(&mut seen);
+        let written = store.update_client(&seen, &new).await;
+        assert_eq!(written, Ok(Written::Stale), "{name}");
+    }
+    let found = store.find_client(stored.id).await;
+    assert_eq!(found, Ok(Some(stored.clone())));
+    assert_eq!(store.update_client(&stored, &new).await, Ok(Written::Done));
+}
+
 /// OAP-11: a change to a resource that does not exist keeps the old lists.
 pub async fn oap_11_update_client_with_an_unknown_resource_writes_nothing<S: ConformanceStore>(
     case: S,
@@ -473,6 +557,40 @@ pub async fn oap_11_update_client_after_the_removal_of_its_resource_gives_stale<
     }
     let found = store.find_client(seen.id).await;
     assert_eq!(found, Ok(Some(client(1, &[]))));
+}
+
+/// OAP-11, STO-3: a change writes only the client that the feature read, also when the new value
+/// has the identifier of a different client.
+pub async fn oap_11_update_client_with_a_different_identifier_changes_only_the_seen_client<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    given_resource(store, 1).await;
+    given_resource(store, 2).await;
+    let seen = given_client(store, 1, &[1]).await;
+    let other = given_client(store, 2, &[1]).await;
+    let new = StoredClient {
+        name: String::from("New"),
+        // The different client has none of these entries. Thus no constraint can stop the batch.
+        redirect_uris: texts(&["https://app.example.com/new"]),
+        post_logout_redirect_uris: texts(&["https://app.example.com/out"]),
+        scopes: texts(&["profile"]),
+        resources: vec![resource_id(2)],
+        updated_at: at(50),
+        ..other.clone()
+    };
+    assert_eq!(store.update_client(&seen, &new).await, Ok(Written::Done));
+    let changed = StoredClient {
+        id: seen.id,
+        created_at: seen.created_at,
+        ..new
+    };
+    let list = store.list_clients(None, 9).await;
+    assert_eq!(list, Ok(vec![changed, other]));
 }
 
 /// ARC-6: no change overwrites a different change at the same time.
@@ -774,6 +892,71 @@ where
         assert_eq!(written, Ok(Written::Stale), "{seen:?}");
     }
     assert_eq!(store.list_resources(None, 9).await, Ok(vec![stored]));
+}
+
+/// OAP-11: the batch compares each column and each scope, and the sequence of the scopes.
+pub async fn oap_11_update_resource_compares_each_column_and_each_scope<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let stored = given_resource(store, 1).await;
+    let new = StoredResource {
+        name: String::from("New"),
+        updated_at: at(50),
+        ..stored.clone()
+    };
+    let edits: [Edit<'_, StoredResource>; 6] = [
+        ("identifier", &|seen| seen.identifier.push('x')),
+        ("no lifetime", &|seen| seen.token_lifetime = None),
+        ("creation", &|seen| seen.created_at = at(40)),
+        ("more scopes", &|seen| seen.scopes.push(String::from("z"))),
+        ("fewer scopes", &|seen| seen.scopes.truncate(2)),
+        ("reverse scopes", &|seen| seen.scopes.reverse()),
+    ];
+    for (name, edit) in edits {
+        let mut seen = stored.clone();
+        edit(&mut seen);
+        let written = store.update_resource(&seen, &new).await;
+        assert_eq!(written, Ok(Written::Stale), "{name}");
+    }
+    let found = store.find_resource(stored.id).await;
+    assert_eq!(found, Ok(Some(stored.clone())));
+    let written = store.update_resource(&stored, &new).await;
+    assert_eq!(written, Ok(Written::Done));
+}
+
+/// OAP-11, STO-3: a change writes only the resource that the feature read, also when the new
+/// value has the identifier of a different resource.
+pub async fn oap_11_update_resource_with_a_different_identifier_changes_only_the_seen_resource<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let seen = given_resource(store, 1).await;
+    let other = given_resource(store, 2).await;
+    let new = StoredResource {
+        name: String::from("New"),
+        token_format: TokenFormat::Jwt,
+        token_lifetime: None,
+        // The different resource has none of these scopes. Thus no constraint can stop the batch.
+        scopes: texts(&["project:delete", "project:list"]),
+        updated_at: at(50),
+        ..other.clone()
+    };
+    assert_eq!(store.update_resource(&seen, &new).await, Ok(Written::Done));
+    let changed = StoredResource {
+        id: seen.id,
+        identifier: seen.identifier,
+        created_at: seen.created_at,
+        ..new
+    };
+    let list = store.list_resources(None, 9).await;
+    assert_eq!(list, Ok(vec![changed, other]));
 }
 
 /// ARC-6: no change overwrites a different change at the same time.

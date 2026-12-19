@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Adds one scope to the consent of a user for a client and a resource (OAP-7, STO-11). A scope\n-- that the consent has stays.\n-- Parameters: ? the scope, ? the user, ? the client, ? the resource or null for the issuer.\nINSERT INTO pqauth_oauth_consent_scopes (consent_id, scope)\nSELECT id, ? FROM pqauth_oauth_consents\nWHERE user_id = ? AND client_id = ? AND resource_id IS ?\nON CONFLICT (consent_id, scope) DO NOTHING\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "b4e8831aa6080fecda73047636d4952e22590a098ca264a37a29bf7b09b8e11f"
+}

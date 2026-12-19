@@ -2,4 +2,4 @@
 -- Parameters: ? the client, ? the digest.
 SELECT EXISTS (
     SELECT 1 FROM pqauth_oauth_clients WHERE id = ? AND secret_digest = ?
-) AS "exists!: bool"
+) AS "found!: i64"

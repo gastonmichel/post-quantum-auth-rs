@@ -4,9 +4,7 @@ use pqauth_core::ports::{BoxFuture, MaybeSend};
 use pqauth_core::store::StoreError;
 use sqlx::query::Query;
 use sqlx::sqlite::{SqliteArguments, SqliteRow};
-use sqlx::{
-    Column as _, Row as _, Sqlite, SqliteConnection, SqliteExecutor, TypeInfo as _, ValueRef as _,
-};
+use sqlx::{Column as _, Row as _, Sqlite, SqliteConnection, TypeInfo as _, ValueRef as _};
 
 use crate::error::store_error;
 use crate::list::{Columns, List, ListStore, Results, Statement, Step, Value};
@@ -34,16 +32,6 @@ impl ListStore for SqliteStore {
             Ok(results)
         })
     }
-}
-
-/// Runs one write in the open transaction of a function that is not a list at this time
-/// (STO-3). Gives the count of the rows that it changed.
-pub(crate) async fn execute<'c>(
-    executor: impl SqliteExecutor<'c>,
-    statement: Statement,
-) -> Result<u64, StoreError> {
-    let result = query(statement).execute(executor).await;
-    Ok(result.map_err(|e| store_error(&e))?.rows_affected())
 }
 
 /// Gives the error of the database as the result of the function.

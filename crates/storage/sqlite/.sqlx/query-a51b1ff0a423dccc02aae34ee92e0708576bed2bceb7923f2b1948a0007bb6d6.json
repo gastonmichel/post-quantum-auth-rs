@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes one scope of a client (OAP-11). A change of a client deletes each scope that the feature\n-- read. If one of them is not there, the client changed after the read.\n-- Parameters: ? the client, ? the scope.\nDELETE FROM pqauth_oauth_client_scopes WHERE client_id = ? AND scope = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "a51b1ff0a423dccc02aae34ee92e0708576bed2bceb7923f2b1948a0007bb6d6"
+}
