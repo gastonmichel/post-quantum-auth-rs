@@ -107,10 +107,10 @@ pub async fn change_password(
     // CRD-6, STO-3: one batch writes the password, ends each pending sign-in and each open
     // reset link, and deletes the other sessions. A reset or a deny that completed after the
     // read wins (SES-11).
-    let Some(revoked) = store
-        .complete_password_change(user.id, &stored.hash, &row, current_session)
-        .await?
-    else {
+    let changed = store
+        .complete_password_change_committed(user.id, &stored.hash, &row, current_session)
+        .await?;
+    let (Some(revoked), rows) = changed.into_parts() else {
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     };
     let mut events: Vec<KernelEvent> = revoked
@@ -125,6 +125,8 @@ pub async fn change_password(
     let mut reply = Reply::new(());
     reply.effects.session = SessionEffect::Issue(rotate_token(cx).await?);
     notify_change(cx, &user, PasswordChangeCause::Change, row.updated_at).await?;
+    // STO-3: the error of a corrupt row comes after the steps.
+    rows?;
     Ok(reply)
 }
 
@@ -151,11 +153,11 @@ pub async fn set_password(
     let current_session = cx.session().map(|resolved| resolved.session.id);
     // CRD-6, STO-3: a first password is a new sign-in method. Thus one batch writes it and
     // deletes the other sessions.
-    let revoked = match store
-        .complete_first_password(user.id, &row, current_session)
+    let (revoked, rows) = match store
+        .complete_first_password_committed(user.id, &row, current_session)
         .await
     {
-        Ok(revoked) => revoked,
+        Ok(revoked) => revoked.into_parts(),
         // CRD-6: a concurrent request wrote a password first.
         Err(StoreError::Constraint) => return Err(AuthError::new(ErrorCode::AlreadyExists)),
         Err(error) => return Err(error.into()),
@@ -167,6 +169,8 @@ pub async fn set_password(
     emit(cx, &KernelEvent::PasswordChanged(user.id)).await;
     // CRD-6: the owner gets a notice, also when a different person has the session.
     notify_change(cx, &user, PasswordChangeCause::Change, row.updated_at).await?;
+    // STO-3: the error of a corrupt row comes after the steps.
+    rows?;
     Ok(Reply::new(()))
 }
 

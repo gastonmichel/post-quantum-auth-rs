@@ -7,13 +7,13 @@
 use pqauth_core::session::{
     FoundSession, MethodRecord, Rotation, Session, SessionRows, SessionWithMethods,
 };
-use pqauth_core::store::{StoreError, TokenDigest};
+use pqauth_core::store::{Committed, StoreError, TokenDigest};
 use pqauth_core::user::User;
 use pqauth_store_sql::rules::{method_from_text, method_text, strength_from_text, strength_text};
 use pqauth_types::{Email, SessionId, Timestamp, UserId};
 
 use crate::convert::{digest, flag, id, ip, ip_text, optional_timestamp, small, text, timestamp};
-use crate::list::{List, ListStore, Query, Statement, changes_one, row, statement};
+use crate::list::{List, ListStore, Query, Results, Rows, Statement, changes_one, row, statement};
 
 row! { FoundRow {
     id: String,
@@ -284,9 +284,18 @@ pub async fn delete_sessions(
     user: UserId,
     except: Option<SessionId>,
 ) -> Result<Vec<SessionId>, StoreError> {
+    let written = delete_sessions_committed(store, user, except);
+    written.await?.into_result()
+}
+
+pub async fn delete_sessions_committed(
+    store: &impl ListStore,
+    user: UserId,
+    except: Option<SessionId>,
+) -> Result<Committed<Vec<SessionId>>, StoreError> {
     let mut list = List::default();
     let deleted = list.read(delete_user_sessions(user, except));
-    list.run(store, |mut results| deleted_ids(&results.all(&deleted)?))
+    list.run_committed(store, |results| deleted_ids(results, &deleted))
         .await
 }
 
@@ -306,9 +315,11 @@ pub(crate) fn delete_user_sessions(user: UserId, except: Option<SessionId>) -> Q
     )
 }
 
-/// Reads the identifiers that [`delete_user_sessions`] gives.
-pub(crate) fn deleted_ids(rows: &[DeletedRow]) -> Result<Vec<SessionId>, StoreError> {
-    rows.iter().map(|row| id(&row.id)).collect()
+/// Reads the identifiers that [`delete_user_sessions`] gives. The results keep the error of an
+/// identifier that pqauth cannot read (STO-3).
+pub(crate) fn deleted_ids(results: &mut Results, rows: &Rows<DeletedRow>) -> Vec<SessionId> {
+    let rows = results.readable(rows).into_iter();
+    rows.filter_map(|row| results.keep(id(&row.id))).collect()
 }
 
 /// Writes a session row and one row for each method (STO-2, STO-11). The guard is false for a
@@ -391,8 +402,8 @@ macro_rules! session_store {
         const _: () = {
             use $crate::sessions as lists;
             use $crate::sessions::reexport::{
-                BoxFuture, FoundSession, Rotation, Session, SessionId, SessionRows, SessionStore,
-                SessionWithMethods, StoreError, Timestamp, TokenDigest, User, UserId,
+                BoxFuture, Committed, FoundSession, Rotation, Session, SessionId, SessionRows,
+                SessionStore, SessionWithMethods, StoreError, Timestamp, TokenDigest, User, UserId,
             };
 
             impl SessionStore for $store {
@@ -467,6 +478,14 @@ macro_rules! session_store {
                 ) -> BoxFuture<'_, Result<Vec<SessionId>, StoreError>> {
                     Box::pin(lists::delete_sessions(self, user, except))
                 }
+
+                fn delete_sessions_committed(
+                    &self,
+                    user: UserId,
+                    except: Option<SessionId>,
+                ) -> BoxFuture<'_, Result<Committed<Vec<SessionId>>, StoreError>> {
+                    Box::pin(lists::delete_sessions_committed(self, user, except))
+                }
             }
         };
     };
@@ -479,7 +498,7 @@ pub mod reexport {
     pub use pqauth_core::session::{
         FoundSession, Rotation, Session, SessionRows, SessionStore, SessionWithMethods,
     };
-    pub use pqauth_core::store::{StoreError, TokenDigest};
+    pub use pqauth_core::store::{Committed, StoreError, TokenDigest};
     pub use pqauth_core::user::User;
     pub use pqauth_types::{SessionId, Timestamp, UserId};
 }

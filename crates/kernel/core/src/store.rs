@@ -43,6 +43,48 @@ impl fmt::Display for StoreError {
 
 impl std::error::Error for StoreError {}
 
+/// The result of a batch that the store committed, also if a row that the batch gave is not
+/// readable (STO-3).
+///
+/// The store functions with the suffix `_committed` give this type. Their error always means that
+/// the store committed nothing. Thus the caller does the steps after the write for each
+/// `Committed` value, and then it gives the error of the rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use = "the error of the rows is in this value"]
+pub struct Committed<T> {
+    value: T,
+    rows: Result<(), StoreError>,
+}
+
+impl<T> Committed<T> {
+    /// Makes the result with the data of the readable rows, and the error of the first row that is
+    /// not readable.
+    pub const fn new(value: T, rows: Result<(), StoreError>) -> Self {
+        Self { value, rows }
+    }
+
+    /// Makes the result of a batch whose rows are all readable.
+    pub const fn readable(value: T) -> Self {
+        Self::new(value, Ok(()))
+    }
+
+    /// Gives the data of the readable rows, and the error of the rows. The caller gives the error
+    /// after the steps.
+    #[must_use = "the second value has the error of the rows"]
+    pub fn into_parts(self) -> (T, Result<(), StoreError>) {
+        (self.value, self.rows)
+    }
+
+    /// Gives the data only if all the rows are readable.
+    ///
+    /// # Errors
+    ///
+    /// The error of the rows. The store committed the writes also then.
+    pub fn into_result(self) -> Result<T, StoreError> {
+        self.rows.map(|()| self.value)
+    }
+}
+
 impl From<StoreError> for AuthError {
     fn from(error: StoreError) -> Self {
         let code = match error {

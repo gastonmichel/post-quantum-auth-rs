@@ -63,7 +63,8 @@ impl fmt::Debug for DenySignInInput {
 /// used, the error of a credential lock or of an unlink, `unavailable` with
 /// no mailer for the reset link, or an internal error. If a step fails, the link does not
 /// expire, and the client can send the deny again. The retry does each step
-/// again.
+/// again. A deleted session with a corrupt row does not stop the steps. Then the
+/// link expires, and the result is an internal error (STO-3).
 pub async fn deny_sign_in(
     cx: &Cx<'_>,
     id: ChallengeId,
@@ -108,6 +109,7 @@ pub async fn deny_sign_in(
             lock.lock(cx, user_id).await?;
         }
     }
+    let mut rows = Ok(());
     if after_sign_in {
         // SES-11: a confirmation completed the sign-in. Thus a different
         // person has the first factor and can read the mailbox.
@@ -115,7 +117,10 @@ pub async fn deny_sign_in(
         // The devices go first. A sign-in on a known device reads the device again after it
         // writes its session. Thus the sign-in or this deny deletes that session.
         auth.store().delete_devices(user_id).await?;
-        for session in auth.store().delete_sessions(user_id, None).await? {
+        let deleted = auth.store().delete_sessions_committed(user_id, None);
+        let (deleted, invalid) = deleted.await?.into_parts();
+        rows = invalid;
+        for session in deleted {
             emit(cx, &KernelEvent::SessionRevoked(session)).await;
         }
     }
@@ -125,6 +130,8 @@ pub async fn deny_sign_in(
     }
     // SES-11: this step comes last. Then a later deny sends no second message.
     auth.store().expire_challenge(id, now).await?;
+    // STO-3: the error of a corrupt row comes after the steps.
+    rows?;
     let mut reply = Reply::new(());
     reply.effects.client_state.push(ClientState {
         name: CHALLENGE_COOKIE,

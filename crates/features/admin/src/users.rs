@@ -180,14 +180,18 @@ impl Service {
                 ..by.target(&found)
             };
             let action = by.cx(cx);
+            let mut rows = Ok(());
             let written = if let Some(email) = email {
-                let store = &self.store;
+                let (store, read) = (&self.store, &mut rows);
                 let write = |email, at| async move {
                     let update = UserUpdate {
                         email: Some(&email),
                         ..update
                     };
-                    match store.update_user(target, update, at).await? {
+                    let written = store.update_user_committed(target, update, at).await?;
+                    let (written, invalid) = written.into_parts();
+                    *read = invalid;
+                    match written {
                         Written::Done(replaced) => Ok::<_, StoreError>(Some(replaced)),
                         Written::Stale => Ok(None),
                     }
@@ -213,7 +217,8 @@ impl Service {
                 };
                 let event = Event::new(EventKind::UserChanged(change), Outcome::Success);
                 record(&action, event.subject(user)).await;
-                return Ok(());
+                // STO-3: the error of a corrupt row comes after the steps.
+                return Ok(rows?);
             }
             by = self.again(cx, by).await?;
         }

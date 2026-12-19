@@ -3,7 +3,7 @@
 //! The macro [`user_store!`](crate::user_store) makes the implementation of the trait for a store
 //! that runs lists.
 
-use pqauth_core::store::StoreError;
+use pqauth_core::store::{Committed, StoreError};
 use pqauth_core::user::{EmailReplaced, ProfileChange, ProfileUpdate, User, UserProfile};
 use pqauth_store_sql::rules::normalized_email;
 use pqauth_types::{Email, Timestamp, UserId};
@@ -193,9 +193,19 @@ pub async fn set_user_email(
     email: &Email,
     at: Timestamp,
 ) -> Result<Option<EmailReplaced>, StoreError> {
+    let written = set_user_email_committed(store, user, email, at);
+    written.await?.into_result()
+}
+
+pub async fn set_user_email_committed(
+    store: &impl ListStore,
+    user: UserId,
+    email: &Email,
+    at: Timestamp,
+) -> Result<Committed<Option<EmailReplaced>>, StoreError> {
     let mut list = List::default();
     let rows = replace_user_email(&mut list, user, email, at, Ok(None));
-    list.run(store, |mut results| rows.replaced(&mut results).map(Some))
+    list.run_committed(store, |results| Some(rows.replaced(results)))
         .await
 }
 
@@ -206,12 +216,13 @@ pub(crate) struct EmailRows {
 }
 
 impl EmailRows {
-    /// Reads the address that the write replaced, and the identifiers of the deleted sessions.
-    pub(crate) fn replaced(&self, results: &mut Results) -> Result<EmailReplaced, StoreError> {
-        let current = results.first(&self.current)?;
-        let current = current.ok_or(StoreError::InvalidRow)?;
-        let sessions = deleted_ids(&results.all(&self.sessions)?)?;
-        Ok((current.email.map(Email::new), sessions))
+    /// Reads the address that the write replaced, and the identifiers of the deleted sessions. The
+    /// results keep the error of a row that pqauth cannot read (STO-3).
+    pub(crate) fn replaced(&self, results: &mut Results) -> EmailReplaced {
+        let current = results.readable(&self.current).pop();
+        let current = results.keep(current.ok_or(StoreError::InvalidRow));
+        let current = current.and_then(|row| row.email).map(Email::new);
+        (current, deleted_ids(results, &self.sessions))
     }
 }
 
@@ -291,8 +302,8 @@ macro_rules! user_store {
         const _: () = {
             use $crate::users as lists;
             use $crate::users::reexport::{
-                BoxFuture, Email, EmailReplaced, ProfileChange, ProfileUpdate, StoreError,
-                TableRows, Timestamp, User, UserId, UserProfile, UserStore,
+                BoxFuture, Committed, Email, EmailReplaced, ProfileChange, ProfileUpdate,
+                StoreError, TableRows, Timestamp, User, UserId, UserProfile, UserStore,
             };
 
             impl UserStore for $store {
@@ -358,6 +369,15 @@ macro_rules! user_store {
                 ) -> BoxFuture<'a, Result<Option<EmailReplaced>, StoreError>> {
                     Box::pin(lists::set_user_email(self, user, email, at))
                 }
+
+                fn set_user_email_committed<'a>(
+                    &'a self,
+                    user: UserId,
+                    email: &'a Email,
+                    at: Timestamp,
+                ) -> BoxFuture<'a, Result<Committed<Option<EmailReplaced>>, StoreError>> {
+                    Box::pin(lists::set_user_email_committed(self, user, email, at))
+                }
             }
         };
     };
@@ -367,7 +387,7 @@ macro_rules! user_store {
 #[doc(hidden)]
 pub mod reexport {
     pub use pqauth_core::ports::BoxFuture;
-    pub use pqauth_core::store::StoreError;
+    pub use pqauth_core::store::{Committed, StoreError};
     pub use pqauth_core::user::{
         EmailReplaced, ProfileChange, ProfileUpdate, TableRows, User, UserProfile, UserStore,
     };

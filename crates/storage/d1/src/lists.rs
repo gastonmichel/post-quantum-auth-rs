@@ -88,10 +88,13 @@ async fn run<T>(db: &D1Database, list: List<T>) -> Result<Results, Result<T, Sto
     for read in reads {
         let mut rows = Vec::new();
         if let Some(index) = read {
-            let found = found.get(index).ok_or(Err(StoreError::InvalidRow))?;
-            let found = found.results::<Map<String, Json>>();
-            for row in found.map_err(|_| Err(StoreError::InvalidRow))? {
-                rows.push(columns(row).map_err(Err)?);
+            // The batch is committed. Thus a row that is not valid does not stop the function (STO-3).
+            let found = found
+                .get(index)
+                .map(|found| found.results::<Map<String, Json>>());
+            let found = found.and_then(Result::ok).ok_or(StoreError::InvalidRow);
+            for row in results.keep(found).unwrap_or_default() {
+                rows.extend(results.keep(columns(row)));
             }
         }
         results.add(rows);

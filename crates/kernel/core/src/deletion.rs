@@ -198,10 +198,17 @@ impl Users<'_> {
     pub async fn set_email(&self, user: UserId, email: Email) -> Result<(), AuthError> {
         let cx = Cx::system(self.auth);
         let store = self.auth.store();
+        let mut rows = Ok(());
+        let read = &mut rows;
         set_email_with(&cx, user, email, |email, at| async move {
-            store.set_user_email(user, &email, at).await
+            let written = store.set_user_email_committed(user, &email, at).await?;
+            let (replaced, invalid) = written.into_parts();
+            *read = invalid;
+            Ok(replaced)
         })
-        .await
+        .await?;
+        // STO-3: the write is committed and the steps are complete. The error of a row comes last.
+        Ok(rows?)
     }
 }
 
@@ -367,6 +374,9 @@ pub async fn remove_factors(cx: &Cx<'_>, user: UserId) -> Result<(), AuthError> 
 /// administrator (ADM-1). `write` gets the address in its stored form and the time. It must do
 /// the work of `UserStore::set_user_email`, or give `None` and write nothing. The events have
 /// the actor of `cx`.
+///
+/// If the batch is committed but a row is not readable, `write` gives the readable data. The caller
+/// of this function keeps the error of the row, and gives it after this function (STO-3).
 ///
 /// # Errors
 ///

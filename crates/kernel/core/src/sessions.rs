@@ -1030,11 +1030,14 @@ pub async fn revoke_sessions(
     let deleted = cx
         .auth()
         .store()
-        .delete_sessions(resolved.user.id, except)
+        .delete_sessions_committed(resolved.user.id, except)
         .await?;
+    let (deleted, rows) = deleted.into_parts();
     for id in deleted {
         emit(cx, &KernelEvent::SessionRevoked(id)).await;
     }
+    // STO-3: the error of a corrupt row comes after the steps.
+    rows?;
     let mut reply = Reply::new(());
     if !input.keep_current {
         reply.effects.session = SessionEffect::Clear;

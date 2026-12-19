@@ -5,7 +5,7 @@
 //! for a store that runs lists.
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
-use pqauth_core::store::{StoreError, TokenDigest};
+use pqauth_core::store::{Committed, StoreError, TokenDigest};
 use pqauth_core::user::User;
 #[doc(hidden)]
 pub use pqauth_credentials::store as types;
@@ -394,6 +394,17 @@ pub async fn complete_password_reset(
     password: &StoredPassword,
     now: Timestamp,
 ) -> Result<Option<CompletedReset>, StoreError> {
+    let written = complete_password_reset_committed(store, challenge, user, password, now);
+    written.await?.into_result()
+}
+
+pub async fn complete_password_reset_committed(
+    store: &impl ListStore,
+    challenge: ChallengeId,
+    user: UserId,
+    password: &StoredPassword,
+    now: Timestamp,
+) -> Result<Committed<Option<CompletedReset>>, StoreError> {
     // Claim the link, write the password, mark the sign-ins, then delete the sessions and the
     // devices (CRD-5, SES-6, SES-11). After an error, the link stays valid.
     let mut list = List::default();
@@ -416,11 +427,11 @@ pub async fn complete_password_reset(
     ));
     let revoked = list.read(delete_user_sessions(user, None));
     list.write(delete_user_devices(user));
-    list.run(store, |mut results| {
-        Ok(Some(CompletedReset {
-            revoked: deleted_ids(&results.all(&revoked)?)?,
-            email_verified: results.first(&verified)?.is_some(),
-        }))
+    list.run_committed(store, |results| {
+        Some(CompletedReset {
+            revoked: deleted_ids(results, &revoked),
+            email_verified: !results.readable(&verified).is_empty(),
+        })
     })
     .await
 }
@@ -448,6 +459,17 @@ pub async fn complete_password_change(
     new: &StoredPassword,
     keep: Option<SessionId>,
 ) -> Result<Option<Vec<SessionId>>, StoreError> {
+    let written = complete_password_change_committed(store, user, old, new, keep);
+    written.await?.into_result()
+}
+
+pub async fn complete_password_change_committed(
+    store: &impl ListStore,
+    user: UserId,
+    old: &PasswordHash,
+    new: &StoredPassword,
+    keep: Option<SessionId>,
+) -> Result<Committed<Option<Vec<SessionId>>>, StoreError> {
     // Write the password if the row did not change, mark the sign-ins, end the reset links,
     // then delete the other sessions (CRD-5, CRD-6, SES-6, SES-11).
     let mut list = List::default();
@@ -460,10 +482,8 @@ pub async fn complete_password_change(
         now,
     ));
     let revoked = list.read(delete_user_sessions(user, keep));
-    list.run(store, |mut results| {
-        deleted_ids(&results.all(&revoked)?).map(Some)
-    })
-    .await
+    list.run_committed(store, |results| Some(deleted_ids(results, &revoked)))
+        .await
 }
 
 pub async fn complete_first_password(
@@ -472,6 +492,16 @@ pub async fn complete_first_password(
     password: &StoredPassword,
     keep: Option<SessionId>,
 ) -> Result<Vec<SessionId>, StoreError> {
+    let written = complete_first_password_committed(store, user, password, keep);
+    written.await?.into_result()
+}
+
+pub async fn complete_first_password_committed(
+    store: &impl ListStore,
+    user: UserId,
+    password: &StoredPassword,
+    keep: Option<SessionId>,
+) -> Result<Committed<Vec<SessionId>>, StoreError> {
     // Write the first password, mark the sign-ins, then delete the other sessions (CRD-6, PWL-1,
     // SES-6, SES-11). The primary key refuses a second password, and then no row changes.
     let now = password.updated_at;
@@ -485,7 +515,7 @@ pub async fn complete_first_password(
         now,
     ));
     let revoked = list.read(delete_user_sessions(user, keep));
-    list.run(store, |mut results| deleted_ids(&results.all(&revoked)?))
+    list.run_committed(store, |results| deleted_ids(results, &revoked))
         .await
 }
 
@@ -574,14 +604,25 @@ pub async fn answer_email_change(
     challenge: ChallengeId,
     now: Timestamp,
 ) -> Result<EmailChangeStep, StoreError> {
+    let written = answer_email_change_committed(store, user, challenge, now);
+    written.await?.into_result()
+}
+
+pub async fn answer_email_change_committed(
+    store: &impl ListStore,
+    user: UserId,
+    challenge: ChallengeId,
+    now: Timestamp,
+) -> Result<Committed<EmailChangeStep>, StoreError> {
     // Read the pending change, then run the list for it (CRD-6, STO-3). If a different call
     // changed the data between the two, the list changes no row, and the loop reads again.
     for _ in 0..ATTEMPTS {
         let Some(row) = read_answer(store, user, challenge).await? else {
-            return Ok(EmailChangeStep::Replaced);
+            return Ok(Committed::readable(EmailChangeStep::Replaced));
         };
-        if let Some(step) = apply_answer(store, user, challenge, row, now).await? {
-            return Ok(step);
+        let applied = apply_answer(store, user, challenge, row, now).await?;
+        if let (Some(step), rows) = applied.into_parts() {
+            return Ok(Committed::new(step, rows));
         }
     }
     Err(StoreError::Unavailable)
@@ -612,7 +653,7 @@ async fn apply_answer(
     challenge: ChallengeId,
     row: AnswerRow,
     now: Timestamp,
-) -> Result<Option<EmailChangeStep>, StoreError> {
+) -> Result<Committed<Option<EmailChangeStep>>, StoreError> {
     let keep = row.session_id.as_deref().map(id).transpose()?;
     let mut list = List::default();
     list.must_exist(
@@ -632,7 +673,7 @@ async fn apply_answer(
     list.write_one(claim(challenge, now), Ok(Some(EmailChangeStep::NotClaimed)));
     if row.open > 0 {
         return list
-            .run(store, |_| Ok(Some(EmailChangeStep::Waiting)))
+            .run_committed(store, |_| Some(EmailChangeStep::Waiting))
             .await;
     }
     let new = Email::new(row.email);
@@ -656,9 +697,9 @@ async fn apply_answer(
         now,
     ));
     let old = row.old_email.map(Email::new);
-    list.run(store, |mut results| {
-        let revoked = deleted_ids(&results.all(&revoked)?)?;
-        Ok(Some(EmailChangeStep::Applied { old, new, revoked }))
+    list.run_committed(store, |results| {
+        let revoked = deleted_ids(results, &revoked);
+        Some(EmailChangeStep::Applied { old, new, revoked })
     })
     .await
 }
@@ -784,8 +825,8 @@ macro_rules! credential_store {
         const _: () = {
             use $crate::credentials as lists;
             use $crate::credentials::reexport::{
-                BoxFuture, Challenge, ChallengeId, ChallengePurpose, Email, PasswordHash,
-                SessionId, StoreError, Timestamp, TokenDigest, User, UserId,
+                BoxFuture, Challenge, ChallengeId, ChallengePurpose, Committed, Email,
+                PasswordHash, SessionId, StoreError, Timestamp, TokenDigest, User, UserId,
             };
             use $crate::credentials::types::{
                 CompletedReset, CredentialStore, EmailChangeStep, PendingEmailChange,
@@ -952,6 +993,18 @@ macro_rules! credential_store {
                     ))
                 }
 
+                fn complete_password_reset_committed<'a>(
+                    &'a self,
+                    challenge: ChallengeId,
+                    user: UserId,
+                    password: &'a StoredPassword,
+                    now: Timestamp,
+                ) -> BoxFuture<'a, Result<Committed<Option<CompletedReset>>, StoreError>> {
+                    Box::pin(lists::complete_password_reset_committed(
+                        self, challenge, user, password, now,
+                    ))
+                }
+
                 fn count_passwords_with_pepper_version(
                     &self,
                     version: u32,
@@ -969,6 +1022,18 @@ macro_rules! credential_store {
                     Box::pin(lists::complete_password_change(self, user, old, new, keep))
                 }
 
+                fn complete_password_change_committed<'a>(
+                    &'a self,
+                    user: UserId,
+                    old: &'a PasswordHash,
+                    new: &'a StoredPassword,
+                    keep: Option<SessionId>,
+                ) -> BoxFuture<'a, Result<Committed<Option<Vec<SessionId>>>, StoreError>> {
+                    Box::pin(lists::complete_password_change_committed(
+                        self, user, old, new, keep,
+                    ))
+                }
+
                 fn complete_first_password<'a>(
                     &'a self,
                     user: UserId,
@@ -976,6 +1041,17 @@ macro_rules! credential_store {
                     keep: Option<SessionId>,
                 ) -> BoxFuture<'a, Result<Vec<SessionId>, StoreError>> {
                     Box::pin(lists::complete_first_password(self, user, password, keep))
+                }
+
+                fn complete_first_password_committed<'a>(
+                    &'a self,
+                    user: UserId,
+                    password: &'a StoredPassword,
+                    keep: Option<SessionId>,
+                ) -> BoxFuture<'a, Result<Committed<Vec<SessionId>>, StoreError>> {
+                    Box::pin(lists::complete_first_password_committed(
+                        self, user, password, keep,
+                    ))
                 }
 
                 fn replace_user_challenge<'a>(
@@ -1019,6 +1095,17 @@ macro_rules! credential_store {
                     Box::pin(lists::answer_email_change(self, user, challenge, now))
                 }
 
+                fn answer_email_change_committed(
+                    &self,
+                    user: UserId,
+                    challenge: ChallengeId,
+                    now: Timestamp,
+                ) -> BoxFuture<'_, Result<Committed<EmailChangeStep>, StoreError>> {
+                    Box::pin(lists::answer_email_change_committed(
+                        self, user, challenge, now,
+                    ))
+                }
+
                 fn end_reset_links(
                     &self,
                     user: UserId,
@@ -1036,7 +1123,7 @@ macro_rules! credential_store {
 pub mod reexport {
     pub use pqauth_core::challenge::{Challenge, ChallengePurpose};
     pub use pqauth_core::ports::BoxFuture;
-    pub use pqauth_core::store::{StoreError, TokenDigest};
+    pub use pqauth_core::store::{Committed, StoreError, TokenDigest};
     pub use pqauth_core::user::User;
     pub use pqauth_crypto::password::PasswordHash;
     pub use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};

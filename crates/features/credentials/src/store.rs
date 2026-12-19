@@ -5,7 +5,7 @@
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
-use pqauth_core::store::{StoreError, TokenDigest};
+use pqauth_core::store::{Committed, StoreError, TokenDigest};
 use pqauth_core::user::User;
 use pqauth_crypto::password::PasswordHash;
 use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
@@ -290,6 +290,26 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         now: Timestamp,
     ) -> BoxFuture<'a, Result<Option<CompletedReset>, StoreError>>;
 
+    /// Does the batch of [`complete_password_reset`](Self::complete_password_reset), and gives the result of the commit also if
+    /// a row is not readable (STO-3).
+    ///
+    /// The default is correct for a store that reads the rows before its commit. Then an error
+    /// always means that no row changed. A store that reads the rows after its commit must
+    /// implement this function.
+    fn complete_password_reset_committed<'a>(
+        &'a self,
+        challenge: ChallengeId,
+        user: UserId,
+        password: &'a StoredPassword,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Committed<Option<CompletedReset>>, StoreError>> {
+        Box::pin(async move {
+            self.complete_password_reset(challenge, user, password, now)
+                .await
+                .map(Committed::readable)
+        })
+    }
+
     /// Counts the password rows with the pepper version `version` (CRY-3, CRY-9). One
     /// statement. A row with no pepper version is not counted. The row of a deleted user
     /// is counted, because it uses the version until the purge (STO-19).
@@ -317,6 +337,26 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         keep: Option<SessionId>,
     ) -> BoxFuture<'a, Result<Option<Vec<SessionId>>, StoreError>>;
 
+    /// Does the batch of [`complete_password_change`](Self::complete_password_change), and gives the result of the commit also if
+    /// a row is not readable (STO-3).
+    ///
+    /// The default is correct for a store that reads the rows before its commit. Then an error
+    /// always means that no row changed. A store that reads the rows after its commit must
+    /// implement this function.
+    fn complete_password_change_committed<'a>(
+        &'a self,
+        user: UserId,
+        old: &'a PasswordHash,
+        new: &'a StoredPassword,
+        keep: Option<SessionId>,
+    ) -> BoxFuture<'a, Result<Committed<Option<Vec<SessionId>>>, StoreError>> {
+        Box::pin(async move {
+            self.complete_password_change(user, old, new, keep)
+                .await
+                .map(Committed::readable)
+        })
+    }
+
     /// Writes the first password of the user `user`, who has no password, and deletes each
     /// session of the user but `keep` (CRD-6, SES-6). The batch also marks each sign-in
     /// challenge of the user as denied at the time of the password (PWL-1, SES-11). One batch
@@ -330,6 +370,25 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         password: &'a StoredPassword,
         keep: Option<SessionId>,
     ) -> BoxFuture<'a, Result<Vec<SessionId>, StoreError>>;
+
+    /// Does the batch of [`complete_first_password`](Self::complete_first_password), and gives the result of the commit also if
+    /// a row is not readable (STO-3).
+    ///
+    /// The default is correct for a store that reads the rows before its commit. Then an error
+    /// always means that no row changed. A store that reads the rows after its commit must
+    /// implement this function.
+    fn complete_first_password_committed<'a>(
+        &'a self,
+        user: UserId,
+        password: &'a StoredPassword,
+        keep: Option<SessionId>,
+    ) -> BoxFuture<'a, Result<Committed<Vec<SessionId>>, StoreError>> {
+        Box::pin(async move {
+            self.complete_first_password(user, password, keep)
+                .await
+                .map(Committed::readable)
+        })
+    }
 
     /// Makes the challenge `challenge` the only open challenge of its user with its purpose
     /// (CRD-4, CRD-5). One batch (STO-3).
@@ -416,6 +475,25 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
         challenge: ChallengeId,
         now: Timestamp,
     ) -> BoxFuture<'_, Result<EmailChangeStep, StoreError>>;
+
+    /// Does the batch of [`answer_email_change`](Self::answer_email_change), and gives the result of the commit also if
+    /// a row is not readable (STO-3).
+    ///
+    /// The default is correct for a store that reads the rows before its commit. Then an error
+    /// always means that no row changed. A store that reads the rows after its commit must
+    /// implement this function.
+    fn answer_email_change_committed(
+        &self,
+        user: UserId,
+        challenge: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Committed<EmailChangeStep>, StoreError>> {
+        Box::pin(async move {
+            self.answer_email_change(user, challenge, now)
+                .await
+                .map(Committed::readable)
+        })
+    }
 
     /// Ends at `now` each open reset link of the user `user` (CRD-5, SES-11). One statement.
     fn end_reset_links(

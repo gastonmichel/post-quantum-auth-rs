@@ -300,11 +300,11 @@ pub async fn confirm_email_change(
     if challenge.expires_at <= now {
         return Err(AuthError::new(ErrorCode::ChallengeExpired));
     }
-    let step = match store
-        .answer_email_change(pending.user_id, challenge.id, now)
+    let (step, rows) = match store
+        .answer_email_change_committed(pending.user_id, challenge.id, now)
         .await
     {
-        Ok(step) => step,
+        Ok(step) => step.into_parts(),
         // CRD-6: a different account has the new address. The link stays open.
         Err(StoreError::Constraint) => return Err(AuthError::new(ErrorCode::AlreadyExists)),
         Err(error) => return Err(error.into()),
@@ -336,6 +336,8 @@ pub async fn confirm_email_change(
             }));
         }
     };
+    // STO-3: the error of a corrupt row comes after the steps.
+    rows?;
     Ok(Reply::new(ConfirmEmailChangeOutput { status }))
 }
 
