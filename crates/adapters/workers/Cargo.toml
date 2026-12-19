@@ -1,11 +1,22 @@
 [package]
 name = "pqauth-workers"
-description = "The Cloudflare Workers adapter of pqauth."
+description = "The Cloudflare Workers adapter of pqauth: the serve function, the ports of the Workers runtime and the HTTP client over fetch."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+
+# The host exists only in a Worker. Thus a native build does not compile the worker crate (ADP-5).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+http.workspace = true
+pqauth-http = { path = "../../kernel/http", version = "0.0.0" }
+worker = { workspace = true, features = ["http"] }
+
+# The unit tests of the parts that are not specific to a Worker.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+http.workspace = true
+pqauth-http = { path = "../../kernel/http", version = "0.0.0" }
 
 [lints]
 workspace = true

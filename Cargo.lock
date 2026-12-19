@@ -1987,6 +1987,11 @@ dependencies = [
 [[package]]
 name = "pqauth-workers"
 version = "0.0.0"
+dependencies = [
+ "http 1.6.0",
+ "pqauth-http",
+ "worker",
+]
 
 [[package]]
 name = "proc-macro2"
