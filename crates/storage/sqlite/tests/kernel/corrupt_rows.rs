@@ -4,18 +4,20 @@
 //! steps run, and the result is the error of the row.
 
 use core::future::Future;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use pqauth_admin::store::{AdminStore as _, StoredBan, Target, Written};
 use pqauth_admin::{AdminConfig, AdminFeature, AuthAdmin as _, Change, UserChanges};
 use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _, PendingSignIn};
-use pqauth_core::contracts::FactorKind;
+use pqauth_core::contracts::{Contracts, FactorKind, KernelEvent, Listener};
 use pqauth_core::device::DeviceStore as _;
 use pqauth_core::devices::{DenySignInInput, deny_sign_in};
-use pqauth_core::events::EventKind;
-use pqauth_core::feature::{FeatureId, RawInput};
+use pqauth_core::events::{EventKind, UserBan, UserChange};
+use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::mail::OutboundEmail;
 use pqauth_core::operation::{Operation as _, OperationId};
-use pqauth_core::ports::Clock as _;
+use pqauth_core::ports::{BoxFuture, Clock as _, Entropy, EntropyError};
+use pqauth_core::route::Route;
 use pqauth_core::session::{
     AuthMethod, MethodRecord, Session, SessionRows, SessionStore as _, Strength,
 };
@@ -56,8 +58,93 @@ const SMALL: Argon2Params = Argon2Params {
 const PASSWORD: &str = "correct horse battery staple";
 const NEW_PASSWORD: &str = "a different long password";
 
-/// The name of the event of each session that the operation revoked.
-const SESSION_REVOKED: &str = "SessionRevoked";
+/// The number of bytes of a token (CRY-5).
+const TOKEN: usize = 32;
+
+/// The entropy of the server. It keeps the bytes of the last token.
+#[derive(Clone)]
+struct Source {
+    inner: Arc<FakeEntropy>,
+    token: Arc<Mutex<[u8; TOKEN]>>,
+}
+
+impl Source {
+    fn new() -> Self {
+        Self {
+            inner: Arc::new(FakeEntropy::with_seed(1)),
+            token: Arc::default(),
+        }
+    }
+
+    /// Gives the last token that the server made, as a session token. An error has no reply, thus
+    /// a test cannot get the token of a rotation from the reply.
+    fn last_session_token(&self) -> String {
+        let secret = token::generate(TokenKind::Session, &Last(*lock(&self.token))).unwrap();
+        secret.expose_secret().to_owned()
+    }
+}
+
+impl Entropy for Source {
+    fn fill(&self, dest: &mut [u8]) -> Result<(), EntropyError> {
+        self.inner.fill(dest)?;
+        if let Ok(token) = <[u8; TOKEN]>::try_from(&*dest) {
+            *lock(&self.token) = token;
+        }
+        Ok(())
+    }
+}
+
+/// Gives the same token again.
+struct Last([u8; TOKEN]);
+
+impl Entropy for Last {
+    fn fill(&self, dest: &mut [u8]) -> Result<(), EntropyError> {
+        dest.copy_from_slice(&self.0);
+        Ok(())
+    }
+}
+
+/// A feature that keeps each kernel event. The audit events do not have the change of a password.
+#[derive(Clone, Default)]
+struct Recorder(Arc<Mutex<Vec<KernelEvent>>>);
+
+impl Listener for Recorder {
+    fn on<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        event: &'a KernelEvent,
+    ) -> BoxFuture<'a, Result<(), AuthError>> {
+        lock(&self.0).push(event.clone());
+        Box::pin(async { Ok(()) })
+    }
+}
+
+impl Feature for Recorder {
+    fn id(&self) -> FeatureId {
+        FeatureId::Passkeys
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.listener(Arc::new(self.clone()));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// The user 1 with a grant that has `offline_access`, on SQLite with the features that revoke it.
 struct World {
@@ -65,6 +152,8 @@ struct World {
     store: SqliteStore,
     ports: TestPorts,
     events: MemoryEventSink,
+    kernel: Recorder,
+    entropy: Source,
     auth: Auth,
     user: User,
     /// The token of the session 1 of the user.
@@ -82,6 +171,7 @@ impl World {
         let store = SqliteStore::new(pool.clone());
         let ports = TestPorts::new();
         let events = MemoryEventSink::new();
+        let (kernel, entropy) = (Recorder::default(), Source::new());
         let mut credentials = CredentialsConfig::default();
         credentials.argon2 = SMALL;
         let auth = Auth::builder()
@@ -90,13 +180,14 @@ impl World {
             .store(store.clone())
             .keyring(fixtures::keyring())
             .runtime(ports.runtime())
-            .entropy(FakeEntropy::with_seed(1))
+            .entropy(entropy.clone())
             .mailer(ports.outbox.clone())
             .event_sink(events.clone())
             .no_breach_check()
-            .key_value(pqauth_testkit::MemoryKeyValue::new(std::sync::Arc::new(
+            .key_value(pqauth_testkit::MemoryKeyValue::new(Arc::new(
                 ports.clock.clone(),
             )))
+            .feature(kernel.clone())
             .feature(Credentials::new(credentials, store.clone()))
             .feature(TwoFactor::new(TwoFactorConfig::default(), store.clone()))
             .feature(TokensFeature::new(TokensConfig::new([]), store.clone()))
@@ -119,6 +210,8 @@ impl World {
             store,
             ports,
             events,
+            kernel,
+            entropy,
             auth,
         };
         world.user.email_verified_at = Some(world.at(0));
@@ -317,11 +410,29 @@ impl World {
 
     /// Gives the context of a request with the session of the user.
     async fn cx(&self) -> Cx<'_> {
+        self.cx_with(self.session.clone()).await
+    }
+
+    /// Gives the context of a request with the session token `token`.
+    async fn cx_with(&self, token: String) -> Cx<'_> {
         let caller = Caller {
-            credential: Some(Secret::new(self.session.clone())),
+            credential: Some(Secret::new(token)),
             ..Caller::default()
         };
         Cx::resolve(&self.auth, caller).await.unwrap()
+    }
+
+    /// Gives the identifier of the session of `token`, if the token operates.
+    async fn resolved(&self, token: String) -> Option<SessionId> {
+        let cx = self.cx_with(token).await;
+        cx.session().map(|resolved| resolved.session.id)
+    }
+
+    /// Gives the identifier of each session of the user.
+    async fn session_ids(&self) -> Vec<SessionId> {
+        let found = self.store.list_sessions(self.user.id, self.at(0)).await;
+        let found = found.unwrap().into_iter();
+        found.map(|(session, _)| session.id).collect()
     }
 
     /// Calls the operation `op` of the credentials feature.
@@ -345,27 +456,45 @@ impl World {
         }
     }
 
-    /// Gives the names of the events of the operation.
-    fn event_names(&self) -> Vec<String> {
-        let name = |kind: &EventKind| {
-            let text = format!("{kind:?}");
-            let end = text.find(['(', ' ']).unwrap_or(text.len());
-            text[..end].to_owned()
-        };
-        let events = self.events.events();
-        events.iter().map(|event| name(&event.kind)).collect()
+    /// Gives the audit events. Each event but the end of a session has the user as its subject.
+    fn audit(&self) -> Vec<EventKind> {
+        let events = self.events.events().into_iter();
+        let kinds = events.map(|event| {
+            let session = matches!(event.kind, EventKind::SessionRevoked(_));
+            let subject = (!session).then(|| self.user.id.into());
+            assert_eq!(event.subject, subject, "{:?}", event.kind);
+            event.kind
+        });
+        kinds.collect()
     }
 
-    /// Makes sure that the steps ran one time: the events `events`, the messages `messages`, and
-    /// the revocation of the grant. The result is the error of the row.
+    /// Gives the events that the listeners got.
+    fn kernel(&self) -> Vec<KernelEvent> {
+        lock(&self.kernel.0).clone()
+    }
+
+    /// The audit event of the end of the session 1, whose row is readable.
+    fn revoked(&self) -> EventKind {
+        EventKind::SessionRevoked(self.session_id())
+    }
+
+    /// The kernel event of the end of the session 1.
+    fn revoked_session(&self) -> KernelEvent {
+        KernelEvent::SessionRevoked(self.session_id())
+    }
+
+    /// Makes sure that the steps ran one time: the audit events `audit`, the events of the
+    /// listeners `kernel`, the messages `messages`, and the revocation of the grant. The result is the error of the row.
     async fn assert_steps(
         &self,
         result: Result<(), AuthError>,
-        events: &[&str],
+        audit: &[EventKind],
+        kernel: &[KernelEvent],
         messages: &[(&str, &str)],
     ) {
         assert_invalid_row(result);
-        assert_eq!(self.event_names(), events);
+        assert_eq!(self.audit(), audit);
+        assert_eq!(self.kernel(), kernel);
         let found = self.messages().await;
         let found = found
             .iter()
@@ -376,7 +505,8 @@ impl World {
 
     /// Makes sure that no step ran, and that the two sessions stay.
     async fn assert_no_step(&self) {
-        assert_eq!(self.event_names(), [""; 0]);
+        assert_eq!(self.audit(), []);
+        assert_eq!(self.kernel(), []);
         assert_eq!(self.messages().await.len(), 0);
         assert!(!self.grant_is_revoked().await);
         assert_eq!(self.sessions().await, 2);
@@ -472,8 +602,13 @@ fn sto_3_oap_12_a_ban_with_a_corrupt_session_row_does_each_step() {
     given(|world| async move {
         world.write_corrupt_sessions(1).await;
         let result = world.auth.admin().ban(world.user.id, "spam", None).await;
-        let events = ["UserBanned", SESSION_REVOKED];
-        world.assert_steps(result, &events, &[]).await;
+        let ban = EventKind::UserBanned(UserBan { expires_at: None });
+        let audit = [ban, world.revoked()];
+        let kernel = [
+            world.revoked_session(),
+            KernelEvent::UserBanned(world.user.id),
+        ];
+        world.assert_steps(result, &audit, &kernel, &[]).await;
         assert_eq!(world.sessions().await, 0);
         let ban = world.store.find_ban(world.user.id, world.at(1));
         assert!(ban.await.unwrap().is_some());
@@ -486,8 +621,14 @@ fn sto_3_oap_12_set_email_with_a_corrupt_session_row_does_each_step() {
         world.write_corrupt_sessions(1).await;
         let email = Email::new("new@example.com");
         let result = world.auth.users().set_email(world.user.id, email).await;
-        let events = [SESSION_REVOKED, "EmailChanged"];
-        world.assert_steps(result, &events, ADDRESS_NOTICES).await;
+        let audit = [world.revoked(), EventKind::EmailChanged];
+        let kernel = [
+            world.revoked_session(),
+            KernelEvent::EmailChanged(world.user.id),
+        ];
+        world
+            .assert_steps(result, &audit, &kernel, ADDRESS_NOTICES)
+            .await;
         assert_eq!(world.sessions().await, 0);
         assert_eq!(world.address().await, "new@example.com");
     });
@@ -503,8 +644,17 @@ fn sto_3_oap_12_a_change_of_the_address_by_an_administrator_with_a_corrupt_sessi
             email: Some(Email::new("new@example.com")),
         };
         let result = world.auth.admin().change(world.user.id, changes).await;
-        let events = [SESSION_REVOKED, "EmailChanged", "UserChanged"];
-        world.assert_steps(result, &events, ADDRESS_NOTICES).await;
+        let change = EventKind::UserChanged(UserChange {
+            fields: vec!["email"],
+        });
+        let audit = [world.revoked(), EventKind::EmailChanged, change];
+        let kernel = [
+            world.revoked_session(),
+            KernelEvent::EmailChanged(world.user.id),
+        ];
+        world
+            .assert_steps(result, &audit, &kernel, ADDRESS_NOTICES)
+            .await;
         assert_eq!(world.sessions().await, 0);
         assert_eq!(world.address().await, "new@example.com");
     });
@@ -526,8 +676,14 @@ fn sto_3_oap_12_a_change_of_the_address_by_the_user_with_a_corrupt_session_row_d
         world.write_corrupt_sessions(1).await;
         let body = format!(r#"{{"token":"{token}"}}"#);
         let result = world.call(ConfirmEmailChange::ID, &body).await;
-        let events = [SESSION_REVOKED, "EmailChanged"];
-        world.assert_steps(result, &events, ADDRESS_NOTICES).await;
+        let audit = [world.revoked(), EventKind::EmailChanged];
+        let kernel = [
+            world.revoked_session(),
+            KernelEvent::EmailChanged(world.user.id),
+        ];
+        world
+            .assert_steps(result, &audit, &kernel, ADDRESS_NOTICES)
+            .await;
         assert_eq!(world.sessions().await, 0);
         assert_eq!(world.address().await, "new@example.com");
     });
@@ -538,8 +694,12 @@ fn sto_3_oap_12_the_end_of_all_sessions_by_an_administrator_with_a_corrupt_row_d
     given(|world| async move {
         world.write_corrupt_sessions(1).await;
         let result = world.auth.admin().revoke_sessions(world.user.id).await;
-        let events = [SESSION_REVOKED, "UserSessionsRevoked"];
-        world.assert_steps(result, &events, &[]).await;
+        let audit = [world.revoked(), EventKind::UserSessionsRevoked];
+        let kernel = [
+            world.revoked_session(),
+            KernelEvent::UserSessionsRevoked(world.user.id),
+        ];
+        world.assert_steps(result, &audit, &kernel, &[]).await;
         assert_eq!(world.sessions().await, 0);
     });
 }
@@ -553,9 +713,14 @@ fn sto_3_oap_12_a_password_change_with_a_corrupt_session_row_does_each_step() {
             format!(r#"{{"current_password":"{PASSWORD}","new_password":"{NEW_PASSWORD}"}}"#);
         let result = world.call(ChangePassword::ID, &body).await;
         let messages = [("PasswordChanged", "ada@example.com")];
-        world.assert_steps(result, &[], &messages).await;
-        // The session of the request stays.
+        let kernel = [KernelEvent::PasswordChanged(world.user.id)];
+        world.assert_steps(result, &[], &kernel, &messages).await;
+        // The session of the request stays, and it has a new token (SES-3).
         assert_eq!(world.sessions().await, 1);
+        assert_eq!(world.session_ids().await, [world.session_id()]);
+        assert_eq!(world.resolved(world.session.clone()).await, None);
+        let rotated = world.entropy.last_session_token();
+        assert_eq!(world.resolved(rotated).await, Some(world.session_id()));
     });
 }
 
@@ -566,8 +731,13 @@ fn sto_3_oap_12_a_first_password_with_a_corrupt_session_row_does_each_step() {
         let body = format!(r#"{{"password":"{NEW_PASSWORD}"}}"#);
         let result = world.call(SetPassword::ID, &body).await;
         let messages = [("PasswordChanged", "ada@example.com")];
-        world.assert_steps(result, &[], &messages).await;
+        let kernel = [KernelEvent::PasswordChanged(world.user.id)];
+        world.assert_steps(result, &[], &kernel, &messages).await;
+        // The session of the request stays with its token.
         assert_eq!(world.sessions().await, 1);
+        assert_eq!(world.session_ids().await, [world.session_id()]);
+        let stays = world.resolved(world.session.clone()).await;
+        assert_eq!(stays, Some(world.session_id()));
     });
 }
 
@@ -580,9 +750,12 @@ fn sto_3_oap_12_a_password_reset_with_a_corrupt_session_row_does_each_step() {
         let body = format!(r#"{{"token":"{token}","password":"{NEW_PASSWORD}"}}"#);
         let result = world.call(ResetPassword::ID, &body).await;
         let messages = [("PasswordChanged", "ada@example.com")];
-        world
-            .assert_steps(result, &[SESSION_REVOKED], &messages)
-            .await;
+        let audit = [world.revoked()];
+        let kernel = [
+            world.revoked_session(),
+            KernelEvent::PasswordChanged(world.user.id),
+        ];
+        world.assert_steps(result, &audit, &kernel, &messages).await;
         assert_eq!(world.sessions().await, 0);
     });
 }
@@ -598,7 +771,8 @@ fn sto_3_the_end_of_all_sessions_by_the_user_with_a_corrupt_row_emits_each_event
         };
         let result = revoke_sessions(&cx, &input).await;
         assert_invalid_row(result.map(|_| ()));
-        assert_eq!(world.event_names(), [SESSION_REVOKED]);
+        assert_eq!(world.audit(), [world.revoked()]);
+        assert_eq!(world.kernel(), [world.revoked_session()]);
         assert!(!world.grant_is_revoked().await);
         assert_eq!(world.sessions().await, 0);
     });
@@ -647,15 +821,25 @@ fn sto_3_oap_12_a_deny_after_the_sign_in_with_a_corrupt_session_row_does_each_st
         let confirming = Cx::resolve(&world.auth, caller).await.unwrap();
         let confirmed = verify_challenge(&confirming, id, &input, RawInput { body }).await;
         confirmed.unwrap();
+        let sessions = world.session_ids().await;
         world.write_corrupt_sessions(1).await;
         assert_eq!(world.sessions().await, 3);
-        let before = world.event_names().len();
+        let before = (world.audit().len(), world.kernel().len());
         let sent = world.messages().await.len();
 
         let denied = deny_sign_in(&anonymous, id, &DenySignInInput { token }).await;
         assert_invalid_row(denied.map(|_| ()));
-        let events = &world.event_names()[before..];
-        assert_eq!(events, [SESSION_REVOKED, SESSION_REVOKED, "SignInDenied"]);
+        let [first, second] = sessions[..] else {
+            panic!("the user has the session 1 and the session of the sign-in");
+        };
+        let audit = &world.audit()[before.0..];
+        let ended = [first, second].map(EventKind::SessionRevoked);
+        assert_eq!(audit[..2], ended);
+        assert_eq!(audit[2..], [EventKind::SignInDenied]);
+        let kernel = &world.kernel()[before.1..];
+        let ended = [first, second].map(KernelEvent::SessionRevoked);
+        assert_eq!(kernel[..2], ended);
+        assert_eq!(kernel[2..], [KernelEvent::SignInDenied(world.user.id)]);
         let messages = world.messages().await;
         let messages = messages[sent..].iter().map(OutboundEmail::type_name);
         assert_eq!(messages.collect::<Vec<_>>(), ["ForcedPasswordReset"]);
@@ -676,7 +860,8 @@ fn sto_3_oap_12_a_deletion_with_a_corrupt_session_row_is_a_success_with_each_ste
         world.write_corrupt_sessions(1).await;
         let result = world.auth.users().delete(world.user.id).await;
         result.unwrap();
-        assert_eq!(world.event_names(), ["UserDeleted"]);
+        assert_eq!(world.audit(), [EventKind::UserDeleted]);
+        assert_eq!(world.kernel(), [KernelEvent::UserDeleted(world.user.id)]);
         assert_eq!(world.sessions().await, 0);
         assert_eq!(world.store.find_user(world.user.id).await, Ok(None));
         // The store gives no grant of a deleted user. A restore does not bring the grant back.
