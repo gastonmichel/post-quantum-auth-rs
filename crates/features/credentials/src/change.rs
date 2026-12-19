@@ -122,11 +122,14 @@ pub async fn change_password(
     for event in &events {
         emit(cx, event).await;
     }
-    let mut reply = Reply::new(());
-    reply.effects.session = SessionEffect::Issue(rotate_token(cx).await?);
-    notify_change(cx, &user, PasswordChangeCause::Change, row.updated_at).await?;
-    // STO-3: the error of a corrupt row comes after the steps.
+    // STO-3: the change is committed. Thus a step that fails does not stop the other steps, and
+    // the first error comes after them. The error of a corrupt row is the first one.
+    let rotated = rotate_token(cx).await;
+    let notified = notify_change(cx, &user, PasswordChangeCause::Change, row.updated_at).await;
     rows?;
+    let mut reply = Reply::new(());
+    reply.effects.session = SessionEffect::Issue(rotated?);
+    notified?;
     Ok(reply)
 }
 
@@ -168,9 +171,10 @@ pub async fn set_password(
     }
     emit(cx, &KernelEvent::PasswordChanged(user.id)).await;
     // CRD-6: the owner gets a notice, also when a different person has the session.
-    notify_change(cx, &user, PasswordChangeCause::Change, row.updated_at).await?;
-    // STO-3: the error of a corrupt row comes after the steps.
+    let notified = notify_change(cx, &user, PasswordChangeCause::Change, row.updated_at).await;
+    // STO-3: the error of a corrupt row is the first error. It comes after the steps.
     rows?;
+    notified?;
     Ok(Reply::new(()))
 }
 

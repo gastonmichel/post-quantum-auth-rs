@@ -309,6 +309,7 @@ pub async fn confirm_email_change(
         Err(StoreError::Constraint) => return Err(AuthError::new(ErrorCode::AlreadyExists)),
         Err(error) => return Err(error.into()),
     };
+    let mut notified = Ok(());
     let status = match step {
         EmailChangeStep::Waiting => EmailChangeStatus::Pending,
         EmailChangeStep::Applied { old, new, revoked } => {
@@ -322,8 +323,8 @@ pub async fn confirm_email_change(
             record(cx, event).await;
             // OAP-12: the audit event is above. This event is for the listeners.
             emit(cx, &KernelEvent::EmailChanged(pending.user_id)).await;
-            notify_email_changed(cx, pending.user_id, old, new, EmailChangeCause::User, now)
-                .await?;
+            let cause = EmailChangeCause::User;
+            notified = notify_email_changed(cx, pending.user_id, old, new, cause, now).await;
             EmailChangeStatus::Changed
         }
         EmailChangeStep::Replaced => return Err(AuthError::new(ErrorCode::InvalidToken)),
@@ -336,13 +337,17 @@ pub async fn confirm_email_change(
             }));
         }
     };
-    // STO-3: the error of a corrupt row comes after the steps.
+    // STO-3: the error of a corrupt row is the first error. It comes after the steps.
     rows?;
+    notified?;
     Ok(Reply::new(ConfirmEmailChangeOutput { status }))
 }
 
 /// Sends the `EmailChanged` notice to the old address and to the new address (CRD-6,
 /// ADP-20). A user with no old address gets the notice only at the new address.
+///
+/// The change is committed. Thus an error does not stop the notices that follow it, and the
+/// function gives the first error (STO-3). If the name is not readable, the notices have no name.
 async fn notify_email_changed(
     cx: &Cx<'_>,
     user: UserId,
@@ -352,20 +357,28 @@ async fn notify_email_changed(
     at: Timestamp,
 ) -> Result<(), AuthError> {
     let auth = cx.auth();
-    let display_name = auth.store().find_user(user).await?.and_then(|u| u.name);
+    let found = auth.store().find_user(user).await;
+    let (found, mut result) = match found {
+        Ok(found) => (found, Ok(())),
+        Err(error) => (None, Err(error.into())),
+    };
+    let display_name = found.and_then(|user| user.name);
     let recipients = old.clone().into_iter().chain([new.clone()]);
     for to in recipients {
-        let message = EmailChanged {
-            to,
-            locale: cx.caller().locale.clone(),
-            message_id: new_id(auth, at, MessageId::new)?,
-            display_name: display_name.clone(),
-            old_address: old.clone().unwrap_or_else(|| new.clone()),
-            new_address: new.clone(),
-            cause,
-            occurred_at: at,
-        };
-        send_mail(cx, OutboundEmail::EmailChanged(message))?;
+        let sent = new_id(auth, at, MessageId::new).and_then(|message_id| {
+            let message = EmailChanged {
+                to,
+                locale: cx.caller().locale.clone(),
+                message_id,
+                display_name: display_name.clone(),
+                old_address: old.clone().unwrap_or_else(|| new.clone()),
+                new_address: new.clone(),
+                cause,
+                occurred_at: at,
+            };
+            send_mail(cx, OutboundEmail::EmailChanged(message))
+        });
+        result = result.and(sent);
     }
-    Ok(())
+    result
 }

@@ -64,7 +64,8 @@ impl fmt::Debug for DenySignInInput {
 /// no mailer for the reset link, or an internal error. If a step fails, the link does not
 /// expire, and the client can send the deny again. The retry does each step
 /// again. A deleted session with a corrupt row does not stop the steps. Then the
-/// link expires, and the result is an internal error (STO-3).
+/// link expires, and the result is an internal error (STO-3). That error is the first error, thus
+/// it comes before an error of a later step.
 pub async fn deny_sign_in(
     cx: &Cx<'_>,
     id: ChallengeId,
@@ -125,13 +126,19 @@ pub async fn deny_sign_in(
         }
     }
     emit(cx, &KernelEvent::SignInDenied(user_id)).await;
-    if !provider && let Some(user) = auth.store().find_user(user_id).await? {
-        send_forced_reset(cx, &user, now).await?;
-    }
-    // SES-11: this step comes last. Then a later deny sends no second message.
-    auth.store().expire_challenge(id, now).await?;
-    // STO-3: the error of a corrupt row comes after the steps.
+    let steps = async {
+        if !provider && let Some(user) = auth.store().find_user(user_id).await? {
+            send_forced_reset(cx, &user, now).await?;
+        }
+        // SES-11: this step comes last. Then a later deny sends no second message. If the message
+        // failed, the link stays open, and the client can send the deny again.
+        auth.store().expire_challenge(id, now).await?;
+        Ok::<_, AuthError>(())
+    };
+    let steps = steps.await;
+    // STO-3: the error of a corrupt row is the first error. It comes after the steps.
     rows?;
+    steps?;
     let mut reply = Reply::new(());
     reply.effects.client_state.push(ClientState {
         name: CHALLENGE_COOKIE,

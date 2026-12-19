@@ -21,7 +21,7 @@ use pqauth_core::route::Route;
 use pqauth_core::session::{
     AuthMethod, MethodRecord, Session, SessionRows, SessionStore as _, Strength,
 };
-use pqauth_core::sessions::{RevokeSessionsInput, revoke_sessions};
+use pqauth_core::sessions::{RevokeSessionsInput, revoke_sessions, rotate_token};
 use pqauth_core::sign_in::{CHALLENGE_COOKIE, VerifyChallengeInput, verify_challenge};
 use pqauth_core::store::StoreError;
 use pqauth_core::user::{User, UserStore as _};
@@ -61,11 +61,15 @@ const NEW_PASSWORD: &str = "a different long password";
 /// The number of bytes of a token (CRY-5).
 const TOKEN: usize = 32;
 
-/// The entropy of the server. It keeps the bytes of the last token.
+/// The number of random bytes of an identifier, for example of a message.
+const IDENTIFIER: usize = 10;
+
+/// The entropy of the server. It keeps the bytes of the last token, and one call can fail.
 #[derive(Clone)]
 struct Source {
     inner: Arc<FakeEntropy>,
     token: Arc<Mutex<[u8; TOKEN]>>,
+    failing: Arc<Mutex<Option<usize>>>,
 }
 
 impl Source {
@@ -73,7 +77,13 @@ impl Source {
         Self {
             inner: Arc::new(FakeEntropy::with_seed(1)),
             token: Arc::default(),
+            failing: Arc::default(),
         }
+    }
+
+    /// Makes the next call for `length` bytes fail, one time.
+    fn fail_next(&self, length: usize) {
+        *lock(&self.failing) = Some(length);
     }
 
     /// Gives the last token that the server made, as a session token. An error has no reply, thus
@@ -86,6 +96,12 @@ impl Source {
 
 impl Entropy for Source {
     fn fill(&self, dest: &mut [u8]) -> Result<(), EntropyError> {
+        if lock(&self.failing)
+            .take_if(|length| *length == dest.len())
+            .is_some()
+        {
+            return Err(EntropyError);
+        }
         self.inner.fill(dest)?;
         if let Ok(token) = <[u8; TOKEN]>::try_from(&*dest) {
             *lock(&self.token) = token;
@@ -437,11 +453,15 @@ impl World {
 
     /// Calls the operation `op` of the credentials feature.
     async fn call(&self, op: OperationId, body: &str) -> Result<(), AuthError> {
-        let cx = self.cx().await;
+        self.call_with(&self.cx().await, op, body).await
+    }
+
+    /// Calls the operation `op` of the credentials feature with the context `cx`.
+    async fn call_with(&self, cx: &Cx<'_>, op: OperationId, body: &str) -> Result<(), AuthError> {
         let mut features = self.auth.features();
         let feature = features.find(|feature| feature.id() == FeatureId::Credentials);
         let body = body.as_bytes();
-        let reply = feature.unwrap().call(&cx, op, RawInput { body }).await;
+        let reply = feature.unwrap().call(cx, op, RawInput { body }).await;
         reply.map(|_| ())
     }
 
@@ -493,6 +513,16 @@ impl World {
         messages: &[(&str, &str)],
     ) {
         assert_invalid_row(result);
+        self.assert_steps_ran(audit, kernel, messages).await;
+    }
+
+    /// Makes sure that the steps of [`World::assert_steps`] ran one time, for each result.
+    async fn assert_steps_ran(
+        &self,
+        audit: &[EventKind],
+        kernel: &[KernelEvent],
+        messages: &[(&str, &str)],
+    ) {
         assert_eq!(self.audit(), audit);
         assert_eq!(self.kernel(), kernel);
         let found = self.messages().await;
@@ -531,6 +561,29 @@ fn assert_invalid_row(result: Result<(), AuthError>) {
     assert_eq!(error.code(), ErrorCode::Internal);
     let source = std::error::Error::source(&error).unwrap();
     assert_eq!(source.downcast_ref(), Some(&StoreError::InvalidRow));
+}
+
+/// Makes sure that `result` is the first error: the error of the row if a row is corrupt, or else
+/// the error `code` of the step that failed.
+fn assert_first_error(result: Result<(), AuthError>, corrupt: u8, code: ErrorCode) {
+    if corrupt > 0 {
+        return assert_invalid_row(result);
+    }
+    let error = result.unwrap_err();
+    assert_eq!(error.code(), code);
+    let source = std::error::Error::source(&error);
+    let invalid = source.and_then(|source| source.downcast_ref::<StoreError>());
+    assert_eq!(invalid, None);
+}
+
+/// Runs `case` in a new world with no corrupt session row, and in a new world with one.
+fn given_each<F: Future<Output = ()>>(case: impl Fn(World, u8) -> F) {
+    for corrupt in [0, 1] {
+        given(|world| async {
+            world.write_corrupt_sessions(corrupt).await;
+            case(world, corrupt).await;
+        });
+    }
 }
 
 /// A ban of the user with the roles `roles` by the application.
@@ -787,12 +840,13 @@ fn query(link: &str, name: &str) -> String {
     value.unwrap().to_owned()
 }
 
-#[test]
-fn sto_3_oap_12_a_deny_after_the_sign_in_with_a_corrupt_session_row_does_each_step() {
-    given(|world| async move {
-        world.write_password().await;
-        let anonymous = Cx::resolve(&world.auth, Caller::default()).await.unwrap();
-        let features: Vec<_> = world.auth.features().collect();
+impl World {
+    /// Signs the user in on a new browser and confirms the sign-in. Gives the challenge and the
+    /// token of its link "this was not me".
+    async fn confirmed_sign_in(&self) -> (ChallengeId, String) {
+        self.write_password().await;
+        let anonymous = Cx::resolve(&self.auth, Caller::default()).await.unwrap();
+        let features: Vec<_> = self.auth.features().collect();
         let feature = features.iter().find(|f| f.id() == FeatureId::Credentials);
         let body = format!(r#"{{"email":"ada@example.com","password":"{PASSWORD}"}}"#);
         let body = body.as_bytes();
@@ -801,7 +855,7 @@ fn sto_3_oap_12_a_deny_after_the_sign_in_with_a_corrupt_session_row_does_each_st
             .call(&anonymous, SignIn::ID, RawInput { body });
         let state = reply.await.unwrap().effects.client_state;
         let binding = state.iter().find(|state| state.name == CHALLENGE_COOKIE);
-        let messages = world.messages().await;
+        let messages = self.messages().await;
         let [OutboundEmail::DeviceConfirmation(message)] = messages.as_slice() else {
             panic!("the sign-in sends one link");
         };
@@ -818,9 +872,18 @@ fn sto_3_oap_12_a_deny_after_the_sign_in_with_a_corrupt_session_row_does_each_st
             challenge_binding: binding.unwrap().value.clone().map(Secret::new),
             ..Caller::default()
         };
-        let confirming = Cx::resolve(&world.auth, caller).await.unwrap();
+        let confirming = Cx::resolve(&self.auth, caller).await.unwrap();
         let confirmed = verify_challenge(&confirming, id, &input, RawInput { body }).await;
         confirmed.unwrap();
+        (id, token)
+    }
+}
+
+#[test]
+fn sto_3_oap_12_a_deny_after_the_sign_in_with_a_corrupt_session_row_does_each_step() {
+    given(|world| async move {
+        let (id, token) = world.confirmed_sign_in().await;
+        let anonymous = Cx::resolve(&world.auth, Caller::default()).await.unwrap();
         let sessions = world.session_ids().await;
         world.write_corrupt_sessions(1).await;
         assert_eq!(world.sessions().await, 3);
@@ -901,5 +964,207 @@ fn sto_3_an_address_of_a_different_user_with_a_corrupt_session_row_starts_no_ste
         assert_eq!(result.unwrap_err().code(), ErrorCode::AlreadyExists);
         world.assert_no_step().await;
         assert_eq!(world.address().await, "ada@example.com");
+    });
+}
+
+/// The notice of a change of the password.
+const PASSWORD_NOTICE: &[(&str, &str)] = &[("PasswordChanged", "ada@example.com")];
+
+/// A request at the same time rotates the token of the session. Then the rotation of the change
+/// fails after the commit (SES-3).
+#[test]
+fn sto_3_crd_6_a_password_change_whose_rotation_fails_sends_the_notice_and_gives_the_first_error() {
+    given_each(|world, corrupt| async move {
+        world.write_password().await;
+        let cx = world.cx().await;
+        rotate_token(&world.cx().await).await.unwrap();
+        let body =
+            format!(r#"{{"current_password":"{PASSWORD}","new_password":"{NEW_PASSWORD}"}}"#);
+        let result = world.call_with(&cx, ChangePassword::ID, &body).await;
+        assert_first_error(result, corrupt, ErrorCode::Unauthenticated);
+        let kernel = [KernelEvent::PasswordChanged(world.user.id)];
+        world.assert_steps_ran(&[], &kernel, PASSWORD_NOTICE).await;
+        assert_eq!(world.session_ids().await, [world.session_id()]);
+    });
+}
+
+#[test]
+fn sto_3_crd_6_a_password_change_whose_notice_fails_gives_the_first_error() {
+    given_each(|world, corrupt| async move {
+        world.write_password().await;
+        world.entropy.fail_next(IDENTIFIER);
+        let body =
+            format!(r#"{{"current_password":"{PASSWORD}","new_password":"{NEW_PASSWORD}"}}"#);
+        let result = world.call(ChangePassword::ID, &body).await;
+        assert_first_error(result, corrupt, ErrorCode::Internal);
+        let kernel = [KernelEvent::PasswordChanged(world.user.id)];
+        world.assert_steps_ran(&[], &kernel, &[]).await;
+        let rotated = world.entropy.last_session_token();
+        assert_eq!(world.resolved(rotated).await, Some(world.session_id()));
+    });
+}
+
+#[test]
+fn sto_3_crd_6_a_first_password_whose_notice_fails_gives_the_first_error() {
+    given_each(|world, corrupt| async move {
+        world.entropy.fail_next(IDENTIFIER);
+        let body = format!(r#"{{"password":"{NEW_PASSWORD}"}}"#);
+        let result = world.call(SetPassword::ID, &body).await;
+        assert_first_error(result, corrupt, ErrorCode::Internal);
+        let kernel = [KernelEvent::PasswordChanged(world.user.id)];
+        world.assert_steps_ran(&[], &kernel, &[]).await;
+    });
+}
+
+#[test]
+fn sto_3_crd_5_a_reset_whose_known_device_fails_sends_the_notice_and_gives_the_first_error() {
+    given_each(|world, corrupt| async move {
+        world.write_password().await;
+        let token = world.write_link(1, ChallengePurpose::PasswordReset).await;
+        let cx = world.cx().await;
+        world.entropy.fail_next(TOKEN);
+        let body = format!(r#"{{"token":"{token}","password":"{NEW_PASSWORD}"}}"#);
+        let result = world.call_with(&cx, ResetPassword::ID, &body).await;
+        assert_first_error(result, corrupt, ErrorCode::Internal);
+        let kernel = [
+            world.revoked_session(),
+            KernelEvent::PasswordChanged(world.user.id),
+        ];
+        let audit = [world.revoked()];
+        world
+            .assert_steps_ran(&audit, &kernel, PASSWORD_NOTICE)
+            .await;
+        assert_eq!(world.sessions().await, 0);
+    });
+}
+
+/// The notice to the new address. The notice to the old address failed.
+const NEW_ADDRESS_NOTICE: &[(&str, &str)] = &[("EmailChanged", "new@example.com")];
+
+#[test]
+fn sto_3_crd_6_set_email_whose_first_notice_fails_sends_the_second_one() {
+    given_each(|world, corrupt| async move {
+        world.entropy.fail_next(IDENTIFIER);
+        let email = Email::new("new@example.com");
+        let result = world.auth.users().set_email(world.user.id, email).await;
+        assert_first_error(result, corrupt, ErrorCode::Internal);
+        let audit = [world.revoked(), EventKind::EmailChanged];
+        let kernel = [
+            world.revoked_session(),
+            KernelEvent::EmailChanged(world.user.id),
+        ];
+        world
+            .assert_steps_ran(&audit, &kernel, NEW_ADDRESS_NOTICE)
+            .await;
+        assert_eq!(world.address().await, "new@example.com");
+    });
+}
+
+#[test]
+fn sto_3_adm_4_a_change_by_an_administrator_whose_first_notice_fails_does_the_other_steps() {
+    given_each(|world, corrupt| async move {
+        world.entropy.fail_next(IDENTIFIER);
+        let changes = UserChanges {
+            name: Change::Keep,
+            email: Some(Email::new("new@example.com")),
+        };
+        let result = world.auth.admin().change(world.user.id, changes).await;
+        assert_first_error(result, corrupt, ErrorCode::Internal);
+        let change = EventKind::UserChanged(UserChange {
+            fields: vec!["email"],
+        });
+        let audit = [world.revoked(), EventKind::EmailChanged, change];
+        let kernel = [
+            world.revoked_session(),
+            KernelEvent::EmailChanged(world.user.id),
+        ];
+        world
+            .assert_steps_ran(&audit, &kernel, NEW_ADDRESS_NOTICE)
+            .await;
+        assert_eq!(world.address().await, "new@example.com");
+    });
+}
+
+impl World {
+    /// Writes an open change of the address with one link, and gives the body of its answer.
+    async fn write_email_change(&self) -> String {
+        let (verify, token) = self.link(1, ChallengePurpose::EmailChangeVerify);
+        let pending = PendingEmailChange {
+            user_id: self.user.id,
+            email: Email::new("new@example.com"),
+            verify: verify.id,
+            approve: None,
+            session: None,
+        };
+        let written = self.store.create_email_change(&pending, &verify, None);
+        written.await.unwrap();
+        format!(r#"{{"token":"{token}"}}"#)
+    }
+}
+
+#[test]
+fn sto_3_crd_6_a_change_by_the_user_whose_first_notice_fails_sends_the_second_one() {
+    given_each(|world, corrupt| async move {
+        let body = world.write_email_change().await;
+        world.entropy.fail_next(IDENTIFIER);
+        let result = world.call(ConfirmEmailChange::ID, &body).await;
+        assert_first_error(result, corrupt, ErrorCode::Internal);
+        let audit = [world.revoked(), EventKind::EmailChanged];
+        let kernel = [
+            world.revoked_session(),
+            KernelEvent::EmailChanged(world.user.id),
+        ];
+        world
+            .assert_steps_ran(&audit, &kernel, NEW_ADDRESS_NOTICE)
+            .await;
+        assert_eq!(world.address().await, "new@example.com");
+    });
+}
+
+/// The notices read the name of the user after the commit.
+#[test]
+fn sto_3_crd_6_a_change_by_a_user_with_a_corrupt_name_sends_the_two_notices() {
+    given(|world| async move {
+        let body = world.write_email_change().await;
+        sqlx::query(include_str!("../sql/user_name_bytes.sql"))
+            .bind(vec![0xFF_u8])
+            .bind(world.user.id.to_string())
+            .execute(&world.pool)
+            .await
+            .unwrap();
+        let anonymous = Cx::resolve(&world.auth, Caller::default()).await.unwrap();
+        let result = world
+            .call_with(&anonymous, ConfirmEmailChange::ID, &body)
+            .await;
+        let audit = [world.revoked(), EventKind::EmailChanged];
+        let kernel = [
+            world.revoked_session(),
+            KernelEvent::EmailChanged(world.user.id),
+        ];
+        world
+            .assert_steps(result, &audit, &kernel, ADDRESS_NOTICES)
+            .await;
+    });
+}
+
+/// SES-11: the link expires only after the message. Thus the client can send the deny again.
+#[test]
+fn sto_3_ses_11_a_deny_whose_message_fails_gives_the_first_error_and_can_be_sent_again() {
+    given_each(|world, corrupt| async move {
+        let (id, token) = world.confirmed_sign_in().await;
+        let anonymous = Cx::resolve(&world.auth, Caller::default()).await.unwrap();
+        let sent = world.messages().await.len();
+        let input = DenySignInInput { token };
+        world.entropy.fail_next(TOKEN);
+        let denied = deny_sign_in(&anonymous, id, &input).await;
+        assert_first_error(denied.map(|_| ()), corrupt, ErrorCode::Internal);
+        assert_eq!(world.sessions().await, 0);
+        let denial = KernelEvent::SignInDenied(world.user.id);
+        assert_eq!(world.kernel().last(), Some(&denial));
+        assert_eq!(world.messages().await.len(), sent);
+        deny_sign_in(&anonymous, id, &input).await.unwrap();
+        let messages = world.messages().await;
+        let messages = messages[sent..].iter().map(OutboundEmail::type_name);
+        assert_eq!(messages.collect::<Vec<_>>(), ["ForcedPasswordReset"]);
     });
 }
