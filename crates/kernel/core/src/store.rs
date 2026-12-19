@@ -46,9 +46,15 @@ impl std::error::Error for StoreError {}
 /// The result of a batch that the store committed, also if a row that the batch gave is not
 /// readable (STO-3).
 ///
-/// The store functions with the suffix `_committed` give this type. Their error always means that
-/// the store committed nothing. Thus the caller does the steps after the write for each
-/// `Committed` value, and then it gives the error of the rows.
+/// The store functions with the suffix `_committed` give this type. The caller does the steps after
+/// the write for each `Committed` value. A step that fails does not stop the steps that follow it.
+/// Then the caller gives the first error. The error of the rows comes before the error of a step.
+///
+/// An error of the function itself means that the store did not confirm a commit:
+///
+/// - For a false guard, for incorrect input and for an error of a statement, no row changed.
+/// - If the store loses the answer to the commit, the function gives [`StoreError::Unavailable`].
+///   The caller cannot know the result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "the error of the rows is in this value"]
 pub struct Committed<T> {

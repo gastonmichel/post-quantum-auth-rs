@@ -293,9 +293,10 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
     /// Does the batch of [`complete_password_reset`](Self::complete_password_reset), and gives the result of the commit also if
     /// a row is not readable (STO-3).
     ///
-    /// The default is correct for a store that reads the rows before its commit. Then an error
-    /// always means that no row changed. A store that reads the rows after its commit must
-    /// implement this function.
+    /// An error means that the store did not confirm a commit. [`Committed`] gives the full rule.
+    ///
+    /// The default is correct for a store that reads the rows before its commit. A store that
+    /// reads the rows after its commit must implement this function.
     fn complete_password_reset_committed<'a>(
         &'a self,
         challenge: ChallengeId,
@@ -340,9 +341,10 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
     /// Does the batch of [`complete_password_change`](Self::complete_password_change), and gives the result of the commit also if
     /// a row is not readable (STO-3).
     ///
-    /// The default is correct for a store that reads the rows before its commit. Then an error
-    /// always means that no row changed. A store that reads the rows after its commit must
-    /// implement this function.
+    /// An error means that the store did not confirm a commit. [`Committed`] gives the full rule.
+    ///
+    /// The default is correct for a store that reads the rows before its commit. A store that
+    /// reads the rows after its commit must implement this function.
     fn complete_password_change_committed<'a>(
         &'a self,
         user: UserId,
@@ -374,9 +376,10 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
     /// Does the batch of [`complete_first_password`](Self::complete_first_password), and gives the result of the commit also if
     /// a row is not readable (STO-3).
     ///
-    /// The default is correct for a store that reads the rows before its commit. Then an error
-    /// always means that no row changed. A store that reads the rows after its commit must
-    /// implement this function.
+    /// An error means that the store did not confirm a commit. [`Committed`] gives the full rule.
+    ///
+    /// The default is correct for a store that reads the rows before its commit. A store that
+    /// reads the rows after its commit must implement this function.
     fn complete_first_password_committed<'a>(
         &'a self,
         user: UserId,
@@ -479,9 +482,10 @@ pub trait CredentialStore: MaybeSend + MaybeSync {
     /// Does the batch of [`answer_email_change`](Self::answer_email_change), and gives the result of the commit also if
     /// a row is not readable (STO-3).
     ///
-    /// The default is correct for a store that reads the rows before its commit. Then an error
-    /// always means that no row changed. A store that reads the rows after its commit must
-    /// implement this function.
+    /// An error means that the store did not confirm a commit. [`Committed`] gives the full rule.
+    ///
+    /// The default is correct for a store that reads the rows before its commit. A store that
+    /// reads the rows after its commit must implement this function.
     fn answer_email_change_committed(
         &self,
         user: UserId,

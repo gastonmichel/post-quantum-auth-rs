@@ -280,7 +280,8 @@ pub trait SecondFactorRemoval: MaybeSend + MaybeSync {
     ) -> BoxFuture<'a, Result<bool, AuthError>>;
 
     /// Does the work of [`remove_factors`](Self::remove_factors), and gives the result of the commit
-    /// also if a row is not readable (STO-3). The notice then also goes to the user.
+    /// also if a row is not readable (STO-3). The notice then also goes to the user. An error means
+    /// that the store did not confirm a commit. [`Committed`] gives the full rule.
     ///
     /// The default is correct for a feature whose store reads the rows before its commit. The
     /// kernel calls this function.

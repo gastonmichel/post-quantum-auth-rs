@@ -189,6 +189,8 @@ pub trait TwoFactorStore: MaybeSend + MaybeSync {
     /// the status of the deleted factor is not readable (STO-3). The value is then `true`, because
     /// the factor was possibly active.
     ///
+    /// An error means that the store did not confirm a commit. [`Committed`] gives the full rule.
+    ///
     /// The default is correct for a store that reads the rows before its commit. A store that
     /// reads the rows after its commit must implement this function.
     fn delete_totp_committed(
@@ -226,6 +228,8 @@ pub trait TwoFactorStore: MaybeSend + MaybeSync {
     /// Does the batch of [`remove_factors`](Self::remove_factors), and gives the result of the commit also if
     /// the status of the deleted factor is not readable (STO-3). The value is then `true`, because
     /// the factor was possibly active.
+    ///
+    /// An error means that the store did not confirm a commit. [`Committed`] gives the full rule.
     ///
     /// The default is correct for a store that reads the rows before its commit. A store that
     /// reads the rows after its commit must implement this function.

@@ -328,7 +328,9 @@ impl<T> List<T> {
     ///
     /// # Errors
     ///
-    /// The error of a guard or of the database. Then no row changed.
+    /// The error of a guard or of the database. It means that the store did not confirm a commit.
+    /// For a guard and for an error of a statement, no row changed. If the store loses the answer to
+    /// the commit, the error is [`StoreError::Unavailable`], and the result is unknown.
     pub async fn run_committed<S: ListStore>(
         self,
         store: &S,
@@ -412,8 +414,9 @@ pub trait ListStore: MaybeSend + MaybeSync {
     /// Runs the steps in their sequence and gives one entry of [`Results`] for each step.
     ///
     /// If a guard is false, the store changes no row and gives the result of the guard. An error
-    /// of the database also changes no row, and it is `Err(Err(error))`. After the commit, a row
-    /// that pqauth cannot read is not an error of this function. [`Results::keep`] keeps its error.
+    /// of a statement also changes no row, and it is `Err(Err(error))`. If the store loses the
+    /// answer to the commit, the error is [`StoreError::Unavailable`]. After the commit, a row that
+    /// pqauth cannot read is not an error of this function. [`Results::keep`] keeps its error.
     fn run_list<'a, T: MaybeSend + 'a>(
         &'a self,
         list: List<T>,

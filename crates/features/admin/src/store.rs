@@ -224,9 +224,10 @@ pub trait AdminStore: MaybeSend + MaybeSync {
     /// Does the batch of [`update_user`](Self::update_user), and gives the result of the commit also if
     /// a row is not readable (STO-3).
     ///
-    /// The default is correct for a store that reads the rows before its commit. Then an error
-    /// always means that no row changed. A store that reads the rows after its commit must
-    /// implement this function.
+    /// An error means that the store did not confirm a commit. [`Committed`] gives the full rule.
+    ///
+    /// The default is correct for a store that reads the rows before its commit. A store that
+    /// reads the rows after its commit must implement this function.
     fn update_user_committed<'a>(
         &'a self,
         target: Target<'a>,
@@ -254,9 +255,10 @@ pub trait AdminStore: MaybeSend + MaybeSync {
     /// Does the batch of [`ban_user`](Self::ban_user), and gives the result of the commit also if
     /// a row is not readable (STO-3).
     ///
-    /// The default is correct for a store that reads the rows before its commit. Then an error
-    /// always means that no row changed. A store that reads the rows after its commit must
-    /// implement this function.
+    /// An error means that the store did not confirm a commit. [`Committed`] gives the full rule.
+    ///
+    /// The default is correct for a store that reads the rows before its commit. A store that
+    /// reads the rows after its commit must implement this function.
     fn ban_user_committed<'a>(
         &'a self,
         target: Target<'a>,
