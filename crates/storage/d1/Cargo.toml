@@ -33,6 +33,8 @@ organizations = ["pqauth-store-sqlite/organizations"]
 passwordless = ["pqauth-store-sqlite/passwordless"]
 tokens = ["pqauth-store-sqlite/tokens"]
 two-factor = ["pqauth-store-sqlite/two-factor"]
+# The constructor for the tests of the migration runner. Only pqauth-worker-tests enables it.
+test-support = []
 
 [lints]
 workspace = true

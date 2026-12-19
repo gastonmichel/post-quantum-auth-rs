@@ -16,11 +16,15 @@ impl D1Store {
     /// Makes a store on the binding `db`.
     #[must_use]
     pub fn new(db: D1Database) -> Self {
-        Self::with_migrations(db, MIGRATIONS)
+        let migrations = MIGRATIONS;
+        Self { db, migrations }
     }
 
     /// Makes a store with the migrations `migrations` in the place of the files of this build. Only
-    /// a test uses it, because a test Worker has each cargo feature.
+    /// a test uses it, because a test Worker has each cargo feature. The cargo feature
+    /// `test-support` adds it. Do not enable this feature in an application. With a list that is
+    /// not complete, the check at startup accepts a database that does not have each table.
+    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     #[must_use]
     pub fn with_migrations(db: D1Database, migrations: &'static [Migration]) -> Self {
