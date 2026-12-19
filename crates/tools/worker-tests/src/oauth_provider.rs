@@ -39,6 +39,7 @@ cases! { qa_3_d1_runs_each_case_of_the_oauth_provider_suite, OAUTH_PROVIDER_CASE
     oap_11_update_client_compares_each_column_and_each_entry,
     oap_11_update_client_with_an_unknown_resource_writes_nothing,
     oap_11_update_client_after_the_removal_of_its_resource_gives_stale,
+    oap_11_update_client_with_a_different_identifier_changes_only_the_seen_client,
     arc_6_exactly_one_of_n_concurrent_updates_of_a_client_wins,
     oap_11_rotate_client_secret_replaces_the_secret,
     oap_11_rotate_client_secret_refuses_a_stale_read_and_a_public_client,

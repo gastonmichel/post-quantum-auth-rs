@@ -25,6 +25,7 @@ pub const OAUTH_PROVIDER_CASES: &[&str] = &[
     "oap_11_update_client_compares_each_column_and_each_entry",
     "oap_11_update_client_with_an_unknown_resource_writes_nothing",
     "oap_11_update_client_after_the_removal_of_its_resource_gives_stale",
+    "oap_11_update_client_with_a_different_identifier_changes_only_the_seen_client",
     "arc_6_exactly_one_of_n_concurrent_updates_of_a_client_wins",
     "oap_11_rotate_client_secret_replaces_the_secret",
     "oap_11_rotate_client_secret_refuses_a_stale_read_and_a_public_client",
@@ -556,6 +557,40 @@ pub async fn oap_11_update_client_after_the_removal_of_its_resource_gives_stale<
     }
     let found = store.find_client(seen.id).await;
     assert_eq!(found, Ok(Some(client(1, &[]))));
+}
+
+/// OAP-11, STO-3: a change writes only the client that the feature read, also when the new value
+/// has the identifier of a different client.
+pub async fn oap_11_update_client_with_a_different_identifier_changes_only_the_seen_client<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    given_resource(store, 1).await;
+    given_resource(store, 2).await;
+    let seen = given_client(store, 1, &[1]).await;
+    let other = given_client(store, 2, &[1]).await;
+    let new = StoredClient {
+        name: String::from("New"),
+        // The different client has none of these entries. Thus no constraint can stop the batch.
+        redirect_uris: texts(&["https://app.example.com/new"]),
+        post_logout_redirect_uris: texts(&["https://app.example.com/out"]),
+        scopes: texts(&["profile"]),
+        resources: vec![resource_id(2)],
+        updated_at: at(50),
+        ..other.clone()
+    };
+    assert_eq!(store.update_client(&seen, &new).await, Ok(Written::Done));
+    let changed = StoredClient {
+        id: seen.id,
+        created_at: seen.created_at,
+        ..new
+    };
+    let list = store.list_clients(None, 9).await;
+    assert_eq!(list, Ok(vec![changed, other]));
 }
 
 /// ARC-6: no change overwrites a different change at the same time.
