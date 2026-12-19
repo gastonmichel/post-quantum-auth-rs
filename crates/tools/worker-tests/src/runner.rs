@@ -256,9 +256,17 @@ pub(crate) async fn sto_7_runs_at_the_same_time_on_d1_apply_each_migration_one_t
     context: Context,
 ) -> Check {
     let found = race_of(&context, MIGRATE, RUNS).await?;
+    equal(&u64::try_from(found.len()).ok(), &Some(RUNS))?;
+    let mut counts = Vec::new();
     for run in &found {
-        contains(run, "Ok(")?;
+        let count = run.strip_prefix("Ok(").and_then(|run| run.strip_suffix(')'));
+        let count = count.and_then(|count| count.parse::<usize>().ok());
+        // A run counts the migrations that the database did not have when the run read the list.
+        let count = count.filter(|count| *count <= MIGRATIONS.len());
+        counts.push(count.ok_or_else(|| format!("found {run:?}, expected a correct count"))?);
     }
+    // The first run that reads the list finds no migration.
+    equal(&counts.contains(&MIGRATIONS.len()), &true)?;
     equal(&store(&context)?.check().await, &Ok(()))?;
     let records = count(&context.db, "pqauth_migrations").await?;
     equal(&usize::try_from(records).ok(), &Some(MIGRATIONS.len()))?;
