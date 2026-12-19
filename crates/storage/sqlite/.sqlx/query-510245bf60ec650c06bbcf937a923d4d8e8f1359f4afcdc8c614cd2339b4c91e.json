@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Purges a deleted organization: deletes its principal (STO-9, STO-19, STO-20). The foreign\n-- keys delete each row that the organization owns (STO-14). A foreign key with ON DELETE\n-- RESTRICT aborts the statement, and no row changes. The maintenance call gives the time. Thus\n-- an organization that was restored and deleted again after the list stays.\n-- This statement reads a deleted organization. Thus it is in the list of exceptions.\n-- D1 accepts no parameter above 2^53 - 1 (STO-4). Thus the time after each deletion is in the SQL.\n-- Parameters: ? the organization, ? the time before which it was deleted, or null.\nDELETE FROM pqauth_principals\nWHERE id = ? AND kind = 'organization' AND deleted_at IS NOT NULL\n    AND deleted_at < coalesce(?, 9223372036854775807)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "510245bf60ec650c06bbcf937a923d4d8e8f1359f4afcdc8c614cd2339b4c91e"
+}

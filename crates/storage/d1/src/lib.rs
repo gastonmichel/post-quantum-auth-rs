@@ -6,9 +6,9 @@
 //! At this time, the store has the functions of the kernel and of some features. The kernel
 //! functions are always there: the users, the sessions, the challenges, the known devices, the
 //! attempt counters and the maintenance. Each feature has a cargo feature with its name:
-//! `admin`, `api-keys`, `credentials`, `oauth-client`, `passwordless`, `tokens` and `two-factor`.
-//! Issue 209 has the remaining groups. A native build is empty, because D1 exists only in a
-//! Worker.
+//! `admin`, `api-keys`, `credentials`, `oauth-client`, `organizations`, `passwordless`, `tokens`
+//! and `two-factor`. Issue 209 has the remaining groups. A native build is empty, because D1
+//! exists only in a Worker.
 //!
 //! D1 gives each integer as a JavaScript number, which is exact only to 2^53 - 1. The store gives
 //! an error for a larger parameter, and then it runs no statement.

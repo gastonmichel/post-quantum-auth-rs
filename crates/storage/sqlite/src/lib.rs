@@ -83,8 +83,10 @@ pub mod credentials;
 pub mod devices;
 #[cfg(not(target_arch = "wasm32"))]
 mod error;
-#[cfg(all(feature = "organizations", not(target_arch = "wasm32")))]
-mod invitations;
+#[cfg(feature = "organizations")]
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod invitations;
 #[doc(hidden)]
 pub mod list;
 #[cfg(not(target_arch = "wasm32"))]
@@ -106,8 +108,10 @@ mod oauth_logout;
 mod oauth_provider;
 #[cfg(all(feature = "oauth-provider", not(target_arch = "wasm32")))]
 mod oauth_token;
-#[cfg(all(feature = "organizations", not(target_arch = "wasm32")))]
-mod organizations;
+#[cfg(feature = "organizations")]
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod organizations;
 #[cfg(feature = "passwordless")]
 #[doc(hidden)]
 #[allow(missing_docs, clippy::missing_errors_doc)]
