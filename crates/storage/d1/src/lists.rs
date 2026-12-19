@@ -68,7 +68,10 @@ async fn run<T>(db: &D1Database, list: List<T>) -> Result<Results, Result<T, Sto
     let found = match db.batch(batch).await {
         Ok(found) => found,
         Err(error) => {
-            let error = cause(error);
+            let error = match error {
+                worker::Error::D1(error) => error.cause(),
+                error => error.to_string(),
+            };
             let guard = guards.iter().enumerate();
             let guard = guard.map(|(index, _)| index).find(|index| {
                 // SQLite writes: bad JSON path: '<mark>'.
@@ -94,14 +97,6 @@ async fn run<T>(db: &D1Database, list: List<T>) -> Result<Results, Result<T, Sto
         results.add(rows);
     }
     Ok(results)
-}
-
-/// Gives the text of an error. The text of a D1 error is the text of its cause.
-pub(crate) fn cause(error: worker::Error) -> String {
-    match error {
-        worker::Error::D1(error) => error.cause(),
-        error => error.to_string(),
-    }
 }
 
 fn mark(guard: usize) -> String {

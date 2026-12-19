@@ -154,6 +154,37 @@ pub(crate) async fn sto_7_the_check_at_startup_on_d1_refuses_a_missing_migration
     equal(&store.check().await, &Ok(()))
 }
 
+/// The table `pqauth_migrations` exists, and D1 cannot read its rows. The driver gives an error and
+/// not an empty list. The text of an error has no effect on the result.
+pub(crate) async fn sto_7_a_read_of_the_migrations_that_fails_on_d1_is_an_error(
+    context: Context,
+) -> Check {
+    let store = store(&context)?;
+    // The error of the last table has the text of the error for a table that does not exist.
+    let tables: [&[&str]; 2] = [
+        &["CREATE TABLE pqauth_migrations (x INTEGER) STRICT"],
+        &[
+            "DROP TABLE pqauth_migrations",
+            "CREATE TABLE pqauth_migrations (namespace TEXT, version INTEGER)",
+            "INSERT INTO pqauth_migrations (namespace, version) VALUES ('kernel', 1)",
+            // SQLite calculates this column only when a statement uses it.
+            "ALTER TABLE pqauth_migrations ADD COLUMN checksum BLOB
+                AS (json_extract('{}', 'no such table: pqauth_migrations')) VIRTUAL",
+        ],
+    ];
+    for table in tables {
+        let mut batch = Batch::default();
+        for sql in table {
+            batch.add(sql, []);
+        }
+        batch.run(&context.db).await?;
+        equal(&store.applied().await.err(), &Some(StoreError::Unavailable))?;
+        let error = MigrationError::Store(StoreError::Unavailable);
+        equal(&store.check().await, &Err(error))?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn sto_7_d1_refuses_a_file_with_a_changed_checksum(context: Context) -> Check {
     let store = store(&context)?;
     store.migrate(now()?).await.map_err(text)?;
@@ -259,7 +290,9 @@ pub(crate) async fn sto_7_runs_at_the_same_time_on_d1_apply_each_migration_one_t
     equal(&u64::try_from(found.len()).ok(), &Some(RUNS))?;
     let mut counts = Vec::new();
     for run in &found {
-        let count = run.strip_prefix("Ok(").and_then(|run| run.strip_suffix(')'));
+        let count = run
+            .strip_prefix("Ok(")
+            .and_then(|run| run.strip_suffix(')'));
         let count = count.and_then(|count| count.parse::<usize>().ok());
         // A run counts the migrations that the database did not have when the run read the list.
         let count = count.filter(|count| *count <= MIGRATIONS.len());

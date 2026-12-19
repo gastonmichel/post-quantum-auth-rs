@@ -91,6 +91,7 @@ const TESTS: &[(&str, Run)] = tests! {
         sto_7_a_second_run_on_d1_changes_nothing,
         sto_7_d1_gets_only_the_files_that_it_does_not_have,
         sto_7_the_check_at_startup_on_d1_refuses_a_missing_migration,
+        sto_7_a_read_of_the_migrations_that_fails_on_d1_is_an_error,
         sto_7_d1_refuses_a_file_with_a_changed_checksum,
         sto_7_d1_refuses_a_namespace_that_the_crate_does_not_know,
         sto_2_d1_ignores_a_namespace_that_is_known_and_disabled,

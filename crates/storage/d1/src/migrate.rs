@@ -12,7 +12,7 @@ use pqauth_types::Timestamp;
 use serde_json::{Map, Value as Json};
 
 use crate::D1Store;
-use crate::lists::{cause, columns};
+use crate::lists::columns;
 
 impl D1Store {
     /// Applies each migration that the database did not get (STO-7).
@@ -39,8 +39,8 @@ impl D1Store {
     }
 }
 
-/// The text of the D1 error for a database with no table of the migrations.
-const NO_SUCH_TABLE: &str = "no such table: pqauth_migrations";
+/// The statement that shows if the database has the table of the migrations.
+const MIGRATIONS_EXIST: &str = include_str!("../sql/migrations_exist.sql");
 
 /// The statement `sql` with no parameters.
 fn plain(sql: &'static str) -> Statement {
@@ -50,14 +50,13 @@ fn plain(sql: &'static str) -> Statement {
 
 impl D1Store {
     async fn applied_rows(&self) -> Result<Vec<Applied>, StoreError> {
-        // A list does not give the text of the error. Thus the runner sends this statement alone.
-        let rows = match self.db.prepare(MIGRATIONS_APPLIED).all().await {
-            Ok(rows) => rows,
-            Err(error) => {
-                let absent = cause(error).contains(NO_SUCH_TABLE);
-                return absent.then(Vec::new).ok_or(StoreError::Unavailable);
-            }
-        };
+        // D1 refuses a statement with a table that does not exist. Thus this query is separate.
+        let table = self.db.prepare(MIGRATIONS_EXIST).first::<Json>(None).await;
+        if table.map_err(|_| StoreError::Unavailable)?.is_none() {
+            return Ok(Vec::new());
+        }
+        let rows = self.db.prepare(MIGRATIONS_APPLIED).all().await;
+        let rows = rows.map_err(|_| StoreError::Unavailable)?;
         let rows = rows.results::<Map<String, Json>>();
         let mut applied = Vec::new();
         for row in rows.map_err(|_| StoreError::InvalidRow)? {
