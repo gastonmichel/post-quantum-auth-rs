@@ -1,4 +1,5 @@
-//! The migration files of the SQLite store and the driver of the runner (STO-7, STO-14).
+//! The driver of the migration runner on SQLite (STO-7, STO-14). The module `migrations` has the
+//! files.
 //!
 //! The runner sends each file with the runtime API of sqlx. A checked macro cannot
 //! examine a statement before its tables exist (STO-7).
@@ -12,100 +13,11 @@ use pqauth_types::Timestamp;
 use sqlx::Row as _;
 
 use crate::error::store_error;
+use crate::migrations::{
+    MIGRATION_FIND, MIGRATION_RECORD, MIGRATIONS, MIGRATIONS_APPLIED, MIGRATIONS_PREPARE, disabled,
+    plan_text,
+};
 use crate::store::{SqliteStore, TRANSACTION_BEGIN};
-
-/// The statement that creates `pqauth_migrations`. The runner and the plan use it (STO-7).
-const MIGRATIONS_PREPARE: &str = include_str!("../sql/runner/migrations_prepare.sql");
-
-/// The statement that records one migration. The runner and the plan use it (STO-7).
-const MIGRATION_RECORD: &str = include_str!("../sql/runner/migration_record.sql");
-
-/// The migration files of this crate, in the sequence of application (STO-7, STO-17).
-pub const MIGRATIONS: &[Migration] = &[
-    Migration {
-        namespace: "kernel",
-        version: 1,
-        sql: include_str!("../migrations/kernel/0001_init.sql"),
-    },
-    Migration {
-        namespace: "kernel",
-        version: 2,
-        sql: include_str!("../migrations/kernel/0002_kernel_tables.sql"),
-    },
-    #[cfg(feature = "credentials")]
-    Migration {
-        namespace: "credentials",
-        version: 1,
-        sql: include_str!("../migrations/credentials/0001_init.sql"),
-    },
-    #[cfg(feature = "passwordless")]
-    Migration {
-        namespace: "passwordless",
-        version: 1,
-        sql: include_str!("../migrations/passwordless/0001_init.sql"),
-    },
-    #[cfg(feature = "two-factor")]
-    Migration {
-        namespace: "two_factor",
-        version: 1,
-        sql: include_str!("../migrations/two_factor/0001_init.sql"),
-    },
-    #[cfg(feature = "oauth-client")]
-    Migration {
-        namespace: "oauth_client",
-        version: 1,
-        sql: include_str!("../migrations/oauth_client/0001_init.sql"),
-    },
-    #[cfg(feature = "tokens")]
-    Migration {
-        namespace: "tokens",
-        version: 1,
-        sql: include_str!("../migrations/tokens/0001_init.sql"),
-    },
-    #[cfg(feature = "api-keys")]
-    Migration {
-        namespace: "api_keys",
-        version: 1,
-        sql: include_str!("../migrations/api_keys/0001_init.sql"),
-    },
-    #[cfg(feature = "organizations")]
-    Migration {
-        namespace: "organizations",
-        version: 1,
-        sql: include_str!("../migrations/organizations/0001_init.sql"),
-    },
-    #[cfg(feature = "admin")]
-    Migration {
-        namespace: "admin",
-        version: 1,
-        sql: include_str!("../migrations/admin/0001_init.sql"),
-    },
-    #[cfg(feature = "oauth-provider")]
-    Migration {
-        namespace: "oauth_provider",
-        version: 1,
-        sql: include_str!("../migrations/oauth_provider/0001_init.sql"),
-    },
-];
-
-/// The namespace of each feature of this crate, also when its cargo feature is off (STO-2, STO-7).
-const FEATURE_NAMESPACES: &[&str] = &[
-    "credentials",
-    "passwordless",
-    "two_factor",
-    "oauth_client",
-    "tokens",
-    "api_keys",
-    "organizations",
-    "admin",
-    "oauth_provider",
-];
-
-/// Gives `true` if this crate knows `namespace` but its cargo feature is off. The runner
-/// ignores the recorded migrations of such a namespace (STO-2, STO-7).
-fn disabled(namespace: &str) -> bool {
-    FEATURE_NAMESPACES.contains(&namespace) && MIGRATIONS.iter().all(|m| m.namespace != namespace)
-}
 
 /// The start of the SQLite message for a table that does not exist.
 const NO_SUCH_TABLE: &str = "no such table";
@@ -174,9 +86,7 @@ impl SqliteStore {
     }
 
     async fn applied_rows(&self) -> Result<Vec<Applied>, sqlx::Error> {
-        let rows = sqlx::query(include_str!("../sql/runner/migrations_applied.sql"))
-            .fetch_all(&self.pool)
-            .await;
+        let rows = sqlx::query(MIGRATIONS_APPLIED).fetch_all(&self.pool).await;
         let rows = match rows {
             Err(sqlx::Error::Database(error)) if error.message().starts_with(NO_SUCH_TABLE) => {
                 return Ok(Vec::new());
@@ -207,12 +117,11 @@ impl SqliteStore {
         // database do one step at a time (STO-7).
         let mut transaction = self.begin().await?;
         // A different run can apply the migration after this run read the applied list.
-        let found: Option<Vec<u8>> =
-            sqlx::query_scalar(include_str!("../sql/runner/migration_find.sql"))
-                .bind(migration.namespace)
-                .bind(version)
-                .fetch_optional(&mut *transaction)
-                .await?;
+        let found: Option<Vec<u8>> = sqlx::query_scalar(MIGRATION_FIND)
+            .bind(migration.namespace)
+            .bind(version)
+            .fetch_optional(&mut *transaction)
+            .await?;
         if found.as_deref() == Some(migration.checksum().as_slice()) {
             return transaction.commit().await;
         }
@@ -228,41 +137,6 @@ impl SqliteStore {
             .await?;
         transaction.commit().await
     }
-}
-
-/// Adds the statement `file` to `script`, with each `?` replaced by the next value of
-/// `literals` (PLT-3). The comment lines of the file stay out.
-fn push_statement(script: &mut String, file: &str, literals: &[String]) {
-    let code: Vec<&str> = file
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("--"))
-        .collect();
-    let code = code.join("\n");
-    let mut parts = code.trim().trim_end_matches(';').split('?');
-    if let Some(first) = parts.next() {
-        script.push_str(first);
-    }
-    for (part, literal) in parts.zip(literals) {
-        script.push_str(literal);
-        script.push_str(part);
-    }
-    script.push_str(";\n");
-}
-
-/// Gives the SQLite literal of a text value.
-fn text_literal(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
-}
-
-/// Gives the SQLite literal of a BLOB value.
-fn blob_literal(value: &[u8]) -> String {
-    use core::fmt::Write as _;
-    let mut literal = String::from("X'");
-    for byte in value {
-        let _ = write!(literal, "{byte:02x}");
-    }
-    literal.push('\'');
-    literal
 }
 
 impl MigrationDriver for SqliteStore {
@@ -290,42 +164,14 @@ impl MigrationDriver for SqliteStore {
     /// The plan does not read the row of a migration that a different run applied.
     fn plan_script(&self, pending: &[&Migration], applied_at: Timestamp) -> String {
         let commit = include_str!("../sql/runner/plan_commit.sql");
-        let mut script = String::from("-- pqauth migrations table\n");
-        push_statement(&mut script, TRANSACTION_BEGIN, &[]);
-        push_statement(&mut script, MIGRATIONS_PREPARE, &[]);
-        push_statement(&mut script, commit, &[]);
-        for migration in pending {
-            let namespace = migration.namespace;
-            let version = migration.version;
-            let header = [
-                "-- pqauth migration ",
-                namespace,
-                " ",
-                &version.to_string(),
-                "\n",
-            ];
-            script.push_str(&header.concat());
-            push_statement(&mut script, TRANSACTION_BEGIN, &[]);
-            script.push_str(migration.sql);
-            if !migration.sql.ends_with('\n') {
-                script.push('\n');
-            }
-            let literals = [
-                text_literal(namespace),
-                version.to_string(),
-                blob_literal(&migration.checksum()),
-                applied_at.unix_micros().to_string(),
-            ];
-            push_statement(&mut script, MIGRATION_RECORD, &literals);
-            push_statement(&mut script, commit, &[]);
-        }
-        script
+        plan_text(pending, applied_at, Some([TRANSACTION_BEGIN, commit]))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::migrations::FEATURE_NAMESPACES;
     use std::path::Path;
 
     fn hex(bytes: &[u8]) -> String {

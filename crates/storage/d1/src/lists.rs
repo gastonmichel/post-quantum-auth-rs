@@ -126,7 +126,7 @@ fn parameter(value: &Value) -> Result<JsValue, StoreError> {
 }
 
 /// Reads the columns of a row of a batch. The keys are the names of the columns (STO-18).
-fn columns(row: Map<String, Json>) -> Result<Columns, StoreError> {
+pub(crate) fn columns(row: Map<String, Json>) -> Result<Columns, StoreError> {
     let mut columns = Columns::default();
     for (name, value) in row {
         let value = match value {

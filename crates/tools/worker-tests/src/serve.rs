@@ -15,7 +15,7 @@ use crate::database::{clean, message};
 use crate::{
     admin, api_keys, applied, batches, counter_cases, credential_cases, credential_races, facts,
     kernel_cases, kernel_races, lists, oauth_client, oauth_provider, organizations, passwordless,
-    races, service, tokens, two_factor,
+    races, runner, service, tokens, two_factor,
 };
 
 /// What each test gets.
@@ -85,6 +85,20 @@ const TESTS: &[(&str, Run)] = tests! {
         sto_17_a_full_migration_file_can_be_one_statement,
         sto_7_a_record_that_fails_rolls_the_tables_of_the_migration_back,
         sto_18_d1_compiles_each_sql_file_of_the_sqlite_store,
+    }
+    runner {
+        sto_7_migrate_on_d1_applies_each_file_in_sequence_and_records_it,
+        sto_7_a_second_run_on_d1_changes_nothing,
+        sto_7_d1_gets_only_the_files_that_it_does_not_have,
+        sto_7_the_check_at_startup_on_d1_refuses_a_missing_migration,
+        sto_7_a_read_of_the_migrations_that_fails_on_d1_is_an_error,
+        sto_7_d1_refuses_a_file_with_a_changed_checksum,
+        sto_7_d1_refuses_a_namespace_that_the_crate_does_not_know,
+        sto_2_d1_ignores_a_namespace_that_is_known_and_disabled,
+        sto_7_a_migration_that_fails_on_d1_has_no_effect,
+        sto_7_the_second_caller_of_one_migration_on_d1_gets_no_error,
+        sto_7_runs_at_the_same_time_on_d1_apply_each_migration_one_time,
+        sto_7_the_plan_on_d1_gives_the_sql_and_changes_nothing,
     }
     batches {
         sto_3_create_user_is_one_batch,
@@ -833,6 +847,7 @@ async fn fetch(request: Request, env: Env, _: worker::Context) -> Result<Respons
         },
         ["clean"] => clean(&env.d1(SHARED)?).await.map(|()| "ok".to_owned()),
         ["call", index, "use_code", _] => two_factor::use_code(database(&env, index)?).await,
+        ["call", index, runner::MIGRATE, _] => runner::call(database(&env, index)?).await,
         ["call", index, operation, number] if operation.starts_with(admin::PREFIX) => {
             admin::call(database(&env, index)?, operation, number).await
         }

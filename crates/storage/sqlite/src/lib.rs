@@ -96,6 +96,8 @@ mod list_run;
 pub mod maintenance;
 #[cfg(not(target_arch = "wasm32"))]
 mod migrate;
+#[doc(hidden)]
+pub mod migrations;
 #[cfg(feature = "oauth-provider")]
 #[doc(hidden)]
 #[allow(missing_docs, clippy::missing_errors_doc)]
@@ -144,7 +146,8 @@ pub mod two_factor;
 pub mod users;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use migrate::{CheckError, MIGRATIONS};
+pub use migrate::CheckError;
+pub use migrations::MIGRATIONS;
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::SqliteStore;
 
