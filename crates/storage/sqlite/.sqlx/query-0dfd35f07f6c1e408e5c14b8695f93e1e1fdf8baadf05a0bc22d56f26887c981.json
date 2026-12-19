@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes each grant that has the user, the client and the resource of a consent (OAP-7, OAP-12).\n-- The batch of delete_consent runs it before it deletes the consent. The cascade deletes the\n-- tokens.\n-- Parameters: ? the consent, ? the user.\nDELETE FROM pqauth_oauth_grants\nWHERE id IN (\n    SELECT g.id\n    FROM pqauth_oauth_grants AS g\n    JOIN pqauth_oauth_consents AS c\n        ON c.user_id = g.user_id\n        AND c.client_id = g.client_id\n        AND c.resource_id IS g.resource_id\n    WHERE c.id = ? AND c.user_id = ?\n)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "0dfd35f07f6c1e408e5c14b8695f93e1e1fdf8baadf05a0bc22d56f26887c981"
+}

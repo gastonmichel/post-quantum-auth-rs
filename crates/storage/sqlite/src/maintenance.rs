@@ -8,9 +8,9 @@ use pqauth_types::{Timestamp, UserId};
 
 use crate::convert::{id, text};
 use crate::counters::delete_expired_counters as expired_counters;
-use crate::list::{List, ListStore, Statement, changes_one, row, statement};
+use crate::list::{List, ListStore, Results, Rows, Statement, changes_one, row, statement};
 
-row! { ChangesRow { rows: i64 } }
+row! { pub(crate) ChangesRow { rows: i64 } }
 row! { UserRow { id: String } }
 
 pub async fn delete_expired_sessions(
@@ -93,13 +93,24 @@ pub(crate) async fn count_changes(
     write: Statement,
 ) -> Result<u64, StoreError> {
     let mut list = List::default();
+    let changes = write_counted(&mut list, write);
+    list.run(store, |mut results| counted(&mut results, &changes))
+        .await
+}
+
+/// Adds a write to `list`, and the read of the count of the rows that it changed.
+pub(crate) fn write_counted<T>(list: &mut List<T>, write: Statement) -> Rows<ChangesRow> {
     list.write(write);
-    let changes = list.read(statement!("sql/kernel/changes_count.sql" => ChangesRow));
-    list.run(store, |mut results| {
-        let row = results.first(&changes)?.ok_or(StoreError::InvalidRow)?;
-        u64::try_from(row.rows).map_err(|_| StoreError::InvalidRow)
-    })
-    .await
+    list.read(statement!("sql/kernel/changes_count.sql" => ChangesRow))
+}
+
+/// Gives the count of [`write_counted`].
+pub(crate) fn counted(
+    results: &mut Results,
+    changes: &Rows<ChangesRow>,
+) -> Result<u64, StoreError> {
+    let row = results.first(changes)?.ok_or(StoreError::InvalidRow)?;
+    u64::try_from(row.rows).map_err(|_| StoreError::InvalidRow)
 }
 
 /// Implements `MaintenanceStore` for a store that implements

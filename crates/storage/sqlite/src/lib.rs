@@ -96,18 +96,26 @@ mod list_run;
 pub mod maintenance;
 #[cfg(not(target_arch = "wasm32"))]
 mod migrate;
-#[cfg(all(feature = "oauth-provider", not(target_arch = "wasm32")))]
-mod oauth_authorization;
+#[cfg(feature = "oauth-provider")]
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod oauth_authorization;
 #[cfg(feature = "oauth-client")]
 #[doc(hidden)]
 #[allow(missing_docs, clippy::missing_errors_doc)]
 pub mod oauth_client;
-#[cfg(all(feature = "oauth-provider", not(target_arch = "wasm32")))]
-mod oauth_logout;
-#[cfg(all(feature = "oauth-provider", not(target_arch = "wasm32")))]
-mod oauth_provider;
-#[cfg(all(feature = "oauth-provider", not(target_arch = "wasm32")))]
-mod oauth_token;
+#[cfg(feature = "oauth-provider")]
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod oauth_logout;
+#[cfg(feature = "oauth-provider")]
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod oauth_provider;
+#[cfg(feature = "oauth-provider")]
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod oauth_token;
 #[cfg(feature = "organizations")]
 #[doc(hidden)]
 #[allow(missing_docs, clippy::missing_errors_doc)]
@@ -127,10 +135,6 @@ mod store;
 #[doc(hidden)]
 #[allow(missing_docs, clippy::missing_errors_doc)]
 pub mod tokens;
-// Each feature uses only a part of this module.
-#[cfg(not(target_arch = "wasm32"))]
-#[allow(dead_code)]
-mod transaction;
 #[cfg(feature = "two-factor")]
 #[doc(hidden)]
 #[allow(missing_docs, clippy::missing_errors_doc)]

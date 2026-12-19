@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Gives a row if no list of a client has an entry (OAP-11). The batch of a change deleted each\n-- entry that the feature read. If an entry stays, the client changed after the read.\n-- Parameters: ? the client, ? the client, ? the client.\nSELECT 1 AS \"found!: i64\"\nWHERE NOT EXISTS (SELECT 1 FROM pqauth_oauth_client_uris WHERE client_id = ?)\n    AND NOT EXISTS (SELECT 1 FROM pqauth_oauth_client_scopes WHERE client_id = ?)\n    AND NOT EXISTS (SELECT 1 FROM pqauth_oauth_client_resources WHERE client_id = ?)\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "found!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6cadaeee161faa690565b963139e33862a6e69df1410c0e3452b137bfd407ba8"
+}

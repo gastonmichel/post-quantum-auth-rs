@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Changes the values of a resource (OAP-11). It changes no row if a value is not the value that\n-- the feature read (ARC-6). The batch compares the scopes before it. The identifier and the time\n-- of creation do not change.\n-- Parameters: ? the name, ? the token format, ? the token lifetime or null, ? the time now,\n-- ? the resource. Then the values that the feature read: ? the identifier, ? the name, ? the\n-- token format, ? the token lifetime or null, ? the time of creation, ? the time of the last\n-- change.\nUPDATE pqauth_oauth_resources\nSET name = ?, token_format = ?, token_lifetime = ?, updated_at = ?\nWHERE id = ?\n    AND identifier = ?\n    AND name = ?\n    AND token_format = ?\n    AND token_lifetime IS ?\n    AND created_at = ?\n    AND updated_at = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 11
+    },
+    "nullable": []
+  },
+  "hash": "40bc482f4451ba5e5cb75c3e4b4dc76d31b13f6e59f4cb404fbd853aaf445f6f"
+}

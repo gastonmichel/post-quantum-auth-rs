@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes one scope of a resource (OAP-11). A change of a resource deletes each scope that the\n-- feature read. If one of them is not there, the resource changed after the read.\n-- Parameters: ? the resource, ? the scope.\nDELETE FROM pqauth_oauth_resource_scopes WHERE resource_id = ? AND scope = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "4379c5ebb9aee7d55e7d31c16de2dc5df51a2ac1c06d59d53c27d70f4755e631"
+}

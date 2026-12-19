@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes each code that no caller consumed and that has the user, the client and the resource of\n-- a consent (OAP-7). The batch of delete_consent runs it before it deletes the consent. The\n-- cascade deletes the flow rows of the codes. A consumed code stays until the cleanup, because the\n-- token endpoint must see a second use of it.\n-- Parameters: ? the user, ? the consent, ? the user.\nDELETE FROM pqauth_challenges\nWHERE user_id = ?\n    AND consumed_at IS NULL\n    AND id IN (\n        SELECT o.challenge_id\n        FROM pqauth_oauth_authorization_codes AS o\n        JOIN pqauth_oauth_consents AS c\n            ON c.client_id = o.client_id AND c.resource_id IS o.resource_id\n        WHERE c.id = ? AND c.user_id = ?\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "1c4bd75d530855641bd1abc7215b396120faaac04a6a28a0deb3ef917809507f"
+}
