@@ -1,0 +1,26 @@
+[package]
+name = "pqauth-kv-workers"
+description = "The key-value store of pqauth for Cloudflare Workers, with the counters in a Durable Object."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# A Durable Object exists only in a Worker. Thus a native build does not compile the worker crate
+# (ADP-5).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+pqauth-core.workspace = true
+# The statements of the counters (STO-8, STO-18). On wasm32, the crate has no sqlx.
+pqauth-store-sqlite.workspace = true
+# The logic of a counter store: the clock, the windows and the cleanup (STO-8).
+pqauth-store-sql.workspace = true
+serde_json.workspace = true
+worker.workspace = true
+
+[features]
+# The functions for the conformance suite. Only pqauth-worker-tests enables it.
+test-support = []
+
+[lints]
+workspace = true

@@ -24,6 +24,7 @@ pqauth-api-keys.workspace = true
 pqauth-core.workspace = true
 pqauth-credentials.workspace = true
 pqauth-crypto.workspace = true
+pqauth-kv-workers = { path = "../../storage/kv-workers", features = ["test-support"] }
 pqauth-oauth-client.workspace = true
 pqauth-oauth-provider.workspace = true
 pqauth-organizations.workspace = true

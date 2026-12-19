@@ -15,6 +15,7 @@ members = [
     "crates/storage/postgres",
     "crates/storage/sqlite",
     "crates/storage/d1",
+    "crates/storage/kv-workers",
     "crates/runtime/tokio",
     "crates/runtime/http-hyper",
     "crates/mail/core",

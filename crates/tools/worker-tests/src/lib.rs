@@ -16,6 +16,9 @@
 //! tests of the migration runner. The D1 store has all
 //! the groups of the SQLite store.
 //!
+//! The module `key_value` runs the counter cases on the Durable Object of `pqauth-kv-workers`, and
+//! it has the tests of that object.
+//!
 //! A native build has only the lists of the SQL files, the check of the secret and their unit
 //! tests.
 
@@ -53,6 +56,8 @@ mod kernel;
 mod kernel_cases;
 #[cfg(target_arch = "wasm32")]
 mod kernel_races;
+#[cfg(target_arch = "wasm32")]
+mod key_value;
 #[cfg(target_arch = "wasm32")]
 mod lists;
 #[cfg(target_arch = "wasm32")]
