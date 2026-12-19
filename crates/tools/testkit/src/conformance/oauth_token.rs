@@ -784,6 +784,148 @@ pub async fn oap_7_delete_consent_deletes_the_grants_of_the_same_resource<S: Con
     assert!(access_of(store, 22, 61).await.is_some());
 }
 
+/// OAP-7, OAP-12: a grant with no scope also needs its consent, for the exchange and for the
+/// refresh.
+pub async fn oap_7_a_grant_with_no_scope_needs_its_consent<S: ConformanceStore>(case: S)
+where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let rows = Rows::given(store).await;
+    rows.given_code(store, 1).await;
+    let grant = StoredGrant {
+        scopes: Vec::new(),
+        ..rows.grant(1)
+    };
+    let send = async |consent| {
+        let parents = Parents {
+            consent,
+            ..rows.parents()
+        };
+        let exchange = Exchange {
+            parents,
+            grant: &grant,
+            refresh: Some(&refresh_token(11, 500)),
+            access: None,
+        };
+        store.exchange_code(exchange).await
+    };
+    assert_eq!(send(true).await, Ok(false));
+    assert_eq!(grant_of(store, 11).await, None);
+    assert_eq!(send(false).await, Ok(true));
+    let parents = Parents {
+        consent: true,
+        ..rows.parents()
+    };
+    let refreshed = rows.refresh_with(store, parents, &grant, (11, 12), USE, 70);
+    assert_eq!(refreshed.await, Ok(false));
+    assert_eq!(state_of(store, 11).await, Some(unused(500)));
+}
+
+/// OAP-2, ARC-6: the repeated request examines the grant of the old token and the grant of the
+/// successor.
+pub async fn oap_2_refresh_grant_refuses_a_repeated_request_with_a_token_of_a_different_grant<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let rows = Rows::given(store).await;
+    let first = rows.given_grant(store, 1, 11, 12).await;
+    let second = rows.given_grant(store, 2, 21, 22).await;
+    let used = rows.refresh(store, &first, 11, 13, USE, 70).await;
+    assert_eq!(used, Ok(true));
+    // The old token is of the first grant. The token 21 is an open token of the second grant.
+    for grant in [&second, &first] {
+        let repeated = rows.refresh(store, grant, 11, 21, repeat(71), 71).await;
+        assert_eq!(repeated, Ok(false));
+    }
+    let repeated = rows.refresh(store, &first, 11, 13, repeat(71), 71).await;
+    assert_eq!(repeated, Ok(true));
+}
+
+/// OAP-7: the deletion of a consent keeps the grants of the user for a different client.
+pub async fn oap_7_delete_consent_keeps_the_grants_of_a_different_client<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let mut rows = Rows::given(store).await;
+    given_request(store, 3, &rows.client, None).await;
+    let consent = Approving::new(3, &rows.client, rows.user, rows.session);
+    let consent = consent.resource(&rows.resource);
+    assert_eq!(consent.send(store).await, DONE);
+    rows.given_grant(store, 1, 11, 12).await;
+    rows.client = given_client(store, 2, &[1]).await;
+    let other = rows.given_grant(store, 2, 21, 22).await;
+    let listed = store.list_consents(rows.user, None, 9).await.unwrap();
+    let deleted = store.delete_consent(rows.user, listed[0].consent.id).await;
+    assert!(matches!(deleted, Ok(Some(_))));
+    assert_eq!(grant_of(store, 11).await, None);
+    assert_eq!(grant_of(store, 21).await, Some(other));
+}
+
+/// OAP-7, OAP-12: the refresh examines each scope of the grant in the consent again.
+pub async fn oap_7_refresh_grant_needs_each_scope_of_the_grant_in_the_consent<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let rows = Rows::given(store).await;
+    let grant = rows.given_grant(store, 1, 11, 12).await;
+    let parents = Parents {
+        consent: true,
+        ..rows.parents()
+    };
+    let refresh = async || {
+        let sent = rows.refresh_with(store, parents, &grant, (11, 13), USE, 70);
+        sent.await
+    };
+    for (n, scopes, result) in [
+        (3, &["Project", "email"][..], false),
+        (4, &["openid"][..], true),
+    ] {
+        given_request(store, n, &rows.client, None).await;
+        let consent = Approving::new(n, &rows.client, rows.user, rows.session);
+        let consent = consent.resource(&rows.resource).scopes(scopes);
+        assert_eq!(consent.send(store).await, DONE);
+        assert_eq!(refresh().await, Ok(result), "{scopes:?}");
+    }
+}
+
+/// STO-19: the batch examines the user of the grant, and not only the user of the code.
+pub async fn sto_19_an_exchange_needs_the_live_user_of_the_grant<S: ConformanceStore>(case: S)
+where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let rows = Rows::given(store).await;
+    let bob = given_user(store, 2).await.id;
+    rows.given_code(store, 1).await;
+    case.mark_user_deleted(bob, at(61)).await;
+    let grant = StoredGrant {
+        user_id: bob,
+        session_id: None,
+        ..rows.grant(1)
+    };
+    let exchange = Exchange {
+        parents: Parents {
+            session: None,
+            ..rows.parents()
+        },
+        grant: &grant,
+        refresh: None,
+        access: None,
+    };
+    assert_eq!(store.exchange_code(exchange).await, Ok(false));
+    let code = read_challenge(store, code_id(1)).await;
+    assert_eq!(code.consumed_at, None);
+}
+
 /// OAP-12: a token of the client credentials grant has no grant and no user. The batch examines
 /// the client and the resource again.
 pub async fn oap_12_create_client_token_writes_a_token_with_no_grant<S: ConformanceStore>(case: S)

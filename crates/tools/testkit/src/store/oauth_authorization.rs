@@ -194,11 +194,14 @@ impl State {
         rows.consents.get(&id).filter(|row| row.user_id == user)?;
         let consent = rows.consents.remove(&id)?;
         let challenges = &mut self.challenges;
+        let sessions = &self.sessions;
         rows.codes.retain(|challenge, code| {
             let is_open = challenges.get(challenge).is_some_and(|challenge| {
                 challenge.user_id == Some(user) && challenge.consumed_at.is_none()
             });
+            // The end of a session deletes its codes, but not their challenges (STO-14).
             let is_removed = is_open
+                && sessions.contains_key(&code.session_id)
                 && code.client_id == consent.client_id
                 && code.resource_id == consent.resource_id;
             if is_removed {

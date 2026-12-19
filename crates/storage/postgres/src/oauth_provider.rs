@@ -176,12 +176,12 @@ fn uuids(ids: &[OAuthResourceId]) -> Result<Vec<Uuid>, StoreError> {
     ids.iter().map(|id| uuid(*id)).collect()
 }
 
-/// Writes the four lists of `client`.
+/// Writes the four lists of `client` as the lists of the client `id`.
 async fn insert_client_lists(
     transaction: &mut PgConnection,
+    id: Uuid,
     client: &StoredClient,
 ) -> Result<(), StoreError> {
-    let id = uuid(client.id)?;
     for (kind, uris) in [
         (REDIRECT, &client.redirect_uris),
         (POST_LOGOUT, &client.post_logout_redirect_uris),
@@ -270,7 +270,7 @@ impl OAuthProviderStore for PgStore {
             if !lock_resources(&mut transaction, &client.resources).await? {
                 return Ok(false);
             }
-            insert_client_lists(&mut transaction, client).await?;
+            insert_client_lists(&mut transaction, uuid(client.id)?, client).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(true)
         })
@@ -359,7 +359,7 @@ impl OAuthProviderStore for PgStore {
             .await
             .map_err(|e| store_error(&e))?;
             delete_client_lists(&mut transaction, id).await?;
-            insert_client_lists(&mut transaction, new).await?;
+            insert_client_lists(&mut transaction, id, new).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(Written::Done)
         })

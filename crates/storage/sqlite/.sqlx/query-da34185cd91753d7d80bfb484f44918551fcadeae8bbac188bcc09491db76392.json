@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes a consent, if the user has none for the client and the resource (OAP-7). The batch then\n-- adds its scopes. Each of the two unique indexes is a target of the conflict. Thus a duplicate\n-- identifier is an error.\n-- Parameters: ? the consent, ? the user, ? the client, ? the resource or null for the issuer,\n-- ? the time now, ? the time now.\n-- Returns a row only for a new consent.\nINSERT INTO pqauth_oauth_consents (\n    id, user_id, client_id, resource_id, created_at, updated_at\n)\nVALUES (?, ?, ?, ?, ?, ?)\nON CONFLICT (user_id, client_id, resource_id) WHERE resource_id IS NOT NULL DO NOTHING\nON CONFLICT (user_id, client_id) WHERE resource_id IS NULL DO NOTHING\nRETURNING id\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_consents",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "da34185cd91753d7d80bfb484f44918551fcadeae8bbac188bcc09491db76392"
+}

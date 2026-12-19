@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds the consent of a user for a client and a resource (OAP-7). The batch is one transaction.\n-- Thus the user cannot delete the consent before the batch completes.\n-- Parameters: ? the user, ? the client, ? the resource or null for the issuer.\nSELECT id\nFROM pqauth_oauth_consents\nWHERE user_id = ? AND client_id = ? AND resource_id IS ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_consents",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d96f83bfc752670a54a4863772ca04969ca2b05d1778fc53ccb94792bd15df6a"
+}

@@ -27,6 +27,8 @@ mod migrations;
 mod oauth_client;
 #[cfg(feature = "oauth-client")]
 mod oauth_client_scenarios;
+#[cfg(feature = "oauth-provider")]
+mod oauth_provider;
 #[cfg(feature = "organizations")]
 mod organization_races;
 #[cfg(feature = "organizations")]

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Examines if a digest is the digest of the secret of a client (OAP-11, CRY-5).\n-- Parameters: ? the client, ? the digest.\nSELECT EXISTS (\n    SELECT 1 FROM pqauth_oauth_clients WHERE id = ? AND secret_digest = ?\n) AS \"found!: i64\"\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "found!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f7c6829a5949a87a2bf3c33f227b1fb3d0e2e306dabf13bdf03400ceec083894"
+}

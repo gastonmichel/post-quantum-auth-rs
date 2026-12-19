@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Sets the time of the last change of the consent of a user for a client and a resource, only if\n-- the consent does not have the scope (OAP-7). The batch then adds the scope.\n-- Parameters: ? the time now, ? the user, ? the client, ? the resource or null for the issuer,\n-- ? the scope.\n-- Returns a row only if the consent does not have the scope.\nUPDATE pqauth_oauth_consents\nSET updated_at = ?\nWHERE user_id = ? AND client_id = ? AND resource_id IS ?\n    AND NOT EXISTS (\n        SELECT 1 FROM pqauth_oauth_consent_scopes AS s\n        WHERE s.consent_id = pqauth_oauth_consents.id AND s.scope = ?\n    )\nRETURNING id\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_oauth_consents",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5013a038db6d8477703caa360534ab64ac549f7c7a70f005af71d6403dddec90"
+}

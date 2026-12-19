@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes the link of a client to one resource (OAP-11). A change of a client deletes each link\n-- that the feature read. If one of them is not there, the client changed after the read.\n-- Parameters: ? the client, ? the resource.\nDELETE FROM pqauth_oauth_client_resources WHERE client_id = ? AND resource_id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "2dcacee1c2e96fccb6f0141b44a340401f6ab4e0b9add099e57f01aa1b72d0e5"
+}

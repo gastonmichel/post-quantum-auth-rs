@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes one URI of a client (OAP-11). A change of a client deletes each URI that the feature\n-- read. If one of them is not there, the client changed after the read.\n-- Parameters: ? the client, ? the kind, ? the URI.\nDELETE FROM pqauth_oauth_client_uris WHERE client_id = ? AND kind = ? AND uri = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "9129a3145b5afd19873532af8715452225a8e1ecc6f16d0ad4c9d53c522da96f"
+}
