@@ -59,19 +59,20 @@ impl TableState {
     pub fn with_one_change(&self, row: &str, from: &str, to: &str) -> Self {
         let name = self.name;
         let mut rows = self.rows.clone();
-        let mut found: Vec<_> = rows.iter_mut().filter(|text| text.contains(row)).collect();
-        let [text] = &mut found[..] else {
-            panic!(
-                "the table {name} has {} rows with the text of the row",
-                found.len()
-            );
-        };
-        let count = text.matches(from).count();
+        let found = rows.iter().filter(|text| text.contains(row)).count();
+        assert_eq!(
+            found, 1,
+            "the table {name} has {found} rows with the text of the row"
+        );
+        let mut count = 0;
+        for text in rows.iter_mut().filter(|text| text.contains(row)) {
+            count += text.matches(from).count();
+            *text = text.replace(from, to);
+        }
         assert_eq!(
             count, 1,
             "the row of the table {name} has the earlier text {count} times"
         );
-        **text = text.replace(from, to);
         Self { name, rows }
     }
 }
@@ -565,7 +566,7 @@ mod tests {
     fn api_6_with_one_change_changes_one_value_of_one_row() {
         let before = rows(&["a: at: None", "b: at: None"]);
         let after = before.with_one_change("b", "at: None", "at: Some(1)");
-        assert!(after == rows(&["a: at: None", "b: at: Some(1)"]));
+        assert_eq!(after, rows(&["a: at: None", "b: at: Some(1)"]));
     }
 
     #[test]
