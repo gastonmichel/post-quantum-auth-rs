@@ -44,6 +44,36 @@ impl TableState {
         }
         Some(rows.len())
     }
+
+    /// Gives this table with one change: the text `to` is in the place of the text `from`, in the
+    /// row that contains the text `row`.
+    ///
+    /// A test can compare the result with a later snapshot. Thus a change of a different value or
+    /// of a different row makes the test fail.
+    ///
+    /// # Panics
+    ///
+    /// If `row` is not in exactly one row, or if `from` is not exactly one time in that row. The
+    /// message shows no value.
+    #[must_use]
+    pub fn with_one_change(&self, row: &str, from: &str, to: &str) -> Self {
+        let name = self.name;
+        let mut rows = self.rows.clone();
+        let mut found: Vec<_> = rows.iter_mut().filter(|text| text.contains(row)).collect();
+        let [text] = &mut found[..] else {
+            panic!(
+                "the table {name} has {} rows with the text of the row",
+                found.len()
+            );
+        };
+        let count = text.matches(from).count();
+        assert_eq!(
+            count, 1,
+            "the row of the table {name} has the earlier text {count} times"
+        );
+        **text = text.replace(from, to);
+        Self { name, rows }
+    }
 }
 
 impl fmt::Debug for TableState {
@@ -495,6 +525,25 @@ mod tests {
     fn api_6_added_since_refuses_a_change_or_a_removal_of_an_earlier_row() {
         assert_eq!(rows(&["a", "c", "x"]).added_since(&rows(&["a", "b"])), None);
         assert_eq!(rows(&["a"]).added_since(&rows(&["a", "b"])), None);
+    }
+
+    #[test]
+    fn api_6_with_one_change_changes_one_value_of_one_row() {
+        let before = rows(&["a: at: None", "b: at: None"]);
+        let after = before.with_one_change("b", "at: None", "at: Some(1)");
+        assert!(after == rows(&["a: at: None", "b: at: Some(1)"]));
+    }
+
+    #[test]
+    #[should_panic(expected = "the table t has 2 rows with the text of the row")]
+    fn api_6_with_one_change_refuses_a_text_that_is_in_two_rows() {
+        let _ = rows(&["a: at: None", "b: at: None"]).with_one_change("at", "None", "1");
+    }
+
+    #[test]
+    #[should_panic(expected = "the row of the table t has the earlier text 2 times")]
+    fn api_6_with_one_change_refuses_an_earlier_text_that_is_two_times_in_the_row() {
+        let _ = rows(&["a: None None"]).with_one_change("a", "None", "1");
     }
 
     #[test]

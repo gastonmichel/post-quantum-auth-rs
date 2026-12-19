@@ -57,7 +57,9 @@ use pqauth_testkit::{
     FakeEntropy, FakeHttpClient, MemoryEventSink, MemoryKeyValue, StoreSnapshot, TestPorts,
     changed_tables, fixtures, now_or_never,
 };
-use pqauth_types::{ChallengeId, Email, OAuthClientId, SessionId, Timestamp, UserId};
+use pqauth_types::{
+    ChallengeId, Email, OAuthClientId, OrganizationId, SessionId, Timestamp, UserId,
+};
 use serde_json::{Value, json};
 
 const AUTHORIZE: &str = "/oauth2/authorize";
@@ -783,12 +785,17 @@ fn api_6_ses_2_a_get_changes_only_the_two_times_of_the_use_of_a_session() {
 #[test]
 fn api_6_aky_1_a_get_changes_only_the_last_use_of_an_api_key() {
     let world = World::new();
-    let keys = || {
-        let keys = world.ports.store.list_api_keys(world.user.into());
-        now_or_never(keys).unwrap().unwrap()
-    };
-    // The key has a limit, thus the server counts the request also for the key (AKY-1).
     let id = &world.values["/v1/api-keys/{id}"];
+    let org_key = &world.values["/v1/principals/{id}/api-keys/{key}"];
+    let (org, org_key) = org_key.split_once(' ').unwrap();
+    // The store has a key of a different owner. Thus the test sees a change of that key.
+    let find = |owner, id: &str| {
+        let key = world.ports.store.find_api_key(owner, id.parse().unwrap());
+        now_or_never(key).unwrap().unwrap().expect("a stored key")
+    };
+    let org: OrganizationId = org.parse().unwrap();
+    assert_eq!(find(org.into(), org_key).last_used_at, None);
+    // The key has a limit, thus the server counts the request also for the key (AKY-1).
     let counters = [
         address_counter("default"),
         format!("increment pqauth:api-key:{id}"),
@@ -798,12 +805,25 @@ fn api_6_aky_1_a_get_changes_only_the_last_use_of_an_api_key() {
         let request = Request::get("/v1/identity").header(AUTHORIZATION, key);
         let observed = world.observe(request, &counters);
         assert_eq!(observed.response.status(), 200);
-        observed.changed()
+        observed
     };
-    let mut expected = keys();
-    assert_eq!(get(), ["api_keys"]);
-    expected[0].last_used_at = Some(world.at(0));
-    assert_eq!(keys(), expected);
+    let row = format!("{:?}", find(world.user.into(), id).id);
+    let last_use = |at: Option<Timestamp>| format!("last_used_at: {at:?}");
+    // The first use, and a use after one minute. The comparison has each value of each key.
+    let mut earlier = None;
+    for wait in [0, 60] {
+        world.ports.clock.advance(Duration::from_secs(wait));
+        let observed = get();
+        assert_eq!(observed.changed(), ["api_keys"]);
+        let now = Some(world.at(0));
+        let before = &observed.before.store["api_keys"];
+        let expected = before.with_one_change(&row, &last_use(earlier), &last_use(now));
+        assert_eq!(
+            observed.after.store["api_keys"], expected,
+            "a value that is not the last use of the key changed"
+        );
+        earlier = now;
+    }
     world.ports.clock.advance(Duration::from_secs(59));
-    assert_eq!(get(), [""; 0]);
+    assert_eq!(get().changed(), [""; 0]);
 }
