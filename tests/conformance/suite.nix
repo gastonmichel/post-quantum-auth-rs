@@ -1,7 +1,10 @@
 # The conformance suite of the OpenID Foundation, from its source (QA-5, QA-16).
 #
 # The commit, the hash of the source and the hash of the Maven dependencies are exact. Thus the
-# build is the same on each machine, and only the two fixed-output derivations use the network.
+# build is the same on each machine. One known cause of a difference is not there: the checksum
+# files of Maven (refer to `mvnFetchExtraArgs`). A version range or a SNAPSHOT dependency can be
+# a different cause, and Nix then refuses the build. Only the two fixed-output derivations use
+# the network.
 # A new commit must be 14 days old or more (DEP-3). After a change of the commit, make `mvnHash`
 # empty, build the shell, and write the hash that Nix shows.
 {
@@ -25,7 +28,15 @@ maven.buildMavenPackage {
   patches = [ ./pkce.patch ];
 
   mvnJdk = jdk21_headless;
-  mvnHash = "sha256-Wd2ipF9Pv6Ks6CZmrguY/EShW3Ncw2gaPVY51zGLbPo=";
+  mvnHash = "sha256-AKL468WmQuqSIilWSpm7Ntjd7Ksh2528YScwkyyAd6k=";
+  # Maven writes the .md5 and .sha1 files from the headers of the HTTP response. If a response does
+  # not have these headers, Maven fetches the .sha1 file and writes no .md5 file. For a GitHub
+  # runner, Maven Central redirects the jar of kotlin-compiler-embeddable to a server that does not
+  # send the headers. Thus one .md5 file was absent there, and the hash was different. Maven does
+  # not use these files offline. `mvnHash` includes the content of each jar and each pom.
+  mvnFetchExtraArgs.postInstall = ''
+    find $out -type f \( -name '*.md5' -o -name '*.sha1' \) -delete
+  '';
   # We do not run the tests and the style checks of the suite itself. The source has no Git
   # directory, thus the plugin that reads the commit is off.
   mvnParameters = "-Dmaven.test.skip -Dpmd.skip -Dcheckstyle.skip -Dmaven.gitcommitid.skip=true";
