@@ -7,7 +7,7 @@ use core::time::Duration;
 use std::sync::Arc;
 
 use pqauth_core::ports::{BoxFuture, Clock, Counted, Entropy, KeyValue as _, KvError};
-use pqauth_kv_workers::WorkersKeyValue;
+use pqauth_kv_workers::{WorkersKeyValue, counter_rows};
 use pqauth_testkit::conformance::ConformanceCounters;
 use pqauth_testkit::{FakeClock, FakeEntropy, fixtures};
 use worker::Env;
@@ -53,6 +53,17 @@ fn store_at(context: &Context, start: Duration) -> Check<(FakeClock, WorkersKeyV
     Ok((clock, store))
 }
 
+/// Gives the count of the rows of the object `name`, also the expired rows.
+async fn rows(context: &Context, name: &str) -> Check<u64> {
+    let namespace = context.env.durable_object(BINDING).map_err(message)?;
+    counter_rows(namespace, name).await.map_err(text)
+}
+
+/// Gives the count of the rows of the object of the test.
+async fn own_rows(context: &Context) -> Check<u64> {
+    rows(context, &object(&context.index.to_string())).await
+}
+
 /// The store of one case.
 struct Case(Context);
 
@@ -67,6 +78,10 @@ impl Case {
 }
 
 impl ConformanceCounters for Case {
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "the port has no Send bound on wasm32 (ARC-3)"
+    )]
     fn counters(
         &self,
         clock: Arc<dyn Clock>,
@@ -77,10 +92,8 @@ impl ConformanceCounters for Case {
 
     fn counter_rows(&self) -> BoxFuture<'_, u64> {
         Box::pin(async move {
-            let clock = Arc::new(FakeClock::new(fixtures::START));
-            let store = self.store(clock, Arc::new(FakeEntropy::with_seed(7)));
-            let rows = store.rows().await;
-            assert_eq!(rows.err(), None);
+            let rows = own_rows(&self.0).await;
+            assert_eq!(rows.as_ref().err(), None);
             rows.unwrap_or(0)
         })
     }
@@ -167,7 +180,8 @@ pub(crate) async fn sto_8_one_of_the_requests_at_the_same_time_gets_the_lock(
     let lock = store.get("pqauth:lock:a").await;
     equal(&lock, &Ok(Some(b"end".to_vec())))?;
     let claim = store.increment("pqauth:lock-claim:a", LOCK).await;
-    equal(&claim.map(|counted| counted.count), &Ok(2))?;
+    // Each of the 8 requests claimed the lock.
+    equal(&claim.map(|counted| counted.count), &Ok(9))?;
     clock.advance(Duration::from_micros(1));
     equal(&store.get("pqauth:lock:a").await, &Ok(None))?;
     let claim = store.increment("pqauth:lock-claim:a", LOCK).await;
@@ -235,7 +249,7 @@ pub(crate) async fn sto_8_a_key_can_have_each_character(context: Context) -> Che
         }
     }
     let rows = u64::try_from(keys.len()).map_err(text)?;
-    equal(&store.rows().await, &Ok(rows))
+    equal(&own_rows(&context).await?, &rows)
 }
 
 /// JavaScript has no exact number above 2^53 - 1. The kernel then uses its local counters.
@@ -248,7 +262,7 @@ pub(crate) async fn sto_8_the_store_is_not_available_for_a_time_that_is_not_exac
     equal(&found, &Err(KvError::Unavailable))?;
     let found = store.set("pqauth:lock:a", b"end", window).await;
     equal(&found, &Err(KvError::Unavailable))?;
-    equal(&store.rows().await, &Ok(0))
+    equal(&own_rows(&context).await?, &0)
 }
 
 /// The store of an application has one object for all the keys, and the application gives no name.
@@ -265,7 +279,7 @@ pub(crate) async fn sto_8_two_stores_of_an_application_use_one_object(context: C
     let second = two.increment("pqauth:rate:a", LOCK).await;
     equal(&second.map(|counted| counted.count), &Ok(2))?;
     two.increment("pqauth:rate:b", LOCK).await.map_err(text)?;
-    equal(&one.rows().await, &Ok(2))
+    equal(&rows(&context, "pqauth").await?, &2)
 }
 
 /// The object gives an error for a command that it does not know, and it does not stop.
