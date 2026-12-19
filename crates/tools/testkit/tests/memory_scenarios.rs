@@ -9,10 +9,13 @@ use pqauth_testkit::MemoryStore;
 
 /// Runs a scenario on a new store. The store in memory never waits, but a scenario
 /// yields while it waits for the spawned tasks. Thus the harness polls again.
+/// Then the harness makes a snapshot of the rows (API-6).
 fn harness<F: Future<Output = ()>>(case: impl FnOnce(MemoryStore) -> F) {
-    let mut future = pin!(case(MemoryStore::new()));
+    let store = MemoryStore::new();
+    let mut future = pin!(case(store.clone()));
     let mut cx = Context::from_waker(Waker::noop());
     while future.as_mut().poll(&mut cx) == Poll::Pending {}
+    let _ = store.snapshot();
 }
 
 pqauth_testkit::credential_scenarios! { harness;

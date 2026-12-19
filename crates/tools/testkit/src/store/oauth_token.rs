@@ -9,6 +9,7 @@ use pqauth_oauth_provider::store::{
 };
 use pqauth_types::{ChallengeId, OAuthClientId, OAuthGrantId, OAuthResourceId, Timestamp, UserId};
 
+use super::snapshot::Builder;
 use super::{State, live, open};
 
 /// A row of `pqauth_oauth_refresh_tokens`.
@@ -39,6 +40,19 @@ pub(super) struct Rows {
 }
 
 impl Rows {
+    /// Adds the grants and the tokens to a snapshot (API-6).
+    #[deny(unused_variables)]
+    pub(super) fn snapshot(&self, out: &mut Builder) {
+        let Self {
+            grants,
+            refresh,
+            access,
+        } = self;
+        out.table("oauth_grants", grants);
+        out.table("oauth_refresh_tokens", refresh);
+        out.table("oauth_access_tokens", access);
+    }
+
     /// Deletes the tokens that have no grant, as `ON DELETE CASCADE` does (STO-14).
     fn cascade(&mut self) {
         let grants = &self.grants;

@@ -6,8 +6,13 @@ use core::future::Future;
 use pqauth_testkit::{MemoryStore, now_or_never};
 
 /// Runs a case on a new store. Each future of the store in memory is ready at once.
+///
+/// Then the harness makes a snapshot of the rows of the case. The snapshot panics if the `Debug`
+/// form of a table hides a value that the snapshot does not show (API-6).
 fn harness<F: Future<Output = ()>>(case: impl FnOnce(MemoryStore) -> F) {
-    now_or_never(case(MemoryStore::new())).expect("the store in memory does not wait");
+    let store = MemoryStore::new();
+    now_or_never(case(store.clone())).expect("the store in memory does not wait");
+    let _ = store.snapshot();
 }
 
 pqauth_testkit::store_conformance! { harness;
