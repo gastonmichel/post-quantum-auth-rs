@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Clears the soft delete of an organization (STO-19). The list then examines the count of the\n-- owners (ORG-4).\n-- This statement reads a deleted organization. Thus it is in the list of exceptions.\n-- Parameters: ? the organization.\nUPDATE pqauth_principals SET deleted_at = NULL\nWHERE id = ? AND kind = 'organization' AND deleted_at IS NOT NULL\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "bf8a37d97f52d9456b5dc1437b99a687a0d26358b48537c7a84121d56074b30a"
+}

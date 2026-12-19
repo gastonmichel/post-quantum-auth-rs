@@ -1,24 +1,32 @@
-//! `OrganizationStore` on SQLite (ORG-1, ORG-2, ORG-4, STO-3, STO-15).
+//! The lists of `OrganizationStore` for SQLite and D1 (ORG-1, ORG-2, ORG-4, STO-3, STO-15,
+//! STO-18).
 //!
-//! Each batch has the write lock of the database from its start (`BEGIN IMMEDIATE`). Thus no
-//! different change can come between the compare of the roles and the write (ORG-4).
+//! The feature examines the rules of the roles, and then it calls the store. The first guards of a
+//! list compare the roles that the feature read (ORG-4). Thus no different change can come between
+//! the read and the write.
+//!
+//! The macro [`organization_store!`](crate::organization_store) makes the implementation of the
+//! trait for a store that runs lists.
 
-use pqauth_core::ports::BoxFuture;
+use core::fmt::Write as _;
+
 use pqauth_core::store::StoreError;
 use pqauth_core::user::{TableRows, User};
+#[doc(hidden)]
+pub use pqauth_organizations::store as types;
 use pqauth_organizations::store::{
     Authority, Created, MemberPosition, MemberUpdate, Membership, OWNER, OrganizationChanges,
-    OrganizationStore, StoredMember, StoredOrganization, Written,
+    StoredMember, StoredOrganization, Written,
 };
 use pqauth_types::{Email, OrganizationId, SessionId, Timestamp, UserId};
-use sqlx::{Sqlite, SqliteConnection, Transaction};
 
-use crate::convert::{flag, id, optional_timestamp, text, timestamp};
-use crate::error::store_error;
-use crate::store::SqliteStore;
+use crate::convert::{flag, id, optional_micros, optional_timestamp, text, timestamp};
+use crate::list::{List, ListStore, changes_one, row, statement, write};
+#[cfg(feature = "api-keys")]
+use crate::purge_plan::ApiKeyCounts;
 
-/// The columns of the statements that give an organization. Each row has one role.
-struct OrganizationRow {
+// The columns of the statements that give an organization. Each row has one role.
+row! { OrganizationRow {
     id: String,
     name: String,
     slug: String,
@@ -26,16 +34,34 @@ struct OrganizationRow {
     created_at: i64,
     updated_at: i64,
     role: Option<String>,
-}
-
-/// The columns of the statements that give a member. Each row has one role.
-struct MemberRow {
+} }
+// The columns of the statements that give a member. Each row has one role.
+row! { MemberRow {
     id: String,
     name: Option<String>,
     email: Option<String>,
     created_at: i64,
     role: Option<String>,
-}
+} }
+row! { OwnerRow {
+    id: String,
+    name: Option<String>,
+    email: Option<String>,
+    email_verified_at: Option<i64>,
+} }
+row! { ExistsRow { exists: i64 } }
+row! { ActiveRow { active: i64 } }
+row! { MembersRow { members: i64 } }
+row! { IdRow { id: String } }
+row! { PreferenceRow { organization_id: String } }
+row! { PurgeRow {
+    organizations: i64,
+    memberships: i64,
+    membership_roles: i64,
+    session_organizations: i64,
+    invitations: i64,
+    invitation_roles: i64,
+} }
 
 /// Gives each organization of `rows` with its roles. The rows of one organization are together.
 fn memberships(rows: Vec<OrganizationRow>) -> Result<Vec<Membership>, StoreError> {
@@ -79,546 +105,679 @@ fn members(rows: Vec<MemberRow>) -> Result<Vec<StoredMember>, StoreError> {
     Ok(found)
 }
 
-/// Gives `true` if the organization is active and each user of `expected` is a member with
-/// exactly the roles that the feature examined (ORG-4).
-pub(crate) async fn has_roles(
-    transaction: &mut SqliteConnection,
-    organization: OrganizationId,
-    expected: &[(UserId, &[String])],
-) -> Result<bool, StoreError> {
-    for (user, roles) in expected {
-        let rows = sqlx::query_file_scalar!(
-            "sql/organizations/member_roles.sql",
-            text(organization),
-            text(user)
-        )
-        .fetch_all(&mut *transaction)
-        .await
-        .map_err(|e| store_error(&e))?;
-        // A user who is not a member has no row.
-        if rows.is_empty() || !rows.iter().flatten().eq(*roles) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// Adds one owner to the count of an organization (ORG-4).
-pub(crate) async fn add_one_owner(
-    transaction: &mut SqliteConnection,
-    organization: &str,
-) -> Result<(), StoreError> {
-    sqlx::query_file!("sql/organizations/owner_count_increase.sql", organization)
-        .execute(transaction)
-        .await
-        .map_err(|e| store_error(&e))?;
-    Ok(())
-}
-
-pub(crate) async fn insert_roles(
-    transaction: &mut SqliteConnection,
+/// Adds the guard that `user` is a member of the active organization with exactly the roles that
+/// the feature examined (ORG-4).
+pub(crate) fn compare_roles<T>(
+    list: &mut List<T>,
     organization: OrganizationId,
     user: UserId,
     roles: &[String],
-) -> Result<(), StoreError> {
+    otherwise: Result<T, StoreError>,
+) {
+    // The form of the roles in member_has_roles.sql.
+    let mut expected = String::new();
+    for (index, role) in roles.iter().enumerate() {
+        if index > 0 {
+            expected.push(',');
+        }
+        for byte in role.bytes() {
+            // A write to a text gives no error.
+            let _ = write!(expected, "{byte:02X}");
+        }
+    }
+    list.must_exist(
+        statement!(
+            "sql/organizations/member_has_roles.sql" => exists,
+            text(organization),
+            text(user),
+            expected.as_str()
+        ),
+        otherwise,
+    );
+}
+
+/// Adds one owner to the count of an organization (ORG-4).
+pub(crate) fn add_one_owner<T>(list: &mut List<T>, organization: OrganizationId) {
+    list.write(statement!(
+        "sql/organizations/owner_count_increase.sql",
+        text(organization)
+    ));
+}
+
+/// Writes the roles of a member (STO-11).
+pub(crate) fn insert_roles<T>(
+    list: &mut List<T>,
+    organization: OrganizationId,
+    user: UserId,
+    roles: &[String],
+) {
     for role in roles {
-        sqlx::query_file!(
+        list.write(statement!(
             "sql/organizations/member_role_create.sql",
             text(organization),
             text(user),
-            role
-        )
-        .execute(&mut *transaction)
+            role.as_str()
+        ));
+    }
+}
+
+pub async fn create_organization(
+    store: &impl ListStore,
+    organization: &StoredOrganization,
+    owner: UserId,
+    max_owned: u32,
+) -> Result<Created, StoreError> {
+    // The guards of the user, of the count and of the slug, with the principal, the organization
+    // and its first owner (ORG-4).
+    let at = organization.created_at.unix_micros();
+    let mut list = List::default();
+    list.must_exist(
+        statement!("sql/organizations/owner_find.sql" => exists, text(owner)),
+        Err(StoreError::Deleted),
+    );
+    list.must_exist(
+        statement!(
+            "sql/organizations/owned_below_maximum.sql" => exists,
+            text(owner),
+            i64::from(max_owned)
+        ),
+        Ok(Created::MaximumOwned),
+    );
+    list.write(statement!(
+        "sql/organizations/principal_create.sql",
+        text(organization.id),
+        at
+    ));
+    list.write_one(
+        statement!(
+            "sql/organizations/organization_create.sql",
+            text(organization.id),
+            organization.name.as_str(),
+            organization.slug.as_str(),
+            organization.logo_url.as_deref(),
+            at,
+            at,
+        ),
+        Ok(Created::SlugTaken),
+    );
+    list.write(statement!(
+        "sql/organizations/member_create.sql",
+        text(organization.id),
+        text(owner),
+        at
+    ));
+    insert_roles(&mut list, organization.id, owner, &[OWNER.to_owned()]);
+    list.run(store, |_| Ok(Created::Done)).await
+}
+
+pub async fn slug_exists(store: &impl ListStore, slug: &str) -> Result<bool, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(statement!("sql/organizations/slug_exists.sql" => ExistsRow, slug));
+    list.run(store, |mut results| {
+        flag(results.first(&rows)?.ok_or(StoreError::InvalidRow)?.exists)
+    })
+    .await
+}
+
+pub async fn list_organizations(
+    store: &impl ListStore,
+    user: UserId,
+    after: Option<OrganizationId>,
+    limit: u32,
+) -> Result<Vec<Membership>, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(statement!(
+        "sql/organizations/organizations_list.sql" => OrganizationRow,
+        text(user),
+        after.map_or_else(String::new, text),
+        i64::from(limit),
+    ));
+    list.run(store, |mut results| memberships(results.all(&rows)?))
         .await
-        .map_err(|e| store_error(&e))?;
-    }
-    Ok(())
 }
 
-pub(crate) async fn commit(transaction: Transaction<'static, Sqlite>) -> Result<(), StoreError> {
-    transaction.commit().await.map_err(|e| store_error(&e))
+pub async fn find_membership(
+    store: &impl ListStore,
+    organization: OrganizationId,
+    user: UserId,
+) -> Result<Option<Membership>, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(statement!(
+        "sql/organizations/membership_find.sql" => OrganizationRow,
+        text(organization),
+        text(user),
+    ));
+    list.run(store, |mut results| {
+        Ok(memberships(results.all(&rows)?)?.pop())
+    })
+    .await
 }
 
-impl OrganizationStore for SqliteStore {
-    fn create_organization<'a>(
-        &'a self,
-        organization: &'a StoredOrganization,
-        owner: UserId,
-        max_owned: u32,
-    ) -> BoxFuture<'a, Result<Created, StoreError>> {
-        Box::pin(async move {
-            // One batch: the check of the user, the count, the principal, the organization, and
-            // its first owner (ORG-4, STO-3). An early return drops the transaction.
-            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-            let found = sqlx::query_file_scalar!("sql/organizations/owner_find.sql", text(owner))
-                .fetch_optional(&mut *transaction)
-                .await
-                .map_err(|e| store_error(&e))?;
-            if found.is_none() {
-                return Err(StoreError::Deleted);
-            }
-            let organizations =
-                sqlx::query_file_scalar!("sql/organizations/owned_count.sql", text(owner))
-                    .fetch_one(&mut *transaction)
-                    .await
-                    .map_err(|e| store_error(&e))?;
-            if organizations >= i64::from(max_owned) {
-                return Ok(Created::MaximumOwned);
-            }
-            let id = text(organization.id);
-            let at = organization.created_at.unix_micros();
-            sqlx::query_file!("sql/organizations/principal_create.sql", id, at)
-                .execute(&mut *transaction)
-                .await
-                .map_err(|e| store_error(&e))?;
-            let written = sqlx::query_file!(
-                "sql/organizations/organization_create.sql",
-                id,
-                organization.name,
-                organization.slug,
-                organization.logo_url.as_deref(),
-                at,
-                at,
-            )
-            .execute(&mut *transaction)
-            .await
-            .map_err(|e| store_error(&e))?;
-            if written.rows_affected() != 1 {
-                return Ok(Created::SlugTaken);
-            }
-            sqlx::query_file!("sql/organizations/member_create.sql", id, text(owner), at)
-                .execute(&mut *transaction)
-                .await
-                .map_err(|e| store_error(&e))?;
-            insert_roles(
-                &mut transaction,
-                organization.id,
-                owner,
-                &[OWNER.to_owned()],
-            )
-            .await?;
-            commit(transaction).await?;
-            Ok(Created::Done)
-        })
-    }
+pub async fn list_members(
+    store: &impl ListStore,
+    organization: OrganizationId,
+    after: Option<MemberPosition>,
+    limit: u32,
+) -> Result<Vec<StoredMember>, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(statement!(
+        "sql/organizations/members_list.sql" => MemberRow,
+        text(organization),
+        optional_micros(after.map(|after| after.created_at)),
+        after.map_or_else(String::new, |after| text(after.user_id)),
+        i64::from(limit),
+    ));
+    list.run(store, |mut results| members(results.all(&rows)?))
+        .await
+}
 
-    fn slug_exists<'a>(&'a self, slug: &'a str) -> BoxFuture<'a, Result<bool, StoreError>> {
-        Box::pin(async move {
-            let exists = sqlx::query_file_scalar!("sql/organizations/slug_exists.sql", slug)
-                .fetch_one(&self.pool)
-                .await
-                .map_err(|e| store_error(&e))?;
-            flag(exists)
-        })
-    }
+pub async fn count_members(
+    store: &impl ListStore,
+    organization: OrganizationId,
+) -> Result<u64, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(statement!(
+        "sql/organizations/members_count.sql" => MembersRow,
+        text(organization)
+    ));
+    list.run(store, |mut results| {
+        let row = results.first(&rows)?.ok_or(StoreError::InvalidRow)?;
+        u64::try_from(row.members).map_err(|_| StoreError::InvalidRow)
+    })
+    .await
+}
 
-    fn list_organizations(
-        &self,
-        user: UserId,
-        after: Option<OrganizationId>,
-        limit: u32,
-    ) -> BoxFuture<'_, Result<Vec<Membership>, StoreError>> {
-        Box::pin(async move {
-            let rows = sqlx::query_file_as!(
-                OrganizationRow,
-                "sql/organizations/organizations_list.sql",
-                text(user),
-                after.map_or_else(String::new, text),
-                i64::from(limit),
-            )
-            .fetch_all(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            memberships(rows)
-        })
-    }
+pub async fn find_member(
+    store: &impl ListStore,
+    organization: OrganizationId,
+    user: UserId,
+) -> Result<Option<StoredMember>, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(statement!(
+        "sql/organizations/member_find.sql" => MemberRow,
+        text(organization),
+        text(user),
+    ));
+    list.run(store, |mut results| Ok(members(results.all(&rows)?)?.pop()))
+        .await
+}
 
-    fn find_membership(
-        &self,
-        organization: OrganizationId,
-        user: UserId,
-    ) -> BoxFuture<'_, Result<Option<Membership>, StoreError>> {
-        Box::pin(async move {
-            let rows = sqlx::query_file_as!(
-                OrganizationRow,
-                "sql/organizations/membership_find.sql",
+pub async fn list_owners(
+    store: &impl ListStore,
+    organization: OrganizationId,
+) -> Result<Vec<User>, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(statement!(
+        "sql/organizations/owners_list.sql" => OwnerRow,
+        text(organization)
+    ));
+    list.run(store, |mut results| {
+        let rows = results.all(&rows)?.into_iter();
+        rows.map(|row| {
+            Ok(User {
+                id: id(&row.id)?,
+                email: row.email.map(Email::new),
+                email_verified_at: optional_timestamp(row.email_verified_at)?,
+                name: row.name,
+            })
+        })
+        .collect()
+    })
+    .await
+}
+
+pub async fn update_organization(
+    store: &impl ListStore,
+    organization: OrganizationId,
+    authority: Authority<'_>,
+    changes: &OrganizationChanges,
+    now: Timestamp,
+) -> Result<Written, StoreError> {
+    let Authority { caller, roles } = authority;
+    let mut list = List::default();
+    compare_roles(&mut list, organization, caller, roles, Ok(Written::Stale));
+    list.write(statement!(
+        "sql/organizations/organization_update.sql",
+        changes.name.as_deref(),
+        i64::from(changes.logo_url.is_some()),
+        changes.logo_url.as_ref().and_then(Option::as_deref),
+        now.unix_micros(),
+        text(organization),
+    ));
+    // The guard is false if a different organization has the slug (ORG-4).
+    if let Some(slug) = changes.slug.as_deref() {
+        list.write_one(
+            statement!(
+                "sql/organizations/organization_slug_update.sql",
+                slug,
                 text(organization),
-                text(user),
-            )
-            .fetch_all(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(memberships(rows)?.pop())
-        })
+                slug
+            ),
+            Ok(Written::SlugTaken),
+        );
     }
+    list.run(store, |_| Ok(Written::Done)).await
+}
 
-    fn list_members(
-        &self,
-        organization: OrganizationId,
-        after: Option<MemberPosition>,
-        limit: u32,
-    ) -> BoxFuture<'_, Result<Vec<StoredMember>, StoreError>> {
-        Box::pin(async move {
-            let rows = sqlx::query_file_as!(
-                MemberRow,
-                "sql/organizations/members_list.sql",
-                text(organization),
-                after.map_or(i64::MIN, |after| after.created_at.unix_micros()),
-                after.map_or_else(String::new, |after| text(after.user_id)),
-                i64::from(limit),
-            )
-            .fetch_all(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            members(rows)
-        })
+pub async fn update_member(
+    store: &impl ListStore,
+    update: &MemberUpdate<'_>,
+) -> Result<Written, StoreError> {
+    let MemberUpdate {
+        organization,
+        authority,
+        member,
+        roles,
+        new_roles,
+    } = *update;
+    // Compare the roles of the caller and of the member, change the count of the owners, and then
+    // write the member (ORG-4).
+    let mut list = List::default();
+    for (user, roles) in [(authority.caller, authority.roles), (member, roles)] {
+        compare_roles(&mut list, organization, user, roles, Ok(Written::Stale));
     }
-
-    fn count_members(
-        &self,
-        organization: OrganizationId,
-    ) -> BoxFuture<'_, Result<u64, StoreError>> {
-        Box::pin(async move {
-            let count =
-                sqlx::query_file_scalar!("sql/organizations/members_count.sql", text(organization))
-                    .fetch_one(&self.pool)
-                    .await
-                    .map_err(|e| store_error(&e))?;
-            u64::try_from(count).map_err(|_| StoreError::InvalidRow)
-        })
-    }
-
-    fn find_member(
-        &self,
-        organization: OrganizationId,
-        user: UserId,
-    ) -> BoxFuture<'_, Result<Option<StoredMember>, StoreError>> {
-        Box::pin(async move {
-            let rows = sqlx::query_file_as!(
-                MemberRow,
-                "sql/organizations/member_find.sql",
-                text(organization),
-                text(user),
-            )
-            .fetch_all(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(members(rows)?.pop())
-        })
-    }
-
-    fn list_owners(
-        &self,
-        organization: OrganizationId,
-    ) -> BoxFuture<'_, Result<Vec<User>, StoreError>> {
-        Box::pin(async move {
-            let rows = sqlx::query_file!("sql/organizations/owners_list.sql", text(organization))
-                .fetch_all(&self.pool)
-                .await
-                .map_err(|e| store_error(&e))?;
-            rows.into_iter()
-                .map(|row| {
-                    Ok(User {
-                        id: id(&row.id)?,
-                        email: row.email.map(Email::new),
-                        email_verified_at: optional_timestamp(row.email_verified_at)?,
-                        name: row.name,
-                    })
-                })
-                .collect()
-        })
-    }
-
-    fn update_organization<'a>(
-        &'a self,
-        organization: OrganizationId,
-        authority: Authority<'a>,
-        changes: &'a OrganizationChanges,
-        now: Timestamp,
-    ) -> BoxFuture<'a, Result<Written, StoreError>> {
-        Box::pin(async move {
-            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-            let expected = [(authority.caller, authority.roles)];
-            if !has_roles(&mut transaction, organization, &expected).await? {
-                return Ok(Written::Stale);
-            }
-            let written = sqlx::query_file!(
-                "sql/organizations/organization_update.sql",
-                changes.name.as_deref(),
-                changes.slug.as_deref(),
-                changes.logo_url.is_some(),
-                changes.logo_url.as_ref().and_then(Option::as_deref),
-                now.unix_micros(),
-                text(organization),
-            )
-            .execute(&mut *transaction)
-            .await;
-            match written {
-                // The slug is the only unique value that the statement writes.
-                Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
-                    return Ok(Written::SlugTaken);
-                }
-                written => written.map_err(|e| store_error(&e))?,
-            };
-            commit(transaction).await?;
-            Ok(Written::Done)
-        })
-    }
-
-    fn update_member<'a>(
-        &'a self,
-        update: &'a MemberUpdate<'a>,
-    ) -> BoxFuture<'a, Result<Written, StoreError>> {
-        Box::pin(async move {
-            // One batch: the compare of the roles, the count of the owners, and then
-            // the member (ORG-4, STO-3). An early return drops the transaction.
-            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-            let expected = [
-                (update.authority.caller, update.authority.roles),
-                (update.member, update.roles),
-            ];
-            if !has_roles(&mut transaction, update.organization, &expected).await? {
-                return Ok(Written::Stale);
-            }
-            let organization = text(update.organization);
-            let member = text(update.member);
-            match update.owner_change() {
-                0 => {}
-                1.. => {
-                    add_one_owner(&mut transaction, &organization).await?;
-                }
-                ..0 => {
-                    let decreased = sqlx::query_file!(
-                        "sql/organizations/owner_count_decrease.sql",
-                        organization
-                    )
-                    .execute(&mut *transaction)
-                    .await
-                    .map_err(|e| store_error(&e))?;
-                    if decreased.rows_affected() != 1 {
-                        return Ok(Written::LastOwner);
-                    }
-                }
-            }
-            if let Some(roles) = update.new_roles {
-                sqlx::query_file!(
-                    "sql/organizations/member_roles_delete.sql",
-                    organization,
-                    member
-                )
-                .execute(&mut *transaction)
-                .await
-                .map_err(|e| store_error(&e))?;
-                insert_roles(&mut transaction, update.organization, update.member, roles).await?;
-            } else {
-                sqlx::query_file!("sql/organizations/member_delete.sql", organization, member)
-                    .execute(&mut *transaction)
-                    .await
-                    .map_err(|e| store_error(&e))?;
-            }
-            commit(transaction).await?;
-            Ok(Written::Done)
-        })
-    }
-
-    fn delete_organization<'a>(
-        &'a self,
-        organization: OrganizationId,
-        authority: Option<Authority<'a>>,
-        now: Timestamp,
-    ) -> BoxFuture<'a, Result<Written, StoreError>> {
-        Box::pin(async move {
-            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-            let expected: Vec<_> = authority.iter().map(|by| (by.caller, by.roles)).collect();
-            if !has_roles(&mut transaction, organization, &expected).await? {
-                return Ok(Written::Stale);
-            }
-            let deleted = sqlx::query_file!(
-                "sql/organizations/organization_delete.sql",
-                now.unix_micros(),
-                text(organization),
-            )
-            .execute(&mut *transaction)
-            .await
-            .map_err(|e| store_error(&e))?;
-            // An unknown and a deleted organization (STO-19).
-            if deleted.rows_affected() != 1 {
-                return Ok(Written::Stale);
-            }
-            commit(transaction).await?;
-            Ok(Written::Done)
-        })
-    }
-
-    fn restore_organization(
-        &self,
-        organization: OrganizationId,
-    ) -> BoxFuture<'_, Result<bool, StoreError>> {
-        Box::pin(async move {
-            // One batch: the principal, then the count of the owners (ORG-4, STO-3).
-            let organization = text(organization);
-            let mut transaction = self.begin().await.map_err(|e| store_error(&e))?;
-            let restored =
-                sqlx::query_file!("sql/organizations/organization_restore.sql", organization)
-                    .execute(&mut *transaction)
-                    .await
-                    .map_err(|e| store_error(&e))?;
-            if restored.rows_affected() != 1 {
-                return Ok(false);
-            }
-            let owners =
-                sqlx::query_file_scalar!("sql/organizations/owner_count_find.sql", organization)
-                    .fetch_optional(&mut *transaction)
-                    .await
-                    .map_err(|e| store_error(&e))?;
-            if owners.is_none_or(|owners| owners < 1) {
-                return Err(StoreError::LastOwner);
-            }
-            commit(transaction).await?;
-            Ok(true)
-        })
-    }
-
-    fn organization_is_active(
-        &self,
-        organization: OrganizationId,
-    ) -> BoxFuture<'_, Result<bool, StoreError>> {
-        Box::pin(async move {
-            let active = sqlx::query_file_scalar!(
-                "sql/organizations/organization_is_active.sql",
+    // The change of the count comes from the input, and the guards compared the input.
+    match update.owner_change() {
+        0 => {}
+        1.. => add_one_owner(&mut list, organization),
+        ..0 => list.write_one(
+            statement!(
+                "sql/organizations/owner_count_decrease.sql",
                 text(organization)
-            )
-            .fetch_one(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            flag(active)
-        })
+            ),
+            Ok(Written::LastOwner),
+        ),
     }
+    if let Some(roles) = new_roles {
+        list.write(statement!(
+            "sql/organizations/member_roles_delete.sql",
+            text(organization),
+            text(member)
+        ));
+        insert_roles(&mut list, organization, member, roles);
+    } else {
+        list.write(statement!(
+            "sql/organizations/member_delete.sql",
+            text(organization),
+            text(member)
+        ));
+    }
+    list.run(store, |_| Ok(Written::Done)).await
+}
 
-    fn count_organization_purge(
-        &self,
-        organization: OrganizationId,
-    ) -> BoxFuture<'_, Result<Option<Vec<TableRows>>, StoreError>> {
-        Box::pin(async move {
-            let found = sqlx::query_file!(
-                "sql/organizations/organization_count_purge.sql",
-                text(organization)
-            )
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            let Some(row) = found else {
-                return Ok(None);
-            };
+pub async fn delete_organization(
+    store: &impl ListStore,
+    organization: OrganizationId,
+    authority: Option<Authority<'_>>,
+    now: Timestamp,
+) -> Result<Written, StoreError> {
+    let mut list = List::default();
+    if let Some(Authority { caller, roles }) = authority {
+        compare_roles(&mut list, organization, caller, roles, Ok(Written::Stale));
+    }
+    // The guard is false for an unknown and for a deleted organization (STO-19).
+    list.write_one(
+        statement!(
+            "sql/organizations/organization_delete.sql",
+            now.unix_micros(),
+            text(organization),
+        ),
+        Ok(Written::Stale),
+    );
+    list.run(store, |_| Ok(Written::Done)).await
+}
+
+pub async fn restore_organization(
+    store: &impl ListStore,
+    organization: OrganizationId,
+) -> Result<bool, StoreError> {
+    // The principal, then the guard of the owners (ORG-4).
+    let mut list = List::default();
+    list.write_one(
+        statement!(
+            "sql/organizations/organization_restore.sql",
+            text(organization)
+        ),
+        Ok(false),
+    );
+    list.must_exist(
+        statement!(
+            "sql/organizations/organization_has_owner.sql" => exists,
+            text(organization)
+        ),
+        Err(StoreError::LastOwner),
+    );
+    list.run(store, |_| Ok(true)).await
+}
+
+pub async fn organization_is_active(
+    store: &impl ListStore,
+    organization: OrganizationId,
+) -> Result<bool, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(statement!(
+        "sql/organizations/organization_is_active.sql" => ActiveRow,
+        text(organization)
+    ));
+    list.run(store, |mut results| {
+        flag(results.first(&rows)?.ok_or(StoreError::InvalidRow)?.active)
+    })
+    .await
+}
+
+pub async fn count_organization_purge(
+    store: &impl ListStore,
+    organization: OrganizationId,
+) -> Result<Option<Vec<TableRows>>, StoreError> {
+    let mut list = List::default();
+    let counts = list.read(statement!(
+        "sql/organizations/organization_count_purge.sql" => PurgeRow,
+        text(organization)
+    ));
+    #[cfg(feature = "api-keys")]
+    let api_keys = ApiKeyCounts::read(&mut list, organization.into());
+    list.run(store, |mut results| {
+        let Some(row) = results.first(&counts)? else {
+            return Ok(None);
+        };
+        #[cfg(feature = "api-keys")]
+        let (api_keys, api_key_scopes) = api_keys.counts(&mut results)?;
+        let rows = [
+            ("pqauth_principals", 1),
+            ("pqauth_organizations", row.organizations),
+            ("pqauth_memberships", row.memberships),
+            ("pqauth_membership_roles", row.membership_roles),
+            ("pqauth_session_organizations", row.session_organizations),
+            ("pqauth_invitations", row.invitations),
+            ("pqauth_invitation_roles", row.invitation_roles),
             #[cfg(feature = "api-keys")]
-            let (api_keys, api_key_scopes) =
-                crate::purge_plan::count_api_keys(self, organization.into()).await?;
-            let rows = [
-                ("pqauth_principals", 1),
-                ("pqauth_organizations", row.organizations),
-                ("pqauth_memberships", row.memberships),
-                ("pqauth_membership_roles", row.membership_roles),
-                ("pqauth_session_organizations", row.session_organizations),
-                ("pqauth_invitations", row.invitations),
-                ("pqauth_invitation_roles", row.invitation_roles),
-                #[cfg(feature = "api-keys")]
-                ("pqauth_api_keys", api_keys),
-                #[cfg(feature = "api-keys")]
-                ("pqauth_api_key_scopes", api_key_scopes),
-            ];
-            let rows = rows.into_iter().map(|(table, rows)| {
-                let rows = u64::try_from(rows).map_err(|_| StoreError::InvalidRow)?;
-                Ok(TableRows { table, rows })
-            });
-            rows.collect::<Result<_, _>>().map(Some)
-        })
-    }
-
-    fn purge_organization(
-        &self,
-        organization: OrganizationId,
-        deleted_before: Option<Timestamp>,
-    ) -> BoxFuture<'_, Result<bool, StoreError>> {
-        Box::pin(async move {
-            let result = sqlx::query_file!(
-                "sql/organizations/organization_purge.sql",
-                text(organization),
-                deleted_before.map_or(i64::MAX, Timestamp::unix_micros),
-            )
-            .execute(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(result.rows_affected() == 1)
-        })
-    }
-
-    fn list_deleted_organizations(
-        &self,
-        before: Timestamp,
-        after: Option<OrganizationId>,
-        limit: u32,
-    ) -> BoxFuture<'_, Result<Vec<OrganizationId>, StoreError>> {
-        Box::pin(async move {
-            let rows = sqlx::query_file_scalar!(
-                "sql/organizations/organizations_list_deleted.sql",
-                before.unix_micros(),
-                after.map_or_else(String::new, text),
-                i64::from(limit),
-            )
-            .fetch_all(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            rows.iter().map(|row| id(row)).collect()
-        })
-    }
-
-    fn set_session_organization(
-        &self,
-        session: SessionId,
-        organization: OrganizationId,
-    ) -> BoxFuture<'_, Result<bool, StoreError>> {
-        Box::pin(async move {
-            let result = sqlx::query_file!(
-                "sql/organizations/session_organization_set.sql",
-                text(session),
-                text(organization),
-            )
-            .execute(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(result.rows_affected() == 1)
-        })
-    }
-
-    fn clear_session_organization(
-        &self,
-        session: SessionId,
-    ) -> BoxFuture<'_, Result<(), StoreError>> {
-        Box::pin(async move {
-            sqlx::query_file!(
-                "sql/organizations/session_organization_clear.sql",
-                text(session)
-            )
-            .execute(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            Ok(())
-        })
-    }
-
-    fn find_session_organization(
-        &self,
-        session: SessionId,
-    ) -> BoxFuture<'_, Result<Option<OrganizationId>, StoreError>> {
-        Box::pin(async move {
-            let found = sqlx::query_file_scalar!(
-                "sql/organizations/session_organization_find.sql",
-                text(session)
-            )
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|e| store_error(&e))?;
-            found.as_deref().map(id).transpose()
-        })
-    }
+            ("pqauth_api_keys", api_keys),
+            #[cfg(feature = "api-keys")]
+            ("pqauth_api_key_scopes", api_key_scopes),
+        ];
+        let rows = rows.into_iter().map(|(table, rows)| {
+            let rows = u64::try_from(rows).map_err(|_| StoreError::InvalidRow)?;
+            Ok(TableRows { table, rows })
+        });
+        rows.collect::<Result<_, _>>().map(Some)
+    })
+    .await
 }
+
+pub async fn purge_organization(
+    store: &impl ListStore,
+    organization: OrganizationId,
+    deleted_before: Option<Timestamp>,
+) -> Result<bool, StoreError> {
+    let purge = statement!(
+        "sql/organizations/organization_purge.sql",
+        text(organization),
+        optional_micros(deleted_before),
+    );
+    changes_one(store, purge).await
+}
+
+pub async fn list_deleted_organizations(
+    store: &impl ListStore,
+    before: Timestamp,
+    after: Option<OrganizationId>,
+    limit: u32,
+) -> Result<Vec<OrganizationId>, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(statement!(
+        "sql/organizations/organizations_list_deleted.sql" => IdRow,
+        before.unix_micros(),
+        after.map_or_else(String::new, text),
+        i64::from(limit),
+    ));
+    list.run(store, |mut results| {
+        results.all(&rows)?.iter().map(|row| id(&row.id)).collect()
+    })
+    .await
+}
+
+pub async fn set_session_organization(
+    store: &impl ListStore,
+    session: SessionId,
+    organization: OrganizationId,
+) -> Result<bool, StoreError> {
+    let set = statement!(
+        "sql/organizations/session_organization_set.sql",
+        text(session),
+        text(organization),
+    );
+    changes_one(store, set).await
+}
+
+pub async fn clear_session_organization(
+    store: &impl ListStore,
+    session: SessionId,
+) -> Result<(), StoreError> {
+    let clear = statement!(
+        "sql/organizations/session_organization_clear.sql",
+        text(session)
+    );
+    write(store, clear).await
+}
+
+pub async fn find_session_organization(
+    store: &impl ListStore,
+    session: SessionId,
+) -> Result<Option<OrganizationId>, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(statement!(
+        "sql/organizations/session_organization_find.sql" => PreferenceRow,
+        text(session)
+    ));
+    list.run(store, |mut results| {
+        let row = results.first(&rows)?;
+        row.map(|row| id(&row.organization_id)).transpose()
+    })
+    .await
+}
+
+/// Implements `OrganizationStore` for a store that implements
+/// [`ListStore`](crate::list::ListStore) (STO-2, STO-18).
+#[doc(hidden)]
+#[macro_export]
+macro_rules! organization_store {
+    ($store:ty) => {
+        const _: () = {
+            use $crate::organizations as lists;
+            use $crate::organizations::reexport::{
+                BoxFuture, OrganizationId, SessionId, StoreError, TableRows, Timestamp, User,
+                UserId,
+            };
+            use $crate::organizations::types::{
+                Authority, Created, MemberPosition, MemberUpdate, Membership, OrganizationChanges,
+                OrganizationStore, StoredMember, StoredOrganization, Written,
+            };
+
+            impl OrganizationStore for $store {
+                fn create_organization<'a>(
+                    &'a self,
+                    organization: &'a StoredOrganization,
+                    owner: UserId,
+                    max_owned: u32,
+                ) -> BoxFuture<'a, Result<Created, StoreError>> {
+                    Box::pin(lists::create_organization(
+                        self,
+                        organization,
+                        owner,
+                        max_owned,
+                    ))
+                }
+
+                fn slug_exists<'a>(
+                    &'a self,
+                    slug: &'a str,
+                ) -> BoxFuture<'a, Result<bool, StoreError>> {
+                    Box::pin(lists::slug_exists(self, slug))
+                }
+
+                fn list_organizations(
+                    &self,
+                    user: UserId,
+                    after: Option<OrganizationId>,
+                    limit: u32,
+                ) -> BoxFuture<'_, Result<Vec<Membership>, StoreError>> {
+                    Box::pin(lists::list_organizations(self, user, after, limit))
+                }
+
+                fn find_membership(
+                    &self,
+                    organization: OrganizationId,
+                    user: UserId,
+                ) -> BoxFuture<'_, Result<Option<Membership>, StoreError>> {
+                    Box::pin(lists::find_membership(self, organization, user))
+                }
+
+                fn list_members(
+                    &self,
+                    organization: OrganizationId,
+                    after: Option<MemberPosition>,
+                    limit: u32,
+                ) -> BoxFuture<'_, Result<Vec<StoredMember>, StoreError>> {
+                    Box::pin(lists::list_members(self, organization, after, limit))
+                }
+
+                fn count_members(
+                    &self,
+                    organization: OrganizationId,
+                ) -> BoxFuture<'_, Result<u64, StoreError>> {
+                    Box::pin(lists::count_members(self, organization))
+                }
+
+                fn find_member(
+                    &self,
+                    organization: OrganizationId,
+                    user: UserId,
+                ) -> BoxFuture<'_, Result<Option<StoredMember>, StoreError>> {
+                    Box::pin(lists::find_member(self, organization, user))
+                }
+
+                fn list_owners(
+                    &self,
+                    organization: OrganizationId,
+                ) -> BoxFuture<'_, Result<Vec<User>, StoreError>> {
+                    Box::pin(lists::list_owners(self, organization))
+                }
+
+                fn update_organization<'a>(
+                    &'a self,
+                    organization: OrganizationId,
+                    authority: Authority<'a>,
+                    changes: &'a OrganizationChanges,
+                    now: Timestamp,
+                ) -> BoxFuture<'a, Result<Written, StoreError>> {
+                    Box::pin(lists::update_organization(
+                        self,
+                        organization,
+                        authority,
+                        changes,
+                        now,
+                    ))
+                }
+
+                fn update_member<'a>(
+                    &'a self,
+                    update: &'a MemberUpdate<'a>,
+                ) -> BoxFuture<'a, Result<Written, StoreError>> {
+                    Box::pin(lists::update_member(self, update))
+                }
+
+                fn delete_organization<'a>(
+                    &'a self,
+                    organization: OrganizationId,
+                    authority: Option<Authority<'a>>,
+                    now: Timestamp,
+                ) -> BoxFuture<'a, Result<Written, StoreError>> {
+                    Box::pin(lists::delete_organization(
+                        self,
+                        organization,
+                        authority,
+                        now,
+                    ))
+                }
+
+                fn restore_organization(
+                    &self,
+                    organization: OrganizationId,
+                ) -> BoxFuture<'_, Result<bool, StoreError>> {
+                    Box::pin(lists::restore_organization(self, organization))
+                }
+
+                fn organization_is_active(
+                    &self,
+                    organization: OrganizationId,
+                ) -> BoxFuture<'_, Result<bool, StoreError>> {
+                    Box::pin(lists::organization_is_active(self, organization))
+                }
+
+                fn count_organization_purge(
+                    &self,
+                    organization: OrganizationId,
+                ) -> BoxFuture<'_, Result<Option<Vec<TableRows>>, StoreError>> {
+                    Box::pin(lists::count_organization_purge(self, organization))
+                }
+
+                fn purge_organization(
+                    &self,
+                    organization: OrganizationId,
+                    deleted_before: Option<Timestamp>,
+                ) -> BoxFuture<'_, Result<bool, StoreError>> {
+                    Box::pin(lists::purge_organization(
+                        self,
+                        organization,
+                        deleted_before,
+                    ))
+                }
+
+                fn list_deleted_organizations(
+                    &self,
+                    before: Timestamp,
+                    after: Option<OrganizationId>,
+                    limit: u32,
+                ) -> BoxFuture<'_, Result<Vec<OrganizationId>, StoreError>> {
+                    Box::pin(lists::list_deleted_organizations(
+                        self, before, after, limit,
+                    ))
+                }
+
+                fn set_session_organization(
+                    &self,
+                    session: SessionId,
+                    organization: OrganizationId,
+                ) -> BoxFuture<'_, Result<bool, StoreError>> {
+                    Box::pin(lists::set_session_organization(self, session, organization))
+                }
+
+                fn clear_session_organization(
+                    &self,
+                    session: SessionId,
+                ) -> BoxFuture<'_, Result<(), StoreError>> {
+                    Box::pin(lists::clear_session_organization(self, session))
+                }
+
+                fn find_session_organization(
+                    &self,
+                    session: SessionId,
+                ) -> BoxFuture<'_, Result<Option<OrganizationId>, StoreError>> {
+                    Box::pin(lists::find_session_organization(self, session))
+                }
+            }
+        };
+    };
+}
+
+/// The types of the signatures, for the macro `organization_store!`.
+#[doc(hidden)]
+pub mod reexport {
+    pub use pqauth_core::ports::BoxFuture;
+    pub use pqauth_core::store::StoreError;
+    pub use pqauth_core::user::{TableRows, User};
+    pub use pqauth_types::{OrganizationId, SessionId, Timestamp, UserId};
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+organization_store!(crate::SqliteStore);

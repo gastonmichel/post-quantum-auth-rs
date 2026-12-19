@@ -50,6 +50,7 @@ macro_rules! cases {
     };
 }
 pub(crate) use cases;
+pub(crate) use statement;
 
 /// The columns of a row, with no check of the compiler.
 struct Raw(Columns);
@@ -118,7 +119,7 @@ impl Case {
     }
 
     /// Gives the column `name` of the first row. A fixture that fails stops the case.
-    async fn value<T: pqauth_store_sqlite::list::Column>(
+    pub(crate) async fn value<T: pqauth_store_sqlite::list::Column>(
         &self,
         statement: Statement,
         name: &str,

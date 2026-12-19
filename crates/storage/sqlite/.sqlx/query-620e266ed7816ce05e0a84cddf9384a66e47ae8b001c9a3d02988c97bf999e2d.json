@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the slug of an organization (ORG-1, ORG-4). It changes no row if a different\n-- organization has the slug, also a deleted one.\n-- Parameters: ? the slug, ? the organization, ? the slug.\nUPDATE pqauth_organizations SET slug = ?\nWHERE id = ? AND NOT EXISTS (\n    SELECT 1 FROM pqauth_organizations AS o\n    WHERE o.slug = ? AND o.id <> pqauth_organizations.id\n)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "620e266ed7816ce05e0a84cddf9384a66e47ae8b001c9a3d02988c97bf999e2d"
+}

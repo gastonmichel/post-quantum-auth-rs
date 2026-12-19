@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Gives a row if an address is not the verified address of an active member (ORG-3, STO-19). It is\n-- a guard of the list of create_invitation (STO-3).\n-- Parameters: ? the organization, ? the lowercase form of the address.\nSELECT 1 AS found\nWHERE NOT EXISTS (\n    SELECT 1 FROM pqauth_users AS u\n    JOIN pqauth_memberships AS m ON m.user_id = u.id\n    JOIN pqauth_principals AS op ON op.id = m.organization_id\n    JOIN pqauth_principals AS up ON up.id = u.id\n    WHERE m.organization_id = ? AND u.email_normalized = ?\n        AND u.email_verified_at IS NOT NULL\n        AND op.deleted_at IS NULL AND up.deleted_at IS NULL\n)\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "found",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ac9a0f78ac78fc46821e9dcb167bfb9959ec52566c98a566fb1941cb64f707a5"
+}

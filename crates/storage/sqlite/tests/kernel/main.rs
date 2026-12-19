@@ -30,6 +30,8 @@ mod oauth_client_scenarios;
 #[cfg(feature = "oauth-provider")]
 mod oauth_provider;
 #[cfg(feature = "organizations")]
+mod organization_races;
+#[cfg(feature = "organizations")]
 mod organizations;
 #[cfg(feature = "organizations")]
 mod organizations_conformance;

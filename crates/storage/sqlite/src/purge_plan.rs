@@ -275,14 +275,14 @@ pub async fn count_purge(
 
 /// The counts of the API keys of one owner: a user or an organization (AKY-3).
 #[cfg(feature = "api-keys")]
-struct ApiKeyCounts {
+pub(crate) struct ApiKeyCounts {
     keys: Rows<KeysRow>,
     scopes: Rows<ScopesRow>,
 }
 
 #[cfg(feature = "api-keys")]
 impl ApiKeyCounts {
-    fn read<T>(list: &mut List<T>, owner: PrincipalId) -> Self {
+    pub(crate) fn read<T>(list: &mut List<T>, owner: PrincipalId) -> Self {
         Self {
             keys: list
                 .read(statement!("sql/api_keys/keys_count_purge.sql" => KeysRow, text(owner))),
@@ -293,26 +293,10 @@ impl ApiKeyCounts {
     }
 
     /// Gives the rows of `pqauth_api_keys` and of `pqauth_api_key_scopes`.
-    fn counts(&self, results: &mut Results) -> Result<(i64, i64), StoreError> {
+    pub(crate) fn counts(&self, results: &mut Results) -> Result<(i64, i64), StoreError> {
         Ok((
             one(results, &self.keys)?.keys,
             one(results, &self.scopes)?.scopes,
         ))
     }
-}
-
-/// Counts the rows of the API keys that a purge of the organization `owner` removes.
-#[cfg(all(
-    feature = "api-keys",
-    feature = "organizations",
-    not(target_arch = "wasm32")
-))]
-pub(crate) async fn count_api_keys(
-    store: &impl ListStore,
-    owner: PrincipalId,
-) -> Result<(i64, i64), StoreError> {
-    let mut list = List::default();
-    let counts = ApiKeyCounts::read(&mut list, owner);
-    list.run(store, |mut results| counts.counts(&mut results))
-        .await
 }

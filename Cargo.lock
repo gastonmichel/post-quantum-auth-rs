@@ -1969,6 +1969,7 @@ dependencies = [
  "pqauth-crypto",
  "pqauth-oauth-client",
  "pqauth-oauth-provider",
+ "pqauth-organizations",
  "pqauth-passwordless",
  "pqauth-store-d1",
  "pqauth-store-sql",
