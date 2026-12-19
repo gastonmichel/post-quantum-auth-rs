@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Gives a row if the count of the open invitations of an organization is below the maximum\n-- (ORG-3). An invitation that expired does not count. It is a guard of the list of\n-- create_invitation, after the cancellation of the earlier invitation (STO-3).\n-- Parameters: ? the organization, ? the time now, ? the maximum count.\nSELECT 1 AS found\nWHERE (\n    SELECT count(*) FROM pqauth_invitations\n    WHERE organization_id = ? AND status = 'pending' AND expires_at > ?\n) < ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "found",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "766438cfd7d52dcf962c27f59e708bb1ae4910dcc63bb2cf447e47a5aeeb2ea3"
+}

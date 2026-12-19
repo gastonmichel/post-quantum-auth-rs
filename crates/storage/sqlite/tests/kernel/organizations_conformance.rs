@@ -50,7 +50,7 @@ impl OrganizationFixture for Case {
     fn owner_count(&self, organization: OrganizationId) -> BoxFuture<'_, Option<u64>> {
         Box::pin(async move {
             let count: Option<i64> =
-                sqlx::query_scalar(include_str!("../../sql/organizations/owner_count_find.sql"))
+                sqlx::query_scalar(include_str!("../sql/organization_owner_count.sql"))
                     .bind(organization.to_string())
                     .fetch_optional(&self.pool)
                     .await
@@ -99,6 +99,9 @@ pqauth_testkit::organizations_conformance! { harness;
     #[test] fn org_4_update_member_replaces_the_roles;
     #[test] fn org_4_update_member_removes_the_member;
     #[test] fn org_4_update_member_refuses_roles_that_changed_after_the_read;
+    #[test] fn org_4_update_member_compares_each_role_and_not_the_joined_names;
+    #[test] fn org_4_update_member_changes_a_member_with_no_role;
+    #[test] fn org_4_restore_organization_examines_only_its_own_owners;
     #[test] fn org_4_update_member_refuses_a_deleted_caller_member_and_organization;
     #[test] fn org_4_the_last_owner_cannot_lose_the_role_or_leave;
     #[test] fn org_4_two_demotions_at_the_same_time_leave_one_owner;

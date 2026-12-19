@@ -165,6 +165,10 @@ pqauth_store_sqlite::api_key_store!(D1Store);
 pqauth_store_sqlite::credential_store!(D1Store);
 #[cfg(feature = "oauth-client")]
 pqauth_store_sqlite::oauth_client_store!(D1Store);
+#[cfg(feature = "organizations")]
+pqauth_store_sqlite::organization_store!(D1Store);
+#[cfg(feature = "organizations")]
+pqauth_store_sqlite::invitation_store!(D1Store);
 #[cfg(feature = "passwordless")]
 pqauth_store_sqlite::passwordless_store!(D1Store);
 #[cfg(feature = "tokens")]

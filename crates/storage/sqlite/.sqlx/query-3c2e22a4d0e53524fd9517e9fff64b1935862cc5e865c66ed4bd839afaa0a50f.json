@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Gives a row if an organization has an owner who is not deleted, also for a deleted organization\n-- (ORG-4). It is a guard of the list of restore_organization, after the clear of the mark (STO-3).\n-- Parameters: ? the organization.\nSELECT 1 AS found FROM pqauth_organizations WHERE id = ? AND owner_count >= 1\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "found",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3c2e22a4d0e53524fd9517e9fff64b1935862cc5e865c66ed4bd839afaa0a50f"
+}
