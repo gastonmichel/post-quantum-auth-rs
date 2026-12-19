@@ -13,6 +13,7 @@ use pqauth_core::{Auth, ErrorCode};
 use pqauth_store_d1::D1Store;
 use pqauth_store_sqlite::list::{Columns, List, Query, Row, Statement, Value};
 use pqauth_testkit::{MemoryEventSink, MemoryKeyValue, TestPorts, fixtures};
+use pqauth_two_factor::{TwoFactor, TwoFactorConfig};
 use pqauth_types::{Email, SessionId};
 use worker::D1Database;
 
@@ -355,7 +356,7 @@ pub(crate) async fn sto_3_the_steps_run_after_a_commit_with_a_corrupt_session_ro
 ) -> Check {
     let store = given_a_corrupt_session(&context).await?;
     let (ports, sink) = (TestPorts::new(), MemoryEventSink::new());
-    let second = database(&context.env, context.index).map_err(message)?;
+    let other = || database(&context.env, context.index).map(D1Store::new);
     let clock = Arc::new(ports.clock.clone());
     let auth = Auth::builder_unchecked()
         .base_url(fixtures::BASE_URL)
@@ -367,9 +368,13 @@ pub(crate) async fn sto_3_the_steps_run_after_a_commit_with_a_corrupt_session_ro
         .mailer(ports.outbox.clone())
         .key_value(MemoryKeyValue::new(clock))
         .event_sink(sink.clone())
+        .feature(TwoFactor::new(
+            TwoFactorConfig::default(),
+            other().map_err(message)?,
+        ))
         .feature(AdminFeature::new(
             AdminConfig::default(),
-            D1Store::new(second),
+            other().map_err(message)?,
         ))
         .build()
         .map_err(|error| format!("{error:?}"))?;

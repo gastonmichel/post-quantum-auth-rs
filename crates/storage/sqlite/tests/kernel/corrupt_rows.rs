@@ -31,7 +31,7 @@ use pqauth_credentials::sign_in::SignIn;
 use pqauth_credentials::store::{CredentialStore as _, PendingEmailChange, StoredPassword};
 use pqauth_credentials::{Credentials, CredentialsConfig};
 use pqauth_crypto::password::{self, Argon2Params};
-use pqauth_crypto::token::{self, TokenKind};
+use pqauth_crypto::token::{self, TokenDigest, TokenKind};
 use pqauth_oauth_provider::store::{
     ClientAuthMethod, ConsentPolicy, Exchange, Grants, NewRefreshToken, OAuthProviderStore as _,
     Parents, StoredClient, StoredGrant, SubjectType,
@@ -245,7 +245,7 @@ impl World {
             },
             persistent: true,
             known_device: None,
-            binding_digest: self.grant_digest(91),
+            binding_digest: digest(91),
             factors: vec![FactorKind::Totp],
             identity: None,
         };
@@ -264,7 +264,7 @@ impl World {
             revoked_at: None,
         };
         let refresh = NewRefreshToken {
-            digest: self.grant_digest(92),
+            digest: digest(92),
             created_at: self.at(0),
             expires_at: self.at(86_400),
         };
@@ -283,12 +283,8 @@ impl World {
         assert!(!self.grant_is_revoked().await);
     }
 
-    fn grant_digest(&self, n: u8) -> token::TokenDigest {
-        token::TokenDigest::from_bytes([n; 32])
-    }
-
     async fn grant_is_revoked(&self) -> bool {
-        let found = self.store.find_refresh_token(&self.grant_digest(92)).await;
+        let found = self.store.find_refresh_token(&digest(92)).await;
         found.unwrap().unwrap().1.revoked_at.is_some()
     }
 
@@ -381,10 +377,14 @@ impl World {
     /// Makes sure that no step ran, and that the two sessions stay.
     async fn assert_no_step(&self) {
         assert_eq!(self.event_names(), [""; 0]);
-        assert!(self.messages().await.is_empty());
+        assert_eq!(self.messages().await.len(), 0);
         assert!(!self.grant_is_revoked().await);
         assert_eq!(self.sessions().await, 2);
     }
+}
+
+fn digest(n: u8) -> TokenDigest {
+    TokenDigest::from_bytes([n; 32])
 }
 
 /// Gives the address of a notice of these tests.
