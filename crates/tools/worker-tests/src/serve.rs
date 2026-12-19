@@ -120,6 +120,9 @@ const TESTS: &[(&str, Run)] = tests! {
         sto_3_d1_gives_a_text_that_is_not_utf_8_with_a_replacement_character,
         sto_3_delete_sessions_deletes_each_session_also_when_one_row_is_corrupt,
         sto_3_set_user_email_writes_the_address_also_when_one_session_row_is_corrupt,
+        sto_3_a_committed_list_gives_the_readable_sessions_and_the_error_of_the_row,
+        sto_3_a_false_guard_with_a_corrupt_session_row_changes_no_row,
+        sto_3_the_steps_run_after_a_commit_with_a_corrupt_session_row,
     }
     kernel_cases {
         qa_3_d1_runs_each_case_of_the_kernel_suite,

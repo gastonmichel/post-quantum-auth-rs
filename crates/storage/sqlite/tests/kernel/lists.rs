@@ -1,7 +1,7 @@
 //! The lists of statements on SQLite (STO-3, STO-18).
 
 use pqauth_core::session::SessionStore as _;
-use pqauth_core::store::StoreError;
+use pqauth_core::store::{Committed, StoreError};
 use pqauth_core::user::{User, UserStore as _};
 use pqauth_store_sqlite::SqliteStore;
 use pqauth_store_sqlite::list::{Columns, List, Query, Row, Statement, Value};
@@ -194,6 +194,43 @@ fn sto_3_a_row_that_pqauth_cannot_read_does_not_stop_a_false_guard() {
         list.must_exist(find("x"), Ok("no row"));
         assert_eq!(run_list(case.store(), list).await, Ok("no row"));
         assert!(!case.counter_exists("a").await);
+    });
+}
+
+#[test]
+fn sto_3_a_false_guard_before_a_row_that_pqauth_cannot_read_gives_its_result() {
+    harness(|case| async move {
+        let mut list = List::default();
+        list.write(insert("a"));
+        list.must_exist(find("x"), Ok("no row"));
+        list.read(not_utf8());
+        assert_eq!(run_list(case.store(), list).await, Ok("no row"));
+        assert!(!case.counter_exists("a").await);
+    });
+}
+
+#[test]
+fn sto_3_run_committed_gives_the_readable_rows_and_the_error_of_the_row() {
+    harness(|case| async move {
+        let mut list = List::default();
+        list.write(insert("a"));
+        list.read(not_utf8());
+        let found = list.run_committed(case.store(), |_| "done").await;
+        let parts = ("done", Err(StoreError::InvalidRow));
+        assert_eq!(found.map(Committed::into_parts), Ok(parts));
+        assert!(case.counter_exists("a").await);
+        // A false guard gives no error of a row, because the list is not committed.
+        let mut list = List::default();
+        list.read(not_utf8());
+        list.must_exist(find("x"), Ok("no row"));
+        let found = list.run_committed(case.store(), |_| "done").await;
+        assert_eq!(found.map(Committed::into_parts), Ok(("no row", Ok(()))));
+        // An error of the database is an error of the function.
+        let mut list = List::default();
+        list.read(not_utf8());
+        list.write(insert("a"));
+        let found = list.run_committed(case.store(), |_| "done").await;
+        assert_eq!(found, Err(StoreError::Constraint));
     });
 }
 

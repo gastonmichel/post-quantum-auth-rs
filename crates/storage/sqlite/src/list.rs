@@ -466,6 +466,29 @@ mod tests {
     }
 
     #[test]
+    fn sto_3_the_results_keep_the_first_error_of_two_rows_and_each_readable_row() {
+        let mut results = Results::default();
+        assert_eq!(results.keep(Ok(1)), Some(1));
+        assert_eq!(results.invalid, None);
+        assert_eq!(results.keep::<i64>(Err(StoreError::InvalidRow)), None);
+        assert_eq!(results.keep::<i64>(Err(StoreError::Unavailable)), None);
+        assert_eq!(results.invalid, Some(StoreError::InvalidRow));
+        let row = |codes| columns(&[("codes", codes), ("name", Value::Null)]);
+        results.add(vec![
+            row(Value::Null),
+            row(Value::Integer(1)),
+            row(Value::Null),
+            row(Value::Integer(2)),
+        ]);
+        let rows = Rows::<Sample> {
+            step: 0,
+            row: PhantomData,
+        };
+        let found = results.readable(&rows).into_iter().map(|row| row.codes);
+        assert_eq!(found.collect::<Vec<_>>(), [1, 2]);
+    }
+
+    #[test]
     fn sto_2_a_column_of_a_different_type_or_an_absent_column_is_an_invalid_row() {
         let text = Value::from("3");
         for columns in [

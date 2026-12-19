@@ -5,6 +5,7 @@
 
 use core::future::Future;
 
+use pqauth_admin::store::{AdminStore as _, StoredBan, Target, Written};
 use pqauth_admin::{AdminConfig, AdminFeature, AuthAdmin as _, Change, UserChanges};
 use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _, PendingSignIn};
 use pqauth_core::contracts::FactorKind;
@@ -55,7 +56,7 @@ const SMALL: Argon2Params = Argon2Params {
 const PASSWORD: &str = "correct horse battery staple";
 const NEW_PASSWORD: &str = "a different long password";
 
-/// The kinds of the events of one operation, with no identifier of a session.
+/// The name of the event of each session that the operation revoked.
 const SESSION_REVOKED: &str = "SessionRevoked";
 
 /// The user 1 with a grant that has `offline_access`, on SQLite with the features that revoke it.
@@ -402,6 +403,64 @@ fn assert_invalid_row(result: Result<(), AuthError>) {
     assert_eq!(source.downcast_ref(), Some(&StoreError::InvalidRow));
 }
 
+/// A ban of the user with the roles `roles` by the application.
+fn ban_of<'a>(world: &World, roles: &'a [String]) -> (Target<'a>, StoredBan) {
+    let target = Target {
+        user: world.user.id,
+        roles,
+        authority: None,
+        seen: None,
+    };
+    let ban = StoredBan {
+        reason: "spam".to_owned(),
+        banned_by: None,
+        created_at: world.at(1),
+        expires_at: None,
+    };
+    (target, ban)
+}
+
+#[test]
+fn sto_3_ban_user_with_two_corrupt_session_rows_writes_the_ban_and_gives_the_readable_session() {
+    given(|world| async move {
+        world.write_corrupt_sessions(2).await;
+        let (target, ban) = ban_of(&world, &[]);
+        let written = world.store.ban_user_committed(target, &ban).await.unwrap();
+        let readable = Written::Done(vec![world.session_id()]);
+        assert_eq!(
+            written.into_parts(),
+            (readable, Err(StoreError::InvalidRow))
+        );
+        assert_eq!(world.sessions().await, 0);
+        let found = world.store.find_ban(world.user.id, world.at(1)).await;
+        assert_eq!(found, Ok(Some(ban.clone())));
+        // The function with the plain result gives only the error, and its write also stays.
+        world.write_corrupt_sessions(2).await;
+        let ban = StoredBan {
+            reason: "more spam".to_owned(),
+            ..ban
+        };
+        let written = world.store.ban_user(target, &ban).await;
+        assert_eq!(written, Err(StoreError::InvalidRow));
+        let found = world.store.find_ban(world.user.id, world.at(1)).await;
+        assert_eq!(found, Ok(Some(ban)));
+    });
+}
+
+#[test]
+fn sto_3_a_stale_ban_with_a_corrupt_session_row_gives_no_error_and_changes_no_row() {
+    given(|world| async move {
+        world.write_corrupt_sessions(1).await;
+        let roles = ["admin".to_owned()];
+        let (target, ban) = ban_of(&world, &roles);
+        let written = world.store.ban_user_committed(target, &ban).await.unwrap();
+        assert_eq!(written.into_parts(), (Written::Stale, Ok(())));
+        world.assert_no_step().await;
+        let found = world.store.find_ban(world.user.id, world.at(1)).await;
+        assert_eq!(found, Ok(None));
+    });
+}
+
 /// The notice of a change of the address, to the old and to the new address.
 const ADDRESS_NOTICES: &[(&str, &str)] = &[
     ("EmailChanged", "ada@example.com"),
@@ -416,8 +475,7 @@ fn sto_3_oap_12_a_ban_with_a_corrupt_session_row_does_each_step() {
         let events = ["UserBanned", SESSION_REVOKED];
         world.assert_steps(result, &events, &[]).await;
         assert_eq!(world.sessions().await, 0);
-        let ban =
-            pqauth_admin::store::AdminStore::find_ban(&world.store, world.user.id, world.at(1));
+        let ban = world.store.find_ban(world.user.id, world.at(1));
         assert!(ban.await.unwrap().is_some());
     });
 }

@@ -10,7 +10,7 @@ use pqauth_store_sqlite::list::{Columns, List, ListStore, Results, Step, Value};
 use serde_json::{Map, Value as Json};
 use worker::js_sys::Uint8Array;
 use worker::wasm_bindgen::JsValue;
-use worker::{D1Database, D1PreparedStatement};
+use worker::{D1Database, D1PreparedStatement, D1Result};
 
 use crate::D1Store;
 
@@ -89,9 +89,7 @@ async fn run<T>(db: &D1Database, list: List<T>) -> Result<Results, Result<T, Sto
         let mut rows = Vec::new();
         if let Some(index) = read {
             // The batch is committed. Thus a row that is not valid does not stop the function (STO-3).
-            let found = found
-                .get(index)
-                .map(|found| found.results::<Map<String, Json>>());
+            let found = found.get(index).map(D1Result::results::<Map<String, Json>>);
             let found = found.and_then(Result::ok).ok_or(StoreError::InvalidRow);
             for row in results.keep(found).unwrap_or_default() {
                 rows.extend(results.keep(columns(row)));

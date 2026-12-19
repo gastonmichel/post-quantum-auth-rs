@@ -3,14 +3,16 @@
 //! Each call uses a different connection. A test holds a lock until the batches wait. Thus the
 //! batches always run at the same time.
 
-use pqauth_admin::store::{AdminStore as _, Authority, NewAccount, StoredBan, Target, Written};
+use pqauth_admin::store::{
+    AdminStore as _, Authority, NewAccount, StoredBan, Target, UserUpdate, Written,
+};
 use pqauth_core::session::{
     AuthMethod, MethodRecord, Session, SessionRows, SessionStore as _, Strength,
 };
-use pqauth_core::store::TokenDigest;
+use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::{User, UserStore as _};
 use pqauth_store_postgres::PgStore;
-use pqauth_types::{SessionId, Timestamp, UserId};
+use pqauth_types::{Email, SessionId, Timestamp, UserId};
 use sqlx::types::Uuid;
 use sqlx::types::time::OffsetDateTime;
 use sqlx::{PgPool, Postgres, Transaction};
@@ -346,5 +348,58 @@ fn adm_2_the_write_of_a_session_waits_for_a_ban_and_then_the_ban_is_visible() {
         });
         commit_when_a_connection_waits(&pool, first, &sign_in).await;
         assert_eq!(sign_in.await.unwrap(), Some(ban(None)));
+    });
+}
+
+/// STO-3: Postgres reads the rows before its commit. Thus a corrupt session row drops the
+/// transaction, and the caller gets an error that starts no step.
+#[test]
+fn sto_3_a_corrupt_session_row_drops_the_transaction_of_a_ban_and_of_a_change_of_the_address() {
+    let database = TestDatabase::migrated("sto_3_corrupt");
+    run(async {
+        let pool = database.pool().await;
+        let store = PgStore::new(pool.clone());
+        let ada = given_user(&store, 1).await;
+        // A UUID of the version 4. pqauth writes only the version 7.
+        let corrupt: Uuid = "0193a5e2-7c3b-4d4e-8f1a-2b3c4d5e6f70".parse().unwrap();
+        let sessions = [(1_u8, uuid(session_id())), (2, corrupt)];
+        for (n, id) in sessions {
+            sqlx::query(include_str!("../sql/session_insert.sql"))
+                .bind(id)
+                .bind(uuid(ada))
+                .bind(vec![n; 32])
+                .bind(time(at(0)))
+                .bind(time(at(600)))
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let ban = ban(None);
+        let invalid = Some(StoreError::InvalidRow);
+        let banned = store.ban_user_committed(system(ada, &[]), &ban).await;
+        assert_eq!(banned.err(), invalid);
+        let email = Email::new("new@example.com");
+        let changed = store.set_user_email_committed(ada, &email, at(5)).await;
+        assert_eq!(changed.err(), invalid);
+        let update = UserUpdate {
+            name: None,
+            email: Some(&email),
+        };
+        let changed = store.update_user_committed(system(ada, &[]), update, at(5));
+        assert_eq!(changed.await.err(), invalid);
+        let deleted = store.delete_sessions_committed(ada, None).await;
+        assert_eq!(deleted.err(), invalid);
+
+        assert_eq!(store.find_ban(ada, at(5)).await, Ok(None));
+        let found = store.find_user(ada).await.unwrap().unwrap();
+        assert_eq!(found.email, None);
+        // The two sessions stay. The deletion of the user reads no identifier, and it is a success.
+        let left: i64 = sqlx::query_scalar(include_str!("../sql/sessions_count.sql"))
+            .bind(uuid(ada))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 2);
+        assert_eq!(store.delete_user(ada, at(6)).await, Ok(true));
     });
 }

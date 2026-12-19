@@ -1,12 +1,19 @@
 //! The lists of statements on D1 (STO-3, STO-18). The tests of the SQLite store in
 //! `crates/storage/sqlite/tests/kernel/lists.rs` give the same results.
 
+use std::sync::Arc;
+
+use pqauth_admin::store::{AdminStore as _, StoredBan, Target, Written};
+use pqauth_admin::{AdminConfig, AdminFeature, AuthAdmin as _};
+use pqauth_core::events::{EventKind, UserBan};
 use pqauth_core::session::SessionStore as _;
-use pqauth_core::store::StoreError;
+use pqauth_core::store::{Committed, StoreError};
 use pqauth_core::user::UserStore as _;
+use pqauth_core::{Auth, ErrorCode};
 use pqauth_store_d1::D1Store;
 use pqauth_store_sqlite::list::{Columns, List, Query, Row, Statement, Value};
-use pqauth_types::Email;
+use pqauth_testkit::{MemoryEventSink, MemoryKeyValue, TestPorts, fixtures};
+use pqauth_types::{Email, SessionId};
 use worker::D1Database;
 
 use crate::applied::migrate;
@@ -238,6 +245,12 @@ pub(crate) async fn sto_3_d1_gives_a_text_that_is_not_utf_8_with_a_replacement_c
 /// is not UTF-8.
 async fn given_a_corrupt_session(context: &Context) -> Check<D1Store> {
     let store = given(context).await?;
+    write_sessions(context).await?;
+    Ok(store)
+}
+
+/// Writes the two sessions of [`given_a_corrupt_session`].
+async fn write_sessions(context: &Context) -> Check {
     let readable = b"00000000-0000-7000-8000-000000000001".to_vec();
     for (n, id) in [(1_u8, readable), (2, vec![0xFF; 36])] {
         let values = [
@@ -248,8 +261,7 @@ async fn given_a_corrupt_session(context: &Context) -> Check<D1Store> {
         let sql = include_str!("../../../storage/sqlite/tests/sql/session_insert_bytes.sql");
         query(&context.db, sql, values).await?;
     }
-    equal(&count(&context.db, "pqauth_sessions").await?, &2)?;
-    Ok(store)
+    equal(&count(&context.db, "pqauth_sessions").await?, &2)
 }
 
 pub(crate) async fn sto_3_delete_sessions_deletes_each_session_also_when_one_row_is_corrupt(
@@ -272,4 +284,115 @@ pub(crate) async fn sto_3_set_user_email_writes_the_address_also_when_one_sessio
     let changed = store.find_user(user_id(1)?).await;
     let changed = changed.map(|user| user.and_then(|user| user.email));
     equal(&changed, &Ok(Some(email)))
+}
+
+/// The target and the ban of the user 1, whom the store knows with the roles `roles`.
+fn ban_of(roles: &[String]) -> Check<(Target<'_>, StoredBan)> {
+    let target = Target {
+        user: user_id(1)?,
+        roles,
+        authority: None,
+        seen: None,
+    };
+    let ban = StoredBan {
+        reason: "spam".to_owned(),
+        banned_by: None,
+        created_at: at(1)?,
+        expires_at: None,
+    };
+    Ok((target, ban))
+}
+
+/// The identifier of the session that pqauth can read.
+fn readable() -> Check<SessionId> {
+    let id = "00000000-0000-7000-8000-000000000001";
+    id.parse().map_err(|error| format!("{error:?}"))
+}
+
+pub(crate) async fn sto_3_a_committed_list_gives_the_readable_sessions_and_the_error_of_the_row(
+    context: Context,
+) -> Check {
+    let store = given_a_corrupt_session(&context).await?;
+    let invalid = Err(StoreError::InvalidRow);
+    let (target, ban) = ban_of(&[])?;
+    let banned = store.ban_user_committed(target, &ban).await;
+    let expected = (Written::Done(vec![readable()?]), invalid);
+    equal(&banned.map(Committed::into_parts), &Ok(expected))?;
+    equal(&count(&context.db, "pqauth_sessions").await?, &0)?;
+    equal(&store.find_ban(user_id(1)?, at(1)?).await, &Ok(Some(ban)))?;
+
+    write_sessions(&context).await?;
+    let email = Email::new("new@example.com");
+    let changed = store.set_user_email_committed(user_id(1)?, &email, at(2)?);
+    let old = Some(Email::new("user@example.com"));
+    let expected = (Some((old, vec![readable()?])), invalid);
+    equal(&changed.await.map(Committed::into_parts), &Ok(expected))?;
+
+    write_sessions(&context).await?;
+    let deleted = store.delete_sessions_committed(user_id(1)?, None).await;
+    let expected = (vec![readable()?], invalid);
+    equal(&deleted.map(Committed::into_parts), &Ok(expected))?;
+    equal(&count(&context.db, "pqauth_sessions").await?, &0)
+}
+
+pub(crate) async fn sto_3_a_false_guard_with_a_corrupt_session_row_changes_no_row(
+    context: Context,
+) -> Check {
+    let store = given_a_corrupt_session(&context).await?;
+    let roles = ["admin".to_owned()];
+    let (target, ban) = ban_of(&roles)?;
+    let banned = store.ban_user_committed(target, &ban).await;
+    let expected = (Written::Stale, Ok(()));
+    equal(&banned.map(Committed::into_parts), &Ok(expected))?;
+    equal(&count(&context.db, "pqauth_bans").await?, &0)?;
+    equal(&count(&context.db, "pqauth_sessions").await?, &2)
+}
+
+/// D1 has no store of the OAuth provider. Thus the test examines the events and the notices, and the
+/// SQLite test `corrupt_rows` also examines the grants.
+pub(crate) async fn sto_3_the_steps_run_after_a_commit_with_a_corrupt_session_row(
+    context: Context,
+) -> Check {
+    let store = given_a_corrupt_session(&context).await?;
+    let (ports, sink) = (TestPorts::new(), MemoryEventSink::new());
+    let second = database(&context.env, context.index).map_err(message)?;
+    let clock = Arc::new(ports.clock.clone());
+    let auth = Auth::builder_unchecked()
+        .base_url(fixtures::BASE_URL)
+        .map_err(|error| format!("{error:?}"))?
+        .store(store)
+        .keyring(fixtures::keyring())
+        .runtime(ports.runtime())
+        .entropy(ports.entropy())
+        .mailer(ports.outbox.clone())
+        .key_value(MemoryKeyValue::new(clock))
+        .event_sink(sink.clone())
+        .feature(AdminFeature::new(
+            AdminConfig::default(),
+            D1Store::new(second),
+        ))
+        .build()
+        .map_err(|error| format!("{error:?}"))?;
+    let email = Email::new("new@example.com");
+    let changed = auth.users().set_email(user_id(1)?, email).await;
+    equal(
+        &changed.err().map(|error| error.code()),
+        &Some(ErrorCode::Internal),
+    )?;
+    let revoked = EventKind::SessionRevoked(readable()?);
+    let mut events = vec![revoked.clone(), EventKind::EmailChanged];
+    let kinds = || sink.events().into_iter().map(|event| event.kind);
+    equal(&kinds().collect::<Vec<_>>(), &events)?;
+    ports.spawner.run_until_idle();
+    equal(&ports.outbox.messages().len(), &2)?;
+
+    write_sessions(&context).await?;
+    let banned = auth.admin().ban(user_id(1)?, "spam", None).await;
+    equal(
+        &banned.err().map(|error| error.code()),
+        &Some(ErrorCode::Internal),
+    )?;
+    let ban = UserBan { expires_at: None };
+    events.extend([EventKind::UserBanned(ban), revoked]);
+    equal(&kinds().collect::<Vec<_>>(), &events)
 }
