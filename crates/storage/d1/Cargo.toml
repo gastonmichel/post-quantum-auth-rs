@@ -16,6 +16,9 @@ pqauth-credentials = { workspace = true, optional = true }
 pqauth-core.workspace = true
 # The lists of statements and the SQL files (STO-17, STO-18). On wasm32, the crate has no sqlx.
 pqauth-store-sqlite.workspace = true
+# The logic of the migration runner (STO-7).
+pqauth-store-sql.workspace = true
+pqauth-types.workspace = true
 serde_json.workspace = true
 worker = { workspace = true, features = ["d1"] }
 

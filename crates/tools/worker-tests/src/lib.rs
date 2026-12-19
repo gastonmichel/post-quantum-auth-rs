@@ -12,7 +12,8 @@
 //! `counter_cases`, `credential_cases`, `two_factor`, `oauth_client`, `oauth_provider`,
 //! `organizations`, `passwordless`, `tokens` and `api_keys`. The module `kernel` has their
 //! fixtures. The modules `kernel_races` and `credential_races` have the calls of the functions at
-//! the same time, and the module `lists` has the tests of the lists. The D1 store has these groups
+//! the same time, and the module `lists` has the tests of the lists. The module `runner` has the
+//! tests of the migration runner. The D1 store has these groups
 //! at this time: the kernel, the administration, the credentials, the passwordless group, the
 //! two-factor group, the sign-in with a provider, the OAuth provider, the organizations and the
 //! invitations, and the tokens and the API keys. Issue 209 has the remaining groups.
@@ -70,6 +71,8 @@ mod passwordless;
 mod prototype;
 #[cfg(target_arch = "wasm32")]
 mod races;
+#[cfg(target_arch = "wasm32")]
+mod runner;
 #[cfg(target_arch = "wasm32")]
 mod seed;
 #[cfg(target_arch = "wasm32")]

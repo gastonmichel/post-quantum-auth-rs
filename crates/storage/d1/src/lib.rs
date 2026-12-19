@@ -20,7 +20,11 @@ use pqauth_credentials as _;
 #[cfg(target_arch = "wasm32")]
 mod lists;
 #[cfg(target_arch = "wasm32")]
+mod migrate;
+#[cfg(target_arch = "wasm32")]
 mod store;
 
+#[cfg(target_arch = "wasm32")]
+pub use pqauth_store_sqlite::MIGRATIONS;
 #[cfg(target_arch = "wasm32")]
 pub use store::D1Store;

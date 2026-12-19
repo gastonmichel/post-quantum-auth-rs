@@ -1,10 +1,13 @@
 //! The migration files of the SQLite store on D1 (STO-7, STO-13, STO-17).
 
+use pqauth_store_d1::D1Store;
 use serde_json::Value as Json;
 use worker::D1Database;
+use worker::wasm_bindgen::JsCast as _;
 
 use crate::check::{Check, contains, equal};
 use crate::database::{Batch, Value, count, query};
+use crate::kernel_races::{at, text};
 use crate::migrations::{FILES, File, statements};
 use crate::serve::Context;
 use crate::sql_files::{REFUSED, SQL_FILES, parameters};
@@ -21,13 +24,15 @@ fn record(batch: &mut Batch, file: File, version: i64) {
     );
 }
 
-/// Applies each migration file. One batch has the statements of one file and its record.
+/// Applies each migration file with the runner of the D1 store (STO-7).
 pub(crate) async fn migrate(db: &D1Database) -> Check {
-    query(db, PREPARE, []).await?;
-    apply(db, FILES).await
+    // The store takes the binding, and the type of the binding has no copy.
+    let store = D1Store::new(D1Database::unchecked_from_js(db.as_ref().clone()));
+    let applied = store.migrate(at(0)?).await;
+    applied.map(drop).map_err(text)
 }
 
-/// Applies the migration files `files`.
+/// Applies the migration files `files`. One batch has the statements of one file and its record.
 async fn apply(db: &D1Database, files: &[File]) -> Check {
     for file in files {
         let mut batch = Batch::default();
