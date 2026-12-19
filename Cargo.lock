@@ -1833,7 +1833,9 @@ version = "0.0.0"
 dependencies = [
  "pqauth-core",
  "pqauth-credentials",
+ "pqauth-store-sql",
  "pqauth-store-sqlite",
+ "pqauth-types",
  "serde_json",
  "worker",
 ]
