@@ -41,6 +41,7 @@ pub use key_value::MemoryKeyValue;
 pub use mail::MailOutbox;
 pub use spawner::FakeSpawner;
 pub use store::MemoryStore;
+pub use store::{StoreSnapshot, TableState, changed_tables};
 pub use time::{FakeClock, FakeTimer};
 
 /// Runs each case of the store conformance suite (QA-3).
