@@ -113,7 +113,7 @@ impl SessionStore for PgStore {
     <li>Rust reads the rows after the commit, because D1 gives them only then. If a row has a value that pqauth cannot read, the function gives the error <code>InvalidRow</code>, and the writes of the list stay. pqauth does not write such a value. Only a different program can write it. For example, the change of an address revokes the sessions of the user also when one session row is corrupt. Thus the failure goes in the safe direction.</li>
     <li>If a decision uses a read before the list, a guard compares all the data of that read. If the data is different, the function reads it again and makes a new list. After 5 attempts, the function gives the error <code>Unavailable</code>, and no row changes. Thus calls at the same time cannot hold a request for an unlimited time.</li>
     <li>The migration runner is an exception. It runs full migration files, and D1 has its own runner.</li>
-    <li>The functions change one group at a time. Until then, a SQLite function can have a transaction with Rust decisions, and D1 does not have that group.</li>
+    <li>All the groups of functions are lists (2026-12-19). Thus the D1 store implements each repository trait that the SQLite store implements.</li>
   </ul>
   <p><strong>Postgres keeps its transactions and its row locks.</strong> A measurement of 2026-12-16 showed that a list has the same number of round trips. Thus it gives no benefit there. Do not join a row lock and the statements that depend on it into one Postgres statement. One statement has one snapshot, and the statement does not see the changes that it waited for. In the trial, such a statement left 20 recovery codes after two calls at the same time, and the correct number is 10.</p>
 <p><strong>Advisory locks</strong> (confirmed on 2026-12-14). A batch on Postgres can use an advisory lock of its transaction to put the batches of one key in a sequence. The sign-up batch does this for the address (<a href="features/credentials.html#CRD-4">CRD-4</a>). An advisory lock of a session is not permitted.</p>
@@ -171,6 +171,14 @@ impl SessionStore for PgStore {
     <li>Migrations never run without an explicit call. The application calls <code>auth.migrate().await</code> or runs the <code>auth migrate</code> command (<a href="features/platform.html#PLT-3">PLT-3</a>). The command <code>auth migrate --plan</code> prints the SQL for review or for use with an external migration tool.</li>
     <li>At startup, the library compares the applied versions with the embedded versions. If the schema is older than the embedded versions, the library does not serve requests.</li>
     <li>Each table name starts with <code>pqauth_</code>. The application cannot change this prefix, because the SQL text is fixed when the code compiles (changed on 2026-12-08, <a href="#STO-18">STO-18</a>). On Postgres, the tables can be in a separate schema (<a href="#STO-16">STO-16</a>).</li>
+  </ul>
+  <p><strong>The runner on D1</strong> (2026-12-19). D1 has no open transaction. Thus its driver is different in these points:</p>
+  <ul>
+    <li>One <code>db.batch()</code> has one migration file and its record. The full file is one statement of the batch. If a statement or the record fails, D1 rolls the full batch back.</li>
+    <li>Two Workers can apply the same file at the same time. D1 runs one batch after the other. The second batch fails because a table of the file exists, or because of the primary key of <code>pqauth_migrations</code>.</li>
+    <li>After an error, the driver reads the record of the migration. If the record has the checksum of the file, the second Worker gets no error and continues with the next file. If not, it gets the error of the batch.</li>
+    <li>The text of <code>auth migrate --plan</code> has no transaction statement, because D1 refuses <code>BEGIN</code> (<a href="#STO-13">STO-13</a>). Run the text as one atomic operation. If an error stops a part of the text, the database can have a part of a migration.</li>
+    <li>The check at startup does not examine the foreign keys, because D1 always enforces them (<a href="#STO-14">STO-14</a>).</li>
   </ul>
 <p><strong>After the first release, a migration file never changes</strong> (confirmed on 2026-12-12). Each schema change is then a new migration file. Before the first release, a change can go into an existing file.</p>
   </article>
@@ -542,7 +550,7 @@ pqauth_users
   <p><strong>D1</strong> (decided on 2026-12-17).</p>
   <ul>
     <li><code>pqauth-store-sqlite</code> holds the SQLite files, the lists of statements (<a href="#STO-3">STO-3</a>) and one row type for each statement that gives rows. On <code>wasm32</code>, the crate does not depend on sqlx.</li>
-    <li><code>pqauth-store-d1</code> depends on that crate. It runs the same lists, and it has only the code that runs a list as a batch.</li>
+    <li><code>pqauth-store-d1</code> depends on that crate. It runs the same lists and the same migration files. It has only the code that runs a list as a batch, and the driver of the migration runner (<a href="#STO-7">STO-7</a>).</li>
     <li>A declarative macro (<code>macro_rules!</code>) defines each row type and its decoder from one list of fields. SQLite and D1 use the same decoder. Thus no procedural macro of ours is necessary.</li>
     <li>The decoder reads each column by its name, and it removes the override of sqlx from the name.</li>
     <li>The macro of a list contains a checked macro of sqlx that never runs. Thus the compiler examines the SQL, the count of the parameters and the result columns for the two databases. It does not examine the types of the parameters, because sqlx gives no parameter types for SQLite.</li>

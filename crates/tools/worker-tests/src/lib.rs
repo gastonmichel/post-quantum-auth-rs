@@ -13,10 +13,8 @@
 //! `organizations`, `passwordless`, `tokens` and `api_keys`. The module `kernel` has their
 //! fixtures. The modules `kernel_races` and `credential_races` have the calls of the functions at
 //! the same time, and the module `lists` has the tests of the lists. The module `runner` has the
-//! tests of the migration runner. The D1 store has these groups
-//! at this time: the kernel, the administration, the credentials, the passwordless group, the
-//! two-factor group, the sign-in with a provider, the OAuth provider, the organizations and the
-//! invitations, and the tokens and the API keys. Issue 209 has the remaining groups.
+//! tests of the migration runner. The D1 store has all
+//! the groups of the SQLite store.
 //!
 //! A native build has only the lists of the SQL files, the check of the secret and their unit
 //! tests.

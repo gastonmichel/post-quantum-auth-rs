@@ -27,7 +27,8 @@ pub trait MigrationDriver: MaybeSend + MaybeSync {
     /// time `applied_at`, for `auth migrate --plan` (PLT-3, STO-7).
     ///
     /// The text has each transaction, the creation of `pqauth_migrations`, each migration
-    /// and its row in `pqauth_migrations`. An external tool can run the text on a plain
+    /// and its row in `pqauth_migrations`. D1 refuses a transaction statement (STO-13). Thus its
+    /// text has none. An external tool can run the text on a plain
     /// connection. Then the check at startup passes. This function writes nothing and
     /// reads nothing.
     fn plan_script(&self, pending: &[&Migration], applied_at: Timestamp) -> String;

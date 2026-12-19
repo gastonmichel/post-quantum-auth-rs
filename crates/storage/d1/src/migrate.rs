@@ -17,14 +17,19 @@ use crate::lists::{cause, columns};
 impl D1Store {
     /// Applies each migration that the database did not get (STO-7).
     ///
+    /// `now` comes from the clock port. Two Workers can call this function at the same time. Then
+    /// the database gets each migration one time, and no call gets an error for this cause. The
+    /// count is the count of the migrations that the database did not have when the call read it.
+    ///
     /// # Errors
     ///
-    /// Each error of [`pqauth_store_sql::migrate`].
+    /// Each error of [`pqauth_store_sql::migrate`]. The migration of the error has no effect.
     pub async fn migrate(&self, now: Timestamp) -> Result<usize, MigrationError> {
         pqauth_store_sql::migrate(self, self.migrations, now).await
     }
 
-    /// The check at startup (STO-7). It writes nothing.
+    /// The check at startup (STO-7). It writes nothing. D1 always enforces foreign keys (STO-14).
+    /// Thus this check does not examine them.
     ///
     /// # Errors
     ///
