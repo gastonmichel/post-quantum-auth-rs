@@ -157,10 +157,15 @@ fn uris(client: &StoredClient) -> impl Iterator<Item = (&'static str, &str)> {
     all.map(|(kind, uri)| (kind, uri.as_str()))
 }
 
-/// Writes the lists of `client`, one statement for each row. The function gives `unknown` if a
-/// resource does not exist.
-fn write_client_lists<T: Clone>(list: &mut List<T>, client: &StoredClient, unknown: &T) {
-    let id = text(client.id);
+/// Writes the lists of `client` as the lists of the client `id`, one statement for each row. The
+/// function gives `unknown` if a resource does not exist.
+fn write_client_lists<T: Clone>(
+    list: &mut List<T>,
+    id: OAuthClientId,
+    client: &StoredClient,
+    unknown: &T,
+) {
+    let id = text(id);
     for (kind, uri) in uris(client) {
         list.write(statement!(
             "sql/oauth_provider/client_uri_create.sql",
@@ -268,7 +273,7 @@ pub async fn create_client(
         client.created_at.unix_micros(),
         client.updated_at.unix_micros(),
     ));
-    write_client_lists(&mut list, client, &false);
+    write_client_lists(&mut list, client.id, client, &false);
     list.run(store, |_| Ok(true)).await
 }
 
@@ -355,7 +360,7 @@ pub async fn update_client(
         ),
         Ok(Written::Stale),
     );
-    write_client_lists(&mut list, new, &Written::UnknownResource);
+    write_client_lists(&mut list, seen.id, new, &Written::UnknownResource);
     list.run(store, |_| Ok(Written::Done)).await
 }
 
