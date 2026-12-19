@@ -198,10 +198,18 @@ impl Users<'_> {
     pub async fn set_email(&self, user: UserId, email: Email) -> Result<(), AuthError> {
         let cx = Cx::system(self.auth);
         let store = self.auth.store();
-        set_email_with(&cx, user, email, |email, at| async move {
-            store.set_user_email(user, &email, at).await
+        let mut rows = Ok(());
+        let read = &mut rows;
+        let steps = set_email_with(&cx, user, email, |email, at| async move {
+            let written = store.set_user_email_committed(user, &email, at).await?;
+            let (replaced, invalid) = written.into_parts();
+            *read = invalid;
+            Ok(replaced)
         })
-        .await
+        .await;
+        // STO-3: the error of a corrupt row is the first error. It comes after the steps.
+        rows?;
+        steps
     }
 }
 
@@ -344,20 +352,30 @@ pub async fn remove_factors(cx: &Cx<'_>, user: UserId) -> Result<(), AuthError> 
             .with_detail("No feature with second factors is in the builder."));
     }
     let mut removed = false;
+    let mut result = Ok(());
     // ADM-4: the notice to the user must not have the address or the browser of the administrator.
     let system = Cx::system(cx.auth());
     for removal in removals {
-        removed |= removal.remove_factors(&system, &found).await?;
+        match removal.remove_factors_committed(&system, &found).await {
+            Ok(written) => {
+                let (done, rows) = written.into_parts();
+                removed |= done;
+                result = result.and(rows.map_err(AuthError::from));
+            }
+            // STO-3: after a committed removal, an error does not stop the steps that follow it.
+            Err(error) if removed => result = result.and(Err(error)),
+            Err(error) => return Err(error),
+        }
     }
     if !removed {
-        return Err(AuthError::new(ErrorCode::NotFound));
+        return result.and(Err(AuthError::new(ErrorCode::NotFound)));
     }
     record(
         cx,
         Event::new(EventKind::SecondFactorRemoved, Outcome::Success).subject(user),
     )
     .await;
-    Ok(())
+    result
 }
 
 /// Writes `email` as the verified address of `user`, as [`Users::set_email`] does, but `write`
@@ -367,6 +385,13 @@ pub async fn remove_factors(cx: &Cx<'_>, user: UserId) -> Result<(), AuthError> 
 /// administrator (ADM-1). `write` gets the address in its stored form and the time. It must do
 /// the work of `UserStore::set_user_email`, or give `None` and write nothing. The events have
 /// the actor of `cx`.
+///
+/// If the batch is committed but a row is not readable, `write` gives the readable data. The caller
+/// of this function keeps the error of the row, and gives it after this function (STO-3). It is the
+/// first error, thus it comes before an error of this function.
+///
+/// After the write, an error does not stop the steps that follow it, and the function gives the
+/// first error. Thus an error can come from a committed write.
 ///
 /// # Errors
 ///
@@ -413,20 +438,25 @@ where
         emit(cx, &KernelEvent::EmailChanged(user)).await;
     }
     let recipients = replaced.clone().into_iter().chain([email.clone()]);
+    // STO-3: a notice that fails does not stop the next one. The first error comes after them.
+    let mut result = Ok(());
     for to in recipients {
-        let message = EmailChanged {
-            to,
-            locale: cx.caller().locale.clone(),
-            message_id: new_id(auth, at, MessageId::new)?,
-            display_name: found.name.clone(),
-            old_address: replaced.clone().unwrap_or_else(|| email.clone()),
-            new_address: email.clone(),
-            cause: EmailChangeCause::Administrator,
-            occurred_at: at,
-        };
-        send_mail(cx, OutboundEmail::EmailChanged(message))?;
+        let sent = new_id(auth, at, MessageId::new).and_then(|message_id| {
+            let message = EmailChanged {
+                to,
+                locale: cx.caller().locale.clone(),
+                message_id,
+                display_name: found.name.clone(),
+                old_address: replaced.clone().unwrap_or_else(|| email.clone()),
+                new_address: email.clone(),
+                cause: EmailChangeCause::Administrator,
+                occurred_at: at,
+            };
+            send_mail(cx, OutboundEmail::EmailChanged(message))
+        });
+        result = result.and(sent);
     }
-    Ok(())
+    result
 }
 
 /// The cause when a purge does not remove the user (STO-9, STO-19).

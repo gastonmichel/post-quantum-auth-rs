@@ -57,7 +57,8 @@ impl Service {
         for _ in 0..ATTEMPTS {
             let found = self.active(cx, user).await?;
             self.examine(&by, &found, &[], OwnAccount::Refused)?;
-            let written = self.store.ban_user(by.target(&found), &ban).await?;
+            let written = self.store.ban_user_committed(by.target(&found), &ban);
+            let (written, rows) = written.await?.into_parts();
             if let Written::Done(sessions) = written {
                 let action = by.cx(cx);
                 let kind = EventKind::UserBanned(UserBan {
@@ -69,7 +70,8 @@ impl Service {
                 }
                 // OAP-12: the audit event of the ban is above. This event is for the listeners.
                 emit(&action, &KernelEvent::UserBanned(user)).await;
-                return Ok(());
+                // STO-3: the error of a corrupt row comes after the steps.
+                return Ok(rows?);
             }
             by = self.again(cx, by).await?;
         }

@@ -180,19 +180,34 @@ impl Service {
                 ..by.target(&found)
             };
             let action = by.cx(cx);
+            // STO-3: the error of the rows, if the batch is committed.
+            let mut rows = None;
+            let mut steps = Ok(());
             let written = if let Some(email) = email {
-                let store = &self.store;
+                let (store, read) = (&self.store, &mut rows);
                 let write = |email, at| async move {
                     let update = UserUpdate {
                         email: Some(&email),
                         ..update
                     };
-                    match store.update_user(target, update, at).await? {
-                        Written::Done(replaced) => Ok::<_, StoreError>(Some(replaced)),
+                    let written = store.update_user_committed(target, update, at).await?;
+                    let (written, invalid) = written.into_parts();
+                    match written {
+                        Written::Done(replaced) => {
+                            *read = Some(invalid);
+                            Ok::<_, StoreError>(Some(replaced))
+                        }
                         Written::Stale => Ok(None),
                     }
                 };
-                match set_email_with(&action, user, email.clone(), write).await {
+                let result = set_email_with(&action, user, email.clone(), write).await;
+                match result {
+                    _ if rows.is_some() => {
+                        // The batch is committed. Thus the event of the change follows also after
+                        // a notice that failed.
+                        steps = result;
+                        true
+                    }
                     Ok(()) => true,
                     // The batch was stale, or the user is deleted. The next read shows which.
                     Err(error) if error.code() == ErrorCode::NotFound => false,
@@ -213,7 +228,9 @@ impl Service {
                 };
                 let event = Event::new(EventKind::UserChanged(change), Outcome::Success);
                 record(&action, event.subject(user)).await;
-                return Ok(());
+                // STO-3: the error of a corrupt row is the first error. It comes after the steps.
+                rows.unwrap_or(Ok(()))?;
+                return steps;
             }
             by = self.again(cx, by).await?;
         }

@@ -10,14 +10,18 @@
 mod world;
 
 use core::time::Duration;
+use std::sync::{Arc, Mutex};
 
 use http::header::COOKIE;
 use http::{Method, Request};
 use pqauth_core::mail::{OutboundEmail, PasswordChangeCause};
+use pqauth_core::session::{Rotation, SessionStore as _};
 use pqauth_credentials::store::{CredentialStore as _, StoredPassword};
 use pqauth_crypto::password::PasswordHash;
+use pqauth_crypto::token::{self, SecretToken, TokenDigest, TokenKind};
 use pqauth_http::Buffered;
-use pqauth_testkit::now_or_never;
+use pqauth_testkit::{MemoryStore, fixtures, now_or_never};
+use pqauth_types::Timestamp;
 use world::{Browser, Hooked, World, breach_check_down, declared, json, problem};
 
 const CHANGE: &str = "/v1/password/change";
@@ -507,4 +511,56 @@ fn cry_9_each_new_password_hash_gets_a_salt_from_the_entropy_port() {
         "{}",
         first.as_str()
     );
+}
+
+/// Gives the session of `token` a new token, as a request at the same time does (SES-3).
+fn rotate(store: &MemoryStore, token: &str) {
+    let token = SecretToken::parse(TokenKind::Session, token).unwrap();
+    let old = token::digest(&token);
+    let now = fixtures::START.as_micros().try_into().unwrap();
+    let now = Timestamp::from_unix_micros(now).unwrap();
+    let found = now_or_never(store.find_session(&old, now)).unwrap();
+    let (session, _) = found.unwrap().unwrap();
+    let rotation = Rotation {
+        new_digest: TokenDigest::from_bytes([7; 32]),
+        authenticated_at: session.authenticated_at,
+        assurance: session.assurance,
+        fresh_assurance: session.fresh_assurance,
+        classical: session.classical,
+        method: None,
+    };
+    let rotated = now_or_never(store.rotate_session(session.id, &old, &rotation)).unwrap();
+    assert_eq!(rotated, Ok(true));
+}
+
+/// A request at the same time rotates the token of the session after the read of the password.
+/// Then the rotation of the change fails after the commit.
+#[test]
+fn sto_3_crd_6_a_password_change_whose_rotation_fails_sends_the_notice_and_gives_the_error() {
+    let token = Arc::new(Mutex::new(None::<String>));
+    let world = {
+        let token = Arc::clone(&token);
+        World::with_store(move |store| {
+            Hooked::new(store, move |store, _| {
+                let Some(token) = token.lock().unwrap().take() else {
+                    return;
+                };
+                rotate(store, &token);
+            })
+        })
+    };
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.session_browser(user, 1);
+    *token.lock().unwrap() = Some(browser.cookie(SESSION).unwrap().to_owned());
+    let response = browser.post(&world, CHANGE, &change_body(GOOD, NEW));
+    assert_eq!(problem(&response), (401, String::from("unauthenticated")));
+    let messages = world.messages();
+    let [OutboundEmail::PasswordChanged(message)] = messages.as_slice() else {
+        panic!("the change did not send one notice: {messages:?}");
+    };
+    assert_eq!(message.cause, PasswordChangeCause::Change);
+    let response = world
+        .known_browser(user, 3)
+        .post(&world, SIGN_IN, &sign_in_body(NEW));
+    assert_eq!(json(&response)["status"], "complete");
 }

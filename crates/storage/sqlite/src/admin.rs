@@ -12,7 +12,7 @@ pub use pqauth_admin::store as types;
 use pqauth_admin::store::{
     Authority, NewAccount, StoredBan, StoredUser, Target, UserFilter, UserUpdate, Written,
 };
-use pqauth_core::store::StoreError;
+use pqauth_core::store::{Committed, StoreError};
 use pqauth_core::user::{EmailReplaced, User};
 use pqauth_store_sql::rules::normalized_email;
 use pqauth_types::{Email, SessionId, Timestamp, UserId};
@@ -234,9 +234,19 @@ pub async fn update_user(
     update: UserUpdate<'_>,
     at: Timestamp,
 ) -> Result<Written<EmailReplaced>, StoreError> {
+    let written = update_user_committed(store, target, update, at);
+    written.await?.into_result()
+}
+
+pub async fn update_user_committed(
+    store: &impl ListStore,
+    target: Target<'_>,
+    update: UserUpdate<'_>,
+    at: Timestamp,
+) -> Result<Committed<Written<EmailReplaced>>, StoreError> {
     let mut list = List::default();
     if !compare(&mut list, target, at)? {
-        return Ok(Written::Stale);
+        return Ok(Committed::readable(Written::Stale));
     }
     let email = update
         .email
@@ -249,9 +259,9 @@ pub async fn update_user(
             text(target.user)
         ));
     }
-    list.run(store, |mut results| {
-        let replaced = email.map(|rows| rows.replaced(&mut results)).transpose()?;
-        Ok(Written::Done(replaced.unwrap_or_default()))
+    list.run_committed(store, |results| {
+        let replaced = email.map(|rows| rows.replaced(results));
+        Written::Done(replaced.unwrap_or_default())
     })
     .await
 }
@@ -261,10 +271,19 @@ pub async fn ban_user(
     target: Target<'_>,
     ban: &StoredBan,
 ) -> Result<Written<Vec<SessionId>>, StoreError> {
+    let written = ban_user_committed(store, target, ban);
+    written.await?.into_result()
+}
+
+pub async fn ban_user_committed(
+    store: &impl ListStore,
+    target: Target<'_>,
+    ban: &StoredBan,
+) -> Result<Committed<Written<Vec<SessionId>>>, StoreError> {
     // Mark the sign-ins, delete the sessions, then write the ban (ADM-2, SES-11).
     let mut list = List::default();
     if !compare(&mut list, target, ban.created_at)? {
-        return Ok(Written::Stale);
+        return Ok(Committed::readable(Written::Stale));
     }
     list.write(deny_user_sign_ins(target.user, ban.created_at));
     let revoked = list.read(delete_user_sessions(target.user, None));
@@ -276,8 +295,8 @@ pub async fn ban_user(
         ban.created_at.unix_micros(),
         optional_micros(ban.expires_at),
     ));
-    list.run(store, |mut results| {
-        deleted_ids(&results.all(&revoked)?).map(Written::Done)
+    list.run_committed(store, |results| {
+        Written::Done(deleted_ids(results, &revoked))
     })
     .await
 }
@@ -431,7 +450,8 @@ macro_rules! admin_store {
         const _: () = {
             use $crate::admin as lists;
             use $crate::admin::reexport::{
-                BoxFuture, Email, EmailReplaced, SessionId, StoreError, Timestamp, UserId,
+                BoxFuture, Committed, Email, EmailReplaced, SessionId, StoreError, Timestamp,
+                UserId,
             };
             use $crate::admin::types::{
                 AdminStore, NewAccount, StoredBan, StoredUser, Target, UserFilter, UserUpdate,
@@ -512,12 +532,29 @@ macro_rules! admin_store {
                     Box::pin(lists::update_user(self, target, update, at))
                 }
 
+                fn update_user_committed<'a>(
+                    &'a self,
+                    target: Target<'a>,
+                    update: UserUpdate<'a>,
+                    at: Timestamp,
+                ) -> BoxFuture<'a, Result<Committed<Written<EmailReplaced>>, StoreError>> {
+                    Box::pin(lists::update_user_committed(self, target, update, at))
+                }
+
                 fn ban_user<'a>(
                     &'a self,
                     target: Target<'a>,
                     ban: &'a StoredBan,
                 ) -> BoxFuture<'a, Result<Written<Vec<SessionId>>, StoreError>> {
                     Box::pin(lists::ban_user(self, target, ban))
+                }
+
+                fn ban_user_committed<'a>(
+                    &'a self,
+                    target: Target<'a>,
+                    ban: &'a StoredBan,
+                ) -> BoxFuture<'a, Result<Committed<Written<Vec<SessionId>>>, StoreError>> {
+                    Box::pin(lists::ban_user_committed(self, target, ban))
                 }
 
                 fn unban_user<'a>(
@@ -544,7 +581,7 @@ macro_rules! admin_store {
 #[doc(hidden)]
 pub mod reexport {
     pub use pqauth_core::ports::BoxFuture;
-    pub use pqauth_core::store::StoreError;
+    pub use pqauth_core::store::{Committed, StoreError};
     pub use pqauth_core::user::EmailReplaced;
     pub use pqauth_types::{Email, SessionId, Timestamp, UserId};
 }

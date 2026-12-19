@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::contracts::SessionContext;
 use crate::describe::{Describe, Schema};
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
-use crate::store::{StoreError, TokenDigest};
+use crate::store::{Committed, StoreError, TokenDigest};
 use crate::user::User;
 
 /// The name of the session cookie (API-4).
@@ -308,4 +308,23 @@ pub trait SessionStore: MaybeSend + MaybeSync {
         user: UserId,
         except: Option<SessionId>,
     ) -> BoxFuture<'_, Result<Vec<SessionId>, StoreError>>;
+
+    /// Does the batch of [`delete_sessions`](Self::delete_sessions), and gives the result of the commit also if
+    /// a row is not readable (STO-3).
+    ///
+    /// An error means that the store did not confirm a commit. [`Committed`] gives the full rule.
+    ///
+    /// The default is correct for a store that reads the rows before its commit. A store that
+    /// reads the rows after its commit must implement this function.
+    fn delete_sessions_committed(
+        &self,
+        user: UserId,
+        except: Option<SessionId>,
+    ) -> BoxFuture<'_, Result<Committed<Vec<SessionId>>, StoreError>> {
+        Box::pin(async move {
+            self.delete_sessions(user, except)
+                .await
+                .map(Committed::readable)
+        })
+    }
 }

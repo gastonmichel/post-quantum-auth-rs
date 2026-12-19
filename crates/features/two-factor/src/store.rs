@@ -6,7 +6,7 @@
 use core::fmt;
 
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
-use pqauth_core::store::StoreError;
+use pqauth_core::store::{Committed, StoreError};
 use pqauth_crypto::mac::Tag;
 use pqauth_crypto::seal::Sealed;
 use pqauth_types::{EnrollmentId, RecoveryCodeId, Timestamp, UserId};
@@ -185,6 +185,21 @@ pub trait TwoFactorStore: MaybeSend + MaybeSync {
     /// One batch (STO-3). Gives `true` if the batch deleted an active factor.
     fn delete_totp(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>>;
 
+    /// Does the batch of [`delete_totp`](Self::delete_totp), and gives the result of the commit also if
+    /// the status of the deleted factor is not readable (STO-3). The value is then `true`, because
+    /// the factor was possibly active.
+    ///
+    /// An error means that the store did not confirm a commit. [`Committed`] gives the full rule.
+    ///
+    /// The default is correct for a store that reads the rows before its commit. A store that
+    /// reads the rows after its commit must implement this function.
+    fn delete_totp_committed(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<Committed<bool>, StoreError>> {
+        Box::pin(async move { self.delete_totp(user).await.map(Committed::readable) })
+    }
+
     /// Deletes the active TOTP factor of the user `user` and each recovery code of the user, but
     /// only if the factor is the enrollment `enrollment` (TFA-8). One batch (STO-3).
     ///
@@ -209,6 +224,26 @@ pub trait TwoFactorStore: MaybeSend + MaybeSync {
         user: UserId,
         now: Timestamp,
     ) -> BoxFuture<'_, Result<bool, StoreError>>;
+
+    /// Does the batch of [`remove_factors`](Self::remove_factors), and gives the result of the commit also if
+    /// the status of the deleted factor is not readable (STO-3). The value is then `true`, because
+    /// the factor was possibly active.
+    ///
+    /// An error means that the store did not confirm a commit. [`Committed`] gives the full rule.
+    ///
+    /// The default is correct for a store that reads the rows before its commit. A store that
+    /// reads the rows after its commit must implement this function.
+    fn remove_factors_committed(
+        &self,
+        user: UserId,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Committed<bool>, StoreError>> {
+        Box::pin(async move {
+            self.remove_factors(user, now)
+                .await
+                .map(Committed::readable)
+        })
+    }
 
     /// Replaces the recovery codes of the user `user` with `codes` (TFA-4). One batch (STO-3).
     ///

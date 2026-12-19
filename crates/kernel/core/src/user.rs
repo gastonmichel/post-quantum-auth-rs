@@ -3,7 +3,7 @@
 use pqauth_types::{Email, SessionId, Timestamp, UserId};
 
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
-use crate::store::StoreError;
+use crate::store::{Committed, StoreError};
 
 /// A user that is not deleted (STO-19). The row holds only the data that pqauth must have (ARC-12).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,6 +151,26 @@ pub trait UserStore: MaybeSend + MaybeSync {
         email: &'a Email,
         at: Timestamp,
     ) -> BoxFuture<'a, Result<Option<EmailReplaced>, StoreError>>;
+
+    /// Does the batch of [`set_user_email`](Self::set_user_email), and gives the result of the commit also if
+    /// a row is not readable (STO-3).
+    ///
+    /// An error means that the store did not confirm a commit. [`Committed`] gives the full rule.
+    ///
+    /// The default is correct for a store that reads the rows before its commit. A store that
+    /// reads the rows after its commit must implement this function.
+    fn set_user_email_committed<'a>(
+        &'a self,
+        id: UserId,
+        email: &'a Email,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Committed<Option<EmailReplaced>>, StoreError>> {
+        Box::pin(async move {
+            self.set_user_email(id, email, at)
+                .await
+                .map(Committed::readable)
+        })
+    }
 
     /// Finds the user `id` with its image (API-9). One statement. Gives `None` for a deleted
     /// user (STO-19).

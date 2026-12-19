@@ -3,7 +3,7 @@
 //! The macro [`two_factor_store!`](crate::two_factor_store) makes the implementation of the trait
 //! for a store that runs lists.
 
-use pqauth_core::store::StoreError;
+use pqauth_core::store::{Committed, StoreError};
 use pqauth_crypto::mac::Tag;
 use pqauth_crypto::seal::Sealed;
 #[doc(hidden)]
@@ -12,7 +12,7 @@ use pqauth_two_factor::store::{NewRecoveryCode, StoredTotp, TotpAlgorithm, TotpS
 use pqauth_types::{EnrollmentId, Timestamp, UserId};
 
 use crate::convert::{count, id, optional_micros, optional_timestamp, text, timestamp};
-use crate::list::{List, ListStore, Query, row, statement};
+use crate::list::{List, ListStore, Query, Results, Rows, row, statement};
 
 row! { TotpRow {
     enrollment_id: String,
@@ -154,16 +154,21 @@ pub async fn accept_totp_step(
 }
 
 pub async fn delete_totp(store: &impl ListStore, user: UserId) -> Result<bool, StoreError> {
+    delete_totp_committed(store, user).await?.into_result()
+}
+
+pub async fn delete_totp_committed(
+    store: &impl ListStore,
+    user: UserId,
+) -> Result<Committed<bool>, StoreError> {
     // The statements of `end_skips` change rows only while the factor is active. Thus they are
     // before the deletion (TFA-5, TFA-8).
     let mut list = List::default();
     end_skips(&mut list, user);
     let status = list.read(delete_factor(user));
     delete_codes(&mut list, user);
-    list.run(store, |mut results| {
-        Ok(is_active(results.first(&status)?.as_ref()))
-    })
-    .await
+    list.run_committed(store, |results| deleted_active(results, &status))
+        .await
 }
 
 pub async fn delete_enrollment(
@@ -191,6 +196,15 @@ pub async fn remove_factors(
     user: UserId,
     now: Timestamp,
 ) -> Result<bool, StoreError> {
+    let written = remove_factors_committed(store, user, now);
+    written.await?.into_result()
+}
+
+pub async fn remove_factors_committed(
+    store: &impl ListStore,
+    user: UserId,
+    now: Timestamp,
+) -> Result<Committed<bool>, StoreError> {
     // Find the user, end the sign-ins and the skips while the factor is active, then delete the
     // factors (TFA-4).
     let mut list = List::default();
@@ -204,10 +218,8 @@ pub async fn remove_factors(
     end_skips(&mut list, user);
     let status = list.read(delete_factor(user));
     delete_codes(&mut list, user);
-    list.run(store, |mut results| {
-        Ok(is_active(results.first(&status)?.as_ref()))
-    })
-    .await
+    list.run_committed(store, |results| deleted_active(results, &status))
+        .await
 }
 
 pub async fn replace_recovery_codes(
@@ -336,8 +348,15 @@ fn delete_factor(user: UserId) -> Query<StatusRow> {
     statement!("sql/two_factor/totp_delete.sql" => StatusRow, text(user))
 }
 
-fn is_active(deleted: Option<&StatusRow>) -> bool {
-    deleted.is_some_and(|row| row.status == TotpStatus::Active.as_str())
+/// Gives `true` if the list deleted an active factor. A factor whose status is not readable was
+/// possibly active. Thus the result is then also `true`, and the results keep the error (STO-3).
+/// The list has no other read.
+fn deleted_active(results: &mut Results, deleted: &Rows<StatusRow>) -> bool {
+    let status = results.readable(deleted).pop().and_then(|row| {
+        let status = TotpStatus::from_column(&row.status);
+        results.keep(status.ok_or(StoreError::InvalidRow))
+    });
+    status == Some(TotpStatus::Active) || results.has_invalid()
 }
 
 fn delete_codes<T>(list: &mut List<T>, user: UserId) {
@@ -376,7 +395,7 @@ macro_rules! two_factor_store {
         const _: () = {
             use $crate::two_factor as lists;
             use $crate::two_factor::reexport::{
-                BoxFuture, EnrollmentId, StoreError, Tag, Timestamp, UserId,
+                BoxFuture, Committed, EnrollmentId, StoreError, Tag, Timestamp, UserId,
             };
             use $crate::two_factor::types::{NewRecoveryCode, StoredTotp, TwoFactorStore};
 
@@ -433,6 +452,13 @@ macro_rules! two_factor_store {
                     Box::pin(lists::delete_totp(self, user))
                 }
 
+                fn delete_totp_committed(
+                    &self,
+                    user: UserId,
+                ) -> BoxFuture<'_, Result<Committed<bool>, StoreError>> {
+                    Box::pin(lists::delete_totp_committed(self, user))
+                }
+
                 fn delete_enrollment(
                     &self,
                     user: UserId,
@@ -447,6 +473,14 @@ macro_rules! two_factor_store {
                     now: Timestamp,
                 ) -> BoxFuture<'_, Result<bool, StoreError>> {
                     Box::pin(lists::remove_factors(self, user, now))
+                }
+
+                fn remove_factors_committed(
+                    &self,
+                    user: UserId,
+                    now: Timestamp,
+                ) -> BoxFuture<'_, Result<Committed<bool>, StoreError>> {
+                    Box::pin(lists::remove_factors_committed(self, user, now))
                 }
 
                 fn replace_recovery_codes<'a>(
@@ -495,7 +529,7 @@ macro_rules! two_factor_store {
 #[doc(hidden)]
 pub mod reexport {
     pub use pqauth_core::ports::BoxFuture;
-    pub use pqauth_core::store::StoreError;
+    pub use pqauth_core::store::{Committed, StoreError};
     pub use pqauth_crypto::mac::Tag;
     pub use pqauth_types::{EnrollmentId, Timestamp, UserId};
 }

@@ -17,6 +17,15 @@ mod api_keys;
 // The conformance suite runs the cases of `CredentialStore` only with the credentials
 // feature on. The scenarios also run only with the feature (STO-2).
 mod conformance;
+// The provider examines the tokens feature, and an administrator uses a second factor (STO-2).
+#[cfg(all(
+    feature = "admin",
+    feature = "credentials",
+    feature = "oauth-provider",
+    feature = "tokens",
+    feature = "two-factor"
+))]
+mod corrupt_rows;
 mod counter_conformance;
 #[cfg(feature = "credentials")]
 mod credential_races;

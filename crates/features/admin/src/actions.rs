@@ -62,7 +62,9 @@ impl Service {
         // The open sign-ins end first. Thus they cannot give a session after the deletion.
         store.deny_sign_ins(user, now(cx.auth())?).await?;
         let action = by.cx(cx);
-        for session in store.delete_sessions(user, None).await? {
+        let deleted = store.delete_sessions_committed(user, None).await?;
+        let (deleted, rows) = deleted.into_parts();
+        for session in deleted {
             emit(&action, &KernelEvent::SessionRevoked(session)).await;
         }
         // PLT-2: one event for the action, also for a user with no session.
@@ -70,6 +72,8 @@ impl Service {
         record(&action, event.subject(user)).await;
         // OAP-12: the audit event is above. This event is for the listeners.
         emit(&action, &KernelEvent::UserSessionsRevoked(user)).await;
+        // STO-3: the error of a corrupt row comes after the steps.
+        rows?;
         Ok(by.id() == Some(user))
     }
 

@@ -11,7 +11,7 @@
 use core::marker::PhantomData;
 
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
-use pqauth_core::store::StoreError;
+use pqauth_core::store::{Committed, StoreError};
 
 /// A value of SQLite: a parameter of a statement, or a column of a row (STO-4).
 ///
@@ -315,20 +315,52 @@ impl<T> List<T> {
         T: MaybeSend,
     {
         match store.run_list(self).await {
-            Ok(results) => done(results),
+            Ok(results) => match results.invalid {
+                Some(error) => Err(error),
+                None => done(results),
+            },
             Err(otherwise) => otherwise,
+        }
+    }
+
+    /// Runs the list as [`List::run`], but a row that pqauth cannot read does not hide the commit.
+    /// `done` makes the result from the readable rows.
+    ///
+    /// # Errors
+    ///
+    /// The error of a guard or of the database. It means that the store did not confirm a commit.
+    /// For a guard and for an error of a statement, no row changed. If the store loses the answer to
+    /// the commit, the error is [`StoreError::Unavailable`], and the result is unknown.
+    pub async fn run_committed<S: ListStore>(
+        self,
+        store: &S,
+        done: impl FnOnce(&mut Results) -> T + MaybeSend,
+    ) -> Result<Committed<T>, StoreError>
+    where
+        T: MaybeSend,
+    {
+        match store.run_list(self).await {
+            Ok(mut results) => {
+                let value = done(&mut results);
+                Ok(Committed::new(value, results.invalid.map_or(Ok(()), Err)))
+            }
+            Err(otherwise) => otherwise.map(Committed::readable),
         }
     }
 }
 
 /// The rows of each step. A step that is not a read has no rows.
 #[derive(Default)]
-pub struct Results(Vec<Vec<Columns>>);
+pub struct Results {
+    rows: Vec<Vec<Columns>>,
+    /// The error of the first row that pqauth cannot read.
+    invalid: Option<StoreError>,
+}
 
 impl Results {
     /// Adds the rows of the next step.
     pub fn add(&mut self, rows: Vec<Columns>) {
-        self.0.push(rows);
+        self.rows.push(rows);
     }
 
     /// Removes all the rows of `rows` and reads them.
@@ -337,7 +369,7 @@ impl Results {
     ///
     /// [`StoreError::InvalidRow`] if a row is not a row of the type `R`.
     pub fn all<R: Row>(&mut self, rows: &Rows<R>) -> Result<Vec<R>, StoreError> {
-        let found = self.0.get_mut(rows.step).ok_or(StoreError::InvalidRow)?;
+        let found = self.rows.get_mut(rows.step).ok_or(StoreError::InvalidRow)?;
         core::mem::take(found).into_iter().map(R::read).collect()
     }
 
@@ -349,6 +381,33 @@ impl Results {
     pub fn first<R: Row>(&mut self, rows: &Rows<R>) -> Result<Option<R>, StoreError> {
         Ok(self.all(rows)?.into_iter().next())
     }
+
+    /// Gives the value of `read`. For an error, gives `None` and keeps the error, if it is the
+    /// first one. The writes of the list are then committed (STO-3).
+    pub fn keep<T>(&mut self, read: Result<T, StoreError>) -> Option<T> {
+        match read {
+            Ok(value) => Some(value),
+            Err(error) => {
+                self.invalid.get_or_insert(error);
+                None
+            }
+        }
+    }
+
+    /// Gives `true` if the results keep the error of a row.
+    #[cfg(feature = "two-factor")]
+    pub(crate) const fn has_invalid(&self) -> bool {
+        self.invalid.is_some()
+    }
+
+    /// Removes all the rows of `rows` and gives each row that pqauth can read. It keeps the error
+    /// of the first other row, as [`Results::keep`].
+    pub(crate) fn readable<R: Row>(&mut self, rows: &Rows<R>) -> Vec<R> {
+        let found = self.rows.get_mut(rows.step).map(core::mem::take);
+        let found = self.keep(found.ok_or(StoreError::InvalidRow));
+        let found = found.unwrap_or_default().into_iter();
+        found.filter_map(|row| self.keep(R::read(row))).collect()
+    }
 }
 
 /// A store that runs a list: all the steps, or none of them.
@@ -356,7 +415,9 @@ pub trait ListStore: MaybeSend + MaybeSync {
     /// Runs the steps in their sequence and gives one entry of [`Results`] for each step.
     ///
     /// If a guard is false, the store changes no row and gives the result of the guard. An error
-    /// of the database also changes no row, and it is `Err(Err(error))`.
+    /// of a statement also changes no row, and it is `Err(Err(error))`. If the store loses the
+    /// answer to the commit, the error is [`StoreError::Unavailable`]. After the commit, a row that
+    /// pqauth cannot read is not an error of this function. [`Results::keep`] keeps its error.
     fn run_list<'a, T: MaybeSend + 'a>(
         &'a self,
         list: List<T>,
@@ -411,6 +472,29 @@ mod tests {
         ]));
         let row = row.ok().unwrap();
         assert_eq!((row.codes, row.name), (3, None));
+    }
+
+    #[test]
+    fn sto_3_the_results_keep_the_first_error_of_two_rows_and_each_readable_row() {
+        let mut results = Results::default();
+        assert_eq!(results.keep(Ok(1)), Some(1));
+        assert_eq!(results.invalid, None);
+        assert_eq!(results.keep::<i64>(Err(StoreError::InvalidRow)), None);
+        assert_eq!(results.keep::<i64>(Err(StoreError::Unavailable)), None);
+        assert_eq!(results.invalid, Some(StoreError::InvalidRow));
+        let row = |codes| columns(&[("codes", codes), ("name", Value::Null)]);
+        results.add(vec![
+            row(Value::Null),
+            row(Value::Integer(1)),
+            row(Value::Null),
+            row(Value::Integer(2)),
+        ]);
+        let rows = Rows::<Sample> {
+            step: 0,
+            row: PhantomData,
+        };
+        let found = results.readable(&rows).into_iter().map(|row| row.codes);
+        assert_eq!(found.collect::<Vec<_>>(), [1, 2]);
     }
 
     #[test]

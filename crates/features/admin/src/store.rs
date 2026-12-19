@@ -18,7 +18,7 @@ use core::fmt;
 
 use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
-use pqauth_core::store::StoreError;
+use pqauth_core::store::{Committed, StoreError};
 use pqauth_core::user::{EmailReplaced, User};
 use pqauth_types::{Email, SessionId, Timestamp, UserId};
 
@@ -221,6 +221,26 @@ pub trait AdminStore: MaybeSend + MaybeSync {
         at: Timestamp,
     ) -> BoxFuture<'a, Result<Written<EmailReplaced>, StoreError>>;
 
+    /// Does the batch of [`update_user`](Self::update_user), and gives the result of the commit also if
+    /// a row is not readable (STO-3).
+    ///
+    /// An error means that the store did not confirm a commit. [`Committed`] gives the full rule.
+    ///
+    /// The default is correct for a store that reads the rows before its commit. A store that
+    /// reads the rows after its commit must implement this function.
+    fn update_user_committed<'a>(
+        &'a self,
+        target: Target<'a>,
+        update: UserUpdate<'a>,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Committed<Written<EmailReplaced>>, StoreError>> {
+        Box::pin(async move {
+            self.update_user(target, update, at)
+                .await
+                .map(Committed::readable)
+        })
+    }
+
     /// Writes the ban of the user (ADM-2). It replaces an earlier ban. One batch (STO-3).
     ///
     /// The batch also writes the deny mark of `deny_sign_ins` on each sign-in challenge of the
@@ -231,6 +251,21 @@ pub trait AdminStore: MaybeSend + MaybeSync {
         target: Target<'a>,
         ban: &'a StoredBan,
     ) -> BoxFuture<'a, Result<Written<Vec<SessionId>>, StoreError>>;
+
+    /// Does the batch of [`ban_user`](Self::ban_user), and gives the result of the commit also if
+    /// a row is not readable (STO-3).
+    ///
+    /// An error means that the store did not confirm a commit. [`Committed`] gives the full rule.
+    ///
+    /// The default is correct for a store that reads the rows before its commit. A store that
+    /// reads the rows after its commit must implement this function.
+    fn ban_user_committed<'a>(
+        &'a self,
+        target: Target<'a>,
+        ban: &'a StoredBan,
+    ) -> BoxFuture<'a, Result<Committed<Written<Vec<SessionId>>>, StoreError>> {
+        Box::pin(async move { self.ban_user(target, ban).await.map(Committed::readable) })
+    }
 
     /// Deletes the ban of the user (ADM-2). Gives `Done(false)` if no ban is in effect at `now`.
     /// One batch (STO-3).

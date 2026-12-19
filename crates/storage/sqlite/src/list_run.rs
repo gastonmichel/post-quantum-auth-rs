@@ -43,7 +43,10 @@ fn failed<T>(error: sqlx::Error) -> Result<T, StoreError> {
     Err(store_error(&error))
 }
 
-/// Runs the steps and stops at the first guard that is false.
+/// Runs the steps and stops at the first guard that is false, or at an error of the database.
+///
+/// A row that pqauth cannot read does not stop the steps. The results keep its error. Thus the
+/// caller can commit the writes before it gives the error (STO-3).
 async fn run_steps<T>(
     connection: &mut SqliteConnection,
     steps: Vec<Step<T>>,
@@ -71,7 +74,7 @@ async fn run_steps<T>(
             Step::Read(statement) => {
                 let query = query(statement).fetch_all(&mut *connection);
                 for row in query.await.map_err(failed)? {
-                    rows.push(columns(&row).map_err(Err)?);
+                    rows.extend(results.keep(columns(&row)));
                 }
             }
         }

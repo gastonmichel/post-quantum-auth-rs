@@ -335,10 +335,13 @@ pub async fn delete_totp(cx: &Cx<'_>, store: &dyn TwoFactorStore) -> Result<Repl
     if second_factor_rule(cx, user.id).await? != SecondFactorRule::NotNecessary {
         return Err(AuthError::new(ErrorCode::Conflict));
     }
-    if !store.delete_totp(user.id).await? {
+    let (deleted, rows) = store.delete_totp_committed(user.id).await?.into_parts();
+    if !deleted {
         return Err(AuthError::new(ErrorCode::NotFound));
     }
     notice_after_change(cx, &user, SecondFactorChange::Removed);
+    // STO-3: the error of a corrupt row comes after the steps.
+    rows?;
     Ok(Reply::new(()))
 }
 

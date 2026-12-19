@@ -267,10 +267,10 @@ pub async fn reset_password(
     // CRD-5, SES-6, SES-11, STO-3: one batch claims the link, writes the password, ends
     // each pending sign-in, and deletes each session and each known device. If a step
     // fails, no row changes and the link stays valid.
-    let Some(completed) = store
-        .complete_password_reset(challenge.id, user.id, &row, now)
-        .await?
-    else {
+    let completed = store
+        .complete_password_reset_committed(challenge.id, user.id, &row, now)
+        .await?;
+    let (Some(completed), rows) = completed.into_parts() else {
         let expired = challenge.expires_at <= now;
         return Err(AuthError::new(if expired {
             ErrorCode::ChallengeExpired
@@ -293,12 +293,15 @@ pub async fn reset_password(
     for event in &events {
         emit(cx, event).await;
     }
-    let mut reply = Reply::new(());
+    // STO-3: the reset is committed. Thus a step that fails does not stop the other steps, and
+    // the first error comes after them. The error of a corrupt row is the first one.
     // CRD-5: the browser of the reset becomes the only known device.
-    if let Some(device) = remember_browser(cx, user.id).await? {
-        reply.effects.client_state.push(device);
-    }
-    notify_change(cx, &user, PasswordChangeCause::Reset, now).await?;
+    let remembered = remember_browser(cx, user.id).await;
+    let notified = notify_change(cx, &user, PasswordChangeCause::Reset, now).await;
+    rows?;
+    let mut reply = Reply::new(());
+    reply.effects.client_state.extend(remembered?);
+    notified?;
     Ok(reply)
 }
 

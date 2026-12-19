@@ -63,7 +63,10 @@ impl fmt::Debug for DenySignInInput {
 /// used, the error of a credential lock or of an unlink, `unavailable` with
 /// no mailer for the reset link, or an internal error. If a step fails, the link does not
 /// expire, and the client can send the deny again. The retry does each step
-/// again.
+/// again. A deleted session with a corrupt row does not stop the steps, and the
+/// result is an internal error (STO-3). The link expires only if each later step is successful.
+/// If the reset message also fails, the link stays usable. The error of the row is the first
+/// error, thus it comes before an error of a later step.
 pub async fn deny_sign_in(
     cx: &Cx<'_>,
     id: ChallengeId,
@@ -108,6 +111,7 @@ pub async fn deny_sign_in(
             lock.lock(cx, user_id).await?;
         }
     }
+    let mut rows = Ok(());
     if after_sign_in {
         // SES-11: a confirmation completed the sign-in. Thus a different
         // person has the first factor and can read the mailbox.
@@ -115,16 +119,27 @@ pub async fn deny_sign_in(
         // The devices go first. A sign-in on a known device reads the device again after it
         // writes its session. Thus the sign-in or this deny deletes that session.
         auth.store().delete_devices(user_id).await?;
-        for session in auth.store().delete_sessions(user_id, None).await? {
+        let deleted = auth.store().delete_sessions_committed(user_id, None);
+        let (deleted, invalid) = deleted.await?.into_parts();
+        rows = invalid;
+        for session in deleted {
             emit(cx, &KernelEvent::SessionRevoked(session)).await;
         }
     }
     emit(cx, &KernelEvent::SignInDenied(user_id)).await;
-    if !provider && let Some(user) = auth.store().find_user(user_id).await? {
-        send_forced_reset(cx, &user, now).await?;
-    }
-    // SES-11: this step comes last. Then a later deny sends no second message.
-    auth.store().expire_challenge(id, now).await?;
+    let steps = async {
+        if !provider && let Some(user) = auth.store().find_user(user_id).await? {
+            send_forced_reset(cx, &user, now).await?;
+        }
+        // SES-11: this step comes last. Then a later deny sends no second message. If the message
+        // failed, the link stays open, and the client can send the deny again.
+        auth.store().expire_challenge(id, now).await?;
+        Ok::<_, AuthError>(())
+    };
+    let steps = steps.await;
+    // STO-3: the error of a corrupt row is the first error. It comes after the steps.
+    rows?;
+    steps?;
     let mut reply = Reply::new(());
     reply.effects.client_state.push(ClientState {
         name: CHALLENGE_COOKIE,
