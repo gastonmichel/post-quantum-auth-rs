@@ -6,6 +6,7 @@ use std::sync::Arc;
 use pqauth_admin::store::{AdminStore as _, StoredBan, Target, Written};
 use pqauth_admin::{AdminConfig, AdminFeature, AuthAdmin as _};
 use pqauth_core::events::{EventKind, UserBan};
+use pqauth_core::mail::OutboundEmail;
 use pqauth_core::session::SessionStore as _;
 use pqauth_core::store::{Committed, StoreError};
 use pqauth_core::user::UserStore as _;
@@ -484,6 +485,6 @@ pub(crate) async fn sto_3_tfa_4_a_removal_of_a_factor_with_a_corrupt_status_does
     )?;
     ports.spawner.run_until_idle();
     let messages = ports.outbox.messages();
-    let names = messages.iter().map(|message| message.type_name());
+    let names = messages.iter().map(OutboundEmail::type_name);
     equal(&names.collect::<Vec<_>>(), &vec!["SecondFactorChanged"])
 }
