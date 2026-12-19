@@ -19,11 +19,13 @@ pqauth-testkit.workspace = true
 
 # A native build compiles no Worker (ADP-5).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+http.workspace = true
 pqauth-admin.workspace = true
 pqauth-api-keys.workspace = true
 pqauth-core.workspace = true
 pqauth-credentials.workspace = true
 pqauth-crypto.workspace = true
+pqauth-http = { path = "../../kernel/http" }
 pqauth-oauth-client.workspace = true
 pqauth-oauth-provider.workspace = true
 pqauth-organizations.workspace = true
@@ -34,7 +36,10 @@ pqauth-store-sqlite = { path = "../../storage/sqlite", features = ["admin", "api
 pqauth-tokens.workspace = true
 pqauth-two-factor.workspace = true
 pqauth-types.workspace = true
+pqauth-workers = { path = "../../adapters/workers" }
 serde_json.workspace = true
+tower-layer.workspace = true
+tower-service.workspace = true
 worker = { workspace = true, features = ["d1"] }
 
 # The unit tests compare the list of the migration files with the list of the SQLite store.

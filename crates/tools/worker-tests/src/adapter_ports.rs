@@ -1,0 +1,177 @@
+//! The ports of the Workers adapter (ADP-5). The functions of the runtime are fakes. Thus the
+//! tests read no real clock and no real entropy, and they do not wait.
+
+use core::future::{Future, poll_fn};
+use core::pin::Pin;
+use core::task::Poll;
+use core::time::Duration;
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use pqauth_core::ports::EntropyError;
+use pqauth_core::{Auth, AuthBuilder, BaseUrl, NoBaseUrl, NoStore, Runtime as _, WithStore};
+use pqauth_testkit::{MemoryKeyValue, MemoryStore, TestPorts, fixtures};
+use pqauth_workers::WorkersRuntime;
+use worker::js_sys::{Uint8Array, global};
+use worker::wasm_bindgen::{JsCast as _, JsValue};
+
+use crate::check::{Check, contains, equal};
+use crate::database::message;
+use crate::serve::Context;
+use crate::stub::{Fake, FakeContext, Timers, property};
+
+/// Sets `Date.now` to `milliseconds`.
+fn clock(milliseconds: f64) -> Check<Fake> {
+    let date = property(&global(), "Date")?;
+    Fake::new(&date, "now", move |_, _| Ok(milliseconds.into()))
+}
+
+/// Polls `future` one time, and gives `true` if it completed.
+pub(crate) async fn completes<F: Future + Unpin>(future: &mut F) -> bool {
+    poll_fn(|cx| Poll::Ready(Pin::new(&mut *future).poll(cx).is_ready())).await
+}
+
+pub(crate) async fn adp_5_the_clock_is_the_function_date_now(_: Context) -> Check {
+    let context = FakeContext::new()?;
+    let runtime = WorkersRuntime::new(&context.context);
+    let _fake = clock(1_796_460_191_123.0)?;
+    let expected = Duration::from_millis(1_796_460_191_123);
+    equal(&runtime.clock().now(), &expected)
+}
+
+pub(crate) async fn adp_5_the_entropy_source_is_the_function_get_random_values(
+    _: Context,
+) -> Check {
+    let context = FakeContext::new()?;
+    let entropy = WorkersRuntime::new(&context.context).entropy();
+    let crypto = property(&global(), "crypto")?;
+    let mut bytes = [0_u8; 4];
+    {
+        let _fake = Fake::new(&crypto, "getRandomValues", |buffer, _| {
+            let array: Uint8Array = buffer.clone().dyn_into()?;
+            for index in 0..array.length() {
+                array.set_index(index, u8::try_from(index + 7).unwrap_or(0));
+            }
+            Ok(buffer)
+        })?;
+        equal(&entropy.fill(&mut bytes), &Ok(()))?;
+        equal(&bytes, &[7, 8, 9, 10])?;
+    }
+    let _fake = Fake::new(&crypto, "getRandomValues", |_, _| Err("no entropy".into()))?;
+    equal(&entropy.fill(&mut bytes), &Err(EntropyError))
+}
+
+pub(crate) async fn adp_5_the_timer_waits_for_the_duration(_: Context) -> Check {
+    let context = FakeContext::new()?;
+    let timer = WorkersRuntime::new(&context.context).timer();
+    let timers = Timers::new()?;
+    let mut sleep = timer.sleep(Duration::from_millis(1500));
+    equal(&completes(&mut sleep).await, &false)?;
+    equal(&timers.started(), &vec![1500.0])?;
+    timers.fire()();
+    equal(&completes(&mut sleep).await, &true)
+}
+
+pub(crate) async fn adp_5_a_dropped_sleep_stops_its_timer(_: Context) -> Check {
+    let context = FakeContext::new()?;
+    let timer = WorkersRuntime::new(&context.context).timer();
+    let timers = Timers::new()?;
+    let mut sleep = timer.sleep(Duration::from_secs(1));
+    completes(&mut sleep).await;
+    equal(&timers.stopped(), &0)?;
+    drop(sleep);
+    equal(&timers.stopped(), &1)
+}
+
+/// `setTimeout` gets a signed number of 32 bits. A larger time must not end immediately.
+pub(crate) async fn adp_5_a_very_long_sleep_gets_the_longest_time_of_the_runtime(
+    _: Context,
+) -> Check {
+    let context = FakeContext::new()?;
+    let timer = WorkersRuntime::new(&context.context).timer();
+    let timers = Timers::new()?;
+    completes(&mut timer.sleep(Duration::MAX)).await;
+    equal(&timers.started(), &vec![f64::from(i32::MAX)])
+}
+
+pub(crate) async fn adp_5_the_spawner_gives_the_task_to_wait_until(_: Context) -> Check {
+    let context = FakeContext::new()?;
+    let done = Rc::new(Cell::new(false));
+    let flag = Rc::clone(&done);
+    let spawner = WorkersRuntime::new(&context.context).spawner();
+    spawner.spawn(Box::pin(async move { flag.set(true) }));
+    equal(&context.complete().await?, &1)?;
+    equal(&done.get(), &true)
+}
+
+pub(crate) async fn adp_5_the_blocking_port_runs_the_job_inline(_: Context) -> Check {
+    let context = FakeContext::new()?;
+    let blocking = WorkersRuntime::new(&context.context).blocking();
+    let done = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&done);
+    let mut run = blocking.run(Box::new(move || flag.store(true, Ordering::Relaxed)));
+    equal(&completes(&mut run).await, &true)?;
+    equal(&done.load(Ordering::Relaxed), &true)
+}
+
+type Builder = AuthBuilder<BaseUrl, WithStore<MemoryStore>>;
+type Failure = Box<dyn std::error::Error>;
+
+/// Configures the builder as an application does, with the URL `url` and no mailer.
+fn configure(builder: AuthBuilder<NoBaseUrl, NoStore>, url: &str) -> Result<Builder, Failure> {
+    let ports = TestPorts::new();
+    Ok(builder
+        .base_url(url)?
+        .keyring(fixtures::keyring())
+        .store(ports.store.clone())
+        .key_value(MemoryKeyValue::new(Arc::new(ports.clock))))
+}
+
+/// Gives the text of the error of `auth`.
+fn failure(auth: worker::Result<Auth>) -> Check<String> {
+    match auth {
+        Ok(_) => Err("the function gave an Auth value".to_owned()),
+        Err(error) => Ok(message(error)),
+    }
+}
+
+pub(crate) async fn adp_5_the_function_auth_gives_the_ports_of_the_runtime_to_the_builder(
+    context: Context,
+) -> Check {
+    let fake = FakeContext::new()?;
+    let auth = pqauth_workers::auth(&context.env, &fake.context, |builder| {
+        let builder = configure(builder, fixtures::BASE_URL)?;
+        Ok(builder.feature(crate::adapter::SignIn))
+    });
+    let auth = auth.map_err(message)?;
+    equal(&auth.http_client().is_some(), &true)?;
+    let _clock = clock(5000.0)?;
+    equal(&auth.clock().now(), &Duration::from_secs(5))?;
+    auth.spawner().spawn(Box::pin(async {}));
+    equal(&fake.complete().await?, &1)
+}
+
+pub(crate) async fn adp_5_the_function_auth_gives_the_error_of_the_configuration(
+    context: Context,
+) -> Check {
+    let fake = FakeContext::new()?;
+    let auth = |url| {
+        let configure = |builder| configure(builder, url);
+        pqauth_workers::auth(&context.env, &fake.context, configure)
+    };
+    // The builder refuses the URL.
+    contains(&failure(auth("http://app.example"))?, "URL")?;
+    // The build refuses a configuration with no sign-in method (WS-3).
+    contains(&failure(auth(fixtures::BASE_URL))?, "credentials")?;
+    // An error of the runtime stays the same error, for example for a missing binding.
+    let auth = pqauth_workers::auth(&context.env, &fake.context, |_| -> Result<Builder, _> {
+        Err(worker::Error::from(JsValue::from("no binding")).into())
+    });
+    match auth {
+        Err(worker::Error::JsError(text)) => equal(&text, &"no binding".to_owned()),
+        Err(error) => Err(format!("the error is a different one: {error:?}")),
+        Ok(_) => Err("the function gave an Auth value".to_owned()),
+    }
+}
