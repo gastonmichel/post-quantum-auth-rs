@@ -395,6 +395,7 @@ impl Results {
     }
 
     /// Gives `true` if the results keep the error of a row.
+    #[cfg(feature = "two-factor")]
     pub(crate) const fn has_invalid(&self) -> bool {
         self.invalid.is_some()
     }
