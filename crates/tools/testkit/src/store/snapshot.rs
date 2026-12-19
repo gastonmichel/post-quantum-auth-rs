@@ -95,8 +95,33 @@ pub fn changed_tables(before: &StoreSnapshot, after: &StoreSnapshot) -> Vec<&'st
         .collect()
 }
 
-/// The texts that show that a `Debug` form hides a value.
-const HIDDEN: [&str; 2] = ["REDACTED", ".. }"];
+/// Gives `true` if the `Debug` text of a row hides a value.
+///
+/// The marks of a hidden value are `REDACTED` and `.. }` out of a string literal, and a string
+/// literal that is exactly `"[REDACTED]"`. A stored text is always in a string literal. Thus a
+/// name such as `REDACTED` is not a mark. Only the stored text `[REDACTED]` is the same as a mark.
+fn hides_value(text: &str) -> bool {
+    // With no escape sequence, each quote starts or ends a literal.
+    let text = text.replace(r"\\", "_").replace(r#"\""#, "_");
+    let mut parts = text.split('"').enumerate();
+    parts.any(|(index, part)| {
+        if index % 2 == 0 {
+            part.contains("REDACTED") || part.contains(".. }")
+        } else {
+            part == "[REDACTED]"
+        }
+    })
+}
+
+/// The text of a [`Reveal`]. Its `Debug` form is the text with no quotes. Thus the snapshot can
+/// see in it a `Debug` form that hides a value.
+struct Revealed(String);
+
+impl fmt::Debug for Revealed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 /// Collects the tables of a snapshot.
 #[derive(Default)]
@@ -115,9 +140,7 @@ impl Builder {
     {
         let rows: Vec<String> = rows.into_iter().map(|row| format!("{row:?}")).collect();
         assert!(
-            !rows
-                .iter()
-                .any(|row| HIDDEN.iter().any(|hidden| row.contains(hidden))),
+            !rows.iter().any(|row| hides_value(row)),
             "the Debug form of the table {name} hides a value: add a Reveal to the snapshot"
         );
         let old = self.0.insert(name, TableState { name, rows });
@@ -130,7 +153,7 @@ impl Builder {
         name: &'static str,
         rows: &BTreeMap<K, V>,
     ) {
-        self.table(name, rows.iter().map(|(k, v)| (k, v.reveal())));
+        self.table(name, rows.iter().map(|(k, v)| (k, Revealed(v.reveal()))));
     }
 }
 
@@ -215,7 +238,13 @@ impl Reveal for PendingEmailSignIn {
             binding_digest,
             code,
         } = self;
-        let fields = (email, name, persistent, binding_digest, code.reveal());
+        let fields = (
+            email,
+            name,
+            persistent,
+            binding_digest,
+            Revealed(code.reveal()),
+        );
         format!("{fields:?}")
     }
 }
@@ -230,7 +259,10 @@ impl<S: fmt::Debug> Reveal for (S, StoredCode) {
                 expires_at,
             },
         ) = self;
-        format!("{:?}", (session, email, code.reveal(), expires_at))
+        format!(
+            "{:?}",
+            (session, email, Revealed(code.reveal()), expires_at)
+        )
     }
 }
 
@@ -393,7 +425,9 @@ mod tests {
     use pqauth_tokens::store::{PrivateKey, StoredSigningKey, TokenStore as _};
     use pqauth_types::{ChallengeId, OAuthClientId, Secret, Timestamp};
 
-    use super::{Builder, MemoryStore, StoreSnapshot, TableState, changed_tables};
+    use super::{
+        BTreeMap, Builder, MemoryStore, Reveal, StoreSnapshot, TableState, Tag, changed_tables,
+    };
     use crate::now_or_never;
 
     fn at(seconds: i64) -> Timestamp {
@@ -590,5 +624,53 @@ mod tests {
     fn api_6_the_snapshot_refuses_a_debug_form_that_is_not_exhaustive() {
         let mut out = Builder::default();
         out.table("hidden", [request([1; 32])]);
+    }
+
+    /// The text of a user can have the marks of a hidden value.
+    #[test]
+    fn api_6_the_snapshot_accepts_a_stored_text_with_the_marks_of_a_hidden_value() {
+        for name in [
+            "REDACTED",
+            "the [REDACTED] text",
+            "{ a, .. }",
+            r#"\"REDACTED\"#,
+        ] {
+            let snapshot = |name: &str| {
+                let store = MemoryStore::new();
+                let client = StoredClient {
+                    name: name.to_owned(),
+                    ..client()
+                };
+                let written = now_or_never(store.create_client(&client, Some(&digest(1))));
+                assert_eq!(written.unwrap(), Ok(true));
+                store.snapshot()
+            };
+            let changed = changed_tables(&snapshot("Client"), &snapshot(name));
+            assert_eq!(changed, ["oauth_clients"]);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "the Debug form of the table hidden hides a value")]
+    fn api_6_the_snapshot_refuses_a_field_with_the_text_of_a_hidden_value() {
+        let mut out = Builder::default();
+        let tag = Tag::new(1, [1; 32]);
+        out.table("hidden", [("a \" quote", tag)]);
+    }
+
+    /// A row with a [`Reveal`] that shows one field only with its `Debug` form.
+    struct Incomplete(Secret<String>);
+
+    impl Reveal for Incomplete {
+        fn reveal(&self) -> String {
+            format!("{:?}", self.0)
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "the Debug form of the table hidden hides a value")]
+    fn api_6_the_snapshot_refuses_a_reveal_that_hides_a_value() {
+        let rows = BTreeMap::from([(1, Incomplete(Secret::new(String::from("value"))))]);
+        Builder::default().revealed("hidden", &rows);
     }
 }
