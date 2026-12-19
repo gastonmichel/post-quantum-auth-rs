@@ -275,6 +275,57 @@ impl Feature for Removes {
     }
 }
 
+/// A feature with two removals: the first one removes the factors, and the second one fails.
+struct RemovesOne;
+
+impl SecondFactorRemoval for RemovesOne {
+    fn remove_factors<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: &'a User,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::Unavailable)) })
+    }
+}
+
+impl Feature for RemovesOne {
+    fn id(&self) -> FeatureId {
+        FeatureId::TwoFactor
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.second_factor_removal(std::sync::Arc::new(Removes));
+        reg.second_factor_removal(std::sync::Arc::new(Self));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+/// The first removal is committed. Thus its event follows, also when the second removal fails.
+#[test]
+fn sto_3_tfa_4_a_removal_that_fails_after_a_committed_removal_does_not_stop_the_event() {
+    let sink = MemoryEventSink::new();
+    let world = World::with(|builder| builder.event_sink(sink.clone()).feature(RemovesOne));
+    let user = world.user(1);
+    let error = now_or_never(world.auth.users().remove_factors(user))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.code(), ErrorCode::Unavailable);
+    let kinds: Vec<_> = sink.events().into_iter().map(|event| event.kind).collect();
+    assert_eq!(kinds, [EventKind::SecondFactorRemoved]);
+}
+
 fn plan(world: &World, user: pqauth_types::UserId) -> CountedPlan {
     let made = now_or_never(world.auth.users().plan_purge(user)).unwrap();
     CountedPlan::from(&made.unwrap())

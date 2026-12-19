@@ -25,7 +25,7 @@ use crate::keys::SigningKeyInfo;
 use crate::mail::OutboundEmail;
 use crate::ports::{BoxFuture, MaybeSend, MaybeSync};
 use crate::session::{AuthMethod, Strength};
-use crate::store::TokenDigest;
+use crate::store::{Committed, TokenDigest};
 use crate::user::User;
 use crate::users::{SignUpMode, SignUpSource};
 use serde::{Deserialize, Serialize};
@@ -278,6 +278,19 @@ pub trait SecondFactorRemoval: MaybeSend + MaybeSync {
         cx: &'a Cx<'a>,
         user: &'a User,
     ) -> BoxFuture<'a, Result<bool, AuthError>>;
+
+    /// Does the work of [`remove_factors`](Self::remove_factors), and gives the result of the commit
+    /// also if a row is not readable (STO-3). The notice then also goes to the user.
+    ///
+    /// The default is correct for a feature whose store reads the rows before its commit. The
+    /// kernel calls this function.
+    fn remove_factors_committed<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: &'a User,
+    ) -> BoxFuture<'a, Result<Committed<bool>, AuthError>> {
+        Box::pin(async move { self.remove_factors(cx, user).await.map(Committed::readable) })
+    }
 }
 
 crate::described! {

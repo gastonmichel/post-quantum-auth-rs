@@ -12,7 +12,7 @@ use pqauth_core::feature::RawInput;
 use pqauth_core::mail::{OutboundEmail, RecoveryCodeUsed, SecondFactorChange};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::sign_in::skips_second_factor;
-use pqauth_core::store::StoreError;
+use pqauth_core::store::{Committed, StoreError};
 use pqauth_core::user::User;
 use pqauth_core::{Auth, AuthError, Cx, ErrorCode};
 use pqauth_crypto::mac::{self, MacPurpose, Tag};
@@ -170,13 +170,26 @@ impl SecondFactorRemoval for Removal {
         user: &'a User,
     ) -> BoxFuture<'a, Result<bool, AuthError>> {
         Box::pin(async move {
+            let written = self.remove_factors_committed(cx, user).await?;
+            Ok(written.into_result()?)
+        })
+    }
+
+    fn remove_factors_committed<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: &'a User,
+    ) -> BoxFuture<'a, Result<Committed<bool>, AuthError>> {
+        Box::pin(async move {
             let at = now(cx.auth())?;
-            match self.store.remove_factors(user.id, at).await {
-                Ok(true) => {
-                    notice_after_change(cx, user, SecondFactorChange::Removed);
-                    Ok(true)
+            match self.store.remove_factors_committed(user.id, at).await {
+                Ok(written) => {
+                    let (removed, rows) = written.into_parts();
+                    if removed {
+                        notice_after_change(cx, user, SecondFactorChange::Removed);
+                    }
+                    Ok(Committed::new(removed, rows))
                 }
-                Ok(false) => Ok(false),
                 // STO-19: a deletion of the user won the race.
                 Err(StoreError::Deleted) => Err(AuthError::new(ErrorCode::NotFound)),
                 Err(error) => Err(error.into()),

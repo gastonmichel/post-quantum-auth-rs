@@ -124,6 +124,8 @@ const TESTS: &[(&str, Run)] = tests! {
         sto_3_a_committed_list_gives_the_readable_sessions_and_the_error_of_the_row,
         sto_3_a_false_guard_with_a_corrupt_session_row_changes_no_row,
         sto_3_the_steps_run_after_a_commit_with_a_corrupt_session_row,
+        sto_3_tfa_8_the_deletion_of_a_factor_with_a_corrupt_status_gives_the_removal,
+        sto_3_tfa_4_a_removal_of_a_factor_with_a_corrupt_status_does_each_step,
     }
     kernel_cases {
         qa_3_d1_runs_each_case_of_the_kernel_suite,

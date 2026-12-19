@@ -10,16 +10,18 @@ use pqauth_core::session::SessionStore as _;
 use pqauth_core::store::{Committed, StoreError};
 use pqauth_core::user::UserStore as _;
 use pqauth_core::{Auth, ErrorCode};
+use pqauth_crypto::seal::Sealed;
 use pqauth_store_d1::D1Store;
 use pqauth_store_sqlite::list::{Columns, List, Query, Row, Statement, Value};
 use pqauth_testkit::{MemoryEventSink, MemoryKeyValue, TestPorts, fixtures};
+use pqauth_two_factor::store::{StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore as _};
 use pqauth_two_factor::{TwoFactor, TwoFactorConfig};
-use pqauth_types::{Email, SessionId};
+use pqauth_types::{Email, EnrollmentId, SessionId};
 use worker::D1Database;
 
 use crate::applied::migrate;
 use crate::check::{Check, equal};
-use crate::database::{Value as Parameter, count, message, query};
+use crate::database::{Batch, Value as Parameter, count, message, query};
 use crate::kernel_races::{at, given, user_id};
 use crate::serve::{Context, database};
 
@@ -349,16 +351,16 @@ pub(crate) async fn sto_3_a_false_guard_with_a_corrupt_session_row_changes_no_ro
     equal(&count(&context.db, "pqauth_sessions").await?, &2)
 }
 
-/// D1 has no store of the OAuth provider. Thus the test examines the events and the notices, and the
-/// SQLite test `corrupt_rows` also examines the grants.
-pub(crate) async fn sto_3_the_steps_run_after_a_commit_with_a_corrupt_session_row(
-    context: Context,
-) -> Check {
-    let store = given_a_corrupt_session(&context).await?;
-    let (ports, sink) = (TestPorts::new(), MemoryEventSink::new());
+/// Makes the server on `store`, with the fake ports `ports` and the event sink `sink`.
+fn auth_of(
+    context: &Context,
+    store: D1Store,
+    ports: &TestPorts,
+    sink: &MemoryEventSink,
+) -> Check<Auth> {
     let other = || database(&context.env, context.index).map(D1Store::new);
     let clock = Arc::new(ports.clock.clone());
-    let auth = Auth::builder_unchecked()
+    Auth::builder_unchecked()
         .base_url(fixtures::BASE_URL)
         .map_err(|error| format!("{error:?}"))?
         .store(store)
@@ -377,7 +379,17 @@ pub(crate) async fn sto_3_the_steps_run_after_a_commit_with_a_corrupt_session_ro
             other().map_err(message)?,
         ))
         .build()
-        .map_err(|error| format!("{error:?}"))?;
+        .map_err(|error| format!("{error:?}"))
+}
+
+/// D1 has no store of the OAuth provider. Thus the test examines the events and the notices, and the
+/// SQLite test `corrupt_rows` also examines the grants.
+pub(crate) async fn sto_3_the_steps_run_after_a_commit_with_a_corrupt_session_row(
+    context: Context,
+) -> Check {
+    let store = given_a_corrupt_session(&context).await?;
+    let (ports, sink) = (TestPorts::new(), MemoryEventSink::new());
+    let auth = auth_of(&context, store, &ports, &sink)?;
     let email = Email::new("new@example.com");
     let changed = auth.users().set_email(user_id(1)?, email).await;
     equal(
@@ -400,4 +412,78 @@ pub(crate) async fn sto_3_the_steps_run_after_a_commit_with_a_corrupt_session_ro
     let ban = UserBan { expires_at: None };
     events.extend([EventKind::UserBanned(ban), revoked]);
     equal(&kinds().collect::<Vec<_>>(), &events)
+}
+
+/// Writes an active TOTP factor of the user 1 with the status `status`, which pqauth cannot read.
+async fn write_corrupt_factor(context: &Context, store: &D1Store, status: &[u8]) -> Check {
+    let user = user_id(1)?;
+    let enrollment = EnrollmentId::new(at(0)?, [1; 10]);
+    let totp = StoredTotp {
+        user_id: user,
+        enrollment: enrollment.map_err(|error| format!("{error:?}"))?,
+        secret: Sealed::from_bytes(&[1, 1, 0, 0, 0, 7, 1, 1]),
+        algorithm: TotpAlgorithm::Sha256,
+        status: TotpStatus::Active,
+        last_step: None,
+        created_at: at(0)?,
+        confirmed_at: Some(at(0)?),
+    };
+    equal(&store.import_totp(&totp, &[]).await, &Ok(true))?;
+    // One batch has one connection. Thus the pragma applies to the update.
+    let mut batch = Batch::default();
+    let off = include_str!("../../../storage/sqlite/tests/sql/check_constraints_off.sql");
+    batch.add(off, []);
+    let write = include_str!("../../../storage/sqlite/tests/sql/totp_status_bytes.sql");
+    batch.add(write, [Parameter::Blob(status.to_vec())]);
+    let on = include_str!("../../../storage/sqlite/tests/sql/check_constraints_on.sql");
+    batch.add(on, []);
+    batch.run(&context.db).await?;
+    equal(&store.find_totp(user).await, &Err(StoreError::InvalidRow))
+}
+
+/// A text that is not UTF-8 gets a replacement character from D1. Thus it is an unknown status.
+pub(crate) async fn sto_3_tfa_8_the_deletion_of_a_factor_with_a_corrupt_status_gives_the_removal(
+    context: Context,
+) -> Check {
+    let store = given(&context).await?;
+    let user = user_id(1)?;
+    let removed = Ok((true, Err(StoreError::InvalidRow)));
+    for status in [&[0xFF][..], b"unknown"] {
+        write_corrupt_factor(&context, &store, status).await?;
+        let deleted = store.delete_totp_committed(user).await;
+        equal(&deleted.map(Committed::into_parts), &removed)?;
+        equal(&store.find_totp(user).await, &Ok(None))?;
+        write_corrupt_factor(&context, &store, status).await?;
+        let deleted = store.remove_factors_committed(user, at(1)?).await;
+        equal(&deleted.map(Committed::into_parts), &removed)?;
+        equal(&store.find_totp(user).await, &Ok(None))?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn sto_3_tfa_4_a_removal_of_a_factor_with_a_corrupt_status_does_each_step(
+    context: Context,
+) -> Check {
+    let store = given(&context).await?;
+    write_corrupt_factor(&context, &store, b"unknown").await?;
+    let (ports, sink) = (TestPorts::new(), MemoryEventSink::new());
+    // The notice goes only to a verified address.
+    let email = Email::new("user@example.com");
+    let verified = store.set_user_email(user_id(1)?, &email, at(1)?).await;
+    equal(&verified.is_ok(), &true)?;
+    let auth = auth_of(&context, store, &ports, &sink)?;
+    let removed = auth.users().remove_factors(user_id(1)?).await;
+    equal(
+        &removed.err().map(|error| error.code()),
+        &Some(ErrorCode::Internal),
+    )?;
+    let kinds = sink.events().into_iter().map(|event| event.kind);
+    equal(
+        &kinds.collect::<Vec<_>>(),
+        &vec![EventKind::SecondFactorRemoved],
+    )?;
+    ports.spawner.run_until_idle();
+    let messages = ports.outbox.messages();
+    let names = messages.iter().map(|message| message.type_name());
+    equal(&names.collect::<Vec<_>>(), &vec!["SecondFactorChanged"])
 }

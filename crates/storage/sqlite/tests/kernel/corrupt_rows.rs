@@ -10,9 +10,10 @@ use pqauth_admin::store::{AdminStore as _, StoredBan, Target, Written};
 use pqauth_admin::{AdminConfig, AdminFeature, AuthAdmin as _, Change, UserChanges};
 use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _, PendingSignIn};
 use pqauth_core::contracts::{Contracts, FactorKind, KernelEvent, Listener};
+use pqauth_core::deletion::remove_factors;
 use pqauth_core::device::DeviceStore as _;
 use pqauth_core::devices::{DenySignInInput, deny_sign_in};
-use pqauth_core::events::{EventKind, UserBan, UserChange};
+use pqauth_core::events::{Actor, EventKind, UserBan, UserChange};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::mail::OutboundEmail;
 use pqauth_core::operation::{Operation as _, OperationId};
@@ -23,7 +24,7 @@ use pqauth_core::session::{
 };
 use pqauth_core::sessions::{RevokeSessionsInput, revoke_sessions, rotate_token};
 use pqauth_core::sign_in::{CHALLENGE_COOKIE, VerifyChallengeInput, verify_challenge};
-use pqauth_core::store::StoreError;
+use pqauth_core::store::{Committed, StoreError};
 use pqauth_core::user::{User, UserStore as _};
 use pqauth_core::{Auth, AuthError, Caller, Cx, ErrorCode};
 use pqauth_credentials::change::{ChangePassword, SetPassword};
@@ -32,7 +33,9 @@ use pqauth_credentials::reset::ResetPassword;
 use pqauth_credentials::sign_in::SignIn;
 use pqauth_credentials::store::{CredentialStore as _, PendingEmailChange, StoredPassword};
 use pqauth_credentials::{Credentials, CredentialsConfig};
+use pqauth_crypto::mac::Tag;
 use pqauth_crypto::password::{self, Argon2Params};
+use pqauth_crypto::seal::Sealed;
 use pqauth_crypto::token::{self, TokenDigest, TokenKind};
 use pqauth_oauth_provider::store::{
     ClientAuthMethod, ConsentPolicy, Exchange, Grants, NewRefreshToken, OAuthProviderStore as _,
@@ -42,8 +45,15 @@ use pqauth_oauth_provider::{OAuthProviderConfig, OAuthProviderFeature};
 use pqauth_store_sqlite::SqliteStore;
 use pqauth_testkit::{FakeEntropy, MemoryEventSink, TestPorts, fixtures};
 use pqauth_tokens::{TokensConfig, TokensFeature};
+use pqauth_two_factor::manage::DeleteTotp;
+use pqauth_two_factor::store::{
+    NewRecoveryCode, StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore as _,
+};
 use pqauth_two_factor::{TwoFactor, TwoFactorConfig};
-use pqauth_types::{ChallengeId, Email, OAuthClientId, OAuthGrantId, Secret, SessionId, Timestamp};
+use pqauth_types::{
+    ChallengeId, Email, EnrollmentId, OAuthClientId, OAuthGrantId, RecoveryCodeId, Secret,
+    SessionId, Timestamp,
+};
 use sqlx::SqlitePool;
 
 use crate::support::{memory_pool, run};
@@ -458,8 +468,19 @@ impl World {
 
     /// Calls the operation `op` of the credentials feature with the context `cx`.
     async fn call_with(&self, cx: &Cx<'_>, op: OperationId, body: &str) -> Result<(), AuthError> {
+        self.call_of(FeatureId::Credentials, cx, op, body).await
+    }
+
+    /// Calls the operation `op` of the feature `id` with the context `cx`.
+    async fn call_of(
+        &self,
+        id: FeatureId,
+        cx: &Cx<'_>,
+        op: OperationId,
+        body: &str,
+    ) -> Result<(), AuthError> {
         let mut features = self.auth.features();
-        let feature = features.find(|feature| feature.id() == FeatureId::Credentials);
+        let feature = features.find(|feature| feature.id() == id);
         let body = body.as_bytes();
         let reply = feature.unwrap().call(cx, op, RawInput { body }).await;
         reply.map(|_| ())
@@ -525,12 +546,17 @@ impl World {
     ) {
         assert_eq!(self.audit(), audit);
         assert_eq!(self.kernel(), kernel);
+        self.assert_messages(messages).await;
+        assert!(self.grant_is_revoked().await);
+    }
+
+    /// Makes sure that the server sent the messages `messages`, each with its recipient.
+    async fn assert_messages(&self, messages: &[(&str, &str)]) {
         let found = self.messages().await;
         let found = found
             .iter()
             .map(|message| (message.type_name(), recipient(message)));
         assert_eq!(found.collect::<Vec<_>>(), messages);
-        assert!(self.grant_is_revoked().await);
     }
 
     /// Makes sure that no step ran, and that the two sessions stay.
@@ -552,6 +578,7 @@ fn recipient(message: &OutboundEmail) -> &str {
     match message {
         OutboundEmail::EmailChanged(message) => message.to.as_str(),
         OutboundEmail::PasswordChanged(message) => message.to.as_str(),
+        OutboundEmail::SecondFactorChanged(message) => message.to.as_str(),
         other => panic!("the test does not send {}", other.type_name()),
     }
 }
@@ -1167,4 +1194,128 @@ fn sto_3_ses_11_a_deny_whose_message_fails_gives_the_first_error_and_can_be_sent
         let messages = messages[sent..].iter().map(OutboundEmail::type_name);
         assert_eq!(messages.collect::<Vec<_>>(), ["ForcedPasswordReset"]);
     });
+}
+
+/// A text that is not UTF-8, and a readable text that is not a status.
+const CORRUPT_STATUSES: [&[u8]; 2] = [&[0xFF], b"unknown"];
+
+impl World {
+    /// Writes an active TOTP factor of the user with one recovery code, whose status is `status`.
+    async fn write_corrupt_factor(&self, status: &[u8]) {
+        let totp = StoredTotp {
+            user_id: self.user.id,
+            enrollment: EnrollmentId::new(self.at(0), [1; 10]).unwrap(),
+            secret: Sealed::from_bytes(&[1, 1, 0, 0, 0, 7, 1, 1]),
+            algorithm: TotpAlgorithm::Sha256,
+            status: TotpStatus::Active,
+            last_step: None,
+            created_at: self.at(0),
+            confirmed_at: Some(self.at(0)),
+        };
+        let code = NewRecoveryCode {
+            id: RecoveryCodeId::new(self.at(0), [1; 10]).unwrap(),
+            mac: Tag::new(1, [1; 32]),
+            created_at: self.at(0),
+        };
+        assert_eq!(self.store.import_totp(&totp, &[code]).await, Ok(true));
+        let mut connection = self.pool.acquire().await.unwrap();
+        for (sql, value) in [
+            (include_str!("../sql/check_constraints_off.sql"), None),
+            (include_str!("../sql/totp_status_bytes.sql"), Some(status)),
+            (include_str!("../sql/check_constraints_on.sql"), None),
+        ] {
+            let query = match value {
+                Some(value) => sqlx::query(sql).bind(value.to_vec()),
+                None => sqlx::query(sql),
+            };
+            query.execute(&mut *connection).await.unwrap();
+        }
+        drop(connection);
+        let found = self.store.find_totp(self.user.id).await;
+        assert_eq!(found, Err(StoreError::InvalidRow));
+    }
+
+    /// Makes sure that the user has no factor and no recovery code.
+    async fn assert_no_factor(&self) {
+        assert_eq!(self.store.find_totp(self.user.id).await, Ok(None));
+        assert_eq!(self.store.count_recovery_codes(self.user.id).await, Ok(0));
+    }
+}
+
+#[test]
+fn sto_3_tfa_8_the_deletion_of_a_factor_with_a_corrupt_status_gives_the_removal_and_the_error() {
+    for status in CORRUPT_STATUSES {
+        given(|world| async move {
+            let user = world.user.id;
+            let removed = Ok((true, Err(StoreError::InvalidRow)));
+            world.write_corrupt_factor(status).await;
+            let deleted = world.store.delete_totp_committed(user).await;
+            assert_eq!(deleted.map(Committed::into_parts), removed);
+            world.assert_no_factor().await;
+            // No factor is there now. Thus no row is corrupt.
+            let deleted = world.store.delete_totp_committed(user).await;
+            assert_eq!(deleted.map(Committed::into_parts), Ok((false, Ok(()))));
+
+            world.write_corrupt_factor(status).await;
+            let deleted = world
+                .store
+                .remove_factors_committed(user, world.at(1))
+                .await;
+            assert_eq!(deleted.map(Committed::into_parts), removed);
+            world.assert_no_factor().await;
+
+            // The functions with the plain result give only the error.
+            world.write_corrupt_factor(status).await;
+            let deleted = world.store.delete_totp(user).await;
+            assert_eq!(deleted, Err(StoreError::InvalidRow));
+            world.write_corrupt_factor(status).await;
+            let deleted = world.store.remove_factors(user, world.at(1)).await;
+            assert_eq!(deleted, Err(StoreError::InvalidRow));
+            world.assert_no_factor().await;
+        });
+    }
+}
+
+/// The notice of a change of the second factors.
+const FACTOR_NOTICE: &[(&str, &str)] = &[("SecondFactorChanged", "ada@example.com")];
+
+#[test]
+fn sto_3_tfa_8_a_removal_by_the_user_of_a_factor_with_a_corrupt_status_sends_the_notice() {
+    for status in CORRUPT_STATUSES {
+        given(|world| async move {
+            world.write_corrupt_factor(status).await;
+            let cx = world.cx().await;
+            let call = world.call_of(FeatureId::TwoFactor, &cx, DeleteTotp::ID, "");
+            assert_invalid_row(call.await);
+            world.assert_messages(FACTOR_NOTICE).await;
+            world.assert_no_factor().await;
+        });
+    }
+}
+
+#[test]
+fn sto_3_tfa_4_a_removal_of_factors_with_a_corrupt_status_records_the_event_and_sends_the_notice() {
+    for status in CORRUPT_STATUSES {
+        for administrator in [false, true] {
+            given(|world| async move {
+                world.write_corrupt_factor(status).await;
+                let (result, actor) = if administrator {
+                    // The route of an administrator calls this function with this context (ADM-4).
+                    let cx = world.cx().await;
+                    let id = fixtures::user_id(2);
+                    let action = Cx::administrator(&cx, id);
+                    let result = remove_factors(&action, world.user.id).await;
+                    (result, Actor::Administrator(id))
+                } else {
+                    let result = world.auth.users().remove_factors(world.user.id).await;
+                    (result, Actor::System)
+                };
+                assert_invalid_row(result);
+                assert_eq!(world.audit(), [EventKind::SecondFactorRemoved]);
+                assert_eq!(world.events.events()[0].actor, actor);
+                world.assert_messages(FACTOR_NOTICE).await;
+                world.assert_no_factor().await;
+            });
+        }
+    }
 }

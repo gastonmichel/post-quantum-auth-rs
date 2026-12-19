@@ -392,6 +392,11 @@ impl Results {
         }
     }
 
+    /// Gives `true` if the results keep the error of a row.
+    pub(crate) const fn has_invalid(&self) -> bool {
+        self.invalid.is_some()
+    }
+
     /// Removes all the rows of `rows` and gives each row that pqauth can read. It keeps the error
     /// of the first other row, as [`Results::keep`].
     pub(crate) fn readable<R: Row>(&mut self, rows: &Rows<R>) -> Vec<R> {

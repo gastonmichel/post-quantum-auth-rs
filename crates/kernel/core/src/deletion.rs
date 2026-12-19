@@ -352,20 +352,30 @@ pub async fn remove_factors(cx: &Cx<'_>, user: UserId) -> Result<(), AuthError> 
             .with_detail("No feature with second factors is in the builder."));
     }
     let mut removed = false;
+    let mut result = Ok(());
     // ADM-4: the notice to the user must not have the address or the browser of the administrator.
     let system = Cx::system(cx.auth());
     for removal in removals {
-        removed |= removal.remove_factors(&system, &found).await?;
+        match removal.remove_factors_committed(&system, &found).await {
+            Ok(written) => {
+                let (done, rows) = written.into_parts();
+                removed |= done;
+                result = result.and(rows.map_err(AuthError::from));
+            }
+            // STO-3: after a committed removal, an error does not stop the steps that follow it.
+            Err(error) if removed => result = result.and(Err(error)),
+            Err(error) => return Err(error),
+        }
     }
     if !removed {
-        return Err(AuthError::new(ErrorCode::NotFound));
+        return result.and(Err(AuthError::new(ErrorCode::NotFound)));
     }
     record(
         cx,
         Event::new(EventKind::SecondFactorRemoved, Outcome::Success).subject(user),
     )
     .await;
-    Ok(())
+    result
 }
 
 /// Writes `email` as the verified address of `user`, as [`Users::set_email`] does, but `write`
