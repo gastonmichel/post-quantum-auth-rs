@@ -38,6 +38,7 @@ pub const OAUTH_PROVIDER_CASES: &[&str] = &[
     "oap_11_update_resource_replaces_each_value_and_the_scopes",
     "oap_11_update_resource_with_a_stale_read_writes_nothing",
     "oap_11_update_resource_compares_each_column_and_each_scope",
+    "oap_11_update_resource_with_a_different_identifier_changes_only_the_seen_resource",
     "arc_6_exactly_one_of_n_concurrent_updates_of_a_resource_wins",
     "sto_14_delete_resource_deletes_its_scopes_and_its_link_to_each_client",
     "oap_11_a_concurrent_removal_of_a_resource_leaves_no_link_to_it",
@@ -889,6 +890,38 @@ pub async fn oap_11_update_resource_compares_each_column_and_each_scope<S: Confo
     assert_eq!(found, Ok(Some(stored.clone())));
     let written = store.update_resource(&stored, &new).await;
     assert_eq!(written, Ok(Written::Done));
+}
+
+/// OAP-11, STO-3: a change writes only the resource that the feature read, also when the new
+/// value has the identifier of a different resource.
+pub async fn oap_11_update_resource_with_a_different_identifier_changes_only_the_seen_resource<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: OAuthProviderStore,
+{
+    let store = case.store();
+    let seen = given_resource(store, 1).await;
+    let other = given_resource(store, 2).await;
+    let new = StoredResource {
+        name: String::from("New"),
+        token_format: TokenFormat::Jwt,
+        token_lifetime: None,
+        // The different resource has none of these scopes. Thus no constraint can stop the batch.
+        scopes: texts(&["project:delete", "project:list"]),
+        updated_at: at(50),
+        ..other.clone()
+    };
+    assert_eq!(store.update_resource(&seen, &new).await, Ok(Written::Done));
+    let changed = StoredResource {
+        id: seen.id,
+        identifier: seen.identifier,
+        created_at: seen.created_at,
+        ..new
+    };
+    let list = store.list_resources(None, 9).await;
+    assert_eq!(list, Ok(vec![changed, other]));
 }
 
 /// ARC-6: no change overwrites a different change at the same time.

@@ -52,6 +52,7 @@ cases! { qa_3_d1_runs_each_case_of_the_oauth_provider_suite, OAUTH_PROVIDER_CASE
     oap_11_update_resource_replaces_each_value_and_the_scopes,
     oap_11_update_resource_with_a_stale_read_writes_nothing,
     oap_11_update_resource_compares_each_column_and_each_scope,
+    oap_11_update_resource_with_a_different_identifier_changes_only_the_seen_resource,
     arc_6_exactly_one_of_n_concurrent_updates_of_a_resource_wins,
     sto_14_delete_resource_deletes_its_scopes_and_its_link_to_each_client,
     oap_11_a_concurrent_removal_of_a_resource_leaves_no_link_to_it,

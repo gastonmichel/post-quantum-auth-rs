@@ -510,6 +510,7 @@ pqauth_testkit::oauth_provider_conformance! { harness;
     #[test] fn oap_11_update_resource_replaces_each_value_and_the_scopes;
     #[test] fn oap_11_update_resource_with_a_stale_read_writes_nothing;
     #[test] fn oap_11_update_resource_compares_each_column_and_each_scope;
+    #[test] fn oap_11_update_resource_with_a_different_identifier_changes_only_the_seen_resource;
     #[test] fn arc_6_exactly_one_of_n_concurrent_updates_of_a_resource_wins;
     #[test] fn sto_14_delete_resource_deletes_its_scopes_and_its_link_to_each_client;
     #[test] fn oap_11_a_concurrent_removal_of_a_resource_leaves_no_link_to_it;
