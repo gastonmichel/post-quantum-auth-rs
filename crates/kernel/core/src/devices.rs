@@ -63,9 +63,10 @@ impl fmt::Debug for DenySignInInput {
 /// used, the error of a credential lock or of an unlink, `unavailable` with
 /// no mailer for the reset link, or an internal error. If a step fails, the link does not
 /// expire, and the client can send the deny again. The retry does each step
-/// again. A deleted session with a corrupt row does not stop the steps. Then the
-/// link expires, and the result is an internal error (STO-3). That error is the first error, thus
-/// it comes before an error of a later step.
+/// again. A deleted session with a corrupt row does not stop the steps, and the
+/// result is an internal error (STO-3). The link expires only if each later step is successful.
+/// If the reset message also fails, the link stays usable. The error of the row is the first
+/// error, thus it comes before an error of a later step.
 pub async fn deny_sign_in(
     cx: &Cx<'_>,
     id: ChallengeId,

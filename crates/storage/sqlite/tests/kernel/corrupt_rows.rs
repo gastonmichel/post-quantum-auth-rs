@@ -1180,16 +1180,36 @@ fn sto_3_ses_11_a_deny_whose_message_fails_gives_the_first_error_and_can_be_sent
     given_each(|world, corrupt| async move {
         let (id, token) = world.confirmed_sign_in().await;
         let anonymous = Cx::resolve(&world.auth, Caller::default()).await.unwrap();
+        let sessions = world.session_ids().await;
+        let [first, second] = sessions[..] else {
+            panic!("the user has the session 1 and the session of the sign-in");
+        };
+        let before = (world.audit().len(), world.kernel().len());
         let sent = world.messages().await.len();
         let input = DenySignInInput { token };
         world.entropy.fail_next(TOKEN);
         let denied = deny_sign_in(&anonymous, id, &input).await;
         assert_first_error(denied.map(|_| ()), corrupt, ErrorCode::Internal);
         assert_eq!(world.sessions().await, 0);
+        let audit = [
+            EventKind::SessionRevoked(first),
+            EventKind::SessionRevoked(second),
+            EventKind::SignInDenied,
+        ];
+        assert_eq!(world.audit()[before.0..], audit);
         let denial = KernelEvent::SignInDenied(world.user.id);
-        assert_eq!(world.kernel().last(), Some(&denial));
+        let kernel = [
+            KernelEvent::SessionRevoked(first),
+            KernelEvent::SessionRevoked(second),
+            denial.clone(),
+        ];
+        assert_eq!(world.kernel()[before.1..], kernel);
         assert_eq!(world.messages().await.len(), sent);
+
+        let before = (world.audit().len(), world.kernel().len());
         deny_sign_in(&anonymous, id, &input).await.unwrap();
+        assert_eq!(world.audit()[before.0..], [EventKind::SignInDenied]);
+        assert_eq!(world.kernel()[before.1..], [denial]);
         let messages = world.messages().await;
         let messages = messages[sent..].iter().map(OutboundEmail::type_name);
         assert_eq!(messages.collect::<Vec<_>>(), ["ForcedPasswordReset"]);
