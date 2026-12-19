@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Gives a row if a user is a member with exactly the roles that the feature examined (ORG-4). It\n-- is a guard of the list of each change (STO-3). A deleted organization, a deleted user and a\n-- user who is not a member give no row. Each role is in its hexadecimal form. Thus a comma is\n-- always between two roles.\n-- Parameters: ? the organization, ? the user, ? the roles in alphabetical sequence, or an empty\n-- text.\nSELECT 1 AS found\nFROM pqauth_memberships AS m\nJOIN pqauth_principals AS op ON op.id = m.organization_id\nJOIN pqauth_principals AS up ON up.id = m.user_id\nWHERE m.organization_id = ? AND m.user_id = ?\n    AND op.deleted_at IS NULL AND up.deleted_at IS NULL\n    AND coalesce((\n        SELECT group_concat(hex(r.role), ',' ORDER BY r.role)\n        FROM pqauth_membership_roles AS r\n        WHERE r.organization_id = m.organization_id AND r.user_id = m.user_id\n    ), '') = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "found",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "44972d38b349d53d4d0af000e43469f5383239d3c58f751dc105b65009f9d838"
+}

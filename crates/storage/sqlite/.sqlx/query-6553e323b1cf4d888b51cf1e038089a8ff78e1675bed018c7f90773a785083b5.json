@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds a user who is not deleted (ORG-4, STO-19). It is the first guard of the list of\n-- create_organization (STO-3).\n-- Parameters: ? the user.\nSELECT id FROM pqauth_principals WHERE id = ? AND kind = 'user' AND deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_principals",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6553e323b1cf4d888b51cf1e038089a8ff78e1675bed018c7f90773a785083b5"
+}

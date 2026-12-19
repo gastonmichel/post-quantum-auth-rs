@@ -131,6 +131,16 @@ pub(crate) async fn sto_13_an_integer_above_2_53_is_exact_as_text(context: Conte
     equal(&rows, &vec![json!({"n": ABOVE_53_BITS, "type": "integer"})])
 }
 
+pub(crate) async fn sto_13_the_smallest_integer_in_the_sql_is_an_integer(
+    context: Context,
+) -> Check {
+    let sql = "SELECT typeof(n) AS type, CAST(n AS TEXT) AS n
+        FROM (SELECT coalesce(?, -9223372036854775808) AS n)";
+    let rows = query(&context.db, sql, [Value::Null]).await?;
+    let smallest = i64::MIN.to_string();
+    equal(&rows, &vec![json!({"n": smallest, "type": "integer"})])
+}
+
 pub(crate) async fn sto_13_a_blob_comes_back_as_an_array_of_numbers(context: Context) -> Check {
     let db = &context.db;
     query(db, TABLE, []).await?;

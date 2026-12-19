@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Gives a row if the count of the active organizations where a user has the role owner is below\n-- the maximum (ORG-4). It is a guard of the list of create_organization (STO-3).\n-- Parameters: ? the user, ? the maximum count.\nSELECT 1 AS found\nWHERE (\n    SELECT count(*)\n    FROM pqauth_membership_roles AS r\n    JOIN pqauth_principals AS pr ON pr.id = r.organization_id\n    WHERE r.user_id = ? AND r.role = 'owner' AND pr.deleted_at IS NULL\n) < ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "found",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8659604866965a08e8eecdc1d0bbf9dda7558b565c95e75dc84d1646d4ac6713"
+}

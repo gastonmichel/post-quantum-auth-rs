@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "-- Finds a user who is not deleted (ORG-4, STO-19). The batch of create_organization runs it\n-- first.\n-- Parameters: ? the user.\nSELECT id FROM pqauth_principals WHERE id = ? AND kind = 'user' AND deleted_at IS NULL\n",
+  "query": "-- Gives a row if the principal exists and is not deleted (AKY-1, STO-19). It is the first guard\n-- of create_api_key.\n-- Parameters: ? the principal.\nSELECT id FROM pqauth_principals WHERE id = ? AND deleted_at IS NULL\n",
   "describe": {
     "columns": [
       {
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "917bdb6e409c2d966a48d68baeefee85fa58fe0d823d83b484541e88d77b2474"
+  "hash": "442ff6af1060ad697b0a1a671bfda4c69e2bbbbff0ca0aca13364994944566f5"
 }

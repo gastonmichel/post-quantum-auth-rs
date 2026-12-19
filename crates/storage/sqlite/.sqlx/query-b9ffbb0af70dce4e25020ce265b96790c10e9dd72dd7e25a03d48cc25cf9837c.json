@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Changes the given fields of an organization, but not the slug (ORG-1). The list examines the\n-- caller first. Then organization_slug_update.sql writes the slug.\n-- Parameters: ? the name or null to keep it, ? 1 to write the logo, ? the address of the logo or\n-- null, ? the time now, ? the organization.\nUPDATE pqauth_organizations\nSET\n    name = coalesce(?, name),\n    logo_url = CASE WHEN ? THEN ? ELSE logo_url END,\n    updated_at = ?\nWHERE id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "b9ffbb0af70dce4e25020ce265b96790c10e9dd72dd7e25a03d48cc25cf9837c"
+}

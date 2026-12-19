@@ -609,6 +609,7 @@ pqauth_testkit::api_keys_conformance! { harness;
     #[test] fn aky_3_find_key_owner_gives_the_kind_of_a_live_principal;
     #[test] fn aky_3_a_principal_that_is_not_a_user_can_own_a_key;
     #[test] fn sto_19_no_function_gives_a_key_of_a_deleted_owner;
+    #[test] fn sto_19_claim_expiry_notice_refuses_a_key_of_a_deleted_owner;
     #[test] fn aky_1_list_api_keys_gives_the_keys_of_the_owner_from_the_oldest;
     #[test] fn aky_1_touch_api_key_writes_only_when_the_last_use_is_old;
     #[test] fn aky_1_update_api_key_writes_only_the_given_fields;

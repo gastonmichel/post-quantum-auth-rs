@@ -59,10 +59,14 @@
     )
 )]
 
-#[cfg(all(feature = "admin", not(target_arch = "wasm32")))]
-mod admin;
-#[cfg(all(feature = "api-keys", not(target_arch = "wasm32")))]
-mod api_keys;
+#[cfg(feature = "admin")]
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod admin;
+#[cfg(feature = "api-keys")]
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod api_keys;
 #[doc(hidden)]
 #[allow(missing_docs, clippy::missing_errors_doc)]
 pub mod challenges;
@@ -79,8 +83,10 @@ pub mod credentials;
 pub mod devices;
 #[cfg(not(target_arch = "wasm32"))]
 mod error;
-#[cfg(all(feature = "organizations", not(target_arch = "wasm32")))]
-mod invitations;
+#[cfg(feature = "organizations")]
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod invitations;
 #[doc(hidden)]
 pub mod list;
 #[cfg(not(target_arch = "wasm32"))]
@@ -102,8 +108,10 @@ mod oauth_logout;
 mod oauth_provider;
 #[cfg(all(feature = "oauth-provider", not(target_arch = "wasm32")))]
 mod oauth_token;
-#[cfg(all(feature = "organizations", not(target_arch = "wasm32")))]
-mod organizations;
+#[cfg(feature = "organizations")]
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod organizations;
 #[cfg(feature = "passwordless")]
 #[doc(hidden)]
 #[allow(missing_docs, clippy::missing_errors_doc)]
@@ -115,8 +123,10 @@ mod purge_plan;
 pub mod sessions;
 #[cfg(not(target_arch = "wasm32"))]
 mod store;
-#[cfg(all(feature = "tokens", not(target_arch = "wasm32")))]
-mod tokens;
+#[cfg(feature = "tokens")]
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod tokens;
 // Each feature uses only a part of this module.
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(dead_code)]

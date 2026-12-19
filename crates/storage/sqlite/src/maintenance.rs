@@ -88,7 +88,10 @@ pub async fn purge_deleted_user(
 
 /// Runs one write and gives the count of the rows that it changed, with no row of a cascade. The
 /// result has one row. Thus its size does not depend on the limit of the write (STO-9).
-async fn count_changes(store: &impl ListStore, write: Statement) -> Result<u64, StoreError> {
+pub(crate) async fn count_changes(
+    store: &impl ListStore,
+    write: Statement,
+) -> Result<u64, StoreError> {
     let mut list = List::default();
     list.write(write);
     let changes = list.read(statement!("sql/kernel/changes_count.sql" => ChangesRow));

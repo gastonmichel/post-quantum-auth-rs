@@ -219,3 +219,32 @@ fn org_4_two_changes_at_the_same_time_cannot_remove_the_two_last_owners() {
         });
     }
 }
+
+/// Only a different program can write such a row (STO-3). The page must not hide it.
+#[test]
+fn sto_3_the_first_page_of_the_members_gives_an_error_for_the_smallest_time() {
+    let file = TestFile::new("sto_3_smallest_time");
+    run(async {
+        let pool = file.pool().await;
+        let store = SqliteStore::new(pool.clone());
+        store.migrate(at(0)).await.unwrap();
+        let (ada, bob) = (given_user(&store, 1).await, given_user(&store, 2).await);
+        let new = StoredOrganization {
+            id: organization(1),
+            name: "Organization 1".to_owned(),
+            slug: "organization-1".to_owned(),
+            logo_url: None,
+            created_at: at(0),
+            updated_at: at(0),
+        };
+        let created = store.create_organization(&new, ada, 100).await;
+        assert_eq!(created, Ok(Created::Done));
+        let member = sqlx::query(CREATE_MEMBER)
+            .bind(new.id.to_string())
+            .bind(bob.to_string())
+            .bind(i64::MIN);
+        member.execute(&pool).await.unwrap();
+        let listed = store.list_members(new.id, None, 100).await;
+        assert_eq!(listed, Err(StoreError::InvalidRow));
+    });
+}
