@@ -21,8 +21,12 @@ ctutils.workspace = true
 argon2 = { workspace = true, optional = true, features = ["alloc", "password-hash", "zeroize"] }
 # The text of a new root key (CRY-3) needs `alloc`. Before WS-3, argon2 enabled it.
 base64ct = { workspace = true, features = ["alloc"] }
-# The source of the operating system (ARC-10). Only a native runtime crate enables it.
+# The source of the operating system (ARC-10). Only a runtime crate or an adapter enables it.
 getrandom = { workspace = true, optional = true }
+
+# The backend of getrandom for the Workers runtime is `crypto.getRandomValues` (ADP-5).
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom = { workspace = true, optional = true, features = ["wasm_js"] }
 
 [features]
 # Gives OsEntropy, the entropy source of the operating system (ARC-10).

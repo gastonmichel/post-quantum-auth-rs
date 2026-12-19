@@ -5,8 +5,8 @@
 //!
 //! No function of this crate reads the entropy of the operating system or the
 //! clock. The caller gives the entropy source as a `&dyn Entropy`. The one
-//! exception is `OsEntropy`, behind the feature `os-entropy`: a native runtime
-//! crate gives it to the kernel as the entropy port (ARC-10).
+//! exception is `OsEntropy`, behind the feature `os-entropy`: a runtime crate
+//! or an adapter gives it to the kernel as the entropy port (ARC-10, ADP-5).
 //!
 //! The module `password` is behind the feature `password`. Only the credentials
 //! feature crate enables it. Thus an application with no passwords compiles no

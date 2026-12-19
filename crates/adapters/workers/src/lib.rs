@@ -1,3 +1,94 @@
-//! The Cloudflare Workers adapter of pqauth.
+//! The Cloudflare Workers adapter of pqauth (ADP-5).
 //!
-//! This crate is empty at this time.
+//! The crate has the function [`serve`], which gives a request to the service of `pqauth-http`,
+//! and the function [`auth`], which makes the `Auth` value with the ports of the runtime. It also
+//! has these ports: [`WorkersRuntime`] and [`FetchClient`]. The crate has code only on wasm32. A
+//! native build has no items.
+//!
+//! ```text
+//! #[event(fetch)]
+//! async fn fetch(req: HttpRequest, env: Env, ctx: Context) -> Result<http::Response<Body>> {
+//!     let auth = pqauth_workers::auth(&env, &ctx, |b| {
+//!         Ok(b.base_url("https://app.example.com")?
+//!             .keyring(root_keys(&env)?)
+//!             .store(D1Store::new(env.d1("AUTH_DB")?))
+//!             .key_value(counters(&env)?)
+//!             .credentials(CredentialsConfig::default()))
+//!     })?;
+//!     let service = AuthService::builder(auth).mount("/auth").build();
+//!     let service = service.map_err(|error| error.to_string())?;
+//!     match req.uri().path() {
+//!         path if path.starts_with("/auth/") => pqauth_workers::serve(service, req).await,
+//!         _ => app(service, req).await,
+//!     }
+//! }
+//! ```
+//!
+//! The service gets the raw path of the request. No router removes the mount point, thus `mount`
+//! must have it.
+//!
+//! `HttpRequest` and `HttpResponse` are the types of the `http` feature of the `worker` crate. An
+//! application that has a `worker::Request` converts it with `HttpRequest::try_from`, and it
+//! converts the response with `worker::Response::try_from`.
+//!
+//! Make the `Auth` value again for each request. Do not keep it in a `static`. The runtime refuses
+//! a task of the spawner after the end of the request that gave the context.
+//!
+//! # The client address
+//!
+//! The client address is the address of the header `CF-Connecting-IP`. The platform sets this
+//! header. A client cannot set it (ADP-8). If a different Worker calls this Worker, the header can
+//! be absent. Then the application can put a `PeerAddress` in the request extensions. With no
+//! address, the service answers with a problem.
+//!
+//! # The session on the routes of the application
+//!
+//! Use the `AuthLayer` of `pqauth-http` (ADP-1). It operates with `HttpRequest`, and it puts the
+//! session in the request extensions.
+//!
+//! # The metadata of the OAuth provider
+//!
+//! RFC 8414 puts the metadata of an issuer with a path at the root of the host, not under the
+//! mount point. If you use the OAuth provider, also give this path to [`serve`] (OAP-13):
+//! `/.well-known/oauth-authorization-server/auth`. The last part of the path is the mount point.
+//!
+//! If an OAuth resource is on the host of pqauth, also give its path to [`serve`]. RFC 9728 puts
+//! the metadata of the resource `/mcp` at `/.well-known/oauth-protected-resource/mcp` (OAP-15).
+//!
+//! # Cross-origin requests
+//!
+//! This crate adds no CORS headers (API-5). If a web page on a different origin calls the routes,
+//! the application must answer the `OPTIONS` requests, and it must add the headers to the response
+//! of [`serve`]. Give the exact origins of your web pages. Do not permit all origins with
+//! credentials. A web page of an attacker can then read the response of a signed-in user.
+//!
+//! # The cost of a password hash
+//!
+//! A Worker has no threads. Thus the password hash runs inline, and it uses the CPU time of the
+//! request. The default on wasm32 is 19 MiB and 2 iterations (CRY-9). The paid CPU allowance of
+//! Workers is necessary for it.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )
+)]
+
+#[cfg(any(target_arch = "wasm32", test))]
+mod address;
+#[cfg(target_arch = "wasm32")]
+mod auth;
+#[cfg(target_arch = "wasm32")]
+mod client;
+#[cfg(any(target_arch = "wasm32", test))]
+mod outbound;
+#[cfg(target_arch = "wasm32")]
+mod runtime;
+#[cfg(target_arch = "wasm32")]
+mod serve;
+
+#[cfg(target_arch = "wasm32")]
+pub use crate::{auth::auth, client::FetchClient, runtime::WorkersRuntime, serve::serve};

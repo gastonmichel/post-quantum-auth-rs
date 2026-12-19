@@ -13,9 +13,9 @@ use crate::access::{BINDING, HEADER, permitted};
 use crate::check::Check;
 use crate::database::{clean, message};
 use crate::{
-    admin, api_keys, applied, batches, counter_cases, credential_cases, credential_races, facts,
-    kernel_cases, kernel_races, lists, oauth_client, oauth_provider, organizations, passwordless,
-    races, runner, service, tokens, two_factor,
+    adapter, adapter_fetch, adapter_ports, admin, api_keys, applied, batches, counter_cases,
+    credential_cases, credential_races, facts, kernel_cases, kernel_races, lists, oauth_client,
+    oauth_provider, organizations, passwordless, races, runner, service, tokens, two_factor,
 };
 
 /// What each test gets.
@@ -798,6 +798,44 @@ const TESTS: &[(&str, Run)] = tests! {
         qa_16_the_worker_refuses_a_request_without_the_secret,
         qa_16_the_worker_removes_each_table_between_two_tests,
         sto_18_the_error_of_a_guard_has_the_name_of_the_guard,
+    }
+    adapter {
+        adp_5_serve_gives_the_response_of_the_service_under_the_mount_point,
+        adp_5_serve_gives_the_raw_path_and_the_raw_query_to_the_service,
+        oap_13_adp_5_serve_answers_the_metadata_path_at_the_root,
+        adp_5_serve_stops_at_a_body_that_is_larger_than_the_body_limit,
+        adp_5_serve_does_not_read_all_of_a_body_of_many_chunks,
+        adp_5_a_body_that_breaks_gives_the_problem_malformed_request,
+        adp_5_the_client_address_is_the_address_of_cf_connecting_ip,
+        adp_8_with_no_cf_connecting_ip_there_is_no_client_address,
+        adp_8_serve_trusts_a_proxy_header_only_by_configuration,
+        adp_5_each_set_cookie_of_the_service_is_a_separate_header,
+        cry_5_adp_5_the_client_gets_the_session_cookie_and_the_debug_form_does_not_show_it,
+        adp_1_the_session_layer_operates_with_the_request_of_the_runtime,
+    }
+    adapter_ports {
+        adp_5_the_clock_is_the_function_date_now,
+        adp_5_the_entropy_source_is_the_function_get_random_values,
+        adp_5_the_timer_waits_for_the_duration,
+        adp_5_a_dropped_sleep_stops_its_timer,
+        adp_5_a_very_long_sleep_gets_the_longest_time_of_the_runtime,
+        adp_5_the_spawner_gives_the_task_to_wait_until,
+        adp_5_the_blocking_port_runs_the_job_inline,
+        adp_5_the_function_auth_gives_the_ports_of_the_runtime_to_the_builder,
+        adp_5_the_function_auth_gives_the_error_of_the_configuration,
+    }
+    adapter_fetch {
+        adp_7_fetch_gets_the_method_the_headers_and_the_body_of_the_request,
+        adp_7_fetch_gets_a_get_request_with_no_body,
+        adp_7_the_fetch_client_gives_a_redirect_as_it_is,
+        adp_7_the_fetch_client_stops_at_the_cap_on_the_response_size,
+        adp_7_the_default_cap_of_the_fetch_client_is_one_mebibyte,
+        adp_7_a_fetch_that_does_not_complete_gives_a_timeout,
+        adp_7_a_slow_body_gives_a_timeout_of_the_fetch_client,
+        adp_7_a_fetch_or_a_body_that_fails_gives_a_transport_error,
+        adp_7_a_dropped_request_stops_the_fetch,
+        adp_7_the_fetch_client_refuses_a_url_from_outside_the_configuration,
+        adp_7_the_fetch_client_refuses_a_url_or_a_header_before_fetch,
     }
 };
 
