@@ -8,6 +8,8 @@
 
 mod world;
 
+use std::collections::BTreeSet;
+
 use http::{Method, Request};
 use pqauth_codec::base64url;
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
@@ -17,7 +19,7 @@ use pqauth_oauth_provider::store::{
     ClientAuthMethod, ConsentPolicy, Grants, OAuthProviderStore as _, StoredClient, SubjectType,
 };
 use pqauth_testkit::{MemoryStore, StoreSnapshot, changed_tables, now_or_never};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use world::flow::{API, Client, Params};
 use world::tokens::*;
 use world::{CLIENTS, World, confidential, public, with};
@@ -154,31 +156,190 @@ fn oap_4_a_client_cannot_select_a_different_algorithm() {
     }
 }
 
+/// Gives `true` if a name, with no regard to case and separators, is about an algorithm.
+fn is_algorithm(name: &str) -> bool {
+    let letters = name.chars().filter(char::is_ascii_alphanumeric);
+    let name: String = letters.map(|letter| letter.to_ascii_lowercase()).collect();
+    name.contains("alg")
+}
+
+/// The inputs of the operations of an API description.
+struct Inputs<'a> {
+    schemas: &'a Value,
+    /// The count of the operations that have an input.
+    operations: usize,
+    /// The names of the parameters and of the properties, and the values of each list of values.
+    names: BTreeSet<&'a str>,
+    /// The schemas that the test examined. Thus a cycle of references stops.
+    visited: BTreeSet<&'a str>,
+}
+
+impl<'a> Inputs<'a> {
+    /// Reads each operation. Panics if a part of an input is not in a form that it knows.
+    fn of(document: &'a Value) -> Self {
+        let mut inputs = Self {
+            schemas: &document["components"]["schemas"],
+            operations: 0,
+            names: BTreeSet::new(),
+            visited: BTreeSet::new(),
+        };
+        let paths = document["paths"].as_object().expect("the paths");
+        for operation in paths.values().flat_map(|item| item.as_object().unwrap()) {
+            inputs.operation(operation.1.as_object().expect("an operation"));
+        }
+        inputs
+    }
+
+    fn operation(&mut self, operation: &'a Map<String, Value>) {
+        let parameters = operation.get("parameters");
+        let parameters = parameters.map_or(&[][..], |list| list.as_array().unwrap());
+        let body = operation.get("requestBody");
+        if parameters.is_empty() && body.is_none() {
+            return;
+        }
+        self.operations += 1;
+        for parameter in parameters {
+            let name = parameter["name"].as_str();
+            self.names.insert(name.expect("the name of a parameter"));
+            self.schema(&parameter["schema"]);
+        }
+        if let Some(body) = body {
+            let content = body["content"].as_object().expect("the content of a body");
+            assert!(!content.is_empty(), "a body with no content");
+            for media in content.values() {
+                self.schema(&media["schema"]);
+            }
+        }
+    }
+
+    fn schema(&mut self, schema: &'a Value) {
+        for (keyword, value) in schema.as_object().expect("a schema") {
+            match keyword.as_str() {
+                "type" | "default" => {}
+                "required" | "enum" => {
+                    let names = value.as_array().unwrap().iter();
+                    self.names.extend(names.map(|name| name.as_str().unwrap()));
+                }
+                "properties" => {
+                    for (name, property) in value.as_object().unwrap() {
+                        self.names.insert(name);
+                        self.schema(property);
+                    }
+                }
+                "items" => self.schema(value),
+                "anyOf" | "allOf" => {
+                    for schema in value.as_array().unwrap() {
+                        self.schema(schema);
+                    }
+                }
+                "$ref" => {
+                    let reference = value.as_str().unwrap();
+                    let name = reference.strip_prefix("#/components/schemas/");
+                    let schema = name.and_then(|name| Some((name, self.schemas.get(name)?)));
+                    let Some((name, schema)) = schema else {
+                        panic!("the reference {reference} does not resolve");
+                    };
+                    if self.visited.insert(name) {
+                        self.schema(schema);
+                    }
+                }
+                // Thus a new keyword cannot hide a property from the test.
+                _ => panic!("the test does not know the keyword {keyword} of a schema"),
+            }
+        }
+    }
+
+    /// Gives the names that are about an algorithm.
+    fn algorithms(&self) -> Vec<&'a str> {
+        let names = self.names.iter().copied();
+        names.filter(|name| is_algorithm(name)).collect()
+    }
+}
+
+/// No input has a permitted name of an algorithm. The fields `alg` of a public key and
+/// `id_token_signing_alg_values_supported` of the discovery document are only in responses.
 #[test]
 fn oap_4_no_input_of_the_api_and_no_setting_has_an_algorithm() {
     let world = World::new();
     let document = get(&world, "/v1/openapi.json");
-    let mut examined = 0;
-    for (path, operations) in document["paths"].as_object().unwrap() {
-        for (method, operation) in operations.as_object().unwrap() {
-            let input = format!("{}{}", operation["parameters"], operation["requestBody"]);
-            let mut texts = vec![input];
-            // Follow each reference to a schema.
-            while let Some(text) = texts.pop() {
-                examined += 1;
-                for part in text.split('"') {
-                    let selects = |text: &str| matches!(text, "alg" | "algorithm" | "algorithms");
-                    assert!(!part.split('_').any(selects), "{method} {path} {part}");
-                    if let Some(name) = part.strip_prefix("#/components/schemas/") {
-                        texts.push(document["components"]["schemas"][name].to_string());
-                    }
-                }
-            }
-        }
+    let inputs = Inputs::of(&document);
+    assert!(inputs.operations > 0, "the test examined no operation");
+    // A parameter, a property of a schema with a reference, and a property of a schema with none.
+    for name in ["id", "token_endpoint_auth_method", "approve"] {
+        assert!(inputs.names.contains(name), "the test did not find {name}");
     }
-    assert!(examined > 0);
+    assert_eq!(inputs.algorithms(), [""; 0]);
     let config = format!("{:?}", OAuthProviderConfig::new("/authorize"));
-    assert!(!config.contains("alg"), "{config}");
+    assert!(!is_algorithm(&config), "{config}");
+}
+
+/// A description with one operation, with the parameters and the body schema of the caller.
+fn description(parameters: &Value, body: &Value) -> Value {
+    json!({
+        "paths": {"/a": {
+            "get": {"responses": {}},
+            "post": {
+                "parameters": parameters,
+                "requestBody": {"content": {"application/json": {"schema": body}}},
+            },
+        }},
+        "components": {"schemas": {
+            // The two schemas are a cycle.
+            "First": {"properties": {"next": {"$ref": "#/components/schemas/Second"}}},
+            "Second": {"anyOf": [{"type": "null"}, {"type": "array", "items": {
+                "properties": {"back": {"$ref": "#/components/schemas/First"}, "Sign-Alg": {}},
+            }}]},
+        }},
+    })
+}
+
+#[test]
+fn oap_4_the_test_finds_each_form_of_the_name_of_an_algorithm() {
+    for name in [
+        "alg",
+        "algorithm",
+        "algorithms",
+        "signing_alg",
+        "signingAlgorithm",
+        "SigningAlg",
+        "id-token-signed-response-alg",
+        "idTokenSignedResponseAlg",
+        "id_token_signed_response_alg",
+        "x.ALG",
+        "a_l_g",
+    ] {
+        let parameter = json!([{"name": name, "schema": {}}]);
+        let document = description(&parameter, &json!({"type": "object"}));
+        assert_eq!(Inputs::of(&document).algorithms(), [name]);
+        let body = json!({"properties": {"a": {"items": {"properties": {name: {}}}}}});
+        let document = description(&json!([]), &body);
+        assert_eq!(Inputs::of(&document).algorithms(), [name]);
+    }
+    assert!(!is_algorithm("token_endpoint_auth_method"));
+}
+
+#[test]
+fn oap_4_the_test_follows_each_reference_one_time() {
+    let body = json!({"$ref": "#/components/schemas/First"});
+    let document = description(&json!([]), &body);
+    let inputs = Inputs::of(&document);
+    assert_eq!(inputs.names, BTreeSet::from(["next", "back", "Sign-Alg"]));
+    assert_eq!(inputs.algorithms(), ["Sign-Alg"]);
+    // The operation with no parameter and no body is not in the count.
+    assert_eq!(inputs.operations, 1);
+}
+
+#[test]
+#[should_panic(expected = "the reference #/components/schemas/Third does not resolve")]
+fn oap_4_the_test_refuses_a_reference_that_does_not_resolve() {
+    let body = json!({"items": {"$ref": "#/components/schemas/Third"}});
+    Inputs::of(&description(&json!([]), &body));
+}
+
+#[test]
+#[should_panic(expected = "the test does not know the keyword oneOf of a schema")]
+fn oap_4_the_test_refuses_a_keyword_that_it_does_not_know() {
+    Inputs::of(&description(&json!([]), &json!({"oneOf": []})));
 }
 
 #[test]
