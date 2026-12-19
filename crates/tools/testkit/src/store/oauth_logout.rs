@@ -7,6 +7,7 @@ use pqauth_core::store::StoreError;
 use pqauth_oauth_provider::store::{LogoutConfirmed, LogoutRequest};
 use pqauth_types::{ChallengeId, OAuthClientId, SessionId, Timestamp, UserId};
 
+use super::snapshot::Builder;
 use super::{State, open};
 
 /// The rows of the logout requests.
@@ -14,6 +15,11 @@ use super::{State, open};
 pub(super) struct Rows(BTreeMap<ChallengeId, LogoutRequest>);
 
 impl Rows {
+    /// Adds the logout requests to a snapshot (API-6).
+    pub(super) fn snapshot(&self, out: &mut Builder) {
+        out.revealed("oauth_logouts", &self.0);
+    }
+
     /// Deletes the rows of a client, as `ON DELETE CASCADE` does (STO-14).
     pub(super) fn delete_client(&mut self, id: OAuthClientId) {
         self.0.retain(|_, row| row.client_id != Some(id));

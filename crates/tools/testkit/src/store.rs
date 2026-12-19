@@ -35,8 +35,11 @@ mod oauth_provider;
 mod oauth_token;
 mod organizations;
 mod passwordless;
+mod snapshot;
 mod tokens;
 mod two_factor;
+
+pub use snapshot::{StoreSnapshot, TableState, changed_tables};
 
 #[derive(Debug)]
 struct UserRow {
