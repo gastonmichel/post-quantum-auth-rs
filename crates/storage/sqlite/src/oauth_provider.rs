@@ -234,11 +234,12 @@ fn delete_client_lists(list: &mut List<Written>, seen: &StoredClient) {
     );
 }
 
-fn write_resource_scopes<T>(list: &mut List<T>, resource: &StoredResource) {
-    for scope in &resource.scopes {
+/// Writes `scopes` as the scopes of the resource `id`, one statement for each row.
+fn write_resource_scopes<T>(list: &mut List<T>, id: OAuthResourceId, scopes: &[String]) {
+    for scope in scopes {
         list.write(statement!(
             "sql/oauth_provider/resource_scope_create.sql",
-            text(resource.id),
+            text(id),
             scope.as_str()
         ));
     }
@@ -398,7 +399,7 @@ pub async fn create_resource(
         ),
         Ok(false),
     );
-    write_resource_scopes(&mut list, resource);
+    write_resource_scopes(&mut list, resource.id, &resource.scopes);
     list.run(store, |_| Ok(true)).await
 }
 
@@ -468,7 +469,7 @@ pub async fn update_resource(
         ),
         Ok(Written::Stale),
     );
-    write_resource_scopes(&mut list, new);
+    write_resource_scopes(&mut list, seen.id, &new.scopes);
     list.run(store, |_| Ok(Written::Done)).await
 }
 
