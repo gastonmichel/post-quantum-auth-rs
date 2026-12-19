@@ -1665,6 +1665,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqauth-kv-workers"
+version = "0.0.0"
+dependencies = [
+ "pqauth-core",
+ "pqauth-store-sql",
+ "pqauth-store-sqlite",
+ "serde_json",
+ "worker",
+]
+
+[[package]]
 name = "pqauth-mail"
 version = "0.0.0"
 dependencies = [
@@ -1969,6 +1980,7 @@ dependencies = [
  "pqauth-core",
  "pqauth-credentials",
  "pqauth-crypto",
+ "pqauth-kv-workers",
  "pqauth-oauth-client",
  "pqauth-oauth-provider",
  "pqauth-organizations",

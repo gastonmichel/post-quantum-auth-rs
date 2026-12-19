@@ -63,7 +63,11 @@ function start(directory) {
       d1Databases: databases,
       // Only this machine can send a request. Thus the secret is not random.
       bindings: { TEST_SECRET: SECRET },
-      durableObjects: { OBJECT: { className: "TestObject", useSQLite: true } },
+      durableObjects: {
+        OBJECT: { className: "TestObject", useSQLite: true },
+        // The object of pqauth-kv-workers (STO-8).
+        COUNTERS: { className: "CounterObject", useSQLite: true },
+      },
       // The Worker sends requests to itself. Thus two requests can run at the same time.
       serviceBindings: { SELF: "tests" },
     }),

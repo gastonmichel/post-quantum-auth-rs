@@ -14,8 +14,8 @@ use crate::check::Check;
 use crate::database::{clean, message};
 use crate::{
     admin, api_keys, applied, batches, counter_cases, credential_cases, credential_races, facts,
-    kernel_cases, kernel_races, lists, oauth_client, oauth_provider, organizations, passwordless,
-    races, runner, service, tokens, two_factor,
+    kernel_cases, kernel_races, key_value, lists, oauth_client, oauth_provider, organizations,
+    passwordless, races, runner, service, tokens, two_factor,
 };
 
 /// What each test gets.
@@ -251,6 +251,21 @@ const TESTS: &[(&str, Run)] = tests! {
         sto_8_concurrent_increments_give_each_count_one_time,
         sto_8_a_value_stays_until_it_expires_and_delete_removes_it,
         sto_8_a_selected_write_deletes_a_maximum_of_100_expired_rows,
+    }
+    key_value {
+        qa_3_the_object_runs_each_case_of_the_counter_suite,
+        sto_8_object_increment_counts_in_the_window_and_gives_the_time_that_remains,
+        sto_8_object_concurrent_increments_give_each_count_one_time,
+        sto_8_object_a_value_stays_until_it_expires_and_delete_removes_it,
+        sto_8_object_a_selected_write_deletes_a_maximum_of_100_expired_rows,
+        sto_8_increments_of_many_requests_give_the_exact_count,
+        sto_8_one_of_the_requests_at_the_same_time_gets_the_lock,
+        sto_8_a_counter_expires_at_the_exact_time_of_the_clock_port,
+        sto_8_a_cache_entry_is_there_for_each_request_until_its_exact_time,
+        sto_8_a_key_can_have_each_character,
+        sto_8_the_store_is_not_available_for_a_time_that_is_not_exact,
+        sto_8_two_stores_of_an_application_use_one_object,
+        sto_8_the_object_refuses_an_unknown_command,
     }
     credential_cases {
         qa_3_d1_runs_each_case_of_the_credential_suite,
@@ -853,6 +868,9 @@ async fn fetch(request: Request, env: Env, _: worker::Context) -> Result<Respons
         }
         ["call", index, operation, number] if operation.starts_with(kernel_races::PREFIX) => {
             kernel_races::call(database(&env, index)?, operation, number).await
+        }
+        ["call", index, operation, number] if operation.starts_with(key_value::PREFIX) => {
+            key_value::call(&env, index, operation, number).await
         }
         ["call", index, operation, number] if operation.starts_with(tokens::PREFIX) => {
             tokens::call(database(&env, index)?, operation, number).await
