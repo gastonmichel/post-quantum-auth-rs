@@ -128,6 +128,7 @@ const TESTS: &[(&str, Run)] = tests! {
         sto_3_a_false_guard_for_a_change_gives_its_result_and_changes_no_row,
         sto_3_an_error_of_the_database_in_a_list_changes_no_row,
         sto_3_an_empty_list_gives_no_error_and_sends_no_batch,
+        sto_2_a_clone_of_the_d1_store_reads_a_row_that_the_original_wrote,
         sto_4_a_value_of_each_type_binds_and_reads_back,
         sto_4_the_store_writes_no_integer_that_is_not_exact,
         sto_4_an_integer_that_is_not_exact_is_an_invalid_row,
