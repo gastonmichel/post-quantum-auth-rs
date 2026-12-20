@@ -204,8 +204,8 @@ impl SessionStore for PgStore {
   </tbody></table></div>
   <p>No security-critical data is only in the key-value store. Sessions, challenges and known-device records are always in the primary SQL database. Upstream calls this port secondary storage, but our port has a smaller job. Upstream lets the port hold the sessions.</p>
   <ul>
-    <li><strong>Counters on Workers</strong> (decided on 2026-12-07, changed on 2026-12-19). On Workers, the counters and the locks use the SQL-backed implementation on D1. D1 applies each increment to its primary database. Thus all locations share one count while D1 is available. The rate-limiting binding of Cloudflare is not an implementation of this port. Its count is approximate and separate in each location, it returns only yes or no, and its window is 10 or 60 seconds. We read this on the Cloudflare page on 2026-12-07.</li>
-    <li>An application can put the binding before pqauth as a first filter for the limit by client address.</li>
+    <li><strong>Counters on Workers</strong> (decided on 2026-12-07, changed on 2026-12-19). On Workers, the counters and the locks use the SQL-backed implementation on D1. D1 applies each increment to its primary database. Thus all locations share one count while D1 is available.</li>
+    <li>The rate-limiting binding of Cloudflare is not an implementation of this port. Its count is approximate and separate in each location, it returns only yes or no, and its window is 10 or 60 seconds. We read this on the Cloudflare page on 2026-12-07. An application can put the binding before pqauth as a first filter for the limit by client address.</li>
     <li><strong>No crate for a Durable Object and Workers KV</strong> (you decided this on 2026-12-19). The earlier plan was a crate <code>pqauth-kv-workers</code> with the counters and the locks in a Durable Object and the cache entries in Workers KV. A trial of that crate (pull request 225, not merged) showed that the tool does not fit the problem. Thus pqauth has no such crate, and the application does not configure a Durable Object for pqauth.</li>
     <li>The results of the trial are these:
       <ul>
