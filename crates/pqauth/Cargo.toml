@@ -16,6 +16,7 @@ pqauth-oauth-client = { workspace = true, optional = true }
 pqauth-oauth-provider = { workspace = true, optional = true }
 pqauth-organizations = { workspace = true, optional = true }
 pqauth-passwordless = { workspace = true, optional = true }
+pqauth-store-d1 = { workspace = true, optional = true }
 pqauth-store-postgres = { workspace = true, optional = true }
 pqauth-store-sqlite = { workspace = true, optional = true }
 pqauth-tokens = { workspace = true, optional = true }
@@ -28,50 +29,60 @@ credentials = [
     "dep:pqauth-credentials",
     "pqauth-store-postgres?/credentials",
     "pqauth-store-sqlite?/credentials",
+    "pqauth-store-d1?/credentials",
 ]
 passwordless = [
     "dep:pqauth-passwordless",
     "pqauth-store-postgres?/passwordless",
     "pqauth-store-sqlite?/passwordless",
+    "pqauth-store-d1?/passwordless",
 ]
 two-factor = [
     "dep:pqauth-two-factor",
     "pqauth-store-postgres?/two-factor",
     "pqauth-store-sqlite?/two-factor",
+    "pqauth-store-d1?/two-factor",
 ]
 oauth-client = [
     "dep:pqauth-oauth-client",
     "pqauth-store-postgres?/oauth-client",
     "pqauth-store-sqlite?/oauth-client",
+    "pqauth-store-d1?/oauth-client",
 ]
 tokens = [
     "dep:pqauth-tokens",
     "pqauth-store-postgres?/tokens",
     "pqauth-store-sqlite?/tokens",
+    "pqauth-store-d1?/tokens",
 ]
 api-keys = [
     "dep:pqauth-api-keys",
     "pqauth-store-postgres?/api-keys",
     "pqauth-store-sqlite?/api-keys",
+    "pqauth-store-d1?/api-keys",
 ]
 organizations = [
     "dep:pqauth-organizations",
     "pqauth-store-postgres?/organizations",
     "pqauth-store-sqlite?/organizations",
+    "pqauth-store-d1?/organizations",
 ]
 admin = [
     "dep:pqauth-admin",
     "pqauth-store-postgres?/admin",
     "pqauth-store-sqlite?/admin",
+    "pqauth-store-d1?/admin",
 ]
 oauth-provider = [
     "dep:pqauth-oauth-provider",
     "pqauth-store-postgres?/oauth-provider",
     "pqauth-store-sqlite?/oauth-provider",
+    "pqauth-store-d1?/oauth-provider",
 ]
 # Each store feature adds one store crate (WS-3, STO-2).
 postgres = ["dep:pqauth-store-postgres"]
 sqlite = ["dep:pqauth-store-sqlite"]
+d1 = ["dep:pqauth-store-d1"]
 
 [dev-dependencies]
 http.workspace = true

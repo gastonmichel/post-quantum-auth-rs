@@ -29,6 +29,7 @@
 //! | `oauth-provider` | `pqauth-oauth-provider` | `pqauth::oauth_provider` |
 //! | `postgres` | `pqauth-store-postgres`, with the SQL of each enabled feature | `pqauth::store::postgres` |
 //! | `sqlite` | `pqauth-store-sqlite`, with the SQL of each enabled feature | `pqauth::store::sqlite` |
+//! | `d1` | `pqauth-store-d1`, with the SQL of each enabled feature | `pqauth::store::d1` |
 //!
 //! The facade enables each feature in the selected store crate (STO-2). Thus the
 //! application lists each feature one time. pqauth has no TLS feature (STO-1).
@@ -141,6 +142,10 @@ pub use pqauth_oauth_provider as oauth_provider;
 pub mod store {
     pub use pqauth_core::store::{StoreError, TokenDigest};
 
+    /// The Cloudflare D1 store (cargo feature `d1`). A native build of this crate is empty,
+    /// because D1 exists only in a Worker (ADP-5).
+    #[cfg(feature = "d1")]
+    pub use pqauth_store_d1 as d1;
     /// The Postgres store (cargo feature `postgres`).
     #[cfg(feature = "postgres")]
     pub use pqauth_store_postgres as postgres;

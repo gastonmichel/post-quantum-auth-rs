@@ -96,6 +96,7 @@ pqauth-store-sql = { path = "crates/kernel/store-sql", version = "0.0.0" }
 # of each feature (WS-3, STO-2).
 pqauth-store-postgres = { path = "crates/storage/postgres", version = "0.0.0" }
 pqauth-store-sqlite = { path = "crates/storage/sqlite", version = "0.0.0" }
+pqauth-store-d1 = { path = "crates/storage/d1", version = "0.0.0" }
 pqauth-mail = { path = "crates/mail/core", version = "0.0.0" }
 pqauth-aws-sigv4 = { path = "crates/foundation/aws-sigv4", version = "0.0.0" }
 pqauth-testkit = { path = "crates/tools/testkit", version = "0.0.0" }
