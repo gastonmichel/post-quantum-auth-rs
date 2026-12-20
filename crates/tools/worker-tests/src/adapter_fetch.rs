@@ -19,7 +19,7 @@ use crate::serve::Context;
 use crate::stub::{End, Fake, Timers, chunks, property, text_of};
 
 /// A fake of the function `fetch`. It keeps each request and its abort signal.
-struct FakeFetch {
+pub(crate) struct FakeFetch {
     calls: Rc<RefCell<Vec<(web_sys::Request, JsValue)>>>,
     _fake: Fake,
 }
@@ -38,19 +38,24 @@ impl FakeFetch {
     }
 
     /// Makes a `fetch` that gives `response`.
-    fn with(response: Response) -> Check<Self> {
+    pub(crate) fn with(response: Response) -> Check<Self> {
         let response = web_sys::Response::from(response);
         Self::new(move || Ok(Promise::resolve(&response).into()))
     }
 
     /// Gives the only request.
-    fn request(&self) -> Check<Request> {
+    pub(crate) fn request(&self) -> Check<Request> {
         match self.calls.borrow().as_slice() {
             [(request, _)] => Ok(Request::from(
                 web_sys::Request::clone(request).map_err(text_of)?,
             )),
             calls => Err(format!("fetch got {} calls", calls.len())),
         }
+    }
+
+    /// Gives the count of the requests.
+    pub(crate) fn count(&self) -> usize {
+        self.calls.borrow().len()
     }
 
     /// Gives `true` if the client stopped the only request.
@@ -248,6 +253,34 @@ pub(crate) async fn adp_7_the_fetch_client_refuses_a_url_from_outside_the_config
     let response = FetchClient::new().send(outside).await;
     equal(&response, &Err(HttpClientError::ForbiddenAddress))?;
     equal(&fetch.calls.borrow().len(), &0)
+}
+
+pub(crate) async fn adp_7_the_limits_of_the_fetch_client_apply_to_a_trusted_host(
+    _: Context,
+) -> Check {
+    let timers = Timers::new()?;
+    let client = FetchClient::new()
+        .with_trusted_hosts(["idp.example"])
+        .with_timeout(Duration::from_secs(3))
+        .with_max_response_size(10);
+    let outside = || OutboundRequest {
+        url_source: UrlSource::Outside,
+        ..request(URL)
+    };
+    let large = Response::from_bytes(vec![b' '; 11]).map_err(message)?;
+    let fetch = FakeFetch::with(large)?;
+    let response = client.send(outside()).await;
+    equal(&response, &Err(HttpClientError::ResponseTooLarge))?;
+    equal(&timers.started(), &vec![3000.0])?;
+    let redirect = property(fetch.request()?.inner(), "redirect")?;
+    equal(&redirect, &"manual".into())?;
+    let other = OutboundRequest {
+        url: "https://idp.example.evil.example/".to_owned(),
+        ..outside()
+    };
+    let response = client.send(other).await;
+    equal(&response, &Err(HttpClientError::ForbiddenAddress))?;
+    equal(&fetch.count(), &1)
 }
 
 pub(crate) async fn adp_7_the_fetch_client_refuses_a_url_or_a_header_before_fetch(

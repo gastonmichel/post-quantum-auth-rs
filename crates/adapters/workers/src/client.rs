@@ -37,7 +37,8 @@ const DEFAULT_MAX_RESPONSE_SIZE: usize = 1024 * 1024;
 /// - No requests to a URL from outside the configuration
 ///   ([`UrlSource::Outside`](pqauth_core::ports::UrlSource::Outside), the default). `fetch` does
 ///   not give the address of the host. Thus the client cannot examine it, and it refuses the
-///   request with [`HttpClientError::ForbiddenAddress`].
+///   request with [`HttpClientError::ForbiddenAddress`]. The only exception is a host that the
+///   application gives to [`with_trusted_hosts`](Self::with_trusted_hosts).
 ///
 /// The client refuses the same headers as the native client: `Content-Length`,
 /// `Transfer-Encoding`, and a `Host` header that is not equal to the authority of the URL.
@@ -45,6 +46,7 @@ const DEFAULT_MAX_RESPONSE_SIZE: usize = 1024 * 1024;
 pub struct FetchClient {
     timeout: Duration,
     max_response_size: usize,
+    trusted_hosts: Vec<String>,
 }
 
 impl FetchClient {
@@ -54,6 +56,7 @@ impl FetchClient {
         Self {
             timeout: DEFAULT_TIMEOUT,
             max_response_size: DEFAULT_MAX_RESPONSE_SIZE,
+            trusted_hosts: Vec::new(),
         }
     }
 
@@ -70,6 +73,33 @@ impl FetchClient {
         self.max_response_size = bytes;
         self
     }
+
+    /// Sets the hosts that the client trusts (ADP-7). The default list is empty.
+    ///
+    /// The client sends a request to a URL from outside the configuration only if the host of the
+    /// URL is exactly one of `hosts`. Give each full host name, for example `api.resend.com`, with
+    /// no scheme, port or path. The case of the letters has no effect. The list has no wildcards:
+    /// a subdomain is a different host. An IP address in the list has no effect. The other rules
+    /// of the client also apply to a trusted host.
+    ///
+    /// Give only the host of a provider that you trust. The client cannot find if the name points
+    /// to an internal address.
+    ///
+    /// We recommend a separate client for each email connector. The client of the `Auth` value then
+    /// keeps its empty list, and it refuses each URL of a client metadata document.
+    ///
+    /// ```text
+    /// let http = FetchClient::new().with_trusted_hosts(["api.resend.com"]);
+    /// let transport = ResendTransport::new(Arc::new(http), api_key, sender)?;
+    /// ```
+    #[must_use]
+    pub fn with_trusted_hosts<H: Into<String>>(
+        mut self,
+        hosts: impl IntoIterator<Item = H>,
+    ) -> Self {
+        self.trusted_hosts = hosts.into_iter().map(Into::into).collect();
+        self
+    }
 }
 
 impl Default for FetchClient {
@@ -84,7 +114,7 @@ impl HttpClient for FetchClient {
         req: OutboundRequest,
     ) -> BoxFuture<'_, Result<OutboundResponse, HttpClientError>> {
         Box::pin(async move {
-            check(&req)?;
+            check(&req, &self.trusted_hosts)?;
             let mut operation = Operation(Some(AbortController::default()));
             let signal = operation.0.as_ref().map(AbortController::signal);
             let signal = signal.ok_or(HttpClientError::Transport)?;

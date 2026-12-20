@@ -13,9 +13,10 @@ use crate::access::{BINDING, HEADER, permitted};
 use crate::check::Check;
 use crate::database::{clean, message};
 use crate::{
-    adapter, adapter_fetch, adapter_ports, admin, api_keys, applied, batches, counter_cases,
-    credential_cases, credential_races, facts, kernel_cases, kernel_races, lists, oauth_client,
-    oauth_provider, organizations, passwordless, races, runner, service, tokens, two_factor,
+    adapter, adapter_fetch, adapter_mail, adapter_ports, admin, api_keys, applied, batches,
+    counter_cases, credential_cases, credential_races, facts, kernel_cases, kernel_races, lists,
+    oauth_client, oauth_provider, organizations, passwordless, races, runner, service, tokens,
+    two_factor,
 };
 
 /// What each test gets.
@@ -835,7 +836,13 @@ const TESTS: &[(&str, Run)] = tests! {
         adp_7_a_fetch_or_a_body_that_fails_gives_a_transport_error,
         adp_7_a_dropped_request_stops_the_fetch,
         adp_7_the_fetch_client_refuses_a_url_from_outside_the_configuration,
+        adp_7_the_limits_of_the_fetch_client_apply_to_a_trusted_host,
         adp_7_the_fetch_client_refuses_a_url_or_a_header_before_fetch,
+    }
+    adapter_mail {
+        adp_7_adp_18_the_resend_connector_sends_when_its_host_is_trusted,
+        adp_7_adp_18_the_cloudflare_connector_sends_when_its_host_is_trusted,
+        adp_7_adp_18_the_ses_connector_sends_when_the_host_of_its_region_is_trusted,
     }
 };
 

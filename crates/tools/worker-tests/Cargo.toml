@@ -26,6 +26,10 @@ pqauth-core.workspace = true
 pqauth-credentials.workspace = true
 pqauth-crypto.workspace = true
 pqauth-http = { path = "../../kernel/http" }
+pqauth-mail.workspace = true
+pqauth-mail-cloudflare = { path = "../../mail/cloudflare" }
+pqauth-mail-resend = { path = "../../mail/resend" }
+pqauth-mail-ses = { path = "../../mail/ses" }
 pqauth-oauth-client.workspace = true
 pqauth-oauth-provider.workspace = true
 pqauth-organizations.workspace = true

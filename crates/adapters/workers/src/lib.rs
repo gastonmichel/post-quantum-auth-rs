@@ -41,6 +41,12 @@
 //! be absent. Then the application can put a `PeerAddress` in the request extensions. With no
 //! address, the service answers with a problem.
 //!
+//! # The email connectors
+//!
+//! `fetch` does not give the address that it connects to. Thus [`FetchClient`] refuses the URL of
+//! each email connector, until the application trusts the host of the provider (ADP-7). Give the
+//! host to [`FetchClient::with_trusted_hosts`]. The documentation of each connector gives its host.
+//!
 //! # The session on the routes of the application
 //!
 //! Use the `AuthLayer` of `pqauth-http` (ADP-1). It operates with `HttpRequest`, and it puts the

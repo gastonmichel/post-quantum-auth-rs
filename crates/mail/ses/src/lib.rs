@@ -13,6 +13,9 @@
 //! - The host is the public endpoint of the region, and the request keeps the default source
 //!   of a URL. Thus the HTTP client does the address check (ADP-7). The client refuses the
 //!   host if a VPC endpoint with private DNS gives it a private address.
+//! - On Workers, the HTTP client cannot do the address check. Thus put the host of the region in
+//!   the list of the trusted hosts of `pqauth_workers::FetchClient`. Its form is
+//!   `email.<region>.amazonaws.com`. Example: `email.eu-west-1.amazonaws.com`.
 //!
 //! The application supplies the credentials through [`CredentialsSource`]. pqauth does not
 //! discover credentials and does not read credential files (CRY-13).
