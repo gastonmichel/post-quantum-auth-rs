@@ -140,7 +140,8 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
   <ul>
     <li><code>pqauth-store-d1</code> uses <code>worker</code> 0.9.0 with only the <code>d1</code> feature, and only on wasm32. A native build does not compile <code>worker</code> or <code>chrono</code>.</li>
     <li>The macros of <code>worker</code> compile with <code>unsafe_code = "forbid"</code>. The macro <code>durable_object</code> must find the name <code>wasm_bindgen</code> in the module. <code>worker</code> exports it.</li>
-    <li>The test Worker has a size of 318 KB after gzip. It has the D1 binding, a Durable Object and the SQL text, but no cryptography and no feature. A CI job writes this size.</li>
+    <li>The test Worker has a size of 3.0 MB after gzip (3,001,615 bytes on 2026-12-20). It has the adapter, the kernel, the features, the cryptography, the mail connectors and the SQL text. A CI job writes this size.</li>
+    <li>The documentation of Cloudflare gives a size limit of 3 MB after gzip on the free plan and 10 MB on the paid plan. The test Worker also has the tests and all the features. We did not measure an application.</li>
     <li>The tests of D1 and of the Durable Object also passed on the real service (<a href="07-storage.html#STO-13">STO-13</a>). The measurements of the password hash and of the limits on the real service are open.</li>
   </ul>
   <p><strong>The adapter</strong> (built on 2026-12-19). These points are details of the implementation. You did not decide them:</p>
@@ -192,7 +193,8 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
     <li>Rejected: <code>reqwest</code>. It is a larger client than these calls make necessary (<a href="03-dependencies.html#DEP-1">DEP-1</a>). Also rejected: no native client in pqauth, with examples in the documentation.</li>
     <li>A conformance suite in the testkit can check any implementation against the contract.</li>
     <li><strong>The client on Workers</strong> (you decided this on 2026-12-20). <code>fetch</code> does not give the address that it connects to. Thus the client of <code>pqauth-workers</code> refuses each URL that came from outside the configuration.</li>
-    <li>The application can give a list of trusted hosts to the client. The client then permits an outside URL only if its host is exactly one of them. A mail connector that calls a fixed API host documents that host, for example <code>api.resend.com</code>. A URL from a client metadata document or from a dynamic registration stays refused.</li>
+    <li>The application can give a list of trusted hosts to the client. The client then permits an outside URL only if its host is exactly one of them. A mail connector that calls a fixed API host documents that host, for example <code>api.resend.com</code>. The client does not know which code made a request. Thus a URL from a client metadata document or from a dynamic registration also passes when its host is in the list.</li>
+    <li>We recommend a separate client for each mail connector, with the host of that connector only. The client of the <code>Auth</code> value then keeps an empty list, and it refuses each outside URL.</li>
   </ul>
   <p>The documentation shows an example with the <code>aws-lc-rs</code> provider. We read the documentation and the release notes of <code>rustls</code> 0.23.48 on 2026-12-09, with these results:</p>
   <ul>
