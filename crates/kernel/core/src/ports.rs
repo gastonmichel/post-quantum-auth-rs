@@ -39,11 +39,20 @@ pub trait Blocking: MaybeSend + MaybeSync {
 /// The port for counters and cache entries with a short life (STO-8).
 ///
 /// No security-critical data is only in this store.
+///
+/// A key holds a value or a counter, not the two. [`set`](Self::set) makes the key hold a
+/// value, and [`increment`](Self::increment) makes it hold a counter. The operation removes
+/// what the key held before.
 pub trait KeyValue: MaybeSend + MaybeSync {
     /// Gives the value of `key`, or `None` if the key has no value or its value expired.
+    ///
+    /// A key that holds a counter has no value. Thus the result is `None`.
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, KvError>>;
 
     /// Sets the value of `key`. The value expires after `ttl`.
+    ///
+    /// If the key holds a counter, this function removes the count. Thus the next
+    /// increment starts at one in a new window.
     fn set<'a>(
         &'a self,
         key: &'a str,
@@ -51,7 +60,7 @@ pub trait KeyValue: MaybeSend + MaybeSync {
         ttl: Duration,
     ) -> BoxFuture<'a, Result<(), KvError>>;
 
-    /// Removes the value of `key`.
+    /// Removes the value or the counter of `key`.
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), KvError>>;
 
     /// Adds one to the counter of `key` and gives the new count and the time
@@ -60,6 +69,10 @@ pub trait KeyValue: MaybeSend + MaybeSync {
     /// The add is atomic. The window starts at the first increment. After the
     /// window, the count starts again at one. The store reads the count and
     /// the time that remains in the same atomic operation.
+    ///
+    /// If the key holds a value, live or expired, this function removes the value. Then
+    /// it starts a new window at the count one. The bytes of the value have no effect on
+    /// the count.
     fn increment<'a>(
         &'a self,
         key: &'a str,

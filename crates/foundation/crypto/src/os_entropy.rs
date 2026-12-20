@@ -1,7 +1,8 @@
 //! The entropy source of the operating system (ARC-10).
 //!
-//! A native runtime crate gives this source to the kernel. The kernel crate
-//! does not depend on `getrandom`.
+//! A runtime crate or an adapter gives this source to the kernel. The kernel crate
+//! does not depend on `getrandom`. On Workers, the source is `crypto.getRandomValues`
+//! (ADP-5).
 
 use pqauth_rt::{Entropy, EntropyError};
 

@@ -44,7 +44,6 @@ TOK-4 no behavior
 
 # Records that a later issue implements.
 CRY-10 not yet implemented: issue 40
-ADP-5 not yet implemented: issue 39
 ADP-10 not yet implemented: issue 44
 ADP-11 not yet implemented: issue 44
 ADP-12 not yet implemented: issue 44

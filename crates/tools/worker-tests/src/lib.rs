@@ -16,6 +16,9 @@
 //! tests of the migration runner. The D1 store has all
 //! the groups of the SQLite store.
 //!
+//! The modules `adapter`, `adapter_ports`, `adapter_fetch` and `adapter_mail` have the tests of the
+//! Workers adapter `pqauth-workers`. The module `stub` has the fakes of the functions of the runtime.
+//!
 //! A native build has only the lists of the SQL files, the check of the secret and their unit
 //! tests.
 
@@ -27,6 +30,14 @@ pub mod access;
 pub mod migrations;
 pub mod sql_files;
 
+#[cfg(target_arch = "wasm32")]
+mod adapter;
+#[cfg(target_arch = "wasm32")]
+mod adapter_fetch;
+#[cfg(target_arch = "wasm32")]
+mod adapter_mail;
+#[cfg(target_arch = "wasm32")]
+mod adapter_ports;
 #[cfg(target_arch = "wasm32")]
 mod admin;
 #[cfg(target_arch = "wasm32")]
@@ -77,6 +88,8 @@ mod seed;
 mod serve;
 #[cfg(target_arch = "wasm32")]
 mod service;
+#[cfg(target_arch = "wasm32")]
+mod stub;
 #[cfg(target_arch = "wasm32")]
 mod tokens;
 #[cfg(target_arch = "wasm32")]
