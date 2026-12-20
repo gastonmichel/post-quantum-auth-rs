@@ -85,15 +85,65 @@ pub(crate) async fn adp_5_a_dropped_sleep_stops_its_timer(_: Context) -> Check {
     equal(&timers.stopped(), &1)
 }
 
-/// `setTimeout` gets a signed number of 32 bits. A larger time must not end immediately.
-pub(crate) async fn adp_5_a_very_long_sleep_gets_the_longest_time_of_the_runtime(
+/// `setTimeout` gets a signed number of 32 bits, thus its maximum is 24.8 days. A longer sleep must
+/// not end at that time.
+pub(crate) async fn adp_5_a_sleep_longer_than_the_maximum_of_the_runtime_is_a_chain_of_timers(
     _: Context,
 ) -> Check {
     let context = FakeContext::new()?;
     let timer = WorkersRuntime::new(&context.context).timer();
     let timers = Timers::new()?;
-    completes(&mut timer.sleep(Duration::MAX)).await;
-    equal(&timers.started(), &vec![f64::from(i32::MAX)])
+    let days = Duration::from_hours(60 * 24);
+    let maximum = f64::from(i32::MAX);
+    let expected = [
+        maximum,
+        maximum,
+        days.as_secs_f64() * 1000.0 - 2.0 * maximum,
+    ];
+    let mut sleep = timer.sleep(days);
+    for count in 1..=expected.len() {
+        equal(&completes(&mut sleep).await, &false)?;
+        let started = expected.iter().copied().take(count).collect();
+        equal(&timers.started(), &started)?;
+        timers.end_current()?;
+    }
+    equal(&completes(&mut sleep).await, &true)?;
+    equal(&timers.started().len(), &expected.len())
+}
+
+pub(crate) async fn adp_5_the_longest_duration_is_a_sleep_that_continues(_: Context) -> Check {
+    let context = FakeContext::new()?;
+    let timer = WorkersRuntime::new(&context.context).timer();
+    let timers = Timers::new()?;
+    let mut sleep = timer.sleep(Duration::MAX);
+    equal(&completes(&mut sleep).await, &false)?;
+    timers.end_current()?;
+    equal(&completes(&mut sleep).await, &false)?;
+    equal(&timers.started(), &vec![f64::from(i32::MAX); 2])?;
+    // The drop stops the second timer. The first timer ended.
+    drop(sleep);
+    equal(&timers.stopped(), &1)
+}
+
+/// The timer must not end before the duration.
+pub(crate) async fn adp_5_a_part_of_a_millisecond_rounds_up(_: Context) -> Check {
+    let context = FakeContext::new()?;
+    let timer = WorkersRuntime::new(&context.context).timer();
+    for (duration, expected) in [
+        (Duration::ZERO, 0.0),
+        (Duration::from_nanos(1), 1.0),
+        (Duration::from_micros(999), 1.0),
+        (Duration::from_millis(1), 1.0),
+        (Duration::from_micros(1_500_001), 1501.0),
+    ] {
+        let timers = Timers::new()?;
+        let mut sleep = timer.sleep(duration);
+        equal(&completes(&mut sleep).await, &false)?;
+        equal(&(duration, timers.started()), &(duration, vec![expected]))?;
+        timers.end_current()?;
+        equal(&completes(&mut sleep).await, &true)?;
+    }
+    Ok(())
 }
 
 pub(crate) async fn adp_5_the_spawner_gives_the_task_to_wait_until(_: Context) -> Check {

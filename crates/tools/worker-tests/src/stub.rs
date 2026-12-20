@@ -198,6 +198,15 @@ impl Timers {
         self.state.borrow().stopped
     }
 
+    /// Ends each timer that waits now. A timer that starts later waits.
+    pub(crate) fn end_current(&self) -> Check {
+        let handlers = core::mem::take(&mut self.state.borrow_mut().handlers);
+        for handler in handlers {
+            handler.call0(&JsValue::UNDEFINED).map_err(text_of)?;
+        }
+        Ok(())
+    }
+
     /// Gives a function that ends each timer, also a timer that starts later.
     pub(crate) fn fire(&self) -> impl Fn() + 'static {
         let state = Rc::clone(&self.state);

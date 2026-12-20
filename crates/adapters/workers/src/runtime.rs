@@ -87,11 +87,19 @@ impl Timer for WorkersTimer {
     }
 }
 
-/// Gives a future that completes after `duration`. The maximum is the maximum of `setTimeout`,
-/// which is 24 days.
-pub(crate) fn delay(duration: Duration) -> Delay {
-    let maximum = Duration::from_millis(i32::MAX.unsigned_abs().into());
-    Delay::from(duration.min(maximum))
+/// Completes after `duration`. A part of a millisecond rounds up, thus the end is not too early.
+///
+/// The maximum of `setTimeout` is 24.8 days. A longer duration is a chain of delays.
+pub(crate) async fn delay(duration: Duration) {
+    let mut rest = duration.as_nanos().div_ceil(1_000_000);
+    loop {
+        let part = i32::try_from(rest).unwrap_or(i32::MAX).unsigned_abs();
+        Delay::from(Duration::from_millis(part.into())).await;
+        rest = rest.saturating_sub(part.into());
+        if rest == 0 {
+            return;
+        }
+    }
 }
 
 /// The spawner, with `ctx.waitUntil`. The task can continue after the response.
