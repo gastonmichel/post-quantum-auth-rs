@@ -199,14 +199,25 @@ impl SessionStore for PgStore {
   <thead><tr><th>Implementation</th><th>Use</th><th>Milestone</th></tr></thead>
   <tbody>
   <tr><td>In-memory (a store that the application selects)</td><td>Single-instance deployments</td><td><span class="chip later">Later</span></td></tr>
-  <tr><td>SQL-backed (upsert on a counters table)</td><td>Multi-instance deployments without Redis, and D1</td><td><span class="chip ms">M1</span></td></tr>
-  <tr><td>Workers (a Durable Object for all counters and locks). KV only for cache entries, because Workers KV has no atomic increment.</td><td>Cloudflare</td><td><span class="chip ms">M1</span></td></tr>
+  <tr><td>SQL-backed (upsert on a counters table)</td><td>Multi-instance deployments without Redis, and Cloudflare Workers with D1</td><td><span class="chip ms">M1</span></td></tr>
   <tr><td>Redis</td><td>High-volume rate limiting, session cache</td><td><span class="chip later">M2</span></td></tr>
   </tbody></table></div>
   <p>No security-critical data is only in the key-value store. Sessions, challenges and known-device records are always in the primary SQL database. Upstream calls this port secondary storage, but our port has a smaller job. Upstream lets the port hold the sessions.</p>
   <ul>
-    <li><strong>Counters on Workers</strong> (decided on 2026-12-07). <code>pqauth-kv-workers</code> keeps all counters and locks in a Durable Object, which gives an exact count for all locations. The rate-limiting binding of Cloudflare is not an implementation of this port. Its count is approximate and separate in each location, it returns only yes or no, and its window is 10 or 60 seconds. We read this on the Cloudflare page on 2026-12-07.</li>
-    <li>An application can put the binding before pqauth as a first filter for the limit by client address. The SQL-backed implementation on D1 stays available for a deployment without a Durable Object.</li>
+    <li><strong>Counters on Workers</strong> (decided on 2026-12-07, changed on 2026-12-19). On Workers, the counters and the locks use the SQL-backed implementation on D1. D1 has one primary database, thus the count is exact for all locations. The rate-limiting binding of Cloudflare is not an implementation of this port. Its count is approximate and separate in each location, it returns only yes or no, and its window is 10 or 60 seconds. We read this on the Cloudflare page on 2026-12-07.</li>
+    <li>An application can put the binding before pqauth as a first filter for the limit by client address.</li>
+    <li><strong>No crate for a Durable Object and Workers KV</strong> (you decided this on 2026-12-19). The earlier plan was a crate <code>pqauth-kv-workers</code> with the counters and the locks in a Durable Object and the cache entries in Workers KV. A trial of that crate (pull request 225, not merged) showed that the tool does not fit the problem. Thus pqauth has no such crate, and the application does not configure a Durable Object for pqauth.</li>
+    <li>The results of the trial are these:
+      <ul>
+        <li>The port has the same <code>get</code> and <code>set</code> for a lock and for a cache entry. Thus a store cannot send only the cache entries to Workers KV. No code of pqauth writes a cache entry at this time.</li>
+        <li>A lock in Workers KV is not safe. A different location can see a write 60 seconds later or more, and Workers KV has no atomic increment.</li>
+        <li>The object of the trial ran the SQL statements of the SQLite store. Thus it gave no behavior that D1 does not give.</li>
+        <li>One object for all the keys has a soft limit of approximately 1,000 requests in one second. A password sign-in sends 3 to 7 requests to it.</li>
+        <li>One object for each key removes that limit, but an attacker can then make an object for each new key.</li>
+        <li>The object must delete its expired rows with an alarm. A deletion by chance during a write cannot remove the rows of a burst of new keys.</li>
+        <li>The application must add a binding, a class and a migration of the Durable Object only for the counters.</li>
+      </ul>
+    </li>
     <li><strong>Reference server.</strong> The Redis implementation uses only get, set with expiry, delete and atomic increment. Thus each server that uses the Redis protocol works. CI tests against Valkey.</li>
     <li><strong>A separate SQL target.</strong> The SQL-backed implementation has its own pool. This pool can point at a database that is not the primary database. Examples: a Postgres unlogged table, or a separate SQLite file. Thus the counter writes do not go to the main database.</li>
     <li><strong>When the server cannot connect to the store,</strong> each instance uses its own in-memory counters until the store is available again. The instance also emits an alert event. Sign-in continues to work. The limits become weaker by a factor equal to the number of instances, but the limits are always present.
