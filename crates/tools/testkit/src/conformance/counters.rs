@@ -2,6 +2,7 @@
 //!
 //! Each case is generic over a [`ConformanceCounters`]. Each SQL store crate runs
 //! all the cases with the macro [`counter_conformance!`](crate::counter_conformance).
+//! The memory store runs only the cases of a key that changes its kind.
 
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
@@ -27,6 +28,10 @@ pub const COUNTER_CASES: &[&str] = &[
     "sto_8_concurrent_increments_give_each_count_one_time",
     "sto_8_a_value_stays_until_it_expires_and_delete_removes_it",
     "sto_8_a_selected_write_deletes_a_maximum_of_100_expired_rows",
+    "sto_8_an_increment_of_a_live_value_removes_it_and_starts_a_new_window",
+    "sto_8_an_increment_of_an_expired_value_removes_it_and_starts_a_new_window",
+    "sto_8_a_set_on_a_counter_removes_the_count",
+    "sto_8_a_get_on_a_counter_gives_no_value",
 ];
 
 /// An entropy source that selects each counter write for the cleanup, or no write.
@@ -163,4 +168,110 @@ pub async fn sto_8_a_selected_write_deletes_a_maximum_of_100_expired_rows<
         Ok(2)
     );
     assert_eq!(store.get("pqauth:lock:live").await, Ok(Some(b"2".to_vec())));
+}
+
+/// The values of the cases for a key that changes its kind. One value has the 8 bytes of
+/// the number 7, and one value has no bytes. The bytes have no effect on the count.
+const VALUES: [&[u8]; 3] = [&7_u64.to_be_bytes(), b"one", b""];
+
+/// STO-8: increments `key`, which holds a value, and makes sure that the value has no
+/// effect on the counter. The window of the counter is 60 seconds.
+async fn increment_starts_a_new_counter(clock: &FakeClock, store: &dyn KeyValue, key: &str) {
+    let window = Duration::from_secs(60);
+    let counted = |count, remaining| Ok(Counted { count, remaining });
+    assert_eq!(
+        store.increment(key, window).await,
+        counted(1, window),
+        "{key}"
+    );
+    assert_eq!(store.get(key).await, Ok(None), "{key}");
+    clock.advance(Duration::from_secs(59));
+    assert_eq!(
+        store.increment(key, window).await,
+        counted(2, Duration::from_secs(1)),
+        "{key}"
+    );
+    assert_eq!(store.get(key).await, Ok(None), "{key}");
+    clock.advance(Duration::from_secs(1));
+    assert_eq!(
+        store.increment(key, window).await,
+        counted(1, window),
+        "{key}"
+    );
+}
+
+/// STO-8: an increment of a key that holds a live value removes the value, and it starts a
+/// new window at the count 1.
+pub async fn sto_8_an_increment_of_a_live_value_removes_it_and_starts_a_new_window<
+    S: ConformanceCounters,
+>(
+    case: S,
+) {
+    let (clock, _cleanup, store) = given(&case);
+    for (n, value) in VALUES.into_iter().enumerate() {
+        let key = format!("pqauth:kind:{n}");
+        let ttl = Duration::from_secs(10);
+        store.set(&key, value, ttl).await.unwrap();
+        clock.advance(Duration::from_secs(5));
+        assert_eq!(store.get(&key).await, Ok(Some(value.to_vec())), "{key}");
+        increment_starts_a_new_counter(&clock, &*store, &key).await;
+    }
+}
+
+/// STO-8: an increment of a key that holds an expired value removes the value, and it starts
+/// a new window at the count 1. The old value does not come back.
+pub async fn sto_8_an_increment_of_an_expired_value_removes_it_and_starts_a_new_window<
+    S: ConformanceCounters,
+>(
+    case: S,
+) {
+    let (clock, _cleanup, store) = given(&case);
+    for (n, value) in VALUES.into_iter().enumerate() {
+        let key = format!("pqauth:kind:{n}");
+        let ttl = Duration::from_secs(10);
+        store.set(&key, value, ttl).await.unwrap();
+        // No call reads the key between the expiry and the increment.
+        clock.advance(ttl);
+        increment_starts_a_new_counter(&clock, &*store, &key).await;
+    }
+}
+
+/// STO-8: a set on a key that holds a counter removes the count. The next increment starts
+/// at 1 in a new window.
+pub async fn sto_8_a_set_on_a_counter_removes_the_count<S: ConformanceCounters>(case: S) {
+    let (clock, _cleanup, store) = given(&case);
+    for (n, value) in VALUES.into_iter().enumerate() {
+        let key = format!("pqauth:kind:{n}");
+        for _ in 0..3 {
+            store
+                .increment(&key, Duration::from_secs(60))
+                .await
+                .unwrap();
+        }
+        let ttl = Duration::from_secs(10);
+        store.set(&key, value, ttl).await.unwrap();
+        clock.advance(Duration::from_secs(9));
+        assert_eq!(store.get(&key).await, Ok(Some(value.to_vec())), "{key}");
+        increment_starts_a_new_counter(&clock, &*store, &key).await;
+        // The value expires at its own time, not at the end of the window of the counter.
+        store.set(&key, value, ttl).await.unwrap();
+        clock.advance(ttl);
+        assert_eq!(store.get(&key).await, Ok(None), "{key}");
+    }
+}
+
+/// STO-8: a get on a key that holds a counter gives no value, and it does not change the count.
+pub async fn sto_8_a_get_on_a_counter_gives_no_value<S: ConformanceCounters>(case: S) {
+    let (_clock, _cleanup, store) = given(&case);
+    let window = Duration::from_secs(60);
+    for count in 1..=3 {
+        assert_eq!(
+            store.increment("pqauth:kind:a", window).await,
+            Ok(Counted {
+                count,
+                remaining: window
+            })
+        );
+        assert_eq!(store.get("pqauth:kind:a").await, Ok(None));
+    }
 }
