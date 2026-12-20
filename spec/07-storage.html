@@ -204,7 +204,7 @@ impl SessionStore for PgStore {
   </tbody></table></div>
   <p>No security-critical data is only in the key-value store. Sessions, challenges and known-device records are always in the primary SQL database. Upstream calls this port secondary storage, but our port has a smaller job. Upstream lets the port hold the sessions.</p>
   <ul>
-    <li><strong>Counters on Workers</strong> (decided on 2026-12-07, changed on 2026-12-19). On Workers, the counters and the locks use the SQL-backed implementation on D1. D1 has one primary database, thus the count is exact for all locations. The rate-limiting binding of Cloudflare is not an implementation of this port. Its count is approximate and separate in each location, it returns only yes or no, and its window is 10 or 60 seconds. We read this on the Cloudflare page on 2026-12-07.</li>
+    <li><strong>Counters on Workers</strong> (decided on 2026-12-07, changed on 2026-12-19). On Workers, the counters and the locks use the SQL-backed implementation on D1. D1 applies each increment to its primary database. Thus all locations share one count while D1 is available. The rate-limiting binding of Cloudflare is not an implementation of this port. Its count is approximate and separate in each location, it returns only yes or no, and its window is 10 or 60 seconds. We read this on the Cloudflare page on 2026-12-07.</li>
     <li>An application can put the binding before pqauth as a first filter for the limit by client address.</li>
     <li><strong>No crate for a Durable Object and Workers KV</strong> (you decided this on 2026-12-19). The earlier plan was a crate <code>pqauth-kv-workers</code> with the counters and the locks in a Durable Object and the cache entries in Workers KV. A trial of that crate (pull request 225, not merged) showed that the tool does not fit the problem. Thus pqauth has no such crate, and the application does not configure a Durable Object for pqauth.</li>
     <li>The results of the trial are these:
@@ -219,7 +219,7 @@ impl SessionStore for PgStore {
       </ul>
     </li>
     <li><strong>Reference server.</strong> The Redis implementation uses only get, set with expiry, delete and atomic increment. Thus each server that uses the Redis protocol works. CI tests against Valkey.</li>
-    <li><strong>A separate SQL target.</strong> The SQL-backed implementation has its own pool. This pool can point at a database that is not the primary database. Examples: a Postgres unlogged table, or a separate SQLite file. Thus the counter writes do not go to the main database.</li>
+    <li><strong>A separate SQL target.</strong> On a sqlx store, the SQL-backed implementation has its own pool. This pool can point at a database that is not the primary database. Examples: a Postgres unlogged table, or a separate SQLite file. Thus the counter writes do not go to the main database. On D1, the counters use the database binding of the store.</li>
     <li><strong>When the server cannot connect to the store,</strong> each instance uses its own in-memory counters until the store is available again. The instance also emits an alert event. Sign-in continues to work. The limits become weaker by a factor equal to the number of instances, but the limits are always present.
       <ul>
         <li>We rejected the option to refuse requests. With that option, a person who can stop the store can then lock out all users.</li>
