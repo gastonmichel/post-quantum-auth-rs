@@ -128,8 +128,14 @@ impl Counters {
     }
 }
 
+/// What a key holds: a value or a counter, not the two (STO-8).
+enum Held {
+    Value(Vec<u8>),
+    Counter(u64),
+}
+
 struct Entry {
-    value: Vec<u8>,
+    held: Held,
     expires_at: Duration,
 }
 
@@ -183,24 +189,27 @@ impl Local {
 
     fn increment(&self, key: &str, window: Duration) -> ports::Counted {
         self.with_entries(key, true, |entries, now| {
-            let entry = entries.entry(key.to_owned()).or_insert_with(|| Entry {
-                value: 0_u64.to_be_bytes().to_vec(),
-                expires_at: now.saturating_add(window),
-            });
-            let count = <[u8; 8]>::try_from(entry.value.as_slice())
-                .map_or(0, u64::from_be_bytes)
-                .saturating_add(1);
-            entry.value = count.to_be_bytes().to_vec();
+            let (previous, expires_at) = match entries.get(key) {
+                Some(Entry {
+                    held: Held::Counter(count),
+                    expires_at,
+                }) => (*count, *expires_at),
+                _ => (0, now.saturating_add(window)),
+            };
+            let count = previous.saturating_add(1);
+            let held = Held::Counter(count);
+            entries.insert(key.to_owned(), Entry { held, expires_at });
             ports::Counted {
                 count,
-                remaining: entry.expires_at.saturating_sub(now),
+                remaining: expires_at.saturating_sub(now),
             }
         })
     }
 
     fn get(&self, key: &str) -> Option<Vec<u8>> {
-        self.with_entries(key, false, |entries, _| {
-            entries.get(key).map(|entry| entry.value.clone())
+        self.with_entries(key, false, |entries, _| match &entries.get(key)?.held {
+            Held::Value(value) => Some(value.clone()),
+            Held::Counter(_) => None,
         })
     }
 
@@ -209,7 +218,7 @@ impl Local {
             entries.insert(
                 key.to_owned(),
                 Entry {
-                    value: value.to_vec(),
+                    held: Held::Value(value.to_vec()),
                     expires_at: now.saturating_add(ttl),
                 },
             );
@@ -247,6 +256,16 @@ mod tests {
         (clock.clone(), Local::new(clock, capacity))
     }
 
+    /// Gives the count of the counter `key`, or `None` only if the map does not have the key.
+    /// It changes nothing in the map.
+    fn count(local: &Local, key: &str) -> Option<u64> {
+        let entries = local.entries.lock().unwrap();
+        entries.get(key).map(|entry| match entry.held {
+            Held::Counter(count) => count,
+            Held::Value(_) => panic!("{key} holds a value"),
+        })
+    }
+
     #[test]
     fn sto_8_the_local_counters_keep_a_bounded_count_of_keys() {
         let (_clock, local) = local(3);
@@ -254,8 +273,8 @@ mod tests {
             local.increment(&format!("k{n}"), Duration::from_secs(60 + n));
         }
         assert_eq!(local.len(), 3);
-        assert_eq!(local.get("k9"), Some(1_u64.to_be_bytes().to_vec()));
-        assert_eq!(local.get("k0"), None);
+        assert_eq!(count(&local, "k9"), Some(1));
+        assert_eq!(count(&local, "k0"), None);
     }
 
     #[test]
@@ -265,8 +284,8 @@ mod tests {
         local.increment("long", Duration::from_secs(60));
         clock.0.store(1_005, Ordering::SeqCst);
         local.increment("new", Duration::from_secs(60));
-        assert_eq!(local.get("long"), Some(1_u64.to_be_bytes().to_vec()));
-        assert_eq!(local.get("short"), None);
+        assert_eq!(count(&local, "long"), Some(1));
+        assert_eq!(count(&local, "short"), None);
     }
 
     #[test]
@@ -286,6 +305,59 @@ mod tests {
         assert_eq!(local.get("lock"), Some(b"end".to_vec()));
     }
 
+    /// Values with 8 bytes, with a different length, and with no bytes.
+    const VALUES: [&[u8]; 3] = [&7_u64.to_be_bytes(), b"one", b""];
+
+    #[test]
+    fn sto_8_an_increment_of_a_live_local_value_starts_a_new_window_at_one() {
+        for value in VALUES {
+            let (clock, local) = local(8);
+            let window = Duration::from_secs(60);
+            local.set("k", value, Duration::from_secs(10));
+            clock.0.store(1_005, Ordering::SeqCst);
+            let counted = local.increment("k", window);
+            assert_eq!((counted.count, counted.remaining), (1, window), "{value:?}");
+            assert_eq!(local.get("k"), None, "{value:?}");
+            assert_eq!(local.increment("k", window).count, 2, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn sto_8_an_increment_of_an_expired_local_value_starts_a_new_window_at_one() {
+        for value in VALUES {
+            let (clock, local) = local(8);
+            let window = Duration::from_secs(60);
+            local.set("k", value, Duration::from_secs(10));
+            clock.0.store(1_010, Ordering::SeqCst);
+            let counted = local.increment("k", window);
+            assert_eq!((counted.count, counted.remaining), (1, window), "{value:?}");
+            assert_eq!(local.get("k"), None, "{value:?}");
+            assert_eq!(local.increment("k", window).count, 2, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn sto_8_a_set_on_a_local_counter_removes_the_count() {
+        for value in VALUES {
+            let (_clock, local) = local(8);
+            let window = Duration::from_secs(60);
+            local.increment("k", window);
+            local.increment("k", window);
+            local.set("k", value, Duration::from_secs(10));
+            assert_eq!(local.get("k").as_deref(), Some(value));
+            let counted = local.increment("k", window);
+            assert_eq!((counted.count, counted.remaining), (1, window), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn sto_8_a_get_on_a_local_counter_gives_no_value() {
+        let (_clock, local) = local(8);
+        local.increment("k", Duration::from_secs(60));
+        assert_eq!(local.get("k"), None);
+        assert_eq!(local.increment("k", Duration::from_secs(60)).count, 2);
+    }
+
     #[test]
     fn sto_8_a_read_of_a_new_key_in_a_full_local_store_removes_no_key() {
         let (_clock, local) = local(2);
@@ -293,7 +365,7 @@ mod tests {
         local.increment("b", Duration::from_secs(120));
         assert_eq!(local.get("absent"), None);
         assert_eq!(local.len(), 2);
-        assert_eq!(local.get("a"), Some(1_u64.to_be_bytes().to_vec()));
+        assert_eq!(count(&local, "a"), Some(1));
     }
 
     #[test]
@@ -303,7 +375,7 @@ mod tests {
         local.increment("b", Duration::from_secs(120));
         assert_eq!(local.increment("b", Duration::from_secs(120)).count, 2);
         assert_eq!(local.len(), 2);
-        assert_eq!(local.get("a"), Some(1_u64.to_be_bytes().to_vec()));
+        assert_eq!(count(&local, "a"), Some(1));
     }
 
     #[test]
