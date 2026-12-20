@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Adds one to a counter, in a window that starts at the first increment (STO-8).\n-- When the window of the row ended, the count starts again at one in a new window.\n-- A row that holds a value, live or expired, loses the value and starts a new window.\n-- Each expression of SET reads the values of the row before the update.\n-- Parameters: ? the key, ? the end of a new window, ? the time now, ? the time now.\n-- Returns the count after the increment and the end of the window of the row.\nINSERT INTO pqauth_counters (key, count, window_end)\nVALUES (?, 1, ?)\nON CONFLICT (key) DO UPDATE SET\n    count = CASE\n        WHEN pqauth_counters.window_end <= ? OR pqauth_counters.value IS NOT NULL THEN 1\n        ELSE pqauth_counters.count + 1\n    END,\n    window_end = CASE\n        WHEN pqauth_counters.window_end <= ? OR pqauth_counters.value IS NOT NULL THEN excluded.window_end\n        ELSE pqauth_counters.window_end\n    END,\n    value = NULL\nRETURNING count, window_end\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "count",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_counters",
+            "name": "count"
+          }
+        }
+      },
+      {
+        "name": "window_end",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_counters",
+            "name": "window_end"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "34335b36c6bef01f807aa382143e04d2c22e208373d54f3a33cc564c665e4d16"
+}
