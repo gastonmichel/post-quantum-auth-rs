@@ -193,11 +193,20 @@ impl World {
 
     /// Gives the reply of the service to the same request, with no adapter.
     async fn route(&self, path: &str) -> Check<Reply> {
+        self.direct("GET", path, &[]).await
+    }
+
+    /// Gives the reply of the service to a request of [`CLIENT`], with no adapter. Each of
+    /// `headers` is a separate header field.
+    async fn direct(&self, method: &str, path: &str, headers: &[(&str, &str)]) -> Check<Reply> {
         let mut request = http::Request::builder()
+            .method(method)
             .uri(path)
-            .header("x-request-id", "req_workers")
-            .body(Buffered::empty())
-            .map_err(text)?;
+            .header("x-request-id", "req_workers");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let mut request = request.body(Buffered::empty()).map_err(text)?;
         let peer = PeerAddress(CLIENT.parse().map_err(text)?);
         request.extensions_mut().insert(peer);
         let (parts, body) = self.service.handle(request).await.into_parts();
@@ -301,6 +310,33 @@ pub(crate) async fn adp_5_serve_gives_the_raw_path_and_the_raw_query_to_the_serv
     }
     let escaped = world.serve(get("/auth/v1/%64evices")?).await?;
     equal(&code(&escaped)?, &problem(404, "not_found"))
+}
+
+pub(crate) async fn adp_5_serve_keeps_a_double_slash_in_the_path(_: Context) -> Check {
+    let world = World::new(ClientAddressSource::Socket)?;
+    for path in [
+        "/auth//v1/devices",
+        "//auth/v1/devices",
+        "/auth/v1//devices",
+        "/auth/v1/devices//",
+    ] {
+        let served = world.serve(get(path)?).await?;
+        equal(&code(&served)?, &problem(404, "not_found"))?;
+        equal(&(path, served), &(path, world.route(path).await?))?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn adp_5_serve_gives_the_response_of_the_service_to_a_head_request(
+    _: Context,
+) -> Check {
+    let world = World::new(ClientAddressSource::Socket)?;
+    let path = "/auth/v1/devices";
+    let head = request(path, Method::Head, &[("cf-connecting-ip", CLIENT)])?;
+    equal(&head.method().as_str(), &"HEAD")?;
+    let served = world.serve(head).await?;
+    equal(&served, &world.direct("HEAD", path, &[]).await?)?;
+    equal(&served.0, &405)
 }
 
 pub(crate) async fn oap_13_adp_5_serve_answers_the_metadata_path_at_the_root(_: Context) -> Check {
@@ -449,6 +485,54 @@ pub(crate) async fn cry_5_adp_5_the_client_gets_the_session_cookie_and_the_debug
     let cookies = set_cookies(&reply);
     equal(&cookies.len(), &1)?;
     contains(&cookies.concat(), &format!("{};", cookie()))
+}
+
+pub(crate) async fn adp_5_a_response_with_no_content_stays_with_no_body(_: Context) -> Check {
+    let world = World::new(ClientAddressSource::Socket)?;
+    world.session().await?;
+    let cookie = cookie();
+    let headers = [
+        ("cf-connecting-ip", CLIENT),
+        ("cookie", cookie.as_str()),
+        ("origin", fixtures::BASE_URL),
+    ];
+    let request = request("/auth/v1/session", Method::Delete, &headers)?;
+    let response = pqauth_workers::serve(world.service.clone(), request).await;
+    let response = Response::try_from(response.map_err(message)?).map_err(message)?;
+    let response = worker::web_sys::Response::from(response);
+    equal(&response.status(), &204)?;
+    equal(&response.body().is_none(), &true)?;
+    let reply = reply(HttpResponse::try_from(Response::from(response)).map_err(message)?).await?;
+    equal(&reply.2, &Vec::new())?;
+    // The service deletes the cookie of the session.
+    equal(&set_cookies(&reply).is_empty(), &false)
+}
+
+/// The service accepts two `Cookie` header fields, and the axum and actix adapters give them to it.
+/// The type `Headers` of the runtime joins the two values with a comma, which a cookie cannot have.
+/// Thus the service refuses the request. It does not read a part of the cookies.
+pub(crate) async fn adp_5_two_cookie_fields_of_the_runtime_fail_closed(_: Context) -> Check {
+    let world = World::new(ClientAddressSource::Socket)?;
+    world.session().await?;
+    let cookie = cookie();
+    let session = ("cookie", cookie.as_str());
+    let other = ("cookie", "theme=dark");
+    let path = "/auth/v1/devices";
+    for fields in [[session, other], [other, session]] {
+        equal(&world.direct("GET", path, &fields).await?.0, &200)?;
+        let mut headers = vec![("cf-connecting-ip", CLIENT)];
+        headers.extend(fields);
+        let request = request(path, Method::Get, &headers)?;
+        let joined = request.headers().get_all("cookie").iter();
+        let joined: Vec<_> = joined.map(|value| value.to_str().map_err(text)).collect();
+        equal(
+            &joined,
+            &vec![Ok(format!("{}, {}", fields[0].1, fields[1].1).as_str())],
+        )?;
+        let reply = world.serve(request).await?;
+        equal(&code(&reply)?, &problem(400, "malformed_request"))?;
+    }
+    Ok(())
 }
 
 /// A route of the application behind the [`AuthLayer`] (ADP-1). It gives what the layer stored.

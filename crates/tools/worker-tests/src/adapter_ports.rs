@@ -5,7 +5,7 @@ use core::future::{Future, poll_fn};
 use core::pin::Pin;
 use core::task::Poll;
 use core::time::Duration;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -61,6 +61,35 @@ pub(crate) async fn adp_5_the_entropy_source_is_the_function_get_random_values(
     }
     let _fake = Fake::new(&crypto, "getRandomValues", |_, _| Err("no entropy".into()))?;
     equal(&entropy.fill(&mut bytes), &Err(EntropyError))
+}
+
+/// `getRandomValues` refuses a buffer larger than 65,536 bytes. Thus the port calls it for each
+/// part. An error of a subsequent part is an error of the port, and the caller gets no bytes.
+pub(crate) async fn adp_5_an_error_in_the_second_part_of_the_entropy_is_an_error(
+    _: Context,
+) -> Check {
+    const PART: u32 = 65_536;
+    let context = FakeContext::new()?;
+    let entropy = WorkersRuntime::new(&context.context).entropy();
+    let crypto = property(&global(), "crypto")?;
+    for (good_parts, expected) in [(2, Ok(())), (1, Err(EntropyError))] {
+        let parts = Rc::<RefCell<Vec<u32>>>::default();
+        let found = Rc::clone(&parts);
+        let _fake = Fake::new(&crypto, "getRandomValues", move |buffer, _| {
+            let array: Uint8Array = buffer.clone().dyn_into()?;
+            found.borrow_mut().push(array.length());
+            if array.length() > PART || found.borrow().len() > good_parts {
+                return Err("no entropy".into());
+            }
+            array.fill(7, 0, array.length());
+            Ok(buffer)
+        })?;
+        let mut bytes = vec![0_u8; 65_537];
+        equal(&entropy.fill(&mut bytes), &expected)?;
+        equal(&*parts.borrow(), &vec![PART, 1])?;
+        equal(&bytes.iter().all(|byte| *byte == 7), &expected.is_ok())?;
+    }
+    Ok(())
 }
 
 pub(crate) async fn adp_5_the_timer_waits_for_the_duration(_: Context) -> Check {

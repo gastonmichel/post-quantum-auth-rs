@@ -803,6 +803,8 @@ const TESTS: &[(&str, Run)] = tests! {
     adapter {
         adp_5_serve_gives_the_response_of_the_service_under_the_mount_point,
         adp_5_serve_gives_the_raw_path_and_the_raw_query_to_the_service,
+        adp_5_serve_keeps_a_double_slash_in_the_path,
+        adp_5_serve_gives_the_response_of_the_service_to_a_head_request,
         oap_13_adp_5_serve_answers_the_metadata_path_at_the_root,
         adp_5_serve_stops_at_a_body_that_is_larger_than_the_body_limit,
         adp_5_serve_does_not_read_all_of_a_body_of_many_chunks,
@@ -812,11 +814,14 @@ const TESTS: &[(&str, Run)] = tests! {
         adp_8_serve_trusts_a_proxy_header_only_by_configuration,
         adp_5_each_set_cookie_of_the_service_is_a_separate_header,
         cry_5_adp_5_the_client_gets_the_session_cookie_and_the_debug_form_does_not_show_it,
+        adp_5_a_response_with_no_content_stays_with_no_body,
+        adp_5_two_cookie_fields_of_the_runtime_fail_closed,
         adp_1_the_session_layer_operates_with_the_request_of_the_runtime,
     }
     adapter_ports {
         adp_5_the_clock_is_the_function_date_now,
         adp_5_the_entropy_source_is_the_function_get_random_values,
+        adp_5_an_error_in_the_second_part_of_the_entropy_is_an_error,
         adp_5_the_timer_waits_for_the_duration,
         adp_5_a_dropped_sleep_stops_its_timer,
         adp_5_a_sleep_longer_than_the_maximum_of_the_runtime_is_a_chain_of_timers,
