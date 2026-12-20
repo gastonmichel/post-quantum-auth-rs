@@ -64,7 +64,8 @@ pub(crate) async fn adp_5_the_entropy_source_is_the_function_get_random_values(
 }
 
 /// `getRandomValues` refuses a buffer larger than 65,536 bytes. Thus the port calls it for each
-/// part. An error of a subsequent part is an error of the port, and the caller gets no bytes.
+/// part. An error of a subsequent part is an error of the port. The buffer is then not fully
+/// written, and the caller must not use it.
 pub(crate) async fn adp_5_an_error_in_the_second_part_of_the_entropy_is_an_error(
     _: Context,
 ) -> Check {
