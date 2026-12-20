@@ -6,13 +6,14 @@ use http::HeaderName;
 use http::request::Parts;
 use pqauth_http::PeerAddress;
 
-/// The header with the address of the client. The platform sets it, and a client cannot change it.
+/// The header with the address of the client. The platform sets it for a request that comes from
+/// the internet. For a different ingress, the caller can write it.
 const CONNECTING_IP: HeaderName = HeaderName::from_static("cf-connecting-ip");
 
 /// Puts the address of `CF-Connecting-IP` in a [`PeerAddress`] extension (ADP-8).
 ///
-/// A request with no such header did not come through the network of Cloudflare, for example a
-/// request of a service binding. Then a [`PeerAddress`] that the application set stays. A header
+/// A request with no such header did not come from the internet, for example a request of a service
+/// binding. Then a [`PeerAddress`] that the application set stays. A header
 /// that is not one valid address removes it: the check fails closed.
 pub(crate) fn set_peer(parts: &mut Parts) {
     let mut values = parts.headers.get_all(CONNECTING_IP).iter();

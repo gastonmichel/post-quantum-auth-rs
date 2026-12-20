@@ -36,10 +36,23 @@
 //!
 //! # The client address
 //!
-//! The client address is the address of the header `CF-Connecting-IP`. The platform sets this
-//! header. A client cannot set it (ADP-8). If a different Worker calls this Worker, the header can
-//! be absent. Then the application can put a `PeerAddress` in the request extensions. With no
-//! address, the service answers with a problem.
+//! The client address is the address of the header `CF-Connecting-IP` (ADP-8). The adapter supports
+//! one ingress: a request that comes from the internet to this Worker through the network of
+//! Cloudflare. For such a request, the platform sets the header, and the client cannot set it.
+//!
+//! For each other ingress, the caller writes the header. Examples are a service binding, a
+//! different Worker and a proxy of the application. The adapter cannot find the difference. Thus
+//! the code that forwards a request to this Worker must do one of these steps:
+//!
+//! - Set `CF-Connecting-IP` to the address of the client that the code examined.
+//! - Remove the header. Then the application can put a `PeerAddress` in the request extensions.
+//!
+//! If the code does not do this, a client can write its own address. The rate limits and the
+//! records of a session then use a false address.
+//!
+//! A header with one valid address replaces a `PeerAddress` that the application set. The socket
+//! address has the same effect in the other adapters. With no header and no `PeerAddress`, the
+//! service answers with a problem.
 //!
 //! # The email connectors
 //!

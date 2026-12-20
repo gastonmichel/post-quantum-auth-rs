@@ -12,8 +12,11 @@ use crate::address::set_peer;
 /// calls this function. The metadata paths at the root of the host are the only exception
 /// (OAP-13). The service answers them with each mount point.
 ///
-/// The client address is the address of the header `CF-Connecting-IP`, which the platform sets
-/// (ADP-8).
+/// The client address is the address of the header `CF-Connecting-IP` (ADP-8). The platform sets
+/// this header only for a request that comes from the internet to this Worker. Code that forwards a
+/// request to this Worker must remove the header or set it to the address of the client. An
+/// example is a Worker with a service binding. If the code does not do this, a client can write
+/// its own address.
 ///
 /// # Errors
 ///
