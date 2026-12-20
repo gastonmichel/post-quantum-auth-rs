@@ -249,3 +249,11 @@ fn ws_3_the_facade_gives_the_sqlite_store_in_pqauth_store_sqlite() {
     let migrations = pqauth::store::sqlite::MIGRATIONS;
     assert!(migrations.iter().any(|m| m.namespace == "kernel"));
 }
+
+/// A compile test. D1 exists only in a Worker, thus a native build of the store crate is empty
+/// (ADP-5).
+#[cfg(feature = "d1")]
+#[test]
+fn ws_3_the_facade_gives_the_d1_store_in_pqauth_store_d1() {
+    use pqauth::store::d1 as _;
+}
