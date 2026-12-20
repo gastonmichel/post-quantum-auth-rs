@@ -294,8 +294,9 @@ bytes 30..    ciphertext and tag</code></pre>
     <li>Password hashing runs on the <code>Blocking</code> port (a blocking thread on tokio, inline on Workers).</li>
     <li>If the account does not exist, pqauth still calculates the password hash of a fixed dummy password.</li>
   </ul>
-  <div class="note risk"><b class="tag">Workers</b>19 MiB and two passes fit in the 128 MB isolate limit. But they make the paid CPU allowance necessary. On the free tier, one password hash can use more than the CPU budget for each request. The Workers adapter documents this. It also lets you send the password hashing to a bound service.
+  <div class="note risk"><b class="tag">Workers</b>19 MiB and two passes fit in the 128 MB isolate limit. But they make the paid CPU allowance necessary. On the free tier, one password hash can use more than the CPU budget for each request. The Workers adapter documents this.
   <p><strong>Mixed deployments:</strong> if native servers and Workers share one database, a native sign-in upgrades a password hash to 64 MiB. Then Workers must verify that password hash, and this work can be more than the limits of Workers. We recommend that such deployments configure one setting for the two runtimes.</p></div>
+  <div class="note risk"><b class="tag">No bound service</b>The adapter has no option to send the password hashing to a bound service (you decided this on 2026-12-20). The CPU limit of Cloudflare applies to each invocation, by the plan of the account. Thus a bound Worker has the same limit as the Worker that calls it. Its only gain is a separate isolate for the memory of the hash. We did not test this on the real service.</div>
 </article>
 
 <h2>Items that we decided not to use</h2>
