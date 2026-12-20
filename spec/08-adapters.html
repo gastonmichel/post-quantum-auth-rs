@@ -124,7 +124,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
   <tr><td><code>Blocking</code></td><td>Runs inline, because there are no threads</td></tr>
   <tr><td><code>HttpClient</code></td><td><code>fetch</code> with <code>redirect: "manual"</code>. <code>fetch</code> does not give the address of the host. Thus the client refuses each URL from outside the configuration (<a href="#ADP-7">ADP-7</a>).</td></tr>
   <tr><td>The repository traits</td><td>D1 (<code>pqauth-store-d1</code>), which runs the SQLite files (<a href="07-storage.html#STO-18">STO-18</a>). Hyperdrive to Postgres is an option for a later time.</td></tr>
-  <tr><td><code>KeyValue</code></td><td>A Durable Object for all counters and locks (<a href="07-storage.html#STO-8">STO-8</a>). KV for cache entries. The rate-limiting binding is not sufficient, because its count is approximate.</td></tr>
+  <tr><td><code>KeyValue</code></td><td>The SQL-backed implementation on D1 (<a href="07-storage.html#STO-8">STO-8</a>). The rate-limiting binding is not sufficient, because its count is approximate.</td></tr>
   <tr><td>Client address</td><td><code>CF-Connecting-IP</code>. The adapter trusts this header because the platform sets it.</td></tr>
   </tbody></table></div>
   <p>The design already obeys these constraints:</p>
@@ -191,6 +191,8 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
     <li>We do not select a provider for you. The aws-lc-rs provider adds a C toolchain to each build. The <code>ring</code> crate is on our list of banned crates for first-party code.</li>
     <li>Rejected: <code>reqwest</code>. It is a larger client than these calls make necessary (<a href="03-dependencies.html#DEP-1">DEP-1</a>). Also rejected: no native client in pqauth, with examples in the documentation.</li>
     <li>A conformance suite in the testkit can check any implementation against the contract.</li>
+    <li><strong>The client on Workers</strong> (you decided this on 2026-12-20). <code>fetch</code> does not give the address that it connects to. Thus the client of <code>pqauth-workers</code> refuses each URL that came from outside the configuration.</li>
+    <li>The application can give a list of trusted hosts to the client. The client then permits an outside URL only if its host is exactly one of them. A mail connector that calls a fixed API host documents that host, for example <code>api.resend.com</code>. A URL from a client metadata document or from a dynamic registration stays refused.</li>
   </ul>
   <p>The documentation shows an example with the <code>aws-lc-rs</code> provider. We read the documentation and the release notes of <code>rustls</code> 0.23.48 on 2026-12-09, with these results:</p>
   <ul>
@@ -467,7 +469,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
 <tr><td>axum + Postgres</td><td><code>pqauth</code> with the <code>postgres</code> feature, <code>pqauth-axum</code>, <code>pqauth-runtime-tokio</code>, <code>pqauth-http-hyper</code> (if the application uses OAuth sign-in)</td><td>axum, tokio, sqlx, and optional tower-http, hyper and rustls</td></tr>
 <tr><td>actix-web + SQLite</td><td><code>pqauth</code> with the <code>sqlite</code> feature, <code>pqauth-actix</code>, <code>pqauth-runtime-tokio</code></td><td>actix-web, tokio, sqlx with bundled SQLite</td></tr>
 <tr><td>Topcoat + Postgres (milestone 2)</td><td><code>pqauth</code> with the <code>postgres</code> feature, <code>pqauth-topcoat</code>, <code>pqauth-runtime-tokio</code></td><td>Topcoat (already in the application), tokio, sqlx</td></tr>
-<tr><td>Cloudflare Workers + D1</td><td><code>pqauth</code> with the <code>d1</code> feature, <code>pqauth-workers</code>, <code>pqauth-kv-workers</code></td><td><code>worker</code> only, with no tokio, sqlx or hyper</td></tr>
+<tr><td>Cloudflare Workers + D1</td><td><code>pqauth</code> with the <code>d1</code> feature, <code>pqauth-workers</code></td><td><code>worker</code> only, with no tokio, sqlx or hyper</td></tr>
 </tbody></table></div>
 
 <p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="09-assurance.html">Next: assurance and testing</a></p>
