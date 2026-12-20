@@ -1,4 +1,4 @@
-//! The compile tests of the builder methods with the D1 store (ADP-5, STO-2).
+//! The compile tests of the builder methods with the D1 store (STO-2).
 //!
 //! D1 exists only in a Worker. Thus CI compiles this file for wasm32, and a native build of
 //! it is empty. If a method does not accept a [`D1Store`], the file does not compile.
@@ -24,51 +24,51 @@ use pqauth::{AuthBuilder, BaseUrl, WithStore};
 type Builder = AuthBuilder<BaseUrl, WithStore<D1Store>>;
 
 #[test]
-fn adp_5_sto_2_the_method_credentials_accepts_the_d1_store() {
+fn sto_2_the_method_credentials_accepts_the_d1_store() {
     let _: fn(Builder, pqauth::credentials::CredentialsConfig) -> Builder =
         CredentialsExt::credentials;
 }
 
 #[test]
-fn adp_5_sto_2_the_method_passwordless_accepts_the_d1_store() {
+fn sto_2_the_method_passwordless_accepts_the_d1_store() {
     let _: fn(Builder, pqauth::passwordless::PasswordlessConfig) -> Builder =
         PasswordlessExt::passwordless;
 }
 
 #[test]
-fn adp_5_sto_2_the_method_two_factor_accepts_the_d1_store() {
+fn sto_2_the_method_two_factor_accepts_the_d1_store() {
     let _: fn(Builder, pqauth::two_factor::TwoFactorConfig) -> Builder = TwoFactorExt::two_factor;
 }
 
 #[test]
-fn adp_5_sto_2_the_method_oauth_client_accepts_the_d1_store() {
+fn sto_2_the_method_oauth_client_accepts_the_d1_store() {
     let _: fn(Builder, pqauth::oauth_client::OAuthClientConfig) -> Builder =
         OAuthClientExt::oauth_client;
 }
 
 #[test]
-fn adp_5_sto_2_the_method_tokens_accepts_the_d1_store() {
+fn sto_2_the_method_tokens_accepts_the_d1_store() {
     let _: fn(Builder, pqauth::tokens::TokensConfig) -> Builder = TokensExt::tokens;
 }
 
 #[test]
-fn adp_5_sto_2_the_method_api_keys_accepts_the_d1_store() {
+fn sto_2_the_method_api_keys_accepts_the_d1_store() {
     let _: fn(Builder, pqauth::api_keys::ApiKeysConfig) -> Builder = ApiKeysExt::api_keys;
 }
 
 #[test]
-fn adp_5_sto_2_the_method_organizations_accepts_the_d1_store() {
+fn sto_2_the_method_organizations_accepts_the_d1_store() {
     let _: fn(Builder, pqauth::organizations::OrganizationsConfig) -> Builder =
         OrganizationsExt::organizations;
 }
 
 #[test]
-fn adp_5_sto_2_the_method_admin_accepts_the_d1_store() {
+fn sto_2_the_method_admin_accepts_the_d1_store() {
     let _: fn(Builder, pqauth::admin::AdminConfig) -> Builder = AdminExt::admin;
 }
 
 #[test]
-fn adp_5_sto_2_the_method_oauth_provider_accepts_the_d1_store() {
+fn sto_2_the_method_oauth_provider_accepts_the_d1_store() {
     let _: fn(Builder, pqauth::oauth_provider::OAuthProviderConfig) -> Builder =
         OAuthProviderExt::oauth_provider;
 }
