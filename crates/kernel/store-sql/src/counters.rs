@@ -24,7 +24,9 @@ pub const CLEANUP_LIMIT: i64 = 100;
 pub trait CounterDriver: MaybeSend + MaybeSync + 'static {
     /// Adds one to the counter `key` in one atomic upsert. When the window of the
     /// row ended at `now`, the count starts again at one, and the window ends at
-    /// `window_end`. Gives the count and the end of the window of the row.
+    /// `window_end`. A row that holds a value, live or expired, loses the value and
+    /// starts a new window in the same way. Gives the count and the end of the
+    /// window of the row.
     fn increment<'a>(
         &'a self,
         key: &'a str,

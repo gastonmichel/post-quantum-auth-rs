@@ -48,4 +48,8 @@ pqauth_testkit::counter_conformance! { harness;
     #[test] fn sto_8_concurrent_increments_give_each_count_one_time;
     #[test] fn sto_8_a_value_stays_until_it_expires_and_delete_removes_it;
     #[test] fn sto_8_a_selected_write_deletes_a_maximum_of_100_expired_rows;
+    #[test] fn sto_8_an_increment_of_a_live_value_removes_it_and_starts_a_new_window;
+    #[test] fn sto_8_an_increment_of_an_expired_value_removes_it_and_starts_a_new_window;
+    #[test] fn sto_8_a_set_on_a_counter_removes_the_count;
+    #[test] fn sto_8_a_get_on_a_counter_gives_no_value;
 }

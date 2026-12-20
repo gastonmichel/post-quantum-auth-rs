@@ -6,9 +6,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use pqauth_core::ports::{BoxFuture, Clock, Counted, KeyValue, KvError};
 
+/// What a key holds: a value or a counter, not the two (STO-8).
+#[derive(Debug)]
+enum Held {
+    Value(Vec<u8>),
+    Counter(u64),
+}
+
 #[derive(Debug)]
 struct Entry {
-    value: Vec<u8>,
+    held: Held,
     expires_at: Duration,
 }
 
@@ -48,8 +55,10 @@ impl MemoryKeyValue {
 
 impl KeyValue for MemoryKeyValue {
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, KvError>> {
-        let value =
-            self.with_live_entry(key, |entries, _| entries.get(key).map(|e| e.value.clone()));
+        let value = self.with_live_entry(key, |entries, _| match &entries.get(key)?.held {
+            Held::Value(value) => Some(value.clone()),
+            Held::Counter(_) => None,
+        });
         Box::pin(async move { Ok(value) })
     }
 
@@ -61,7 +70,7 @@ impl KeyValue for MemoryKeyValue {
     ) -> BoxFuture<'a, Result<(), KvError>> {
         self.with_live_entry(key, |entries, now| {
             let entry = Entry {
-                value: value.to_vec(),
+                held: Held::Value(value.to_vec()),
                 expires_at: now.saturating_add(ttl),
             };
             entries.insert(key.to_owned(), entry);
@@ -80,17 +89,16 @@ impl KeyValue for MemoryKeyValue {
         window: Duration,
     ) -> BoxFuture<'a, Result<Counted, KvError>> {
         let counted = self.with_live_entry(key, |entries, now| {
-            let previous = entries
-                .get(key)
-                .and_then(|entry| <[u8; 8]>::try_from(entry.value.as_slice()).ok())
-                .map(u64::from_be_bytes);
-            let expires_at = match (previous, entries.get(key)) {
-                (Some(_), Some(entry)) => entry.expires_at,
-                _ => now.saturating_add(window),
+            let (previous, expires_at) = match entries.get(key) {
+                Some(Entry {
+                    held: Held::Counter(count),
+                    expires_at,
+                }) => (*count, *expires_at),
+                _ => (0, now.saturating_add(window)),
             };
-            let count = previous.unwrap_or(0).saturating_add(1);
-            let value = count.to_be_bytes().to_vec();
-            entries.insert(key.to_owned(), Entry { value, expires_at });
+            let count = previous.saturating_add(1);
+            let held = Held::Counter(count);
+            entries.insert(key.to_owned(), Entry { held, expires_at });
             Counted {
                 count,
                 remaining: expires_at.saturating_sub(now),
@@ -103,8 +111,9 @@ impl KeyValue for MemoryKeyValue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conformance::{self, ConformanceCounters};
     use crate::{FakeClock, now_or_never};
-    use pqauth_core::ports::{Counted, KeyValue};
+    use pqauth_core::ports::{Counted, Entropy, KeyValue};
 
     const START: Duration = Duration::from_secs(1_796_479_391);
 
@@ -220,5 +229,51 @@ mod tests {
         assert_eq!(increment(), Ok(2));
         clock.advance(Duration::from_secs(1));
         assert_eq!(increment(), Ok(1));
+    }
+
+    /// The memory store for the conformance cases of a key that changes its kind (STO-8).
+    struct Case;
+
+    impl ConformanceCounters for Case {
+        fn counters(&self, clock: Arc<dyn Clock>, _: Arc<dyn Entropy>) -> Arc<dyn KeyValue> {
+            Arc::new(MemoryKeyValue::new(clock))
+        }
+
+        fn counter_rows(&self) -> BoxFuture<'_, u64> {
+            unreachable!("the memory store has no table, and these cases count no rows")
+        }
+    }
+
+    #[test]
+    fn sto_8_an_increment_of_a_live_value_removes_it_and_starts_a_new_window() {
+        now_or_never(
+            conformance::sto_8_an_increment_of_a_live_value_removes_it_and_starts_a_new_window(
+                Case,
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn sto_8_an_increment_of_an_expired_value_removes_it_and_starts_a_new_window() {
+        now_or_never(
+            conformance::sto_8_an_increment_of_an_expired_value_removes_it_and_starts_a_new_window(
+                Case,
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn sto_8_a_set_on_a_counter_removes_the_count() {
+        now_or_never(conformance::sto_8_a_set_on_a_counter_removes_the_count(
+            Case,
+        ))
+        .unwrap();
+    }
+
+    #[test]
+    fn sto_8_a_get_on_a_counter_gives_no_value() {
+        now_or_never(conformance::sto_8_a_get_on_a_counter_gives_no_value(Case)).unwrap();
     }
 }
