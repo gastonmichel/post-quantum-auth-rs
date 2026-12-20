@@ -18,6 +18,9 @@
 //! - One email has exactly one recipient.
 //! - The host is fixed, and the request keeps the default source of a URL. Thus the HTTP
 //!   client does the address check (ADP-7).
+//! - On Workers, the HTTP client cannot do the address check. If you use this crate there, put
+//!   this host in the list of the trusted hosts of `pqauth_workers::FetchClient`:
+//!   `api.cloudflare.com`.
 //!
 //! The crate writes nothing to a log. An [`OutboundRequest`] contains the API token and
 //! the body of the email. Do not write a request to a log in your HTTP client.

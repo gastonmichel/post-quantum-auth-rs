@@ -20,7 +20,7 @@ pub(crate) async fn fetch(env: &Env, path: &str, secret: Option<&str>) -> Check<
     init.with_headers(headers);
     let worker = env.service("SELF").map_err(message)?;
     let response = worker.fetch(format!("http://worker/{path}"), Some(init));
-    response.await.map_err(message)
+    Response::try_from(response.await.map_err(message)?).map_err(message)
 }
 
 pub(crate) async fn qa_16_the_worker_refuses_a_request_without_the_secret(
