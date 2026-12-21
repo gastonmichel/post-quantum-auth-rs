@@ -1466,3 +1466,86 @@ fn oap_13_adp_4_the_application_sends_the_metadata_path_at_the_root_to_the_servi
     let (status, _, body) = send!(app(), request("/auth/v1/devices"));
     assert_eq!((status, code(&body).as_str()), (401, "unauthenticated"));
 }
+
+/// A feature with a route that has the OAuth error form (OAP-12).
+struct Token;
+
+impl Operation for Token {
+    const ID: OperationId = OperationId::new("test.token");
+    type Input = ();
+    type Output = ();
+}
+
+impl Feature for Token {
+    fn id(&self) -> FeatureId {
+        FeatureId::OAuthProvider
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        static ROUTES: [Route; 1] = [Route {
+            method: pqauth_core::route::Method::Post,
+            path: "/token",
+            operation: Token::ID,
+            input: InputSource::Form,
+            requires: Requirement::Anonymous,
+            rate_class: RateClass::Token,
+            browser_only: false,
+            describe: || OperationDoc::of::<Token>("A test route.", &[]).oauth_errors(),
+        }];
+        &ROUTES
+    }
+
+    fn contracts(&self, _reg: &mut Contracts) {}
+
+    fn accepts_each_site(&self, _op: OperationId) -> bool {
+        true
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+/// The service of [`Token`], with no mount point.
+fn token_service() -> AuthService {
+    let builder = pqauth_testkit::builder(&TestPorts::new()).unwrap();
+    let auth = builder.feature(Token).build().unwrap();
+    AuthService::builder(auth)
+        .client_address(ClientAddressSource::Socket)
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn adp_1_adp_4_oap_12_a_refused_path_that_ends_in_an_oauth_route_gives_the_404_problem() {
+    let service = token_service();
+    let auth = |path| pqauth_actix::scope(path, service.clone());
+    let post = |path: &str| request(path).method(actix_web::http::Method::POST);
+    // The route has the OAuth error form: the request has no media type.
+    let (status, _, body) = send!(mounted!(auth("/auth")), post("/auth/token"));
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!((status, &body["error"]), (415, &"invalid_request".into()));
+    let mut incorrect = Vec::new();
+    for (scope, path) in [
+        (auth("/{path:.+}/auth"), "/a//b/auth/token"),
+        (auth("/{path:.+}/auth"), "/a/../b/auth/token"),
+        (auth("/{tenant}/auth"), "/../auth/token"),
+        (web::scope("/{tenant}").service(auth("")), "/%61/token"),
+        (auth("/auth"), "/auth//token"),
+        (auth("/auth"), "/auth/../token"),
+        (auth("/auth"), "/auth/%2e/token"),
+    ] {
+        let (status, headers, body) = send!(mounted!(scope), post(path));
+        let form = ("content-type".into(), "application/problem+json".into());
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        if (status, &body["code"]) != (404, &"not_found".into()) || !headers.contains(&form) {
+            incorrect.push((path, status, body));
+        }
+    }
+    assert!(incorrect.is_empty(), "{incorrect:#?}");
+}

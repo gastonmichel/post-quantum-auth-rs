@@ -171,7 +171,8 @@ async fn forward(
     let Some(path) = unprefixed(request) else {
         // The guard of the scope did not find the escape in the prefix, or the prefix has a
         // dot segment or an empty segment (ADP-1, ADP-4).
-        let parts = parts(request, request.path());
+        // The end of the path can be a route with the OAuth error form. The path `/` is not a route.
+        let parts = parts(request, "/");
         let error = AuthError::new(ErrorCode::NotFound);
         return parts.map_or_else(
             || HttpResponse::BadRequest().finish(),

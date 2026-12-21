@@ -832,3 +832,95 @@ fn oap_13_adp_3_the_application_sends_the_metadata_path_at_the_root_to_the_servi
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, b"{\"issuer\":\"auth\"}");
 }
+
+/// A feature with a route that has the OAuth error form (OAP-12).
+struct Token;
+
+impl Operation for Token {
+    const ID: OperationId = OperationId::new("test.token");
+    type Input = ();
+    type Output = ();
+}
+
+impl Feature for Token {
+    fn id(&self) -> FeatureId {
+        FeatureId::OAuthProvider
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        static ROUTES: [Route; 1] = [Route {
+            method: pqauth_core::route::Method::Post,
+            path: "/token",
+            operation: Token::ID,
+            input: InputSource::Form,
+            requires: Requirement::Anonymous,
+            rate_class: RateClass::Token,
+            browser_only: false,
+            describe: || OperationDoc::of::<Token>("A test route.", &[]).oauth_errors(),
+        }];
+        &ROUTES
+    }
+
+    fn contracts(&self, _reg: &mut Contracts) {}
+
+    fn accepts_each_site(&self, _op: OperationId) -> bool {
+        true
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+/// The service of [`Token`], with no mount point.
+fn token_service() -> AuthService {
+    let builder = pqauth_testkit::builder(&TestPorts::new()).unwrap();
+    let auth = builder.feature(Token).build().unwrap();
+    AuthService::builder(auth)
+        .client_address(ClientAddressSource::Socket)
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn adp_1_oap_12_a_refused_path_that_ends_in_an_oauth_route_gives_the_404_problem() {
+    let service = || pqauth_axum::service(token_service());
+    let one = Router::new().nest_service("/auth", service());
+    let captured = Router::new().nest_service("/{tenant}/auth", service());
+    let nested = Router::new().nest_service("/api", one.clone());
+    let post = |path: &str| {
+        let mut request = request(path);
+        *request.method_mut() = Method::POST;
+        request
+    };
+    // The route has the OAuth error form: the request has no media type.
+    let (status, _, body) = bytes(send(&one, post("/auth/token")));
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        (status.as_u16(), &body["error"]),
+        (415, &"invalid_request".into())
+    );
+    for (router, path) in [
+        (&one, "/auth//token"),
+        (&one, "/auth/../token"),
+        (&one, "/auth/%2e/token"),
+        (&captured, "/a%2Fb/auth/token"),
+        (&captured, "/../auth/token"),
+        (&captured, "/%2e%2e/auth/token"),
+        (&nested, "/api//auth/token"),
+    ] {
+        let (status, headers, body) = bytes(send(router, post(path)));
+        assert_eq!(
+            (status.as_u16(), code(&body).as_str()),
+            (404, "not_found"),
+            "{path}"
+        );
+        let form = ("content-type".into(), "application/problem+json".into());
+        assert!(headers.contains(&form), "{path}: {headers:?}");
+    }
+}

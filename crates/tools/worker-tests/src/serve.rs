@@ -817,6 +817,7 @@ pub(crate) const TESTS: &[(&str, Run)] = tests! {
         adp_1_adp_5_a_header_value_that_the_adapter_cannot_read_gives_malformed_request,
         adp_1_adp_5_the_application_gets_an_error_for_a_request_that_is_not_readable,
         adp_1_adp_5_a_url_that_the_adapter_cannot_read_gives_malformed_request,
+        adp_1_adp_5_oap_12_a_refused_path_that_ends_in_an_oauth_route_gives_not_found,
         adp_1_adp_5_a_header_name_that_is_too_long_gives_malformed_request,
         adp_1_api_2_a_problem_of_the_adapter_does_not_copy_an_incorrect_request_id,
         adp_5_serve_accepts_a_request_of_the_runtime_with_a_body,

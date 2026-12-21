@@ -492,6 +492,79 @@ pub(crate) async fn adp_1_adp_5_a_url_that_the_adapter_cannot_read_gives_malform
     malformed(&world.serve(request(rest + 1)?).await?)
 }
 
+/// A feature with a route that has the OAuth error form (OAP-12).
+struct Token;
+
+impl Operation for Token {
+    const ID: OperationId = OperationId::new("test.token");
+    type Input = ();
+    type Output = ();
+}
+
+impl Feature for Token {
+    fn id(&self) -> FeatureId {
+        FeatureId::OAuthProvider
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        static ROUTES: [Route; 1] = [Route {
+            method: route::Method::Post,
+            path: "/token",
+            operation: Token::ID,
+            input: InputSource::Form,
+            requires: Requirement::Anonymous,
+            rate_class: RateClass::Token,
+            browser_only: false,
+            describe: || OperationDoc::of::<Token>("A test route.", &[]).oauth_errors(),
+        }];
+        &ROUTES
+    }
+
+    fn contracts(&self, _reg: &mut Contracts) {}
+
+    fn accepts_each_site(&self, _op: OperationId) -> bool {
+        true
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+pub(crate) async fn adp_1_adp_5_oap_12_a_refused_path_that_ends_in_an_oauth_route_gives_not_found(
+    _: Context,
+) -> Check {
+    let ports = TestPorts::new();
+    let builder = pqauth_testkit::builder(&ports).map_err(text)?;
+    let auth = builder.feature(Token).build().map_err(text)?;
+    let service = AuthService::builder(auth).mount("/auth");
+    let service = service.client_address(ClientAddressSource::Socket);
+    let service = service.build().map_err(text)?;
+    let world = World { ports, service };
+    let post = |path| request(path, Method::Post, &[("cf-connecting-ip", CLIENT)]);
+    // The route has the OAuth error form: the request has no media type.
+    let reply = world.serve(post("/auth/token")?).await?;
+    let error = field(&json_of(&reply.2)?, "error");
+    equal(&(reply.0, error), &(415, json!("invalid_request")))?;
+    for path in [
+        "/auth/../token",
+        "/auth/%2e/token",
+        "/auth//token",
+        "/../auth/token",
+        "/%61uth/token",
+        "/a/../auth/token",
+    ] {
+        let reply = world.serve(post(path)?).await?;
+        equal(&(path, code(&reply)?), &(path, problem(404, "not_found")))?;
+    }
+    Ok(())
+}
+
 /// `http::HeaderName` holds a maximum of 65,535 bytes.
 pub(crate) async fn adp_1_adp_5_a_header_name_that_is_too_long_gives_malformed_request(
     _: Context,
