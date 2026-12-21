@@ -2,8 +2,9 @@
 //!
 //! The crate has the function [`serve`], which gives a request to the service of `pqauth-http`,
 //! and the function [`auth`], which makes the `Auth` value with the ports of the runtime. It also
-//! has these ports: [`WorkersRuntime`] and [`FetchClient`]. The crate has code only on wasm32. A
-//! native build has no items.
+//! has these ports: [`WorkersRuntime`] and [`FetchClient`]. The email transport for the
+//! `send_email` binding is [`SendEmailTransport`]. The crate has code only on wasm32. A native
+//! build has no items.
 //!
 //! ```text
 //! #[event(fetch)]
@@ -53,6 +54,32 @@
 //! A header with one valid address replaces a `PeerAddress` that the application set. The socket
 //! address has the same effect in the other adapters. With no header and no `PeerAddress`, the
 //! service answers with a problem.
+//!
+//! # The email transport for the `send_email` binding
+//!
+//! On Workers, we recommend this transport and not the REST connector for Cloudflare. The Worker
+//! then holds no API token (ADP-19). Add the binding to the configuration of Wrangler:
+//!
+//! ```toml
+//! [[send_email]]
+//! name = "EMAIL"
+//! ```
+//!
+//! Then make the transport from the `Env`, and give the mailer to the builder. If the binding is
+//! absent, `new` gives an error.
+//!
+//! ```text
+//! let sender = Sender::new("auth@example.com")?.with_name("Example")?;
+//! let transport = SendEmailTransport::new(&env, "EMAIL", sender)?;
+//! let builder = builder.mailer(EmailMailer::new(DefaultRenderer, transport));
+//! ```
+//!
+//! The transport waits a maximum of 10 seconds for the binding. Then it gives a temporary error.
+//! The binding cannot stop a send that started. Thus the send can complete after the limit, and a
+//! retry can then send a second email.
+//!
+//! The tests of this transport use a fake of the binding. No test sends an email through the
+//! service of Cloudflare.
 //!
 //! # The email connectors
 //!
@@ -107,7 +134,12 @@ mod outbound;
 #[cfg(target_arch = "wasm32")]
 mod runtime;
 #[cfg(target_arch = "wasm32")]
+mod send_email;
+#[cfg(target_arch = "wasm32")]
 mod serve;
 
 #[cfg(target_arch = "wasm32")]
-pub use crate::{auth::auth, client::FetchClient, runtime::WorkersRuntime, serve::serve};
+pub use crate::{
+    auth::auth, client::FetchClient, runtime::WorkersRuntime, send_email::SendEmailTransport,
+    serve::serve,
+};

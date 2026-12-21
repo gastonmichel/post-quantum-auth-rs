@@ -13,10 +13,10 @@ use crate::access::{BINDING, HEADER, permitted};
 use crate::check::Check;
 use crate::database::{clean, message};
 use crate::{
-    adapter, adapter_fetch, adapter_mail, adapter_ports, admin, api_keys, applied, batches,
-    counter_cases, credential_cases, credential_races, facts, kernel_cases, kernel_races, lists,
-    oauth_client, oauth_provider, organizations, passwordless, races, runner, service, tokens,
-    two_factor,
+    adapter, adapter_fetch, adapter_mail, adapter_ports, adapter_send_email, admin, api_keys,
+    applied, batches, counter_cases, credential_cases, credential_races, facts, kernel_cases,
+    kernel_races, lists, oauth_client, oauth_provider, organizations, passwordless, races, runner,
+    service, tokens, two_factor,
 };
 
 /// What each test gets.
@@ -855,6 +855,23 @@ const TESTS: &[(&str, Run)] = tests! {
         adp_7_adp_18_the_resend_connector_sends_when_its_host_is_trusted,
         adp_7_adp_18_the_cloudflare_connector_sends_when_its_host_is_trusted,
         adp_7_adp_18_the_ses_connector_sends_when_the_host_of_its_region_is_trusted,
+    }
+    adapter_send_email {
+        adp_19_the_binding_gets_the_sender_the_recipient_the_subject_the_text_and_the_html,
+        adp_19_the_binding_gets_only_the_address_and_the_text_if_there_is_no_name_and_no_html,
+        adp_19_each_known_code_of_the_binding_has_the_class_of_adp_18,
+        adp_19_an_error_of_the_binding_with_no_known_code_is_temporary,
+        adp_19_a_binding_that_throws_gives_the_class_of_its_error,
+        adp_19_a_binding_with_no_function_send_gives_a_temporary_error,
+        adp_19_a_send_that_gives_no_promise_gives_a_temporary_error,
+        adp_19_an_object_with_a_function_then_is_a_promise,
+        adp_19_a_send_that_does_not_complete_gives_a_temporary_error_after_10_seconds,
+        adp_19_a_dropped_send_stops_the_timer_of_the_time_limit,
+        adp_19_a_promise_that_completes_after_the_limit_has_no_effect,
+        adp_19_an_absent_binding_gives_an_error_when_the_application_makes_the_transport,
+        adp_19_an_address_that_is_not_valid_does_not_go_to_the_binding,
+        adp_19_a_subject_with_a_line_break_goes_to_the_binding_in_one_line,
+        adp_19_the_debug_form_of_the_transport_and_of_an_error_shows_no_message,
     }
 };
 

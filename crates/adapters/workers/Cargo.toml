@@ -14,6 +14,7 @@ http-body.workspace = true
 pqauth-core.workspace = true
 pqauth-crypto = { workspace = true, features = ["os-entropy"] }
 pqauth-http = { path = "../../kernel/http", version = "0.0.0" }
+pqauth-mail.workspace = true
 worker = { workspace = true, features = ["http"] }
 
 # The unit tests of the parts that are not specific to a Worker.
