@@ -13,7 +13,7 @@
 
 use pqauth_core::describe::{Describe, Schema};
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
-use pqauth_core::store::{StoreError, TokenDigest};
+use pqauth_core::store::{Committed, StoreError, TokenDigest};
 use pqauth_types::{Email, InvitationId, OrganizationId, Timestamp, UserId};
 use serde::Serialize;
 
@@ -208,6 +208,20 @@ pub trait InvitationStore: MaybeSend + MaybeSync {
         &'a self,
         new: &'a NewInvitation<'a>,
     ) -> BoxFuture<'a, Result<Invited, StoreError>>;
+
+    /// Does the batch of [`create_invitation`](Self::create_invitation), and gives the result of
+    /// the commit also if a row is not readable (STO-3). Then `replaced` is `None`.
+    ///
+    /// An error means that the store did not confirm a commit. [`Committed`] gives the full rule.
+    ///
+    /// The default is correct for a store that reads the rows before its commit. A store that
+    /// reads the rows after its commit must implement this function.
+    fn create_invitation_committed<'a>(
+        &'a self,
+        new: &'a NewInvitation<'a>,
+    ) -> BoxFuture<'a, Result<Committed<Invited>, StoreError>> {
+        Box::pin(async move { self.create_invitation(new).await.map(Committed::readable) })
+    }
 
     /// Lists the invitations of an active organization with each state, in the sequence of the
     /// identifiers. Gives the invitations after `after`, and `limit` of them at maximum.

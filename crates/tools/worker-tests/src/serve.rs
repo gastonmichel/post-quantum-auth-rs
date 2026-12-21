@@ -689,6 +689,7 @@ pub(crate) const TESTS: &[(&str, Run)] = tests! {
         org_3_no_invitation_to_a_member_stays_open_after_an_acceptance_at_the_same_time,
         org_3_one_of_the_answers_to_an_invitation_at_the_same_time_wins,
         org_3_one_of_the_acceptances_at_the_same_time_gives_one_owner,
+        sto_3_create_invitation_committed_gives_the_new_invitation_and_the_error_of_the_row,
     }
     passwordless {
         qa_3_d1_runs_each_case_of_the_passwordless_suite,
