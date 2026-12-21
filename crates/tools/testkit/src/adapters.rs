@@ -55,6 +55,10 @@ pub const SCENARIOS: &[&str] = &[
     "qa_4_adp_1_each_cookie_of_a_response_is_a_separate_header_with_exact_attributes",
     "qa_4_adp_1_the_session_cookie_gives_the_session_and_an_extended_session_sets_it_again",
     "qa_4_adp_1_a_response_with_no_content_has_no_body_and_no_media_type",
+    "qa_4_adp_8_the_address_of_the_host_is_the_address_of_the_client",
+    "qa_4_adp_8_the_address_of_the_application_applies_only_with_no_address_of_the_host",
+    "qa_4_adp_8_with_no_address_the_reply_is_validation_failed",
+    "qa_4_adp_8_a_proxy_header_with_more_than_one_value_applies_only_for_a_trusted_proxy",
     "qa_4_adp_1_the_flow_from_sign_up_to_sign_out_and_sign_in",
 ];
 
@@ -662,4 +666,82 @@ pub async fn qa_4_adp_1_the_flow_from_sign_up_to_sign_out_and_sign_in<A: Adapter
     assert_ne!(second.session, first.session);
     let found = world.browse(&mut jar, read_session()).await;
     assert_eq!(found, second.read(LATER_EXPIRY, &[]));
+}
+
+/// A request that reads the client address, with the address of the host and of the application.
+fn from(host: Option<&str>, application: Option<&str>) -> Request {
+    let address = |text: &str| text.parse().unwrap();
+    Request {
+        host_address: host.map(address),
+        application_address: application.map(address),
+        ..Request::new("GET", ECHO)
+    }
+}
+
+/// The source is `ConnectInfo`, the socket peer or `CF-Connecting-IP`.
+pub async fn qa_4_adp_8_the_address_of_the_host_is_the_address_of_the_client<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    for (host, expected) in [
+        ("198.51.100.7", "198.51.100.7"),
+        ("2001:db8::7", "2001:db8::7"),
+        ("::ffff:198.51.100.7", "198.51.100.7"),
+    ] {
+        let expected = echo(&json!({}), expected, None);
+        let request = from(Some(host), None);
+        world.check(request.clone(), &expected).await;
+        // The configuration trusts no proxy.
+        let forwarded = request.header("x-forwarded-for", "203.0.113.9");
+        world.check(forwarded, &expected).await;
+    }
+}
+
+/// The application can put a `PeerAddress` in the request extensions.
+pub async fn qa_4_adp_8_the_address_of_the_application_applies_only_with_no_address_of_the_host<
+    A: Adapter,
+>() {
+    let world = World::<A>::new(&[]);
+    let application = Some("198.51.100.7");
+    let expected = echo(&json!({}), "198.51.100.7", None);
+    world.check(from(None, application), &expected).await;
+    let expected = echo(&json!({}), CLIENT, None);
+    world
+        .check(from(Some(CLIENT), application), &expected)
+        .await;
+}
+
+/// The service counts nothing for a client that it does not know (ARC-7).
+pub async fn qa_4_adp_8_with_no_address_the_reply_is_validation_failed<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    world.check(from(None, None), &no_address()).await;
+}
+
+fn no_address() -> Reply {
+    let detail = "The server does not know the client address.";
+    let title = "The request is not valid.";
+    problem(400, "validation_failed", title, detail)
+}
+
+/// The values of `X-Forwarded-For` arrive in their sequence, from one field or from two fields.
+pub async fn qa_4_adp_8_a_proxy_header_with_more_than_one_value_applies_only_for_a_trusted_proxy<
+    A: Adapter,
+>() {
+    let world = World::<A>::new(&["10.0.0.0/8"]);
+    let send = |host, values: [&str; 2]| {
+        let request = from(Some(host), None);
+        let request = request.header("x-forwarded-for", values[0]);
+        request.header("x-forwarded-for", values[1])
+    };
+    let client = |address| echo(&json!({}), address, None);
+    // The service reads the chain from the right, and it skips the trusted proxies. If the first
+    // field is lost, the address is 10.0.0.2.
+    let request = send("10.0.0.1", ["203.0.113.9", "10.0.0.2"]);
+    world.check(request, &client("203.0.113.9")).await;
+    // If the second field is lost, or the sequence is different, the address is 198.51.100.1.
+    let request = send("10.0.0.1", ["198.51.100.1", "203.0.113.9"]);
+    world.check(request, &client("203.0.113.9")).await;
+    let request = send(CLIENT, ["198.51.100.1", "203.0.113.9"]);
+    world.check(request, &client(CLIENT)).await;
+    // An entry that is not an address: the check fails closed.
+    let request = send("10.0.0.1", ["203.0.113.9", "client"]);
+    world.check(request, &no_address()).await;
 }

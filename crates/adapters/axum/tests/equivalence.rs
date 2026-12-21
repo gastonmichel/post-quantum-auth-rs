@@ -63,5 +63,9 @@ pqauth_testkit::adapter_scenarios! { Axum;
     #[test] fn qa_4_adp_1_each_cookie_of_a_response_is_a_separate_header_with_exact_attributes;
     #[test] fn qa_4_adp_1_the_session_cookie_gives_the_session_and_an_extended_session_sets_it_again;
     #[test] fn qa_4_adp_1_a_response_with_no_content_has_no_body_and_no_media_type;
+    #[test] fn qa_4_adp_8_the_address_of_the_host_is_the_address_of_the_client;
+    #[test] fn qa_4_adp_8_the_address_of_the_application_applies_only_with_no_address_of_the_host;
+    #[test] fn qa_4_adp_8_with_no_address_the_reply_is_validation_failed;
+    #[test] fn qa_4_adp_8_a_proxy_header_with_more_than_one_value_applies_only_for_a_trusted_proxy;
     #[test] fn qa_4_adp_1_the_flow_from_sign_up_to_sign_out_and_sign_in;
 }
