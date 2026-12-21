@@ -398,6 +398,19 @@ fn oap_12_an_error_of_an_adapter_has_the_form_of_the_route() {
 }
 
 #[test]
+fn adp_3_oap_12_the_problem_of_an_application_route_never_has_the_oauth_form() {
+    let service = service(100);
+    let error = AuthError::new(ErrorCode::Unauthenticated);
+    for path in ["/token", "/auth/token", "/api/token", "/plain"] {
+        let request = Request::builder().method(Method::POST).uri(path);
+        let parts = request.body(()).unwrap().into_parts().0;
+        let response = service.application_problem(&parts, &error);
+        assert_eq!(response.status(), 401, "{path}");
+        assert!(is_problem(&response), "{path}");
+    }
+}
+
+#[test]
 fn adp_1_oap_12_an_error_of_an_adapter_for_a_path_with_a_dot_segment_is_a_problem() {
     let service = service(100);
     let error = AuthError::new(ErrorCode::MalformedRequest);
