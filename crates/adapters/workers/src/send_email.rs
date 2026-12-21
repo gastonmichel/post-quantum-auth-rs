@@ -8,7 +8,7 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_mail::connector::{Sender, http_error, recipient, single_line};
 use pqauth_mail::{EmailTransport, Envelope, RenderedEmail};
 use worker::js_sys::{Function, Promise, Reflect};
-use worker::wasm_bindgen::{JsCast as _, JsValue};
+use worker::wasm_bindgen::{JsCast, JsValue};
 use worker::wasm_bindgen_futures::JsFuture;
 use worker::{EmailAddress, Env, Error, SendEmail, SendEmailBuilder};
 
@@ -107,7 +107,9 @@ impl EmailTransport for SendEmailTransport {
 /// function `then` is also a promise here. Without that function, the result is not known, and the
 /// error has no code.
 async fn call(binding: &SendEmail, message: &SendEmailBuilder) -> Result<(), JsValue> {
-    let function: Function = Reflect::get(binding, &"send".into())?.dyn_into()?;
+    // Without the function, no call occurs. Thus the property gives no code.
+    let function = Reflect::get(binding, &"send".into()).and_then(JsCast::dyn_into::<Function>);
+    let function = function.map_err(|_| JsValue::UNDEFINED)?;
     let promise = function.call1(binding, message)?;
     if !Reflect::get(&promise, &"then".into())?.is_function() {
         return Err(JsValue::UNDEFINED);

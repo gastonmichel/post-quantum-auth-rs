@@ -212,6 +212,30 @@ pub(crate) async fn adp_19_a_binding_that_throws_gives_the_class_of_its_error(_:
     equal(&result, &Err(DeliveryError::Temporary))
 }
 
+/// The transport did not call the binding. Thus the value of the property is not an error of the
+/// binding, and its code has no effect.
+pub(crate) async fn adp_19_a_binding_with_no_function_send_gives_a_temporary_error(
+    _: Context,
+) -> Check {
+    let _timers = Timers::new()?;
+    let binding = FakeBinding::accepting()?;
+    for (case, send) in [
+        ("absent", None),
+        ("an error", Some(coded("RCPT_NOT_ALLOWED")?)),
+    ] {
+        let other = Object::new();
+        if let Some(send) = send {
+            set(&other, "send", &send)?;
+        }
+        set(&binding.env, "OTHER", &other)?;
+        let transport = SendEmailTransport::new(&binding.env, "OTHER", sender()?);
+        let transport = transport.map_err(message)?;
+        let result = transport.send(&envelope()?, &email()).await;
+        equal(&(case, result), &(case, Err(DeliveryError::Temporary)))?;
+    }
+    Ok(())
+}
+
 /// Without a promise, the transport does not know the result. An email must not be lost with no error.
 pub(crate) async fn adp_19_a_send_that_gives_no_promise_gives_a_temporary_error(
     _: Context,

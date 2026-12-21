@@ -862,6 +862,7 @@ const TESTS: &[(&str, Run)] = tests! {
         adp_19_each_known_code_of_the_binding_has_the_class_of_adp_18,
         adp_19_an_error_of_the_binding_with_no_known_code_is_temporary,
         adp_19_a_binding_that_throws_gives_the_class_of_its_error,
+        adp_19_a_binding_with_no_function_send_gives_a_temporary_error,
         adp_19_a_send_that_gives_no_promise_gives_a_temporary_error,
         adp_19_an_object_with_a_function_then_is_a_promise,
         adp_19_a_send_that_does_not_complete_gives_a_temporary_error_after_10_seconds,
