@@ -32,6 +32,7 @@ pub const COUNTER_CASES: &[&str] = &[
     "sto_8_an_increment_of_an_expired_value_removes_it_and_starts_a_new_window",
     "sto_8_a_set_on_a_counter_removes_the_count",
     "sto_8_a_get_on_a_counter_gives_no_value",
+    "sto_8_a_delete_of_a_counter_removes_the_count_and_the_window",
 ];
 
 /// An entropy source that selects each counter write for the cleanup, or no write.
@@ -274,4 +275,25 @@ pub async fn sto_8_a_get_on_a_counter_gives_no_value<S: ConformanceCounters>(cas
         );
         assert_eq!(store.get("pqauth:kind:a").await, Ok(None));
     }
+}
+
+/// STO-8: a delete of a key that holds a counter removes the count and the window. The next
+/// increment starts at 1 in a new window.
+pub async fn sto_8_a_delete_of_a_counter_removes_the_count_and_the_window<
+    S: ConformanceCounters,
+>(
+    case: S,
+) {
+    let (clock, _cleanup, store) = given(&case);
+    let window = Duration::from_secs(60);
+    let counted = |count, remaining| Ok(Counted { count, remaining });
+    let key = "pqauth:kind:a";
+    assert_eq!(store.increment(key, window).await, counted(1, window));
+    clock.advance(Duration::from_secs(20));
+    assert_eq!(
+        store.increment(key, window).await,
+        counted(2, Duration::from_secs(40))
+    );
+    store.delete(key).await.unwrap();
+    assert_eq!(store.increment(key, window).await, counted(1, window));
 }

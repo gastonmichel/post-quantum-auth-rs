@@ -52,4 +52,5 @@ pqauth_testkit::counter_conformance! { harness;
     #[test] fn sto_8_an_increment_of_an_expired_value_removes_it_and_starts_a_new_window;
     #[test] fn sto_8_a_set_on_a_counter_removes_the_count;
     #[test] fn sto_8_a_get_on_a_counter_gives_no_value;
+    #[test] fn sto_8_a_delete_of_a_counter_removes_the_count_and_the_window;
 }

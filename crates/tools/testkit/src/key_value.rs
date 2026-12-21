@@ -276,4 +276,12 @@ mod tests {
     fn sto_8_a_get_on_a_counter_gives_no_value() {
         now_or_never(conformance::sto_8_a_get_on_a_counter_gives_no_value(Case)).unwrap();
     }
+
+    #[test]
+    fn sto_8_a_delete_of_a_counter_removes_the_count_and_the_window() {
+        now_or_never(
+            conformance::sto_8_a_delete_of_a_counter_removes_the_count_and_the_window(Case),
+        )
+        .unwrap();
+    }
 }
