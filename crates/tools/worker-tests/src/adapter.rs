@@ -20,6 +20,7 @@ use pqauth_http::{AuthLayer, AuthService, Buffered, ClientAddressSource, PeerAdd
 use pqauth_http::{OriginRefused, TrustedProxies};
 use pqauth_testkit::{TestPorts, fixtures};
 use pqauth_types::{Email, SessionId, Timestamp, UserId};
+use pqauth_workers::IntoHttpRequest;
 use serde_json::{Value as Json, json};
 use tower_layer::Layer as _;
 use tower_service::Service as _;
@@ -186,7 +187,7 @@ impl World {
     }
 
     /// Sends `request` to the adapter, and gives the reply that the client gets.
-    async fn serve(&self, request: HttpRequest) -> Check<Reply> {
+    async fn serve(&self, request: impl IntoHttpRequest) -> Check<Reply> {
         let response = pqauth_workers::serve(self.service.clone(), request).await;
         reply(response.map_err(message)?).await
     }
@@ -250,6 +251,17 @@ fn with_body(
     headers: &[(&str, &str)],
     body: Option<worker::wasm_bindgen::JsValue>,
 ) -> Check<HttpRequest> {
+    let request = raw(path, method, headers, body)?;
+    HttpRequest::try_from(request).map_err(message)
+}
+
+/// Makes a request of the runtime. A fetch handler can also have this type.
+fn raw(
+    path: &str,
+    method: Method,
+    headers: &[(&str, &str)],
+    body: Option<worker::wasm_bindgen::JsValue>,
+) -> Check<Request> {
     let found = Headers::new();
     for (name, value) in [("x-request-id", "req_workers")].iter().chain(headers) {
         found.append(name, value).map_err(message)?;
@@ -257,8 +269,7 @@ fn with_body(
     let mut init = RequestInit::new();
     init.with_method(method).with_headers(found).with_body(body);
     let url = format!("https://app.example{path}");
-    let request = Request::new_with_init(&url, &init).map_err(message)?;
-    HttpRequest::try_from(request).map_err(message)
+    Request::new_with_init(&url, &init).map_err(message)
 }
 
 /// Gives a `GET` request of the client [`CLIENT`].
@@ -347,6 +358,63 @@ pub(crate) async fn oap_13_adp_5_serve_answers_the_metadata_path_at_the_root(_: 
         &field(&json_of(&body)?, "input"),
         &json!({"issuer": "auth"}),
     )
+}
+
+/// The text of the runtime has one character for each valid UTF-8 character of the field. The
+/// kernel gets the same bytes as with the other adapters.
+pub(crate) async fn adp_1_adp_5_a_header_value_that_is_not_ascii_arrives_as_its_utf_8_bytes(
+    _: Context,
+) -> Check {
+    let world = World::new(ClientAddressSource::Socket)?;
+    let path = "/auth/v1/devices";
+    for (text, bytes) in [
+        ("caf\u{e9}", b"caf\xc3\xa9".as_slice()),
+        // The runtime gives U+FFFD for a byte that is not valid UTF-8.
+        ("caf\u{fffd}", b"caf\xef\xbf\xbd"),
+        ("a\tb", b"a\tb"),
+    ] {
+        let headers = [("cf-connecting-ip", CLIENT), ("user-agent", text)];
+        let request = raw(path, Method::Get, &headers, None)?;
+        let request = request.into_http_request().map_err(message)?;
+        let found = request.headers().get("user-agent");
+        equal(&found.map(http::HeaderValue::as_bytes), &Some(bytes))?;
+        equal(&world.serve(request).await?, &world.route(path).await?)?;
+    }
+    Ok(())
+}
+
+/// `http::HeaderValue` cannot have a control character. The servers of axum and actix-web refuse
+/// such a request before the adapter gets it.
+pub(crate) async fn adp_5_a_header_value_with_a_control_character_is_left_out(_: Context) -> Check {
+    let world = World::new(ClientAddressSource::Socket)?;
+    let path = "/auth/v1/devices";
+    for text in ["a\u{1}", "a\u{7f}"] {
+        let headers = [("cf-connecting-ip", CLIENT), ("accept", text)];
+        let request = raw(path, Method::Get, &headers, None)?;
+        let request = request.into_http_request().map_err(message)?;
+        equal(&request.headers().contains_key("accept"), &false)?;
+        equal(&request.headers().len(), &2)?;
+        equal(&world.serve(request).await?, &world.route(path).await?)?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn adp_5_serve_accepts_a_request_of_the_runtime_with_a_body(_: Context) -> Check {
+    let world = World::new(ClientAddressSource::Socket)?;
+    let headers = [
+        ("cf-connecting-ip", CLIENT),
+        ("content-type", "application/json"),
+    ];
+    let limit = world.service.body_limit();
+    for size in [limit, limit + 1] {
+        let body = || Some(bytes(&vec![b' '; size]));
+        let request = raw(CHALLENGE, Method::Post, &headers, body())?;
+        let expected = with_body(CHALLENGE, Method::Post, &headers, body())?;
+        let served = world.serve(request).await?;
+        equal(&(served.0 == 413), &(size > limit))?;
+        equal(&served, &world.serve(expected).await?)?;
+    }
+    Ok(())
 }
 
 /// A route that reads the body and that operates with no session.

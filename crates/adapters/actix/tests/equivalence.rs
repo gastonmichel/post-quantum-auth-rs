@@ -69,5 +69,6 @@ pqauth_testkit::adapter_scenarios! { Actix;
     #[test] fn qa_4_adp_8_the_address_of_the_application_applies_only_with_no_address_of_the_host;
     #[test] fn qa_4_adp_8_with_no_address_the_reply_is_validation_failed;
     #[test] fn qa_4_adp_8_a_proxy_header_with_more_than_one_value_applies_only_for_a_trusted_proxy;
+    #[test] fn qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request;
     #[test] fn qa_4_adp_1_the_flow_from_sign_up_to_sign_out_and_sign_in;
 }

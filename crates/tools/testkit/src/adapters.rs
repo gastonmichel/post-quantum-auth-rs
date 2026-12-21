@@ -62,6 +62,7 @@ pub const SCENARIOS: &[&str] = &[
     "qa_4_adp_8_the_address_of_the_application_applies_only_with_no_address_of_the_host",
     "qa_4_adp_8_with_no_address_the_reply_is_validation_failed",
     "qa_4_adp_8_a_proxy_header_with_more_than_one_value_applies_only_for_a_trusted_proxy",
+    "qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request",
     "qa_4_adp_1_the_flow_from_sign_up_to_sign_out_and_sign_in",
 ];
 
@@ -75,7 +76,6 @@ pub const WAITING: &[&str] = &[
     "qa_4_adp_1_a_path_with_dot_segments_is_not_a_route",
     "qa_4_adp_1_the_checks_of_the_request_come_before_the_read_of_a_large_body",
     "qa_4_adp_1_two_fields_with_one_name_are_one_list",
-    "qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request",
 ];
 
 /// The mount point of the auth routes in each driver.
@@ -780,6 +780,19 @@ pub async fn qa_4_adp_8_a_proxy_header_with_more_than_one_value_applies_only_for
     world.check(request, &no_address()).await;
 }
 
+/// The service ignores the value, or it gives `malformed_request`.
+pub async fn qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    for name in ["user-agent", "accept"] {
+        let request = Request::new("GET", ECHO).header(name, b"caf\xe9");
+        world.check(request, &echo(&json!({}), CLIENT, None)).await;
+    }
+    for name in ["cookie", "authorization"] {
+        let request = Request::new("GET", ECHO).header(name, b"a=\xe9");
+        world.check(request, &not_well_formed(400, "")).await;
+    }
+}
+
 // The scenarios of `WAITING`.
 
 fn not_a_trusted_origin() -> Reply {
@@ -872,21 +885,6 @@ pub async fn qa_4_adp_1_two_fields_with_one_name_are_one_list<A: Adapter>() {
     world.check(request, &expected).await;
 }
 
-/// The `worker` crate refuses to convert a request with such a value, before the Workers adapter
-/// gets it. Its fetch handler then gives the status 500. The service ignores the value, or it gives
-/// `malformed_request`.
-pub async fn qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request<A: Adapter>() {
-    let world = World::<A>::new(&[]);
-    for name in ["user-agent", "accept"] {
-        let request = Request::new("GET", ECHO).header(name, b"caf\xe9");
-        world.check(request, &echo(&json!({}), CLIENT, None)).await;
-    }
-    for name in ["cookie", "authorization"] {
-        let request = Request::new("GET", ECHO).header(name, b"a=\xe9");
-        world.check(request, &not_well_formed(400, "")).await;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::Write as _;
@@ -925,7 +923,6 @@ mod tests {
                 "qa_4_adp_1_a_path_with_dot_segments_is_not_a_route",
                 "qa_4_adp_1_the_checks_of_the_request_come_before_the_read_of_a_large_body",
                 "qa_4_adp_1_two_fields_with_one_name_are_one_list",
-                "qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request",
             ]
         );
     }
