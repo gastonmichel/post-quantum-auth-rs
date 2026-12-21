@@ -8,6 +8,7 @@ use worker::js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array, glob
 use worker::wasm_bindgen::closure::Closure;
 use worker::wasm_bindgen::{JsCast as _, JsValue};
 use worker::wasm_bindgen_futures::JsFuture;
+use worker::{Request, web_sys};
 
 use crate::check::Check;
 
@@ -33,6 +34,18 @@ pub(crate) fn call(object: &JsValue, name: &str, arguments: &[JsValue]) -> Check
 
 pub(crate) fn text_of(value: impl core::fmt::Debug) -> String {
     format!("{value:?}")
+}
+
+/// Gives `request` the raw text `url`, with its dot segments (ADP-1).
+///
+/// The constructor of `Request` parses its URL text, and it removes the dot segments. A Worker on
+/// the real service gets a request that no constructor made, and its URL has them (ADP-5).
+pub(crate) fn with_raw_url(request: Request, url: &str) -> Check<Request> {
+    let request = web_sys::Request::try_from(request).map_err(text_of)?;
+    let property = Object::new();
+    set(&property, "value", &url.into())?;
+    Object::define_property(&request, &"url".into(), &property);
+    Ok(request.into())
 }
 
 /// Gives the bytes as a JavaScript value.

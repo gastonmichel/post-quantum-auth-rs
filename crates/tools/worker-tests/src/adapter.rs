@@ -30,7 +30,7 @@ use crate::check::{Check, contains, equal};
 use crate::database::message;
 use crate::kernel_races::text;
 use crate::serve::Context;
-use crate::stub::{End, bytes, chunks};
+use crate::stub::{End, bytes, chunks, with_raw_url};
 
 const CLIENT: &str = "192.0.2.10";
 const TOKEN: &str = "pqs_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -144,11 +144,15 @@ struct World {
 
 impl World {
     fn new(source: ClientAddressSource) -> Check<Self> {
+        Self::at("/auth", source)
+    }
+
+    fn at(mount: &str, source: ClientAddressSource) -> Check<Self> {
         let ports = TestPorts::new();
         let builder = pqauth_testkit::builder(&ports).map_err(text)?;
         let auth = builder.feature(Metadata).build().map_err(text)?;
         let service = AuthService::builder(auth);
-        let service = service.mount("/auth").client_address(source);
+        let service = service.mount(mount).client_address(source);
         let service = service.build().map_err(text)?;
         Ok(Self { ports, service })
     }
@@ -269,7 +273,8 @@ fn raw(
     let mut init = RequestInit::new();
     init.with_method(method).with_headers(found).with_body(body);
     let url = format!("https://app.example{path}");
-    Request::new_with_init(&url, &init).map_err(message)
+    let request = Request::new_with_init(&url, &init).map_err(message)?;
+    with_raw_url(request, &url)
 }
 
 /// Gives a `GET` request of the client [`CLIENT`].
@@ -334,6 +339,32 @@ pub(crate) async fn adp_5_serve_keeps_a_double_slash_in_the_path(_: Context) -> 
         let served = world.serve(get(path)?).await?;
         equal(&code(&served)?, &problem(404, "not_found"))?;
         equal(&(path, served), &(path, world.route(path).await?))?;
+    }
+    Ok(())
+}
+
+/// The two request types of `serve` give the same reply.
+pub(crate) async fn adp_1_adp_5_a_path_with_a_dot_segment_is_not_a_route(_: Context) -> Check {
+    let headers = [("cf-connecting-ip", CLIENT)];
+    for mount in ["/auth", "/api/v1/auth"] {
+        let world = World::at(mount, ClientAddressSource::Socket)?;
+        for (path, expected) in [
+            ("/v1/devices", problem(401, "unauthenticated")),
+            ("/./v1/devices", problem(404, "not_found")),
+            ("/../auth/v1/devices", problem(404, "not_found")),
+            ("/%2e/v1/devices", problem(404, "not_found")),
+            ("/%2E/v1/devices", problem(404, "not_found")),
+            ("/%2e%2e/auth/v1/devices", problem(404, "not_found")),
+            ("/%2E%2E/auth/v1/devices", problem(404, "not_found")),
+        ] {
+            let path = format!("{mount}{path}");
+            let served = world
+                .serve(raw(&path, Method::Get, &headers, None)?)
+                .await?;
+            equal(&(&path, code(&served)?), &(&path, expected))?;
+            equal(&served, &world.route(&path).await?)?;
+            equal(&world.serve(get(&path)?).await?, &served)?;
+        }
     }
     Ok(())
 }

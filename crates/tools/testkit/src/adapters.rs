@@ -63,6 +63,7 @@ pub const SCENARIOS: &[&str] = &[
     "qa_4_adp_8_with_no_address_the_reply_is_validation_failed",
     "qa_4_adp_8_a_proxy_header_with_more_than_one_value_applies_only_for_a_trusted_proxy",
     "qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request",
+    "qa_4_adp_1_a_path_with_dot_segments_is_not_a_route",
     "qa_4_adp_1_the_flow_from_sign_up_to_sign_out_and_sign_in",
 ];
 
@@ -73,7 +74,6 @@ pub const WAITING: &[&str] = &[
     "qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies",
     "qa_4_adp_1_a_double_slash_after_the_mount_point_is_not_a_route",
     "qa_4_adp_1_a_mount_point_with_an_escape_goes_to_the_application",
-    "qa_4_adp_1_a_path_with_dot_segments_is_not_a_route",
     "qa_4_adp_1_the_checks_of_the_request_come_before_the_read_of_a_large_body",
     "qa_4_adp_1_two_fields_with_one_name_are_one_list",
 ];
@@ -780,6 +780,18 @@ pub async fn qa_4_adp_8_a_proxy_header_with_more_than_one_value_applies_only_for
     world.check(request, &no_address()).await;
 }
 
+/// A proxy that removes the dot segments sees a different path. Thus such a path must not operate.
+pub async fn qa_4_adp_1_a_path_with_dot_segments_is_not_a_route<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    for path in [
+        "/auth/./v1/devices",
+        "/auth/none/../v1/devices",
+        "/auth/%2e/v1/devices",
+    ] {
+        world.check(Request::new("GET", path), &not_found()).await;
+    }
+}
+
 /// The service ignores the value, or it gives `malformed_request`.
 pub async fn qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request<A: Adapter>() {
     let world = World::<A>::new(&[]);
@@ -826,19 +838,6 @@ pub async fn qa_4_adp_1_a_mount_point_with_an_escape_goes_to_the_application<A: 
     let world = World::<A>::new(&[]);
     let request = Request::new("GET", "/%61uth/v1/devices");
     world.check(request, &application()).await;
-}
-
-/// The type `Request` of the Workers runtime removes the dot segments from the URL. Thus the
-/// Workers adapter gives the request to the route. The other adapters give 404.
-pub async fn qa_4_adp_1_a_path_with_dot_segments_is_not_a_route<A: Adapter>() {
-    let world = World::<A>::new(&[]);
-    for path in [
-        "/auth/./v1/devices",
-        "/auth/none/../v1/devices",
-        "/auth/%2e/v1/devices",
-    ] {
-        world.check(Request::new("GET", path), &not_found()).await;
-    }
 }
 
 /// The actix-web adapter reads the body before it calls the service. Thus it gives 413 to each of
@@ -920,7 +919,6 @@ mod tests {
                 "qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies",
                 "qa_4_adp_1_a_double_slash_after_the_mount_point_is_not_a_route",
                 "qa_4_adp_1_a_mount_point_with_an_escape_goes_to_the_application",
-                "qa_4_adp_1_a_path_with_dot_segments_is_not_a_route",
                 "qa_4_adp_1_the_checks_of_the_request_come_before_the_read_of_a_large_body",
                 "qa_4_adp_1_two_fields_with_one_name_are_one_list",
             ]

@@ -12,7 +12,7 @@ use worker::{Body, Headers, HttpResponse, Method, Request, RequestInit, Response
 
 use crate::check::{Check, equal};
 use crate::serve::{Context, TESTS};
-use crate::stub::bytes;
+use crate::stub::{bytes, with_raw_url};
 
 /// The service of the application of ADP-5.
 struct Workers(AuthService);
@@ -46,6 +46,7 @@ impl Adapter for Workers {
             .with_body((!request.body.is_empty()).then(|| bytes(&request.body)));
         let url = format!("https://app.example{}", request.path);
         let sent = Request::new_with_init(&url, &init).unwrap();
+        let sent = with_raw_url(sent, &url).unwrap();
         let address = request.application_address.map(PeerAddress);
         let mut response = Response::try_from(self.fetch(sent, address).await).unwrap();
         let headers: Vec<_> = response.headers().entries().collect();
@@ -123,5 +124,6 @@ scenarios! {
     qa_4_adp_8_with_no_address_the_reply_is_validation_failed,
     qa_4_adp_8_a_proxy_header_with_more_than_one_value_applies_only_for_a_trusted_proxy,
     qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request,
+    qa_4_adp_1_a_path_with_dot_segments_is_not_a_route,
     qa_4_adp_1_the_flow_from_sign_up_to_sign_out_and_sign_in,
 }
