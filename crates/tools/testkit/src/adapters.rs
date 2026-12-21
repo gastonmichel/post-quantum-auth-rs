@@ -31,6 +31,7 @@ use core::time::Duration;
 
 use pqauth_core::contracts::Contracts;
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
+use pqauth_core::mail::OutboundEmail;
 use pqauth_core::operation::{ClientState, Effects, Operation, OperationId};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
@@ -39,7 +40,7 @@ use pqauth_credentials::{Credentials, CredentialsConfig};
 use pqauth_crypto::password::Argon2Params;
 use serde_json::{Value as Json, json};
 
-use crate::builder::{TestPorts, builder};
+use crate::builder::{TestPorts, builder, fixtures};
 
 /// The name of each scenario that runs through each adapter. The tests of an adapter must run each
 /// one.
@@ -52,6 +53,9 @@ pub const SCENARIOS: &[&str] = &[
     "qa_4_adp_1_a_json_body_arrives_with_no_change",
     "qa_4_adp_1_a_body_at_the_limit_passes_and_a_larger_body_gives_413",
     "qa_4_adp_1_each_cookie_of_a_response_is_a_separate_header_with_exact_attributes",
+    "qa_4_adp_1_the_session_cookie_gives_the_session_and_an_extended_session_sets_it_again",
+    "qa_4_adp_1_a_response_with_no_content_has_no_body_and_no_media_type",
+    "qa_4_adp_1_the_flow_from_sign_up_to_sign_out_and_sign_in",
 ];
 
 /// The mount point of the auth routes in each driver.
@@ -467,4 +471,195 @@ pub async fn qa_4_adp_1_each_cookie_of_a_response_is_a_separate_header_with_exac
         .filter(|(name, _)| name == "set-cookie");
     let cookies: Vec<_> = cookies.map(|(_, value)| value.as_str()).collect();
     assert_eq!(cookies, COOKIES.map(|(_, value)| value));
+}
+
+/// The cookies of one browser: the name and the value of each one.
+type Jar = Vec<(String, String)>;
+
+const PASSWORD: &str = "correct horse battery staple";
+
+/// The expiry of a session that starts at the start time of the clock.
+const EXPIRY: &str = "2026-12-12T08:43:11.123456Z";
+
+/// The expiry of a session that starts, or that a request extends, 6 minutes later.
+const LATER_EXPIRY: &str = "2026-12-12T08:49:11.123456Z";
+
+/// The `Set-Cookie` header of a session, as [`World::browse`] gives it.
+const SESSION_COOKIE: (&str, &str) = (
+    "set-cookie",
+    "__Host-pqauth.session=<value>; Path=/; Max-Age=604800; Secure; HttpOnly; SameSite=Strict",
+);
+
+/// The user and the session of a reply. The identifiers come from the reply.
+#[derive(Debug, PartialEq, Eq)]
+struct SignedIn {
+    user: String,
+    session: String,
+}
+
+impl SignedIn {
+    /// Examines the reply of an operation that signs in with `method`, and gives its identifiers.
+    fn of(found: &Reply, method: &str, expiry: &str) -> Self {
+        let body: Json = serde_json::from_str(&found.body).unwrap();
+        let id = |name: &str| body[name]["id"].as_str().unwrap().to_owned();
+        let signed_in = Self {
+            user: id("user"),
+            session: id("session"),
+        };
+        let expected = format!(
+            r#"{{"status":"complete",{},"session":{{"id":"{}","expires_at":"{expiry}","methods":["{method}"],"assurance":1}}}}"#,
+            signed_in.user(),
+            signed_in.session,
+        );
+        let cookies = [
+            SESSION_COOKIE,
+            (
+                "set-cookie",
+                "__Host-pqauth.challenge=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict",
+            ),
+            (
+                "set-cookie",
+                "__Host-pqauth.device=<value>; Path=/; Max-Age=7776000; Secure; HttpOnly; SameSite=Strict",
+            ),
+        ];
+        assert_eq!(found, &reply(200, "application/json", &cookies, &expected));
+        signed_in
+    }
+
+    /// The member of the user in the body of a reply.
+    fn user(&self) -> String {
+        format!(
+            r#""user":{{"id":"{}","email":"ada@example.com","email_verified":true,"name":"Ada"}}"#,
+            self.user
+        )
+    }
+
+    /// The expected reply of the route that reads the session.
+    fn read(&self, expiry: &str, cookies: &[(&str, &str)]) -> Reply {
+        let body = format!(
+            r#"{{"session":{{"id":"{}","expires_at":"{expiry}","assurance":1}},{}}}"#,
+            self.session,
+            self.user()
+        );
+        reply(200, "application/json", cookies, &body)
+    }
+}
+
+/// A request that reads the session.
+fn read_session() -> Request {
+    Request::new("GET", "/auth/v1/session")
+}
+
+/// The expected reply of the sign-out. It has no body and no media type.
+fn signed_out() -> Reply {
+    let cookie = "__Host-pqauth.session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict";
+    let headers = [
+        ("cache-control", "no-store"),
+        ("set-cookie", cookie),
+        ("x-request-id", "req_1"),
+    ];
+    Reply::new(204, headers, b"")
+}
+
+impl<A: Adapter> World<A> {
+    /// Sends `request` with the cookies of `jar`. Then it puts the cookies of the reply in the jar.
+    /// The text of each new secret value in the reply becomes `<value>`.
+    async fn browse(&self, jar: &mut Jar, request: Request) -> Reply {
+        let mut request = request.header("origin", fixtures::BASE_URL);
+        if !jar.is_empty() {
+            let pairs = jar.iter().map(|(name, value)| format!("{name}={value}"));
+            request = request.header("cookie", pairs.collect::<Vec<_>>().join("; "));
+        }
+        let mut reply = self.adapter.send(request).await;
+        for (_, cookie) in reply
+            .headers
+            .iter_mut()
+            .filter(|(name, _)| name == "set-cookie")
+        {
+            let (pair, attributes) = cookie.split_once(';').unwrap();
+            let (name, value) = pair.split_once('=').unwrap();
+            jar.retain(|(known, _)| known != name);
+            if !value.is_empty() {
+                jar.push((name.to_owned(), value.to_owned()));
+                *cookie = format!("{name}=<value>;{attributes}");
+            }
+        }
+        reply
+    }
+
+    /// Signs up a user in the browser of `jar`. The link of the message then signs the user in.
+    async fn sign_up(&self, jar: &mut Jar) -> SignedIn {
+        let body = json!({"email": "ada@example.com", "name": "Ada"});
+        let request = Request::new("POST", "/auth/v1/sign-up/password").json(body.to_string());
+        let cookie = "__Host-pqauth.challenge=<value>; Path=/; Max-Age=3600; Secure; HttpOnly; SameSite=Strict";
+        let expected = reply(
+            202,
+            "application/json",
+            &[("set-cookie", cookie)],
+            r#"{"status":"verification_required"}"#,
+        );
+        assert_eq!(self.browse(jar, request).await, expected);
+        self.ports.spawner.run_until_idle();
+        let messages = self.ports.outbox.messages();
+        let Some(OutboundEmail::VerifyEmail(message)) = messages.first() else {
+            panic!("the sign-up sent no link")
+        };
+        let token = message.link.split(['=', '#', '/']).next_back().unwrap();
+        let body = json!({"token": token, "password": PASSWORD});
+        let request = Request::new("POST", "/auth/v1/email/verify").json(body.to_string());
+        SignedIn::of(&self.browse(jar, request).await, "email_link", EXPIRY)
+    }
+}
+
+/// The session cookie goes in the two directions.
+pub async fn qa_4_adp_1_the_session_cookie_gives_the_session_and_an_extended_session_sets_it_again<
+    A: Adapter,
+>() {
+    let world = World::<A>::new(&[]);
+    let mut jar = Jar::new();
+    let signed_in = world.sign_up(&mut jar).await;
+    let found = world.browse(&mut jar, read_session()).await;
+    assert_eq!(found, signed_in.read(EXPIRY, &[]));
+    let first = jar.clone();
+    // The touch interval is 5 minutes: after 6 minutes, a request extends the session (SES-2).
+    world.ports.clock.advance(Duration::from_mins(6));
+    let found = world.browse(&mut jar, read_session()).await;
+    assert_eq!(found, signed_in.read(LATER_EXPIRY, &[SESSION_COOKIE]));
+    // The value of the cookie is the same value.
+    jar.sort();
+    let mut sorted = first;
+    sorted.sort();
+    assert_eq!(jar, sorted);
+}
+
+/// The sign-out gives `204 No Content` and removes the cookie of the session.
+pub async fn qa_4_adp_1_a_response_with_no_content_has_no_body_and_no_media_type<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    let mut jar = Jar::new();
+    world.sign_up(&mut jar).await;
+    let sign_out = Request::new("DELETE", "/auth/v1/session");
+    assert_eq!(world.browse(&mut jar, sign_out).await, signed_out());
+}
+
+/// One browser signs up, reads the session, signs out and signs in with the same fake ports.
+pub async fn qa_4_adp_1_the_flow_from_sign_up_to_sign_out_and_sign_in<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    let mut jar = Jar::new();
+    let first = world.sign_up(&mut jar).await;
+    let found = world.browse(&mut jar, read_session()).await;
+    assert_eq!(found, first.read(EXPIRY, &[]));
+    let sign_out = Request::new("DELETE", "/auth/v1/session");
+    assert_eq!(world.browse(&mut jar, sign_out).await, signed_out());
+    let none = reply(200, "application/json", &[], r#"{"session":null}"#);
+    assert_eq!(world.browse(&mut jar, read_session()).await, none);
+    world.ports.clock.advance(Duration::from_mins(6));
+    let body = json!({"email": "ada@example.com", "password": PASSWORD});
+    let sign_in = Request::new("POST", "/auth/v1/sign-in/password").json(body.to_string());
+    // The jar has the cookie of the known device. Thus the password is sufficient (SES-10).
+    let found = world.browse(&mut jar, sign_in).await;
+    let second = SignedIn::of(&found, "password", LATER_EXPIRY);
+    assert_eq!(second.user, first.user);
+    assert_ne!(second.session, first.session);
+    let found = world.browse(&mut jar, read_session()).await;
+    assert_eq!(found, second.read(LATER_EXPIRY, &[]));
 }

@@ -883,6 +883,9 @@ const TESTS: &[(&str, Run)] = tests! {
         qa_4_adp_1_a_json_body_arrives_with_no_change,
         qa_4_adp_1_a_body_at_the_limit_passes_and_a_larger_body_gives_413,
         qa_4_adp_1_each_cookie_of_a_response_is_a_separate_header_with_exact_attributes,
+        qa_4_adp_1_the_session_cookie_gives_the_session_and_an_extended_session_sets_it_again,
+        qa_4_adp_1_a_response_with_no_content_has_no_body_and_no_media_type,
+        qa_4_adp_1_the_flow_from_sign_up_to_sign_out_and_sign_in,
     }
 };
 
