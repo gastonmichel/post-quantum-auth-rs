@@ -476,6 +476,22 @@ pub(crate) async fn adp_1_adp_5_the_application_gets_an_error_for_a_request_that
     Ok(())
 }
 
+/// `http::Uri` holds a maximum of 65,534 bytes.
+pub(crate) async fn adp_1_adp_5_a_url_that_the_adapter_cannot_read_gives_malformed_request(
+    _: Context,
+) -> Check {
+    let world = World::new(ClientAddressSource::Socket)?;
+    let headers = [("cf-connecting-ip", CLIENT)];
+    let start = format!("{METADATA}?");
+    let rest = 65_534 - "https://app.example".len() - start.len();
+    let request = |length| {
+        let path = format!("{start}{}", "a".repeat(length));
+        raw(&path, Method::Get, &headers, None)
+    };
+    equal(&world.serve(request(rest)?).await?.0, &200)?;
+    malformed(&world.serve(request(rest + 1)?).await?)
+}
+
 pub(crate) async fn adp_5_serve_accepts_a_request_of_the_runtime_with_a_body(_: Context) -> Check {
     let world = World::new(ClientAddressSource::Socket)?;
     let headers = [

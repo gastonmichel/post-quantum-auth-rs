@@ -815,6 +815,7 @@ pub(crate) const TESTS: &[(&str, Run)] = tests! {
         adp_1_adp_5_a_header_value_that_is_not_ascii_arrives_as_its_utf_8_bytes,
         adp_1_adp_5_a_header_value_that_the_adapter_cannot_read_gives_malformed_request,
         adp_1_adp_5_the_application_gets_an_error_for_a_request_that_is_not_readable,
+        adp_1_adp_5_a_url_that_the_adapter_cannot_read_gives_malformed_request,
         adp_5_serve_accepts_a_request_of_the_runtime_with_a_body,
         adp_5_serve_stops_at_a_body_that_is_larger_than_the_body_limit,
         adp_5_serve_does_not_read_all_of_a_body_of_many_chunks,
