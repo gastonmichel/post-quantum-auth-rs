@@ -30,7 +30,19 @@ impl Adapter for Workers {
 
     async fn send(&self, request: pqauth_testkit::adapters::Request) -> Reply {
         let headers = Headers::new();
-        for (name, value) in request.headers {
+        // The driver does the work of the network of Cloudflare here. The network joins the `Cookie`
+        // fields of a request with `; `, and the Worker gets one value (ADP-5). The local runtime
+        // joins them with a comma. The test `adp_5_two_cookie_fields_of_the_runtime_fail_closed`
+        // has the reply to that value.
+        let (cookies, mut fields): (Vec<_>, Vec<_>) = request
+            .headers
+            .into_iter()
+            .partition(|(name, _)| *name == "cookie");
+        if !cookies.is_empty() {
+            let cookies: Vec<_> = cookies.into_iter().map(|(_, value)| value).collect();
+            fields.push(("cookie", cookies.join(b"; ".as_slice())));
+        }
+        for (name, value) in fields {
             // The runtime decodes the bytes of a header value as UTF-8. A byte that is not valid
             // becomes U+FFFD.
             let value = String::from_utf8_lossy(&value);
@@ -125,5 +137,6 @@ scenarios! {
     qa_4_adp_8_a_proxy_header_with_more_than_one_value_applies_only_for_a_trusted_proxy,
     qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request,
     qa_4_adp_1_a_path_with_dot_segments_is_not_a_route,
+    qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies,
     qa_4_adp_1_the_flow_from_sign_up_to_sign_out_and_sign_in,
 }

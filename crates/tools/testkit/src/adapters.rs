@@ -64,6 +64,7 @@ pub const SCENARIOS: &[&str] = &[
     "qa_4_adp_8_a_proxy_header_with_more_than_one_value_applies_only_for_a_trusted_proxy",
     "qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request",
     "qa_4_adp_1_a_path_with_dot_segments_is_not_a_route",
+    "qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies",
     "qa_4_adp_1_the_flow_from_sign_up_to_sign_out_and_sign_in",
 ];
 
@@ -71,7 +72,6 @@ pub const SCENARIOS: &[&str] = &[
 /// The user decides the behavior. Then the scenario moves to [`SCENARIOS`]. Each scenario of this
 /// list has the reply that we recommend.
 pub const WAITING: &[&str] = &[
-    "qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies",
     "qa_4_adp_1_a_double_slash_after_the_mount_point_is_not_a_route",
     "qa_4_adp_1_a_mount_point_with_an_escape_goes_to_the_application",
     "qa_4_adp_1_the_checks_of_the_request_come_before_the_read_of_a_large_body",
@@ -780,6 +780,19 @@ pub async fn qa_4_adp_8_a_proxy_header_with_more_than_one_value_applies_only_for
     world.check(request, &no_address()).await;
 }
 
+/// HTTP/2 permits a client to send more than one `Cookie` field (RFC 9113, section 8.2.3). The
+/// network of Cloudflare joins them before the Worker gets the request (ADP-5).
+pub async fn qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    let mut jar = Jar::new();
+    world.sign_up(&mut jar).await;
+    let session = jar.iter().find(|(name, _)| name.ends_with(".session"));
+    let session = session.map(|(name, value)| format!("{name}={value}"));
+    let request = read_session().header("cookie", "theme=dark");
+    let request = request.header("cookie", session.unwrap());
+    world.check(request, &SIGN_UP.read(&[])).await;
+}
+
 /// A proxy that removes the dot segments sees a different path. Thus such a path must not operate.
 pub async fn qa_4_adp_1_a_path_with_dot_segments_is_not_a_route<A: Adapter>() {
     let world = World::<A>::new(&[]);
@@ -810,19 +823,6 @@ pub async fn qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_reques
 fn not_a_trusted_origin() -> Reply {
     let title = "The origin of the request is not trusted.";
     problem(403, "origin_not_allowed", title, "")
-}
-
-/// The Workers runtime joins the two values with a comma. The Workers adapter gives the reply 400
-/// `malformed_request`. The axum adapter and the actix-web adapter give the session.
-pub async fn qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies<A: Adapter>() {
-    let world = World::<A>::new(&[]);
-    let mut jar = Jar::new();
-    world.sign_up(&mut jar).await;
-    let session = jar.iter().find(|(name, _)| name.ends_with(".session"));
-    let session = session.map(|(name, value)| format!("{name}={value}"));
-    let request = read_session().header("cookie", "theme=dark");
-    let request = request.header("cookie", session.unwrap());
-    world.check(request, &SIGN_UP.read(&[])).await;
 }
 
 /// The axum adapter gives this request to the route `/v1/devices`. The other adapters give 404.
@@ -916,7 +916,6 @@ mod tests {
         assert_eq!(
             WAITING,
             [
-                "qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies",
                 "qa_4_adp_1_a_double_slash_after_the_mount_point_is_not_a_route",
                 "qa_4_adp_1_a_mount_point_with_an_escape_goes_to_the_application",
                 "qa_4_adp_1_the_checks_of_the_request_come_before_the_read_of_a_large_body",
