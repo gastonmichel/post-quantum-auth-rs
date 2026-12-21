@@ -9,7 +9,10 @@
 //! give equal replies. The scenarios examine what an adapter can change: the path, the headers,
 //! the body and the client address. They do not test the features again.
 //!
-//! The comparison ignores these details of the host, because they have no effect on a client:
+//! The expected text of a flow has the exact identifiers and cookie values, because the fake clock
+//! and the fake entropy source set them. No expected value comes from a reply.
+//!
+//! The comparison ignores only these details of the host, because they have no effect on a client:
 //!
 //! - The sequence of two headers with different names, and the letter case of a name. HTTP gives
 //!   them no meaning. The sequence of the values of one name stays (RFC 9110, section 5.3).
@@ -502,62 +505,82 @@ const EXPIRY: &str = "2026-12-12T08:43:11.123456Z";
 /// The expiry of a session that starts, or that a request extends, 6 minutes later.
 const LATER_EXPIRY: &str = "2026-12-12T08:49:11.123456Z";
 
-/// The `Set-Cookie` header of a session, as [`World::browse`] gives it.
-const SESSION_COOKIE: (&str, &str) = (
-    "set-cookie",
-    "__Host-pqauth.session=<value>; Path=/; Max-Age=604800; Secure; HttpOnly; SameSite=Strict",
-);
+/// The value of the challenge cookie of the sign-up. See [`SignedIn`].
+const CHALLENGE: &str = "pqc_37KBhcwUKeRPno6fdVXh0C1ZuulLQQ7-5WOO-ebdEis";
 
-/// The user and the session of a reply. The identifiers come from the reply.
-#[derive(Debug, PartialEq, Eq)]
+/// The value of the device cookie. Each sign-in of the known device sets the same value again.
+const DEVICE: &str = "pqd_7dV4_bPHjdmd7FL8OQwhVGPsVMy1kjoR93wF_jv2i0g";
+
+/// The user of each flow. The identifier has the start time of the clock. See [`SignedIn`].
+const USER: &str = r#""user":{"id":"01a2455f-1d93-72e5-bf08-bc17ca1f0f7e","email":"ada@example.com","email_verified":true,"name":"Ada"}"#;
+
+/// A session of a flow.
+///
+/// The values of the scenarios are constants, because the fake clock and the seed of the fake
+/// entropy source set them. An expected value never comes from a reply. If the service reads its
+/// entropy in a different sequence, all the adapters fail with the same new values. Then write the
+/// new values here. If only one adapter fails, that adapter is incorrect.
 struct SignedIn {
-    user: String,
-    session: String,
+    /// The identifier.
+    session: &'static str,
+    /// The value of the cookie.
+    token: &'static str,
+    expires_at: &'static str,
+}
+
+/// The session that the link of the sign-up message starts.
+const SIGN_UP: SignedIn = SignedIn {
+    session: "01a2455f-1d93-7906-853b-cdf058c7fe97",
+    token: "pqs_Yt-ZIOWlAiEvOBlDZVcOAmCin4IIsBkp74iYlPv8Xxs",
+    expires_at: EXPIRY,
+};
+
+/// The session of the first sign-in with the password.
+const SIGN_IN: SignedIn = SignedIn {
+    session: "01a24564-9bd3-70b5-8764-67e94415a06e",
+    token: "pqs_vdT2cXA8MHNiRP8YHFYtMQm3SDVzzmj-ToLnuAZe980",
+    expires_at: LATER_EXPIRY,
+};
+
+/// The session of the second sign-in with the password.
+const NEXT_SIGN_IN: SignedIn = SignedIn {
+    session: "01a24564-9bd3-7c15-a364-f842fe3f945a",
+    token: "pqs_cxsgEJqIJtYxfr04Jjcj6ryrEGw0eWnfRGDHP088KL4",
+    expires_at: LATER_EXPIRY,
+};
+
+/// Makes a `Set-Cookie` header value. A cookie with no value has the maximum age 0.
+fn cookie(name: &str, value: &str, max_age: u32) -> String {
+    format!(
+        "__Host-pqauth.{name}={value}; Path=/; Max-Age={max_age}; Secure; HttpOnly; SameSite=Strict"
+    )
 }
 
 impl SignedIn {
-    /// Examines the reply of an operation that signs in with `method`, and gives its identifiers.
-    fn of(found: &Reply, method: &str, expiry: &str) -> Self {
-        let body: Json = serde_json::from_str(&found.body).unwrap();
-        let id = |name: &str| body[name]["id"].as_str().unwrap().to_owned();
-        let signed_in = Self {
-            user: id("user"),
-            session: id("session"),
-        };
-        let expected = format!(
-            r#"{{"status":"complete",{},"session":{{"id":"{}","expires_at":"{expiry}","methods":["{method}"],"assurance":1}}}}"#,
-            signed_in.user(),
-            signed_in.session,
-        );
-        let cookies = [
-            SESSION_COOKIE,
-            (
-                "set-cookie",
-                "__Host-pqauth.challenge=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict",
-            ),
-            (
-                "set-cookie",
-                "__Host-pqauth.device=<value>; Path=/; Max-Age=7776000; Secure; HttpOnly; SameSite=Strict",
-            ),
-        ];
-        assert_eq!(found, &reply(200, "application/json", &cookies, &expected));
-        signed_in
+    /// The `Set-Cookie` header value of the session.
+    fn cookie(&self) -> String {
+        cookie("session", self.token, 604_800)
     }
 
-    /// The member of the user in the body of a reply.
-    fn user(&self) -> String {
-        format!(
-            r#""user":{{"id":"{}","email":"ada@example.com","email_verified":true,"name":"Ada"}}"#,
-            self.user
-        )
+    /// The expected reply of an operation that signs in with `method`.
+    fn complete(&self, method: &str) -> Reply {
+        let body = format!(
+            r#"{{"status":"complete",{USER},"session":{{"id":"{}","expires_at":"{}","methods":["{method}"],"assurance":1}}}}"#,
+            self.session, self.expires_at,
+        );
+        let cookies = [
+            ("set-cookie", &*self.cookie()),
+            ("set-cookie", &cookie("challenge", "", 0)),
+            ("set-cookie", &cookie("device", DEVICE, 7_776_000)),
+        ];
+        reply(200, "application/json", &cookies, &body)
     }
 
     /// The expected reply of the route that reads the session.
-    fn read(&self, expiry: &str, cookies: &[(&str, &str)]) -> Reply {
+    fn read(&self, cookies: &[(&str, &str)]) -> Reply {
         let body = format!(
-            r#"{{"session":{{"id":"{}","expires_at":"{expiry}","assurance":1}},{}}}"#,
-            self.session,
-            self.user()
+            r#"{{"session":{{"id":"{}","expires_at":"{}","assurance":1}},{USER}}}"#,
+            self.session, self.expires_at,
         );
         reply(200, "application/json", cookies, &body)
     }
@@ -570,10 +593,10 @@ fn read_session() -> Request {
 
 /// The expected reply of the sign-out. It has no body and no media type.
 fn signed_out() -> Reply {
-    let cookie = "__Host-pqauth.session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict";
+    let cookie = cookie("session", "", 0);
     let headers = [
         ("cache-control", "no-store"),
-        ("set-cookie", cookie),
+        ("set-cookie", &*cookie),
         ("x-request-id", "req_1"),
     ];
     Reply::new(204, headers, b"")
@@ -581,39 +604,34 @@ fn signed_out() -> Reply {
 
 impl<A: Adapter> World<A> {
     /// Sends `request` with the cookies of `jar`. Then it puts the cookies of the reply in the jar.
-    /// The text of each new secret value in the reply becomes `<value>`.
     async fn browse(&self, jar: &mut Jar, request: Request) -> Reply {
         let mut request = request.header("origin", fixtures::BASE_URL);
         if !jar.is_empty() {
             let pairs = jar.iter().map(|(name, value)| format!("{name}={value}"));
             request = request.header("cookie", pairs.collect::<Vec<_>>().join("; "));
         }
-        let mut reply = self.adapter.send(request).await;
-        for (_, cookie) in reply
-            .headers
-            .iter_mut()
-            .filter(|(name, _)| name == "set-cookie")
-        {
-            let (pair, attributes) = cookie.split_once(';').unwrap();
+        let reply = self.adapter.send(request).await;
+        let headers = reply.headers.iter();
+        for (_, cookie) in headers.filter(|(name, _)| name == "set-cookie") {
+            let (pair, _) = cookie.split_once(';').unwrap();
             let (name, value) = pair.split_once('=').unwrap();
             jar.retain(|(known, _)| known != name);
             if !value.is_empty() {
                 jar.push((name.to_owned(), value.to_owned()));
-                *cookie = format!("{name}=<value>;{attributes}");
             }
         }
         reply
     }
 
     /// Signs up a user in the browser of `jar`. The link of the message then signs the user in.
-    async fn sign_up(&self, jar: &mut Jar) -> SignedIn {
+    async fn sign_up(&self, jar: &mut Jar) {
         let body = json!({"email": "ada@example.com", "name": "Ada"});
         let request = Request::new("POST", "/auth/v1/sign-up/password").json(body.to_string());
-        let cookie = "__Host-pqauth.challenge=<value>; Path=/; Max-Age=3600; Secure; HttpOnly; SameSite=Strict";
+        let cookie = cookie("challenge", CHALLENGE, 3600);
         let expected = reply(
             202,
             "application/json",
-            &[("set-cookie", cookie)],
+            &[("set-cookie", &cookie)],
             r#"{"status":"verification_required"}"#,
         );
         assert_eq!(self.browse(jar, request).await, expected);
@@ -625,7 +643,8 @@ impl<A: Adapter> World<A> {
         let token = message.link.split(['=', '#', '/']).next_back().unwrap();
         let body = json!({"token": token, "password": PASSWORD});
         let request = Request::new("POST", "/auth/v1/email/verify").json(body.to_string());
-        SignedIn::of(&self.browse(jar, request).await, "email_link", EXPIRY)
+        let found = self.browse(jar, request).await;
+        assert_eq!(found, SIGN_UP.complete("email_link"));
     }
 }
 
@@ -635,19 +654,19 @@ pub async fn qa_4_adp_1_the_session_cookie_gives_the_session_and_an_extended_ses
 >() {
     let world = World::<A>::new(&[]);
     let mut jar = Jar::new();
-    let signed_in = world.sign_up(&mut jar).await;
+    world.sign_up(&mut jar).await;
     let found = world.browse(&mut jar, read_session()).await;
-    assert_eq!(found, signed_in.read(EXPIRY, &[]));
-    let first = jar.clone();
+    assert_eq!(found, SIGN_UP.read(&[]));
     // The touch interval is 5 minutes: after 6 minutes, a request extends the session (SES-2).
     world.ports.clock.advance(Duration::from_mins(6));
     let found = world.browse(&mut jar, read_session()).await;
-    assert_eq!(found, signed_in.read(LATER_EXPIRY, &[SESSION_COOKIE]));
     // The value of the cookie is the same value.
-    jar.sort();
-    let mut sorted = first;
-    sorted.sort();
-    assert_eq!(jar, sorted);
+    let extended = SignedIn {
+        expires_at: LATER_EXPIRY,
+        ..SIGN_UP
+    };
+    let cookies = [("set-cookie", &*extended.cookie())];
+    assert_eq!(found, extended.read(&cookies));
 }
 
 /// The sign-out gives `204 No Content` and removes the cookie of the session.
@@ -659,27 +678,28 @@ pub async fn qa_4_adp_1_a_response_with_no_content_has_no_body_and_no_media_type
     assert_eq!(world.browse(&mut jar, sign_out).await, signed_out());
 }
 
-/// One browser signs up, reads the session, signs out and signs in with the same fake ports.
+/// One browser signs up, reads the session and signs out. Then it signs in two times with the same
+/// fake ports. Each sign-in sends the device cookie of the reply before it.
 pub async fn qa_4_adp_1_the_flow_from_sign_up_to_sign_out_and_sign_in<A: Adapter>() {
     let world = World::<A>::new(&[]);
     let mut jar = Jar::new();
-    let first = world.sign_up(&mut jar).await;
+    world.sign_up(&mut jar).await;
     let found = world.browse(&mut jar, read_session()).await;
-    assert_eq!(found, first.read(EXPIRY, &[]));
-    let sign_out = Request::new("DELETE", "/auth/v1/session");
-    assert_eq!(world.browse(&mut jar, sign_out).await, signed_out());
-    let none = reply(200, "application/json", &[], r#"{"session":null}"#);
-    assert_eq!(world.browse(&mut jar, read_session()).await, none);
+    assert_eq!(found, SIGN_UP.read(&[]));
     world.ports.clock.advance(Duration::from_mins(6));
-    let body = json!({"email": "ada@example.com", "password": PASSWORD});
-    let sign_in = Request::new("POST", "/auth/v1/sign-in/password").json(body.to_string());
-    // The jar has the cookie of the known device. Thus the password is sufficient (SES-10).
-    let found = world.browse(&mut jar, sign_in).await;
-    let second = SignedIn::of(&found, "password", LATER_EXPIRY);
-    assert_eq!(second.user, first.user);
-    assert_ne!(second.session, first.session);
-    let found = world.browse(&mut jar, read_session()).await;
-    assert_eq!(found, second.read(LATER_EXPIRY, &[]));
+    for session in [SIGN_IN, NEXT_SIGN_IN] {
+        let sign_out = Request::new("DELETE", "/auth/v1/session");
+        assert_eq!(world.browse(&mut jar, sign_out).await, signed_out());
+        let none = reply(200, "application/json", &[], r#"{"session":null}"#);
+        assert_eq!(world.browse(&mut jar, read_session()).await, none);
+        let body = json!({"email": "ada@example.com", "password": PASSWORD});
+        let sign_in = Request::new("POST", "/auth/v1/sign-in/password").json(body.to_string());
+        // The jar has the cookie of the known device. Thus the password is sufficient (SES-10).
+        let found = world.browse(&mut jar, sign_in).await;
+        assert_eq!(found, session.complete("password"));
+        let found = world.browse(&mut jar, read_session()).await;
+        assert_eq!(found, session.read(&[]));
+    }
 }
 
 /// A request that reads the client address, with the address of the host and of the application.
@@ -772,12 +792,12 @@ fn not_a_trusted_origin() -> Reply {
 pub async fn qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies<A: Adapter>() {
     let world = World::<A>::new(&[]);
     let mut jar = Jar::new();
-    let signed_in = world.sign_up(&mut jar).await;
+    world.sign_up(&mut jar).await;
     let session = jar.iter().find(|(name, _)| name.ends_with(".session"));
     let session = session.map(|(name, value)| format!("{name}={value}"));
     let request = read_session().header("cookie", "theme=dark");
     let request = request.header("cookie", session.unwrap());
-    world.check(request, &signed_in.read(EXPIRY, &[])).await;
+    world.check(request, &SIGN_UP.read(&[])).await;
 }
 
 /// The axum adapter gives this request to the route `/v1/devices`. The other adapters give 404.
