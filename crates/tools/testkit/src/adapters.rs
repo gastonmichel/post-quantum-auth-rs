@@ -65,6 +65,7 @@ pub const SCENARIOS: &[&str] = &[
     "qa_4_adp_8_the_address_of_the_application_applies_only_with_no_address_of_the_host",
     "qa_4_adp_8_with_no_address_the_reply_is_validation_failed",
     "qa_4_adp_8_a_proxy_header_with_more_than_one_value_applies_only_for_a_trusted_proxy",
+    "qa_4_adp_1_two_fields_with_one_name_are_one_list",
     "qa_4_adp_1_the_flow_from_sign_up_to_sign_out_and_sign_in",
 ];
 
@@ -74,7 +75,6 @@ pub const SCENARIOS: &[&str] = &[
 pub const WAITING: &[&str] = &[
     "qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies",
     "qa_4_adp_1_a_path_with_dot_segments_is_not_a_route",
-    "qa_4_adp_1_two_fields_with_one_name_are_one_list",
     "qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request",
 ];
 
@@ -816,12 +816,33 @@ pub async fn qa_4_adp_8_a_proxy_header_with_more_than_one_value_applies_only_for
     world.check(request, &no_address()).await;
 }
 
-// The scenarios of `WAITING`.
-
 fn not_a_trusted_origin() -> Reply {
     let title = "The origin of the request is not trusted.";
     problem(403, "origin_not_allowed", title, "")
 }
+
+/// If a request has two fields of a header that has one value, the service uses the two fields,
+/// joined with a comma (ADP-1). The Workers runtime joins them before the service gets the request.
+pub async fn qa_4_adp_1_two_fields_with_one_name_are_one_list<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    let two = |name, first: &str, second: &str| {
+        let request = Request::new("POST", ECHO).header(name, first);
+        request.header(name, second)
+    };
+    let request = two("origin", fixtures::BASE_URL, "https://evil.example").json("{}");
+    world.check(request, &not_a_trusted_origin()).await;
+    let request = two("sec-fetch-site", "same-origin", "cross-site").json("{}");
+    world.check(request, &not_a_trusted_origin()).await;
+    let mut request = two("content-type", "application/json", "text/plain");
+    request.body = b"{}".to_vec();
+    let expected = not_well_formed(415, "The media type of the body is not permitted.");
+    world.check(request, &expected).await;
+    let request = two("user-agent", "first", "second").json("{}");
+    let expected = echo(&json!({}), CLIENT, Some("first, second"));
+    world.check(request, &expected).await;
+}
+
+// The scenarios of `WAITING`.
 
 /// The Workers runtime joins the two values with a comma. The Workers adapter gives the reply 400
 /// `malformed_request`. The axum adapter and the actix-web adapter give the session.
@@ -847,27 +868,6 @@ pub async fn qa_4_adp_1_a_path_with_dot_segments_is_not_a_route<A: Adapter>() {
     ] {
         world.check(Request::new("GET", path), &not_found()).await;
     }
-}
-
-/// The Workers runtime joins the values of two fields with a comma (RFC 9110, section 5.3). The
-/// service then refuses the value. With the other adapters, the service reads only the first field.
-pub async fn qa_4_adp_1_two_fields_with_one_name_are_one_list<A: Adapter>() {
-    let world = World::<A>::new(&[]);
-    let two = |name, first: &str, second: &str| {
-        let request = Request::new("POST", ECHO).header(name, first);
-        request.header(name, second)
-    };
-    let request = two("origin", fixtures::BASE_URL, "https://evil.example").json("{}");
-    world.check(request, &not_a_trusted_origin()).await;
-    let request = two("sec-fetch-site", "same-origin", "cross-site").json("{}");
-    world.check(request, &not_a_trusted_origin()).await;
-    let mut request = two("content-type", "application/json", "text/plain");
-    request.body = b"{}".to_vec();
-    let expected = not_well_formed(415, "The media type of the body is not permitted.");
-    world.check(request, &expected).await;
-    let request = two("user-agent", "first", "second").json("{}");
-    let expected = echo(&json!({}), CLIENT, Some("first, second"));
-    world.check(request, &expected).await;
 }
 
 /// The `worker` crate refuses to convert a request with such a value, before the Workers adapter
@@ -919,7 +919,6 @@ mod tests {
             [
                 "qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies",
                 "qa_4_adp_1_a_path_with_dot_segments_is_not_a_route",
-                "qa_4_adp_1_two_fields_with_one_name_are_one_list",
                 "qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request",
             ]
         );

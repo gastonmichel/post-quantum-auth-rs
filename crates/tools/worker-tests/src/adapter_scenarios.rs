@@ -123,5 +123,6 @@ scenarios! {
     qa_4_adp_8_the_address_of_the_application_applies_only_with_no_address_of_the_host,
     qa_4_adp_8_with_no_address_the_reply_is_validation_failed,
     qa_4_adp_8_a_proxy_header_with_more_than_one_value_applies_only_for_a_trusted_proxy,
+    qa_4_adp_1_two_fields_with_one_name_are_one_list,
     qa_4_adp_1_the_flow_from_sign_up_to_sign_out_and_sign_in,
 }
