@@ -124,6 +124,7 @@ pub const SQL_FILES: &[(&str, &str)] = files![
     "kernel/user_email_links_expire.sql",
     "kernel/user_email_set.sql",
     "kernel/user_find.sql",
+    "kernel/user_profile_changes.sql",
     "kernel/user_profile_find.sql",
     "kernel/user_profile_update.sql",
     "kernel/user_purge.sql",

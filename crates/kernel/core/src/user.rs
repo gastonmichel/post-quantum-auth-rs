@@ -75,6 +75,10 @@ pub struct ProfileChange {
     pub fields: Vec<&'static str>,
 }
 
+/// The result of `change_user_profile_committed` (STO-3): the user after the batch, if its row is
+/// readable, and the names of the changed fields.
+pub type ProfileChanged = (Option<UserProfile>, Vec<&'static str>);
+
 /// The count of rows in one table that a purge removes (STO-19).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableRows {
@@ -194,6 +198,28 @@ pub trait UserStore: MaybeSend + MaybeSync {
         update: ProfileUpdate<'a>,
         at: Timestamp,
     ) -> BoxFuture<'a, Result<Option<ProfileChange>, StoreError>>;
+
+    /// Does the batch of [`change_user_profile`], and gives the result of the commit also if a row
+    /// is not readable (STO-3). The names of the changed fields are then also known.
+    ///
+    /// An error means that the store did not confirm a commit. [`Committed`] gives the full rule.
+    ///
+    /// The default is correct for a store that reads the rows before its commit. A store that
+    /// reads the rows after its commit must implement this function.
+    ///
+    /// [`change_user_profile`]: Self::change_user_profile
+    fn change_user_profile_committed<'a>(
+        &'a self,
+        id: UserId,
+        update: ProfileUpdate<'a>,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<Committed<Option<ProfileChanged>>, StoreError>> {
+        Box::pin(async move {
+            let change = self.change_user_profile(id, update, at).await?;
+            let change = change.map(|change| (Some(change.profile), change.fields));
+            Ok(Committed::readable(change))
+        })
+    }
 
     /// Does the batch of [`change_user_profile`], and gives only the new data of the user.
     ///

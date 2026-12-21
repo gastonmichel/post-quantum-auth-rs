@@ -18,6 +18,7 @@ use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::mail::OutboundEmail;
 use pqauth_core::operation::{Operation as _, OperationId};
 use pqauth_core::ports::{BoxFuture, Clock as _, Entropy, EntropyError};
+use pqauth_core::profile::{Change as Field, ChangeUserInput, change_user};
 use pqauth_core::route::Route;
 use pqauth_core::session::{
     AuthMethod, MethodRecord, Session, SessionRows, SessionStore as _, Strength,
@@ -1337,5 +1338,43 @@ fn sto_3_tfa_4_a_removal_of_factors_with_a_corrupt_status_records_the_event_and_
                 world.assert_no_factor().await;
             });
         }
+    }
+}
+
+/// API-9, PLT-2: the batch writes the profile also when the stored image is not readable. Then the
+/// server records the change before it gives the error of the row.
+#[test]
+fn sto_3_plt_2_a_change_of_the_profile_with_a_corrupt_image_records_the_change() {
+    let set = |value: &str| Field::Set(value.to_owned());
+    // The input, the changed fields, and the name after the change.
+    for (name, image_url, fields, after) in [
+        (set("Grace"), Field::Keep, vec!["name"], "Grace"),
+        (
+            Field::Keep,
+            set("https://example.com/a.png"),
+            vec!["image_url"],
+            "Ada",
+        ),
+        (set("Ada"), Field::Keep, vec![], "Ada"),
+    ] {
+        given(|world| async move {
+            sqlx::query(include_str!("../sql/user_image_bytes.sql"))
+                .bind(vec![0xFF_u8])
+                .bind(world.user.id.to_string())
+                .execute(&world.pool)
+                .await
+                .unwrap();
+            let input = ChangeUserInput { name, image_url };
+            let result = change_user(&world.cx().await, input).await;
+            assert_invalid_row(result.map(|_| ()));
+            let audit = if fields.is_empty() {
+                vec![]
+            } else {
+                vec![EventKind::UserChanged(UserChange { fields })]
+            };
+            assert_eq!(world.audit(), audit);
+            let found = world.store.find_user(world.user.id).await.unwrap();
+            assert_eq!(found.unwrap().name.as_deref(), Some(after));
+        });
     }
 }

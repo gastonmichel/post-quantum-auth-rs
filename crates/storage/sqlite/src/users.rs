@@ -4,7 +4,9 @@
 //! that runs lists.
 
 use pqauth_core::store::{Committed, StoreError};
-use pqauth_core::user::{EmailReplaced, ProfileChange, ProfileUpdate, User, UserProfile};
+use pqauth_core::user::{
+    EmailReplaced, ProfileChange, ProfileChanged, ProfileUpdate, User, UserProfile,
+};
 use pqauth_store_sql::rules::normalized_email;
 use pqauth_types::{Email, Timestamp, UserId};
 
@@ -29,6 +31,7 @@ row! { ProfileRow {
     image_url: Option<String>,
 } }
 row! { pub(crate) EmailRow { email: Option<String> } }
+row! { FieldsRow { name: i64, image_url: i64 } }
 
 impl ProfileRow {
     fn profile(self) -> Result<UserProfile, StoreError> {
@@ -80,13 +83,37 @@ pub async fn change_user_profile(
     update: ProfileUpdate<'_>,
     at: Timestamp,
 ) -> Result<Option<ProfileChange>, StoreError> {
+    let changed = change_user_profile_committed(store, user, update, at);
+    let Some((profile, fields)) = changed.await?.into_result()? else {
+        return Ok(None);
+    };
+    let profile = profile.ok_or(StoreError::InvalidRow)?;
+    Ok(Some(ProfileChange { profile, fields }))
+}
+
+pub async fn change_user_profile_committed(
+    store: &impl ListStore,
+    user: UserId,
+    update: ProfileUpdate<'_>,
+    at: Timestamp,
+) -> Result<Committed<Option<ProfileChanged>>, StoreError> {
     // Read the row, then write the given values if one of them is different (API-9, PLT-2). The
-    // condition is in the SQL. No other write is between the two statements. Thus the read gives
-    // the row that the update compared, and the names of the changed fields come from it.
+    // condition is in the SQL. No other write is between the statements. Thus the reads give the
+    // row that the update compared, and the first read gives the names of the changed fields.
     let (name, image) = (update.name.flatten(), update.image_url.flatten());
     let has_name = i64::from(update.name.is_some());
     let has_image = i64::from(update.image_url.is_some());
     let mut list = List::default();
+    // STO-3: the changed fields are integers. Thus they are readable also when a stored text is
+    // not readable, and the caller can record the change.
+    let fields = list.read(statement!(
+        "sql/kernel/user_profile_changes.sql" => FieldsRow,
+        has_name,
+        name,
+        has_image,
+        image,
+        text(user),
+    ));
     let current = list.read(read_profile(user));
     let changed = list.read(statement!(
         "sql/kernel/user_profile_update.sql" => ProfileRow,
@@ -101,17 +128,16 @@ pub async fn change_user_profile(
         has_image,
         image,
     ));
-    list.run(store, |mut results| {
-        let Some(current) = results.first(&current)? else {
-            return Ok(None);
-        };
-        let current = current.profile()?;
-        let fields = update.changes_of(&current).fields();
-        let profile = match results.first(&changed)? {
-            Some(row) => row.profile()?,
-            None => current,
-        };
-        Ok(Some(ProfileChange { profile, fields }))
+    list.run_committed(store, |results| {
+        let found = results.readable(&fields).pop()?;
+        let fields = [("name", found.name), ("image_url", found.image_url)];
+        let fields = fields.into_iter().filter(|(_, changed)| *changed != 0);
+        let fields = fields.map(|(field, _)| field).collect();
+        let current = results.readable(&current).pop();
+        let changed = results.readable(&changed).pop();
+        let profile = changed.or(current).map(ProfileRow::profile);
+        let profile = profile.and_then(|profile| results.keep(profile));
+        Some((profile, fields))
     })
     .await
 }
@@ -302,8 +328,9 @@ macro_rules! user_store {
         const _: () = {
             use $crate::users as lists;
             use $crate::users::reexport::{
-                BoxFuture, Committed, Email, EmailReplaced, ProfileChange, ProfileUpdate,
-                StoreError, TableRows, Timestamp, User, UserId, UserProfile, UserStore,
+                BoxFuture, Committed, Email, EmailReplaced, ProfileChange, ProfileChanged,
+                ProfileUpdate, StoreError, TableRows, Timestamp, User, UserId, UserProfile,
+                UserStore,
             };
 
             impl UserStore for $store {
@@ -328,6 +355,15 @@ macro_rules! user_store {
                     at: Timestamp,
                 ) -> BoxFuture<'a, Result<Option<ProfileChange>, StoreError>> {
                     Box::pin(lists::change_user_profile(self, user, update, at))
+                }
+
+                fn change_user_profile_committed<'a>(
+                    &'a self,
+                    user: UserId,
+                    update: ProfileUpdate<'a>,
+                    at: Timestamp,
+                ) -> BoxFuture<'a, Result<Committed<Option<ProfileChanged>>, StoreError>> {
+                    Box::pin(lists::change_user_profile_committed(self, user, update, at))
                 }
 
                 fn create_user<'a>(
@@ -389,7 +425,8 @@ pub mod reexport {
     pub use pqauth_core::ports::BoxFuture;
     pub use pqauth_core::store::{Committed, StoreError};
     pub use pqauth_core::user::{
-        EmailReplaced, ProfileChange, ProfileUpdate, TableRows, User, UserProfile, UserStore,
+        EmailReplaced, ProfileChange, ProfileChanged, ProfileUpdate, TableRows, User, UserProfile,
+        UserStore,
     };
     pub use pqauth_types::{Email, Timestamp, UserId};
 }

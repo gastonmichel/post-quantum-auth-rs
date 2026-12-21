@@ -149,13 +149,15 @@ fn sto_1_the_store_crate_has_no_tls_feature_and_no_runtime_feature_of_its_own() 
 
 /// The SQLite files that are not a Postgres file. SQLite cannot write two tables in
 /// one statement. Thus a batch of STO-2 runs these files in one transaction. A list gives no
-/// count of changed rows, thus `changes_count.sql` reads it (STO-3).
-const SQLITE_ONLY: [&str; 5] = [
+/// count of changed rows, thus `changes_count.sql` reads it (STO-3). SQLite reads the rows after
+/// its commit, thus `user_profile_changes.sql` gives the changed fields as integers (STO-3).
+const SQLITE_ONLY: [&str; 6] = [
     "kernel/changes_count.sql",
     "kernel/principal_create.sql",
     "kernel/session_method_create.sql",
     "kernel/session_method_upsert.sql",
     "kernel/transaction_begin.sql",
+    "kernel/user_profile_changes.sql",
 ];
 
 /// The Postgres files that are not a SQLite file. SQLite has one writer, and a batch takes
