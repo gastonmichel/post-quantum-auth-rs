@@ -51,6 +51,7 @@ pub const SCENARIOS: &[&str] = &[
     "qa_4_adp_1_a_route_below_the_mount_point_gets_the_raw_path_and_the_raw_query",
     "qa_4_adp_1_a_path_outside_the_mount_point_goes_to_the_application",
     "qa_4_adp_1_a_path_that_is_not_a_route_gives_the_problem_not_found",
+    "qa_4_adp_1_a_double_slash_after_the_mount_point_is_not_a_route",
     "qa_4_adp_1_a_method_that_the_route_does_not_have_gives_405_with_allow",
     "qa_4_adp_1_a_head_request_gives_the_status_and_the_headers",
     "qa_4_adp_1_a_json_body_arrives_with_no_change",
@@ -70,7 +71,6 @@ pub const SCENARIOS: &[&str] = &[
 /// list has the reply that we recommend.
 pub const WAITING: &[&str] = &[
     "qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies",
-    "qa_4_adp_1_a_double_slash_after_the_mount_point_is_not_a_route",
     "qa_4_adp_1_a_mount_point_with_an_escape_goes_to_the_application",
     "qa_4_adp_1_a_path_with_dot_segments_is_not_a_route",
     "qa_4_adp_1_the_checks_of_the_request_come_before_the_read_of_a_large_body",
@@ -415,6 +415,13 @@ pub async fn qa_4_adp_1_a_path_that_is_not_a_route_gives_the_problem_not_found<A
     ] {
         world.check(Request::new("GET", path), &not_found()).await;
     }
+}
+
+/// The empty segment stays in the path. The service compares the raw path.
+pub async fn qa_4_adp_1_a_double_slash_after_the_mount_point_is_not_a_route<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    let request = Request::new("GET", "/auth//v1/devices");
+    world.check(request, &not_found()).await;
 }
 
 /// The reply to a method that the route does not have (API-3).
@@ -800,13 +807,6 @@ pub async fn qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies<A: Adapter>() 
     world.check(request, &SIGN_UP.read(&[])).await;
 }
 
-/// The axum adapter gives this request to the route `/v1/devices`. The other adapters give 404.
-pub async fn qa_4_adp_1_a_double_slash_after_the_mount_point_is_not_a_route<A: Adapter>() {
-    let world = World::<A>::new(&[]);
-    let request = Request::new("GET", "/auth//v1/devices");
-    world.check(request, &not_found()).await;
-}
-
 /// The scope of actix-web matches a path with decoded escapes. Thus the actix-web adapter gives the
 /// problem `not_found`. With the other adapters, the application gets the request.
 pub async fn qa_4_adp_1_a_mount_point_with_an_escape_goes_to_the_application<A: Adapter>() {
@@ -920,7 +920,6 @@ mod tests {
             WAITING,
             [
                 "qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies",
-                "qa_4_adp_1_a_double_slash_after_the_mount_point_is_not_a_route",
                 "qa_4_adp_1_a_mount_point_with_an_escape_goes_to_the_application",
                 "qa_4_adp_1_a_path_with_dot_segments_is_not_a_route",
                 "qa_4_adp_1_the_checks_of_the_request_come_before_the_read_of_a_large_body",

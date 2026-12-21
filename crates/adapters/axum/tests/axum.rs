@@ -171,6 +171,63 @@ fn adp_3_the_service_helper_mounts_the_routes_under_the_nest_path() {
     assert_eq!(mounted, route(&world, "/v1/devices"));
 }
 
+#[test]
+fn adp_1_adp_3_an_empty_segment_after_the_nest_path_is_not_a_route() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/no-such-route");
+    assert_eq!(code(&expected.2), "not_found");
+    let service = || pqauth_axum::service(world.service.clone());
+    let one = Router::new().nest_service("/auth", service());
+    let slash = Router::new().nest_service("/auth/", service());
+    let captured = Router::new().nest_service("/{tenant}/auth", service());
+    let nested = Router::new().nest("/api", one.clone());
+    let nested_service = Router::new().nest_service("/api", one.clone());
+    for (router, path) in [
+        // Immediately after the mount point.
+        (&one, "/auth//v1/devices"),
+        (&one, "/auth///v1/devices"),
+        (&one, "/auth//v1/devices?a=1"),
+        (&one, "https://app.example/auth//v1/devices"),
+        (&slash, "/auth//v1/devices"),
+        (&captured, "/one/auth//v1/devices"),
+        (&nested, "/api/auth//v1/devices"),
+        (&nested_service, "/api/auth//v1/devices"),
+        (&nested_service, "/api//auth/v1/devices"),
+        // Later in the path.
+        (&one, "/auth/v1//devices"),
+        // At the end of the path.
+        (&one, "/auth/v1/devices//"),
+        (&one, "/auth//"),
+    ] {
+        assert_eq!(bytes(send(router, request(path))), expected, "{path}");
+    }
+}
+
+#[test]
+fn adp_1_adp_3_a_path_with_no_empty_segment_reaches_its_route() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/v1/devices");
+    assert_eq!(code(&expected.2), "unauthenticated");
+    let service = || pqauth_axum::service(world.service.clone());
+    let one = Router::new().nest_service("/auth", service());
+    let slash = Router::new().nest_service("/auth/", service());
+    let captured = Router::new().nest_service("/{tenant}/auth", service());
+    let nested = Router::new().nest("/api", one.clone());
+    let nested_service = Router::new().nest_service("/api", one.clone());
+    for (router, path) in [
+        (&one, "/auth/v1/devices"),
+        // The rule is for the path only.
+        (&one, "/auth/v1/devices?next=//v1/devices"),
+        (&one, "https://app.example/auth/v1/devices"),
+        (&slash, "/auth/v1/devices"),
+        (&captured, "/one/auth/v1/devices"),
+        (&nested, "/api/auth/v1/devices"),
+        (&nested_service, "/api/auth/v1/devices"),
+    ] {
+        assert_eq!(bytes(send(router, request(path))), expected, "{path}");
+    }
+}
+
 fn app(world: &World) -> Router {
     async fn session(session: pqauth_axum::Session) -> String {
         session.0.user.id.to_string()
