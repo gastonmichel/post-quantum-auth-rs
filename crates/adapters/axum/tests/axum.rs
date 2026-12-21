@@ -228,6 +228,76 @@ fn adp_1_adp_3_a_path_with_no_empty_segment_reaches_its_route() {
     }
 }
 
+/// Gives each layout of a mount point with the path parameter `{tenant}`, and the end of its path.
+fn captured_layouts(world: &World) -> [(&'static str, Router); 4] {
+    let service = || pqauth_axum::service(world.service.clone());
+    let one = || Router::new().nest_service("/auth", service());
+    [
+        (
+            "/auth",
+            Router::new().nest_service("/{tenant}/auth", service()),
+        ),
+        ("/auth", Router::new().nest("/{tenant}", one())),
+        ("/auth", Router::new().nest_service("/{tenant}", one())),
+        (
+            "/api/auth",
+            Router::new().nest("/{tenant}", Router::new().nest("/api", one())),
+        ),
+    ]
+}
+
+#[test]
+fn adp_1_adp_3_an_escape_or_a_dot_segment_in_a_parameter_of_the_mount_point_is_not_a_route() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/no-such-route");
+    assert_eq!(code(&expected.2), "not_found");
+    let mut reached = Vec::new();
+    for (layout, (end, router)) in captured_layouts(&world).iter().enumerate() {
+        for tenant in [
+            "a%2Fb", "a%2fb", "a%25b", "a%2Bb", "a%61b", "a%2eb", "%61", ".", "..", "%2e", "%2E",
+            "%2e%2e", "%2E%2E", ".%2e", "%2E.",
+        ] {
+            let path = format!("/{tenant}{end}/v1/devices");
+            let reply = bytes(send(router, request(&path)));
+            if reply != expected {
+                reached.push((layout, path, reply.0.as_u16(), code(&reply.2)));
+            }
+        }
+    }
+    assert!(reached.is_empty(), "{reached:#?}");
+}
+
+#[test]
+fn adp_1_adp_3_a_parameter_of_the_mount_point_with_no_escape_reaches_its_route() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/v1/devices");
+    assert_eq!(code(&expected.2), "unauthenticated");
+    for (end, router) in &captured_layouts(&world) {
+        // A dot in a longer segment is not a dot segment. The rule is for the path only.
+        for (tenant, query) in [
+            ("acme", ""),
+            ("a.b", ""),
+            ("...", ""),
+            ("acme", "?a=%2F/../"),
+        ] {
+            let path = format!("/{tenant}{end}/v1/devices{query}");
+            assert_eq!(bytes(send(router, request(&path))), expected, "{path}");
+        }
+    }
+}
+
+#[test]
+fn adp_1_adp_3_a_refused_path_that_is_also_a_route_pattern_reaches_no_route() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/no-such-route");
+    // The raw path has the pattern `/v1/challenges/{id}/verify`.
+    let raw = "/v1/challenges/a%2Fb/verify";
+    assert_ne!(route(&world, raw), expected);
+    let service = pqauth_axum::service(world.service.clone());
+    let router = Router::new().nest_service("/{one}/{two}/{three}", service);
+    assert_eq!(bytes(send(&router, request(raw))), expected);
+}
+
 fn app(world: &World) -> Router {
     async fn session(session: pqauth_axum::Session) -> String {
         session.0.user.id.to_string()

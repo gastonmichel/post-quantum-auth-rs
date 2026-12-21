@@ -796,6 +796,57 @@ fn adp_1_adp_4_an_escape_that_the_guard_cannot_find_does_not_reach_a_route() {
 }
 
 #[test]
+fn adp_1_adp_4_a_dot_segment_or_an_empty_segment_in_the_mount_point_does_not_reach_a_route() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/no-such-route");
+    assert_eq!(code(&expected.2), "not_found");
+    let auth = |path| pqauth_actix::scope(path, world.service.clone());
+    let nested = |outer, path| web::scope(outer).service(auth(path));
+    let mut reached = Vec::new();
+    for segment in [".", ".."] {
+        for (scope, prefix) in [
+            (auth("/{tenant}/auth"), format!("/{segment}/auth")),
+            (auth("/{tenant}"), format!("/{segment}")),
+            (nested("/{tenant}", "/auth"), format!("/{segment}/auth")),
+            (nested("/{tenant}", ""), format!("/{segment}")),
+            (
+                nested("/api", "/{tenant}/auth"),
+                format!("/api/{segment}/auth"),
+            ),
+            (auth("/{path:.+}/auth"), format!("/a/{segment}/b/auth")),
+            (auth("/{path:.+}/auth"), "/a//b/auth".to_owned()),
+            (auth("/auth/"), "/auth/".to_owned()),
+        ] {
+            let path = format!("{prefix}/v1/devices");
+            let reply = send!(mounted!(scope), request(&path));
+            if reply != expected {
+                reached.push((path, reply.0, String::from_utf8(reply.2).unwrap()));
+            }
+        }
+    }
+    assert!(reached.is_empty(), "{reached:#?}");
+}
+
+/// The guard finds the escape, or the service of the adapter refuses the path. No auth route answers.
+#[test]
+fn adp_1_adp_4_an_escaped_dot_segment_in_the_mount_point_does_not_reach_a_route() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/no-such-route");
+    let auth = |path| pqauth_actix::scope(path, world.service.clone());
+    let nested = |outer, path| web::scope(outer).service(auth(path));
+    for segment in ["%2e", "%2E", "%2e%2e", "%2E%2E", ".%2e", "%2E."] {
+        for scope in [auth("/{tenant}/auth"), nested("/{tenant}", "/auth")] {
+            let path = format!("/{segment}/auth/v1/devices");
+            let (status, _, body) = send!(mounted!(scope), request(&path));
+            assert_eq!((status, Vec::new(), body), application(), "{path}");
+        }
+        let path = format!("/{segment}/v1/devices");
+        let found = send!(mounted!(nested("/{tenant}", "")), request(&path));
+        assert_eq!(found, expected, "{path}");
+    }
+}
+
+#[test]
 fn adp_1_adp_4_a_mount_point_with_no_escape_reaches_its_route_in_each_layout() {
     let world = World::new(ClientAddressSource::Socket);
     let expected = route(&world, "/v1/devices");

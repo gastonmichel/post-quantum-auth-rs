@@ -89,7 +89,7 @@ use core::task::{Context, Poll};
 
 use axum::extract::{ConnectInfo, FromRef, FromRequestParts, OriginalUri};
 use axum::http::request::Parts;
-use axum::http::{Extensions, Request};
+use axum::http::{Extensions, Request, Uri};
 use axum::response::{IntoResponse, Response};
 use pqauth_core::contracts::Bearer;
 use pqauth_core::route::Requirement;
@@ -107,6 +107,11 @@ use pqauth_http::{AuthBody, AuthLayer, AuthService, OriginRefused, PeerAddress};
 ///
 /// A path with an empty segment after the mount point is not a route, for
 /// example `/auth//v1/devices` (ADP-1).
+///
+/// The mount point can have a path parameter, for example `/{tenant}/auth`. A
+/// request with an escape, a dot segment or an empty segment in the mount point
+/// gets `404`, for example `/a%2Fb/auth/v1/devices` (ADP-1). Thus do not use a
+/// mount point that has an escape.
 #[must_use]
 pub fn service(service: AuthService) -> RouteService {
     RouteService(service)
@@ -130,24 +135,26 @@ where
 
     fn call(&mut self, mut request: Request<B>) -> Self::Future {
         copy_peer(request.extensions_mut());
-        keep_empty_segment(&mut request);
+        refuse_mount_point(&mut request);
         self.0.call(request)
     }
 }
 
-/// Gives `request` its raw path again if axum removed an empty segment from the path (ADP-1).
+/// Gives `request` the path `/` if the prefix that axum removed is not a mount point (ADP-1).
 ///
+/// Such a prefix has an escape, a dot segment or an empty segment. For example,
 /// `nest_service` removes the prefix and also the slash after it. From
-/// `/auth//v1/devices` it makes `/v1/devices`, which is a route. The raw path
-/// is not a route, thus the service then gives the problem `not_found`.
-fn keep_empty_segment<B>(request: &mut Request<B>) {
+/// `/auth//v1/devices` it makes `/v1/devices`, which is a route. The path `/`
+/// is not a route, thus the service then gives the problem `not_found`. The raw
+/// path can be a route, for example below the mount point `/{one}/{two}/{three}`.
+fn refuse_mount_point<B>(request: &mut Request<B>) {
     let Some(OriginalUri(raw)) = request.extensions().get() else {
         return;
     };
     let removed = raw.path().strip_suffix(request.uri().path());
-    if removed.is_some_and(|prefix| prefix.ends_with('/') || prefix.contains("//")) {
-        let raw = raw.clone();
-        *request.uri_mut() = raw;
+    let refused = |segment: &str| segment.contains('%') || matches!(segment, "" | "." | "..");
+    if removed.is_some_and(|prefix| prefix.split('/').skip(1).any(refused)) {
+        *request.uri_mut() = Uri::default();
     }
 }
 
