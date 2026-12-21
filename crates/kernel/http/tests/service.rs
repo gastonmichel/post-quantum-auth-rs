@@ -15,6 +15,7 @@ use http::{HeaderValue, Method, Request};
 use pqauth_codec::origin::{Origin, TrustedOrigins};
 use pqauth_http::{AuthService, Buffered, ClientAddressSource, HttpConfigError, TrustedProxies};
 use pqauth_testkit::now_or_never;
+use serde_json::{Value, json};
 use world::{
     Browser, GOOD_CODE, TestFeature, World, json, plain, problem, set_cookie, sign_in_body, text,
 };
@@ -1003,6 +1004,63 @@ fn adp_1_api_4_two_authorization_fields_are_one_joined_value_and_give_no_credent
                 assert!(set_cookie(&response, SESSION).is_none());
             }
         }
+    }
+}
+
+/// Gives the user of the session for two fields, and then for one field with the joined value. The
+/// value is `null` if the request has no credential.
+fn users_of_two_and_joined(world: &World, browser: &Browser, fields: [&str; 2]) -> [Value; 2] {
+    let joined = fields.join(", ");
+    [&fields[..], &[&joined]].map(|values| {
+        let request = browser.request(Method::GET, "/v1/session", "");
+        // The browser origin has no permission for the bearer transport (API-4).
+        let request = with_fields(request, "origin", &[]);
+        let response = world.send(with_fields(request, "authorization", values));
+        assert_eq!(response.status(), 200, "{fields:?}: {}", text(&response));
+        json(&response)["user"]["id"].clone()
+    })
+}
+
+/// A field that does not start with the bearer scheme hides a bearer that follows it. Thus the
+/// request has no bearer, and only the cookie authenticates.
+fn only_the_cookie_authenticates(first: &str) {
+    let world = World::new();
+    let good = format!("Bearer {}", bearer_sign_in(&world));
+    let browser = world.signed_in(world.user(2));
+    let user = json!(world::fixtures_user(2));
+    let users = |browser: &Browser| users_of_two_and_joined(&world, browser, [first, &good]);
+    assert_eq!(users(&browser), [user.clone(), user]);
+    assert_eq!(users(&Browser::default()), [Value::Null, Value::Null]);
+}
+
+#[test]
+fn adp_1_api_4_after_a_basic_field_a_bearer_field_has_no_effect_and_the_cookie_authenticates() {
+    only_the_cookie_authenticates("Basic x");
+}
+
+#[test]
+fn adp_1_api_4_after_an_empty_field_a_bearer_field_has_no_effect_and_the_cookie_authenticates() {
+    only_the_cookie_authenticates("");
+}
+
+#[test]
+fn adp_1_api_4_two_fields_with_a_session_token_have_no_effect_when_the_bearer_transport_is_off() {
+    // The service of this world does not enable the bearer transport.
+    let world = World::local();
+    let sign_in = |n| {
+        let body = sign_in_body(world.user(n));
+        let mut browser = Browser::default();
+        browser.apply(&world.send(plain(Method::POST, "/v1/sign-in/test", &body)));
+        browser
+    };
+    let first = sign_in(1);
+    let good = format!("Bearer {}", first.cookie("pqauth.session").unwrap());
+    let user = json!(world::fixtures_user(2));
+    let browser = sign_in(2);
+    for fields in [[good.as_str(), &good], [&good, "Basic x"]] {
+        let users = |browser| users_of_two_and_joined(&world, browser, fields);
+        assert_eq!(users(&browser), [user.clone(), user.clone()]);
+        assert_eq!(users(&Browser::default()), [Value::Null, Value::Null]);
     }
 }
 
