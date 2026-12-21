@@ -952,6 +952,34 @@ fn adp_1_a_request_that_the_middleware_cannot_convert_gets_a_problem_and_does_no
     )));
 }
 
+#[test]
+fn adp_1_api_2_a_problem_of_the_middleware_for_two_request_id_fields_has_a_new_identifier() {
+    // The entropy of each world is equal. Thus the new identifiers are also equal.
+    let identifier = |values: &[&str]| {
+        let world = World::new(ClientAddressSource::Socket);
+        let app = App::new().wrap(pqauth_actix::middleware(world.service.clone()));
+        let mut request = TestRequest::get().uri("/api/me").peer_addr(peer(CLIENT));
+        for value in values {
+            request = request.append_header(("x-request-id", *value));
+        }
+        // The `http` types cannot hold these header names. Thus the middleware gives the reply.
+        for index in 0..40_000 {
+            request = request.append_header((format!("x-many-{index}"), "1"));
+        }
+        let (status, headers, body) = send!(app, request);
+        assert_eq!((status, code(&body)), (400, "malformed_request".to_owned()));
+        let mut ids = headers
+            .into_iter()
+            .filter(|(name, _)| name == "x-request-id");
+        ids.next().unwrap().1
+    };
+    let new = identifier(&[]);
+    assert!(new.starts_with("req_"), "{new}");
+    assert_eq!(identifier(&["abc-1"]), "abc-1");
+    assert_eq!(identifier(&["abc-1", "abc-2"]), new);
+    assert_eq!(identifier(&["abc-1", "abc-1"]), new);
+}
+
 /// A request that is ready, for the macro [`send!`].
 struct Built<R>(R);
 

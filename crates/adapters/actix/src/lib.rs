@@ -604,7 +604,8 @@ where
 /// The problem has the request identifier of the request, if it has a valid one.
 fn unreadable(service: &AuthService, request: &ServiceRequest) -> http::Response<AuthBody> {
     let mut builder = http::Request::builder();
-    if let Some(id) = request.headers().get("x-request-id") {
+    // The kernel examines all the fields together (ADP-1).
+    for id in request.headers().get_all("x-request-id") {
         builder = builder.header("x-request-id", id.as_bytes());
     }
     let parts = builder.body(()).map_or_else(
