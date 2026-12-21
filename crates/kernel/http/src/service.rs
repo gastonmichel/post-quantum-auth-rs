@@ -114,9 +114,13 @@ impl AuthService {
     /// Gives a value if the request goes to an operation with the OAuth error form (OAP-12).
     ///
     /// An outer layer of an adapter also sees the prefix of the path that the router removes
-    /// later. Thus each end of the path can be the path of the route.
+    /// later. Thus each end of the path can be the path of the route. A path with a dot segment
+    /// is not a route (ADP-1).
     fn oauth_form(&self, parts: &Parts) -> Option<Challenge> {
         let path = parts.uri.path();
+        if dispatch::has_dot_segment(path) {
+            return None;
+        }
         path.match_indices('/')
             .filter_map(|(start, _)| path.get(start..))
             .filter_map(|path| dispatch::find(&self.settings.auth, &parts.method, path).ok())
