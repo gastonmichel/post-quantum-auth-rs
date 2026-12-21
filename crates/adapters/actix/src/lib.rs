@@ -79,7 +79,7 @@ use core::pin::Pin;
 use core::task::{Context, Poll};
 use std::rc::Rc;
 
-use actix_web::body::{EitherBody, MessageBody};
+use actix_web::body::{BodyStream, EitherBody, MessageBody};
 use actix_web::dev::{
     Payload, ResourceDef, Service, ServiceRequest, ServiceResponse, Transform, Url,
 };
@@ -92,10 +92,8 @@ use actix_web::{
 use pqauth_core::contracts::Bearer;
 use pqauth_core::route::Requirement;
 use pqauth_core::session::ResolvedSession;
-use pqauth_core::{AuthError, ErrorCode};
-use pqauth_http::{
-    AuthBody, AuthLayer, AuthService, Buffered, LayerBearer, OriginRefused, PeerAddress,
-};
+use pqauth_core::{AuthError, BoxError, ErrorCode};
+use pqauth_http::{AuthBody, AuthLayer, AuthService, LayerBearer, OriginRefused, PeerAddress};
 
 /// Gives the scope that mounts the auth routes under `path` (ADP-4).
 ///
@@ -105,7 +103,7 @@ use pqauth_http::{
 /// A request that has an escape in the mount point is not a request of the
 /// scope, for example `/%61uth/v1/devices` (ADP-1). The application gets it.
 ///
-/// The scope reads the payload with the body limit of the service. It puts
+/// The service reads the payload as a stream, with its body limit. The scope puts
 /// the socket peer address in a [`PeerAddress`] extension (ADP-8).
 #[must_use]
 pub fn scope(path: &str, service: AuthService) -> Scope {
@@ -117,7 +115,7 @@ pub fn scope(path: &str, service: AuthService) -> Scope {
         .default_service(web::to(
             move |request: HttpRequest, payload: web::Payload| {
                 let service = service.clone();
-                async move { forward(&service, &request, payload).await }
+                async move { forward(&service, &request, BodyStream::new(payload)).await }
             },
         ))
 }
@@ -144,10 +142,12 @@ fn has_literal_prefix(uri: &actix_web::http::Uri, prefix: &ResourceDef) -> bool 
 }
 
 /// Answers one request of the scope with the service (ADP-4).
+///
+/// The service reads `body` itself, after the checks and the rate limit (ARC-7).
 async fn forward(
     service: &AuthService,
     request: &HttpRequest,
-    payload: web::Payload,
+    body: impl MessageBody<Error: Into<BoxError>> + Unpin,
 ) -> HttpResponse {
     let Some(path) = unprefixed(request) else {
         // The guard of the scope did not find the escape in the prefix (ADP-1, ADP-4).
@@ -161,17 +161,28 @@ async fn forward(
     let Some(parts) = parts(request, path) else {
         return HttpResponse::BadRequest().finish();
     };
-    let body = match payload.to_bytes_limited(service.body_limit()).await {
-        Ok(Ok(body)) => body,
-        // The same problem as the service gives for a body stream that broke (ADP-1).
-        Ok(Err(_)) => {
-            let error = AuthError::new(ErrorCode::MalformedRequest);
-            return respond(service.problem(&parts, &error));
-        }
-        Err(_) => return respond(service.body_too_large(&parts)),
-    };
-    let request = http::Request::from_parts(parts, Buffered::from(body));
+    let request = http::Request::from_parts(parts, Incoming(body));
     respond(service.handle(request).await)
+}
+
+/// The payload of actix-web as the body of an `http` request (ADP-1, ADP-4).
+///
+/// The service reads it with its body limit. The payload is not `Send`. This is
+/// permitted, because each worker of actix-web has one thread and
+/// [`AuthService::handle`] does not send the body to a different thread.
+struct Incoming<B>(B);
+
+impl<B: MessageBody + Unpin> http_body::Body for Incoming<B> {
+    type Data = Bytes;
+    type Error = B::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<Bytes>, B::Error>>> {
+        let chunk = Pin::new(&mut self.0).poll_next(cx);
+        chunk.map_ok(http_body::Frame::data)
+    }
 }
 
 /// Gives the raw path of `request` after the prefix of the scope (ADP-4).
@@ -634,7 +645,125 @@ impl tower_service::Service<http::Request<()>> for Probe {
 
 #[cfg(test)]
 mod tests {
+    use core::net::SocketAddr;
+    use std::collections::VecDeque;
+
+    use actix_web::body::BodySize;
+    use actix_web::error::PayloadError;
+    use actix_web::test::TestRequest;
+    use pqauth_testkit::{TestPorts, now_or_never};
+
     use super::*;
+
+    /// A body that the client sends in chunks, with no size before it. When there is no more
+    /// chunk, a body that `stops` gives no end.
+    struct Sent {
+        chunks: VecDeque<Result<Bytes, PayloadError>>,
+        stops: bool,
+        /// The number of times that the service asked for a chunk.
+        polls: Rc<core::cell::Cell<usize>>,
+    }
+
+    impl MessageBody for Sent {
+        type Error = PayloadError;
+
+        fn size(&self) -> BodySize {
+            BodySize::Stream
+        }
+
+        fn poll_next(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<Result<Bytes, PayloadError>>> {
+            self.polls.set(self.polls.get() + 1);
+            match self.chunks.pop_front() {
+                None if self.stops => Poll::Pending,
+                chunk => Poll::Ready(chunk),
+            }
+        }
+    }
+
+    /// Sends a body to the POST route `/v1/reauthenticate` with `headers`. It gives the status and
+    /// the code of the reply, and the number of polls of the body. With no reply, the service waits
+    /// for the body.
+    fn post(
+        chunks: impl IntoIterator<Item = Result<Vec<u8>, PayloadError>>,
+        stops: bool,
+        headers: &[(&'static str, &'static str)],
+    ) -> (Option<(u16, String)>, usize) {
+        let auth = pqauth_testkit::builder(&TestPorts::new()).unwrap();
+        let service = AuthService::builder(auth.build().unwrap())
+            .client_address(pqauth_http::ClientAddressSource::Socket)
+            .build()
+            .unwrap();
+        let mut request = TestRequest::post()
+            .uri("/v1/reauthenticate")
+            .insert_header(("content-type", "application/json"))
+            .peer_addr(SocketAddr::from(([192, 0, 2, 10], 50_000)));
+        for header in headers {
+            request = request.insert_header(*header);
+        }
+        let polls = Rc::default();
+        let body = Sent {
+            chunks: chunks.into_iter().map(|c| c.map(Bytes::from)).collect(),
+            stops,
+            polls: Rc::clone(&polls),
+        };
+        let reply = now_or_never(forward(&service, &request.to_http_request(), body));
+        let reply = reply.map(|reply| {
+            let status = reply.status().as_u16();
+            let body = reply.into_body().try_into_bytes().unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            (status, body["code"].as_str().unwrap().to_owned())
+        });
+        (reply, polls.get())
+    }
+
+    const LIMIT: usize = 64 * 1024;
+
+    #[test]
+    fn arc_7_adp_4_a_body_with_no_length_stops_at_the_first_chunk_above_the_limit() {
+        // The two chunks have the size of the limit. The third poll finds the end of the body. The
+        // service then examines the credential, before it parses the body.
+        let half = || Ok(vec![b' '; LIMIT / 2]);
+        let (reply, polls) = post([half(), half()], false, &[]);
+        assert_eq!(
+            (reply, polls),
+            (Some((401, "unauthenticated".to_owned())), 3)
+        );
+        // One byte more. The service does not ask for the chunk after it.
+        let one = || Ok(vec![b' ']);
+        let (reply, polls) = post([half(), half(), one(), half()], false, &[]);
+        assert_eq!(
+            (reply, polls),
+            (Some((413, "malformed_request".to_owned())), 3)
+        );
+    }
+
+    #[test]
+    fn arc_7_adp_4_a_refused_request_does_not_read_the_body() {
+        let evil = ("origin", "https://evil.example");
+        let (reply, polls) = post([Ok(vec![b' '; LIMIT + 1])], true, &[evil]);
+        assert_eq!(
+            (reply, polls),
+            (Some((403, "origin_not_allowed".to_owned())), 0)
+        );
+    }
+
+    #[test]
+    fn adp_1_adp_4_a_client_that_stops_in_the_middle_of_the_body_gets_no_route() {
+        // The connection closes: actix-web gives an error.
+        let start = || Ok(b"{\"method\":".to_vec());
+        let broken = Err(PayloadError::Incomplete(None));
+        let (reply, polls) = post([start(), broken], false, &[]);
+        assert_eq!(
+            (reply, polls),
+            (Some((400, "malformed_request".to_owned())), 2)
+        );
+        // The connection stays open: the service waits, and it does not use the first part.
+        let (reply, polls) = post([start()], true, &[]);
+        assert_eq!((reply, polls), (None, 2));
+    }
 
     /// CRY-5: a log line can contain the `Debug` form of a rejection.
     #[test]

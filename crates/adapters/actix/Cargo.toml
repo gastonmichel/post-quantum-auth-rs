@@ -14,6 +14,8 @@ pqauth-http = { path = "../../kernel/http", version = "0.0.0" }
 actix-web = { version = "4.20", default-features = false }
 # The types of pqauth-http. actix-web 4 has its own HTTP types (ADP-4).
 http.workspace = true
+# The trait of the request body that the service reads as a stream (ADP-1, ARC-7). pqauth-http already links it.
+http-body.workspace = true
 # The middleware puts the AuthLayer of pqauth-http around a probe service (ADP-1, ADP-4).
 tower-service.workspace = true
 tower-layer.workspace = true

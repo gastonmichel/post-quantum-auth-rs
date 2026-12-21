@@ -547,7 +547,7 @@ fn adp_4_the_scope_stops_at_a_payload_that_is_larger_than_the_body_limit_of_the_
     let world = World::new(ClientAddressSource::Socket);
     let limit = world.service.body_limit();
     let post = |size: usize| {
-        request("/auth/v1/devices")
+        request("/auth/v1/reauthenticate")
             .method(actix_web::http::Method::POST)
             .insert_header(("content-type", "application/json"))
             .set_payload(vec![b' '; size])
@@ -562,6 +562,35 @@ fn adp_4_the_scope_stops_at_a_payload_that_is_larger_than_the_body_limit_of_the_
     )));
     let (status, _, _) = send!(scope(), post(limit));
     assert_ne!(status, 413);
+}
+
+#[test]
+fn arc_7_adp_4_the_body_limit_applies_after_the_match_of_the_route() {
+    let world = World::new(ClientAddressSource::Socket);
+    let limit = world.service.body_limit();
+    let scope = || App::new().service(pqauth_actix::scope("/auth", world.service.clone()));
+    let post = |path: &str, size: usize| {
+        request(path)
+            .method(actix_web::http::Method::POST)
+            .insert_header(("content-type", "application/json"))
+            // The length that the client declares has no effect on the reply.
+            .insert_header(("content-length", size.to_string()))
+            .set_payload(format!("{{{}}}", " ".repeat(size - 2)))
+    };
+    for (path, size, status, expected) in [
+        ("/auth/v1/reauthenticate", limit, 401, "unauthenticated"),
+        (
+            "/auth/v1/reauthenticate",
+            limit + 1,
+            413,
+            "malformed_request",
+        ),
+        ("/auth/v1/devices", limit + 1, 405, "not_found"),
+        ("/auth/v1/none", limit + 1, 404, "not_found"),
+    ] {
+        let (found, _, body) = send!(scope(), post(path, size));
+        assert_eq!((found, &*code(&body)), (status, expected), "{path} {size}");
+    }
 }
 
 #[test]
@@ -844,7 +873,7 @@ fn adp_4_the_scope_stops_at_a_payload_of_many_chunks_that_is_larger_than_the_bod
     let world = World::new(ClientAddressSource::Socket);
     let limit = world.service.body_limit();
     let post = |chunks: &[web::Bytes]| {
-        let request = request("/auth/v1/devices")
+        let request = request("/auth/v1/reauthenticate")
             .method(actix_web::http::Method::POST)
             .insert_header(("content-type", "application/json"))
             .to_request();

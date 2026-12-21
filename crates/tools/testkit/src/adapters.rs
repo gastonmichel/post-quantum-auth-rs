@@ -57,6 +57,7 @@ pub const SCENARIOS: &[&str] = &[
     "qa_4_adp_1_a_head_request_gives_the_status_and_the_headers",
     "qa_4_adp_1_a_json_body_arrives_with_no_change",
     "qa_4_adp_1_a_body_at_the_limit_passes_and_a_larger_body_gives_413",
+    "qa_4_adp_1_the_checks_of_the_request_come_before_the_read_of_a_large_body",
     "qa_4_adp_1_each_cookie_of_a_response_is_a_separate_header_with_exact_attributes",
     "qa_4_adp_1_the_session_cookie_gives_the_session_and_an_extended_session_sets_it_again",
     "qa_4_adp_1_a_response_with_no_content_has_no_body_and_no_media_type",
@@ -73,7 +74,6 @@ pub const SCENARIOS: &[&str] = &[
 pub const WAITING: &[&str] = &[
     "qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies",
     "qa_4_adp_1_a_path_with_dot_segments_is_not_a_route",
-    "qa_4_adp_1_the_checks_of_the_request_come_before_the_read_of_a_large_body",
     "qa_4_adp_1_two_fields_with_one_name_are_one_list",
     "qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request",
 ];
@@ -493,6 +493,28 @@ pub async fn qa_4_adp_1_a_body_at_the_limit_passes_and_a_larger_body_gives_413<A
     world.check(post(BODY_LIMIT + 1), &too_large()).await;
 }
 
+/// The checks and the rate limit give their replies before the service reads the body (ARC-7).
+pub async fn qa_4_adp_1_the_checks_of_the_request_come_before_the_read_of_a_large_body<
+    A: Adapter,
+>() {
+    let world = World::<A>::new(&[]);
+    let large = |path: &str| Request::new("POST", path).json(text_of(BODY_LIMIT + 1));
+    world.check(large("/auth/v1/none"), &not_found()).await;
+    let request = large("/auth/v1/devices");
+    world.check(request, &not_permitted("GET")).await;
+    let request = large(ECHO).header("origin", "https://evil.example");
+    world.check(request, &not_a_trusted_origin()).await;
+    let mut request = large(ECHO);
+    request.host_address = None;
+    world.check(request, &no_address()).await;
+    // The limit is 5 requests in a minute for one client address (ARC-7).
+    let sign_in = || large("/auth/v1/sign-in/password");
+    for _ in 0..5 {
+        world.check(sign_in(), &too_large()).await;
+    }
+    assert_eq!(world.adapter.send(sign_in()).await.status, 429);
+}
+
 /// The first comparison shows the cookies and their sequence. The second one examines the full reply.
 pub async fn qa_4_adp_1_each_cookie_of_a_response_is_a_separate_header_with_exact_attributes<
     A: Adapter,
@@ -827,29 +849,6 @@ pub async fn qa_4_adp_1_a_path_with_dot_segments_is_not_a_route<A: Adapter>() {
     }
 }
 
-/// The actix-web adapter reads the body before it calls the service. Thus it gives 413 to each of
-/// these requests, and the rate limit does not count them (ARC-7).
-pub async fn qa_4_adp_1_the_checks_of_the_request_come_before_the_read_of_a_large_body<
-    A: Adapter,
->() {
-    let world = World::<A>::new(&[]);
-    let large = |path: &str| Request::new("POST", path).json(text_of(BODY_LIMIT + 1));
-    world.check(large("/auth/v1/none"), &not_found()).await;
-    let request = large("/auth/v1/devices");
-    world.check(request, &not_permitted("GET")).await;
-    let request = large(ECHO).header("origin", "https://evil.example");
-    world.check(request, &not_a_trusted_origin()).await;
-    let mut request = large(ECHO);
-    request.host_address = None;
-    world.check(request, &no_address()).await;
-    // The limit is 5 requests in a minute for one client address (ARC-7).
-    let sign_in = || large("/auth/v1/sign-in/password");
-    for _ in 0..5 {
-        world.check(sign_in(), &too_large()).await;
-    }
-    assert_eq!(world.adapter.send(sign_in()).await.status, 429);
-}
-
 /// The Workers runtime joins the values of two fields with a comma (RFC 9110, section 5.3). The
 /// service then refuses the value. With the other adapters, the service reads only the first field.
 pub async fn qa_4_adp_1_two_fields_with_one_name_are_one_list<A: Adapter>() {
@@ -920,7 +919,6 @@ mod tests {
             [
                 "qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies",
                 "qa_4_adp_1_a_path_with_dot_segments_is_not_a_route",
-                "qa_4_adp_1_the_checks_of_the_request_come_before_the_read_of_a_large_body",
                 "qa_4_adp_1_two_fields_with_one_name_are_one_list",
                 "qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request",
             ]
