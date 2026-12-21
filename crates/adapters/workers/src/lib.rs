@@ -2,8 +2,9 @@
 //!
 //! The crate has the function [`serve`], which gives a request to the service of `pqauth-http`,
 //! and the function [`auth`], which makes the `Auth` value with the ports of the runtime. It also
-//! has these ports: [`WorkersRuntime`] and [`FetchClient`]. The crate has code only on wasm32. A
-//! native build has no items.
+//! has these ports: [`WorkersRuntime`] and [`FetchClient`]. The email transport for the
+//! `send_email` binding is [`SendEmailTransport`]. The crate has code only on wasm32. A native
+//! build has no items.
 //!
 //! ```text
 //! #[event(fetch)]
@@ -107,7 +108,12 @@ mod outbound;
 #[cfg(target_arch = "wasm32")]
 mod runtime;
 #[cfg(target_arch = "wasm32")]
+mod send_email;
+#[cfg(target_arch = "wasm32")]
 mod serve;
 
 #[cfg(target_arch = "wasm32")]
-pub use crate::{auth::auth, client::FetchClient, runtime::WorkersRuntime, serve::serve};
+pub use crate::{
+    auth::auth, client::FetchClient, runtime::WorkersRuntime, send_email::SendEmailTransport,
+    serve::serve,
+};

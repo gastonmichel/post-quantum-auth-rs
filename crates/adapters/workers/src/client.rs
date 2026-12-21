@@ -139,7 +139,7 @@ impl Drop for Operation {
 }
 
 /// Runs `work` for a maximum of `timeout`.
-async fn limited<T>(
+pub(crate) async fn limited<T>(
     work: impl Future<Output = Result<T, HttpClientError>>,
     timeout: Duration,
 ) -> Result<T, HttpClientError> {
