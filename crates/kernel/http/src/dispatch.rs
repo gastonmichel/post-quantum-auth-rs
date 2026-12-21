@@ -75,6 +75,16 @@ fn method_of(method: &http::Method) -> Option<Method> {
     })
 }
 
+/// Returns `true` if a segment of `path` is `.` or `..`, also with `%2e` for a dot (ADP-1).
+///
+/// Such a path is not a route. A proxy that removes the dot segments sees a different path.
+pub(crate) fn has_dot_segment(path: &str) -> bool {
+    path.split('/').any(|segment| {
+        let segment = segment.to_ascii_lowercase().replace("%2e", ".");
+        segment == "." || segment == ".."
+    })
+}
+
 /// Compares the path of a request with the pattern of a route, and gives the path parameters.
 ///
 /// A last parameter with a star, for example `{*issuer}`, takes the rest of the path (OAP-13).

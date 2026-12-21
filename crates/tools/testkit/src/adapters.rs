@@ -800,8 +800,13 @@ pub async fn qa_4_adp_1_a_path_with_dot_segments_is_not_a_route<A: Adapter>() {
         "/auth/./v1/devices",
         "/auth/none/../v1/devices",
         "/auth/%2e/v1/devices",
+        // The position of the parameter in `DELETE /v1/devices/{id}`.
+        "/auth/v1/devices/..",
+        "/auth/v1/devices/%2E%2E",
     ] {
-        world.check(Request::new("GET", path), &not_found()).await;
+        for method in ["GET", "DELETE"] {
+            world.check(Request::new(method, path), &not_found()).await;
+        }
     }
 }
 
