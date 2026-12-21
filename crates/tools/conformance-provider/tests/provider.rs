@@ -222,3 +222,39 @@ fn qa_16_the_debug_form_of_the_settings_shows_no_password() {
     let settings = settings();
     assert!(!format!("{settings:?}").contains(&settings.password));
 }
+
+/// The scenarios of all the adapters have no OAuth provider. Thus this test is for axum, and the
+/// test Worker has the same test for the Workers adapter.
+#[test]
+fn oap_12_adp_1_axum_gives_invalid_request_for_two_and_for_one_joined_authorization_field() {
+    let provider = provider();
+    let client = &provider.clients["client_secret_post"];
+    let text = |name: &str| client[name].as_str().unwrap();
+    // The form authenticates the client. The token is unknown.
+    let (id, secret) = (text("client_id"), text("client_secret"));
+    let form = format!("client_id={id}&client_secret={secret}&token=x");
+    let answer = |fields: &[&str]| {
+        let mut request = Request::post("/auth/oauth2/introspect")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        for field in fields {
+            request = request.header(header::AUTHORIZATION, *field);
+        }
+        let peer = SocketAddr::from((Ipv4Addr::LOCALHOST, 50_000));
+        let request = request.extension(ConnectInfo(peer));
+        let request = request.body(Body::from(form.clone())).unwrap();
+        let response = now_or_never(provider.router.clone().call(request));
+        let (parts, body) = response.unwrap().unwrap().into_parts();
+        let bytes = now_or_never(to_bytes(body, 1 << 20)).unwrap().unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        (parts.status.as_u16(), body)
+    };
+    assert_eq!(answer(&[]), (200, json!({"active": false})));
+    for fields in [
+        &["Bearer pqa_a", "Basic YTpi"][..],
+        &["Bearer pqa_a, Basic YTpi"],
+    ] {
+        let (status, body) = answer(fields);
+        assert_eq!(status, 400, "{fields:?}: {body}");
+        assert_eq!(body["error"], "invalid_request", "{fields:?}");
+    }
+}
