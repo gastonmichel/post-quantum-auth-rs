@@ -117,6 +117,12 @@ use pqauth_http::{AuthBody, AuthLayer, AuthService, LayerBearer, OriginRefused, 
 /// If the application must get each such request, mount the scope directly in
 /// the `App`, with the full path.
 ///
+/// Do not use a regular expression with alternatives in `path`, for example
+/// `/{tenant:a|b}`. The guard reads the raw path, and actix-web reads a decoded
+/// path. Thus the two can match a different prefix for a request with an escape.
+/// No auth route answers such a request, but the application or pqauth can
+/// answer it.
+///
 /// The service reads the payload as a stream, with its body limit. The scope puts
 /// the socket peer address in a [`PeerAddress`] extension (ADP-8).
 #[must_use]
