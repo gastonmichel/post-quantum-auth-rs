@@ -957,3 +957,108 @@ fn adp_1_arc_7_the_media_type_check_does_not_read_a_second_field_after_the_param
         assert_eq!(response.status(), 200, "{}", text(&response));
     }
 }
+
+/// Sends `request` with a field of the header `name` for each value. A value can be bytes that are not text.
+fn send_values(
+    world: &World,
+    mut request: Request<Buffered>,
+    name: &'static str,
+    values: &[&[u8]],
+) -> http::Response<Buffered> {
+    for value in values {
+        let value = HeaderValue::from_bytes(value).unwrap();
+        request.headers_mut().append(name, value);
+    }
+    world.send(request)
+}
+
+#[test]
+fn adp_1_api_4_two_authorization_fields_are_one_joined_value_and_give_no_credential() {
+    let world = World::new();
+    let good = format!("Bearer {}", bearer_sign_in(&world));
+    let browser = world.signed_in(world.user(2));
+    let name = "authorization";
+    // A session cookie that is valid does not authenticate a request with a bearer that is not valid.
+    for cookies in [&Browser::default(), &browser] {
+        let send = |values: &[&str]| {
+            let values: Vec<_> = values.iter().map(|value| value.as_bytes()).collect();
+            let request = cookies.request(Method::GET, "/v1/devices", "");
+            // The browser origin has no permission for the bearer transport (API-4).
+            let request = with_fields(request, "origin", &[]);
+            send_values(&world, request, name, &values)
+        };
+        assert_eq!(send(&[&good]).status(), 200);
+        expect_problem(&send(&["Bearer pqs_unknown"]), 401, "unauthenticated");
+        for (first, second) in [
+            (good.as_str(), "Bearer pqs_unknown"),
+            ("Bearer pqs_unknown", good.as_str()),
+            (&good, &good),
+            (&good, "Basic YTpi"),
+            (&good, ""),
+        ] {
+            let joined = format!("{first}, {second}");
+            for values in [&[joined.as_str()][..], &[first, second]] {
+                let response = send(values);
+                expect_problem(&response, 401, "unauthenticated");
+                assert!(set_cookie(&response, SESSION).is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn adp_1_api_4_an_authorization_field_that_is_not_text_is_refused_in_each_position() {
+    let world = World::new();
+    let good = format!("Bearer {}", bearer_sign_in(&world));
+    let good = good.as_bytes();
+    let send = |values: &[&[u8]]| {
+        let request = plain(Method::GET, "/v1/devices", "");
+        send_values(&world, request, "authorization", values)
+    };
+    for values in [[b"\xe9", good], [good, b"\xe9"]] {
+        expect_problem(&send(&values), 400, "malformed_request");
+    }
+    assert_eq!(send(&[good]).status(), 200);
+}
+
+#[test]
+fn adp_1_api_7_two_challenge_fields_are_one_joined_value_and_are_not_the_binding() {
+    // Each request has its own world. Thus the rate limit has no effect.
+    let send = |has_cookie: bool, values: &dyn Fn(&str) -> Vec<Vec<u8>>| {
+        let world = World::two_factor();
+        let user = world.user(1);
+        let body = format!(r#"{{"user":"{user}","token_transport":"body"}}"#);
+        let response = world.send(plain(Method::POST, "/v1/sign-in/test", &body));
+        let challenge = &json(&response)["challenge"];
+        let good = challenge["binding"].as_str().unwrap();
+        let id = challenge["id"].as_str().unwrap();
+        let mut browser = Browser::default();
+        if has_cookie {
+            let cookie = String::from("__Host-pqauth.challenge");
+            browser.cookies.insert(cookie, good.to_owned());
+        }
+        let body = format!(r#"{{"method":"totp","code":"{GOOD_CODE}"}}"#);
+        let path = format!("/v1/challenges/{id}/verify");
+        let request = browser.request(Method::POST, &path, &body);
+        let values = values(good);
+        let values: Vec<_> = values.iter().map(Vec::as_slice).collect();
+        send_values(&world, request, "x-pqauth-challenge", &values)
+    };
+    let not_text = || b"\xe9".to_vec();
+    // The service reads the header first. Thus the correct cookie does not replace the header.
+    for cookie in [false, true] {
+        assert_eq!(send(cookie, &|good| vec![good.into()]).status(), 200);
+        let refused = |values: &dyn Fn(&str) -> Vec<Vec<u8>>| {
+            expect_problem(&send(cookie, values), 404, "not_found");
+        };
+        refused(&|_| vec![b"incorrect".to_vec()]);
+        refused(&|good| vec![format!("{good}, incorrect").into()]);
+        refused(&|good| vec![good.into(), b"incorrect".to_vec()]);
+        refused(&|good| vec![b"incorrect".to_vec(), good.into()]);
+        refused(&|good| vec![good.into(), good.into()]);
+        let response = send(cookie, &|good| vec![not_text(), good.into()]);
+        expect_problem(&response, 400, "malformed_request");
+        let response = send(cookie, &|good| vec![good.into(), not_text()]);
+        expect_problem(&response, 400, "malformed_request");
+    }
+}
