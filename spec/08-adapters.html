@@ -46,6 +46,8 @@ where
     <li>The raw path of the request decides. A path with an empty segment after the mount point is not a route, for example <code>/auth//v1/devices</code>. A path with a dot segment is not a route, for example <code>/auth/./v1/devices</code> and <code>/auth/%2e/v1/devices</code>. Each adapter answers <code>404</code>. Without this rule, such a path can pass a path rule of a proxy.</li>
     <li>A mount point that has an escape is not the mount point, for example <code>/%61uth</code>. The adapter gives such a request to the application.</li>
     <li>A header value with a byte that is not ASCII does not stop the request. The Workers adapter converts the request itself, because the conversion of the <code>worker</code> crate fails for such a value.</li>
+    <li>A request that the <code>http</code> crate cannot hold gets <code>400 malformed_request</code> (2026-12-21). Examples are a header value with a control character and a URL that is too long. The adapter does not leave out such a header, because a security check can use it. Without the <code>Origin</code> header, for example, a cross-site request can pass the check of the origin. The HTTP parsers of axum and actix-web refuse such a request before the adapter.</li>
+    <li>On Workers, the fetch handler of the application takes the <code>worker::Request</code> type. With the <code>HttpRequest</code> type, the <code>worker</code> crate converts the request before pqauth gets it, and a header that it cannot hold gives <code>500</code>.</li>
     <li>Some headers have one value: <code>Origin</code>, <code>Sec-Fetch-Site</code>, <code>Content-Type</code>, <code>User-Agent</code> and <code>X-Request-Id</code>. If a request has two fields of such a header, the kernel uses all the fields, joined with a comma. Thus the check of the origin fails closed on each host. Workers already joins the fields in this way.</li>
   </ul>
 </article>
@@ -110,7 +112,7 @@ async fn me(session: pqauth_actix::Session) -&gt; impl Responder { … }</code><
 <article class="decision" id="ADP-5">
   <header><span class="id">ADP-5</span><span class="chip agreed">Agreed</span><h3>Cloudflare Workers</h3></header>
 <pre><code>#[event(fetch)]
-async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::Response&lt;Body&gt;&gt; {
+async fn fetch(req: Request, env: Env, ctx: Context) -&gt; Result&lt;HttpResponse&gt; {
     let auth = pqauth_workers::auth(&amp;env, &amp;ctx, |b| Ok(b
         .base_url("https://app.example.com")?
         .keyring(root_keys(&amp;env)?)                       // the application reads Workers Secrets (CRY-3)

@@ -212,6 +212,71 @@ fn api_9_oap_13_the_health_route_and_the_path_of_rfc_8414_operate_together() {
 }
 
 #[test]
+fn adp_1_a_path_with_a_dot_segment_is_not_a_route() {
+    let world = World::with(TestFeature { two_factor: false }, |builder| {
+        builder.mount("/auth")
+    });
+    for dots in [
+        ".", "%2e", "%2E", "..", ".%2e", ".%2E", "%2e.", "%2E.", "%2e%2e", "%2E%2E", "%2e%2E",
+    ] {
+        for path in [
+            // The position of a literal segment, and of a segment that is not in the pattern.
+            "/auth/{}/v1/devices",
+            "/auth/v1/{}/devices",
+            "/auth/v1/{}",
+            "/auth/v1/devices/{}/",
+            "/auth/{}",
+            // The position of a parameter.
+            "/auth/v1/devices/{}",
+            "/auth/v1/sessions/{}",
+            "/auth/v1/challenges/{}/verify",
+            // The position of a wildcard, below the mount point and at the root of the host.
+            "/auth/.well-known/oauth-authorization-server/{}",
+            "/.well-known/oauth-authorization-server/{}",
+            "/.well-known/oauth-protected-resource/{}",
+            "/.well-known/oauth-protected-resource/{}/",
+            "/.well-known/oauth-protected-resource/{}/mcp",
+            "/.well-known/oauth-protected-resource/mcp/{}",
+            "/.well-known/oauth-protected-resource/a/{}/mcp/",
+        ] {
+            let path = path.replace("{}", dots);
+            for method in [Method::GET, Method::POST, Method::DELETE] {
+                let response = world.send(plain(method.clone(), &path, "{}"));
+                let expected = (404, String::from("not_found"));
+                assert_eq!(problem(&response), expected, "{method} {path}");
+                assert!(!response.headers().contains_key("allow"), "{path}");
+            }
+        }
+    }
+}
+
+#[test]
+fn adp_1_a_dot_in_a_longer_segment_is_not_a_dot_segment() {
+    for end in [
+        "v1/file.txt",
+        ".hidden",
+        "a..",
+        "...",
+        "%2e%2e%2e",
+        "%2ea",
+        "%252e",
+        "a%2F..",
+    ] {
+        let world = World::new();
+        let path = format!("/.well-known/oauth-protected-resource/{end}");
+        let response = world.send(plain(Method::GET, &path, ""));
+        assert_eq!(text(&response), format!(r#"{{"resource":"{end}"}}"#));
+        // A path parameter: the route knows the path, and it has a different method.
+        let path = format!("/v1/devices/{}", end.replace('/', "%2F"));
+        let response = world.send(plain(Method::GET, &path, ""));
+        assert_eq!(response.status(), 405, "{path}");
+    }
+    // The query is not a part of the path.
+    let response = World::new().send(plain(Method::GET, "/v1/session?next=/../a", ""));
+    assert_eq!(response.status(), 200);
+}
+
+#[test]
 fn api_1_a_mount_point_with_an_incorrect_form_is_a_configuration_error() {
     let world = World::new();
     for mount in ["auth", "/auth/"] {

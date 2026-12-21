@@ -7,11 +7,12 @@
 use pqauth_core::Auth;
 use pqauth_http::{AuthService, ClientAddressSource, PeerAddress, TrustedProxies};
 use pqauth_testkit::adapters::{APPLICATION, Adapter, MOUNT, Reply};
-use worker::{Body, Headers, HttpRequest, HttpResponse, Method, Request, RequestInit, Response};
+use pqauth_workers::IntoHttpRequest as _;
+use worker::{Body, Headers, HttpResponse, Method, Request, RequestInit, Response};
 
 use crate::check::{Check, equal};
 use crate::serve::{Context, TESTS};
-use crate::stub::bytes;
+use crate::stub::{bytes, with_raw_url};
 
 /// The service of the application of ADP-5.
 struct Workers(AuthService);
@@ -29,9 +30,22 @@ impl Adapter for Workers {
 
     async fn send(&self, request: pqauth_testkit::adapters::Request) -> Reply {
         let headers = Headers::new();
-        for (name, value) in request.headers {
-            // A header value of the runtime is a text with one character for each byte.
-            let value: String = value.iter().copied().map(char::from).collect();
+        // The driver does the work of the network of Cloudflare here. The network joins the `Cookie`
+        // fields of a request with `; `, and the Worker gets one value (ADP-5). The local runtime
+        // joins them with a comma. The test `adp_5_two_cookie_fields_of_the_runtime_fail_closed`
+        // has the reply to that value.
+        let (cookies, mut fields): (Vec<_>, Vec<_>) = request
+            .headers
+            .into_iter()
+            .partition(|(name, _)| *name == "cookie");
+        if !cookies.is_empty() {
+            let cookies: Vec<_> = cookies.into_iter().map(|(_, value)| value).collect();
+            fields.push(("cookie", cookies.join(b"; ".as_slice())));
+        }
+        for (name, value) in fields {
+            // The runtime decodes the bytes of a header value as UTF-8. A byte that is not valid
+            // becomes U+FFFD.
+            let value = String::from_utf8_lossy(&value);
             headers.append(name, &value).unwrap();
         }
         if let Some(address) = request.host_address {
@@ -44,16 +58,9 @@ impl Adapter for Workers {
             .with_body((!request.body.is_empty()).then(|| bytes(&request.body)));
         let url = format!("https://app.example{}", request.path);
         let sent = Request::new_with_init(&url, &init).unwrap();
-        // In an application, the macro `event` of the `worker` crate does this conversion, and it
-        // gives the reply if the conversion fails. No scenario that runs expects that reply. The
-        // scenario `qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request` waits.
-        // When it runs, it must send its request through the macro, not through this driver.
-        let mut sent = HttpRequest::try_from(sent)
-            .expect("the driver cannot convert the request, thus the adapter does not get it");
-        if let Some(address) = request.application_address {
-            sent.extensions_mut().insert(PeerAddress(address));
-        }
-        let mut response = Response::try_from(self.fetch(sent).await).unwrap();
+        let sent = with_raw_url(sent, &url).unwrap();
+        let address = request.application_address.map(PeerAddress);
+        let mut response = Response::try_from(self.fetch(sent, address).await).unwrap();
         let headers: Vec<_> = response.headers().entries().collect();
         let body = response.bytes().await.unwrap();
         Reply::new(response.status_code(), headers, &body)
@@ -62,11 +69,19 @@ impl Adapter for Workers {
 
 impl Workers {
     /// The fetch handler of the application: the auth routes, and one reply for each other path.
-    async fn fetch(&self, request: HttpRequest) -> HttpResponse {
-        let rest = request.uri().path().strip_prefix(MOUNT);
+    /// The macro `event` of the `worker` crate gives the same type to a handler, and it does not
+    /// examine the headers. The application puts `address` in the request extensions.
+    async fn fetch(&self, request: Request, address: Option<PeerAddress>) -> HttpResponse {
+        let path = request.path();
+        let rest = path.strip_prefix(MOUNT);
         if rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/')) {
-            let served = pqauth_workers::serve(self.0.clone(), request).await;
-            return served.unwrap();
+            let service = self.0.clone();
+            let Some(address) = address else {
+                return pqauth_workers::serve(service, request).await.unwrap();
+            };
+            let mut request = request.into_http_request().unwrap();
+            request.extensions_mut().insert(address);
+            return pqauth_workers::serve(service, request).await.unwrap();
         }
         let body = Response::from_bytes(APPLICATION.into()).unwrap();
         let body = HttpResponse::try_from(body).unwrap().into_body();
@@ -123,6 +138,9 @@ scenarios! {
     qa_4_adp_8_the_address_of_the_application_applies_only_with_no_address_of_the_host,
     qa_4_adp_8_with_no_address_the_reply_is_validation_failed,
     qa_4_adp_8_a_proxy_header_with_more_than_one_value_applies_only_for_a_trusted_proxy,
+    qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request,
+    qa_4_adp_1_a_path_with_dot_segments_is_not_a_route,
+    qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies,
     qa_4_adp_1_two_fields_with_one_name_are_one_list,
     qa_4_adp_1_the_flow_from_sign_up_to_sign_out_and_sign_in,
 }

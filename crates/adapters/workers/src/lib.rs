@@ -8,7 +8,7 @@
 //!
 //! ```text
 //! #[event(fetch)]
-//! async fn fetch(req: HttpRequest, env: Env, ctx: Context) -> Result<http::Response<Body>> {
+//! async fn fetch(req: Request, env: Env, ctx: Context) -> Result<HttpResponse> {
 //!     let auth = pqauth_workers::auth(&env, &ctx, |b| {
 //!         Ok(b.base_url("https://app.example.com")?
 //!             .keyring(root_keys(&env)?)
@@ -18,7 +18,7 @@
 //!     })?;
 //!     let service = AuthService::builder(auth).mount("/auth").build();
 //!     let service = service.map_err(|error| error.to_string())?;
-//!     match req.uri().path() {
+//!     match req.path() {
 //!         path if path.starts_with("/auth/") => pqauth_workers::serve(service, req).await,
 //!         _ => app(service, req).await,
 //!     }
@@ -28,9 +28,22 @@
 //! The service gets the raw path of the request. No router removes the mount point, thus `mount`
 //! must have it.
 //!
-//! `HttpRequest` and `HttpResponse` are the types of the `http` feature of the `worker` crate. An
-//! application that has a `worker::Request` converts it with `HttpRequest::try_from`, and it
-//! converts the response with `worker::Response::try_from`.
+//! `Request` is the type `worker::Request`. [`serve`] also accepts the type `HttpRequest` of the
+//! `http` feature of the `worker` crate. We recommend `Request` for the fetch handler. With
+//! `HttpRequest`, the `worker` crate converts the request before it calls the handler. If a header
+//! value has a byte that is not ASCII, that conversion fails, and the client gets the status 500
+//! (ADP-1).
+//!
+//! The `http` crate cannot hold some requests, for example a request with a control character in a
+//! header value. For such a `Request`, [`serve`] answers with the status 400 and the problem
+//! `malformed_request`. A request outside the mount point does not go through [`serve`]. The
+//! application then gets the `worker::Request` with no change. If the application converts it with
+//! [`IntoHttpRequest::into_http_request`], the conversion gives the error [`UnreadableRequest`].
+//! Answer with the status 400 for this error. If the fetch handler gives the error back, the client
+//! gets the status 500.
+//!
+//! `HttpResponse` is the response type of the `http` feature. An application that must have a
+//! `worker::Response` converts it with `worker::Response::try_from`.
 //!
 //! Make the `Auth` value again for each request. Do not keep it in a `static`. The runtime refuses
 //! a task of the spawner after the end of the request that gave the context.
@@ -46,7 +59,8 @@
 //! the code that forwards a request to this Worker must do one of these steps:
 //!
 //! - Set `CF-Connecting-IP` to the address of the client that the code examined.
-//! - Remove the header. Then the application can put a `PeerAddress` in the request extensions.
+//! - Remove the header. Then the application can put a `PeerAddress` in the request extensions of
+//!   the `HttpRequest`.
 //!
 //! If the code does not do this, a client can write its own address. The rate limits and the
 //! records of a session then use a false address.
@@ -90,7 +104,8 @@
 //! # The session on the routes of the application
 //!
 //! Use the `AuthLayer` of `pqauth-http` (ADP-1). It operates with `HttpRequest`, and it puts the
-//! session in the request extensions.
+//! session in the request extensions. Convert a `worker::Request` with
+//! [`IntoHttpRequest::into_http_request`].
 //!
 //! # The metadata of the OAuth provider
 //!
@@ -140,6 +155,9 @@ mod serve;
 
 #[cfg(target_arch = "wasm32")]
 pub use crate::{
-    auth::auth, client::FetchClient, runtime::WorkersRuntime, send_email::SendEmailTransport,
-    serve::serve,
+    auth::auth,
+    client::FetchClient,
+    runtime::WorkersRuntime,
+    send_email::SendEmailTransport,
+    serve::{IntoHttpRequest, UnreadableRequest, serve},
 };

@@ -20,6 +20,7 @@ use pqauth_http::{AuthLayer, AuthService, Buffered, ClientAddressSource, PeerAdd
 use pqauth_http::{OriginRefused, TrustedProxies};
 use pqauth_testkit::{TestPorts, fixtures};
 use pqauth_types::{Email, SessionId, Timestamp, UserId};
+use pqauth_workers::IntoHttpRequest;
 use serde_json::{Value as Json, json};
 use tower_layer::Layer as _;
 use tower_service::Service as _;
@@ -29,7 +30,7 @@ use crate::check::{Check, contains, equal};
 use crate::database::message;
 use crate::kernel_races::text;
 use crate::serve::Context;
-use crate::stub::{End, bytes, chunks};
+use crate::stub::{End, bytes, chunks, with_raw_url};
 
 const CLIENT: &str = "192.0.2.10";
 const TOKEN: &str = "pqs_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -143,11 +144,15 @@ struct World {
 
 impl World {
     fn new(source: ClientAddressSource) -> Check<Self> {
+        Self::at("/auth", source)
+    }
+
+    fn at(mount: &str, source: ClientAddressSource) -> Check<Self> {
         let ports = TestPorts::new();
         let builder = pqauth_testkit::builder(&ports).map_err(text)?;
         let auth = builder.feature(Metadata).build().map_err(text)?;
         let service = AuthService::builder(auth);
-        let service = service.mount("/auth").client_address(source);
+        let service = service.mount(mount).client_address(source);
         let service = service.build().map_err(text)?;
         Ok(Self { ports, service })
     }
@@ -186,7 +191,7 @@ impl World {
     }
 
     /// Sends `request` to the adapter, and gives the reply that the client gets.
-    async fn serve(&self, request: HttpRequest) -> Check<Reply> {
+    async fn serve(&self, request: impl IntoHttpRequest) -> Check<Reply> {
         let response = pqauth_workers::serve(self.service.clone(), request).await;
         reply(response.map_err(message)?).await
     }
@@ -250,6 +255,17 @@ fn with_body(
     headers: &[(&str, &str)],
     body: Option<worker::wasm_bindgen::JsValue>,
 ) -> Check<HttpRequest> {
+    let request = raw(path, method, headers, body)?;
+    HttpRequest::try_from(request).map_err(message)
+}
+
+/// Makes a request of the runtime. A fetch handler can also have this type.
+fn raw(
+    path: &str,
+    method: Method,
+    headers: &[(&str, &str)],
+    body: Option<worker::wasm_bindgen::JsValue>,
+) -> Check<Request> {
     let found = Headers::new();
     for (name, value) in [("x-request-id", "req_workers")].iter().chain(headers) {
         found.append(name, value).map_err(message)?;
@@ -258,7 +274,7 @@ fn with_body(
     init.with_method(method).with_headers(found).with_body(body);
     let url = format!("https://app.example{path}");
     let request = Request::new_with_init(&url, &init).map_err(message)?;
-    HttpRequest::try_from(request).map_err(message)
+    with_raw_url(request, &url)
 }
 
 /// Gives a `GET` request of the client [`CLIENT`].
@@ -327,6 +343,32 @@ pub(crate) async fn adp_5_serve_keeps_a_double_slash_in_the_path(_: Context) -> 
     Ok(())
 }
 
+/// The two request types of `serve` give the same reply.
+pub(crate) async fn adp_1_adp_5_a_path_with_a_dot_segment_is_not_a_route(_: Context) -> Check {
+    let headers = [("cf-connecting-ip", CLIENT)];
+    for mount in ["/auth", "/api/v1/auth"] {
+        let world = World::at(mount, ClientAddressSource::Socket)?;
+        for (path, expected) in [
+            ("/v1/devices", problem(401, "unauthenticated")),
+            ("/./v1/devices", problem(404, "not_found")),
+            ("/../auth/v1/devices", problem(404, "not_found")),
+            ("/%2e/v1/devices", problem(404, "not_found")),
+            ("/%2E/v1/devices", problem(404, "not_found")),
+            ("/%2e%2e/auth/v1/devices", problem(404, "not_found")),
+            ("/%2E%2E/auth/v1/devices", problem(404, "not_found")),
+        ] {
+            let path = format!("{mount}{path}");
+            let served = world
+                .serve(raw(&path, Method::Get, &headers, None)?)
+                .await?;
+            equal(&(&path, code(&served)?), &(&path, expected))?;
+            equal(&served, &world.route(&path).await?)?;
+            equal(&world.serve(get(&path)?).await?, &served)?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) async fn adp_5_serve_gives_the_response_of_the_service_to_a_head_request(
     _: Context,
 ) -> Check {
@@ -347,6 +389,125 @@ pub(crate) async fn oap_13_adp_5_serve_answers_the_metadata_path_at_the_root(_: 
         &field(&json_of(&body)?, "input"),
         &json!({"issuer": "auth"}),
     )
+}
+
+/// The text of the runtime has one character for each valid UTF-8 character of the field. The
+/// kernel gets the same bytes as with the other adapters.
+pub(crate) async fn adp_1_adp_5_a_header_value_that_is_not_ascii_arrives_as_its_utf_8_bytes(
+    _: Context,
+) -> Check {
+    let world = World::new(ClientAddressSource::Socket)?;
+    let path = "/auth/v1/devices";
+    for (text, bytes) in [
+        ("caf\u{e9}", b"caf\xc3\xa9".as_slice()),
+        // The runtime gives U+FFFD for a byte that is not valid UTF-8.
+        ("caf\u{fffd}", b"caf\xef\xbf\xbd"),
+        ("a\tb", b"a\tb"),
+    ] {
+        let headers = [("cf-connecting-ip", CLIENT), ("user-agent", text)];
+        let request = raw(path, Method::Get, &headers, None)?;
+        let request = request
+            .into_http_request()
+            .map_err(crate::kernel_races::text)?;
+        let found = request.headers().get("user-agent");
+        equal(&found.map(http::HeaderValue::as_bytes), &Some(bytes))?;
+        equal(&world.serve(request).await?, &world.route(path).await?)?;
+    }
+    Ok(())
+}
+
+/// Gives an error if `reply` is not the problem `malformed_request` with the identifier of the
+/// request.
+fn malformed(reply: &Reply) -> Check {
+    equal(&code(reply)?, &problem(400, "malformed_request"))?;
+    for (name, value) in [
+        ("content-type", "application/problem+json"),
+        ("x-request-id", "req_workers"),
+    ] {
+        let header = (name.to_owned(), value.to_owned());
+        equal(&(name, reply.1.contains(&header)), &(name, true))?;
+    }
+    Ok(())
+}
+
+/// `http::HeaderValue` cannot have a control character. If the adapter leaves out the header, a
+/// check of the service does not see it. For example, a request with no `Origin` can pass the
+/// check of the origin. The servers of axum and actix-web also refuse such a request.
+pub(crate) async fn adp_1_adp_5_a_header_value_that_the_adapter_cannot_read_gives_malformed_request(
+    _: Context,
+) -> Check {
+    let world = World::new(ClientAddressSource::Socket)?;
+    let json = ("content-type", "application/json");
+    for (name, value) in [
+        ("origin", "https://evil.example"),
+        ("authorization", "Bearer pqs_a"),
+        ("cookie", "a=b"),
+        ("sec-fetch-site", "cross-site"),
+        ("cf-connecting-ip", CLIENT),
+        ("x-forwarded-for", "203.0.113.9"),
+        ("accept", "text/html"),
+    ] {
+        for control in ["\u{1}", "\u{7f}"] {
+            let value = format!("{value}{control}");
+            let mut headers = vec![json, (name, value.as_str())];
+            if name != "cf-connecting-ip" {
+                headers.push(("cf-connecting-ip", CLIENT));
+            }
+            for (method, path) in [(Method::Get, METADATA), (Method::Post, CHALLENGE)] {
+                let body = (method == Method::Post).then(|| bytes(b"{}"));
+                let request = raw(path, method, &headers, body)?;
+                let served = world.serve(request).await?;
+                malformed(&served).map_err(|error| format!("{name} {path}: {error}"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// An application converts the request itself for its own routes. It must also not get a request
+/// with a missing header.
+pub(crate) async fn adp_1_adp_5_the_application_gets_an_error_for_a_request_that_is_not_readable(
+    _: Context,
+) -> Check {
+    for (value, is_error) in [("a=b", false), ("a=b\u{1}", true)] {
+        let request = raw("/app", Method::Get, &[("cookie", value)], None)?;
+        equal(&request.into_http_request().is_err(), &is_error)?;
+    }
+    Ok(())
+}
+
+/// `http::Uri` holds a maximum of 65,534 bytes.
+pub(crate) async fn adp_1_adp_5_a_url_that_the_adapter_cannot_read_gives_malformed_request(
+    _: Context,
+) -> Check {
+    let world = World::new(ClientAddressSource::Socket)?;
+    let headers = [("cf-connecting-ip", CLIENT)];
+    let start = format!("{METADATA}?");
+    let rest = 65_534 - "https://app.example".len() - start.len();
+    let request = |length| {
+        let path = format!("{start}{}", "a".repeat(length));
+        raw(&path, Method::Get, &headers, None)
+    };
+    equal(&world.serve(request(rest)?).await?.0, &200)?;
+    malformed(&world.serve(request(rest + 1)?).await?)
+}
+
+pub(crate) async fn adp_5_serve_accepts_a_request_of_the_runtime_with_a_body(_: Context) -> Check {
+    let world = World::new(ClientAddressSource::Socket)?;
+    let headers = [
+        ("cf-connecting-ip", CLIENT),
+        ("content-type", "application/json"),
+    ];
+    let limit = world.service.body_limit();
+    for size in [limit, limit + 1] {
+        let body = || Some(bytes(&vec![b' '; size]));
+        let request = raw(CHALLENGE, Method::Post, &headers, body())?;
+        let expected = with_body(CHALLENGE, Method::Post, &headers, body())?;
+        let served = world.serve(request).await?;
+        equal(&(served.0 == 413), &(size > limit))?;
+        equal(&served, &world.serve(expected).await?)?;
+    }
+    Ok(())
 }
 
 /// A route that reads the body and that operates with no session.

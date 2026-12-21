@@ -408,7 +408,8 @@ where
     let is_document = end.is_some() && end == mount.strip_prefix('/')
         || is_resource_metadata(path) && !is_resource_metadata(mount);
     let relative = path.strip_prefix(mount).filter(|_| !is_document);
-    let Some(path) = relative.or_else(at_root) else {
+    let path = relative.or_else(at_root);
+    let Some(path) = path.filter(|path| !dispatch::has_dot_segment(path)) else {
         return reply.problem(&AuthError::new(ErrorCode::NotFound));
     };
     let auth = &settings.auth;

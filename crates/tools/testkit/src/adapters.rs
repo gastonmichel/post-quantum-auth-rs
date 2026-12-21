@@ -65,6 +65,9 @@ pub const SCENARIOS: &[&str] = &[
     "qa_4_adp_8_the_address_of_the_application_applies_only_with_no_address_of_the_host",
     "qa_4_adp_8_with_no_address_the_reply_is_validation_failed",
     "qa_4_adp_8_a_proxy_header_with_more_than_one_value_applies_only_for_a_trusted_proxy",
+    "qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request",
+    "qa_4_adp_1_a_path_with_dot_segments_is_not_a_route",
+    "qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies",
     "qa_4_adp_1_two_fields_with_one_name_are_one_list",
     "qa_4_adp_1_the_flow_from_sign_up_to_sign_out_and_sign_in",
 ];
@@ -72,11 +75,7 @@ pub const SCENARIOS: &[&str] = &[
 /// The name of each scenario that does not run, because the adapters give different replies to it.
 /// The user decides the behavior. Then the scenario moves to [`SCENARIOS`]. Each scenario of this
 /// list has the reply that we recommend.
-pub const WAITING: &[&str] = &[
-    "qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies",
-    "qa_4_adp_1_a_path_with_dot_segments_is_not_a_route",
-    "qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request",
-];
+pub const WAITING: &[&str] = &[];
 
 /// The mount point of the auth routes in each driver.
 pub const MOUNT: &str = "/auth";
@@ -816,6 +815,49 @@ pub async fn qa_4_adp_8_a_proxy_header_with_more_than_one_value_applies_only_for
     world.check(request, &no_address()).await;
 }
 
+/// HTTP/2 permits a client to send more than one `Cookie` field (RFC 9113, section 8.2.3). The
+/// network of Cloudflare joins them before the Worker gets the request (ADP-5).
+pub async fn qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    let mut jar = Jar::new();
+    world.sign_up(&mut jar).await;
+    let session = jar.iter().find(|(name, _)| name.ends_with(".session"));
+    let session = session.map(|(name, value)| format!("{name}={value}"));
+    let request = read_session().header("cookie", "theme=dark");
+    let request = request.header("cookie", session.unwrap());
+    world.check(request, &SIGN_UP.read(&[])).await;
+}
+
+/// A proxy that removes the dot segments sees a different path. Thus such a path must not operate.
+pub async fn qa_4_adp_1_a_path_with_dot_segments_is_not_a_route<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    for path in [
+        "/auth/./v1/devices",
+        "/auth/none/../v1/devices",
+        "/auth/%2e/v1/devices",
+        // The position of the parameter in `DELETE /v1/devices/{id}`.
+        "/auth/v1/devices/..",
+        "/auth/v1/devices/%2E%2E",
+    ] {
+        for method in ["GET", "DELETE"] {
+            world.check(Request::new(method, path), &not_found()).await;
+        }
+    }
+}
+
+/// The service ignores the value, or it gives `malformed_request`.
+pub async fn qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    for name in ["user-agent", "accept"] {
+        let request = Request::new("GET", ECHO).header(name, b"caf\xe9");
+        world.check(request, &echo(&json!({}), CLIENT, None)).await;
+    }
+    for name in ["cookie", "authorization"] {
+        let request = Request::new("GET", ECHO).header(name, b"a=\xe9");
+        world.check(request, &not_well_formed(400, "")).await;
+    }
+}
+
 fn not_a_trusted_origin() -> Reply {
     let title = "The origin of the request is not trusted.";
     problem(403, "origin_not_allowed", title, "")
@@ -840,49 +882,6 @@ pub async fn qa_4_adp_1_two_fields_with_one_name_are_one_list<A: Adapter>() {
     let request = two("user-agent", "first", "second").json("{}");
     let expected = echo(&json!({}), CLIENT, Some("first, second"));
     world.check(request, &expected).await;
-}
-
-// The scenarios of `WAITING`.
-
-/// The Workers runtime joins the two values with a comma. The Workers adapter gives the reply 400
-/// `malformed_request`. The axum adapter and the actix-web adapter give the session.
-pub async fn qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies<A: Adapter>() {
-    let world = World::<A>::new(&[]);
-    let mut jar = Jar::new();
-    world.sign_up(&mut jar).await;
-    let session = jar.iter().find(|(name, _)| name.ends_with(".session"));
-    let session = session.map(|(name, value)| format!("{name}={value}"));
-    let request = read_session().header("cookie", "theme=dark");
-    let request = request.header("cookie", session.unwrap());
-    world.check(request, &SIGN_UP.read(&[])).await;
-}
-
-/// The type `Request` of the Workers runtime removes the dot segments from the URL. Thus the
-/// Workers adapter gives the request to the route. The other adapters give 404.
-pub async fn qa_4_adp_1_a_path_with_dot_segments_is_not_a_route<A: Adapter>() {
-    let world = World::<A>::new(&[]);
-    for path in [
-        "/auth/./v1/devices",
-        "/auth/none/../v1/devices",
-        "/auth/%2e/v1/devices",
-    ] {
-        world.check(Request::new("GET", path), &not_found()).await;
-    }
-}
-
-/// The `worker` crate refuses to convert a request with such a value, before the Workers adapter
-/// gets it. Its fetch handler then gives the status 500. The service ignores the value, or it gives
-/// `malformed_request`.
-pub async fn qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request<A: Adapter>() {
-    let world = World::<A>::new(&[]);
-    for name in ["user-agent", "accept"] {
-        let request = Request::new("GET", ECHO).header(name, b"caf\xe9");
-        world.check(request, &echo(&json!({}), CLIENT, None)).await;
-    }
-    for name in ["cookie", "authorization"] {
-        let request = Request::new("GET", ECHO).header(name, b"a=\xe9");
-        world.check(request, &not_well_formed(400, "")).await;
-    }
 }
 
 #[cfg(test)]
@@ -914,13 +913,7 @@ mod tests {
         for name in WAITING {
             writeln!(output, "this scenario waits for a decision: {name}").unwrap();
         }
-        assert_eq!(
-            WAITING,
-            [
-                "qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies",
-                "qa_4_adp_1_a_path_with_dot_segments_is_not_a_route",
-                "qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request",
-            ]
-        );
+        let none: [&str; 0] = [];
+        assert_eq!(WAITING, none);
     }
 }
