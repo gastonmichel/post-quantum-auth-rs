@@ -222,11 +222,21 @@ impl Feature for Echo {
     ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
         let caller = cx.caller();
         let input: Option<Json> = serde_json::from_slice(input.body).ok();
-        let body = json!({
+        let mut body = json!({
             "input": input,
             "address": caller.client_address.map(|address| address.to_string()),
             "user_agent": caller.user_agent,
         });
+        // The key of the header `Authorization` and the value of `X-Pqauth-Challenge`. No scenario
+        // sends a real secret to this route.
+        for (name, value) in [
+            ("api_key", &caller.api_key),
+            ("binding", &caller.challenge_binding),
+        ] {
+            if let Some(value) = value {
+                body[name] = json!(value.expose_secret());
+            }
+        }
         let state = |name, value: Option<&str>| ClientState {
             name,
             value: value.map(str::to_owned),
@@ -882,6 +892,24 @@ pub async fn qa_4_adp_1_two_fields_with_one_name_are_one_list<A: Adapter>() {
     let request = two("user-agent", "first", "second").json("{}");
     let expected = echo(&json!({}), CLIENT, Some("first, second"));
     world.check(request, &expected).await;
+    // The two values are one incorrect credential and one incorrect binding (API-4, API-7).
+    for (name, field, first, second, joined) in [
+        (
+            "authorization",
+            "api_key",
+            "Bearer pqk_a",
+            "Bearer pqk_b",
+            "pqk_a, Bearer pqk_b",
+        ),
+        ("x-pqauth-challenge", "binding", "a", "b", "a, b"),
+    ] {
+        let mut body = json!({"input": {}, "address": CLIENT, "user_agent": null});
+        body[field] = json!(joined);
+        let expected = reply(200, "application/json", &COOKIES, &body.to_string());
+        world
+            .check(two(name, first, second).json("{}"), &expected)
+            .await;
+    }
 }
 
 #[cfg(test)]
