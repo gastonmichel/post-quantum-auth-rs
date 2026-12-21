@@ -376,7 +376,7 @@
     <li><strong>The client.</strong>
       <ul>
         <li>With <code>client_secret_basic</code>, the body can also have the same <code>client_id</code>. A different <code>client_id</code> gives <code>invalid_request</code>.</li>
-        <li>Two <code>Authorization</code> headers give <code>invalid_request</code>. The server ignores a scheme that is not <code>Basic</code>. Thus a session token or an API key has no effect.</li>
+        <li>Two <code>Authorization</code> headers give <code>invalid_request</code>. An <code>Authorization</code> value with a comma gives the same reply at each OAuth endpoint (2026-12-21). The cause is that Workers joins two headers with a comma before pqauth gets them (<a href="../08-adapters.html#ADP-1">ADP-1</a>). A correct <code>Basic</code> or <code>Bearer</code> value has no comma. The server ignores a different scheme that has no comma. Thus a session token or an API key has no effect.</li>
         <li>A <code>client_assertion</code> is a method that the server does not support (OAP-4). Alone it gives <code>invalid_client</code>.</li>
         <li>A client without the grant type gets <code>unauthorized_client</code>.</li>
       </ul>

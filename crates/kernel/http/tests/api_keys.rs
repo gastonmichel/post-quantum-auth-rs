@@ -301,6 +301,40 @@ fn aky_1_adp_1_the_layer_stores_the_bearer_of_a_key_and_no_session() {
 }
 
 #[test]
+fn adp_1_aky_1_two_authorization_fields_with_a_key_are_one_joined_value_and_give_no_credential() {
+    let (world, _) = world();
+    let browser = world.signed_in(world.user(2));
+    let app = App::default();
+    let mut service = AuthLayer::new(&world.service).layer(app.clone());
+    let good = format!("Bearer {GOOD}");
+    let refused = (401, String::from("unauthenticated"));
+    let requests = |path| {
+        [
+            plain(Method::GET, path, ""),
+            browser.request(Method::GET, path, ""),
+        ]
+    };
+    for second in [good.as_str(), "Bearer pqk_unknown", "Basic YTpi"] {
+        for request in requests("/v1/who") {
+            let joined = with_key(request.clone(), &format!("{GOOD}, {second}"));
+            assert_eq!(problem(&world.send(joined)), refused, "{second}");
+            let mut two = with_key(request, GOOD);
+            let headers = two.headers_mut();
+            headers.append("authorization", second.parse().unwrap());
+            assert_eq!(problem(&world.send(two)), refused, "{second}");
+        }
+        for request in requests("/api/me") {
+            let mut two = with_key(request, GOOD);
+            let headers = two.headers_mut();
+            headers.append("authorization", second.parse().unwrap());
+            now_or_never(service.call(two)).unwrap().unwrap();
+        }
+    }
+    let nothing: Stored = (false, None);
+    assert_eq!(*app.0.lock().unwrap(), vec![nothing; 6]);
+}
+
+#[test]
 fn aky_1_adp_1_an_auth_route_under_the_layer_resolves_the_key_one_time() {
     let (world, keys) = world();
     let mut service = AuthLayer::new(&world.service).layer(world.service.clone());

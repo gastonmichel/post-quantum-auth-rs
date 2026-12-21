@@ -15,6 +15,7 @@ use http::{HeaderValue, Method, Request};
 use pqauth_codec::origin::{Origin, TrustedOrigins};
 use pqauth_http::{AuthService, Buffered, ClientAddressSource, HttpConfigError, TrustedProxies};
 use pqauth_testkit::now_or_never;
+use serde_json::{Value, json};
 use world::{
     Browser, GOOD_CODE, TestFeature, World, json, plain, problem, set_cookie, sign_in_body, text,
 };
@@ -955,5 +956,167 @@ fn adp_1_arc_7_the_media_type_check_does_not_read_a_second_field_after_the_param
         let request = post("/v1/sign-in/test", &sign_in_body(world.user(1)), None);
         let response = world.send(with_fields(request, "content-type", values));
         assert_eq!(response.status(), 200, "{}", text(&response));
+    }
+}
+
+/// Sends `request` with a field of the header `name` for each value. A value can be bytes that are not text.
+fn send_values(
+    world: &World,
+    mut request: Request<Buffered>,
+    name: &'static str,
+    values: &[&[u8]],
+) -> http::Response<Buffered> {
+    for value in values {
+        let value = HeaderValue::from_bytes(value).unwrap();
+        request.headers_mut().append(name, value);
+    }
+    world.send(request)
+}
+
+#[test]
+fn adp_1_api_4_two_authorization_fields_are_one_joined_value_and_give_no_credential() {
+    let world = World::new();
+    let good = format!("Bearer {}", bearer_sign_in(&world));
+    let browser = world.signed_in(world.user(2));
+    let name = "authorization";
+    // A session cookie that is valid does not authenticate a request with a bearer that is not valid.
+    for cookies in [&Browser::default(), &browser] {
+        let send = |values: &[&str]| {
+            let values: Vec<_> = values.iter().map(|value| value.as_bytes()).collect();
+            let request = cookies.request(Method::GET, "/v1/devices", "");
+            // The browser origin has no permission for the bearer transport (API-4).
+            let request = with_fields(request, "origin", &[]);
+            send_values(&world, request, name, &values)
+        };
+        assert_eq!(send(&[&good]).status(), 200);
+        expect_problem(&send(&["Bearer pqs_unknown"]), 401, "unauthenticated");
+        for (first, second) in [
+            (good.as_str(), "Bearer pqs_unknown"),
+            ("Bearer pqs_unknown", good.as_str()),
+            (&good, &good),
+            (&good, "Basic YTpi"),
+            (&good, ""),
+        ] {
+            let joined = format!("{first}, {second}");
+            for values in [&[joined.as_str()][..], &[first, second]] {
+                let response = send(values);
+                expect_problem(&response, 401, "unauthenticated");
+                assert!(set_cookie(&response, SESSION).is_none());
+            }
+        }
+    }
+}
+
+/// Gives the user of the session for two fields, and then for one field with the joined value. The
+/// value is `null` if the request has no credential.
+fn users_of_two_and_joined(world: &World, browser: &Browser, fields: [&str; 2]) -> [Value; 2] {
+    let joined = fields.join(", ");
+    [&fields[..], &[&joined]].map(|values| {
+        let request = browser.request(Method::GET, "/v1/session", "");
+        // The browser origin has no permission for the bearer transport (API-4).
+        let request = with_fields(request, "origin", &[]);
+        let response = world.send(with_fields(request, "authorization", values));
+        assert_eq!(response.status(), 200, "{fields:?}: {}", text(&response));
+        json(&response)["user"]["id"].clone()
+    })
+}
+
+/// A field that does not start with the bearer scheme hides a bearer that follows it. Thus the
+/// request has no bearer, and only the cookie authenticates.
+fn only_the_cookie_authenticates(first: &str) {
+    let world = World::new();
+    let good = format!("Bearer {}", bearer_sign_in(&world));
+    let browser = world.signed_in(world.user(2));
+    let user = json!(world::fixtures_user(2));
+    let users = |browser: &Browser| users_of_two_and_joined(&world, browser, [first, &good]);
+    assert_eq!(users(&browser), [user.clone(), user]);
+    assert_eq!(users(&Browser::default()), [Value::Null, Value::Null]);
+}
+
+#[test]
+fn adp_1_api_4_after_a_basic_field_a_bearer_field_has_no_effect_and_the_cookie_authenticates() {
+    only_the_cookie_authenticates("Basic x");
+}
+
+#[test]
+fn adp_1_api_4_after_an_empty_field_a_bearer_field_has_no_effect_and_the_cookie_authenticates() {
+    only_the_cookie_authenticates("");
+}
+
+#[test]
+fn adp_1_api_4_two_fields_with_a_session_token_have_no_effect_when_the_bearer_transport_is_off() {
+    // The service of this world does not enable the bearer transport.
+    let world = World::local();
+    let sign_in = |n| {
+        let body = sign_in_body(world.user(n));
+        let mut browser = Browser::default();
+        browser.apply(&world.send(plain(Method::POST, "/v1/sign-in/test", &body)));
+        browser
+    };
+    let first = sign_in(1);
+    let good = format!("Bearer {}", first.cookie("pqauth.session").unwrap());
+    let user = json!(world::fixtures_user(2));
+    let browser = sign_in(2);
+    for fields in [[good.as_str(), &good], [&good, "Basic x"]] {
+        let users = |browser| users_of_two_and_joined(&world, browser, fields);
+        assert_eq!(users(&browser), [user.clone(), user.clone()]);
+        assert_eq!(users(&Browser::default()), [Value::Null, Value::Null]);
+    }
+}
+
+#[test]
+fn adp_1_api_4_an_authorization_field_that_is_not_text_is_refused_in_each_position() {
+    let world = World::new();
+    let good = format!("Bearer {}", bearer_sign_in(&world));
+    let good = good.as_bytes();
+    let send = |values: &[&[u8]]| {
+        let request = plain(Method::GET, "/v1/devices", "");
+        send_values(&world, request, "authorization", values)
+    };
+    for values in [[b"\xe9", good], [good, b"\xe9"]] {
+        expect_problem(&send(&values), 400, "malformed_request");
+    }
+    assert_eq!(send(&[good]).status(), 200);
+}
+
+#[test]
+fn adp_1_api_7_two_challenge_fields_are_one_joined_value_and_are_not_the_binding() {
+    // Each request has its own world. Thus the rate limit has no effect.
+    let send = |has_cookie: bool, values: &dyn Fn(&str) -> Vec<Vec<u8>>| {
+        let world = World::two_factor();
+        let user = world.user(1);
+        let body = format!(r#"{{"user":"{user}","token_transport":"body"}}"#);
+        let response = world.send(plain(Method::POST, "/v1/sign-in/test", &body));
+        let challenge = &json(&response)["challenge"];
+        let good = challenge["binding"].as_str().unwrap();
+        let id = challenge["id"].as_str().unwrap();
+        let mut browser = Browser::default();
+        if has_cookie {
+            let cookie = String::from("__Host-pqauth.challenge");
+            browser.cookies.insert(cookie, good.to_owned());
+        }
+        let body = format!(r#"{{"method":"totp","code":"{GOOD_CODE}"}}"#);
+        let path = format!("/v1/challenges/{id}/verify");
+        let request = browser.request(Method::POST, &path, &body);
+        let values = values(good);
+        let values: Vec<_> = values.iter().map(Vec::as_slice).collect();
+        send_values(&world, request, "x-pqauth-challenge", &values)
+    };
+    let not_text = || b"\xe9".to_vec();
+    // The service reads the header first. Thus the correct cookie does not replace the header.
+    for cookie in [false, true] {
+        assert_eq!(send(cookie, &|good| vec![good.into()]).status(), 200);
+        let refused = |values: &dyn Fn(&str) -> Vec<Vec<u8>>| {
+            expect_problem(&send(cookie, values), 404, "not_found");
+        };
+        refused(&|_| vec![b"incorrect".to_vec()]);
+        refused(&|good| vec![format!("{good}, incorrect").into()]);
+        refused(&|good| vec![good.into(), b"incorrect".to_vec()]);
+        refused(&|good| vec![b"incorrect".to_vec(), good.into()]);
+        refused(&|good| vec![good.into(), good.into()]);
+        let response = send(cookie, &|good| vec![not_text(), good.into()]);
+        expect_problem(&response, 400, "malformed_request");
+        let response = send(cookie, &|good| vec![good.into(), not_text()]);
+        expect_problem(&response, 400, "malformed_request");
     }
 }

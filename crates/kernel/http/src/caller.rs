@@ -97,17 +97,6 @@ impl LayerBearer {
     }
 }
 
-/// Gives the text of the header `name`.
-fn header_text<'a>(
-    headers: &'a HeaderMap,
-    name: &HeaderName,
-) -> Result<Option<&'a str>, AuthError> {
-    headers
-        .get(name)
-        .map(|value| value.to_str().map_err(|_| malformed()))
-        .transpose()
-}
-
 /// Gives the text of the header `name`, which has one value. If the request has more than one
 /// field of the header, the text is all the fields, joined with a comma (ADP-1, decided on 2026-12-21).
 pub(crate) fn joined_text(
@@ -160,8 +149,10 @@ pub(crate) fn read(
             .filter(|value| !value.is_empty())
             .map(|value| Secret::new(value.to_owned())))
     };
-    let text = |name: &HeaderName| header_text(headers, name);
-    let token = text(&AUTHORIZATION)?
+    let text = |name: &HeaderName| joined_text(headers, name).map_err(|_| malformed());
+    let authorization = text(&AUTHORIZATION)?;
+    let token = authorization
+        .as_deref()
         .and_then(|value| value.split_once(' '))
         .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
         .map(|(_, token)| token.trim());
@@ -181,7 +172,7 @@ pub(crate) fn read(
         Ok(Some(text)) => Origin::parse(&text).map_or(OriginHeader::Other, OriginHeader::Valid),
         Err(_) => OriginHeader::Other,
     };
-    let binding = text(&CHALLENGE_BINDING)?.map(|value| Secret::new(value.to_owned()));
+    let binding = text(&CHALLENGE_BINDING)?.map(Secret::new);
     let caller = Caller {
         challenge_binding: binding.map_or_else(|| cookie(CHALLENGE_COOKIE), |b| Ok(Some(b)))?,
         known_device: cookie(DEVICE_COOKIE)?,

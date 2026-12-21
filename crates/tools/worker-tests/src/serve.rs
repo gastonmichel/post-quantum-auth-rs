@@ -831,6 +831,7 @@ pub(crate) const TESTS: &[(&str, Run)] = tests! {
         cry_5_adp_5_the_client_gets_the_session_cookie_and_the_debug_form_does_not_show_it,
         adp_5_a_response_with_no_content_stays_with_no_body,
         adp_5_two_cookie_fields_of_the_runtime_fail_closed,
+        oap_12_adp_1_adp_5_two_authorization_fields_give_invalid_request,
         adp_1_the_session_layer_operates_with_the_request_of_the_runtime,
     }
     adapter_ports {

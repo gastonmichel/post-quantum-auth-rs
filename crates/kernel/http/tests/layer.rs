@@ -306,6 +306,38 @@ fn adp_1_a_sec_fetch_site_that_is_not_text_is_no_refused_origin_with_no_cross_si
 }
 
 #[test]
+fn adp_1_api_4_the_layer_joins_two_authorization_fields_and_stores_no_session() {
+    let world = World::new();
+    let browser = world.signed_in(world.user(1));
+    let token = browser.cookie(SESSION).unwrap();
+    let good = http::HeaderValue::from_str(&format!("Bearer {token}")).unwrap();
+    let unknown = http::HeaderValue::from_static("Bearer pqs_unknown");
+    let not_text = http::HeaderValue::from_bytes(b"\xe9").unwrap();
+    // The session cookie is valid. It does not replace a bearer that is not valid.
+    for request in [
+        plain(Method::GET, "/api/me", ""),
+        browser.request(Method::GET, "/api/me", ""),
+    ] {
+        for (first, second) in [
+            (&good, &unknown),
+            (&unknown, &good),
+            (&good, &good),
+            (&good, &not_text),
+            (&not_text, &good),
+        ] {
+            let mut request = request.clone();
+            let headers = request.headers_mut();
+            headers.append("authorization", first.clone());
+            headers.append("authorization", second.clone());
+            let app = App::default();
+            let response = send(&world, &app, request);
+            assert_eq!(text(&response), "app");
+            assert!(app.seen()[0].is_none(), "{first:?}, {second:?}");
+        }
+    }
+}
+
+#[test]
 fn adp_1_a_safe_method_and_a_bearer_token_do_not_get_the_cross_site_check_of_the_layer() {
     let world = World::new();
     let user = world.user(1);
