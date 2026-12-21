@@ -244,6 +244,32 @@ fn adp_1_the_layer_applies_the_cross_site_check_of_the_auth_routes() {
 }
 
 #[test]
+fn adp_1_api_5_the_layer_joins_two_fields_of_a_header_of_the_cross_site_check() {
+    let world = World::new();
+    let browser = world.signed_in(world.user(1));
+    let origin = "https://app.example";
+    for (name, first, second) in [
+        ("origin", origin, "https://evil.example"),
+        ("origin", "https://evil.example", origin),
+        ("origin", origin, origin),
+        ("sec-fetch-site", "same-origin", "cross-site"),
+        ("sec-fetch-site", "cross-site", "same-origin"),
+        ("sec-fetch-site", "same-origin", "same-origin"),
+    ] {
+        let mut request = browser.request(Method::POST, "/api/me", "{}");
+        let headers = request.headers_mut();
+        // The trusted origin decides. With `same-origin`, the check does not read the origin.
+        headers.insert("sec-fetch-site", "cross-site".parse().unwrap());
+        headers.insert(name, first.parse().unwrap());
+        headers.append(name, second.parse().unwrap());
+        let app = App::default();
+        send(&world, &app, request);
+        assert!(app.seen()[0].is_none(), "{name}: {first}, {second}");
+        assert_eq!(*app.refused.lock().unwrap(), vec![true]);
+    }
+}
+
+#[test]
 fn adp_1_a_safe_method_and_a_bearer_token_do_not_get_the_cross_site_check_of_the_layer() {
     let world = World::new();
     let user = world.user(1);

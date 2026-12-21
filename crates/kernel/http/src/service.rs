@@ -24,7 +24,7 @@ use pqauth_types::Secret;
 use serde::Deserialize;
 
 use crate::body::{AuthBody, ReadError, read};
-use crate::caller::{self, Incoming, LayerBearer};
+use crate::caller::{self, Incoming, LayerBearer, joined_text};
 use crate::config::{AuthServiceBuilder, Settings};
 use crate::cross_site;
 use crate::dispatch::{self, Matched};
@@ -225,10 +225,9 @@ const REQUEST_ID_LEN: usize = 128;
 
 /// Gives the request identifier: the `X-Request-Id` of the request, or a new identifier (API-2, ADP-2).
 pub(crate) fn request_id(settings: &Settings, parts: &Parts) -> String {
-    let sent = parts
-        .headers
-        .get(REQUEST_ID)
-        .and_then(|value| value.to_str().ok())
+    let sent = joined_text(&parts.headers, &REQUEST_ID)
+        .ok()
+        .flatten()
         .filter(|text| {
             (1..=REQUEST_ID_LEN).contains(&text.len())
                 && text
@@ -236,7 +235,7 @@ pub(crate) fn request_id(settings: &Settings, parts: &Parts) -> String {
                     .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte))
         });
     if let Some(sent) = sent {
-        return sent.to_owned();
+        return sent;
     }
     let mut bytes = [0_u8; 16];
     if settings.auth.entropy().fill(&mut bytes).is_err() {
@@ -322,10 +321,9 @@ fn media_type(parts: &Parts, route: &Route) -> Result<(), AuthError> {
         _ if route.method == Method::Post => "application/json",
         _ => return Ok(()),
     };
-    let sent = parts
-        .headers
-        .get(CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
+    let sent = joined_text(&parts.headers, &CONTENT_TYPE).ok().flatten();
+    let sent = sent
+        .as_deref()
         .and_then(|text| text.split(';').next())
         .map(str::trim);
     if sent.is_some_and(|sent| sent.eq_ignore_ascii_case(expected)) {
