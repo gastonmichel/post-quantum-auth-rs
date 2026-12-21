@@ -52,7 +52,7 @@ macro_rules! tests {
     };
 }
 
-const TESTS: &[(&str, Run)] = tests! {
+pub(crate) const TESTS: &[(&str, Run)] = tests! {
     facts {
         sto_13_d1_accepts_a_strict_table,
         sto_13_a_strict_table_refuses_an_incorrect_type,

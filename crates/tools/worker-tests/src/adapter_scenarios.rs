@@ -10,7 +10,7 @@ use pqauth_testkit::adapters::{APPLICATION, Adapter, MOUNT, Reply};
 use worker::{Body, Headers, HttpRequest, HttpResponse, Method, Request, RequestInit, Response};
 
 use crate::check::{Check, equal};
-use crate::serve::Context;
+use crate::serve::{Context, TESTS};
 use crate::stub::bytes;
 
 /// The service of the application of ADP-5.
@@ -73,8 +73,8 @@ impl Workers {
     }
 }
 
-/// Makes a test of each scenario, and a test that shows that no scenario is missing. A scenario that
-/// fails panics, and the runtime gives the failure.
+/// Makes a test of each scenario, and a test that shows that the runner has each one. A scenario
+/// that fails panics, and the runtime gives the failure.
 macro_rules! scenarios {
     ($($name:ident),* $(,)?) => {
         $(
@@ -87,8 +87,13 @@ macro_rules! scenarios {
         pub(crate) async fn qa_4_the_adapter_runs_each_scenario_of_all_the_adapters(
             _: Context,
         ) -> Check {
-            let mut found = vec![$(stringify!($name)),*];
+            let made = [$(stringify!($name)),*];
             let mut expected = pqauth_testkit::adapters::SCENARIOS.to_vec();
+            // The runner uses `TESTS`. Thus a scenario that is only in this module does not run.
+            let listed = TESTS.iter().map(|(name, _)| *name);
+            let mut found: Vec<_> = listed
+                .filter(|name| made.contains(name) || expected.contains(name))
+                .collect();
             found.sort_unstable();
             expected.sort_unstable();
             equal(&found, &expected)
