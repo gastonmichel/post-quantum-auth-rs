@@ -492,6 +492,47 @@ pub(crate) async fn adp_1_adp_5_a_url_that_the_adapter_cannot_read_gives_malform
     malformed(&world.serve(request(rest + 1)?).await?)
 }
 
+/// `http::HeaderName` holds a maximum of 65,535 bytes.
+pub(crate) async fn adp_1_adp_5_a_header_name_that_is_too_long_gives_malformed_request(
+    _: Context,
+) -> Check {
+    let world = World::new(ClientAddressSource::Socket)?;
+    let request = |length| {
+        let name = "a".repeat(length);
+        let headers = [("cf-connecting-ip", CLIENT), (name.as_str(), "1")];
+        raw(METADATA, Method::Get, &headers, None)
+    };
+    equal(&world.serve(request(65_535)?).await?.0, &200)?;
+    malformed(&world.serve(request(65_536)?).await?)
+}
+
+/// The problem has a new identifier. It does not copy a value that the kernel does not accept.
+pub(crate) async fn adp_1_api_2_a_problem_of_the_adapter_does_not_copy_an_incorrect_request_id(
+    _: Context,
+) -> Check {
+    let long = "a".repeat(129);
+    for id in ["req 1", "req_\u{e9}", "req_<b>", &long, "req_\u{1}"] {
+        let world = World::new(ClientAddressSource::Socket)?;
+        let request = raw(METADATA, Method::Get, &[("accept", "a\u{1}")], None)?;
+        request.headers().set("x-request-id", id).map_err(message)?;
+        let reply = world.serve(request).await?;
+        equal(&code(&reply)?, &problem(400, "malformed_request"))?;
+        let found = reply.1.iter().filter(|(name, _)| name == "x-request-id");
+        let found: Vec<_> = found.map(|(_, value)| value.as_str()).collect();
+        // The kernel makes an identifier from 16 bytes of the entropy source (API-2).
+        let is_new = |found: &str| {
+            found.strip_prefix("req_").is_some_and(|hex| {
+                hex.len() == 32 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+        };
+        equal(
+            &(id, found.len(), found.iter().all(|id| is_new(id))),
+            &(id, 1, true),
+        )?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn adp_5_serve_accepts_a_request_of_the_runtime_with_a_body(_: Context) -> Check {
     let world = World::new(ClientAddressSource::Socket)?;
     let headers = [
