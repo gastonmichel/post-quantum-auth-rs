@@ -20,7 +20,7 @@ use crate::problem;
 /// # Errors
 ///
 /// Returns `malformed_request` for two `Authorization` headers, because a client uses only one
-/// method, and for a header that is not visible ASCII.
+/// method, for a value that has a comma, and for a header that is not visible ASCII.
 pub(crate) fn take_credentials(
     parts: &mut Parts,
     expected: &str,
@@ -34,6 +34,12 @@ pub(crate) fn take_credentials(
         return Ok(None);
     };
     let text = value.to_str().map_err(|_| malformed())?;
+    // ADP-1: the Workers runtime joins two headers with a comma. No correct value of the schemes
+    // `Basic` and `Bearer` has a comma: the credentials are base64 (`pqauth_codec::base64`), and
+    // the access token is a prefix and base64url (`SecretToken::parse`).
+    if text.contains(',') {
+        return Err(malformed());
+    }
     // The scheme with no credentials is also an attempt to authenticate.
     let (scheme, credentials) = text.split_once(' ').unwrap_or((text, ""));
     Ok(scheme

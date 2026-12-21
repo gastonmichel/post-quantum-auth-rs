@@ -18,7 +18,12 @@ use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
 use pqauth_http::{AuthLayer, AuthService, Buffered, ClientAddressSource, PeerAddress};
 use pqauth_http::{OriginRefused, TrustedProxies};
+use pqauth_oauth_provider::{
+    AuthOAuthProvider as _, ClientAuthMethod, ClientCreation, OAuthProviderConfig,
+    OAuthProviderFeature,
+};
 use pqauth_testkit::{TestPorts, fixtures};
+use pqauth_tokens::{TokensConfig, TokensFeature};
 use pqauth_types::{Email, SessionId, Timestamp, UserId};
 use pqauth_workers::IntoHttpRequest;
 use serde_json::{Value as Json, json};
@@ -692,6 +697,56 @@ pub(crate) async fn adp_5_two_cookie_fields_of_the_runtime_fail_closed(_: Contex
         )?;
         let reply = world.serve(request).await?;
         equal(&code(&reply)?, &problem(400, "malformed_request"))?;
+    }
+    Ok(())
+}
+
+/// The runtime joins two `Authorization` fields with a comma. The reply is the reply of the axum and
+/// actix adapters to two fields. The form of the request does not authenticate the client.
+pub(crate) async fn oap_12_adp_1_adp_5_two_authorization_fields_give_invalid_request(
+    _: Context,
+) -> Check {
+    let ports = TestPorts::new();
+    let store = ports.store.clone();
+    let mut tokens = TokensConfig::new([]);
+    tokens.mount = String::from("/auth");
+    let config = OAuthProviderConfig::new("/authorize");
+    let auth = pqauth_testkit::builder(&ports)
+        .map_err(text)?
+        .feature(TokensFeature::new(tokens, store.clone()))
+        .feature(OAuthProviderFeature::new(config, store))
+        .build()
+        .map_err(text)?;
+    let mut creation = ClientCreation::new("Client", ClientAuthMethod::SecretPost);
+    creation.redirect_uris = vec![String::from("https://client.example/callback")];
+    let created = auth.oauth_provider().create_client(&creation).await;
+    let created = created.map_err(text)?;
+    let id = created.client.client_id;
+    let secret = created.client_secret.ok_or("the client has no secret")?;
+    let secret = secret.0.expose_secret();
+    let form = format!("client_id={id}&client_secret={secret}&token=x");
+    let service = AuthService::builder(auth).mount("/auth");
+    let service = service.client_address(ClientAddressSource::Socket);
+    let service = service.build().map_err(text)?;
+    let world = World { ports, service };
+
+    let bearer = ("authorization", "Bearer pqa_a");
+    let basic = ("authorization", "Basic YTpi");
+    for (fields, status, name, expected) in [
+        (&[][..], 200, "active", json!(false)),
+        (&[bearer, basic], 400, "error", json!("invalid_request")),
+        (&[basic, bearer], 400, "error", json!("invalid_request")),
+    ] {
+        let mut headers = vec![
+            ("cf-connecting-ip", CLIENT),
+            ("content-type", "application/x-www-form-urlencoded"),
+        ];
+        headers.extend(fields);
+        let body = Some(bytes(form.as_bytes()));
+        let request = raw("/auth/oauth2/introspect", Method::Post, &headers, body)?;
+        let reply = world.serve(request).await?;
+        let found = (reply.0, field(&json_of(&reply.2)?, name));
+        equal(&(fields, found), &(fields, (status, expected)))?;
     }
     Ok(())
 }
