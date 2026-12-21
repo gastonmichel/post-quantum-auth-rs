@@ -11,7 +11,8 @@ repository.workspace = true
 pqauth-core.workspace = true
 pqauth-http = { path = "../../kernel/http", version = "0.0.0" }
 # All default features are off. Only extractors and routing, and the tokio feature for ConnectInfo (spec/03-dependencies.html).
-axum = { version = "0.8.9", default-features = false, features = ["tokio"] }
+# The original-uri feature gives the raw path of the request (ADP-1). It adds no crate.
+axum = { version = "0.8.9", default-features = false, features = ["original-uri", "tokio"] }
 tower-service.workspace = true
 # Optional. All default features are off. Only the cors, limit and sensitive-headers helpers (ADP-2, spec/03-dependencies.html).
 tower-http = { version = "0.7.1", default-features = false, features = ["cors", "limit", "sensitive-headers"], optional = true }

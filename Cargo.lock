@@ -1450,6 +1450,7 @@ version = "0.0.0"
 dependencies = [
  "actix-web",
  "http 1.6.0",
+ "http-body",
  "pqauth-core",
  "pqauth-crypto",
  "pqauth-http",
