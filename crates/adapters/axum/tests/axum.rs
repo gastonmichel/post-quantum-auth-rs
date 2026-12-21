@@ -298,6 +298,68 @@ fn adp_1_adp_3_a_refused_path_that_is_also_a_route_pattern_reaches_no_route() {
     assert_eq!(bytes(send(&router, request(raw))), expected);
 }
 
+/// Gives a mount point with the path parameter `{tenant}` and a middleware that changes the path
+/// after the nest. A path that ends in `/alias` becomes `/v1/devices`.
+fn changed_path(world: &World) -> [Router; 2] {
+    async fn change(mut request: Request<Body>) -> Request<Body> {
+        if request.uri().path().ends_with("/alias") {
+            *request.uri_mut() = "/v1/devices".parse().unwrap();
+        }
+        request
+    }
+    let service = pqauth_axum::service(world.service.clone());
+    let changed = Router::new()
+        .fallback_service(service)
+        .layer(axum::middleware::map_request(change));
+    [
+        Router::new().nest_service("/{tenant}/auth", changed.clone()),
+        Router::new().nest("/{tenant}", Router::new().nest_service("/auth", changed)),
+    ]
+}
+
+#[test]
+fn adp_1_adp_3_a_changed_path_does_not_hide_an_incorrect_mount_point() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/no-such-route");
+    let mut reached = Vec::new();
+    for (layout, router) in changed_path(&world).iter().enumerate() {
+        for path in [
+            "/%61/auth/alias",
+            "/a%2Fb/auth/alias",
+            "/./auth/alias",
+            "/../auth/alias",
+            "/%2e%2E/auth/alias",
+            "/acme/auth//alias",
+            // The adapter cannot know where the mount point ends. Thus it examines the full path.
+            "/acme/auth/%61/alias",
+            // The middleware does not change this path.
+            "/%61/auth/v1/devices",
+        ] {
+            let reply = bytes(send(router, request(path)));
+            if reply != expected {
+                reached.push((layout, path, reply.0.as_u16(), code(&reply.2)));
+            }
+        }
+    }
+    assert!(reached.is_empty(), "{reached:#?}");
+}
+
+#[test]
+fn adp_1_adp_3_a_changed_path_with_a_correct_original_path_reaches_its_route() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/v1/devices");
+    assert_eq!(code(&expected.2), "unauthenticated");
+    for router in &changed_path(&world) {
+        for path in [
+            "/acme/auth/alias",
+            "/acme/auth/alias?a=%2F/../",
+            "/acme/auth/v1/devices",
+        ] {
+            assert_eq!(bytes(send(router, request(path))), expected, "{path}");
+        }
+    }
+}
+
 fn app(world: &World) -> Router {
     async fn session(session: pqauth_axum::Session) -> String {
         session.0.user.id.to_string()
