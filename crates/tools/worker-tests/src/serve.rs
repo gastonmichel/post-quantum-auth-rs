@@ -13,10 +13,10 @@ use crate::access::{BINDING, HEADER, permitted};
 use crate::check::Check;
 use crate::database::{clean, message};
 use crate::{
-    adapter, adapter_fetch, adapter_mail, adapter_ports, adapter_send_email, admin, api_keys,
-    applied, batches, counter_cases, credential_cases, credential_races, facts, kernel_cases,
-    kernel_races, lists, oauth_client, oauth_provider, organizations, passwordless, races, runner,
-    service, tokens, two_factor,
+    adapter, adapter_fetch, adapter_mail, adapter_ports, adapter_scenarios, adapter_send_email,
+    admin, api_keys, applied, batches, counter_cases, credential_cases, credential_races, facts,
+    kernel_cases, kernel_races, lists, oauth_client, oauth_provider, organizations, passwordless,
+    races, runner, service, tokens, two_factor,
 };
 
 /// What each test gets.
@@ -52,7 +52,7 @@ macro_rules! tests {
     };
 }
 
-const TESTS: &[(&str, Run)] = tests! {
+pub(crate) const TESTS: &[(&str, Run)] = tests! {
     facts {
         sto_13_d1_accepts_a_strict_table,
         sto_13_a_strict_table_refuses_an_incorrect_type,
@@ -872,6 +872,24 @@ const TESTS: &[(&str, Run)] = tests! {
         adp_19_an_address_that_is_not_valid_does_not_go_to_the_binding,
         adp_19_a_subject_with_a_line_break_goes_to_the_binding_in_one_line,
         adp_19_the_debug_form_of_the_transport_and_of_an_error_shows_no_message,
+    }
+    adapter_scenarios {
+        qa_4_the_adapter_runs_each_scenario_of_all_the_adapters,
+        qa_4_adp_1_a_route_below_the_mount_point_gets_the_raw_path_and_the_raw_query,
+        qa_4_adp_1_a_path_outside_the_mount_point_goes_to_the_application,
+        qa_4_adp_1_a_path_that_is_not_a_route_gives_the_problem_not_found,
+        qa_4_adp_1_a_method_that_the_route_does_not_have_gives_405_with_allow,
+        qa_4_adp_1_a_head_request_gives_the_status_and_the_headers,
+        qa_4_adp_1_a_json_body_arrives_with_no_change,
+        qa_4_adp_1_a_body_at_the_limit_passes_and_a_larger_body_gives_413,
+        qa_4_adp_1_each_cookie_of_a_response_is_a_separate_header_with_exact_attributes,
+        qa_4_adp_1_the_session_cookie_gives_the_session_and_an_extended_session_sets_it_again,
+        qa_4_adp_1_a_response_with_no_content_has_no_body_and_no_media_type,
+        qa_4_adp_8_the_address_of_the_host_is_the_address_of_the_client,
+        qa_4_adp_8_the_address_of_the_application_applies_only_with_no_address_of_the_host,
+        qa_4_adp_8_with_no_address_the_reply_is_validation_failed,
+        qa_4_adp_8_a_proxy_header_with_more_than_one_value_applies_only_for_a_trusted_proxy,
+        qa_4_adp_1_the_flow_from_sign_up_to_sign_out_and_sign_in,
     }
 };
 

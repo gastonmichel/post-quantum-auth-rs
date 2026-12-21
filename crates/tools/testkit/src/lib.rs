@@ -13,6 +13,7 @@
     )
 )]
 
+pub mod adapters;
 mod blocking;
 mod breach;
 mod builder;
@@ -480,6 +481,34 @@ macro_rules! counter_conformance {
             let mut cases = $crate::conformance::COUNTER_CASES.to_vec();
             cases.sort_unstable();
             assert_eq!(listed, cases);
+        }
+    };
+}
+
+/// Runs each scenario of [`adapters::SCENARIOS`] through the adapter of the driver `$adapter`
+/// (QA-4, QA-11 layer 6).
+///
+/// Each scenario follows as `#[test] fn name;`. The driver of a native adapter does not wait.
+/// Thus the macro polls each scenario one time. A generated test fails if the list does not have
+/// each scenario.
+#[macro_export]
+macro_rules! adapter_scenarios {
+    ($adapter:ty; $(#[test] fn $name:ident;)+) => {
+        $(
+            #[test]
+            fn $name() {
+                let done = $crate::now_or_never($crate::adapters::$name::<$adapter>());
+                assert_eq!(done, Some(()), "the scenario did not complete");
+            }
+        )+
+
+        #[test]
+        fn qa_4_the_adapter_runs_each_scenario_of_all_the_adapters() {
+            let mut listed = vec![$(stringify!($name)),+];
+            listed.sort_unstable();
+            let mut scenarios = $crate::adapters::SCENARIOS.to_vec();
+            scenarios.sort_unstable();
+            assert_eq!(listed, scenarios);
         }
     };
 }
