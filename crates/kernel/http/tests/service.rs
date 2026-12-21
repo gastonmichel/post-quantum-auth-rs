@@ -11,7 +11,7 @@
 mod world;
 
 use http::header::{AUTHORIZATION, CONTENT_TYPE, ORIGIN};
-use http::{Method, Request};
+use http::{HeaderValue, Method, Request};
 use pqauth_codec::origin::{Origin, TrustedOrigins};
 use pqauth_http::{AuthService, Buffered, ClientAddressSource, HttpConfigError, TrustedProxies};
 use pqauth_testkit::now_or_never;
@@ -825,4 +825,70 @@ fn adp_1_api_2_two_request_id_fields_are_one_joined_value_and_give_a_new_identif
     assert_eq!(identifier(&["abc-1, abc-2"]), new);
     assert_eq!(identifier(&["abc-1", "abc-2"]), new);
     assert_eq!(identifier(&["abc-1", "abc-1"]), new);
+}
+
+#[test]
+fn adp_1_api_5_a_field_that_is_not_text_and_a_trusted_field_are_refused() {
+    let (origin, site) = ("https://app.example", "sec-fetch-site");
+    let not_text = HeaderValue::from_bytes(b"\xe9").unwrap();
+    for (sites, name, trusted, status, code) in [
+        (&[][..], "origin", origin, 403, "origin_not_allowed"),
+        (&["cross-site"], "origin", origin, 403, "origin_not_allowed"),
+        (&[], site, "same-origin", 400, "malformed_request"),
+    ] {
+        let world = World::new();
+        let browser = world.signed_in(world.user(1));
+        let send = |values: &[&HeaderValue]| {
+            let request = browser.request(Method::DELETE, "/v1/session", "");
+            let mut request = with_fields(with_fields(request, site, sites), name, &[]);
+            for value in values {
+                request.headers_mut().append(name, (*value).clone());
+            }
+            world.send(request)
+        };
+        let trusted = HeaderValue::from_static(trusted);
+        for values in [[&not_text, &trusted], [&trusted, &not_text]] {
+            expect_problem(&send(&values), status, code);
+        }
+        // Without the field that is not text, the request passes. Thus only that field refuses it.
+        assert_eq!(send(&[&trusted]).status(), 204, "{name}");
+    }
+}
+
+#[test]
+fn adp_1_api_5_an_empty_field_and_a_trusted_field_are_refused() {
+    let refused = (403, String::from("origin_not_allowed"));
+    for (site, name, trusted) in [
+        (None, "origin", "https://admin.example"),
+        (Some("cross-site"), "origin", "https://admin.example"),
+        (None, "sec-fetch-site", "same-origin"),
+    ] {
+        assert_eq!(sign_out(site, name, &[trusted]).0, 204, "{name}");
+        for values in [["", trusted], [trusted, ""]] {
+            assert_eq!(sign_out(site, name, &values), refused, "{name} {values:?}");
+        }
+    }
+}
+
+#[test]
+fn adp_1_api_5_with_one_same_origin_field_the_check_does_not_read_two_origin_fields() {
+    let (trusted, evil) = ("https://admin.example", "https://evil.example");
+    for values in [[trusted, evil], [evil, trusted], [evil, evil]] {
+        let result = sign_out(Some("same-origin"), "origin", &values);
+        assert_eq!(result, (204, String::new()), "{values:?}");
+    }
+}
+
+#[test]
+fn adp_1_arc_7_the_media_type_check_does_not_read_a_second_field_after_the_parameters() {
+    // The check examines only the media type before the parameters, that is, the text before the
+    // first `;`. The second field comes after it in the joined value. Thus the request passes.
+    let (first, second) = ("application/json; charset=utf-8", "text/plain");
+    let joined = format!("{first}, {second}");
+    for values in [&[joined.as_str()][..], &[first, second]] {
+        let world = World::new();
+        let request = post("/v1/sign-in/test", &sign_in_body(world.user(1)), None);
+        let response = world.send(with_fields(request, "content-type", values));
+        assert_eq!(response.status(), 200, "{}", text(&response));
+    }
 }
