@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Marks each second-factor challenge of a user, so that its sign-in can set no skip (TFA-5).\n-- The batch of each change of a factor runs it before device_skips_clear.sql. The batch holds\n-- the write lock. Thus a sign-in with the old factor cannot set a skip after the change (STO-3).\n-- The statement changes rows only while the user has a factor that is not pending. Thus a batch\n-- that makes a factor active runs it after that change, and a batch that deletes a factor runs it\n-- before. A status that pqauth cannot read was possibly active (STO-3).\n-- Parameters: ? the user.\nUPDATE pqauth_challenges SET skip_refused = 1\nWHERE user_id = ? AND purpose = 'sign_in_pending' AND skip_refused = 0\n    AND EXISTS (\n        SELECT 1 FROM pqauth_totp AS t\n        WHERE t.user_id = pqauth_challenges.user_id AND t.status <> 'pending'\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "ece9632971692a383ab01e5135818724747939dc6034ca665cb3e386d6faa5d4"
+}

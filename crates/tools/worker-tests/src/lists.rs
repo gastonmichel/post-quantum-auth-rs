@@ -5,9 +5,12 @@ use std::sync::Arc;
 
 use pqauth_admin::store::{AdminStore as _, StoredBan, Target, Written};
 use pqauth_admin::{AdminConfig, AdminFeature, AuthAdmin as _};
+use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _, PendingSignIn};
+use pqauth_core::contracts::FactorKind;
+use pqauth_core::device::{DeviceStore as _, KnownDevice};
 use pqauth_core::events::{EventKind, UserBan};
 use pqauth_core::mail::OutboundEmail;
-use pqauth_core::session::SessionStore as _;
+use pqauth_core::session::{AuthMethod, MethodRecord, SessionStore as _, Strength};
 use pqauth_core::store::{Committed, StoreError};
 use pqauth_core::user::UserStore as _;
 use pqauth_core::{Auth, ErrorCode};
@@ -17,13 +20,13 @@ use pqauth_store_sqlite::list::{Columns, List, Query, Row, Statement, Value};
 use pqauth_testkit::{MemoryEventSink, MemoryKeyValue, TestPorts, fixtures};
 use pqauth_two_factor::store::{StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore as _};
 use pqauth_two_factor::{TwoFactor, TwoFactorConfig};
-use pqauth_types::{Email, EnrollmentId, SessionId};
+use pqauth_types::{ChallengeId, DeviceId, Email, EnrollmentId, SessionId};
 use worker::D1Database;
 
 use crate::applied::migrate;
 use crate::check::{Check, equal};
 use crate::database::{Batch, Value as Parameter, count, message, query};
-use crate::kernel_races::{at, given, user, user_id};
+use crate::kernel_races::{at, digest, given, text, user, user_id};
 use crate::serve::{Context, database};
 
 /// The largest integer that a JavaScript number has with no change (STO-4).
@@ -501,4 +504,93 @@ pub(crate) async fn sto_3_tfa_4_a_removal_of_a_factor_with_a_corrupt_status_does
     let messages = ports.outbox.messages();
     let names = messages.iter().map(OutboundEmail::type_name);
     equal(&names.collect::<Vec<_>>(), &vec!["SecondFactorChanged"])
+}
+
+/// One second in microseconds.
+const SECOND: i64 = 1_000_000;
+
+/// Writes a known device of the user 1 with a skip, and an open second-factor sign-in of the user
+/// on that device, with the number `n`. Gives the device and the sign-in.
+async fn write_skip_and_sign_in(store: &D1Store, n: u8) -> Check<(DeviceId, ChallengeId)> {
+    let device = KnownDevice {
+        id: DeviceId::new(at(0)?, [n; 10]).map_err(text)?,
+        user_id: user_id(1)?,
+        token_digest: digest(90 + n),
+        label: None,
+        ip: None,
+        created_at: at(0)?,
+        last_used_at: at(0)?,
+        expires_at: at(600 * SECOND)?,
+        skip_second_factor_until: Some(at(300 * SECOND)?),
+    };
+    equal(&store.create_device(&device).await, &Ok(()))?;
+    let sign_in = Challenge {
+        id: ChallengeId::new(at(0)?, [30 + n; 10]).map_err(text)?,
+        purpose: ChallengePurpose::SignInPending,
+        user_id: Some(user_id(1)?),
+        secret_digest: Some(digest(100 + n)),
+        attempts: 0,
+        max_attempts: 5,
+        created_at: at(0)?,
+        expires_at: at(600 * SECOND)?,
+        consumed_at: None,
+        denied_after_sign_in: None,
+    };
+    let pending = PendingSignIn {
+        first: MethodRecord {
+            method: AuthMethod::Password,
+            strength: Strength::Symmetric,
+            at: at(0)?,
+        },
+        persistent: true,
+        known_device: Some(device.id),
+        binding_digest: digest(110 + n),
+        factors: vec![FactorKind::Totp],
+        identity: None,
+    };
+    let written = store.create_pending_sign_in(&sign_in, &pending).await;
+    equal(&written, &Ok(()))?;
+    Ok((device.id, sign_in.id))
+}
+
+/// TFA-4, TFA-5: a factor whose status is not readable was possibly active. Thus its removal also
+/// ends the second-factor sign-ins and the skips of the user. The SQLite test `corrupt_rows` gives
+/// the same results.
+pub(crate) async fn sto_3_tfa_5_a_removal_of_a_factor_with_a_corrupt_status_ends_the_sign_ins_and_the_skips(
+    context: Context,
+) -> Check {
+    let store = given(&context).await?;
+    let user = user_id(1)?;
+    for (n, application) in [(1, false), (2, true)] {
+        // The import of the factor ends the skips. Thus the skip comes after it.
+        write_corrupt_factor(&context, &store, b"unknown").await?;
+        let (device, sign_in) = write_skip_and_sign_in(&store, n).await?;
+        let removed = if application {
+            store.remove_factors_committed(user, at(SECOND)?).await
+        } else {
+            store.delete_totp_committed(user).await
+        };
+        let expected = (true, Err(StoreError::InvalidRow));
+        equal(&removed.map(Committed::into_parts), &Ok(expected))?;
+        let devices = store.list_devices(user, at(SECOND)?).await.map_err(text)?;
+        let skips = devices.into_iter().map(|row| row.skip_second_factor_until);
+        equal(&skips.collect::<Vec<_>>(), &vec![None; usize::from(n)])?;
+        let found = store.find_pending_sign_in(sign_in).await;
+        let found = found.map(|found| found.map(|(challenge, _)| challenge));
+        let challenge = found.map_err(text)?.ok_or("no sign-in")?;
+        if application {
+            // The removal by the application also ends the sign-in (TFA-4, SES-11).
+            equal(&challenge.denied_after_sign_in, &Some(false))?;
+            equal(&challenge.consumed_at.is_some(), &true)?;
+        } else {
+            // The sign-in can complete, but it cannot set a skip (TFA-5).
+            equal(&challenge.denied_after_sign_in, &None)?;
+            let claimed = store.claim_challenge(sign_in, at(2 * SECOND)?).await;
+            equal(&claimed, &Ok(true))?;
+            let until = at(400 * SECOND)?;
+            let set = store.set_device_skip(user, device, sign_in, until).await;
+            equal(&set, &Ok(false))?;
+        }
+    }
+    Ok(())
 }
