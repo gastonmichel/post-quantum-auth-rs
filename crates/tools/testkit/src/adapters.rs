@@ -62,6 +62,19 @@ pub const SCENARIOS: &[&str] = &[
     "qa_4_adp_1_the_flow_from_sign_up_to_sign_out_and_sign_in",
 ];
 
+/// The name of each scenario that does not run, because the adapters give different replies to it.
+/// The user decides the behavior. Then the scenario moves to [`SCENARIOS`]. Each scenario of this
+/// list has the reply that we recommend.
+pub const WAITING: &[&str] = &[
+    "qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies",
+    "qa_4_adp_1_a_double_slash_after_the_mount_point_is_not_a_route",
+    "qa_4_adp_1_a_mount_point_with_an_escape_goes_to_the_application",
+    "qa_4_adp_1_a_path_with_dot_segments_is_not_a_route",
+    "qa_4_adp_1_the_checks_of_the_request_come_before_the_read_of_a_large_body",
+    "qa_4_adp_1_two_fields_with_one_name_are_one_list",
+    "qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request",
+];
+
 /// The mount point of the auth routes in each driver.
 pub const MOUNT: &str = "/auth";
 
@@ -744,4 +757,111 @@ pub async fn qa_4_adp_8_a_proxy_header_with_more_than_one_value_applies_only_for
     // An entry that is not an address: the check fails closed.
     let request = send("10.0.0.1", ["203.0.113.9", "client"]);
     world.check(request, &no_address()).await;
+}
+
+// The scenarios of `WAITING`.
+
+fn not_a_trusted_origin() -> Reply {
+    let title = "The origin of the request is not trusted.";
+    problem(403, "origin_not_allowed", title, "")
+}
+
+/// The Workers runtime joins the two values with a comma. The Workers adapter gives the reply 400
+/// `malformed_request`. The axum adapter and the actix-web adapter give the session.
+pub async fn qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    let mut jar = Jar::new();
+    let signed_in = world.sign_up(&mut jar).await;
+    let session = jar.iter().find(|(name, _)| name.ends_with(".session"));
+    let session = session.map(|(name, value)| format!("{name}={value}"));
+    let request = read_session().header("cookie", "theme=dark");
+    let request = request.header("cookie", session.unwrap());
+    world.check(request, &signed_in.read(EXPIRY, &[])).await;
+}
+
+/// The axum adapter gives this request to the route `/v1/devices`. The other adapters give 404.
+pub async fn qa_4_adp_1_a_double_slash_after_the_mount_point_is_not_a_route<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    let request = Request::new("GET", "/auth//v1/devices");
+    world.check(request, &not_found()).await;
+}
+
+/// The scope of actix-web matches a path with decoded escapes. Thus the actix-web adapter gives the
+/// problem `not_found`. With the other adapters, the application gets the request.
+pub async fn qa_4_adp_1_a_mount_point_with_an_escape_goes_to_the_application<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    let request = Request::new("GET", "/%61uth/v1/devices");
+    world.check(request, &application()).await;
+}
+
+/// The type `Request` of the Workers runtime removes the dot segments from the URL. Thus the
+/// Workers adapter gives the request to the route. The other adapters give 404.
+pub async fn qa_4_adp_1_a_path_with_dot_segments_is_not_a_route<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    for path in [
+        "/auth/./v1/devices",
+        "/auth/none/../v1/devices",
+        "/auth/%2e/v1/devices",
+    ] {
+        world.check(Request::new("GET", path), &not_found()).await;
+    }
+}
+
+/// The actix-web adapter reads the body before it calls the service. Thus it gives 413 to each of
+/// these requests, and the rate limit does not count them (ARC-7).
+pub async fn qa_4_adp_1_the_checks_of_the_request_come_before_the_read_of_a_large_body<
+    A: Adapter,
+>() {
+    let world = World::<A>::new(&[]);
+    let large = |path: &str| Request::new("POST", path).json(text_of(BODY_LIMIT + 1));
+    world.check(large("/auth/v1/none"), &not_found()).await;
+    let request = large("/auth/v1/devices");
+    world.check(request, &not_permitted("GET")).await;
+    let request = large(ECHO).header("origin", "https://evil.example");
+    world.check(request, &not_a_trusted_origin()).await;
+    let mut request = large(ECHO);
+    request.host_address = None;
+    world.check(request, &no_address()).await;
+    // The limit is 5 requests in a minute for one client address (ARC-7).
+    let sign_in = || large("/auth/v1/sign-in/password");
+    for _ in 0..5 {
+        world.check(sign_in(), &too_large()).await;
+    }
+    assert_eq!(world.adapter.send(sign_in()).await.status, 429);
+}
+
+/// The Workers runtime joins the values of two fields with a comma (RFC 9110, section 5.3). The
+/// service then refuses the value. With the other adapters, the service reads only the first field.
+pub async fn qa_4_adp_1_two_fields_with_one_name_are_one_list<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    let two = |name, first: &str, second: &str| {
+        let request = Request::new("POST", ECHO).header(name, first);
+        request.header(name, second)
+    };
+    let request = two("origin", fixtures::BASE_URL, "https://evil.example").json("{}");
+    world.check(request, &not_a_trusted_origin()).await;
+    let request = two("sec-fetch-site", "same-origin", "cross-site").json("{}");
+    world.check(request, &not_a_trusted_origin()).await;
+    let mut request = two("content-type", "application/json", "text/plain");
+    request.body = b"{}".to_vec();
+    let expected = not_well_formed(415, "The media type of the body is not permitted.");
+    world.check(request, &expected).await;
+    let request = two("user-agent", "first", "second").json("{}");
+    let expected = echo(&json!({}), CLIENT, Some("first, second"));
+    world.check(request, &expected).await;
+}
+
+/// The `worker` crate refuses to convert a request with such a value, before the Workers adapter
+/// gets it. Its fetch handler then gives the status 500. The service ignores the value, or it gives
+/// `malformed_request`.
+pub async fn qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    for name in ["user-agent", "accept"] {
+        let request = Request::new("GET", ECHO).header(name, b"caf\xe9");
+        world.check(request, &echo(&json!({}), CLIENT, None)).await;
+    }
+    for name in ["cookie", "authorization"] {
+        let request = Request::new("GET", ECHO).header(name, b"a=\xe9");
+        world.check(request, &not_well_formed(400, "")).await;
+    }
 }
