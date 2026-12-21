@@ -732,6 +732,96 @@ fn adp_1_adp_4_an_escape_after_the_scope_prefix_goes_to_the_service() {
     }
 }
 
+/// Each escape in one segment of the mount point. actix-web keeps `%2F`, `%25` and `%2B` in the path
+/// that it matches, and it decodes `%61`.
+const SEGMENTS: [&str; 13] = [
+    "%2Fa", "a%2Fb", "a%2F", "%2f", "a%2fb", "%25", "a%25b", "a%2561", "%2B", "a%2bb", "%61",
+    "a%61b", "a%61%2F",
+];
+
+#[test]
+fn adp_1_adp_4_an_escape_that_actix_web_does_not_decode_is_also_not_in_a_mount_point() {
+    let world = World::new(ClientAddressSource::Socket);
+    let auth = |path| pqauth_actix::scope(path, world.service.clone());
+    for segment in SEGMENTS {
+        let layouts = [
+            (auth("/{tenant}/auth"), format!("/{segment}/auth")),
+            (auth("/{tenant}"), format!("/{segment}")),
+            (auth("/api/{tenant}"), format!("/api/{segment}")),
+            (auth("/{area}/{tenant}"), format!("/one/{segment}")),
+            (auth("/{area}/{tenant}"), format!("/{segment}/one")),
+            (auth("/auth"), format!("/{segment}")),
+            (auth("/auth"), format!("/{segment}/auth")),
+            (auth("/api/auth"), format!("/{segment}/auth")),
+            (auth("/api/auth"), format!("/api/{segment}")),
+            (auth("/api/auth"), "/api%2Fauth".to_owned()),
+            (
+                web::scope("/{tenant}").service(auth("/auth")),
+                format!("/{segment}/auth"),
+            ),
+            (
+                web::scope("/api").service(auth("/{tenant}/auth")),
+                format!("/api/{segment}/auth"),
+            ),
+        ];
+        for (scope, prefix) in layouts {
+            let path = format!("{prefix}/v1/devices");
+            let (status, _, body) = send!(mounted!(scope), request(&path));
+            assert_eq!((status, Vec::new(), body), application(), "{path}");
+        }
+    }
+}
+
+/// The guard lets these requests pass. The service of the adapter then refuses them.
+#[test]
+fn adp_1_adp_4_an_escape_that_the_guard_cannot_find_does_not_reach_a_route() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/no-such-route");
+    assert_eq!(code(&expected.2), "not_found");
+    let scope =
+        |outer, path| web::scope(outer).service(pqauth_actix::scope(path, world.service.clone()));
+    for segment in SEGMENTS {
+        for (outer, path, prefix) in [
+            ("/{tenant}", "", format!("/{segment}")),
+            ("/{area}/{tenant}", "", format!("/one/{segment}")),
+            ("/{area}", "/{tenant}", format!("/one/{segment}")),
+            ("/api", "/{tenant}", format!("/api/{segment}")),
+            ("/auth/{tenant}", "/auth", format!("/auth/{segment}/auth")),
+        ] {
+            let path_of_request = format!("{prefix}/v1/devices");
+            let found = send!(mounted!(scope(outer, path)), request(&path_of_request));
+            assert_eq!(found, expected, "{outer} {path} {path_of_request}");
+        }
+    }
+}
+
+#[test]
+fn adp_1_adp_4_a_mount_point_with_no_escape_reaches_its_route_in_each_layout() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/v1/devices");
+    assert_eq!(code(&expected.2), "unauthenticated");
+    let auth = |path| pqauth_actix::scope(path, world.service.clone());
+    let nested = |outer, path| web::scope(outer).service(auth(path));
+    for (scope, prefix) in [
+        (auth(""), ""),
+        (auth("/auth"), "/auth"),
+        (auth("/api/auth"), "/api/auth"),
+        (auth("/{tenant}/auth"), "/one/auth"),
+        // A plus sign with no escape is a literal character.
+        (auth("/{tenant}/auth"), "/a+b/auth"),
+        (nested("/api", "/auth"), "/api/auth"),
+        (nested("/api", ""), "/api"),
+        (nested("/auth", "/auth"), "/auth/auth"),
+        (nested("/{tenant}", "/auth"), "/one/auth"),
+        (nested("/{tenant}", ""), "/one"),
+        (nested("/{area}", "/{tenant}"), "/one/two"),
+    ] {
+        // An escape in the query has no effect.
+        let path = format!("{prefix}/v1/devices?next=%2Fa%61");
+        assert_eq!(send!(mounted!(scope), request(&path)), expected, "{path}");
+    }
+}
+
 /// The guard of the scope does not know the path of an outer scope. If the path of the outer scope
 /// contains the path of the scope, the adapter answers in place of the application.
 #[test]

@@ -80,9 +80,7 @@ use core::task::{Context, Poll};
 use std::rc::Rc;
 
 use actix_web::body::{BodyStream, EitherBody, MessageBody};
-use actix_web::dev::{
-    Payload, ResourceDef, Service, ServiceRequest, ServiceResponse, Transform, Url,
-};
+use actix_web::dev::{Payload, ResourceDef, Service, ServiceRequest, ServiceResponse, Transform};
 use actix_web::http::StatusCode;
 use actix_web::http::header::{HeaderMap, HeaderName, HeaderValue, SET_COOKIE};
 use actix_web::web::{self, Bytes};
@@ -120,25 +118,21 @@ pub fn scope(path: &str, service: AuthService) -> Scope {
         ))
 }
 
-/// Gives `false` if the mount point of the raw path in `uri` has an escape that actix-web decodes (ADP-1).
+/// Gives `false` if the mount point of the raw path in `uri` has an escape (ADP-1).
 ///
-/// actix-web matches the scope on a path with decoded escapes. The guard does
-/// not know the paths of the outer scopes. Thus the function looks for `prefix`
-/// after each slash. All the text before its end must be literal. For a scope
-/// with no path, and for an outer path that contains `prefix`, the result can
-/// be `true` for a path with an escape. Then [`unprefixed`] refuses the path.
+/// What the escape decodes to has no effect. The guard does not know the paths
+/// of the outer scopes. Thus the function looks for `prefix` after each slash,
+/// and the text before its end must have no escape. The result can be `true`
+/// for a mount point with an escape. Then [`unprefixed`] refuses the path.
 fn has_literal_prefix(uri: &actix_web::http::Uri, prefix: &ResourceDef) -> bool {
     let raw = uri.path();
-    if !raw.contains('%') {
+    let Some(escape) = raw.find('%') else {
         return true;
-    }
-    let decoded = Url::new(uri.clone());
-    let same = raw.bytes().zip(decoded.path().bytes());
-    let literal = same.take_while(|(raw, decoded)| raw == decoded).count();
+    };
     raw.match_indices('/')
-        .take_while(|(start, _)| *start < literal)
+        .take_while(|(start, _)| *start < escape)
         .filter_map(|(start, _)| Some(start + prefix.find_match(raw.get(start..)?)?))
-        .any(|end| end <= literal)
+        .any(|end| end <= escape)
 }
 
 /// Answers one request of the scope with the service (ADP-4).
@@ -191,10 +185,17 @@ impl<B: MessageBody + Unpin> http_body::Body for Incoming<B> {
 /// matches its routes on the raw path, as with the axum adapter. Thus the
 /// function removes the decoded prefix from the raw path. If the raw path does
 /// not start with this literal prefix, the function gives `None`.
+///
+/// actix-web does not decode `%2F`, `%25` and `%2B`. Thus a prefix that has a
+/// percent sign also gives `None`: a mount point has no escape (ADP-1). The
+/// prefix is the full prefix, with the outer scopes and the path parameters.
 fn unprefixed(request: &HttpRequest) -> Option<&str> {
     let info = request.match_info();
     let decoded = info.as_str();
     let prefix = decoded.get(..decoded.len().checked_sub(info.unprocessed().len())?)?;
+    if prefix.contains('%') {
+        return None;
+    }
     let rest = request.path().strip_prefix(prefix)?;
     (rest.is_empty() || rest.starts_with('/')).then_some(rest)
 }
