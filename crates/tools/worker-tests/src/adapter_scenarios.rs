@@ -2,7 +2,7 @@
 //!
 //! Each request and each response goes through the types of the runtime, as in an application.
 //! A driver that fails panics, as a scenario that fails.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use pqauth_core::Auth;
 use pqauth_http::{AuthService, ClientAddressSource, PeerAddress, TrustedProxies};
@@ -44,11 +44,12 @@ impl Adapter for Workers {
             .with_body((!request.body.is_empty()).then(|| bytes(&request.body)));
         let url = format!("https://app.example{}", request.path);
         let sent = Request::new_with_init(&url, &init).unwrap();
-        let Ok(mut sent) = HttpRequest::try_from(sent) else {
-            // The macro `event` of the `worker` crate gives this reply if the conversion fails.
-            let headers = [("content-type", "text/plain; charset=utf-8")];
-            return Reply::new(500, headers, b"INTERNAL SERVER ERROR");
-        };
+        // In an application, the macro `event` of the `worker` crate does this conversion, and it
+        // gives the reply if the conversion fails. No scenario that runs expects that reply. The
+        // scenario `qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request` waits.
+        // When it runs, it must send its request through the macro, not through this driver.
+        let mut sent = HttpRequest::try_from(sent)
+            .expect("the driver cannot convert the request, thus the adapter does not get it");
         if let Some(address) = request.application_address {
             sent.extensions_mut().insert(PeerAddress(address));
         }
