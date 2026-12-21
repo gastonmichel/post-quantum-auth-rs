@@ -866,6 +866,8 @@ const TESTS: &[(&str, Run)] = tests! {
         adp_19_a_send_that_gives_no_promise_gives_a_temporary_error,
         adp_19_an_object_with_a_function_then_is_a_promise,
         adp_19_a_send_that_does_not_complete_gives_a_temporary_error_after_10_seconds,
+        adp_19_a_dropped_send_stops_the_timer_of_the_time_limit,
+        adp_19_a_promise_that_completes_after_the_limit_has_no_effect,
         adp_19_an_absent_binding_gives_an_error_when_the_application_makes_the_transport,
         adp_19_an_address_that_is_not_valid_does_not_go_to_the_binding,
         adp_19_a_subject_with_a_line_break_goes_to_the_binding_in_one_line,

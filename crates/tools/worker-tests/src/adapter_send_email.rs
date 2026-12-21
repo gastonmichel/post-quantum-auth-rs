@@ -1,7 +1,7 @@
 //! The email transport of the Workers adapter for the `send_email` binding (ADP-19). The binding is
 //! a fake that keeps each message. No test uses the binding of the runtime, and none sends an email.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use pqauth_core::mail::{DeliveryError, Email};
@@ -11,15 +11,16 @@ use pqauth_testkit::mail::one_message_of_each_type;
 use pqauth_workers::SendEmailTransport;
 use serde_json::{Value as Json, json};
 use worker::Env;
-use worker::js_sys::{Error, Function, JSON, Object, Promise};
+use worker::js_sys::{Error, Function, JSON, Object, Promise, global};
 use worker::wasm_bindgen::{JsCast as _, JsValue};
+use worker::wasm_bindgen_futures::JsFuture;
 
 use crate::adapter_ports::completes;
 use crate::check::{Check, equal};
 use crate::database::message;
 use crate::kernel_races::text;
 use crate::serve::Context;
-use crate::stub::{Fake, Timers, set};
+use crate::stub::{Fake, Timers, property, set, text_of};
 
 /// The name of the binding in the fake environment.
 const BINDING: &str = "EMAIL";
@@ -298,6 +299,58 @@ pub(crate) async fn adp_19_a_send_that_does_not_complete_gives_a_temporary_error
     equal(&timers.started(), &vec![10_000.0])?;
     timers.end_current()?;
     equal(&send.await, &Err(DeliveryError::Temporary))
+}
+
+pub(crate) async fn adp_19_a_dropped_send_stops_the_timer_of_the_time_limit(_: Context) -> Check {
+    let timers = Timers::new()?;
+    let binding = FakeBinding::new(|| Ok(Promise::new(&mut |_, _| {}).into()))?;
+    let transport = binding.transport(sender()?)?;
+    let (envelope, email) = (envelope()?, email());
+    let mut send = transport.send(&envelope, &email);
+    equal(&completes(&mut send).await, &false)?;
+    equal(&(timers.started().len(), timers.stopped()), &(1, 0))?;
+    drop(send);
+    equal(&(timers.started().len(), timers.stopped()), &(1, 1))
+}
+
+/// The binding cannot stop a send that started. Thus its promise can complete after the limit.
+pub(crate) async fn adp_19_a_promise_that_completes_after_the_limit_has_no_effect(
+    _: Context,
+) -> Check {
+    let timers = Timers::new()?;
+    // The hook of the test Worker writes each panic to this function.
+    let errors = Rc::new(Cell::new(0));
+    let count = Rc::clone(&errors);
+    let _console = Fake::new(&property(&global(), "console")?, "error", move |_, _| {
+        count.set(count.get() + 1);
+        Ok(JsValue::UNDEFINED)
+    })?;
+    let error = coded("RCPT_NOT_ALLOWED")?;
+    for resolves in [true, false] {
+        let mut functions = None;
+        let promise = Promise::new(&mut |resolve, reject| functions = Some((resolve, reject)));
+        let (resolve, reject) = functions.ok_or("the promise has no functions")?;
+        let given = promise.clone();
+        let binding = FakeBinding::new(move || Ok(given.clone().into()))?;
+        let transport = binding.transport(sender()?)?;
+        let (envelope, email) = (envelope()?, email());
+        let mut send = transport.send(&envelope, &email);
+        equal(&completes(&mut send).await, &false)?;
+        timers.end_current()?;
+        let result = send.await;
+        let function = if resolves { resolve } else { reject };
+        function
+            .call1(&JsValue::UNDEFINED, &error)
+            .map_err(text_of)?;
+        // The transport waited for the promise first. Thus its functions run before this line ends.
+        equal(&JsFuture::from(promise).await.is_ok(), &resolves)?;
+        equal(
+            &(resolves, result),
+            &(resolves, Err(DeliveryError::Temporary)),
+        )?;
+        equal(&errors.get(), &0)?;
+    }
+    Ok(())
 }
 
 pub(crate) async fn adp_19_an_absent_binding_gives_an_error_when_the_application_makes_the_transport(
