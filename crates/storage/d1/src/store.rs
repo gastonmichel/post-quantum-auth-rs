@@ -1,13 +1,16 @@
 //! The D1 store (STO-2).
 
+use std::sync::Arc;
+
 use pqauth_store_sql::Migration;
 use pqauth_store_sqlite::MIGRATIONS;
 use worker::D1Database;
 
-/// The repository traits on D1 (STO-2).
-#[derive(Debug)]
+/// The repository traits on D1 (STO-2). A clone uses the same binding.
+#[derive(Debug, Clone)]
 pub struct D1Store {
-    pub(crate) db: D1Database,
+    /// `D1Database` does not implement `Clone`. Thus the clones share one value.
+    pub(crate) db: Arc<D1Database>,
     /// The migrations of this build (STO-7).
     pub(crate) migrations: &'static [Migration],
 }
@@ -17,6 +20,7 @@ impl D1Store {
     #[must_use]
     pub fn new(db: D1Database) -> Self {
         let migrations = MIGRATIONS;
+        let db = Arc::new(db);
         Self { db, migrations }
     }
 
@@ -28,6 +32,7 @@ impl D1Store {
     #[doc(hidden)]
     #[must_use]
     pub fn with_migrations(db: D1Database, migrations: &'static [Migration]) -> Self {
+        let db = Arc::new(db);
         Self { db, migrations }
     }
 }

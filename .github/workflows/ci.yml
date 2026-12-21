@@ -174,6 +174,8 @@ jobs:
       - run: nix develop path:.#${{ matrix.shell }} -c cargo build -p pqauth --features credentials,passwordless,two-factor,oauth-client,tokens,api-keys,organizations,admin,oauth-provider --target wasm32-unknown-unknown --locked
       # The facade with its features and the D1 store (WS-3, STO-2).
       - run: nix develop path:.#${{ matrix.shell }} -c cargo build -p pqauth --features credentials,passwordless,two-factor,oauth-client,tokens,api-keys,organizations,admin,oauth-provider,d1 --target wasm32-unknown-unknown --locked
+      # The compile tests of the builder methods with the D1 store (STO-2).
+      - run: nix develop path:.#${{ matrix.shell }} -c cargo build -p pqauth --test d1_store --features credentials,passwordless,two-factor,oauth-client,tokens,api-keys,organizations,admin,oauth-provider,d1 --target wasm32-unknown-unknown --locked
 
   # The tests of the Cloudflare code in the local Workers runtime (QA-3, QA-16). The command runs
   # in a network namespace with no access. Thus no tool can download a file or send telemetry.

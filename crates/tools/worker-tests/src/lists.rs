@@ -23,7 +23,7 @@ use worker::D1Database;
 use crate::applied::migrate;
 use crate::check::{Check, equal};
 use crate::database::{Batch, Value as Parameter, count, message, query};
-use crate::kernel_races::{at, given, user_id};
+use crate::kernel_races::{at, given, user, user_id};
 use crate::serve::{Context, database};
 
 /// The largest integer that a JavaScript number has with no change (STO-4).
@@ -110,6 +110,20 @@ pub(crate) async fn sto_3_an_empty_list_gives_no_error_and_sends_no_batch(
     context: Context,
 ) -> Check {
     equal(&run(context, List::default()).await?, &(Ok("done"), 0))
+}
+
+/// The drop of the original shows that the clone keeps the binding.
+pub(crate) async fn sto_2_a_clone_of_the_d1_store_reads_a_row_that_the_original_wrote(
+    context: Context,
+) -> Check {
+    let store = given(&context).await?;
+    let clone = store.clone();
+    let second = user(2, "second@example.com")?;
+    equal(&store.create_user(&second, at(0)?).await, &Ok(()))?;
+    drop(store);
+    let found = clone.find_user(user_id(2)?).await;
+    let found = found.map(|user| user.and_then(|user| user.email));
+    equal(&found, &Ok(second.email))
 }
 
 /// A row with a value of each type of SQLite.
