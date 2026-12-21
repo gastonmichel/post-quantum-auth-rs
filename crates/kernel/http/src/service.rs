@@ -473,6 +473,10 @@ where
         Ok(incoming) => incoming,
         Err(error) => return reply.problem(&error),
     };
+    let sec_fetch_site = match &incoming.sec_fetch_site {
+        Ok(site) => site.clone(),
+        Err(error) => return reply.problem(error),
+    };
     incoming.caller.client_credentials = client_credentials;
     incoming.caller.access_token = access_token;
     // API-5: a browser does not add a key to a request. Thus a key is exempt, as a bearer token.
@@ -482,7 +486,7 @@ where
     let each_site = incoming.drop_credentials(&matched);
     if !parts.method.is_safe() && !incoming.bearer && !keyed && !each_site {
         let checked = cross_site::check(
-            incoming.sec_fetch_site.as_deref(),
+            sec_fetch_site.as_deref(),
             &incoming.origin,
             incoming.has_cookie,
             |origin| settings.trusts(origin) || matched.trusts(origin),

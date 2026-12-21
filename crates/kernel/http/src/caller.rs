@@ -35,8 +35,8 @@ pub(crate) struct Incoming {
     pub(crate) has_cookie: bool,
     /// The `Origin` header.
     pub(crate) origin: OriginHeader,
-    /// The `Sec-Fetch-Site` header.
-    pub(crate) sec_fetch_site: Option<String>,
+    /// The `Sec-Fetch-Site` header, or `malformed_request` for a header that is not text (ADP-1).
+    pub(crate) sec_fetch_site: Result<Option<String>, AuthError>,
 }
 
 impl Incoming {
@@ -134,7 +134,8 @@ fn malformed() -> AuthError {
 ///
 /// Returns `malformed_request` for a `Cookie` header that does not obey RFC
 /// 6265, for two pqauth cookies with the same name, and for a header that is
-/// not visible ASCII.
+/// not visible ASCII. The error of the `Sec-Fetch-Site` header is in the
+/// [`Incoming`], because the session layer refuses such a request (ADP-1).
 pub(crate) fn read(
     parts: &Parts,
     settings: &Settings,
@@ -203,6 +204,6 @@ pub(crate) fn read(
         cookie_credential,
         has_cookie,
         origin,
-        sec_fetch_site: joined_text(headers, &SEC_FETCH_SITE).map_err(|_| malformed())?,
+        sec_fetch_site: joined_text(headers, &SEC_FETCH_SITE).map_err(|_| malformed()),
     })
 }

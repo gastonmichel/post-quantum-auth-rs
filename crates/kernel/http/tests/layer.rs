@@ -270,6 +270,42 @@ fn adp_1_api_5_the_layer_joins_two_fields_of_a_header_of_the_cross_site_check() 
 }
 
 #[test]
+fn adp_1_a_sec_fetch_site_that_is_not_text_fails_the_cross_site_check_of_the_layer() {
+    let world = World::new();
+    let browser = world.signed_in(world.user(1));
+    let mut request = browser.request(Method::POST, "/api/me", "{}");
+    let value = http::HeaderValue::from_bytes(b"\xe9").unwrap();
+    request.headers_mut().insert("sec-fetch-site", value);
+    let app = App::default();
+    let response = send(&world, &app, request);
+    assert_eq!(text(&response), "app");
+    assert!(app.seen()[0].is_none());
+    assert_eq!(*app.refused.lock().unwrap(), vec![true]);
+}
+
+#[test]
+fn adp_1_a_sec_fetch_site_that_is_not_text_is_no_refused_origin_with_no_cross_site_check() {
+    let world = World::new();
+    let browser = world.signed_in(world.user(1));
+    let value = http::HeaderValue::from_bytes(b"\xe9").unwrap();
+    let mut bearer = plain(Method::POST, "/api/me", "{}");
+    let token = format!("Bearer {}", browser.cookie(SESSION).unwrap());
+    let headers = bearer.headers_mut();
+    headers.insert("authorization", token.parse().unwrap());
+    let safe = browser.request(Method::GET, "/api/me", "");
+    let anonymous = plain(Method::POST, "/api/me", "{}");
+    for mut request in [safe, bearer, anonymous] {
+        request
+            .headers_mut()
+            .insert("sec-fetch-site", value.clone());
+        let app = App::default();
+        send(&world, &app, request);
+        assert!(app.seen()[0].is_none());
+        assert_eq!(*app.refused.lock().unwrap(), vec![false]);
+    }
+}
+
+#[test]
 fn adp_1_a_safe_method_and_a_bearer_token_do_not_get_the_cross_site_check_of_the_layer() {
     let world = World::new();
     let user = world.user(1);
