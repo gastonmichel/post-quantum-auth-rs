@@ -400,6 +400,7 @@ async fn fetch(req: HttpRequest, env: Env, ctx: Context) -&gt; Result&lt;http::R
   </ul>
   <p>You decided this on 2026-12-09. The <code>worker</code> crate 0.9 has the types <code>SendEmail</code> and <code>SendEmailBuilder</code>. We read its source on 2026-12-09. The function is <code>send_with_builder(&amp;SendEmailBuilder)</code>, and it returns an <code>EmailSendResult</code> with the message identifier. <code>SendEmailBuilder</code> takes the sender, the recipient, the subject, the text and the HTML, thus raw MIME is not necessary.</p>
   <p>The function <code>Env::send_email</code> gives the binding. We read it in the source of version 0.9.0 on 2026-12-16.</p>
+  <p>The transport makes the message with <code>SendEmailBuilder</code>, but it does not call <code>send_with_builder</code>. It calls the function <code>send</code> of the binding directly. The function of the <code>worker</code> crate does not catch an error that <code>send</code> throws before it gives a promise. Such an error stops the request. A value from <code>send</code> that is not a promise is a temporary error. We found this on 2026-12-21, and the tests use a fake of the binding.</p>
   <p class="alt"><b>Rejected</b> (2026-12-09) Only the REST API. A Worker must then hold a long-lived token. Only the binding. An application on a usual server then cannot use Cloudflare for email through pqauth.</p>
 </article>
 
