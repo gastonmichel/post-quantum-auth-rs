@@ -476,7 +476,7 @@ pub async fn qa_4_adp_1_a_body_at_the_limit_passes_and_a_larger_body_gives_413<A
     world.check(post(BODY_LIMIT + 1), &too_large()).await;
 }
 
-/// The comparison of [`Reply`] also examines the cookies. This scenario shows their sequence.
+/// The first comparison shows the cookies and their sequence. The second one examines the full reply.
 pub async fn qa_4_adp_1_each_cookie_of_a_response_is_a_separate_header_with_exact_attributes<
     A: Adapter,
 >() {
@@ -488,6 +488,7 @@ pub async fn qa_4_adp_1_each_cookie_of_a_response_is_a_separate_header_with_exac
         .filter(|(name, _)| name == "set-cookie");
     let cookies: Vec<_> = cookies.map(|(_, value)| value.as_str()).collect();
     assert_eq!(cookies, COOKIES.map(|(_, value)| value));
+    assert_eq!(found, echo(&json!({}), CLIENT, None));
 }
 
 /// The cookies of one browser: the name and the value of each one.
