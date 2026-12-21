@@ -42,6 +42,11 @@ where
     <li><code>AuthLayer</code> applies the cross-site check of the auth routes to an unsafe method that has a cookie credential (decided on 2026-12-12). If the check fails, the layer stores no session, and it still calls the route. An extractor that must have a session then gives the problem document <code>origin_not_allowed</code>. A bearer token is exempt.</li>
     <li>A failure can stop the resolve of the session. Then the layer gives the same problem document as an auth route, and it does not call the route (confirmed on 2026-12-12). A store failure gives <code>500 internal</code>.</li>
     <li>An auth route under the layer resolves the session two times (confirmed on 2026-12-12). Only the first resolve can extend the session.</li>
+    <li><strong>The adapters give equal replies</strong> (you decided these items on 2026-12-21). The tests of <a href="09-assurance.html#QA-4">QA-4</a> showed differences between the adapters. The items that follow remove them.</li>
+    <li>The raw path of the request decides. A path with an empty segment after the mount point is not a route, for example <code>/auth//v1/devices</code>. A path with a dot segment is not a route, for example <code>/auth/./v1/devices</code> and <code>/auth/%2e/v1/devices</code>. Each adapter answers <code>404</code>. Without this rule, such a path can pass a path rule of a proxy.</li>
+    <li>A mount point that has an escape is not the mount point, for example <code>/%61uth</code>. The adapter gives such a request to the application.</li>
+    <li>A header value with a byte that is not ASCII does not stop the request. The Workers adapter converts the request itself, because the conversion of the <code>worker</code> crate fails for such a value.</li>
+    <li>Some headers have one value: <code>Origin</code>, <code>Sec-Fetch-Site</code>, <code>Content-Type</code>, <code>User-Agent</code> and <code>X-Request-Id</code>. If a request has two fields of such a header, the kernel uses all the fields, joined with a comma. Thus the check of the origin fails closed on each host. Workers already joins the fields in this way.</li>
   </ul>
 </article>
 
