@@ -325,6 +325,35 @@ fn oap_12_two_authorization_headers_are_an_invalid_request() {
 }
 
 #[test]
+fn oap_12_adp_1_an_authorization_value_with_a_comma_is_an_invalid_request_for_each_scheme() {
+    let service = service(100);
+    let invalid = (400, String::from("invalid_request"));
+    for (first, second) in [
+        ("Basic YTpi", "Basic YTpi"),
+        ("Basic YTpi", "Bearer pqs_a"),
+        ("Bearer pqs_a", "Basic YTpi"),
+        ("", "Basic YTpi"),
+        ("Basic YTpi", ""),
+        // The route does not support the scheme.
+        ("Digest a=\"b\"", "c=\"d\""),
+        ("Negotiate", "Digest a"),
+    ] {
+        // The Workers runtime joins two fields in this way.
+        let joined = format!("{first}, {second}");
+        let name = AUTHORIZATION.as_str();
+        for headers in [
+            &[FORM, (name, first), (name, second)][..],
+            &[FORM, (name, &joined)],
+        ] {
+            let response = send(&service, "/token", headers, "");
+            assert_eq!(response.status(), 400, "{headers:?}");
+            assert_eq!(oauth(&response), invalid);
+            assert!(!response.headers().contains_key(WWW_AUTHENTICATE));
+        }
+    }
+}
+
+#[test]
 fn oap_12_invalid_client_asks_for_basic_if_the_client_used_the_header() {
     let service = service(100);
     let headers = [FORM, (AUTHORIZATION.as_str(), "Basic YTpi")];
