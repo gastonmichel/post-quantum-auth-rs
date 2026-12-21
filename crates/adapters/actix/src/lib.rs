@@ -80,11 +80,15 @@ use core::task::{Context, Poll};
 use std::rc::Rc;
 
 use actix_web::body::{EitherBody, MessageBody};
-use actix_web::dev::{Payload, Service, ServiceRequest, ServiceResponse, Transform};
+use actix_web::dev::{
+    Payload, ResourceDef, Service, ServiceRequest, ServiceResponse, Transform, Url,
+};
 use actix_web::http::StatusCode;
 use actix_web::http::header::{HeaderMap, HeaderName, HeaderValue, SET_COOKIE};
 use actix_web::web::{self, Bytes};
-use actix_web::{FromRequest, HttpMessage as _, HttpRequest, HttpResponse, ResponseError, Scope};
+use actix_web::{
+    FromRequest, HttpMessage as _, HttpRequest, HttpResponse, ResponseError, Scope, guard,
+};
 use pqauth_core::contracts::Bearer;
 use pqauth_core::route::Requirement;
 use pqauth_core::session::ResolvedSession;
@@ -98,16 +102,45 @@ use pqauth_http::{
 /// Build the service with no mount point: the scope removes the prefix of
 /// the path before the service gets the request.
 ///
+/// A request that has an escape in the mount point is not a request of the
+/// scope, for example `/%61uth/v1/devices` (ADP-1). The application gets it.
+///
 /// The scope reads the payload with the body limit of the service. It puts
 /// the socket peer address in a [`PeerAddress`] extension (ADP-8).
 #[must_use]
 pub fn scope(path: &str, service: AuthService) -> Scope {
-    web::scope(path).default_service(web::to(
-        move |request: HttpRequest, payload: web::Payload| {
-            let service = service.clone();
-            async move { forward(&service, &request, payload).await }
-        },
-    ))
+    let prefix = ResourceDef::root_prefix(path);
+    web::scope(path)
+        .guard(guard::fn_guard(move |cx| {
+            has_literal_prefix(&cx.head().uri, &prefix)
+        }))
+        .default_service(web::to(
+            move |request: HttpRequest, payload: web::Payload| {
+                let service = service.clone();
+                async move { forward(&service, &request, payload).await }
+            },
+        ))
+}
+
+/// Gives `false` if the mount point of the raw path in `uri` has an escape that actix-web decodes (ADP-1).
+///
+/// actix-web matches the scope on a path with decoded escapes. The guard does
+/// not know the paths of the outer scopes. Thus the function looks for `prefix`
+/// after each slash. All the text before its end must be literal. For a scope
+/// with no path, and for an outer path that contains `prefix`, the result can
+/// be `true` for a path with an escape. Then [`unprefixed`] refuses the path.
+fn has_literal_prefix(uri: &actix_web::http::Uri, prefix: &ResourceDef) -> bool {
+    let raw = uri.path();
+    if !raw.contains('%') {
+        return true;
+    }
+    let decoded = Url::new(uri.clone());
+    let same = raw.bytes().zip(decoded.path().bytes());
+    let literal = same.take_while(|(raw, decoded)| raw == decoded).count();
+    raw.match_indices('/')
+        .take_while(|(start, _)| *start < literal)
+        .filter_map(|(start, _)| Some(start + prefix.find_match(raw.get(start..)?)?))
+        .any(|end| end <= literal)
 }
 
 /// Answers one request of the scope with the service (ADP-4).
@@ -117,7 +150,7 @@ async fn forward(
     payload: web::Payload,
 ) -> HttpResponse {
     let Some(path) = unprefixed(request) else {
-        // The prefix of the raw path is not the prefix of the scope (ADP-4).
+        // The guard of the scope did not find the escape in the prefix (ADP-1, ADP-4).
         let parts = parts(request, request.path());
         let error = AuthError::new(ErrorCode::NotFound);
         return parts.map_or_else(

@@ -108,6 +108,7 @@ macro_rules! scenarios {
 scenarios! {
     qa_4_adp_1_a_route_below_the_mount_point_gets_the_raw_path_and_the_raw_query,
     qa_4_adp_1_a_path_outside_the_mount_point_goes_to_the_application,
+    qa_4_adp_1_a_mount_point_with_an_escape_goes_to_the_application,
     qa_4_adp_1_a_path_that_is_not_a_route_gives_the_problem_not_found,
     qa_4_adp_1_a_double_slash_after_the_mount_point_is_not_a_route,
     qa_4_adp_1_a_method_that_the_route_does_not_have_gives_405_with_allow,

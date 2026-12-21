@@ -601,16 +601,124 @@ fn adp_4_a_nested_scope_and_a_scope_at_the_root_give_the_raw_path_to_the_service
     );
 }
 
+/// The reply of the application to a path that is not below the mount point.
+fn application() -> Reply {
+    (200, Vec::new(), b"the application".to_vec())
+}
+
+/// Gives an `App` with the service `$scope` and one handler for each other path.
+macro_rules! mounted {
+    ($scope:expr) => {
+        App::new()
+            .service($scope)
+            .default_service(web::to(|| async { "the application" }))
+    };
+}
+
 #[test]
-fn adp_4_a_scope_prefix_with_an_escape_gives_the_response_of_a_route_that_does_not_exist() {
+fn adp_1_adp_4_a_scope_prefix_with_an_escape_gives_the_request_to_the_application() {
+    let world = World::new(ClientAddressSource::Socket);
+    let scope = || mounted!(pqauth_actix::scope("/auth", world.service.clone()));
+    // An escape in each position of the mount point, and more than one escape.
+    for prefix in [
+        "/%61uth",
+        "/a%75th",
+        "/au%74h",
+        "/aut%68",
+        "/%61%75%74%68",
+        "/%61uth/auth",
+        "/%c3%a9/auth",
+    ] {
+        for path in ["", "/", "/v1/devices", "/v1/none"] {
+            let path = format!("{prefix}{path}");
+            let (status, _, body) = send!(scope(), request(&path));
+            assert_eq!((status, Vec::new(), body), application(), "{path}");
+        }
+    }
+}
+
+#[test]
+fn adp_1_adp_4_the_letter_case_of_an_escape_in_the_scope_prefix_has_no_effect() {
+    let world = World::new(ClientAddressSource::Socket);
+    let scope = || mounted!(pqauth_actix::scope("/sign-in/oauth", world.service.clone()));
+    for prefix in [
+        "/sign%2din/oauth",
+        "/sign%2Din/oauth",
+        "/sign-in/%6fauth",
+        "/sign-in/%6Fauth",
+    ] {
+        let path = format!("{prefix}/v1/devices");
+        let (status, _, body) = send!(scope(), request(&path));
+        assert_eq!((status, Vec::new(), body), application(), "{path}");
+    }
+}
+
+#[test]
+fn adp_1_adp_4_a_mount_point_with_more_than_one_segment_must_have_no_escape() {
+    let world = World::new(ClientAddressSource::Socket);
+    let auth = |path| pqauth_actix::scope(path, world.service.clone());
+    let paths = ["/%61pi/auth", "/api/%61uth", "/%61pi/%61uth", "/ap%69/auth"];
+    for path in paths.map(|prefix| format!("{prefix}/v1/devices")) {
+        let (status, _, body) = send!(mounted!(auth("/api/auth")), request(&path));
+        assert_eq!((status, Vec::new(), body), application(), "{path}");
+        // The mount point is the path of the two scopes.
+        let nested = web::scope("/api").service(auth("/auth"));
+        let (status, _, body) = send!(mounted!(nested), request(&path));
+        assert_eq!((status, Vec::new(), body), application(), "{path}");
+        let captured = auth("/{tenant}/auth");
+        let (status, _, body) = send!(mounted!(captured), request(&path));
+        assert_eq!((status, Vec::new(), body), application(), "{path}");
+    }
+}
+
+#[test]
+fn adp_1_adp_4_an_escape_after_the_scope_prefix_goes_to_the_service() {
     let world = World::new(ClientAddressSource::Socket);
     let expected = route(&world, "/no-such-route");
     assert_eq!(code(&expected.2), "not_found");
-    let scope = App::new().service(pqauth_actix::scope("/auth", world.service.clone()));
-    assert_eq!(send!(scope, request("/%61uth/v1/devices")), expected);
+    let auth = |path| pqauth_actix::scope(path, world.service.clone());
+    for path in [
+        "/v1/%64evices",
+        "/%761/devices",
+        "/%2e/v1/devices",
+        "/%61uth/v1/devices",
+    ] {
+        let found = send!(mounted!(auth("/auth")), request(&format!("/auth{path}")));
+        assert_eq!(found, expected, "{path}");
+        let below = format!("/api/auth{path}");
+        let found = send!(mounted!(auth("/api/auth")), request(&below));
+        assert_eq!(found, expected, "{below}");
+        let nested = web::scope("/api").service(auth("/auth"));
+        assert_eq!(
+            send!(mounted!(nested), request(&below)),
+            expected,
+            "{below}"
+        );
+        let captured = auth("/{tenant}/auth");
+        assert_eq!(
+            send!(mounted!(captured), request(&below)),
+            expected,
+            "{below}"
+        );
+    }
 }
 
-/// Gives the routes `POST /session`, `POST /optional` and `POST /fresh` with the session extractors.
+/// The guard of the scope does not know the path of an outer scope. If the path of the outer scope
+/// contains the path of the scope, the adapter answers in place of the application.
+#[test]
+fn adp_4_an_escape_in_a_prefix_that_the_guard_cannot_find_does_not_reach_a_route() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/no-such-route");
+    assert_eq!(code(&expected.2), "not_found");
+    let scope = |path| pqauth_actix::scope(path, world.service.clone());
+    let twice = web::scope("/auth").service(scope("/auth"));
+    let found = send!(mounted!(twice), request("/auth/%61uth/v1/devices"));
+    assert_eq!(found, expected);
+    let empty = web::scope("/api").service(scope(""));
+    let found = send!(mounted!(empty), request("/%61pi/v1/devices"));
+    assert_eq!(found, expected);
+}
+
 fn post_routes(world: &World) -> impl FnOnce(&mut web::ServiceConfig) + use<> {
     async fn session(session: pqauth_actix::Session) -> String {
         session.0.user.id.to_string()

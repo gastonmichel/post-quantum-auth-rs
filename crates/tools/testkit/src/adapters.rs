@@ -50,6 +50,7 @@ use crate::builder::{TestPorts, builder, fixtures};
 pub const SCENARIOS: &[&str] = &[
     "qa_4_adp_1_a_route_below_the_mount_point_gets_the_raw_path_and_the_raw_query",
     "qa_4_adp_1_a_path_outside_the_mount_point_goes_to_the_application",
+    "qa_4_adp_1_a_mount_point_with_an_escape_goes_to_the_application",
     "qa_4_adp_1_a_path_that_is_not_a_route_gives_the_problem_not_found",
     "qa_4_adp_1_a_double_slash_after_the_mount_point_is_not_a_route",
     "qa_4_adp_1_a_method_that_the_route_does_not_have_gives_405_with_allow",
@@ -71,7 +72,6 @@ pub const SCENARIOS: &[&str] = &[
 /// list has the reply that we recommend.
 pub const WAITING: &[&str] = &[
     "qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies",
-    "qa_4_adp_1_a_mount_point_with_an_escape_goes_to_the_application",
     "qa_4_adp_1_a_path_with_dot_segments_is_not_a_route",
     "qa_4_adp_1_the_checks_of_the_request_come_before_the_read_of_a_large_body",
     "qa_4_adp_1_two_fields_with_one_name_are_one_list",
@@ -398,6 +398,13 @@ pub async fn qa_4_adp_1_a_path_outside_the_mount_point_goes_to_the_application<A
     ] {
         world.check(Request::new("GET", path), &application()).await;
     }
+}
+
+/// The mount point is a part of the raw path. The adapter does not decode an escape.
+pub async fn qa_4_adp_1_a_mount_point_with_an_escape_goes_to_the_application<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    let request = Request::new("GET", "/%61uth/v1/devices");
+    world.check(request, &application()).await;
 }
 
 /// The service compares the raw path. It does not decode an escape, and it does not remove a slash.
@@ -807,14 +814,6 @@ pub async fn qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies<A: Adapter>() 
     world.check(request, &SIGN_UP.read(&[])).await;
 }
 
-/// The scope of actix-web matches a path with decoded escapes. Thus the actix-web adapter gives the
-/// problem `not_found`. With the other adapters, the application gets the request.
-pub async fn qa_4_adp_1_a_mount_point_with_an_escape_goes_to_the_application<A: Adapter>() {
-    let world = World::<A>::new(&[]);
-    let request = Request::new("GET", "/%61uth/v1/devices");
-    world.check(request, &application()).await;
-}
-
 /// The type `Request` of the Workers runtime removes the dot segments from the URL. Thus the
 /// Workers adapter gives the request to the route. The other adapters give 404.
 pub async fn qa_4_adp_1_a_path_with_dot_segments_is_not_a_route<A: Adapter>() {
@@ -920,7 +919,6 @@ mod tests {
             WAITING,
             [
                 "qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies",
-                "qa_4_adp_1_a_mount_point_with_an_escape_goes_to_the_application",
                 "qa_4_adp_1_a_path_with_dot_segments_is_not_a_route",
                 "qa_4_adp_1_the_checks_of_the_request_come_before_the_read_of_a_large_body",
                 "qa_4_adp_1_two_fields_with_one_name_are_one_list",
