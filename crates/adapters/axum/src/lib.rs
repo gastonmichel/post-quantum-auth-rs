@@ -87,7 +87,7 @@ use core::future::{Future, ready};
 use core::net::{IpAddr, SocketAddr};
 use core::task::{Context, Poll};
 
-use axum::extract::{ConnectInfo, FromRef, FromRequestParts};
+use axum::extract::{ConnectInfo, FromRef, FromRequestParts, OriginalUri};
 use axum::http::request::Parts;
 use axum::http::{Extensions, Request};
 use axum::response::{IntoResponse, Response};
@@ -104,6 +104,9 @@ use pqauth_http::{AuthBody, AuthLayer, AuthService, OriginRefused, PeerAddress};
 ///
 /// The service copies the peer address of `ConnectInfo` into a
 /// [`PeerAddress`] extension before the auth routes read the request.
+///
+/// A path with an empty segment after the mount point is not a route, for
+/// example `/auth//v1/devices` (ADP-1).
 #[must_use]
 pub fn service(service: AuthService) -> RouteService {
     RouteService(service)
@@ -127,7 +130,24 @@ where
 
     fn call(&mut self, mut request: Request<B>) -> Self::Future {
         copy_peer(request.extensions_mut());
+        keep_empty_segment(&mut request);
         self.0.call(request)
+    }
+}
+
+/// Gives `request` its raw path again if axum removed an empty segment from the path (ADP-1).
+///
+/// `nest_service` removes the prefix and also the slash after it. From
+/// `/auth//v1/devices` it makes `/v1/devices`, which is a route. The raw path
+/// is not a route, thus the service then gives the problem `not_found`.
+fn keep_empty_segment<B>(request: &mut Request<B>) {
+    let Some(OriginalUri(raw)) = request.extensions().get() else {
+        return;
+    };
+    let removed = raw.path().strip_suffix(request.uri().path());
+    if removed.is_some_and(|prefix| prefix.ends_with('/') || prefix.contains("//")) {
+        let raw = raw.clone();
+        *request.uri_mut() = raw;
     }
 }
 
