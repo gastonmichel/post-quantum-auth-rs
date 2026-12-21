@@ -17,7 +17,8 @@
 //! the groups of the SQLite store.
 //!
 //! The modules `adapter`, `adapter_ports`, `adapter_fetch`, `adapter_mail` and `adapter_send_email`
-//! have the tests of the Workers adapter `pqauth-workers`. The module `stub` has the fakes of the functions of the runtime.
+//! have the tests of the Workers adapter `pqauth-workers`. The module `adapter_scenarios` runs the
+//! scenarios of all the adapters through it (QA-4). The module `stub` has the fakes of the functions of the runtime.
 //!
 //! A native build has only the lists of the SQL files, the check of the secret and their unit
 //! tests.
@@ -38,6 +39,8 @@ mod adapter_fetch;
 mod adapter_mail;
 #[cfg(target_arch = "wasm32")]
 mod adapter_ports;
+#[cfg(target_arch = "wasm32")]
+mod adapter_scenarios;
 #[cfg(target_arch = "wasm32")]
 mod adapter_send_email;
 #[cfg(target_arch = "wasm32")]

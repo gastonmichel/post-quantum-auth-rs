@@ -1,0 +1,470 @@
+//! The scenarios that show that the HTTP adapters are equivalent (QA-4, QA-11 layer 6).
+//!
+//! The same scenarios run one time for each adapter: axum, actix-web and Workers. An adapter
+//! gives a driver, which is an implementation of [`Adapter`]. The native adapters run the
+//! scenarios with the macro [`adapter_scenarios!`](crate::adapter_scenarios), and the test Worker
+//! runs them in the local Workers runtime.
+//!
+//! Each scenario compares the full reply with the same expected text. Thus two adapters that pass
+//! give equal replies. The scenarios examine what an adapter can change: the path, the headers,
+//! the body and the client address. They do not test the features again.
+//!
+//! The comparison ignores these details of the host, because they have no effect on a client:
+//!
+//! - The sequence of two headers with different names, and the letter case of a name. HTTP gives
+//!   them no meaning. The sequence of the values of one name stays (RFC 9110, section 5.3).
+//! - The header `Content-Length`. The server of the host writes it when it sends the response.
+//! - The body of the reply to a `HEAD` request. The server of the host does not send it.
+//!
+//! The scenarios are test code. Thus a failed scenario panics.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::missing_panics_doc,
+    clippy::indexing_slicing
+)]
+
+use core::future::Future;
+use core::net::IpAddr;
+use core::time::Duration;
+
+use pqauth_core::contracts::Contracts;
+use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
+use pqauth_core::operation::{ClientState, Effects, Operation, OperationId};
+use pqauth_core::ports::BoxFuture;
+use pqauth_core::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
+use pqauth_core::{Auth, AuthError, Cx};
+use pqauth_credentials::{Credentials, CredentialsConfig};
+use pqauth_crypto::password::Argon2Params;
+use serde_json::{Value as Json, json};
+
+use crate::builder::{TestPorts, builder};
+
+/// The name of each scenario that runs through each adapter. The tests of an adapter must run each
+/// one.
+pub const SCENARIOS: &[&str] = &[
+    "qa_4_adp_1_a_route_below_the_mount_point_gets_the_raw_path_and_the_raw_query",
+    "qa_4_adp_1_a_path_outside_the_mount_point_goes_to_the_application",
+    "qa_4_adp_1_a_path_that_is_not_a_route_gives_the_problem_not_found",
+    "qa_4_adp_1_a_method_that_the_route_does_not_have_gives_405_with_allow",
+    "qa_4_adp_1_a_head_request_gives_the_status_and_the_headers",
+    "qa_4_adp_1_a_json_body_arrives_with_no_change",
+    "qa_4_adp_1_a_body_at_the_limit_passes_and_a_larger_body_gives_413",
+    "qa_4_adp_1_each_cookie_of_a_response_is_a_separate_header_with_exact_attributes",
+];
+
+/// The mount point of the auth routes in each driver.
+pub const MOUNT: &str = "/auth";
+
+/// The body of the application of each driver. The application answers each path outside [`MOUNT`]
+/// with the status 200, this body and no header.
+pub const APPLICATION: &str = "the application";
+
+/// The driver of one adapter. It sends a request through the code of the adapter.
+pub trait Adapter: Sized {
+    /// Mounts the routes of `auth` at [`MOUNT`], as the documentation of the adapter shows it.
+    ///
+    /// `proxies` has the networks of the trusted proxies. If it is empty, the source of the client
+    /// address is the socket (ADP-8). Each other setting of the service has its default.
+    fn new(auth: Auth, proxies: &[&str]) -> Self;
+
+    /// Sends `request`, and gives the reply that the host gets from the adapter.
+    fn send(&self, request: Request) -> impl Future<Output = Reply>;
+}
+
+/// A request of a scenario.
+#[derive(Debug, Clone)]
+pub struct Request {
+    /// The method.
+    pub method: &'static str,
+    /// The raw path, with the query.
+    pub path: String,
+    /// The header fields, in the sequence of the request. A name can occur more than one time.
+    pub headers: Vec<(&'static str, Vec<u8>)>,
+    /// The bytes of the body.
+    pub body: Vec<u8>,
+    /// The address of the client that the host knows: the socket peer, or `CF-Connecting-IP`.
+    pub host_address: Option<IpAddr>,
+    /// The `PeerAddress` that the application puts in the request extensions (ADP-8).
+    pub application_address: Option<IpAddr>,
+}
+
+impl Request {
+    /// Makes a request with no body, from the client `192.0.2.10`.
+    #[must_use]
+    pub fn new(method: &'static str, path: &str) -> Self {
+        let request = Self {
+            method,
+            path: path.to_owned(),
+            headers: Vec::new(),
+            body: Vec::new(),
+            host_address: Some(IpAddr::from([192, 0, 2, 10])),
+            application_address: None,
+        };
+        request.header("x-request-id", "req_1")
+    }
+
+    /// Adds a header field.
+    #[must_use]
+    pub fn header(mut self, name: &'static str, value: impl AsRef<[u8]>) -> Self {
+        self.headers.push((name, value.as_ref().to_vec()));
+        self
+    }
+
+    /// Adds a JSON body with its media type.
+    #[must_use]
+    pub fn json(mut self, body: impl Into<Vec<u8>>) -> Self {
+        self.body = body.into();
+        self.header("content-type", "application/json")
+    }
+}
+
+/// The reply that a client gets. The comparison ignores what the documentation of the module lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    /// The status.
+    pub status: u16,
+    /// The header fields, with sorted names in lowercase. The values of one name keep their sequence.
+    pub headers: Vec<(String, String)>,
+    /// The body. Each body of the scenarios is text.
+    pub body: String,
+}
+
+impl Reply {
+    /// Makes a reply from the parts that the host gets.
+    pub fn new<N: AsRef<str>, V: AsRef<[u8]>>(
+        status: u16,
+        headers: impl IntoIterator<Item = (N, V)>,
+        body: &[u8],
+    ) -> Self {
+        let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
+        let mut headers: Vec<_> = headers
+            .into_iter()
+            .map(|(name, value)| (name.as_ref().to_ascii_lowercase(), text(value.as_ref())))
+            .filter(|(name, _)| name != "content-length")
+            .collect();
+        // The sort is stable. Thus the values of one name keep their sequence.
+        headers.sort_by(|first, second| first.0.cmp(&second.0));
+        Self {
+            status,
+            headers,
+            body: text(body),
+        }
+    }
+}
+
+/// A feature with test routes. Its output has the input and the facts of the caller, and each
+/// reply sets two cookies.
+struct Echo;
+
+impl Operation for Echo {
+    const ID: OperationId = OperationId::new("test.echo");
+    type Input = ();
+    type Output = ();
+}
+
+impl Feature for Echo {
+    fn id(&self) -> FeatureId {
+        FeatureId::OAuthProvider
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        const fn route(method: Method, input: InputSource) -> Route {
+            Route {
+                method,
+                path: "/v1/echo",
+                operation: Echo::ID,
+                input,
+                requires: Requirement::Anonymous,
+                rate_class: RateClass::Default,
+                browser_only: false,
+                describe: || OperationDoc::of::<Echo>("A test route.", &[]),
+            }
+        }
+        static ROUTES: [Route; 2] = [
+            route(Method::Get, InputSource::Query),
+            route(Method::Post, InputSource::Json),
+        ];
+        &ROUTES
+    }
+
+    fn contracts(&self, _reg: &mut Contracts) {}
+
+    fn call<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        _op: OperationId,
+        input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        let caller = cx.caller();
+        let input: Option<Json> = serde_json::from_slice(input.body).ok();
+        let body = json!({
+            "input": input,
+            "address": caller.client_address.map(|address| address.to_string()),
+            "user_agent": caller.user_agent,
+        });
+        let state = |name, value: Option<&str>| ClientState {
+            name,
+            value: value.map(str::to_owned),
+            max_age: Duration::from_mins(1),
+        };
+        let effects = Effects {
+            client_state: vec![state("second", Some("2")), state("first", None)],
+            ..Effects::default()
+        };
+        Box::pin(async move {
+            Ok(RawReply {
+                body: body.to_string().into_bytes(),
+                effects,
+            })
+        })
+    }
+}
+
+/// The adapter of one scenario, with its fake ports.
+struct World<A> {
+    ports: TestPorts,
+    adapter: A,
+}
+
+impl<A: Adapter> World<A> {
+    fn new(proxies: &[&str]) -> Self {
+        let ports = TestPorts::new();
+        let mut config = CredentialsConfig::default();
+        // The smallest parameters that Argon2 accepts.
+        config.argon2 = Argon2Params {
+            memory_kib: 8,
+            iterations: 1,
+            lanes: 1,
+        };
+        let auth = builder(&ports)
+            .unwrap()
+            .no_breach_check()
+            .feature(Credentials::new(config, ports.store.clone()))
+            .feature(Echo)
+            .build()
+            .unwrap();
+        let adapter = A::new(auth, proxies);
+        Self { ports, adapter }
+    }
+
+    /// Sends `request`, and compares the reply with `expected`.
+    async fn check(&self, request: Request, expected: &Reply) {
+        let name = format!(
+            "{} {} {:?}",
+            request.method, request.path, request.host_address
+        );
+        assert_eq!(&self.adapter.send(request).await, expected, "{name}");
+    }
+}
+
+/// Makes the expected reply with a body of the media type `media`, and the headers `more`.
+fn reply(status: u16, media: &str, more: &[(&str, &str)], body: &str) -> Reply {
+    let common = [
+        ("cache-control", "no-store"),
+        ("content-type", media),
+        ("x-request-id", "req_1"),
+    ];
+    let headers = common.iter().chain(more).copied();
+    Reply::new(status, headers, body.as_bytes())
+}
+
+/// Makes the expected problem document (API-3). `detail` can be empty.
+fn problem(status: u16, code: &str, title: &str, detail: &str) -> Reply {
+    let detail = match detail {
+        "" => String::new(),
+        detail => format!(r#""detail":"{detail}","#),
+    };
+    let body = format!(
+        r#"{{"type":"https://app.example/problems/{code}","title":"{title}","status":{status},"code":"{code}",{detail}"request_id":"req_1"}}"#
+    );
+    reply(status, "application/problem+json", &[], &body)
+}
+
+fn not_found() -> Reply {
+    problem(404, "not_found", "The item does not exist.", "")
+}
+
+fn unauthenticated() -> Reply {
+    let title = "The request has no valid credential.";
+    problem(401, "unauthenticated", title, "")
+}
+
+fn not_well_formed(status: u16, detail: &str) -> Reply {
+    let title = "The request is not well formed.";
+    problem(status, "malformed_request", title, detail)
+}
+
+fn too_large() -> Reply {
+    not_well_formed(413, "The body is larger than the limit.")
+}
+
+/// The reply of the application of the driver.
+fn application() -> Reply {
+    Reply::new::<&str, &str>(200, [], APPLICATION.as_bytes())
+}
+
+/// The path of the routes of [`Echo`].
+const ECHO: &str = "/auth/v1/echo";
+
+/// The cookies that [`Echo`] sets, in their sequence.
+const COOKIES: [(&str, &str); 2] = [
+    (
+        "set-cookie",
+        "second=2; Path=/; Max-Age=60; Secure; HttpOnly; SameSite=Strict",
+    ),
+    (
+        "set-cookie",
+        "first=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict",
+    ),
+];
+
+/// The expected reply of [`Echo`].
+fn echo(input: &Json, address: &str, user_agent: Option<&str>) -> Reply {
+    let body = json!({"input": input, "address": address, "user_agent": user_agent});
+    reply(200, "application/json", &COOKIES, &body.to_string())
+}
+
+/// The address of a request of [`Request::new`].
+const CLIENT: &str = "192.0.2.10";
+
+/// The limit of a request body (ADP-1).
+const BODY_LIMIT: usize = 64 * 1024;
+
+/// Makes a JSON object of `size` bytes.
+fn text_of(size: usize) -> String {
+    let start = r#"{"a":1"#;
+    format!("{start}{}}}", " ".repeat(size - start.len() - 1))
+}
+
+/// A route gets the path after the mount point, and the raw query.
+pub async fn qa_4_adp_1_a_route_below_the_mount_point_gets_the_raw_path_and_the_raw_query<
+    A: Adapter,
+>() {
+    let world = World::<A>::new(&[]);
+    let get = |path: &str| Request::new("GET", path);
+    world
+        .check(get("/auth/v1/devices"), &unauthenticated())
+        .await;
+    for (query, input) in [
+        ("", json!({})),
+        ("?", json!({})),
+        (
+            "?a=1&b=%2F%3F%C3%A9+x&a=2",
+            json!({"a": ["1", "2"], "b": "/?é x"}),
+        ),
+    ] {
+        let request = get(&format!("{ECHO}{query}"));
+        world.check(request, &echo(&input, CLIENT, None)).await;
+    }
+}
+
+/// The prefix of a path must be the full mount point, with the same letters.
+pub async fn qa_4_adp_1_a_path_outside_the_mount_point_goes_to_the_application<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    for path in [
+        "/",
+        "/v1/devices",
+        "/authentic/v1/devices",
+        "/api/auth/v1/devices",
+        "/AUTH/v1/devices",
+        "/auth%2Fv1/devices",
+        "//auth/v1/devices",
+    ] {
+        world.check(Request::new("GET", path), &application()).await;
+    }
+}
+
+/// The service compares the raw path. It does not decode an escape, and it does not remove a slash.
+pub async fn qa_4_adp_1_a_path_that_is_not_a_route_gives_the_problem_not_found<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    for path in [
+        "/auth",
+        "/auth/",
+        "/auth/v1/none",
+        "/auth/v1/devices/",
+        "/auth/v1//devices",
+        "/auth/v1/%64evices",
+        "/auth/v1/devices%3Fa",
+        "/auth/auth/v1/devices",
+    ] {
+        world.check(Request::new("GET", path), &not_found()).await;
+    }
+}
+
+/// The reply to a method that the route does not have (API-3).
+fn not_permitted(allow: &str) -> Reply {
+    let mut reply = problem(405, "not_found", "The item does not exist.", "");
+    reply
+        .headers
+        .insert(0, ("allow".to_owned(), allow.to_owned()));
+    reply
+}
+
+/// The reply has the methods of the route in `Allow` (API-3).
+pub async fn qa_4_adp_1_a_method_that_the_route_does_not_have_gives_405_with_allow<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    for (method, path, allow) in [
+        ("DELETE", "/auth/v1/devices", "GET"),
+        ("OPTIONS", ECHO, "GET, POST"),
+        ("PATCH", ECHO, "GET, POST"),
+        ("PUT", ECHO, "GET, POST"),
+    ] {
+        let request = Request::new(method, path);
+        world.check(request, &not_permitted(allow)).await;
+    }
+}
+
+/// The routes have no `HEAD` method (API-3).
+pub async fn qa_4_adp_1_a_head_request_gives_the_status_and_the_headers<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    for (path, mut expected) in [
+        ("/auth/v1/devices", not_permitted("GET")),
+        ("/auth/v1/none", not_found()),
+    ] {
+        let mut found = world.adapter.send(Request::new("HEAD", path)).await;
+        // The server of the host sends no body for this method. See the module documentation.
+        found.body.clear();
+        expected.body.clear();
+        assert_eq!(found, expected, "{path}");
+    }
+}
+
+/// The body has text that is not ASCII. A body with an error gives the problem of the service.
+pub async fn qa_4_adp_1_a_json_body_arrives_with_no_change<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    let body = json!({"text": "é \u{0} \r\n 🔑", "list": [1, null]});
+    let request = Request::new("POST", ECHO).json(body.to_string());
+    world.check(request, &echo(&body, CLIENT, None)).await;
+    // ARC-7: an empty body is not JSON, and a body must have its media type.
+    let empty = Request::new("POST", ECHO).json("");
+    world.check(empty, &not_well_formed(400, "")).await;
+    let mut no_media = Request::new("POST", ECHO);
+    no_media.body = b"{}".to_vec();
+    let expected = not_well_formed(415, "The media type of the body is not permitted.");
+    world.check(no_media, &expected).await;
+}
+
+/// The limit is 64 KiB. The larger body has one byte more.
+pub async fn qa_4_adp_1_a_body_at_the_limit_passes_and_a_larger_body_gives_413<A: Adapter>() {
+    let world = World::<A>::new(&[]);
+    let post = |size| Request::new("POST", ECHO).json(text_of(size));
+    let expected = echo(&json!({"a": 1}), CLIENT, None);
+    world.check(post(BODY_LIMIT), &expected).await;
+    world.check(post(BODY_LIMIT + 1), &too_large()).await;
+}
+
+/// The comparison of [`Reply`] also examines the cookies. This scenario shows their sequence.
+pub async fn qa_4_adp_1_each_cookie_of_a_response_is_a_separate_header_with_exact_attributes<
+    A: Adapter,
+>() {
+    let world = World::<A>::new(&[]);
+    let found = world.adapter.send(Request::new("GET", ECHO)).await;
+    let cookies = found
+        .headers
+        .iter()
+        .filter(|(name, _)| name == "set-cookie");
+    let cookies: Vec<_> = cookies.map(|(_, value)| value.as_str()).collect();
+    assert_eq!(cookies, COOKIES.map(|(_, value)| value));
+}
