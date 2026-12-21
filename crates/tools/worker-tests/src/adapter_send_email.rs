@@ -11,7 +11,7 @@ use pqauth_testkit::mail::one_message_of_each_type;
 use pqauth_workers::SendEmailTransport;
 use serde_json::{Value as Json, json};
 use worker::Env;
-use worker::js_sys::{Error, JSON, Object, Promise};
+use worker::js_sys::{Error, Function, JSON, Object, Promise};
 use worker::wasm_bindgen::{JsCast as _, JsValue};
 
 use crate::adapter_ports::completes;
@@ -210,6 +210,55 @@ pub(crate) async fn adp_19_a_binding_that_throws_gives_the_class_of_its_error(_:
     let transport = SendEmailTransport::new(&binding.env, "OTHER", sender()?).map_err(message)?;
     let result = transport.send(&envelope()?, &email()).await;
     equal(&result, &Err(DeliveryError::Temporary))
+}
+
+/// Without a promise, the transport does not know the result. An email must not be lost with no error.
+pub(crate) async fn adp_19_a_send_that_gives_no_promise_gives_a_temporary_error(
+    _: Context,
+) -> Check {
+    let _timers = Timers::new()?;
+    // The text and the property `code` of a value that is not a promise have no effect.
+    for (case, value) in [
+        ("undefined", JsValue::UNDEFINED),
+        ("null", JsValue::NULL),
+        ("false", JsValue::FALSE),
+        ("a text", "RCPT_NOT_ALLOWED".into()),
+        ("an object", coded("RCPT_NOT_ALLOWED")?),
+    ] {
+        let binding = FakeBinding::new(move || Ok(value.clone()))?;
+        let result = binding.send(&envelope()?, &email()).await?;
+        equal(&(case, result), &(case, Err(DeliveryError::Temporary)))?;
+        equal(&binding.messages.borrow().len(), &1)?;
+    }
+    Ok(())
+}
+
+/// The `worker` crate calls `then` of the value and does not examine its type. The transport accepts
+/// the same values.
+pub(crate) async fn adp_19_an_object_with_a_function_then_is_a_promise(_: Context) -> Check {
+    let _timers = Timers::new()?;
+    for (error, expected) in [
+        (None, Ok(())),
+        (
+            Some(coded("RCPT_NOT_ALLOWED")?),
+            Err(DeliveryError::Permanent),
+        ),
+    ] {
+        let promise = Object::new();
+        let _then = Fake::new(&promise, "then", move |resolve, reject| {
+            let (function, value) = match &error {
+                None => (resolve, JsValue::UNDEFINED),
+                Some(error) => (reject, error.clone()),
+            };
+            function
+                .dyn_into::<Function>()?
+                .call1(&JsValue::UNDEFINED, &value)
+        })?;
+        let binding = FakeBinding::new(move || Ok(promise.clone().into()))?;
+        let result = binding.send(&envelope()?, &email()).await?;
+        equal(&result, &expected)?;
+    }
+    Ok(())
 }
 
 pub(crate) async fn adp_19_a_send_that_does_not_complete_gives_a_temporary_error_after_10_seconds(

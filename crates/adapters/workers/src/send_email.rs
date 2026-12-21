@@ -102,9 +102,16 @@ impl EmailTransport for SendEmailTransport {
 ///
 /// `SendEmail::send_with_builder` makes the same call. But it does not catch an error that the
 /// function throws before it gives a promise. Such an error stops the request.
+///
+/// The `worker` crate calls `then` of the value and does not examine its type. Thus an object with a
+/// function `then` is also a promise here. Without that function, the result is not known, and the
+/// error has no code.
 async fn call(binding: &SendEmail, message: &SendEmailBuilder) -> Result<(), JsValue> {
     let function: Function = Reflect::get(binding, &"send".into())?.dyn_into()?;
     let promise = function.call1(binding, message)?;
+    if !Reflect::get(&promise, &"then".into())?.is_function() {
+        return Err(JsValue::UNDEFINED);
+    }
     JsFuture::from(Promise::resolve(&promise)).await.map(drop)
 }
 
