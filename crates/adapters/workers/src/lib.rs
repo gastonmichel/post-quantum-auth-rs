@@ -55,6 +55,32 @@
 //! address has the same effect in the other adapters. With no header and no `PeerAddress`, the
 //! service answers with a problem.
 //!
+//! # The email transport for the `send_email` binding
+//!
+//! On Workers, we recommend this transport and not the REST connector for Cloudflare. The Worker
+//! then holds no API token (ADP-19). Add the binding to the configuration of Wrangler:
+//!
+//! ```toml
+//! [[send_email]]
+//! name = "EMAIL"
+//! ```
+//!
+//! Then make the transport from the `Env`, and give the mailer to the builder. If the binding is
+//! absent, `new` gives an error.
+//!
+//! ```text
+//! let sender = Sender::new("auth@example.com")?.with_name("Example")?;
+//! let transport = SendEmailTransport::new(&env, "EMAIL", sender)?;
+//! let builder = builder.mailer(EmailMailer::new(DefaultRenderer, transport));
+//! ```
+//!
+//! The transport waits a maximum of 10 seconds for the binding. Then it gives a temporary error.
+//! The binding cannot stop a send that started. Thus the send can complete after the limit, and a
+//! retry can then send a second email.
+//!
+//! The tests of this transport use a fake of the binding. No test sends an email through the
+//! service of Cloudflare.
+//!
 //! # The email connectors
 //!
 //! `fetch` does not give the address that it connects to. Thus [`FetchClient`] refuses the URL of
