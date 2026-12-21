@@ -796,6 +796,57 @@ fn adp_1_adp_4_an_escape_that_the_guard_cannot_find_does_not_reach_a_route() {
 }
 
 #[test]
+fn adp_1_adp_4_a_dot_segment_or_an_empty_segment_in_the_mount_point_does_not_reach_a_route() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/no-such-route");
+    assert_eq!(code(&expected.2), "not_found");
+    let auth = |path| pqauth_actix::scope(path, world.service.clone());
+    let nested = |outer, path| web::scope(outer).service(auth(path));
+    let mut reached = Vec::new();
+    for segment in [".", ".."] {
+        for (scope, prefix) in [
+            (auth("/{tenant}/auth"), format!("/{segment}/auth")),
+            (auth("/{tenant}"), format!("/{segment}")),
+            (nested("/{tenant}", "/auth"), format!("/{segment}/auth")),
+            (nested("/{tenant}", ""), format!("/{segment}")),
+            (
+                nested("/api", "/{tenant}/auth"),
+                format!("/api/{segment}/auth"),
+            ),
+            (auth("/{path:.+}/auth"), format!("/a/{segment}/b/auth")),
+            (auth("/{path:.+}/auth"), "/a//b/auth".to_owned()),
+            (auth("/auth/"), "/auth/".to_owned()),
+        ] {
+            let path = format!("{prefix}/v1/devices");
+            let reply = send!(mounted!(scope), request(&path));
+            if reply != expected {
+                reached.push((path, reply.0, String::from_utf8(reply.2).unwrap()));
+            }
+        }
+    }
+    assert!(reached.is_empty(), "{reached:#?}");
+}
+
+/// The guard finds the escape, or the service of the adapter refuses the path. No auth route answers.
+#[test]
+fn adp_1_adp_4_an_escaped_dot_segment_in_the_mount_point_does_not_reach_a_route() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/no-such-route");
+    let auth = |path| pqauth_actix::scope(path, world.service.clone());
+    let nested = |outer, path| web::scope(outer).service(auth(path));
+    for segment in ["%2e", "%2E", "%2e%2e", "%2E%2E", ".%2e", "%2E."] {
+        for scope in [auth("/{tenant}/auth"), nested("/{tenant}", "/auth")] {
+            let path = format!("/{segment}/auth/v1/devices");
+            let (status, _, body) = send!(mounted!(scope), request(&path));
+            assert_eq!((status, Vec::new(), body), application(), "{path}");
+        }
+        let path = format!("/{segment}/v1/devices");
+        let found = send!(mounted!(nested("/{tenant}", "")), request(&path));
+        assert_eq!(found, expected, "{path}");
+    }
+}
+
+#[test]
 fn adp_1_adp_4_a_mount_point_with_no_escape_reaches_its_route_in_each_layout() {
     let world = World::new(ClientAddressSource::Socket);
     let expected = route(&world, "/v1/devices");
@@ -950,6 +1001,34 @@ fn adp_1_a_request_that_the_middleware_cannot_convert_gets_a_problem_and_does_no
         "content-type".to_owned(),
         "application/problem+json".to_owned()
     )));
+}
+
+#[test]
+fn adp_1_api_2_a_problem_of_the_middleware_for_two_request_id_fields_has_a_new_identifier() {
+    // The entropy of each world is equal. Thus the new identifiers are also equal.
+    let identifier = |values: &[&str]| {
+        let world = World::new(ClientAddressSource::Socket);
+        let app = App::new().wrap(pqauth_actix::middleware(world.service.clone()));
+        let mut request = TestRequest::get().uri("/api/me").peer_addr(peer(CLIENT));
+        for value in values {
+            request = request.append_header(("x-request-id", *value));
+        }
+        // The `http` types cannot hold these header names. Thus the middleware gives the reply.
+        for index in 0..40_000 {
+            request = request.append_header((format!("x-many-{index}"), "1"));
+        }
+        let (status, headers, body) = send!(app, request);
+        assert_eq!((status, code(&body)), (400, "malformed_request".to_owned()));
+        let mut ids = headers
+            .into_iter()
+            .filter(|(name, _)| name == "x-request-id");
+        ids.next().unwrap().1
+    };
+    let new = identifier(&[]);
+    assert!(new.starts_with("req_"), "{new}");
+    assert_eq!(identifier(&["abc-1"]), "abc-1");
+    assert_eq!(identifier(&["abc-1", "abc-2"]), new);
+    assert_eq!(identifier(&["abc-1", "abc-1"]), new);
 }
 
 /// A request that is ready, for the macro [`send!`].
@@ -1386,4 +1465,87 @@ fn oap_13_adp_4_the_application_sends_the_metadata_path_at_the_root_to_the_servi
     assert_eq!((status, body), (200, b"me".to_vec()));
     let (status, _, body) = send!(app(), request("/auth/v1/devices"));
     assert_eq!((status, code(&body).as_str()), (401, "unauthenticated"));
+}
+
+/// A feature with a route that has the OAuth error form (OAP-12).
+struct Token;
+
+impl Operation for Token {
+    const ID: OperationId = OperationId::new("test.token");
+    type Input = ();
+    type Output = ();
+}
+
+impl Feature for Token {
+    fn id(&self) -> FeatureId {
+        FeatureId::OAuthProvider
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        static ROUTES: [Route; 1] = [Route {
+            method: pqauth_core::route::Method::Post,
+            path: "/token",
+            operation: Token::ID,
+            input: InputSource::Form,
+            requires: Requirement::Anonymous,
+            rate_class: RateClass::Token,
+            browser_only: false,
+            describe: || OperationDoc::of::<Token>("A test route.", &[]).oauth_errors(),
+        }];
+        &ROUTES
+    }
+
+    fn contracts(&self, _reg: &mut Contracts) {}
+
+    fn accepts_each_site(&self, _op: OperationId) -> bool {
+        true
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+/// The service of [`Token`], with no mount point.
+fn token_service() -> AuthService {
+    let builder = pqauth_testkit::builder(&TestPorts::new()).unwrap();
+    let auth = builder.feature(Token).build().unwrap();
+    AuthService::builder(auth)
+        .client_address(ClientAddressSource::Socket)
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn adp_1_adp_4_oap_12_a_refused_path_that_ends_in_an_oauth_route_gives_the_404_problem() {
+    let service = token_service();
+    let auth = |path| pqauth_actix::scope(path, service.clone());
+    let post = |path: &str| request(path).method(actix_web::http::Method::POST);
+    // The route has the OAuth error form: the request has no media type.
+    let (status, _, body) = send!(mounted!(auth("/auth")), post("/auth/token"));
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!((status, &body["error"]), (415, &"invalid_request".into()));
+    let mut incorrect = Vec::new();
+    for (scope, path) in [
+        (auth("/{path:.+}/auth"), "/a//b/auth/token"),
+        (auth("/{path:.+}/auth"), "/a/../b/auth/token"),
+        (auth("/{tenant}/auth"), "/../auth/token"),
+        (web::scope("/{tenant}").service(auth("")), "/%61/token"),
+        (auth("/auth"), "/auth//token"),
+        (auth("/auth"), "/auth/../token"),
+        (auth("/auth"), "/auth/%2e/token"),
+    ] {
+        let (status, headers, body) = send!(mounted!(scope), post(path));
+        let form = ("content-type".into(), "application/problem+json".into());
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        if (status, &body["code"]) != (404, &"not_found".into()) || !headers.contains(&form) {
+            incorrect.push((path, status, body));
+        }
+    }
+    assert!(incorrect.is_empty(), "{incorrect:#?}");
 }

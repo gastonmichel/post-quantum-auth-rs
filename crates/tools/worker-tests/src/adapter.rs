@@ -497,6 +497,120 @@ pub(crate) async fn adp_1_adp_5_a_url_that_the_adapter_cannot_read_gives_malform
     malformed(&world.serve(request(rest + 1)?).await?)
 }
 
+/// A feature with a route that has the OAuth error form (OAP-12).
+struct Token;
+
+impl Operation for Token {
+    const ID: OperationId = OperationId::new("test.token");
+    type Input = ();
+    type Output = ();
+}
+
+impl Feature for Token {
+    fn id(&self) -> FeatureId {
+        FeatureId::OAuthProvider
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        static ROUTES: [Route; 1] = [Route {
+            method: route::Method::Post,
+            path: "/token",
+            operation: Token::ID,
+            input: InputSource::Form,
+            requires: Requirement::Anonymous,
+            rate_class: RateClass::Token,
+            browser_only: false,
+            describe: || OperationDoc::of::<Token>("A test route.", &[]).oauth_errors(),
+        }];
+        &ROUTES
+    }
+
+    fn contracts(&self, _reg: &mut Contracts) {}
+
+    fn accepts_each_site(&self, _op: OperationId) -> bool {
+        true
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+pub(crate) async fn adp_1_adp_5_oap_12_a_refused_path_that_ends_in_an_oauth_route_gives_not_found(
+    _: Context,
+) -> Check {
+    let ports = TestPorts::new();
+    let builder = pqauth_testkit::builder(&ports).map_err(text)?;
+    let auth = builder.feature(Token).build().map_err(text)?;
+    let service = AuthService::builder(auth).mount("/auth");
+    let service = service.client_address(ClientAddressSource::Socket);
+    let service = service.build().map_err(text)?;
+    let world = World { ports, service };
+    let post = |path| request(path, Method::Post, &[("cf-connecting-ip", CLIENT)]);
+    // The route has the OAuth error form: the request has no media type.
+    let reply = world.serve(post("/auth/token")?).await?;
+    let error = field(&json_of(&reply.2)?, "error");
+    equal(&(reply.0, error), &(415, json!("invalid_request")))?;
+    for path in [
+        "/auth/../token",
+        "/auth/%2e/token",
+        "/auth//token",
+        "/../auth/token",
+        "/%61uth/token",
+        "/a/../auth/token",
+    ] {
+        let reply = world.serve(post(path)?).await?;
+        equal(&(path, code(&reply)?), &(path, problem(404, "not_found")))?;
+    }
+    Ok(())
+}
+
+/// `http::HeaderName` holds a maximum of 65,535 bytes.
+pub(crate) async fn adp_1_adp_5_a_header_name_that_is_too_long_gives_malformed_request(
+    _: Context,
+) -> Check {
+    let world = World::new(ClientAddressSource::Socket)?;
+    let request = |length| {
+        let name = "a".repeat(length);
+        let headers = [("cf-connecting-ip", CLIENT), (name.as_str(), "1")];
+        raw(METADATA, Method::Get, &headers, None)
+    };
+    equal(&world.serve(request(65_535)?).await?.0, &200)?;
+    malformed(&world.serve(request(65_536)?).await?)
+}
+
+/// The problem has a new identifier. It does not copy a value that the kernel does not accept.
+pub(crate) async fn adp_1_api_2_a_problem_of_the_adapter_does_not_copy_an_incorrect_request_id(
+    _: Context,
+) -> Check {
+    let long = "a".repeat(129);
+    for id in ["req 1", "req_\u{e9}", "req_<b>", &long, "req_\u{1}"] {
+        let world = World::new(ClientAddressSource::Socket)?;
+        let request = raw(METADATA, Method::Get, &[("accept", "a\u{1}")], None)?;
+        request.headers().set("x-request-id", id).map_err(message)?;
+        let reply = world.serve(request).await?;
+        equal(&code(&reply)?, &problem(400, "malformed_request"))?;
+        let found = reply.1.iter().filter(|(name, _)| name == "x-request-id");
+        let found: Vec<_> = found.map(|(_, value)| value.as_str()).collect();
+        // The kernel makes an identifier from 16 bytes of the entropy source (API-2).
+        let is_new = |found: &str| {
+            found.strip_prefix("req_").is_some_and(|hex| {
+                hex.len() == 32 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+        };
+        equal(
+            &(id, found.len(), found.iter().all(|id| is_new(id))),
+            &(id, 1, true),
+        )?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn adp_5_serve_accepts_a_request_of_the_runtime_with_a_body(_: Context) -> Check {
     let world = World::new(ClientAddressSource::Socket)?;
     let headers = [

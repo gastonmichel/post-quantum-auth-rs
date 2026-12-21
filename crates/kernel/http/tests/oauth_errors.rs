@@ -396,3 +396,21 @@ fn oap_12_an_error_of_an_adapter_has_the_form_of_the_route() {
         assert!(is_problem(&service.problem(&parts(path), &error)), "{path}");
     }
 }
+
+#[test]
+fn adp_1_oap_12_an_error_of_an_adapter_for_a_path_with_a_dot_segment_is_a_problem() {
+    let service = service(100);
+    let error = AuthError::new(ErrorCode::MalformedRequest);
+    for path in [
+        "/auth/../token",
+        "/auth/./token",
+        "/auth/%2e%2E/token",
+        "/auth/.%2e/token",
+        "/../token",
+    ] {
+        let request = Request::builder().method(Method::POST).uri(path);
+        let parts = request.body(()).unwrap().into_parts().0;
+        assert!(is_problem(&service.body_too_large(&parts)), "{path}");
+        assert!(is_problem(&service.problem(&parts, &error)), "{path}");
+    }
+}

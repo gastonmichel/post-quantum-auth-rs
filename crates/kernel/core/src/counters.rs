@@ -359,6 +359,18 @@ mod tests {
     }
 
     #[test]
+    fn sto_8_a_delete_of_a_local_counter_removes_the_count_and_the_window() {
+        let (clock, local) = local(8);
+        let window = Duration::from_secs(60);
+        local.increment("k", window);
+        clock.0.store(1_020, Ordering::SeqCst);
+        assert_eq!(local.increment("k", window).count, 2);
+        local.delete("k");
+        let counted = local.increment("k", window);
+        assert_eq!((counted.count, counted.remaining), (1, window));
+    }
+
+    #[test]
     fn sto_8_a_read_of_a_new_key_in_a_full_local_store_removes_no_key() {
         let (_clock, local) = local(2);
         local.increment("a", Duration::from_secs(60));

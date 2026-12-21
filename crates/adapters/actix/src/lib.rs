@@ -103,6 +103,9 @@ use pqauth_http::{AuthBody, AuthLayer, AuthService, LayerBearer, OriginRefused, 
 /// This rule also applies to a path parameter, for example `/{tenant}/auth`,
 /// and to each escape, for example `%2F`.
 ///
+/// A request that has a dot segment or an empty segment in the mount point gets
+/// `404`, for example `/../auth/v1/devices` for `/{tenant}/auth` (ADP-1).
+///
 /// # A scope in an outer scope
 ///
 /// The mount point is then the path of the outer scope and `path`. No auth
@@ -166,8 +169,10 @@ async fn forward(
     body: impl MessageBody<Error: Into<BoxError>> + Unpin,
 ) -> HttpResponse {
     let Some(path) = unprefixed(request) else {
-        // The guard of the scope did not find the escape in the prefix (ADP-1, ADP-4).
-        let parts = parts(request, request.path());
+        // The guard of the scope did not find the escape in the prefix, or the prefix has a
+        // dot segment or an empty segment (ADP-1, ADP-4).
+        // The end of the path can be a route with the OAuth error form. The path `/` is not a route.
+        let parts = parts(request, "/");
         let error = AuthError::new(ErrorCode::NotFound);
         return parts.map_or_else(
             || HttpResponse::BadRequest().finish(),
@@ -210,12 +215,14 @@ impl<B: MessageBody + Unpin> http_body::Body for Incoming<B> {
 ///
 /// actix-web does not decode `%2F`, `%25` and `%2B`. Thus a prefix that has a
 /// percent sign also gives `None`: a mount point has no escape (ADP-1). The
-/// prefix is the full prefix, with the outer scopes and the path parameters.
+/// prefix is the full prefix, with the outer scopes and the path parameters. A
+/// prefix with a dot segment or an empty segment also gives `None` (ADP-1).
 fn unprefixed(request: &HttpRequest) -> Option<&str> {
     let info = request.match_info();
     let decoded = info.as_str();
     let prefix = decoded.get(..decoded.len().checked_sub(info.unprocessed().len())?)?;
-    if prefix.contains('%') {
+    let refused = |segment: &str| segment.contains('%') || matches!(segment, "" | "." | "..");
+    if prefix.split('/').skip(1).any(refused) {
         return None;
     }
     let rest = request.path().strip_prefix(prefix)?;
@@ -604,7 +611,8 @@ where
 /// The problem has the request identifier of the request, if it has a valid one.
 fn unreadable(service: &AuthService, request: &ServiceRequest) -> http::Response<AuthBody> {
     let mut builder = http::Request::builder();
-    if let Some(id) = request.headers().get("x-request-id") {
+    // The kernel examines all the fields together (ADP-1).
+    for id in request.headers().get_all("x-request-id") {
         builder = builder.header("x-request-id", id.as_bytes());
     }
     let parts = builder.body(()).map_or_else(

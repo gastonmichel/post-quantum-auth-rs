@@ -114,9 +114,13 @@ impl AuthService {
     /// Gives a value if the request goes to an operation with the OAuth error form (OAP-12).
     ///
     /// An outer layer of an adapter also sees the prefix of the path that the router removes
-    /// later. Thus each end of the path can be the path of the route.
+    /// later. Thus each end of the path can be the path of the route. A path with a dot segment
+    /// is not a route (ADP-1).
     fn oauth_form(&self, parts: &Parts) -> Option<Challenge> {
         let path = parts.uri.path();
+        if dispatch::has_dot_segment(path) {
+            return None;
+        }
         path.match_indices('/')
             .filter_map(|(start, _)| path.get(start..))
             .filter_map(|path| dispatch::find(&self.settings.auth, &parts.method, path).ok())
@@ -469,6 +473,10 @@ where
         Ok(incoming) => incoming,
         Err(error) => return reply.problem(&error),
     };
+    let sec_fetch_site = match &incoming.sec_fetch_site {
+        Ok(site) => site.clone(),
+        Err(error) => return reply.problem(error),
+    };
     incoming.caller.client_credentials = client_credentials;
     incoming.caller.access_token = access_token;
     // API-5: a browser does not add a key to a request. Thus a key is exempt, as a bearer token.
@@ -478,7 +486,7 @@ where
     let each_site = incoming.drop_credentials(&matched);
     if !parts.method.is_safe() && !incoming.bearer && !keyed && !each_site {
         let checked = cross_site::check(
-            incoming.sec_fetch_site.as_deref(),
+            sec_fetch_site.as_deref(),
             &incoming.origin,
             incoming.has_cookie,
             |origin| settings.trusts(origin) || matched.trusts(origin),

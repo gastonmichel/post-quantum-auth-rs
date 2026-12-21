@@ -72,17 +72,20 @@ impl<S> tower_layer::Layer<S> for AuthLayer {
 
 /// Gives `true` when an unsafe request with a cookie credential fails the cross-site check of the auth routes (ADP-1, API-5).
 ///
-/// A safe method and a bearer token do not get the check.
+/// A safe method and a bearer token do not get the check. A `Sec-Fetch-Site`
+/// header that is not text fails the check.
 fn refused(settings: &Settings, method: &http::Method, incoming: &Incoming) -> bool {
     !method.is_safe()
         && incoming.cookie_credential
-        && cross_site::check(
-            incoming.sec_fetch_site.as_deref(),
-            &incoming.origin,
-            incoming.has_cookie,
-            |origin| settings.trusts(origin),
-        )
-        .is_err()
+        && incoming.sec_fetch_site.as_ref().map_or(true, |site| {
+            cross_site::check(
+                site.as_deref(),
+                &incoming.origin,
+                incoming.has_cookie,
+                |origin| settings.trusts(origin),
+            )
+            .is_err()
+        })
 }
 
 /// The service that [`AuthLayer`] puts around the routes of the application (ADP-1).
@@ -140,6 +143,8 @@ where
                 read = None;
                 parts.extensions.insert(OriginRefused);
             }
+            // With no check, a `Sec-Fetch-Site` header that is not text also gives no session.
+            let read = read.filter(|incoming| incoming.sec_fetch_site.is_ok());
             if let Some(mut incoming) = read {
                 if incoming.bearer {
                     incoming.caller.transport = Transport::Body;

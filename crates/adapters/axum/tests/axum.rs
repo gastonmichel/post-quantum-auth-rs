@@ -228,6 +228,138 @@ fn adp_1_adp_3_a_path_with_no_empty_segment_reaches_its_route() {
     }
 }
 
+/// Gives each layout of a mount point with the path parameter `{tenant}`, and the end of its path.
+fn captured_layouts(world: &World) -> [(&'static str, Router); 4] {
+    let service = || pqauth_axum::service(world.service.clone());
+    let one = || Router::new().nest_service("/auth", service());
+    [
+        (
+            "/auth",
+            Router::new().nest_service("/{tenant}/auth", service()),
+        ),
+        ("/auth", Router::new().nest("/{tenant}", one())),
+        ("/auth", Router::new().nest_service("/{tenant}", one())),
+        (
+            "/api/auth",
+            Router::new().nest("/{tenant}", Router::new().nest("/api", one())),
+        ),
+    ]
+}
+
+#[test]
+fn adp_1_adp_3_an_escape_or_a_dot_segment_in_a_parameter_of_the_mount_point_is_not_a_route() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/no-such-route");
+    assert_eq!(code(&expected.2), "not_found");
+    let mut reached = Vec::new();
+    for (layout, (end, router)) in captured_layouts(&world).iter().enumerate() {
+        for tenant in [
+            "a%2Fb", "a%2fb", "a%25b", "a%2Bb", "a%61b", "a%2eb", "%61", ".", "..", "%2e", "%2E",
+            "%2e%2e", "%2E%2E", ".%2e", "%2E.",
+        ] {
+            let path = format!("/{tenant}{end}/v1/devices");
+            let reply = bytes(send(router, request(&path)));
+            if reply != expected {
+                reached.push((layout, path, reply.0.as_u16(), code(&reply.2)));
+            }
+        }
+    }
+    assert!(reached.is_empty(), "{reached:#?}");
+}
+
+#[test]
+fn adp_1_adp_3_a_parameter_of_the_mount_point_with_no_escape_reaches_its_route() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/v1/devices");
+    assert_eq!(code(&expected.2), "unauthenticated");
+    for (end, router) in &captured_layouts(&world) {
+        // A dot in a longer segment is not a dot segment. The rule is for the path only.
+        for (tenant, query) in [
+            ("acme", ""),
+            ("a.b", ""),
+            ("...", ""),
+            ("acme", "?a=%2F/../"),
+        ] {
+            let path = format!("/{tenant}{end}/v1/devices{query}");
+            assert_eq!(bytes(send(router, request(&path))), expected, "{path}");
+        }
+    }
+}
+
+#[test]
+fn adp_1_adp_3_a_refused_path_that_is_also_a_route_pattern_reaches_no_route() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/no-such-route");
+    // The raw path has the pattern `/v1/challenges/{id}/verify`.
+    let raw = "/v1/challenges/a%2Fb/verify";
+    assert_ne!(route(&world, raw), expected);
+    let service = pqauth_axum::service(world.service.clone());
+    let router = Router::new().nest_service("/{one}/{two}/{three}", service);
+    assert_eq!(bytes(send(&router, request(raw))), expected);
+}
+
+/// Gives a mount point with the path parameter `{tenant}` and a middleware that changes the path
+/// after the nest. A path that ends in `/alias` becomes `/v1/devices`.
+fn changed_path(world: &World) -> [Router; 2] {
+    async fn change(mut request: Request<Body>) -> Request<Body> {
+        if request.uri().path().ends_with("/alias") {
+            *request.uri_mut() = "/v1/devices".parse().unwrap();
+        }
+        request
+    }
+    let service = pqauth_axum::service(world.service.clone());
+    let changed = Router::new()
+        .fallback_service(service)
+        .layer(axum::middleware::map_request(change));
+    [
+        Router::new().nest_service("/{tenant}/auth", changed.clone()),
+        Router::new().nest("/{tenant}", Router::new().nest_service("/auth", changed)),
+    ]
+}
+
+#[test]
+fn adp_1_adp_3_a_changed_path_does_not_hide_an_incorrect_mount_point() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/no-such-route");
+    let mut reached = Vec::new();
+    for (layout, router) in changed_path(&world).iter().enumerate() {
+        for path in [
+            "/%61/auth/alias",
+            "/a%2Fb/auth/alias",
+            "/./auth/alias",
+            "/../auth/alias",
+            "/%2e%2E/auth/alias",
+            "/acme/auth//alias",
+            // The adapter cannot know where the mount point ends. Thus it examines the full path.
+            "/acme/auth/%61/alias",
+            // The middleware does not change this path.
+            "/%61/auth/v1/devices",
+        ] {
+            let reply = bytes(send(router, request(path)));
+            if reply != expected {
+                reached.push((layout, path, reply.0.as_u16(), code(&reply.2)));
+            }
+        }
+    }
+    assert!(reached.is_empty(), "{reached:#?}");
+}
+
+#[test]
+fn adp_1_adp_3_a_changed_path_with_a_correct_original_path_reaches_its_route() {
+    let world = World::new(ClientAddressSource::Socket);
+    let expected = route(&world, "/v1/devices");
+    assert_eq!(code(&expected.2), "unauthenticated");
+    for router in &changed_path(&world) {
+        for path in [
+            "/acme/auth/alias",
+            "/acme/auth/alias?a=%2F/../",
+            "/acme/auth/v1/devices",
+        ] {
+            assert_eq!(bytes(send(router, request(path))), expected, "{path}");
+        }
+    }
+}
+
 fn app(world: &World) -> Router {
     async fn session(session: pqauth_axum::Session) -> String {
         session.0.user.id.to_string()
@@ -699,4 +831,96 @@ fn oap_13_adp_3_the_application_sends_the_metadata_path_at_the_root_to_the_servi
     let (status, _, body) = bytes(send(&app, request(METADATA)));
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, b"{\"issuer\":\"auth\"}");
+}
+
+/// A feature with a route that has the OAuth error form (OAP-12).
+struct Token;
+
+impl Operation for Token {
+    const ID: OperationId = OperationId::new("test.token");
+    type Input = ();
+    type Output = ();
+}
+
+impl Feature for Token {
+    fn id(&self) -> FeatureId {
+        FeatureId::OAuthProvider
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        static ROUTES: [Route; 1] = [Route {
+            method: pqauth_core::route::Method::Post,
+            path: "/token",
+            operation: Token::ID,
+            input: InputSource::Form,
+            requires: Requirement::Anonymous,
+            rate_class: RateClass::Token,
+            browser_only: false,
+            describe: || OperationDoc::of::<Token>("A test route.", &[]).oauth_errors(),
+        }];
+        &ROUTES
+    }
+
+    fn contracts(&self, _reg: &mut Contracts) {}
+
+    fn accepts_each_site(&self, _op: OperationId) -> bool {
+        true
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+/// The service of [`Token`], with no mount point.
+fn token_service() -> AuthService {
+    let builder = pqauth_testkit::builder(&TestPorts::new()).unwrap();
+    let auth = builder.feature(Token).build().unwrap();
+    AuthService::builder(auth)
+        .client_address(ClientAddressSource::Socket)
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn adp_1_oap_12_a_refused_path_that_ends_in_an_oauth_route_gives_the_404_problem() {
+    let service = || pqauth_axum::service(token_service());
+    let one = Router::new().nest_service("/auth", service());
+    let captured = Router::new().nest_service("/{tenant}/auth", service());
+    let nested = Router::new().nest_service("/api", one.clone());
+    let post = |path: &str| {
+        let mut request = request(path);
+        *request.method_mut() = Method::POST;
+        request
+    };
+    // The route has the OAuth error form: the request has no media type.
+    let (status, _, body) = bytes(send(&one, post("/auth/token")));
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        (status.as_u16(), &body["error"]),
+        (415, &"invalid_request".into())
+    );
+    for (router, path) in [
+        (&one, "/auth//token"),
+        (&one, "/auth/../token"),
+        (&one, "/auth/%2e/token"),
+        (&captured, "/a%2Fb/auth/token"),
+        (&captured, "/../auth/token"),
+        (&captured, "/%2e%2e/auth/token"),
+        (&nested, "/api//auth/token"),
+    ] {
+        let (status, headers, body) = bytes(send(router, post(path)));
+        assert_eq!(
+            (status.as_u16(), code(&body).as_str()),
+            (404, "not_found"),
+            "{path}"
+        );
+        let form = ("content-type".into(), "application/problem+json".into());
+        assert!(headers.contains(&form), "{path}: {headers:?}");
+    }
 }
