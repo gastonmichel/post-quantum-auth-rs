@@ -406,7 +406,9 @@ pub(crate) async fn adp_1_adp_5_a_header_value_that_is_not_ascii_arrives_as_its_
     ] {
         let headers = [("cf-connecting-ip", CLIENT), ("user-agent", text)];
         let request = raw(path, Method::Get, &headers, None)?;
-        let request = request.into_http_request().map_err(message)?;
+        let request = request
+            .into_http_request()
+            .map_err(crate::kernel_races::text)?;
         let found = request.headers().get("user-agent");
         equal(&found.map(http::HeaderValue::as_bytes), &Some(bytes))?;
         equal(&world.serve(request).await?, &world.route(path).await?)?;
@@ -414,18 +416,62 @@ pub(crate) async fn adp_1_adp_5_a_header_value_that_is_not_ascii_arrives_as_its_
     Ok(())
 }
 
-/// `http::HeaderValue` cannot have a control character. The servers of axum and actix-web refuse
-/// such a request before the adapter gets it.
-pub(crate) async fn adp_5_a_header_value_with_a_control_character_is_left_out(_: Context) -> Check {
+/// Gives an error if `reply` is not the problem `malformed_request` with the identifier of the
+/// request.
+fn malformed(reply: &Reply) -> Check {
+    equal(&code(reply)?, &problem(400, "malformed_request"))?;
+    for (name, value) in [
+        ("content-type", "application/problem+json"),
+        ("x-request-id", "req_workers"),
+    ] {
+        let header = (name.to_owned(), value.to_owned());
+        equal(&(name, reply.1.contains(&header)), &(name, true))?;
+    }
+    Ok(())
+}
+
+/// `http::HeaderValue` cannot have a control character. If the adapter leaves out the header, a
+/// check of the service does not see it. For example, a request with no `Origin` can pass the
+/// check of the origin. The servers of axum and actix-web also refuse such a request.
+pub(crate) async fn adp_1_adp_5_a_header_value_that_the_adapter_cannot_read_gives_malformed_request(
+    _: Context,
+) -> Check {
     let world = World::new(ClientAddressSource::Socket)?;
-    let path = "/auth/v1/devices";
-    for text in ["a\u{1}", "a\u{7f}"] {
-        let headers = [("cf-connecting-ip", CLIENT), ("accept", text)];
-        let request = raw(path, Method::Get, &headers, None)?;
-        let request = request.into_http_request().map_err(message)?;
-        equal(&request.headers().contains_key("accept"), &false)?;
-        equal(&request.headers().len(), &2)?;
-        equal(&world.serve(request).await?, &world.route(path).await?)?;
+    let json = ("content-type", "application/json");
+    for (name, value) in [
+        ("origin", "https://evil.example"),
+        ("authorization", "Bearer pqs_a"),
+        ("cookie", "a=b"),
+        ("sec-fetch-site", "cross-site"),
+        ("cf-connecting-ip", CLIENT),
+        ("x-forwarded-for", "203.0.113.9"),
+        ("accept", "text/html"),
+    ] {
+        for control in ["\u{1}", "\u{7f}"] {
+            let value = format!("{value}{control}");
+            let mut headers = vec![json, (name, value.as_str())];
+            if name != "cf-connecting-ip" {
+                headers.push(("cf-connecting-ip", CLIENT));
+            }
+            for (method, path) in [(Method::Get, METADATA), (Method::Post, CHALLENGE)] {
+                let body = (method == Method::Post).then(|| bytes(b"{}"));
+                let request = raw(path, method, &headers, body)?;
+                let served = world.serve(request).await?;
+                malformed(&served).map_err(|error| format!("{name} {path}: {error}"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// An application converts the request itself for its own routes. It must also not get a request
+/// with a missing header.
+pub(crate) async fn adp_1_adp_5_the_application_gets_an_error_for_a_request_that_is_not_readable(
+    _: Context,
+) -> Check {
+    for (value, is_error) in [("a=b", false), ("a=b\u{1}", true)] {
+        let request = raw("/app", Method::Get, &[("cookie", value)], None)?;
+        equal(&request.into_http_request().is_err(), &is_error)?;
     }
     Ok(())
 }
