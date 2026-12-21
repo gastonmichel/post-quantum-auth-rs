@@ -886,3 +886,47 @@ pub async fn qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_reques
         world.check(request, &not_well_formed(400, "")).await;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write as _;
+
+    use super::{SCENARIOS, WAITING};
+
+    #[test]
+    fn qa_4_each_scenario_is_in_exactly_one_list() {
+        // The name of each scenario in this file. A name that is two times in the lists, or that
+        // has no function, makes a difference.
+        let lines = include_str!("adapters.rs").lines();
+        let functions = lines.filter_map(|line| line.strip_prefix("pub async fn "));
+        let mut functions: Vec<_> = functions
+            .map(|line| line.split(['<', '(']).next().unwrap())
+            .collect();
+        let mut listed = [SCENARIOS, WAITING].concat();
+        functions.sort_unstable();
+        listed.sort_unstable();
+        assert_eq!(listed, functions);
+    }
+
+    /// The list changes only with a decision of the user. Then change this test also.
+    #[test]
+    fn qa_4_the_scenarios_that_wait_are_known() {
+        // The test runner does not capture this output. Thus each test run shows the names.
+        let mut output = std::io::stdout().lock();
+        for name in WAITING {
+            writeln!(output, "this scenario waits for a decision: {name}").unwrap();
+        }
+        assert_eq!(
+            WAITING,
+            [
+                "qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies",
+                "qa_4_adp_1_a_double_slash_after_the_mount_point_is_not_a_route",
+                "qa_4_adp_1_a_mount_point_with_an_escape_goes_to_the_application",
+                "qa_4_adp_1_a_path_with_dot_segments_is_not_a_route",
+                "qa_4_adp_1_the_checks_of_the_request_come_before_the_read_of_a_large_body",
+                "qa_4_adp_1_two_fields_with_one_name_are_one_list",
+                "qa_4_adp_1_a_header_value_that_is_not_text_does_not_stop_the_request",
+            ]
+        );
+    }
+}

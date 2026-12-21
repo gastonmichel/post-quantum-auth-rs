@@ -85,8 +85,11 @@ macro_rules! scenarios {
         )*
 
         pub(crate) async fn qa_4_the_adapter_runs_each_scenario_of_all_the_adapters(
-            _: Context,
+            context: Context,
         ) -> Check {
+            for name in pqauth_testkit::adapters::WAITING {
+                context.note(format!("this scenario waits for a decision: {name}"));
+            }
             let made = [$(stringify!($name)),*];
             let mut expected = pqauth_testkit::adapters::SCENARIOS.to_vec();
             // The runner uses `TESTS`. Thus a scenario that is only in this module does not run.
