@@ -100,6 +100,22 @@ use pqauth_http::{AuthBody, AuthLayer, AuthService, LayerBearer, OriginRefused, 
 ///
 /// A request that has an escape in the mount point is not a request of the
 /// scope, for example `/%61uth/v1/devices` (ADP-1). The application gets it.
+/// This rule also applies to a path parameter, for example `/{tenant}/auth`,
+/// and to each escape, for example `%2F`.
+///
+/// # A scope in an outer scope
+///
+/// The mount point is then the path of the outer scope and `path`. No auth
+/// route answers a request that has an escape in one of the two. But actix-web
+/// does not give the path of the outer scope to a guard. Thus this function
+/// answers `404` in place of the application in these conditions:
+///
+/// - `path` is empty, for example in the outer scope `/api`.
+/// - `path` also matches the raw path before the escape. Examples are `/auth`
+///   in the outer scope `/auth`, and `/{tenant}` in the outer scope `/api`.
+///
+/// If the application must get each such request, mount the scope directly in
+/// the `App`, with the full path.
 ///
 /// The service reads the payload as a stream, with its body limit. The scope puts
 /// the socket peer address in a [`PeerAddress`] extension (ADP-8).

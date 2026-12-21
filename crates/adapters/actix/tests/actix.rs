@@ -838,6 +838,26 @@ fn adp_4_an_escape_in_a_prefix_that_the_guard_cannot_find_does_not_reach_a_route
     assert_eq!(found, expected);
 }
 
+/// The path of the scope is in the path of the outer scope, but not before the escape.
+#[test]
+fn adp_1_adp_4_an_escape_before_each_match_of_the_scope_gives_the_request_to_the_application() {
+    let world = World::new(ClientAddressSource::Socket);
+    let auth = |path| pqauth_actix::scope(path, world.service.clone());
+    for (scope, prefix) in [
+        (web::scope("/auth").service(auth("/auth")), "/%61uth/auth"),
+        (web::scope("/auth").service(auth("/auth")), "/%61uth/%61uth"),
+        (web::scope("/api").service(auth("/{tenant}")), "/%61pi/one"),
+        // The full path in one scope is the correction for the layouts that give 404.
+        (auth("/auth/auth"), "/auth/%61uth"),
+        (auth("/api"), "/%61pi"),
+        (auth("/api/{tenant}"), "/api/%61"),
+    ] {
+        let path = format!("{prefix}/v1/devices");
+        let (status, _, body) = send!(mounted!(scope), request(&path));
+        assert_eq!((status, Vec::new(), body), application(), "{path}");
+    }
+}
+
 fn post_routes(world: &World) -> impl FnOnce(&mut web::ServiceConfig) + use<> {
     async fn session(session: pqauth_actix::Session) -> String {
         session.0.user.id.to_string()
