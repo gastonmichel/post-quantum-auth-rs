@@ -709,3 +709,120 @@ fn cry_5_the_debug_form_of_a_response_with_a_session_cookie_does_not_show_the_to
     assert!(text.contains("set-cookie"), "{text}");
     assert!(!text.contains(token), "{text}");
 }
+
+// ADP-1: a header with one value (decided on 2026-12-21)
+
+/// Sets the fields of the header `name` in `request` to `values`, in their sequence.
+fn with_fields(
+    mut request: Request<Buffered>,
+    name: &'static str,
+    values: &[&str],
+) -> Request<Buffered> {
+    request.headers_mut().remove(name);
+    for value in values {
+        request.headers_mut().append(name, value.parse().unwrap());
+    }
+    request
+}
+
+/// Sends a sign-out from a trusted origin with `site`, and with `values` as the fields of `name`.
+/// Thus only `values` can make the cross-site check fail. The world trusts `https://admin.example`.
+fn sign_out(site: Option<&'static str>, name: &'static str, values: &[&str]) -> (u16, String) {
+    let trusted = Origin::parse("https://admin.example").unwrap();
+    let world = World::with(TestFeature { two_factor: false }, |builder| {
+        builder.trusted_origins(TrustedOrigins::new([trusted]))
+    });
+    let browser = world.signed_in(world.user(1));
+    let request = browser.request(Method::DELETE, "/v1/session", "");
+    let request = with_fields(request, "sec-fetch-site", site.as_slice());
+    let response = world.send(with_fields(request, name, values));
+    if response.status() == 204 {
+        return (204, String::new());
+    }
+    problem(&response)
+}
+
+#[test]
+fn adp_1_api_5_two_origin_fields_are_one_joined_value_and_are_refused() {
+    let refused = (403, String::from("origin_not_allowed"));
+    let (trusted, evil) = ("https://admin.example", "https://evil.example");
+    for site in [None, Some("cross-site")] {
+        assert_eq!(sign_out(site, "origin", &[trusted]).0, 204);
+        for (first, second) in [(trusted, evil), (evil, trusted), (trusted, trusted)] {
+            let joined = format!("{first}, {second}");
+            assert_eq!(sign_out(site, "origin", &[&joined]), refused, "{joined}");
+            assert_eq!(
+                sign_out(site, "origin", &[first, second]),
+                refused,
+                "{site:?} {joined}"
+            );
+        }
+    }
+}
+
+#[test]
+fn adp_1_api_5_two_sec_fetch_site_fields_are_one_joined_value_and_are_refused() {
+    let refused = (403, String::from("origin_not_allowed"));
+    let name = "sec-fetch-site";
+    // `none` is always refused. The other two values pass, because the origin is trusted.
+    for (first, second) in [
+        ("same-origin", "cross-site"),
+        ("cross-site", "same-origin"),
+        ("same-origin", "none"),
+        ("none", "same-origin"),
+        ("same-origin", "same-origin"),
+    ] {
+        let joined = format!("{first}, {second}");
+        assert_eq!(sign_out(None, name, &[&joined]), refused, "{joined}");
+        assert_eq!(sign_out(None, name, &[first, second]), refused, "{joined}");
+    }
+}
+
+#[test]
+fn adp_1_arc_7_two_content_type_fields_are_one_joined_value_and_give_415() {
+    let world = World::new();
+    let body = sign_in_body(world.user(1));
+    let json = "application/json";
+    for (first, second) in [(json, json), (json, "text/plain"), ("text/plain", json)] {
+        let joined = format!("{first}, {second}");
+        for values in [&[joined.as_str()][..], &[first, second]] {
+            let request = post("/v1/sign-in/test", &body, None);
+            let response = world.send(with_fields(request, "content-type", values));
+            expect_problem(&response, 415, "malformed_request");
+        }
+    }
+}
+
+#[test]
+fn adp_1_ses_11_two_user_agent_fields_are_stored_as_one_joined_text_with_the_length_limit() {
+    let stored = |values: &[&str]| {
+        let world = World::new();
+        let body = sign_in_body(world.user(1));
+        let mut browser = Browser::default();
+        let request = browser.request(Method::POST, "/v1/sign-in/test", &body);
+        browser.apply(&world.send(with_fields(request, "user-agent", values)));
+        let list = json(&world.send(browser.request(Method::GET, "/v1/sessions", "")));
+        list["items"][0]["user_agent"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(stored(&["first", "second"]), "first, second");
+    assert_eq!(stored(&["first, second"]), "first, second");
+    let (first, second) = ("a".repeat(200), "b".repeat(200));
+    let limited = format!("{first}, {}", "b".repeat(54));
+    assert_eq!(stored(&[&first, &second]), limited);
+}
+
+#[test]
+fn adp_1_api_2_two_request_id_fields_are_one_joined_value_and_give_a_new_identifier() {
+    // The entropy of each world is equal. Thus the new identifiers are also equal.
+    let identifier = |values: &[&str]| {
+        let request = plain(Method::GET, "/v1/session", "");
+        let response = World::new().send(with_fields(request, "x-request-id", values));
+        let value = response.headers()["x-request-id"].to_str().unwrap();
+        value.to_owned()
+    };
+    let new = identifier(&[]);
+    assert!(new.starts_with("req_"), "{new}");
+    assert_eq!(identifier(&["abc-1, abc-2"]), new);
+    assert_eq!(identifier(&["abc-1", "abc-2"]), new);
+    assert_eq!(identifier(&["abc-1", "abc-1"]), new);
+}

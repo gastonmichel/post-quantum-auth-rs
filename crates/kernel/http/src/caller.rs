@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use http::header::{AUTHORIZATION, COOKIE, ORIGIN, USER_AGENT};
+use http::header::{AUTHORIZATION, COOKIE, ORIGIN, ToStrError, USER_AGENT};
 use http::request::Parts;
-use http::{HeaderMap, HeaderName};
+use http::{HeaderMap, HeaderName, HeaderValue};
 use pqauth_codec::cookie::CookieHeader;
 use pqauth_codec::origin::Origin;
 use pqauth_core::contracts::{API_KEY_PREFIX, Bearer};
@@ -108,6 +108,17 @@ fn header_text<'a>(
         .transpose()
 }
 
+/// Gives the text of the header `name`, which has one value. If the request has more than one
+/// field of the header, the text is all the fields, joined with a comma (ADP-1, decided on 2026-12-21).
+pub(crate) fn joined_text(
+    headers: &HeaderMap,
+    name: &HeaderName,
+) -> Result<Option<String>, ToStrError> {
+    let fields = headers.get_all(name).iter().map(HeaderValue::to_str);
+    let fields = fields.collect::<Result<Vec<_>, _>>()?;
+    Ok((!fields.is_empty()).then(|| fields.join(", ")))
+}
+
 fn malformed() -> AuthError {
     AuthError::new(ErrorCode::MalformedRequest)
 }
@@ -164,13 +175,10 @@ pub(crate) fn read(
     // A request with a key has no session, also if the browser sends a session cookie.
     let session_cookie = cookie(SESSION_COOKIE)?.filter(|_| api_key.is_none());
     let cookie_credential = bearer.is_none() && session_cookie.is_some();
-    let origin = match headers.get(ORIGIN) {
-        None => OriginHeader::Absent,
-        Some(value) => value
-            .to_str()
-            .ok()
-            .and_then(|text| Origin::parse(text).ok())
-            .map_or(OriginHeader::Other, OriginHeader::Valid),
+    let origin = match joined_text(headers, &ORIGIN) {
+        Ok(None) => OriginHeader::Absent,
+        Ok(Some(text)) => Origin::parse(&text).map_or(OriginHeader::Other, OriginHeader::Valid),
+        Err(_) => OriginHeader::Other,
     };
     let binding = text(&CHALLENGE_BINDING)?.map(|value| Secret::new(value.to_owned()));
     let caller = Caller {
@@ -180,10 +188,7 @@ pub(crate) fn read(
         oauth_flow_post: cookie(OAUTH_FLOW_POST_COOKIE)?,
         oauth_authorize: cookie(OAUTH_AUTHORIZE_COOKIE)?,
         client_address: client_address(&settings.client_address, parts),
-        user_agent: headers
-            .get(USER_AGENT)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned),
+        user_agent: joined_text(headers, &USER_AGENT).ok().flatten(),
         origin: origin.origin().cloned(),
         request_id: Some(request_id.to_owned()),
         ..Caller::default()
@@ -198,6 +203,6 @@ pub(crate) fn read(
         cookie_credential,
         has_cookie,
         origin,
-        sec_fetch_site: text(&SEC_FETCH_SITE)?.map(str::to_owned),
+        sec_fetch_site: joined_text(headers, &SEC_FETCH_SITE).map_err(|_| malformed())?,
     })
 }
