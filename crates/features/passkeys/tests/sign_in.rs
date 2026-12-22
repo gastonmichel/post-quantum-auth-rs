@@ -446,3 +446,10 @@ fn pky_10_a_user_with_a_different_sign_in_method_can_delete_the_last_passkey() {
     assert_eq!(answer.status, 204, "{:?}", answer.body);
     assert!(world.stored(ada.user).is_empty());
 }
+
+#[test]
+fn pky_10_api_9_the_capabilities_name_the_passkey_as_a_sign_in_method() {
+    let world = World::new();
+    let document = pqauth_core::deployment::capabilities(&world.auth);
+    assert_eq!(document.sign_in_methods, ["passkey"]);
+}

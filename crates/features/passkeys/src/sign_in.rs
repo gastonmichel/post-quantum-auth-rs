@@ -29,7 +29,7 @@ use crate::store::{ML_DSA_ALGORITHMS, PasskeyUse, StoredPasskey, sign_count_acce
 use crate::support::{
     after, internal, invalid_token, new_id, now, record_event, refused, refused_by,
 };
-use crate::types::{RequestOptions, SignInInput};
+use crate::types::{PasskeySignInInput, RequestOptions};
 use crate::{Ceremony, assertion, authenticator_data, cose_key};
 
 /// The type of a WebAuthn credential.
@@ -88,7 +88,7 @@ impl PasskeysFeature {
     pub(crate) async fn sign_in_verify(
         &self,
         cx: &Cx<'_>,
-        input: SignInInput,
+        input: PasskeySignInInput,
     ) -> Result<Reply<SignInOutput>, AuthError> {
         let auth = cx.auth();
         let now = now(auth)?;

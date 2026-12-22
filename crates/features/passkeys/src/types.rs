@@ -221,7 +221,7 @@ webauthn! {
 described! {
     /// The input of `POST /v1/sign-in/passkey/options` (PKY-10). It has no member of its own.
     #[derive(Debug, Clone, Deserialize)]
-    pub struct SignInOptionsInput {}
+    pub struct PasskeySignInOptionsInput {}
 }
 
 webauthn! {
@@ -250,7 +250,7 @@ const fn remember() -> bool {
 described! {
     /// The input of `POST /v1/sign-in/passkey/verify` (PKY-10).
     #[derive(Debug, Clone, Deserialize)]
-    pub struct SignInInput {
+    pub struct PasskeySignInInput {
         /// The assertion of the browser in the JSON form of WebAuthn.
         pub credential: AssertionCredential,
         /// `false` for "do not remember me" (SES-2). The default is `true`.

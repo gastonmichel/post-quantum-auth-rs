@@ -52,7 +52,8 @@ crate::described! {
         pub crypto_suite: String,
         /// The enabled features.
         pub features: Vec<String>,
-        /// The first factors of a sign-in: `password`, `email_link`, `email_code` and `oauth`.
+        /// The first factors of a sign-in: `password`, `email_link`, `email_code`, `oauth` and
+        /// `passkey`.
         pub sign_in_methods: Vec<String>,
         /// The configured providers.
         pub providers: Vec<ProviderView>,

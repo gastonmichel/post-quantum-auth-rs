@@ -24,6 +24,20 @@ export type ApiKeyOutput = {
   scopes: Array<string>;
 };
 
+export type AssertionCredential = {
+  id: string;
+  rawId: string;
+  response: AssertionResponse;
+  type: string;
+};
+
+export type AssertionResponse = {
+  authenticatorData: string;
+  clientDataJSON: string;
+  signature: string;
+  userHandle?: string;
+};
+
 export type AttestationResponse = {
   attestationObject: string;
   clientDataJSON: string;
@@ -506,6 +520,13 @@ export type PasskeyOutput = {
   strength: string;
 };
 
+export type PasskeySignInInput = {
+  credential: AssertionCredential;
+  remember_me?: boolean;
+};
+
+export type PasskeySignInOptionsInput = Record<string, unknown>;
+
 export type PasswordPolicyView = {
   max_length: number;
   min_length: number;
@@ -623,6 +644,14 @@ export type RequestEmailStepUpOutput = {
   status: string;
 };
 
+export type RequestOptions = {
+  allowCredentials: Array<CredentialDescriptor>;
+  challenge: string;
+  rpId: string;
+  timeout: number;
+  userVerification: string;
+};
+
 export type RequestOutput = {
   client_id: string;
   client_name: string;
@@ -717,6 +746,7 @@ export type SignInInput = {
 
 export type SignInMethods = {
   factors: Array<string>;
+  passkeys: number;
   password: boolean;
   providers: Array<ProviderView>;
 };
@@ -3095,6 +3125,45 @@ const passkeysRename: Operation<PasskeysRenameCode> = {
   changesSession: false,
 };
 
+export type PasskeysSignInOptionsOutput = RequestOptions;
+
+export type PasskeysSignInOptionsCode = "internal" | "malformed_request" | "origin_not_allowed" | "rate_limited" | "unavailable" | "validation_failed";
+
+const passkeysSignInOptions: Operation<PasskeysSignInOptionsCode> = {
+  id: "passkeys.sign_in_options",
+  method: "POST",
+  path: "/v1/sign-in/passkey/options",
+  query: [],
+  body: [],
+  answer: "json",
+  codes: ["internal", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
+};
+
+export type PasskeysSignInVerifyInput = {
+  credential: AssertionCredential;
+  remember_me?: boolean;
+};
+
+export type PasskeysSignInVerifyOutput = SignInOutput & {
+  session_token?: string;
+};
+
+export type PasskeysSignInVerifyCode = "account_disabled" | "hook_unavailable" | "internal" | "invalid_credentials" | "invalid_token" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "sign_up_not_permitted" | "unavailable" | "validation_failed" | "wrong_browser";
+
+const passkeysSignInVerify: Operation<PasskeysSignInVerifyCode> = {
+  id: "passkeys.sign_in_verify",
+  method: "POST",
+  path: "/v1/sign-in/passkey/verify",
+  query: [],
+  body: ["credential", "remember_me"],
+  answer: "json",
+  codes: ["account_disabled", "hook_unavailable", "internal", "invalid_credentials", "invalid_token", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed", "wrong_browser"],
+  issuesSession: true,
+  changesSession: true,
+};
+
 export type PasswordlessCompleteEmailSignInInput = {
   challenge_id?: string;
   code?: string;
@@ -4106,6 +4175,18 @@ export interface Operations {
      * `PATCH /v1/passkeys/{id}`
      */
     rename(input: PasskeysRenameInput, options?: CallOptions): Promise<Result<PasskeysRenameOutput, PasskeysRenameCode>>;
+    /**
+     * Gives the request options of a passkey sign-in. A browser also gets the challenge in a cookie.
+     *
+     * `POST /v1/sign-in/passkey/options`
+     */
+    signInOptions(options?: CallOptions): Promise<Result<PasskeysSignInOptionsOutput, PasskeysSignInOptionsCode>>;
+    /**
+     * Verifies the assertion of the browser and signs the user in.
+     *
+     * `POST /v1/sign-in/passkey/verify`
+     */
+    signInVerify(input: PasskeysSignInVerifyInput, options?: CallOptions): Promise<Result<PasskeysSignInVerifyOutput, PasskeysSignInVerifyCode>>;
   };
   passwordless: {
     /**
@@ -4349,6 +4430,8 @@ export function operations(send: Send): Operations {
       registrationOptions: (options) => send<PasskeysRegistrationOptionsOutput, PasskeysRegistrationOptionsCode>(passkeysRegistrationOptions, undefined, options),
       registrationVerify: (input, options) => send<PasskeysRegistrationVerifyOutput, PasskeysRegistrationVerifyCode>(passkeysRegistrationVerify, input, options),
       rename: (input, options) => send<PasskeysRenameOutput, PasskeysRenameCode>(passkeysRename, input, options),
+      signInOptions: (options) => send<PasskeysSignInOptionsOutput, PasskeysSignInOptionsCode>(passkeysSignInOptions, undefined, options),
+      signInVerify: (input, options) => send<PasskeysSignInVerifyOutput, PasskeysSignInVerifyCode>(passkeysSignInVerify, input, options),
     },
     passwordless: {
       completeEmailSignIn: (input, options) => send<PasswordlessCompleteEmailSignInOutput, PasswordlessCompleteEmailSignInCode>(passwordlessCompleteEmailSignIn, input, options),

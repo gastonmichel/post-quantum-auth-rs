@@ -107,7 +107,7 @@ mod tests {
     ///
     /// `oauth_client.callback` and `oauth_client.form_callback` also run hooks, but each
     /// answer of a callback is a redirect (OAC-1). Thus they are not in this list.
-    const HOOK_OPERATIONS: [&str; 9] = [
+    const HOOK_OPERATIONS: [&str; 10] = [
         "kernel.verify_challenge",
         "credentials.sign_in",
         "credentials.verify_email",
@@ -117,6 +117,7 @@ mod tests {
         "admin.create_user",
         "admin.delete_user",
         "admin.purge_user",
+        "passkeys.sign_in_verify",
     ];
 
     /// Gives the codes of the response with the status `status` of the operation `id` in
@@ -195,13 +196,18 @@ mod tests {
             ("/v1/passkeys", "get"),
             ("/v1/passkeys/{id}", "patch"),
             ("/v1/passkeys/{id}", "delete"),
+            // PKY-10: the sign-in with a passkey.
+            ("/v1/sign-in/passkey/options", "post"),
+            ("/v1/sign-in/passkey/verify", "post"),
         ];
         for (path, method) in operations {
             let operation = &document["paths"][path][method];
             assert!(operation.is_object(), "{method} {path}");
         }
-        // The sign-in with a passkey is a later milestone (PKY-9).
-        assert!(document["paths"]["/v1/sign-in/passkey/options"].is_null());
+        // API-4: the verify route issues a session, thus its body has the token transport.
+        let verify = &document["paths"]["/v1/sign-in/passkey/verify"]["post"];
+        let text = verify.to_string();
+        assert!(text.contains("token_transport"), "{text}");
     }
 
     #[test]
@@ -228,7 +234,7 @@ mod tests {
         // PWL-2: the default configuration has no typed code.
         assert_eq!(
             document["sign_in_methods"],
-            serde_json::json!(["password", "email_link", "oauth"])
+            serde_json::json!(["password", "email_link", "oauth", "passkey"])
         );
         assert_eq!(document["relaxed_device_confirmation"], false);
         assert_eq!(

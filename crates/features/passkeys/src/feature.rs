@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use pqauth_codec::origin::Origin;
 use pqauth_core::contracts::{Contracts, FirstFactorStatus, PasskeyRevocation};
+use pqauth_core::deployment::Capabilities;
 use pqauth_core::events::EventKind;
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::mail::PasskeyAction;
@@ -20,8 +21,8 @@ use crate::config::{PasskeysConfig, RelyingParty, problems};
 use crate::store::{ML_DSA_ALGORITHMS, PasskeyStore};
 use crate::support::{internal, notify_change, record_event};
 use crate::types::{
-    CreationOptions, IdInput, PasskeyList, PasskeyOutput, RenameInput, RequestOptions, SignInInput,
-    SignInOptionsInput, VerifyInput,
+    CreationOptions, IdInput, PasskeyList, PasskeyOutput, PasskeySignInInput,
+    PasskeySignInOptionsInput, RenameInput, RequestOptions, VerifyInput,
 };
 
 /// The feature of the passkeys (PKY-9).
@@ -87,11 +88,11 @@ operation! {
 
 operation! {
     /// The operation of `POST /v1/sign-in/passkey/options`.
-    PasskeySignInOptions = "passkeys.sign_in_options": SignInOptionsInput => RequestOptions
+    PasskeySignInOptions = "passkeys.sign_in_options": PasskeySignInOptionsInput => RequestOptions
 }
 operation! {
     /// The operation of `POST /v1/sign-in/passkey/verify`.
-    PasskeySignInVerify = "passkeys.sign_in_verify": SignInInput => SignInOutput
+    PasskeySignInVerify = "passkeys.sign_in_verify": PasskeySignInInput => SignInOutput
 }
 
 static ROUTES: [Route; 7] = [
@@ -243,6 +244,11 @@ impl Feature for PasskeysFeature {
         reg.passkey_revocation(Arc::new(Revocation(self.store.clone())));
     }
 
+    fn capabilities(&self, document: &mut Capabilities) {
+        // PKY-10: an ML-DSA passkey signs in.
+        document.sign_in_methods.push(String::from("passkey"));
+    }
+
     fn call<'a>(
         &'a self,
         cx: &'a Cx<'a>,
@@ -273,7 +279,7 @@ impl PasskeysFeature {
                 reply(&output)
             }
             PasskeySignInOptions::ID => {
-                let SignInOptionsInput {} = decode(input)?;
+                let PasskeySignInOptionsInput {} = decode(input)?;
                 encode(self.sign_in_options(cx).await?)
             }
             PasskeySignInVerify::ID => encode(self.sign_in_verify(cx, decode(input)?).await?),

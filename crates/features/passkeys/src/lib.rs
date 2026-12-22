@@ -37,9 +37,9 @@ pub use feature::{
 pub use types::{
     AssertionCredential, AssertionResponse, AttestationResponse, AuthenticatorSelection,
     CreationOptions, CredentialDescriptor, CredentialParameters, CredentialProperties,
-    ExtensionResults, Extensions, IdInput, PasskeyList, PasskeyOutput, RegistrationCredential,
-    RelyingPartyEntity, RenameInput, RequestOptions, SignInInput, SignInOptionsInput, UserEntity,
-    VerifyInput,
+    ExtensionResults, Extensions, IdInput, PasskeyList, PasskeyOutput, PasskeySignInInput,
+    PasskeySignInOptionsInput, RegistrationCredential, RelyingPartyEntity, RenameInput,
+    RequestOptions, UserEntity, VerifyInput,
 };
 
 /// The two ceremonies of WebAuthn.
