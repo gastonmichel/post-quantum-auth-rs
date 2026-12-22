@@ -525,3 +525,70 @@ fn crd_4_a_sign_in_sends_no_link_after_the_address_of_the_user_changed() {
         assert!(world.ports.store.challenges().is_empty());
     }
 }
+
+/// A hook that changes the password of a user, as a concurrent password change does
+/// (CRD-6). It runs one time, after the sign-in verified the password and before the kernel
+/// writes the session.
+#[derive(Clone, Default)]
+struct ChangeInHook(
+    std::sync::Arc<std::sync::Mutex<Option<(pqauth_testkit::MemoryStore, pqauth_types::UserId)>>>,
+);
+
+impl pqauth_core::hooks::Hooks for ChangeInHook {
+    fn sign_in_completing<'a>(
+        &'a self,
+        _sign_in: &'a pqauth_core::hooks::SignInCompleting,
+    ) -> BoxFuture<'a, Result<pqauth_core::hooks::HookDecision, pqauth_core::hooks::HookError>>
+    {
+        if let Some((store, user)) = self.0.lock().unwrap().take() {
+            change_password_in_store(&store, user);
+        }
+        Box::pin(async { Ok(pqauth_core::hooks::HookDecision::Continue(())) })
+    }
+}
+
+/// Writes a new password for `user` with the batch of a password change (CRD-6).
+fn change_password_in_store(store: &pqauth_testkit::MemoryStore, user: pqauth_types::UserId) {
+    let old = now_or_never(store.find_password(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let hash = password::hash(
+        &world::SMALL,
+        &Secret::new(String::from("a new password of the user")),
+        None,
+        &pqauth_testkit::FakeEntropy::with_seed(77),
+    )
+    .unwrap();
+    let new = pqauth_credentials::store::StoredPassword {
+        hash,
+        pepper_version: None,
+        reset_required_at: None,
+        updated_at: old.updated_at,
+    };
+    let changed = now_or_never(store.complete_password_change(user, &old.hash, &new, None))
+        .unwrap()
+        .unwrap();
+    assert!(changed.is_some());
+}
+
+#[test]
+fn crd_6_ses_11_a_sign_in_with_the_old_password_during_a_change_keeps_no_session() {
+    let hook = ChangeInHook::default();
+    let world = World::with(|config| config, {
+        let hook = hook.clone();
+        move |builder| builder.hooks(hook)
+    });
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.known_browser(user, 1);
+    *hook.0.lock().unwrap() = Some((world.ports.store.clone(), user));
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert!(hook.0.lock().unwrap().is_none());
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    assert_eq!(world.ports.store.session_count(user), 0);
+    // CRD-6: a password change keeps the known devices.
+    assert_eq!(world.ports.store.devices(user).len(), 1);
+}
