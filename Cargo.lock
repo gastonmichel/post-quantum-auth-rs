@@ -3264,6 +3264,7 @@ dependencies = [
  "pqauth-oauth-client",
  "pqauth-oauth-provider",
  "pqauth-organizations",
+ "pqauth-passkeys",
  "pqauth-passwordless",
  "pqauth-store-postgres",
  "pqauth-store-sqlite",

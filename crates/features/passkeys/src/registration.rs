@@ -120,8 +120,9 @@ impl PasskeysFeature {
 
     /// `POST /v1/passkeys/registration/verify` (PKY-9).
     ///
-    /// The server first does all the checks of the response. Then it claims the challenge, and
-    /// then it writes the passkey. Thus one challenge creates a maximum of one passkey.
+    /// The server first does all the checks of the response. Then one batch claims the
+    /// challenge and writes the passkey. Thus one challenge creates a maximum of one passkey,
+    /// and no passkey comes after a deny that ended the challenge.
     pub(crate) async fn verify(
         &self,
         cx: &Cx<'_>,
@@ -133,8 +134,8 @@ impl PasskeysFeature {
         let credential = input.credential;
         let client_data = decode(&credential.response.client_data, "client data")?;
         // The store has only the digest of the challenge. Thus the server finds the challenge
-        // by the digest of the bytes in the client data, and `client_data::verify` compares
-        // the challenge with the same bytes below.
+        // by the digest of the bytes in the client data. Then `client_data::verify` compares
+        // the challenge with the digest of the row that the store found.
         let challenge = client_data::challenge(&client_data).map_err(refused_by)?;
         let secret = digest(&challenge);
         let found = self.store.find_registration_challenge(&secret).await?;
@@ -143,9 +144,10 @@ impl PasskeysFeature {
         if found.user_id != Some(user.id) || !open {
             return Err(invalid_token());
         }
+        let stored = found.secret_digest.as_ref().ok_or_else(invalid_token)?;
         let expected = Expected {
             ceremony: Ceremony::Registration,
-            challenge: &challenge,
+            challenge_digest: stored.as_bytes(),
             origins: &self
                 .party
                 .origins
@@ -156,12 +158,13 @@ impl PasskeysFeature {
         client_data::verify(&client_data, &expected).map_err(refused_by)?;
         let passkey = self.checked_passkey(cx, user, &credential, input.name, now)?;
 
-        if !auth.store().claim_challenge(found.id, now).await? {
-            return Err(invalid_token());
-        }
+        // One batch claims the challenge and writes the passkey (PKY-9). The batch examines the
+        // expiry at the time of the write.
+        let max = self.config.max_passkeys;
+        let at_write = crate::support::now(auth)?;
         match self
             .store
-            .create_passkey(&passkey, self.config.max_passkeys)
+            .register_passkey(&passkey, max, found.id, at_write)
             .await
         {
             Ok(PasskeyCreated::Created) => {}
@@ -170,6 +173,7 @@ impl PasskeysFeature {
                     .with_detail("the credential is registered"));
             }
             Ok(PasskeyCreated::LimitReached) => return Err(limit_reached()),
+            Ok(PasskeyCreated::ChallengeNotClaimed) => return Err(invalid_token()),
             // The user was deleted after the request started.
             Err(StoreError::Deleted) => return Err(not_found()),
             Err(error) => return Err(error.into()),

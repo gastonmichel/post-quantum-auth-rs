@@ -6,9 +6,9 @@ use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_passkeys::store::{
     PasskeyCreated, PasskeyStore, PasskeyUse, StoredPasskey, name_fits, sign_count_accepted,
 };
-use pqauth_types::{PasskeyId, Timestamp, UserId};
+use pqauth_types::{ChallengeId, PasskeyId, Timestamp, UserId};
 
-use super::{MemoryStore, State, ready};
+use super::{MemoryStore, State, open, ready};
 
 impl State {
     /// Gives the passkey `id` if its user is not deleted (STO-19).
@@ -16,6 +16,34 @@ impl State {
         let user = self.passkeys.get(&id)?.user_id;
         self.live_user(user)?;
         self.passkeys.get_mut(&id)
+    }
+
+    /// Writes the passkey if the user has fewer than `max` passkeys, with the results of
+    /// `create_passkey` (PKY-4).
+    fn create_passkey(
+        &mut self,
+        passkey: &StoredPasskey,
+        max: u32,
+    ) -> Result<PasskeyCreated, StoreError> {
+        if !passkey.fits_the_columns() {
+            return Err(StoreError::Constraint);
+        }
+        if self.live_user(passkey.user_id).is_none() {
+            return Err(StoreError::Deleted);
+        }
+        let mut rows = self.passkeys.values();
+        if rows.any(|row| row.credential_id == passkey.credential_id) {
+            return Ok(PasskeyCreated::CredentialTaken);
+        }
+        let (count, _) = self.passkey_counts(passkey.user_id);
+        if u32::try_from(count).is_ok_and(|count| count >= max) {
+            return Ok(PasskeyCreated::LimitReached);
+        }
+        if self.passkeys.contains_key(&passkey.id) {
+            return Err(StoreError::Constraint);
+        }
+        self.passkeys.insert(passkey.id, passkey.clone());
+        Ok(PasskeyCreated::Created)
     }
 
     /// Gives the passkeys of `user` and the count of their transports (STO-19).
@@ -32,6 +60,16 @@ impl PasskeyStore for MemoryStore {
         passkey: &'a StoredPasskey,
         max: u32,
     ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>> {
+        ready(self.lock().create_passkey(passkey, max))
+    }
+
+    fn register_passkey<'a>(
+        &'a self,
+        passkey: &'a StoredPasskey,
+        max: u32,
+        challenge: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>> {
         let mut state = self.lock();
         if !passkey.fits_the_columns() {
             return ready(Err(StoreError::Constraint));
@@ -39,19 +77,18 @@ impl PasskeyStore for MemoryStore {
         if state.live_user(passkey.user_id).is_none() {
             return ready(Err(StoreError::Deleted));
         }
-        let mut rows = state.passkeys.values();
-        if rows.any(|row| row.credential_id == passkey.credential_id) {
-            return ready(Ok(PasskeyCreated::CredentialTaken));
+        // The rules of `claim_challenge` (PKY-9).
+        let found = state.challenges.get(&challenge);
+        if !found.is_some_and(|c| state.challenge_user_is_live(c) && open(c, now)) {
+            return ready(Ok(PasskeyCreated::ChallengeNotClaimed));
         }
-        let (count, _) = state.passkey_counts(passkey.user_id);
-        if u32::try_from(count).is_ok_and(|count| count >= max) {
-            return ready(Ok(PasskeyCreated::LimitReached));
+        let created = state.create_passkey(passkey, max);
+        if created == Ok(PasskeyCreated::Created)
+            && let Some(claimed) = state.challenges.get_mut(&challenge)
+        {
+            claimed.consumed_at = Some(now);
         }
-        if state.passkeys.contains_key(&passkey.id) {
-            return ready(Err(StoreError::Constraint));
-        }
-        state.passkeys.insert(passkey.id, passkey.clone());
-        ready(Ok(PasskeyCreated::Created))
+        ready(created)
     }
 
     fn find_passkey<'a>(

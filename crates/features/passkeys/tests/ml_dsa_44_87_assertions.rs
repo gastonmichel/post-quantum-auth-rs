@@ -69,7 +69,7 @@ fn pky_2_an_ml_dsa_44_or_ml_dsa_87_assertion_verifies() {
         let json = client_data(vector);
         let expected = Expected {
             ceremony: Ceremony::Assertion,
-            challenge: &CHALLENGE,
+            challenge_digest: &sha256(&CHALLENGE),
             origins: &[ORIGIN],
         };
         let client = client_data::verify(&json, &expected).unwrap();

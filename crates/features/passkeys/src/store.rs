@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
 use pqauth_core::store::{StoreError, TokenDigest};
-use pqauth_types::{PasskeyId, Timestamp, UserId};
+use pqauth_types::{ChallengeId, PasskeyId, Timestamp, UserId};
 
 /// The COSE identifiers of the algorithms that a passkey can have (PKY-2): ML-DSA-65, ML-DSA-87,
 /// ML-DSA-44, `EdDSA` (Ed25519) and ES256. The column `algorithm` accepts only these values.
@@ -123,6 +123,9 @@ pub enum PasskeyCreated {
     CredentialTaken,
     /// The user has the maximum count of passkeys (PKY-4). The store wrote nothing.
     LimitReached,
+    /// The batch did not claim the challenge (PKY-9). The challenge is unknown, claimed,
+    /// denied or expired, or its user is deleted. The store wrote nothing.
+    ChallengeNotClaimed,
 }
 
 /// The result of [`PasskeyStore::record_passkey_use`] (PKY-4).
@@ -160,6 +163,35 @@ pub trait PasskeyStore: MaybeSend + MaybeSync {
         &'a self,
         passkey: &'a StoredPasskey,
         max: u32,
+    ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>>;
+
+    /// Claims the challenge `challenge` at `now`, and writes the passkey `passkey` and its
+    /// transports if the user has fewer than `max` passkeys (PKY-4, PKY-9). One batch (STO-3).
+    ///
+    /// A route that registers a passkey calls this function. The claim has the rules of
+    /// `claim_challenge` of the kernel: the challenge is not consumed, not denied and not
+    /// expired at `now`, and its user is not deleted (ARC-6, STO-19).
+    ///
+    /// The store examines the results in this sequence. Each result writes nothing, and the
+    /// challenge stays unclaimed:
+    ///
+    /// 1. A value that does not fit its column ([`StoredPasskey::fits_the_columns`]) gives
+    ///    [`StoreError::Constraint`]. The store examines it before the first statement.
+    /// 2. An unknown user and a deleted user (STO-19) give [`StoreError::Deleted`].
+    /// 3. A challenge that the batch cannot claim gives [`PasskeyCreated::ChallengeNotClaimed`].
+    /// 4. A credential that exists gives [`PasskeyCreated::CredentialTaken`].
+    /// 5. A user with `max` passkeys gives [`PasskeyCreated::LimitReached`].
+    ///
+    /// Thus a deny, a password change, a password reset or a deletion of the user that ends the
+    /// challenge before the batch also stops the passkey (SES-11). A batch that ends the
+    /// challenge after this batch sees the new passkey. A duplicate identifier also gives
+    /// [`StoreError::Constraint`].
+    fn register_passkey<'a>(
+        &'a self,
+        passkey: &'a StoredPasskey,
+        max: u32,
+        challenge: ChallengeId,
+        now: Timestamp,
     ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>>;
 
     /// Finds the passkey with the credential identifier `credential_id`, with its transports.

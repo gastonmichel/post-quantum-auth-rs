@@ -669,4 +669,8 @@ pqauth_testkit::passkeys_conformance! { harness;
     #[test] fn sto_19_count_purge_counts_the_passkeys_and_their_transports;
     #[test] fn pky_9_find_registration_challenge_gives_the_challenge_of_its_digest;
     #[test] fn sto_19_find_registration_challenge_gives_no_challenge_of_a_deleted_user;
+    #[test] fn pky_9_register_passkey_claims_the_challenge_and_writes_the_passkey;
+    #[test] fn pky_9_register_passkey_with_a_challenge_that_is_not_open_writes_nothing;
+    #[test] fn pky_9_a_registration_that_writes_no_passkey_does_not_claim_the_challenge;
+    #[test] fn pky_9_register_passkey_gives_the_results_in_the_sequence_of_the_trait;
 }

@@ -12,7 +12,9 @@ use pqauth_passkeys::store::{
 use pqauth_types::{PasskeyId, UserId};
 
 use super::ConformanceStore;
-use super::fixtures::{assert_same_challenge, at, challenge, digest, given_user, user_id};
+use super::fixtures::{
+    assert_same_challenge, at, challenge, challenge_id, digest, given_user, user_id,
+};
 use super::join::join_all;
 
 /// The name of each case that uses the passkeys feature (PKY-4, STO-2).
@@ -43,6 +45,10 @@ pub const PASSKEYS_CASES: &[&str] = &[
     "sto_19_count_purge_counts_the_passkeys_and_their_transports",
     "pky_9_find_registration_challenge_gives_the_challenge_of_its_digest",
     "sto_19_find_registration_challenge_gives_no_challenge_of_a_deleted_user",
+    "pky_9_register_passkey_claims_the_challenge_and_writes_the_passkey",
+    "pky_9_register_passkey_with_a_challenge_that_is_not_open_writes_nothing",
+    "pky_9_a_registration_that_writes_no_passkey_does_not_claim_the_challenge",
+    "pky_9_register_passkey_gives_the_results_in_the_sequence_of_the_trait",
 ];
 
 fn passkey_id(n: u8) -> PasskeyId {
@@ -759,4 +765,165 @@ pub async fn sto_19_find_registration_challenge_gives_no_challenge_of_a_deleted_
     case.mark_user_deleted(ada.id, at(1)).await;
     let found = store.find_registration_challenge(&digest(1)).await;
     assert!(matches!(found, Ok(None)), "{found:?}");
+}
+
+/// Gives the time of the claim of the registration challenge `n`, if a claim exists.
+async fn claimed_at<S: PasskeyStore>(store: &S, n: u8) -> Option<pqauth_types::Timestamp> {
+    let found = store.find_registration_challenge(&digest(n)).await.unwrap();
+    found.unwrap().consumed_at
+}
+
+/// PKY-9: one batch claims the registration challenge and writes the passkey. A second
+/// registration with the same challenge writes nothing.
+pub async fn pky_9_register_passkey_claims_the_challenge_and_writes_the_passkey<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let open = registration(1, ada.id);
+    store.replace_challenge(&open).await.unwrap();
+    let written = passkey(1, ada.id);
+    let created = store.register_passkey(&written, DEFAULT_MAX_PASSKEYS, open.id, at(5));
+    assert_eq!(created.await, Ok(PasskeyCreated::Created));
+    assert_eq!(store.list_passkeys(ada.id).await, Ok(vec![written.clone()]));
+    assert_eq!(claimed_at(store, 1).await, Some(at(5)));
+
+    let again = passkey(2, ada.id);
+    let created = store.register_passkey(&again, DEFAULT_MAX_PASSKEYS, open.id, at(6));
+    assert_eq!(created.await, Ok(PasskeyCreated::ChallengeNotClaimed));
+    assert_eq!(store.list_passkeys(ada.id).await, Ok(vec![written]));
+    assert_eq!(claimed_at(store, 1).await, Some(at(5)));
+}
+
+/// PKY-9, SES-11: a challenge that is claimed, denied, expired or unknown gives its own result,
+/// and the batch writes no passkey.
+pub async fn pky_9_register_passkey_with_a_challenge_that_is_not_open_writes_nothing<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let claimed = registration(1, ada.id);
+    store.replace_challenge(&claimed).await.unwrap();
+    assert_eq!(store.claim_challenge(claimed.id, at(5)).await, Ok(true));
+    let bob = given_user(store, 2).await;
+    let denied = registration(2, bob.id);
+    store.replace_challenge(&denied).await.unwrap();
+    store.deny_sign_ins(bob.id, at(5)).await.unwrap();
+    let carol = given_user(store, 3).await;
+    let expired = registration(3, carol.id);
+    store.replace_challenge(&expired).await.unwrap();
+    let dave = given_user(store, 4).await;
+    let cases = [
+        (ada.id, claimed.id, at(6)),
+        (bob.id, denied.id, at(6)),
+        // The challenge expires at the time of the write (PKY-9).
+        (carol.id, expired.id, expired.expires_at),
+        (dave.id, challenge_id(9), at(6)),
+    ];
+    for (n, (user, challenge, now)) in (1..).zip(cases) {
+        let written = passkey(n, user);
+        let created = store.register_passkey(&written, DEFAULT_MAX_PASSKEYS, challenge, now);
+        assert_eq!(
+            created.await,
+            Ok(PasskeyCreated::ChallengeNotClaimed),
+            "{n}"
+        );
+        assert_eq!(store.list_passkeys(user).await, Ok(Vec::new()), "{n}");
+        let found = store.find_passkey(&written.credential_id).await;
+        assert_eq!(found, Ok(None), "{n}");
+    }
+    assert_eq!(claimed_at(store, 3).await, None);
+}
+
+/// PKY-9: a batch that does not write the passkey also does not claim the challenge. Thus the
+/// challenge stays open for a correct response.
+pub async fn pky_9_a_registration_that_writes_no_passkey_does_not_claim_the_challenge<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let first = passkey(1, ada.id);
+    given_passkey(store, &first).await;
+    let open = registration(2, ada.id);
+    store.replace_challenge(&open).await.unwrap();
+
+    let taken = StoredPasskey {
+        credential_id: first.credential_id.clone(),
+        ..passkey(2, ada.id)
+    };
+    let created = store.register_passkey(&taken, DEFAULT_MAX_PASSKEYS, open.id, at(5));
+    assert_eq!(created.await, Ok(PasskeyCreated::CredentialTaken));
+    assert_eq!(claimed_at(store, 2).await, None);
+
+    let second = passkey(2, ada.id);
+    let created = store.register_passkey(&second, 1, open.id, at(5));
+    assert_eq!(created.await, Ok(PasskeyCreated::LimitReached));
+    assert_eq!(claimed_at(store, 2).await, None);
+
+    let incorrect = StoredPasskey {
+        algorithm: -257,
+        ..passkey(2, ada.id)
+    };
+    let created = store.register_passkey(&incorrect, DEFAULT_MAX_PASSKEYS, open.id, at(5));
+    assert_eq!(created.await, Err(StoreError::Constraint));
+    assert_eq!(claimed_at(store, 2).await, None);
+
+    let of_unknown = passkey(2, user_id(9));
+    let created = store.register_passkey(&of_unknown, DEFAULT_MAX_PASSKEYS, open.id, at(5));
+    assert_eq!(created.await, Err(StoreError::Deleted));
+    assert_eq!(claimed_at(store, 2).await, None);
+
+    assert_eq!(store.list_passkeys(ada.id).await, Ok(vec![first.clone()]));
+    let created = store.register_passkey(&second, DEFAULT_MAX_PASSKEYS, open.id, at(6));
+    assert_eq!(created.await, Ok(PasskeyCreated::Created));
+    assert_eq!(claimed_at(store, 2).await, Some(at(6)));
+    assert_eq!(store.list_passkeys(ada.id).await, Ok(vec![first, second]));
+}
+
+/// PKY-9, STO-13: the results come in the sequence of the trait. An incorrect value, then a
+/// deleted user, then a challenge that is not open, then the credential and the maximum.
+pub async fn pky_9_register_passkey_gives_the_results_in_the_sequence_of_the_trait<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let first = passkey(1, ada.id);
+    given_passkey(store, &first).await;
+    let unknown = challenge_id(9);
+
+    let incorrect = StoredPasskey {
+        algorithm: -257,
+        ..passkey(2, user_id(9))
+    };
+    let created = store.register_passkey(&incorrect, 1, unknown, at(5));
+    assert_eq!(created.await, Err(StoreError::Constraint));
+
+    let of_unknown = passkey(2, user_id(9));
+    let created = store.register_passkey(&of_unknown, 1, unknown, at(5));
+    assert_eq!(created.await, Err(StoreError::Deleted));
+
+    // The credential is taken and the user is at the maximum.
+    let taken = StoredPasskey {
+        credential_id: first.credential_id.clone(),
+        ..passkey(2, ada.id)
+    };
+    let created = store.register_passkey(&taken, 1, unknown, at(5));
+    assert_eq!(created.await, Ok(PasskeyCreated::ChallengeNotClaimed));
+    assert_eq!(store.list_passkeys(ada.id).await, Ok(vec![first]));
 }
