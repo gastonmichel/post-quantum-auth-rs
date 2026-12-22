@@ -282,6 +282,17 @@ fn cry_13_google_refuses_a_sealed_key_with_no_request() {
     assert_eq!(http.requests(), []);
 }
 
+#[test]
+fn cry_8_google_refuses_the_webauthn_context_with_no_request() {
+    let http = signing();
+    let signer = signer_with(http.clone(), &[TOKEN, TOKEN]);
+    let key = public_key();
+    let input = SignInput::new(&key, SigContext::WebAuthn, b"m");
+    let result = now_or_never(signer.sign(SignerKey::External(NAME), input)).unwrap();
+    assert_eq!(result, Err(SignerError::Refused));
+    assert_eq!(http.requests(), []);
+}
+
 // The answers
 
 #[test]
