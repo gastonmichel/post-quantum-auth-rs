@@ -11,13 +11,14 @@ use std::path::PathBuf;
 type Oracle = fn(&[u8]);
 
 /// The fuzz targets, with the oracle of each target.
-const TARGETS: [(&str, Oracle); 6] = [
+const TARGETS: [(&str, Oracle); 7] = [
     ("cookie_header", oracles::cookie_header),
     ("set_cookie", oracles::set_cookie),
     ("form_body", oracles::form_body),
     ("percent_decode", oracles::percent),
     ("origin", oracles::origin),
     ("redirect_target", oracles::redirect_target),
+    ("cbor", oracles::cbor),
 ];
 
 #[test]
