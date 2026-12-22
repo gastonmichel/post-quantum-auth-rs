@@ -112,8 +112,9 @@ mod tests {
         "admin.purge_user",
     ];
 
-    /// Gives the text of the error responses of the operation `id` in `document`.
-    fn error_responses(document: &serde_json::Value, id: &str) -> String {
+    /// Gives the codes of the response with the status `status` of the operation `id` in
+    /// `document`. The list is empty if the operation has no such response.
+    fn response_codes(document: &serde_json::Value, id: &str, status: u16) -> Vec<String> {
         let operation = document["paths"]
             .as_object()
             .unwrap()
@@ -121,18 +122,21 @@ mod tests {
             .flat_map(|path| path.as_object().unwrap().values())
             .find(|operation| operation["operationId"] == id)
             .unwrap();
-        let mut text = String::new();
-        for response in operation["responses"].as_object().unwrap().values() {
-            let response = match response["$ref"].as_str() {
-                Some(reference) => {
-                    let name = reference.rsplit('/').next().unwrap();
-                    &document["components"]["responses"][name]
-                }
-                None => response,
-            };
-            text.push_str(&response.to_string());
-        }
-        text
+        let response = &operation["responses"][status.to_string()];
+        let response = match response["$ref"].as_str() {
+            Some(reference) => {
+                let name = reference.rsplit('/').next().unwrap();
+                &document["components"]["responses"][name]
+            }
+            None => response,
+        };
+        let schema = &response["content"]["application/problem+json"]["schema"];
+        let parts = schema["allOf"].as_array().into_iter().flatten();
+        parts
+            .filter_map(|part| part["properties"]["code"]["enum"].as_array())
+            .flatten()
+            .map(|code| code.as_str().unwrap().to_owned())
+            .collect()
     }
 
     #[test]
@@ -150,11 +154,27 @@ mod tests {
         expected.sort_unstable();
         assert_eq!(marked, expected);
         let document: serde_json::Value = serde_json::from_str(&generate().unwrap()).unwrap();
+        // The statuses are fixed numbers. Thus an incorrect map of a code to a status fails.
+        let expected = [
+            (422, "validation_failed"),
+            (403, "permission_denied"),
+            (403, "sign_up_not_permitted"),
+            (403, "account_disabled"),
+            (503, "hook_unavailable"),
+        ];
+        let mut checked: Vec<&str> = expected.iter().map(|(_, code)| *code).collect();
+        let mut hook_errors: Vec<&str> = pqauth_core::hooks::HOOK_ERRORS
+            .iter()
+            .map(|code| code.as_str())
+            .collect();
+        checked.sort_unstable();
+        hook_errors.sort_unstable();
+        assert_eq!(checked, hook_errors);
         for id in HOOK_OPERATIONS {
-            let responses = error_responses(&document, id);
-            for code in pqauth_core::hooks::HOOK_ERRORS {
-                let quoted = format!("\"{}\"", code.as_str());
-                assert!(responses.contains(&quoted), "{id} does not declare {code}");
+            for (status, code) in expected {
+                let codes = response_codes(&document, id, status);
+                let count = codes.iter().filter(|listed| *listed == code).count();
+                assert_eq!(count, 1, "{id} {status} {codes:?}");
             }
         }
     }

@@ -636,6 +636,8 @@ enum Answer {
 }
 
 /// Refuses each sign-in, and gives the answer for each session. The handoff is not a sign-in.
+///
+/// The two refusals have different codes. Thus the code shows the hook that ran.
 struct SessionHook(Answer);
 
 impl Hooks for SessionHook {
@@ -644,7 +646,7 @@ impl Hooks for SessionHook {
         _: &'a SignInCompleting,
     ) -> BoxFuture<'a, Result<HookDecision, HookError>> {
         Box::pin(async {
-            Ok(HookDecision::Refuse(Refusal::PermissionDenied(
+            Ok(HookDecision::Refuse(Refusal::AccountDisabled(
                 "No sign-in.".into(),
             )))
         })

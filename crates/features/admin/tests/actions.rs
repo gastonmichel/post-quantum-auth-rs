@@ -380,12 +380,16 @@ fn adm_4_arc_8_the_hooks_of_a_deletion_and_a_purge_run() {
     let world = World::with_builder(|builder| builder.hooks(NoDeletion));
     let mut admin = world.administrator(1, &["admin"]);
     let user = world.user(2);
-    assert_eq!(delete(&world, &mut admin, user, "").code(), DENIED);
+    // A usual refusal also gives `permission_denied`. Thus the detail shows the hook.
+    let deleted = delete(&world, &mut admin, user, "");
+    assert_eq!(deleted.code(), DENIED);
+    assert_eq!(deleted.body["detail"], "No deletion.", "{deleted:?}");
     assert_eq!(world.stored(user).deleted_at, None);
     world.delete(user);
     let plan = post(&world, &mut admin, user, "/purge-plan", &json!({}));
     let purged = post(&world, &mut admin, user, "/purge", &plan.body);
     assert_eq!(purged.code(), DENIED);
+    assert_eq!(purged.body["detail"], "No purge.", "{purged:?}");
     assert!(world.stored(user).deleted_at.is_some());
 }
 
