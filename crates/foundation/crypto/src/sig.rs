@@ -1,8 +1,11 @@
-//! ML-DSA-65 signatures (CRY-2, CRY-4, CRY-8).
+//! ML-DSA-65 signatures (CRY-2, CRY-4, CRY-8), and the verification of ML-DSA passkeys (PKY-2).
 //!
 //! pqauth signs with pure ML-DSA-65 of FIPS 204, not with HashML-DSA. Each
 //! signature is hedged: it uses 32 new random bytes from the entropy port
 //! (CRY-4). The context string comes from a closed enum, `SigContext`.
+//!
+//! [`verify_passkey`] also verifies ML-DSA-44 and ML-DSA-87, only for a WebAuthn assertion. No
+//! function signs with these two sets.
 
 use pqauth_rt::{Entropy, EntropyError};
 use pqauth_types::Secret;
@@ -187,4 +190,41 @@ pub fn verify(
     sig: &Signature,
 ) -> Result<(), Invalid> {
     Active::ml_dsa_65_verify(&key.0, ctx.bytes(), msg, &sig.0)
+}
+
+/// The ML-DSA parameter set of a passkey (PKY-2).
+///
+/// The authenticator of the user selects the set, not pqauth. pqauth only verifies with ML-DSA-44
+/// and ML-DSA-87. It never signs with them, and no suite contains them (CRY-2).
+///
+/// This enum is closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasskeyAlgorithm {
+    /// ML-DSA-44, COSE id -48.
+    MlDsa44,
+    /// ML-DSA-65, COSE id -49.
+    MlDsa65,
+    /// ML-DSA-87, COSE id -50.
+    MlDsa87,
+}
+
+/// Verifies the signature of a WebAuthn assertion with pure ML-DSA and the context string of
+/// [`SigContext::WebAuthn`] (RFC 9964, PKY-2).
+///
+/// # Errors
+///
+/// Returns `Invalid` if the public key or the signature does not have the length of
+/// `algorithm`, or if the signature is not correct for the key and the message.
+pub fn verify_passkey(
+    algorithm: PasskeyAlgorithm,
+    public_key: &[u8],
+    msg: &[u8],
+    signature: &[u8],
+) -> Result<(), Invalid> {
+    let ctx = SigContext::WebAuthn.bytes();
+    match algorithm {
+        PasskeyAlgorithm::MlDsa44 => Active::ml_dsa_44_verify(public_key, ctx, msg, signature),
+        PasskeyAlgorithm::MlDsa65 => Active::ml_dsa_65_verify(public_key, ctx, msg, signature),
+        PasskeyAlgorithm::MlDsa87 => Active::ml_dsa_87_verify(public_key, ctx, msg, signature),
+    }
 }

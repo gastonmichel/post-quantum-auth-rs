@@ -12,7 +12,7 @@
 use std::sync::Mutex;
 
 use pqauth_crypto::seal::{self, SealPurpose};
-use pqauth_crypto::sig::{self, SigContext, Signature, VerifyingKey};
+use pqauth_crypto::sig::{self, PasskeyAlgorithm, SigContext, Signature, VerifyingKey};
 use pqauth_crypto::{Invalid, Keyring};
 use pqauth_rt::{Entropy, EntropyError};
 use pqauth_types::Secret;
@@ -362,4 +362,163 @@ fn cry_13_the_external_mu_is_the_mu_of_the_vectors() {
         count += 1;
     }
     assert_eq!(count, 81);
+}
+
+/// Verifies each Wycheproof test with an empty context through `verify_passkey`, and gives the
+/// number of these tests.
+fn passkey_wycheproof_verify(algorithm: PasskeyAlgorithm, file: &str) -> usize {
+    let file = parse(file);
+    let mut count = 0;
+    for (group, test) in tests(&file) {
+        if test.get("ctx").is_some_and(|ctx| ctx != "") {
+            continue;
+        }
+        let valid = test["result"] == "valid";
+        let result = sig::verify_passkey(
+            algorithm,
+            &bytes(group, "publicKey"),
+            &bytes(test, "msg"),
+            &bytes(test, "sig"),
+        );
+        assert_eq!(result.is_ok(), valid, "tcId {}", id(test));
+        count += 1;
+    }
+    count
+}
+
+/// PKY-2: the authenticator selects the parameter set. pqauth verifies a passkey assertion with
+/// ML-DSA-44, ML-DSA-65 or ML-DSA-87, pure ML-DSA and the empty context string (RFC 9964).
+#[test]
+fn pky_2_ml_dsa_44_wycheproof_verify_of_a_passkey() {
+    let count = passkey_wycheproof_verify(
+        PasskeyAlgorithm::MlDsa44,
+        include_str!("vectors/wycheproof/mldsa_44_verify_test.json"),
+    );
+    assert_eq!(count, 173);
+}
+
+#[test]
+fn pky_2_ml_dsa_65_wycheproof_verify_of_a_passkey() {
+    let count = passkey_wycheproof_verify(
+        PasskeyAlgorithm::MlDsa65,
+        include_str!("vectors/wycheproof/mldsa_65_verify_test.json"),
+    );
+    assert_eq!(count, 203);
+}
+
+#[test]
+fn pky_2_ml_dsa_87_wycheproof_verify_of_a_passkey() {
+    let count = passkey_wycheproof_verify(
+        PasskeyAlgorithm::MlDsa87,
+        include_str!("vectors/wycheproof/mldsa_87_verify_test.json"),
+    );
+    assert_eq!(count, 234);
+}
+
+/// The first valid Wycheproof test with an empty context: the public key, the message and the
+/// signature.
+fn first_valid(file: &str) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    let file = parse(file);
+    let (group, test) = tests(&file)
+        .find(|(_, test)| test["result"] == "valid" && test.get("ctx").is_none_or(|c| c == ""))
+        .unwrap();
+    (
+        bytes(group, "publicKey"),
+        bytes(test, "msg"),
+        bytes(test, "sig"),
+    )
+}
+
+/// Pads or truncates `bytes` to `len` bytes.
+fn resized(bytes: &[u8], len: usize) -> Vec<u8> {
+    let mut bytes = bytes.to_vec();
+    bytes.resize(len, 0);
+    bytes
+}
+
+/// PKY-2: a key and a signature of one parameter set do not verify as a different set, also
+/// when the caller pads or truncates them to the lengths of that set.
+#[test]
+fn pky_2_a_passkey_signature_of_one_parameter_set_does_not_verify_as_a_different_set() {
+    let sets = [
+        (
+            PasskeyAlgorithm::MlDsa44,
+            first_valid(include_str!("vectors/wycheproof/mldsa_44_verify_test.json")),
+            (1312, 2420),
+        ),
+        (
+            PasskeyAlgorithm::MlDsa65,
+            first_valid(include_str!("vectors/wycheproof/mldsa_65_verify_test.json")),
+            (1952, 3309),
+        ),
+        (
+            PasskeyAlgorithm::MlDsa87,
+            first_valid(include_str!("vectors/wycheproof/mldsa_87_verify_test.json")),
+            (2592, 4627),
+        ),
+    ];
+    for (algorithm, (public_key, msg, signature), lengths) in &sets {
+        assert_eq!((public_key.len(), signature.len()), *lengths);
+        assert_eq!(
+            sig::verify_passkey(*algorithm, public_key, msg, signature),
+            Ok(())
+        );
+        for (other, _, (key_len, sig_len)) in &sets {
+            if other == algorithm {
+                continue;
+            }
+            assert_eq!(
+                sig::verify_passkey(*other, public_key, msg, signature),
+                Err(Invalid),
+                "{algorithm:?} as {other:?}"
+            );
+            assert_eq!(
+                sig::verify_passkey(
+                    *other,
+                    &resized(public_key, *key_len),
+                    msg,
+                    &resized(signature, *sig_len)
+                ),
+                Err(Invalid),
+                "{algorithm:?} resized as {other:?}"
+            );
+        }
+    }
+}
+
+/// PKY-1: a public key or a signature with the wrong length is refused, and the function does
+/// not panic.
+#[test]
+fn pky_1_a_passkey_key_or_signature_of_the_wrong_length_is_refused() {
+    for (algorithm, file) in [
+        (
+            PasskeyAlgorithm::MlDsa44,
+            include_str!("vectors/wycheproof/mldsa_44_verify_test.json"),
+        ),
+        (
+            PasskeyAlgorithm::MlDsa65,
+            include_str!("vectors/wycheproof/mldsa_65_verify_test.json"),
+        ),
+        (
+            PasskeyAlgorithm::MlDsa87,
+            include_str!("vectors/wycheproof/mldsa_87_verify_test.json"),
+        ),
+    ] {
+        let (public_key, msg, signature) = first_valid(file);
+        let (key_len, sig_len) = (public_key.len(), signature.len());
+        for len in [0, 1, key_len - 1, key_len + 1] {
+            assert_eq!(
+                sig::verify_passkey(algorithm, &resized(&public_key, len), &msg, &signature),
+                Err(Invalid),
+                "{algorithm:?} key of {len} bytes"
+            );
+        }
+        for len in [0, 1, sig_len - 1, sig_len + 1] {
+            assert_eq!(
+                sig::verify_passkey(algorithm, &public_key, &msg, &resized(&signature, len)),
+                Err(Invalid),
+                "{algorithm:?} signature of {len} bytes"
+            );
+        }
+    }
 }
