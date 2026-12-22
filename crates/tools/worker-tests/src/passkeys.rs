@@ -55,6 +55,9 @@ cases! { qa_3_d1_runs_each_case_of_the_passkeys_suite, PASSKEYS_CASES;
     pky_9_register_passkey_with_a_challenge_that_is_not_open_writes_nothing,
     pky_9_a_registration_that_writes_no_passkey_does_not_claim_the_challenge,
     pky_9_register_passkey_gives_the_results_in_the_sequence_of_the_trait,
+    pky_10_find_sign_in_challenge_gives_the_challenge_of_its_digest,
+    pky_10_delete_passkey_if_other_keeps_the_last_ml_dsa_passkey,
+    pky_10_concurrent_deletions_of_the_last_two_ml_dsa_passkeys_keep_one,
 }
 
 fn passkey_id(n: u8) -> Check<PasskeyId> {

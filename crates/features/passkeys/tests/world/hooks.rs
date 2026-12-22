@@ -127,4 +127,22 @@ impl PasskeyStore for HookedStore {
         run(&self.hooks.after_find_challenge);
         Box::pin(async move { found })
     }
+
+    fn find_sign_in_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+        let found = pqauth_testkit::now_or_never(self.inner.find_sign_in_challenge(digest));
+        let found = found.expect("the memory store waits for nothing");
+        run(&self.hooks.after_find_challenge);
+        Box::pin(async move { found })
+    }
+
+    fn delete_passkey_if_other(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.inner.delete_passkey_if_other(user, id)
+    }
 }

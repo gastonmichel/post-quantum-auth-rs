@@ -49,6 +49,9 @@ pub const PASSKEYS_CASES: &[&str] = &[
     "pky_9_register_passkey_with_a_challenge_that_is_not_open_writes_nothing",
     "pky_9_a_registration_that_writes_no_passkey_does_not_claim_the_challenge",
     "pky_9_register_passkey_gives_the_results_in_the_sequence_of_the_trait",
+    "pky_10_find_sign_in_challenge_gives_the_challenge_of_its_digest",
+    "pky_10_delete_passkey_if_other_keeps_the_last_ml_dsa_passkey",
+    "pky_10_concurrent_deletions_of_the_last_two_ml_dsa_passkeys_keep_one",
 ];
 
 fn passkey_id(n: u8) -> PasskeyId {
@@ -926,4 +929,131 @@ pub async fn pky_9_register_passkey_gives_the_results_in_the_sequence_of_the_tra
     let created = store.register_passkey(&taken, 1, unknown, at(5));
     assert_eq!(created.await, Ok(PasskeyCreated::ChallengeNotClaimed));
     assert_eq!(store.list_passkeys(ada.id).await, Ok(vec![first]));
+}
+
+/// The open sign-in challenge `n` of a passkey (PKY-10). It has no user.
+fn sign_in(n: u8) -> Challenge {
+    Challenge {
+        purpose: ChallengePurpose::PasskeySignIn,
+        max_attempts: 1,
+        ..challenge(n, None)
+    }
+}
+
+/// PKY-10: the find gives the sign-in challenge of the digest, also after a claim. A challenge
+/// with a different purpose or a different digest is not found.
+pub async fn pky_10_find_sign_in_challenge_gives_the_challenge_of_its_digest<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let written = sign_in(1);
+    store.create_challenge(&written).await.unwrap();
+    store
+        .replace_challenge(&registration(2, ada.id))
+        .await
+        .unwrap();
+
+    let found = store.find_sign_in_challenge(&digest(1)).await.unwrap();
+    assert_same_challenge(&found.unwrap(), &written);
+    let other = store.find_sign_in_challenge(&digest(2)).await.unwrap();
+    assert!(other.is_none());
+    let unknown = store.find_sign_in_challenge(&digest(3)).await.unwrap();
+    assert!(unknown.is_none());
+
+    assert_eq!(store.claim_challenge(written.id, at(5)).await, Ok(true));
+    assert_eq!(store.claim_challenge(written.id, at(5)).await, Ok(false));
+    let found = store.find_sign_in_challenge(&digest(1)).await.unwrap();
+    let claimed = Challenge {
+        consumed_at: Some(at(5)),
+        ..written
+    };
+    assert_same_challenge(&found.unwrap(), &claimed);
+}
+
+/// PKY-10: the delete keeps the last ML-DSA passkey of the user. A passkey with a classical
+/// algorithm is not a sign-in method. A passkey of a different user and of a deleted user
+/// stays.
+pub async fn pky_10_delete_passkey_if_other_keeps_the_last_ml_dsa_passkey<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let first = passkey(1, ada.id);
+    given_passkey(store, &first).await;
+    let classical = StoredPasskey {
+        algorithm: -7,
+        public_key: vec![2; 77],
+        ..passkey(2, ada.id)
+    };
+    given_passkey(store, &classical).await;
+    given_passkey(store, &passkey(3, bob.id)).await;
+    assert_eq!(
+        store.delete_passkey_if_other(ada.id, first.id).await,
+        Ok(false)
+    );
+
+    let second = StoredPasskey {
+        algorithm: -50,
+        ..passkey(4, ada.id)
+    };
+    given_passkey(store, &second).await;
+    assert_eq!(
+        store.delete_passkey_if_other(bob.id, first.id).await,
+        Ok(false)
+    );
+    assert_eq!(
+        store.delete_passkey_if_other(ada.id, first.id).await,
+        Ok(true)
+    );
+    assert_eq!(store.find_passkey(&first.credential_id).await, Ok(None));
+    assert_eq!(
+        store.delete_passkey_if_other(ada.id, second.id).await,
+        Ok(false)
+    );
+    let left: Vec<PasskeyId> = store
+        .list_passkeys(ada.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    assert_eq!(left, [classical.id, second.id]);
+    // The identifier, the credential and the transport rows of the deleted passkey are free.
+    given_passkey(store, &first).await;
+
+    case.mark_user_deleted(ada.id, at(9)).await;
+    assert_eq!(
+        store.delete_passkey_if_other(ada.id, first.id).await,
+        Ok(false)
+    );
+}
+
+/// PKY-10, STO-3: two deletions of the last two ML-DSA passkeys of a user at the same time
+/// delete one passkey. The other passkey stays as the sign-in method.
+pub async fn pky_10_concurrent_deletions_of_the_last_two_ml_dsa_passkeys_keep_one<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let (first, second) = (passkey(1, ada.id), passkey(2, ada.id));
+    given_passkey(store, &first).await;
+    given_passkey(store, &second).await;
+    let results = join_all(vec![
+        store.delete_passkey_if_other(ada.id, first.id),
+        store.delete_passkey_if_other(ada.id, second.id),
+    ])
+    .await;
+    let deleted = results.iter().filter(|result| **result == Ok(true)).count();
+    assert_eq!(deleted, 1, "{results:?}");
+    assert_eq!(store.list_passkeys(ada.id).await.unwrap().len(), 1);
 }

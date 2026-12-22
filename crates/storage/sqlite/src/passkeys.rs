@@ -39,7 +39,8 @@ row! {
 }
 
 row! {
-    /// The columns of the find statement of a registration challenge (PKY-9).
+    /// The columns of the find statement of a registration challenge (PKY-9) and of a sign-in
+    /// challenge (PKY-10).
     ChallengeRow {
         id: String,
         purpose: String,
@@ -52,6 +53,22 @@ row! {
         consumed_at: Option<i64>,
         denied_after_sign_in: Option<i64>,
     }
+}
+
+/// Gives the challenge of the row `row`.
+fn challenge(row: ChallengeRow) -> Result<Challenge, StoreError> {
+    Ok(Challenge {
+        id: id(&row.id)?,
+        purpose: purpose_from_text(&row.purpose)?,
+        user_id: row.user_id.as_deref().map(id).transpose()?,
+        secret_digest: row.secret_digest.as_deref().map(digest).transpose()?,
+        attempts: count(row.attempts)?,
+        max_attempts: count(row.max_attempts)?,
+        created_at: timestamp(row.created_at)?,
+        expires_at: timestamp(row.expires_at)?,
+        consumed_at: optional_timestamp(row.consumed_at)?,
+        denied_after_sign_in: row.denied_after_sign_in.map(deny_mark),
+    })
 }
 
 /// Gives each passkey of `rows` with its transports. The rows of one passkey are together.
@@ -284,6 +301,37 @@ pub async fn find_registration_challenge(
     .await
 }
 
+pub async fn find_sign_in_challenge(
+    store: &impl ListStore,
+    secret: &TokenDigest,
+) -> Result<Option<Challenge>, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(statement!(
+        "sql/passkeys/sign_in_challenge_find.sql" => ChallengeRow,
+        secret.as_bytes().as_slice(),
+    ));
+    list.run(store, |mut results| {
+        let Some(row) = results.first(&rows)? else {
+            return Ok(None);
+        };
+        challenge(row).map(Some)
+    })
+    .await
+}
+
+pub async fn delete_passkey_if_other(
+    store: &impl ListStore,
+    user: UserId,
+    passkey: PasskeyId,
+) -> Result<bool, StoreError> {
+    let delete = statement!(
+        "sql/passkeys/passkey_delete_if_other.sql",
+        text(passkey),
+        text(user),
+    );
+    changes_one(store, delete).await
+}
+
 /// Implements `PasskeyStore` for a store that implements [`ListStore`](crate::list::ListStore)
 /// (STO-2, STO-18).
 #[doc(hidden)]
@@ -367,6 +415,21 @@ macro_rules! passkey_store {
                     secret: &'a TokenDigest,
                 ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
                     Box::pin(lists::find_registration_challenge(self, secret))
+                }
+
+                fn find_sign_in_challenge<'a>(
+                    &'a self,
+                    secret: &'a TokenDigest,
+                ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+                    Box::pin(lists::find_sign_in_challenge(self, secret))
+                }
+
+                fn delete_passkey_if_other(
+                    &self,
+                    user: UserId,
+                    id: PasskeyId,
+                ) -> BoxFuture<'_, Result<bool, StoreError>> {
+                    Box::pin(lists::delete_passkey_if_other(self, user, id))
                 }
             }
         };

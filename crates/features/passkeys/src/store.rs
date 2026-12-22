@@ -14,6 +14,10 @@ use pqauth_types::{ChallengeId, PasskeyId, Timestamp, UserId};
 /// ML-DSA-44, `EdDSA` (Ed25519) and ES256. The column `algorithm` accepts only these values.
 pub const ALGORITHMS: [i32; 5] = [-49, -50, -48, -8, -7];
 
+/// The COSE identifiers of the ML-DSA algorithms: ML-DSA-65, ML-DSA-87 and ML-DSA-44. Only a
+/// passkey with one of these algorithms can sign in (PKY-10).
+pub const ML_DSA_ALGORITHMS: [i32; 3] = [-49, -50, -48];
+
 /// The minimum length of a credential identifier, in bytes (PKY-1). The parser of the
 /// authenticator data and the store use this limit.
 pub const MIN_CREDENTIAL_ID_LEN: usize = 16;
@@ -254,6 +258,29 @@ pub trait PasskeyStore: MaybeSend + MaybeSync {
         &'a self,
         digest: &'a TokenDigest,
     ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>>;
+
+    /// Finds the challenge with the secret digest `digest` and the purpose `passkey_sign_in`
+    /// (PKY-10). One statement. Such a challenge has no user.
+    ///
+    /// Gives the row also if it expired or a caller consumed it. The caller examines the expiry,
+    /// and the claim examines the expiry and the consumption again (ARC-6).
+    fn find_sign_in_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>>;
+
+    /// Deletes the passkey `id` of `user` with its transports, only if the user has a different
+    /// passkey with an algorithm of [`ML_DSA_ALGORITHMS`] (PKY-10, STO-14). One statement, or one
+    /// batch that locks the user first (STO-3).
+    ///
+    /// Thus of two deletions of the last two ML-DSA passkeys at the same time, one stays.
+    /// Gives `false`, and deletes nothing, for the last ML-DSA passkey, for a passkey of a
+    /// different user and for a deleted user (STO-19).
+    fn delete_passkey_if_other(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
 }
 
 #[cfg(test)]

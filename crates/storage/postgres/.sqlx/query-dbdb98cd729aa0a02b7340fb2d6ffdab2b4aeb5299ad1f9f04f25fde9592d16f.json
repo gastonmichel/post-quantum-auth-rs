@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes a passkey of a user that is not deleted, only if the user has a different ML-DSA\n-- passkey (PKY-10, STO-19, STO-20). Thus the last passkey that can sign in stays. The batch\n-- runs passkey_delete_user_lock.sql first. Thus two deletions for one user run one after the\n-- other, and the second one sees the result of the first one. The transports go with the passkey (STO-14).\n-- Parameters: $1 the passkey, $2 the user.\nDELETE FROM pqauth_passkeys\nWHERE id = $1 AND user_id = $2\n    AND EXISTS (\n        SELECT 1 FROM pqauth_principals AS pr\n        WHERE pr.id = pqauth_passkeys.user_id AND pr.deleted_at IS NULL\n    )\n    AND EXISTS (\n        SELECT 1 FROM pqauth_passkeys AS other\n        WHERE other.user_id = pqauth_passkeys.user_id\n            AND other.id <> pqauth_passkeys.id\n            AND other.algorithm IN (-49, -50, -48)\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "dbdb98cd729aa0a02b7340fb2d6ffdab2b4aeb5299ad1f9f04f25fde9592d16f"
+}

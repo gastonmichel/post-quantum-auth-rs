@@ -4,7 +4,8 @@ use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_passkeys::store::{
-    PasskeyCreated, PasskeyStore, PasskeyUse, StoredPasskey, name_fits, sign_count_accepted,
+    ML_DSA_ALGORITHMS, PasskeyCreated, PasskeyStore, PasskeyUse, StoredPasskey, name_fits,
+    sign_count_accepted,
 };
 use pqauth_types::{ChallengeId, PasskeyId, Timestamp, UserId};
 
@@ -177,5 +178,36 @@ impl PasskeyStore for MemoryStore {
                     .is_some_and(|user| state.live_user(user).is_some())
         });
         ready(Ok(found.cloned()))
+    }
+
+    fn find_sign_in_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+        let state = self.lock();
+        let found = state.challenges.values().find(|c| {
+            c.purpose == ChallengePurpose::PasskeySignIn
+                && c.secret_digest.map(|d| *d.as_bytes()) == Some(*digest.as_bytes())
+                && c.user_id.is_none()
+        });
+        ready(Ok(found.cloned()))
+    }
+
+    fn delete_passkey_if_other(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let found = state
+            .live_passkey(id)
+            .is_some_and(|row| row.user_id == user);
+        let other = state.passkeys.values().any(|row| {
+            row.user_id == user && row.id != id && ML_DSA_ALGORITHMS.contains(&row.algorithm)
+        });
+        if found && other {
+            state.passkeys.remove(&id);
+        }
+        ready(Ok(found && other))
     }
 }

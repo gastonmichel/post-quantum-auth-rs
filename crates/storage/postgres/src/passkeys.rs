@@ -215,6 +215,63 @@ impl PasskeyStore for PgStore {
             .transpose()
         })
     }
+
+    fn find_sign_in_challenge<'a>(
+        &'a self,
+        secret: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+        Box::pin(async move {
+            let secret = secret.as_bytes().as_slice();
+            let row = sqlx::query_file!("sql/passkeys/sign_in_challenge_find.sql", secret)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| store_error(&e))?;
+            row.map(|row| {
+                Ok(Challenge {
+                    id: id(row.id)?,
+                    purpose: purpose_from_text(&row.purpose)?,
+                    user_id: row.user_id.map(id).transpose()?,
+                    secret_digest: row.secret_digest.as_deref().map(digest).transpose()?,
+                    attempts: count(row.attempts)?,
+                    max_attempts: count(row.max_attempts)?,
+                    created_at: timestamp(row.created_at)?,
+                    expires_at: timestamp(row.expires_at)?,
+                    consumed_at: optional_timestamp(row.consumed_at)?,
+                    denied_after_sign_in: row.denied_after_sign_in,
+                })
+            })
+            .transpose()
+        })
+    }
+
+    fn delete_passkey_if_other(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            // One batch: the lock of the user, then the conditional delete (PKY-10, STO-3).
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            let locked =
+                sqlx::query_file_scalar!("sql/passkeys/passkey_delete_user_lock.sql", uuid(user)?)
+                    .fetch_optional(&mut *transaction)
+                    .await
+                    .map_err(|e| store_error(&e))?;
+            if locked.is_none() {
+                return Ok(false);
+            }
+            let result = sqlx::query_file!(
+                "sql/passkeys/passkey_delete_if_other.sql",
+                uuid(id)?,
+                uuid(user)?
+            )
+            .execute(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(result.rows_affected() == 1)
+        })
+    }
 }
 
 /// Counts the passkeys of the deleted user `user` and their transports (STO-19).

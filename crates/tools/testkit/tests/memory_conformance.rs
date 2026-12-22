@@ -571,4 +571,7 @@ pqauth_testkit::passkeys_conformance! { harness;
     #[test] fn pky_9_register_passkey_with_a_challenge_that_is_not_open_writes_nothing;
     #[test] fn pky_9_a_registration_that_writes_no_passkey_does_not_claim_the_challenge;
     #[test] fn pky_9_register_passkey_gives_the_results_in_the_sequence_of_the_trait;
+    #[test] fn pky_10_find_sign_in_challenge_gives_the_challenge_of_its_digest;
+    #[test] fn pky_10_delete_passkey_if_other_keeps_the_last_ml_dsa_passkey;
+    #[test] fn pky_10_concurrent_deletions_of_the_last_two_ml_dsa_passkeys_keep_one;
 }
