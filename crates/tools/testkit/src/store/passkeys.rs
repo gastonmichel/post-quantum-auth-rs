@@ -32,11 +32,11 @@ impl PasskeyStore for MemoryStore {
         max: u32,
     ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>> {
         let mut state = self.lock();
-        if state.live_user(passkey.user_id).is_none() {
-            return ready(Err(StoreError::Deleted));
-        }
         if !passkey.fits_the_columns() {
             return ready(Err(StoreError::Constraint));
+        }
+        if state.live_user(passkey.user_id).is_none() {
+            return ready(Err(StoreError::Deleted));
         }
         let mut rows = state.passkeys.values();
         if rows.any(|row| row.credential_id == passkey.credential_id) {
@@ -81,13 +81,13 @@ impl PasskeyStore for MemoryStore {
         id: PasskeyId,
         name: &'a str,
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        if !name_fits(name) {
+            return ready(Err(StoreError::Constraint));
+        }
         let mut state = self.lock();
         let Some(row) = state.live_passkey(id).filter(|row| row.user_id == user) else {
             return ready(Ok(false));
         };
-        if !name_fits(name) {
-            return ready(Err(StoreError::Constraint));
-        }
         name.clone_into(&mut row.name);
         ready(Ok(true))
     }

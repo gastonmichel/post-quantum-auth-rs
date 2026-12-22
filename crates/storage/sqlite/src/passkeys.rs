@@ -6,7 +6,7 @@
 use pqauth_core::store::StoreError;
 #[doc(hidden)]
 pub use pqauth_passkeys::store as types;
-use pqauth_passkeys::store::{PasskeyCreated, PasskeyUse, StoredPasskey};
+use pqauth_passkeys::store::{PasskeyCreated, PasskeyUse, StoredPasskey, name_fits};
 use pqauth_types::{PasskeyId, Timestamp, UserId};
 
 use crate::convert::{flag, id, optional_micros, optional_timestamp, text, timestamp};
@@ -77,6 +77,10 @@ pub async fn create_passkey(
     passkey: &StoredPasskey,
     max: u32,
 ) -> Result<PasskeyCreated, StoreError> {
+    // An incorrect value comes before each other result (STO-13).
+    if !passkey.fits_the_columns() {
+        return Err(StoreError::Constraint);
+    }
     // Find the user, examine the credential and the count, write the passkey, then write the
     // transports (PKY-4, STO-19). The last guard is false for a credential that exists.
     let mut list = List::default();
@@ -150,6 +154,10 @@ pub async fn rename_passkey(
     passkey: PasskeyId,
     name: &str,
 ) -> Result<bool, StoreError> {
+    // An incorrect name comes before each other result (STO-13).
+    if !name_fits(name) {
+        return Err(StoreError::Constraint);
+    }
     let rename = statement!(
         "sql/passkeys/passkey_rename.sql",
         name,

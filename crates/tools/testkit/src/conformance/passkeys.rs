@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use pqauth_core::store::StoreError;
 use pqauth_core::user::{TableRows, UserStore as _};
 use pqauth_passkeys::store::{
-    DEFAULT_MAX_PASSKEYS, MAX_NAME_CHARS, MAX_TRANSPORT_CHARS, PasskeyCreated, PasskeyStore,
-    PasskeyUse, StoredPasskey,
+    DEFAULT_MAX_PASSKEYS, MAX_NAME_CHARS, MAX_TRANSPORT_CHARS, MAX_TRANSPORTS, PasskeyCreated,
+    PasskeyStore, PasskeyUse, StoredPasskey,
 };
 use pqauth_types::{PasskeyId, UserId};
 
@@ -25,6 +25,9 @@ pub const PASSKEYS_CASES: &[&str] = &[
     "pky_4_a_credential_that_exists_gives_credential_taken_also_at_the_maximum",
     "pky_4_concurrent_creations_do_not_pass_the_maximum_count",
     "sto_3_a_passkey_that_breaks_a_constraint_writes_nothing",
+    "pky_4_a_passkey_with_more_than_16_transports_writes_nothing",
+    "sto_13_a_name_or_a_transport_with_a_nul_character_is_a_constraint_error",
+    "sto_3_an_incorrect_value_comes_before_each_other_result",
     "sto_19_create_passkey_refuses_a_deleted_and_an_unknown_user",
     "pky_4_list_passkeys_gives_the_passkeys_of_the_user_from_the_first",
     "pky_4_rename_passkey_changes_only_a_passkey_of_the_user",
@@ -306,6 +309,115 @@ where
     assert_eq!(store.list_passkeys(ada.id).await, Ok(vec![first]));
     // The credential of the passkey with the long transport is free.
     given_passkey(store, &passkey(3, ada.id)).await;
+}
+
+/// PKY-4: a passkey has a maximum of 16 transports. The store refuses more and writes nothing.
+pub async fn pky_4_a_passkey_with_more_than_16_transports_writes_nothing<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let transports = |count: usize| (0..count).map(|n| format!("t{n}")).collect();
+    let more = StoredPasskey {
+        transports: transports(MAX_TRANSPORTS + 1),
+        ..passkey(1, ada.id)
+    };
+    let created = store.create_passkey(&more, DEFAULT_MAX_PASSKEYS).await;
+    assert_eq!(created, Err(StoreError::Constraint));
+    assert_eq!(store.list_passkeys(ada.id).await, Ok(Vec::new()));
+    let most = StoredPasskey {
+        transports: transports(MAX_TRANSPORTS),
+        ..passkey(1, ada.id)
+    };
+    given_passkey(store, &most).await;
+    assert_eq!(store.list_passkeys(ada.id).await, Ok(vec![most]));
+}
+
+/// STO-13: a name or a transport with a NUL character does not fit its column, also when its
+/// part before the NUL fits. Each store gives the same constraint error and writes nothing.
+pub async fn sto_13_a_name_or_a_transport_with_a_nul_character_is_a_constraint_error<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let written = passkey(1, ada.id);
+    given_passkey(store, &written).await;
+    let long = format!("a\0{}", "n".repeat(MAX_NAME_CHARS));
+    for name in ["a\0b", long.as_str()] {
+        let refused = StoredPasskey {
+            name: name.to_owned(),
+            ..passkey(2, ada.id)
+        };
+        let created = store.create_passkey(&refused, DEFAULT_MAX_PASSKEYS).await;
+        assert_eq!(created, Err(StoreError::Constraint), "{name:?}");
+        let renamed = store.rename_passkey(ada.id, written.id, name).await;
+        assert_eq!(renamed, Err(StoreError::Constraint), "{name:?}");
+    }
+    let transport = StoredPasskey {
+        transports: BTreeSet::from(["usb\0".to_owned()]),
+        ..passkey(2, ada.id)
+    };
+    let created = store.create_passkey(&transport, DEFAULT_MAX_PASSKEYS).await;
+    assert_eq!(created, Err(StoreError::Constraint));
+    assert_eq!(store.list_passkeys(ada.id).await, Ok(vec![written]));
+}
+
+/// STO-3, STO-13: a value that does not fit its column gives a constraint error before each
+/// other result: a deleted or unknown user, a credential that exists, the maximum count and a
+/// passkey of a different user. The store writes nothing.
+pub async fn sto_3_an_incorrect_value_comes_before_each_other_result<S: ConformanceStore>(case: S)
+where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let written = passkey(1, ada.id);
+    given_passkey(store, &written).await;
+    let taken = StoredPasskey {
+        credential_id: written.credential_id.clone(),
+        transports: BTreeSet::from([String::new()]),
+        ..passkey(2, ada.id)
+    };
+    let created = store.create_passkey(&taken, DEFAULT_MAX_PASSKEYS).await;
+    assert_eq!(created, Err(StoreError::Constraint));
+    let at_the_maximum = StoredPasskey {
+        name: String::new(),
+        ..passkey(3, ada.id)
+    };
+    let created = store.create_passkey(&at_the_maximum, 1).await;
+    assert_eq!(created, Err(StoreError::Constraint));
+    let of_unknown = StoredPasskey {
+        name: String::new(),
+        ..passkey(4, user_id(9))
+    };
+    let created = store
+        .create_passkey(&of_unknown, DEFAULT_MAX_PASSKEYS)
+        .await;
+    assert_eq!(created, Err(StoreError::Constraint));
+    let renamed = store.rename_passkey(bob.id, written.id, "").await;
+    assert_eq!(renamed, Err(StoreError::Constraint));
+    let renamed = store.rename_passkey(ada.id, passkey_id(9), "").await;
+    assert_eq!(renamed, Err(StoreError::Constraint));
+    case.mark_user_deleted(ada.id, at(1)).await;
+    let of_deleted = StoredPasskey {
+        name: String::new(),
+        ..passkey(5, ada.id)
+    };
+    let created = store
+        .create_passkey(&of_deleted, DEFAULT_MAX_PASSKEYS)
+        .await;
+    assert_eq!(created, Err(StoreError::Constraint));
+    let renamed = store.rename_passkey(ada.id, written.id, "").await;
+    assert_eq!(renamed, Err(StoreError::Constraint));
+    assert_eq!(store.restore_user(ada.id).await, Ok(true));
+    assert_eq!(store.list_passkeys(ada.id).await, Ok(vec![written]));
 }
 
 /// STO-19: a deleted user and an unknown user get no passkey.

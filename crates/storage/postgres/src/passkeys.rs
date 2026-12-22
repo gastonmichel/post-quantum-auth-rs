@@ -2,7 +2,7 @@
 
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
-use pqauth_passkeys::store::{PasskeyCreated, PasskeyStore, PasskeyUse, StoredPasskey};
+use pqauth_passkeys::store::{PasskeyCreated, PasskeyStore, PasskeyUse, StoredPasskey, name_fits};
 use pqauth_types::{PasskeyId, Timestamp, UserId};
 use sqlx::types::Uuid;
 use time::OffsetDateTime;
@@ -65,6 +65,10 @@ impl PasskeyStore for PgStore {
         max: u32,
     ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>> {
         Box::pin(async move {
+            // An incorrect value comes before each other result (STO-13).
+            if !passkey.fits_the_columns() {
+                return Err(StoreError::Constraint);
+            }
             // One batch: the lock of the user, the credential, the count, the passkey, then its
             // transports (PKY-4, STO-3).
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
@@ -163,6 +167,10 @@ impl PasskeyStore for PgStore {
         name: &'a str,
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
         Box::pin(async move {
+            // An incorrect name comes before each other result (STO-13).
+            if !name_fits(name) {
+                return Err(StoreError::Constraint);
+            }
             let result = sqlx::query_file!(
                 "sql/passkeys/passkey_rename.sql",
                 name,

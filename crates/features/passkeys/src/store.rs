@@ -28,6 +28,9 @@ pub const MAX_NAME_CHARS: usize = 64;
 /// The maximum length of a transport, in characters. The minimum is 1.
 pub const MAX_TRANSPORT_CHARS: usize = 32;
 
+/// The maximum count of transports of one passkey (PKY-4).
+pub const MAX_TRANSPORTS: usize = 16;
+
 /// The default maximum count of passkeys of one user (PKY-4). The application can change it.
 pub const DEFAULT_MAX_PASSKEYS: u32 = 50;
 
@@ -68,7 +71,8 @@ pub struct StoredPasskey {
 impl StoredPasskey {
     /// Gives `true` if each column of the passkey obeys the limits of the tables: the
     /// algorithm, the lengths of the credential identifier, the public key, the name and each
-    /// transport. A store refuses a different row with [`StoreError::Constraint`].
+    /// transport, and the count of the transports. A name and a transport have no NUL
+    /// character. A store refuses a different row with [`StoreError::Constraint`].
     #[must_use]
     pub fn fits_the_columns(&self) -> bool {
         let credential = self.credential_id.len();
@@ -76,17 +80,24 @@ impl StoredPasskey {
             && (MIN_CREDENTIAL_ID_LEN..=MAX_CREDENTIAL_ID_LEN).contains(&credential)
             && (1..=MAX_PUBLIC_KEY_LEN).contains(&self.public_key.len())
             && name_fits(&self.name)
+            && self.transports.len() <= MAX_TRANSPORTS
             && self
                 .transports
                 .iter()
-                .all(|transport| (1..=MAX_TRANSPORT_CHARS).contains(&transport.chars().count()))
+                .all(|transport| text_fits(transport, MAX_TRANSPORT_CHARS))
     }
 }
 
-/// Gives `true` if `name` has 1 to [`MAX_NAME_CHARS`] characters.
+/// Gives `true` if `name` has 1 to [`MAX_NAME_CHARS`] characters and no NUL character.
 #[must_use]
 pub fn name_fits(name: &str) -> bool {
-    (1..=MAX_NAME_CHARS).contains(&name.chars().count())
+    text_fits(name, MAX_NAME_CHARS)
+}
+
+/// Gives `true` if `text` has 1 to `max` characters and no NUL character. The function
+/// `length` of SQLite stops at a NUL character, and PostgreSQL refuses it.
+fn text_fits(text: &str, max: usize) -> bool {
+    (1..=max).contains(&text.chars().count()) && !text.contains('\0')
 }
 
 /// Gives `true` if the server accepts the signature counter `new` after the stored counter
@@ -131,14 +142,17 @@ pub trait PasskeyStore: MaybeSend + MaybeSync {
     /// Writes the passkey `passkey` and its transports if the user has fewer than `max`
     /// passkeys (PKY-4). One batch (STO-3).
     ///
-    /// The batch examines the count of the passkeys of the user. Thus two calls at the same time
-    /// do not pass the maximum. Gives [`PasskeyCreated::CredentialTaken`], and writes nothing,
-    /// when a passkey with the same credential identifier exists, also at the maximum. Gives
-    /// [`PasskeyCreated::LimitReached`], and writes nothing, if the user has `max` passkeys.
-    /// Gives [`StoreError::Deleted`], and writes nothing,
-    /// for an unknown user and for a deleted user (STO-19). Gives [`StoreError::Constraint`],
-    /// and writes nothing, for a duplicate identifier and for a value that does not fit its
-    /// column ([`StoredPasskey::fits_the_columns`]).
+    /// The store examines the results in this sequence. Each result writes nothing:
+    ///
+    /// 1. A value that does not fit its column ([`StoredPasskey::fits_the_columns`]) gives
+    ///    [`StoreError::Constraint`]. The store examines it before the first statement.
+    /// 2. An unknown user and a deleted user (STO-19) give [`StoreError::Deleted`].
+    /// 3. A credential that exists gives [`PasskeyCreated::CredentialTaken`].
+    /// 4. A user with `max` passkeys gives [`PasskeyCreated::LimitReached`].
+    ///
+    /// Thus a credential that exists gives its own result, also at the maximum. The batch
+    /// examines the count of the passkeys of the user, thus two calls at the same time do not
+    /// pass the maximum. A duplicate identifier also gives [`StoreError::Constraint`].
     fn create_passkey<'a>(
         &'a self,
         passkey: &'a StoredPasskey,
@@ -160,9 +174,10 @@ pub trait PasskeyStore: MaybeSend + MaybeSync {
 
     /// Writes `name` as the name of the passkey `id` of `user`. One statement.
     ///
-    /// Gives `false`, and writes nothing, for a passkey of a different user and for a deleted
-    /// user (STO-19). Gives [`StoreError::Constraint`] for a name that does not fit the column
-    /// ([`name_fits`]).
+    /// Gives [`StoreError::Constraint`] for a name that does not fit the column ([`name_fits`]).
+    /// The store examines the name before the first statement, thus this result comes before
+    /// each other result. Gives `false`, and writes nothing, for a passkey of a different user
+    /// and for a deleted user (STO-19).
     fn rename_passkey<'a>(
         &'a self,
         user: UserId,
@@ -243,6 +258,29 @@ mod tests {
             created_at: at,
             last_used_at: None,
         }
+    }
+
+    #[test]
+    fn pky_4_a_passkey_has_a_maximum_of_16_transports() {
+        let transports = |count: usize| (0..count).map(|n| format!("t{n}")).collect();
+        let mut most = passkey();
+        most.transports = transports(16);
+        assert!(most.fits_the_columns());
+        let mut more = passkey();
+        more.transports = transports(17);
+        assert!(!more.fits_the_columns());
+    }
+
+    #[test]
+    fn pky_4_a_name_or_a_transport_with_a_nul_character_does_not_fit() {
+        assert!(!name_fits("a\0b"));
+        assert!(!name_fits(&format!("a\0{}", "n".repeat(MAX_NAME_CHARS))));
+        let mut transport = passkey();
+        transport.transports = BTreeSet::from(["usb\0".to_owned()]);
+        assert!(!transport.fits_the_columns());
+        let mut name = passkey();
+        name.name = "Lap\0top".to_owned();
+        assert!(!name.fits_the_columns());
     }
 
     #[test]
