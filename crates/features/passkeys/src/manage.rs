@@ -51,12 +51,14 @@ impl PasskeysFeature {
         let user = session_user(cx)?;
         let id = passkey_id(&input.id)?;
         // A passkey that the user does not have gives `not_found` before a problem of the name.
-        self.passkey_of(user, id).await?;
+        let passkey = self.passkey_of(user, id).await?;
         let name = checked_name(Some(input.name))?;
         if !self.store.rename_passkey(user.id, id, &name).await? {
             return Err(not_found());
         }
-        self.passkey_of(user, id).await
+        // The answer is the record of the first read with the accepted name. A read after the
+        // write can see a request at the same time.
+        Ok(StoredPasskey { name, ..passkey })
     }
 
     /// `DELETE /v1/passkeys/{id}` (PKY-9). Gives the deleted passkey.

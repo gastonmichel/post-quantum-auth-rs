@@ -9,6 +9,10 @@
 
 mod world;
 
+use pqauth_core::events::{EventKind, PasskeyChange};
+use pqauth_passkeys::store::PasskeyStore as _;
+use pqauth_testkit::now_or_never;
+use pqauth_types::PasskeyId;
 use serde_json::json;
 use world::{Authenticator, DAY, World};
 
@@ -99,4 +103,56 @@ fn pky_9_a_deletion_must_have_a_fresh_session_and_a_passkey_of_the_user() {
     assert_eq!(answer.status, 204, "{:?}", answer.body);
     assert_eq!(world.stored(ada.user), []);
     assert_eq!(fresh.delete(&world, id).code(), NOT_FOUND);
+}
+
+/// Registers a passkey of `ada`, and gives its identifier.
+fn registered(world: &World, ada: &world::Client) -> PasskeyId {
+    let body = ada.register(world, &Authenticator::new(1));
+    body["id"].as_str().unwrap().parse().unwrap()
+}
+
+#[test]
+fn pky_9_a_second_new_name_after_the_write_does_not_change_the_answer() {
+    let world = World::new();
+    let ada = world.client(1);
+    let id = registered(&world, &ada);
+    let store = world.ports.store.clone();
+    let user = ada.user;
+    world.hooks.after_rename(move || {
+        let renamed = now_or_never(store.rename_passkey(user, id, "Other")).unwrap();
+        assert_eq!(renamed, Ok(true));
+    });
+    let answer = ada.rename(&world, &id.to_string(), "Laptop");
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert_eq!(answer.body["name"], "Laptop");
+    assert_eq!(answer.body["id"], id.to_string());
+    assert_eq!(world.stored(ada.user)[0].name, "Other");
+}
+
+#[test]
+fn pky_9_a_deletion_after_the_write_keeps_the_answer_and_the_event() {
+    let world = World::new();
+    let ada = world.client(1);
+    let id = registered(&world, &ada);
+    let store = world.ports.store.clone();
+    let user = ada.user;
+    world.hooks.after_rename(move || {
+        let deleted = now_or_never(store.delete_passkey(user, id)).unwrap();
+        assert_eq!(deleted, Ok(true));
+    });
+    let answer = ada.rename(&world, &id.to_string(), "Laptop");
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert_eq!(answer.body["name"], "Laptop");
+    let change = PasskeyChange {
+        passkey_id: id,
+        algorithm: -49,
+    };
+    let kinds: Vec<EventKind> = world.passkey_events().into_iter().map(|e| e.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            EventKind::PasskeyCreated(change),
+            EventKind::PasskeyChanged(change)
+        ]
+    );
 }
