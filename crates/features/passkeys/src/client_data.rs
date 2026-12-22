@@ -5,7 +5,8 @@ use core::fmt;
 use pqauth_codec::base64url;
 use pqauth_crypto::ct_eq;
 use pqauth_crypto::digest::sha256;
-use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, Visitor};
+use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
+use serde_json::Value as JsonValue;
 
 use crate::{Ceremony, PasskeyError};
 
@@ -114,11 +115,12 @@ impl<'de> Visitor<'de> for MembersVisitor {
                 "origin" => members.origin.replace(map.next_value()?).is_some(),
                 "crossOrigin" => members.cross_origin.replace(map.next_value()?).is_some(),
                 "topOrigin" => {
-                    map.next_value::<IgnoredAny>()?;
+                    map.next_value::<JsonValue>()?;
                     core::mem::replace(&mut members.top_origin, true)
                 }
+                // A Value examines each escape. IgnoredAny accepts an escape of a lone surrogate.
                 _ => {
-                    map.next_value::<IgnoredAny>()?;
+                    map.next_value::<JsonValue>()?;
                     false
                 }
             };
@@ -239,6 +241,27 @@ mod tests {
     fn pky_1_unknown_members_are_ignored() {
         let json = r#"{"type":"webauthn.get","challenge":"-_8AAQ","origin":"https://example.org","other_keys_can_be_added_here":"x","tokenBinding":{"status":"present"},"n":[1,2,{"a":null}]}"#;
         assert!(get(json).is_ok());
+    }
+
+    #[test]
+    fn pky_1_an_unknown_member_must_also_be_valid_json() {
+        for value in [
+            r#""\ud800""#,
+            r#""\udc00\ud800""#,
+            r#"["\ud800x"]"#,
+            r#"{"\ud800":1}"#,
+        ] {
+            let json = format!(
+                r#"{{"type":"webauthn.get","challenge":"-_8AAQ","origin":"https://example.org","x":{value}}}"#
+            );
+            assert_eq!(
+                get(&json),
+                Err(PasskeyError::MalformedClientData),
+                "{value}"
+            );
+        }
+        let json = r#"{"type":"webauthn.get","challenge":"-_8AAQ","origin":"https://example.org","\ud800":1}"#;
+        assert_eq!(get(json), Err(PasskeyError::MalformedClientData));
     }
 
     #[test]

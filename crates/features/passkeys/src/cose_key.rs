@@ -179,7 +179,7 @@ mod tests {
     }
 
     #[test]
-    fn pky_8_an_algorithm_that_is_not_ml_dsa_has_its_own_error() {
+    fn pky_2_an_algorithm_that_is_not_ml_dsa_has_its_own_error() {
         // The ES256 key of WebAuthn, section 16.2: {1: 2, 3: -7, -1: 1, -2: x, -3: y}.
         let mut es256 = vec![0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20];
         es256.extend([0x11; 32]);
