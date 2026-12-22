@@ -16,14 +16,15 @@ use http::{Method, Request, Response};
 use pqauth_core::challenge::ChallengeStore as _;
 use pqauth_core::contracts::SecondFactorRule;
 use pqauth_core::events::{Actor, EventKind, Outcome};
-use pqauth_core::hooks::{HookDecision, HookError, Hooks, SessionCreating, SignInCompleting};
+use pqauth_core::hooks::{
+    HookDecision, HookError, Hooks, Refusal, SessionCreating, SignInCompleting,
+};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::RateClass;
 use pqauth_core::session::{
     AuthMethod, MethodRecord, Session, SessionRows, SessionStore as _, Strength,
 };
 use pqauth_core::user::UserStore as _;
-use pqauth_core::{AuthError, ErrorCode};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
 use pqauth_http::Buffered;
 use pqauth_passwordless::handoff::{ExchangeHandoffInput, StartHandoffOutput};
@@ -642,7 +643,11 @@ impl Hooks for SessionHook {
         &'a self,
         _: &'a SignInCompleting,
     ) -> BoxFuture<'a, Result<HookDecision, HookError>> {
-        Box::pin(async { Ok(HookDecision::Refuse(AuthError::new(ErrorCode::NotFound))) })
+        Box::pin(async {
+            Ok(HookDecision::Refuse(Refusal::PermissionDenied(
+                "No sign-in.".into(),
+            )))
+        })
     }
 
     fn session_creating<'a>(
@@ -657,8 +662,8 @@ impl Hooks for SessionHook {
         Box::pin(async move {
             match answer {
                 Answer::Continue => Ok(HookDecision::Continue(())),
-                Answer::Refuse => Ok(HookDecision::Refuse(AuthError::new(
-                    ErrorCode::PermissionDenied,
+                Answer::Refuse => Ok(HookDecision::Refuse(Refusal::PermissionDenied(
+                    "No session.".into(),
                 ))),
                 Answer::Fail => Err(HookError),
             }

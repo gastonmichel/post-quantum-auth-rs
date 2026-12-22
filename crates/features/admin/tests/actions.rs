@@ -16,7 +16,7 @@ use pqauth_admin::{
 };
 use pqauth_core::events::{Actor, AuditEvent, EventKind};
 use pqauth_core::feature::{FeatureId, RawInput};
-use pqauth_core::hooks::{HookDecision, HookError, Hooks};
+use pqauth_core::hooks::{HookDecision, HookError, Hooks, Refusal};
 use pqauth_core::operation::Operation as _;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::RateClass;
@@ -360,10 +360,18 @@ impl Hooks for NoDeletion {
         &'a self,
         _user: &'a User,
     ) -> BoxFuture<'a, Result<HookDecision, HookError>> {
-        Box::pin(async { Ok(HookDecision::Refuse(AuthError::new(ErrorCode::Conflict))) })
+        Box::pin(async {
+            Ok(HookDecision::Refuse(Refusal::PermissionDenied(
+                "No deletion.".into(),
+            )))
+        })
     }
     fn user_purging(&self, _user: UserId) -> BoxFuture<'_, Result<HookDecision, HookError>> {
-        Box::pin(async { Ok(HookDecision::Refuse(AuthError::new(ErrorCode::Conflict))) })
+        Box::pin(async {
+            Ok(HookDecision::Refuse(Refusal::PermissionDenied(
+                "No purge.".into(),
+            )))
+        })
     }
 }
 
@@ -372,12 +380,12 @@ fn adm_4_arc_8_the_hooks_of_a_deletion_and_a_purge_run() {
     let world = World::with_builder(|builder| builder.hooks(NoDeletion));
     let mut admin = world.administrator(1, &["admin"]);
     let user = world.user(2);
-    assert_eq!(delete(&world, &mut admin, user, "").code(), CONFLICT);
+    assert_eq!(delete(&world, &mut admin, user, "").code(), DENIED);
     assert_eq!(world.stored(user).deleted_at, None);
     world.delete(user);
     let plan = post(&world, &mut admin, user, "/purge-plan", &json!({}));
     let purged = post(&world, &mut admin, user, "/purge", &plan.body);
-    assert_eq!(purged.code(), CONFLICT);
+    assert_eq!(purged.code(), DENIED);
     assert!(world.stored(user).deleted_at.is_some());
 }
 

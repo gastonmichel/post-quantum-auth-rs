@@ -17,7 +17,9 @@ use pqauth_core::contracts::{
 };
 use pqauth_core::events::{Actor, AuditEvent, EventKind};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
-use pqauth_core::hooks::{HookDecision, HookError, Hooks, UserCreating, UserCreatingChanges};
+use pqauth_core::hooks::{
+    HookDecision, HookError, Hooks, Refusal, UserCreating, UserCreatingChanges,
+};
 use pqauth_core::limits::limit_recipient;
 use pqauth_core::mail::{DeliveryError, Mailer, OutboundEmail};
 use pqauth_core::operation::OperationId;
@@ -283,7 +285,7 @@ impl Hooks for NoUsers {
         user: &'a UserCreating,
     ) -> BoxFuture<'a, Result<HookDecision<UserCreatingChanges>, HookError>> {
         assert_eq!(user.source, SignUpSource::ServerApi);
-        let refused = AuthError::new(ErrorCode::PermissionDenied).with_detail("no seat is free");
+        let refused = Refusal::PermissionDenied("no seat is free".into());
         let answer = if self.fails {
             Err(HookError)
         } else {
