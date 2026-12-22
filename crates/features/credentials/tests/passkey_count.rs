@@ -74,7 +74,7 @@ impl Feature for Passkeys {
 }
 
 /// Resets the password of the user 1, changes it in a session, and gives the count of the two
-/// notices.
+/// notices. Each operation must add exactly one new `PasswordChanged` notice.
 fn counts(world: &World) -> (Option<u64>, Option<u64>) {
     let user = world.password_user(1, GOOD);
     let body = r#"{"email":"user1@example.com"}"#;
@@ -84,23 +84,37 @@ fn counts(world: &World) -> (Option<u64>, Option<u64>) {
         panic!("the outbox has no PasswordReset message");
     };
     let token = reset.link.split_once("token=").unwrap().1.to_owned();
+    let before = changed_notices(world).len();
     let body = serde_json::json!({"token": token, "password": NEW}).to_string();
     let response = Browser::default().post(world, "/v1/password/reset", &body);
     assert_eq!(response.status(), 204, "{}", world::text(&response));
-    let after_reset = count_of_notice(world);
+    let after_reset = new_notice(world, before);
     let body = serde_json::json!({"current_password": NEW, "new_password": GOOD}).to_string();
     let response = world
         .session_browser(user, 1)
         .post(world, "/v1/password/change", &body);
     assert_eq!(response.status(), 204, "{}", world::text(&response));
-    (after_reset, count_of_notice(world))
+    (after_reset, new_notice(world, before + 1))
 }
 
-fn count_of_notice(world: &World) -> Option<u64> {
-    let Some(OutboundEmail::PasswordChanged(message)) = world.messages().pop() else {
-        panic!("the outbox has no PasswordChanged message");
-    };
-    message.passkeys
+/// Gives the count of the passkeys of each `PasswordChanged` notice of the outbox.
+fn changed_notices(world: &World) -> Vec<Option<u64>> {
+    let messages = world.messages().into_iter();
+    messages
+        .filter_map(|message| match message {
+            OutboundEmail::PasswordChanged(notice) => Some(notice.passkeys),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Examines that the outbox has exactly one `PasswordChanged` notice after the first `before`
+/// notices, and gives its count of the passkeys. The outbox gives a copy of all messages, thus
+/// the last message can be the notice of an earlier operation.
+fn new_notice(world: &World, before: usize) -> Option<u64> {
+    let notices = changed_notices(world);
+    assert_eq!(notices.len(), before + 1, "{notices:?}");
+    notices[before]
 }
 
 #[test]
