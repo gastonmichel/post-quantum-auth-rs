@@ -1075,7 +1075,10 @@ fn plt_2_a_wrong_password_records_one_failed_sign_in() {
     let (world, sink) = world_with_sink();
     let user = world.password_user(1, GOOD);
     let response = sign_in_from(&world, 1, "user1@example.com", WRONG);
-    assert_eq!(problem(&response), (401, String::from("invalid_credentials")));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
     assert_one_failed_sign_in(&sink, 0, Some(user), "user1@example.com", WRONG);
 }
 
@@ -1083,7 +1086,10 @@ fn plt_2_a_wrong_password_records_one_failed_sign_in() {
 fn plt_2_an_unknown_address_records_one_failed_sign_in_with_no_subject() {
     let (world, sink) = world_with_sink();
     let response = sign_in_from(&world, 1, "nobody@example.com", GOOD);
-    assert_eq!(problem(&response), (401, String::from("invalid_credentials")));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
     assert_one_failed_sign_in(&sink, 0, None, "nobody@example.com", GOOD);
 }
 
@@ -1092,7 +1098,10 @@ fn plt_2_an_account_with_no_password_records_one_failed_sign_in() {
     let (world, sink) = world_with_sink();
     let user = world.user(1);
     let response = sign_in_from(&world, 1, "user1@example.com", GOOD);
-    assert_eq!(problem(&response), (401, String::from("invalid_credentials")));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
     assert_one_failed_sign_in(&sink, 0, Some(user), "user1@example.com", GOOD);
 }
 
@@ -1131,7 +1140,10 @@ fn plt_2_a_password_with_the_forced_reset_mark_records_one_failed_sign_in() {
         .unwrap();
     let mut known = world.known_browser(user, 1);
     let response = known.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
-    assert_eq!(problem(&response), (401, String::from("invalid_credentials")));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
     assert_one_failed_sign_in(&sink, 0, Some(user), "user1@example.com", GOOD);
 }
 
@@ -1163,7 +1175,10 @@ fn crd_6_plt_2_a_sign_in_that_a_change_refuses_records_exactly_one_failed_sign_i
     let mut browser = world.known_browser(user, 1);
     *hook.0.lock().unwrap() = Some((world.ports.store.clone(), user));
     let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
-    assert_eq!(problem(&response), (401, String::from("invalid_credentials")));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
     let failures = sign_ins_after(&sink, 0)
         .into_iter()
         .filter(|(outcome, _, _)| *outcome == Outcome::Failure)
