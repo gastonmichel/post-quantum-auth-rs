@@ -1185,3 +1185,74 @@ fn crd_6_plt_2_a_sign_in_that_a_change_refuses_records_exactly_one_failed_sign_i
         .count();
     assert_eq!(failures, 1);
 }
+
+/// An event sink that, while it is silent, never answers for a `sign_in` event. It keeps
+/// each other event (PLT-2).
+#[derive(Clone, Default)]
+struct SilentForSignIn(
+    pqauth_testkit::MemoryEventSink,
+    Arc<std::sync::atomic::AtomicBool>,
+);
+
+impl pqauth_core::events::EventSink for SilentForSignIn {
+    fn record<'a>(
+        &'a self,
+        event: &'a pqauth_core::events::AuditEvent,
+    ) -> BoxFuture<'a, Result<(), pqauth_core::events::SinkError>> {
+        if event.kind == pqauth_core::events::EventKind::SignIn && self.1.load(Ordering::SeqCst) {
+            return Box::pin(core::future::pending());
+        }
+        self.0.record(event)
+    }
+}
+
+fn world_with_silent_sink() -> (World, SilentForSignIn) {
+    let sink = SilentForSignIn::default();
+    let world = World::with(|config| config, {
+        let sink = sink.clone();
+        move |builder| builder.event_sink(sink)
+    });
+    (world, sink)
+}
+
+/// Sends 10 sign-ins for `email` with `password`. The sink does not answer, and the test
+/// drops each request in the call of the sink. Then the lock must refuse the next sign-in
+/// (ARC-7, QA-7, PLT-2).
+fn assert_failures_in_a_silent_sink_start_the_lock(
+    (world, sink): &(World, SilentForSignIn),
+    email: &str,
+    password: &str,
+) {
+    sink.1.store(true, Ordering::SeqCst);
+    for n in 1..=10 {
+        let mut request = Browser::default().request(SIGN_IN, &body(email, password));
+        request
+            .extensions_mut()
+            .insert(PeerAddress(format!("192.0.2.{n}").parse().unwrap()));
+        assert!(now_or_never(world.service.handle(request)).is_none());
+    }
+    sink.1.store(false, Ordering::SeqCst);
+    world.ports.clock.advance(Duration::from_mins(2));
+    let response = sign_in_from(world, 20, email, GOOD);
+    assert_eq!(problem(&response), (429, String::from("rate_limited")));
+}
+
+#[test]
+fn arc_7_plt_2_a_wrong_password_is_counted_before_a_silent_sink() {
+    let world = world_with_silent_sink();
+    world.0.password_user(1, GOOD);
+    assert_failures_in_a_silent_sink_start_the_lock(&world, "user1@example.com", WRONG);
+}
+
+#[test]
+fn arc_7_plt_2_an_unknown_address_is_counted_before_a_silent_sink() {
+    let world = world_with_silent_sink();
+    assert_failures_in_a_silent_sink_start_the_lock(&world, "nobody@example.com", GOOD);
+}
+
+#[test]
+fn arc_7_plt_2_an_account_with_no_password_is_counted_before_a_silent_sink() {
+    let world = world_with_silent_sink();
+    world.0.user(1);
+    assert_failures_in_a_silent_sink_start_the_lock(&world, "user1@example.com", GOOD);
+}

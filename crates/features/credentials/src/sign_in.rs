@@ -85,14 +85,18 @@ pub async fn sign_in(
     let (Some(user), Some(stored)) = (user, stored) else {
         // CRY-9, QA-7: an unknown user costs one password hash, as a known user does.
         hash_password(cx.auth(), config.argon2, &Secret::new(String::from(DUMMY))).await?;
+        // ARC-7, PLT-2: the count comes before the sink. A slow sink does not delay the lock.
+        let counted = limits::count_password_failure(cx, email.as_str(), user_id).await;
         record_failure(cx, user_id).await;
-        limits::count_password_failure(cx, email.as_str(), user_id).await?;
+        counted?;
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     };
     let verdict = verify_password(cx.auth(), config.argon2, &stored.hash, &password).await;
     let Verdict::Match { needs_rehash } = verdict else {
+        // ARC-7, PLT-2: the count comes before the sink. A slow sink does not delay the lock.
+        let counted = limits::count_password_failure(cx, email.as_str(), user_id).await;
         record_failure(cx, user_id).await;
-        limits::count_password_failure(cx, email.as_str(), user_id).await?;
+        counted?;
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     };
     // SES-11: until the reset, a correct password gets the same generic error.
