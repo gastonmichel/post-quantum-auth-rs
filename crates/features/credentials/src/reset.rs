@@ -175,7 +175,7 @@ async fn send_reset(
     }
     // CRD-5: an account with no password gets no reset link and no challenge.
     if !has_password {
-        return send_unavailable(cx, user, to, sign_in_page);
+        return send_unavailable(cx, user, to, sign_in_page).await;
     }
     let auth = cx.auth();
     let now = now(auth)?;
@@ -216,17 +216,24 @@ async fn send_reset(
 }
 
 /// Sends the `PasswordResetUnavailable` message with the link to the sign-in page (CRD-5).
-fn send_unavailable(
+///
+/// A user who has a different address now, or who is deleted, gets no message (ADM-4).
+async fn send_unavailable(
     cx: &Cx<'_>,
     user: User,
     to: pqauth_types::Email,
     sign_in_page: &str,
 ) -> Result<(), AuthError> {
     let auth = cx.auth();
+    let now = now(auth)?;
+    // ADM-4: the message must go to the address that the user has now.
+    if !keeps_address(cx, &user, &[], now).await? {
+        return Ok(());
+    }
     let message = PasswordResetUnavailable {
         to,
         locale: cx.caller().locale.clone(),
-        message_id: new_id(auth, now(auth)?, MessageId::new)?,
+        message_id: new_id(auth, now, MessageId::new)?,
         display_name: user.name,
         link: format!("{}{sign_in_page}", auth.base_url().as_str()),
         request: request_data(cx),
