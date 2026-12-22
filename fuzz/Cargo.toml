@@ -70,6 +70,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "cbor"
+path = "fuzz_targets/cbor.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "jose_compact_jws"
 path = "fuzz_targets/jose_compact_jws.rs"
 test = false
