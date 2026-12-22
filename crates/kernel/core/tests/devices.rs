@@ -1391,14 +1391,42 @@ fn plt_2_ses_10_the_correct_link_in_the_wrong_browser_records_challenge_failed()
     assert_eq!(world.ports.store.challenge(id).unwrap().attempts, 0);
     let found: Vec<_> = challenge_failures(&sink)
         .into_iter()
-        .map(|event| (event.kind, event.outcome, event.subject))
+        .map(|event| (event.kind, event.outcome, event.subject, event.method))
         .collect();
     assert_eq!(
         found,
         [(
             pqauth_core::events::EventKind::ChallengeFailed(id),
             pqauth_core::events::Outcome::Failure,
-            Some(user.into())
+            Some(user.into()),
+            Some(AuthMethod::Password)
+        )]
+    );
+}
+
+#[test]
+fn plt_2_ses_10_a_wrong_link_token_records_challenge_failed_with_the_method_of_the_sign_in() {
+    let sink = pqauth_testkit::MemoryEventSink::new();
+    let events = sink.clone();
+    let world = World::with(|builder| builder.event_sink(events));
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    sign_in(&world, &mut browser, user).unwrap();
+    let (id, _) = confirmation_link(&world);
+    let wrong = "pqc_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB";
+    let error = confirm(&world, &mut browser, id, wrong).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::InvalidToken);
+    let found: Vec<_> = challenge_failures(&sink)
+        .into_iter()
+        .map(|event| (event.kind, event.outcome, event.subject, event.method))
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            pqauth_core::events::EventKind::ChallengeFailed(id),
+            pqauth_core::events::Outcome::Failure,
+            Some(user.into()),
+            Some(AuthMethod::Password)
         )]
     );
 }
