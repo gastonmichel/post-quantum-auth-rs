@@ -391,7 +391,7 @@ async fn complete_with_code(
 /// The event of a wrong answer to an open challenge (PLT-2). It has the user of the
 /// challenge, or no subject for an address with no account. It has no address, no code and
 /// no token.
-fn failed(challenge: &Challenge, method: AuthMethod) -> Event {
+pub(crate) fn failed(challenge: &Challenge, method: AuthMethod) -> Event {
     let event =
         Event::new(EventKind::ChallengeFailed(challenge.id), Outcome::Failure).method(method);
     match challenge.user_id {

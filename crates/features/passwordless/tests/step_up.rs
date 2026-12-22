@@ -738,3 +738,54 @@ fn api_10_ses_5_the_two_email_routes_declare_each_error_that_they_give() {
     assert_declared(&world, START, &starts);
     assert_declared(&world, FINISH, &finishes);
 }
+
+/// Gives the `challenge_failed` events of `sink`.
+fn failures(sink: &MemoryEventSink) -> Vec<pqauth_core::events::AuditEvent> {
+    sink.events()
+        .into_iter()
+        .filter(|event| matches!(event.kind, EventKind::ChallengeFailed(_)))
+        .collect()
+}
+
+#[test]
+fn plt_2_ses_5_a_step_up_link_in_a_different_session_records_challenge_failed() {
+    let sink = MemoryEventSink::default();
+    let events = sink.clone();
+    let world = World::with(|config| config, |builder| builder.event_sink(events));
+    let (user, mut browser) = signed_in(&world);
+    let token = link(&world, &mut browser);
+    let mut other = old_session(&world, user, 8);
+    let response = finish(&world, &mut other, &token);
+    assert_eq!(problem(&response), code(403, "wrong_browser"));
+    let id = world.ports.store.challenges()[0].id;
+    let found: Vec<_> = failures(&sink)
+        .into_iter()
+        .map(|event| (event.kind, event.outcome, event.subject, event.method))
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            EventKind::ChallengeFailed(id),
+            Outcome::Failure,
+            Some(user.into()),
+            Some(AuthMethod::EmailLink)
+        )]
+    );
+}
+
+#[test]
+fn plt_2_ses_5_a_used_or_expired_step_up_link_in_a_different_session_records_no_event() {
+    let sink = MemoryEventSink::default();
+    let events = sink.clone();
+    let world = World::with(|config| config, |builder| builder.event_sink(events));
+    let (user, mut browser) = signed_in(&world);
+    let used = link(&world, &mut browser);
+    assert_eq!(finish(&world, &mut browser, &used).status(), 200);
+    let mut other = old_session(&world, user, 8);
+    assert_eq!(problem(&finish(&world, &mut other, &used)).0, 403);
+    let expired = link(&world, &mut browser);
+    world.ports.clock.advance(Duration::from_secs(10 * MINUTE));
+    let mut late = old_session(&world, user, 9);
+    finish(&world, &mut late, &expired);
+    assert_eq!(failures(&sink), []);
+}
