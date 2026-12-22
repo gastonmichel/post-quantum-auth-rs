@@ -61,6 +61,11 @@ pub enum PasskeyError {
     /// The attestation object is not a CBOR map that the strict decoder accepts, with exactly
     /// `fmt`, `attStmt` and `authData` and their types.
     MalformedAttestationObject,
+    /// pqauth has no verifier for the algorithm of the key yet. The crypto crate verifies only
+    /// ML-DSA-65 (PKY-2).
+    NoVerifierForAlgorithm,
+    /// The signature of the assertion is not correct for the key and the signed message.
+    InvalidSignature,
 }
 
 impl fmt::Display for PasskeyError {
@@ -90,6 +95,8 @@ impl fmt::Display for PasskeyError {
             Self::UnexpectedCoseKeyParameter => "unexpected COSE key parameter",
             Self::InvalidPublicKeyLength => "public key length does not agree with the algorithm",
             Self::MalformedAttestationObject => "malformed attestation object",
+            Self::NoVerifierForAlgorithm => "no verifier for the algorithm",
+            Self::InvalidSignature => "invalid assertion signature",
         };
         f.write_str(text)
     }

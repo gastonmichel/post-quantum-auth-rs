@@ -1771,6 +1771,7 @@ version = "0.0.0"
 dependencies = [
  "pqauth-codec",
  "pqauth-crypto",
+ "pqauth-testkit",
  "serde",
  "serde_json",
 ]

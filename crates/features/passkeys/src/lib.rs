@@ -12,6 +12,7 @@
     )
 )]
 
+pub mod assertion;
 pub mod attestation_object;
 pub mod authenticator_data;
 pub mod client_data;
