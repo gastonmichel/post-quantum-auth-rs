@@ -789,3 +789,28 @@ fn plt_2_ses_5_a_used_or_expired_step_up_link_in_a_different_session_records_no_
     finish(&world, &mut late, &expired);
     assert_eq!(failures(&sink), []);
 }
+
+#[test]
+fn plt_2_ses_5_an_error_of_the_clock_keeps_the_reply_wrong_browser_and_records_no_event() {
+    let (sink, steps) = (MemoryEventSink::default(), Steps::default());
+    let (events, hooks) = (sink.clone(), steps.clone());
+    let world = World::with_store(
+        |config| config,
+        |builder| builder.event_sink(events),
+        |ports| Hooked {
+            inner: ports.store.clone(),
+            steps: hooks,
+        },
+    );
+    let (user, mut browser) = signed_in(&world);
+    let token = link(&world, &mut browser);
+    let mut other = old_session(&world, user, 8);
+    // After the read of the link, the time of the clock is after the last valid timestamp.
+    let clock = world.ports.clock.clone();
+    after_find(&steps, move || {
+        clock.advance(Duration::from_hours(10_000 * 366 * 24));
+    });
+    let response = finish(&world, &mut other, &token);
+    assert_eq!(problem(&response), code(403, "wrong_browser"));
+    assert_eq!(failures(&sink), []);
+}

@@ -178,7 +178,8 @@ pub async fn complete_email_step_up(
     let (challenge, asked) = store.find_step_up(&digest).await?.ok_or_else(invalid)?;
     if asked != resolved.session.id {
         // PLT-2: the correct link of an open challenge in a different session is a wrong answer.
-        if check_open(&challenge, now(cx.auth())?).is_ok() {
+        // An error of the clock records no event and does not change the reply.
+        if now(cx.auth()).is_ok_and(|at| check_open(&challenge, at).is_ok()) {
             record(cx, failed(&challenge, AuthMethod::EmailLink)).await;
         }
         return Err(AuthError::new(ErrorCode::WrongBrowser));
