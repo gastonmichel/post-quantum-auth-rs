@@ -36,3 +36,24 @@ fn pky_9_the_openapi_document_has_the_routes_of_the_passkeys() {
         assert!(text.contains(name), "{name}");
     }
 }
+
+#[test]
+fn pky_10_oac_5_the_delete_route_documents_the_error_last_sign_in_method() {
+    let world = World::new();
+    let ada = world.client(1);
+    let answer = ada.send(
+        &world,
+        http::Method::GET,
+        "/v1/openapi.json",
+        &serde_json::json!({}),
+    );
+    assert_eq!(answer.status, 200);
+    let delete = &answer.body["paths"]["/v1/passkeys/{id}"]["delete"]["responses"];
+    let codes = &delete["409"]["content"]["application/problem+json"]["schema"]["allOf"][1];
+    let codes = &codes["properties"]["code"]["enum"];
+    assert_eq!(
+        codes,
+        &serde_json::json!(["last_sign_in_method"]),
+        "{delete}"
+    );
+}

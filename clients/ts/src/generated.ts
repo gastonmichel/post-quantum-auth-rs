@@ -3037,7 +3037,7 @@ export type PasskeysDeleteInput = {
 
 export type PasskeysDeleteOutput = undefined;
 
-export type PasskeysDeleteCode = "internal" | "malformed_request" | "not_found" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "reauthentication_required" | "unauthenticated" | "unavailable" | "validation_failed";
+export type PasskeysDeleteCode = "internal" | "last_sign_in_method" | "malformed_request" | "not_found" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "reauthentication_required" | "unauthenticated" | "unavailable" | "validation_failed";
 
 const passkeysDelete: Operation<PasskeysDeleteCode> = {
   id: "passkeys.delete",
@@ -3046,7 +3046,7 @@ const passkeysDelete: Operation<PasskeysDeleteCode> = {
   query: [],
   body: null,
   answer: "none",
-  codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  codes: ["internal", "last_sign_in_method", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
   issuesSession: false,
   changesSession: false,
 };

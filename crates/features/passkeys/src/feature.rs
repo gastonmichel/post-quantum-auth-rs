@@ -178,7 +178,11 @@ static ROUTES: [Route; 7] = [
         describe: || {
             OperationDoc::of::<DeletePasskey>(
                 "Deletes a passkey of the user.",
-                &[ErrorCode::MalformedRequest, ErrorCode::NotFound],
+                &[
+                    ErrorCode::MalformedRequest,
+                    ErrorCode::NotFound,
+                    ErrorCode::LastSignInMethod,
+                ],
             )
         },
     },

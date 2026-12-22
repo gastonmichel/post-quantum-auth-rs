@@ -19722,6 +19722,29 @@
             },
             "description": "The item does not exist."
           },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "last_sign_in_method"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The operation removes the last sign-in method."
+          },
           "429": {
             "$ref": "#/components/responses/rate_limited"
           },
