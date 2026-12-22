@@ -1768,6 +1768,12 @@ dependencies = [
 [[package]]
 name = "pqauth-passkeys"
 version = "0.0.0"
+dependencies = [
+ "pqauth-codec",
+ "pqauth-crypto",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "pqauth-passwordless"

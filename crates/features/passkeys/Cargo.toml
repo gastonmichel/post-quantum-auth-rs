@@ -8,6 +8,10 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+pqauth-codec.workspace = true
+pqauth-crypto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true
