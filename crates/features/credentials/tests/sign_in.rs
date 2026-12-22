@@ -13,7 +13,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use http::Response;
+use pqauth_core::ErrorCode;
 use pqauth_core::Runtime;
+use pqauth_core::hooks::{
+    HOOK_ERRORS, HookDecision, HookError, Hooks, Refusal, SignInCompleting, UserCreating,
+    UserCreatingChanges,
+};
 use pqauth_core::mail::OutboundEmail;
 use pqauth_core::ports::{Blocking, BlockingJob, BoxFuture, Clock, Entropy, Spawner, Timer};
 use pqauth_credentials::store::CredentialStore as _;
@@ -29,6 +34,57 @@ const GOOD: &str = "correct horse battery staple";
 
 fn body(email: &str, password: &str) -> String {
     serde_json::json!({"email": email, "password": password}).to_string()
+}
+
+/// Hooks that refuse each new user and each sign-in (ARC-8).
+struct Refuses;
+
+impl Hooks for Refuses {
+    fn user_creating<'a>(
+        &'a self,
+        _: &'a UserCreating,
+    ) -> BoxFuture<'a, Result<HookDecision<UserCreatingChanges>, HookError>> {
+        let refusal = Refusal::SignUpNotPermitted("No account for this domain.".into());
+        Box::pin(async move { Ok(HookDecision::Refuse(refusal)) })
+    }
+
+    fn sign_in_completing<'a>(
+        &'a self,
+        _: &'a SignInCompleting,
+    ) -> BoxFuture<'a, Result<HookDecision, HookError>> {
+        let refusal = Refusal::AccountDisabled("The application blocks the account.".into());
+        Box::pin(async move { Ok(HookDecision::Refuse(refusal)) })
+    }
+}
+
+/// `true` if the POST route `path` declares the code of a hook `code` (API-10).
+fn declares_hook_code(world: &World, path: &str, code: ErrorCode) -> bool {
+    let route = world
+        .auth
+        .routes()
+        .find(|route| route.path == path)
+        .unwrap();
+    (route.describe)().runs_hooks && HOOK_ERRORS.contains(&code)
+}
+
+#[test]
+fn arc_8_api_10_a_hook_that_refuses_a_sign_in_gives_its_problem_document_and_no_session() {
+    let world = World::with(|config| config, |builder| builder.hooks(Refuses));
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.known_browser(user, 1);
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_eq!(problem(&response), (403, String::from("account_disabled")));
+    assert_eq!(
+        json(&response)["detail"],
+        "The application blocks the account."
+    );
+    assert!(declares_hook_code(
+        &world,
+        SIGN_IN,
+        ErrorCode::AccountDisabled
+    ));
+    assert_eq!(world.ports.store.session_count(user), 0);
+    assert!(browser.cookie(SESSION).is_none());
 }
 
 #[test]

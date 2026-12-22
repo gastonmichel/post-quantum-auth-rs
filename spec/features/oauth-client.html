@@ -42,6 +42,7 @@
     <li><code>unavailable</code>: the provider gave an error or no correct answer.</li>
     <li><code>invalid_token</code>: the state, the code or the issuer is wrong.</li>
     <li><code>wrong_browser</code>: the flow cookie is missing or wrong.</li>
+    <li>The four codes of a hook refusal and <code>hook_unavailable</code> (<a href="../05-architecture.html#ARC-8">ARC-8</a>, recorded on 2026-12-22). The redirect does not contain the detail text. Thus <code>permission_denied</code> can also be a refusal of the application.</li>
   </ul>
   <p>The redirect goes to the error target of the flow only after the browser showed the flow cookie. Before that, it goes to the error page of the configuration. The server never shows a text of the provider. A refusal before the operation, for example <code>429</code>, is a problem response and not a redirect.</p>
   <p>If the definition of a provider has an issuer, an answer with no <code>iss</code> fails. When one browser starts two flows, only the newest flow can complete. A client with no cookies gets <code>handoff_required</code> (<a href="sessions.html#SES-12">SES-12</a>).</p>

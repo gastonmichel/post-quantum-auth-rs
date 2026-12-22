@@ -34,9 +34,12 @@ export async function api_11_a_result_has_only_the_codes_of_the_operation(): Pro
       result.code satisfies
         | "email_not_verified"
         | "handoff_required"
+        | "hook_unavailable"
         | "internal"
         | "malformed_request"
         | "origin_not_allowed"
+        | "permission_denied"
+        | "sign_up_not_permitted"
         | "unavailable"
         | "validation_failed";
       return result.problem.title;

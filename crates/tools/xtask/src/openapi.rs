@@ -94,6 +94,90 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
     use super::*;
+    use pqauth_core::route::Route;
+
+    /// The operations that run a hook (ARC-8) and answer with a problem document.
+    ///
+    /// `oauth_client.callback` and `oauth_client.form_callback` also run hooks, but each
+    /// answer of a callback is a redirect (OAC-1). Thus they are not in this list.
+    const HOOK_OPERATIONS: [&str; 9] = [
+        "kernel.verify_challenge",
+        "credentials.sign_in",
+        "credentials.verify_email",
+        "passwordless.complete_email_sign_in",
+        "passwordless.exchange_handoff",
+        "two_factor.confirm_enrollment",
+        "admin.create_user",
+        "admin.delete_user",
+        "admin.purge_user",
+    ];
+
+    /// Gives the codes of the response with the status `status` of the operation `id` in
+    /// `document`. The list is empty if the operation has no such response.
+    fn response_codes(document: &serde_json::Value, id: &str, status: u16) -> Vec<String> {
+        let operation = document["paths"]
+            .as_object()
+            .unwrap()
+            .values()
+            .flat_map(|path| path.as_object().unwrap().values())
+            .find(|operation| operation["operationId"] == id)
+            .unwrap();
+        let response = &operation["responses"][status.to_string()];
+        let response = match response["$ref"].as_str() {
+            Some(reference) => {
+                let name = reference.rsplit('/').next().unwrap();
+                &document["components"]["responses"][name]
+            }
+            None => response,
+        };
+        let schema = &response["content"]["application/problem+json"]["schema"];
+        let parts = schema["allOf"].as_array().into_iter().flatten();
+        parts
+            .filter_map(|part| part["properties"]["code"]["enum"].as_array())
+            .flatten()
+            .map(|code| code.as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn api_10_arc_8_each_route_that_runs_a_hook_declares_the_codes_of_a_refusal() {
+        let auth = auth().unwrap();
+        let kernel: Vec<&Route> = auth.kernel_routes().collect();
+        let mut marked: Vec<&str> = kernel
+            .into_iter()
+            .chain(auth.routes())
+            .filter(|route| (route.describe)().runs_hooks)
+            .map(|route| route.operation.as_str())
+            .collect();
+        marked.sort_unstable();
+        let mut expected = HOOK_OPERATIONS;
+        expected.sort_unstable();
+        assert_eq!(marked, expected);
+        let document: serde_json::Value = serde_json::from_str(&generate().unwrap()).unwrap();
+        // The statuses are fixed numbers. Thus an incorrect map of a code to a status fails.
+        let expected = [
+            (422, "validation_failed"),
+            (403, "permission_denied"),
+            (403, "sign_up_not_permitted"),
+            (403, "account_disabled"),
+            (503, "hook_unavailable"),
+        ];
+        let mut checked: Vec<&str> = expected.iter().map(|(_, code)| *code).collect();
+        let mut hook_errors: Vec<&str> = pqauth_core::hooks::HOOK_ERRORS
+            .iter()
+            .map(|code| code.as_str())
+            .collect();
+        checked.sort_unstable();
+        hook_errors.sort_unstable();
+        assert_eq!(checked, hook_errors);
+        for id in HOOK_OPERATIONS {
+            for (status, code) in expected {
+                let codes = response_codes(&document, id, status);
+                let count = codes.iter().filter(|listed| *listed == code).count();
+                assert_eq!(count, 1, "{id} {status} {codes:?}");
+            }
+        }
+    }
 
     #[test]
     fn api_9_the_capabilities_document_has_the_settings_of_each_feature() {

@@ -87,6 +87,7 @@ static ROUTES: [Route; 12] = [
                     ErrorCode::Unavailable,
                 ],
             )
+            .runs_hooks()
         },
     },
     Route {
@@ -125,6 +126,7 @@ static ROUTES: [Route; 12] = [
                     ErrorCode::Unavailable,
                 ],
             )
+            .runs_hooks()
             .issues_session()
         },
     },
