@@ -732,3 +732,40 @@ fn crd_6_crd_2_a_rehash_by_a_concurrent_sign_in_keeps_the_session() {
     assert_eq!(response.status(), 200, "{}", world::text(&response));
     assert_eq!(world.ports.store.session_count(user), 1);
 }
+
+#[test]
+fn crd_6_plt_2_a_sign_in_that_a_change_refuses_records_a_failed_sign_in() {
+    use pqauth_core::events::{EventKind, Outcome};
+    use pqauth_core::session::AuthMethod;
+    let hook = ChangeInHook::default();
+    let sink = pqauth_testkit::MemoryEventSink::new();
+    let world = World::with(|config| config, {
+        let hook = hook.clone();
+        let sink = sink.clone();
+        move |builder| builder.hooks(hook).event_sink(sink)
+    });
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.known_browser(user, 1);
+    *hook.0.lock().unwrap() = Some((world.ports.store.clone(), user));
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    // PLT-2: the last sign_in event of the request is a failure of the password method.
+    let sign_ins: Vec<_> = sink
+        .events()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::SignIn)
+        .map(|event| (event.outcome, event.subject, event.method))
+        .collect();
+    assert_eq!(
+        sign_ins.last(),
+        Some(&(
+            Outcome::Failure,
+            Some(user.into()),
+            Some(AuthMethod::Password)
+        )),
+        "{sign_ins:?}"
+    );
+}

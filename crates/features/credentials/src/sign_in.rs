@@ -2,10 +2,12 @@
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::contracts::Authenticated;
+use pqauth_core::events::{Event, EventKind, Outcome, record};
 use pqauth_core::limits;
 use pqauth_core::mail::{OutboundEmail, VerifyEmail};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::route::RateClass;
+use pqauth_core::session::AuthMethod;
 use pqauth_core::sign_in::{SignInOutput, complete_sign_in, sign_in_reply, undo_sign_in};
 use pqauth_core::user::User;
 use pqauth_core::users::parse_email;
@@ -137,6 +139,11 @@ pub async fn sign_in(
             };
             if !correct {
                 let undone = undo_sign_in(cx, user.id, &outcome, now(cx.auth())?).await;
+                // PLT-2: the kernel recorded a successful sign-in. This event shows the refusal.
+                let failed = Event::new(EventKind::SignIn, Outcome::Failure)
+                    .subject(user.id)
+                    .method(AuthMethod::Password);
+                record(cx, failed).await;
                 return match undone {
                     Err(error) if error.code() != ErrorCode::ChallengeConsumed => Err(error),
                     _ => Err(AuthError::new(ErrorCode::InvalidCredentials)),
