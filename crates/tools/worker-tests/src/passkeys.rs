@@ -60,6 +60,7 @@ cases! { qa_3_d1_runs_each_case_of_the_passkeys_suite, PASSKEYS_CASES;
     pky_10_concurrent_deletions_of_the_last_two_ml_dsa_passkeys_keep_one,
     pky_11_revoke_deletes_the_new_passkeys_and_the_sessions_and_ends_the_open_challenges,
     sto_19_revoke_changes_nothing_for_a_deleted_user,
+    pky_10_a_use_that_keeps_the_counter_writes_the_time_and_the_flag,
 }
 
 fn passkey_id(n: u8) -> Check<PasskeyId> {

@@ -190,6 +190,38 @@ impl PasskeyStore for PgStore {
         })
     }
 
+    fn record_passkey_use_keeping_counter(
+        &self,
+        id: PasskeyId,
+        backed_up: bool,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            // One batch: the lock of the user, then the write with no change of the counter
+            // (PKY-10, STO-3, STO-19).
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            let user =
+                sqlx::query_file_scalar!("sql/passkeys/passkey_use_user_lock.sql", uuid(id)?)
+                    .fetch_optional(&mut *transaction)
+                    .await
+                    .map_err(|e| store_error(&e))?;
+            if user.is_none() {
+                return Ok(false);
+            }
+            let result = sqlx::query_file!(
+                "sql/passkeys/passkey_use_record_keep_counter.sql",
+                backed_up,
+                time(now)?,
+                uuid(id)?,
+            )
+            .execute(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(result.rows_affected() == 1)
+        })
+    }
+
     fn find_registration_challenge<'a>(
         &'a self,
         secret: &'a TokenDigest,

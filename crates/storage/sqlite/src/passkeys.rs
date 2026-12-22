@@ -285,6 +285,30 @@ pub async fn record_passkey_use(
     list.run(store, |_| Ok(PasskeyUse::Accepted)).await
 }
 
+pub async fn record_passkey_use_keeping_counter(
+    store: &impl ListStore,
+    passkey: PasskeyId,
+    backed_up: bool,
+    now: Timestamp,
+) -> Result<bool, StoreError> {
+    // Find the passkey, then write the use with no change of the counter (PKY-10, STO-19).
+    let mut list = List::default();
+    list.must_exist(
+        statement!("sql/passkeys/passkey_use_find.sql" => exists, text(passkey)),
+        Ok(false),
+    );
+    list.write_one(
+        statement!(
+            "sql/passkeys/passkey_use_record_keep_counter.sql",
+            i64::from(backed_up),
+            now.unix_micros(),
+            text(passkey),
+        ),
+        Ok(false),
+    );
+    list.run(store, |_| Ok(true)).await
+}
+
 pub async fn find_registration_challenge(
     store: &impl ListStore,
     secret: &TokenDigest,
@@ -469,6 +493,17 @@ macro_rules! passkey_store {
                 ) -> BoxFuture<'_, Result<PasskeyUse, StoreError>> {
                     Box::pin(lists::record_passkey_use(
                         self, id, sign_count, backed_up, now,
+                    ))
+                }
+
+                fn record_passkey_use_keeping_counter(
+                    &self,
+                    id: PasskeyId,
+                    backed_up: bool,
+                    now: Timestamp,
+                ) -> BoxFuture<'_, Result<bool, StoreError>> {
+                    Box::pin(lists::record_passkey_use_keeping_counter(
+                        self, id, backed_up, now,
                     ))
                 }
 

@@ -576,4 +576,5 @@ pqauth_testkit::passkeys_conformance! { harness;
     #[test] fn pky_10_concurrent_deletions_of_the_last_two_ml_dsa_passkeys_keep_one;
     #[test] fn pky_11_revoke_deletes_the_new_passkeys_and_the_sessions_and_ends_the_open_challenges;
     #[test] fn sto_19_revoke_changes_nothing_for_a_deleted_user;
+    #[test] fn pky_10_a_use_that_keeps_the_counter_writes_the_time_and_the_flag;
 }

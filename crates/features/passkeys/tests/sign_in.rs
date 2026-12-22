@@ -346,6 +346,71 @@ fn pky_10_with_the_setting_a_counter_that_goes_backward_signs_in_and_keeps_the_c
     assert_eq!(world.stored(user)[0].sign_count, 5);
 }
 
+/// The flags UP, UV, BE and BS: the passkey is backed up now.
+const BACKED_UP: u8 = UP_UV_BE | 0x10;
+
+#[test]
+fn pky_10_with_the_setting_a_backward_counter_records_the_time_and_the_backed_up_flag() {
+    let world = World::with(|config| config.permit_backward_counter = true);
+    let mut authenticator = Authenticator::new(1);
+    authenticator.count = 5;
+    let user = registered(&world, &authenticator);
+    world.advance(60);
+    authenticator.flags = BACKED_UP;
+    let reply = world.passkey_sign_in(&authenticator, user);
+    assert_eq!(reply.answer.status, 200, "{:?}", reply.answer.body);
+    let stored = &world.stored(user)[0];
+    assert_eq!(stored.sign_count, 5);
+    assert_eq!(stored.last_used_at, Some(world.now()));
+    assert!(stored.backed_up);
+}
+
+/// A use at the same time with the same counter wins the record. With the setting, the sign-in
+/// continues, and it still records its time and its backed-up flag (PKY-4).
+#[test]
+fn pky_10_with_the_setting_a_use_at_the_same_time_still_records_the_time_and_the_flag() {
+    let world = World::with(|config| config.permit_backward_counter = true);
+    let mut authenticator = Authenticator::new(1);
+    authenticator.count = 5;
+    let user = registered(&world, &authenticator);
+    world.advance(60);
+    let id = world.stored(user)[0].id;
+    let (store, at) = (world.ports.store.clone(), world.now());
+    world.hooks.before_use(move || {
+        let used = now_or_never(store.record_passkey_use(id, 6, false, at));
+        assert_eq!(
+            used.unwrap(),
+            Ok(pqauth_passkeys::store::PasskeyUse::Accepted)
+        );
+    });
+    authenticator.count = 6;
+    authenticator.flags = BACKED_UP;
+    let reply = world.passkey_sign_in(&authenticator, user);
+    assert_eq!(reply.answer.status, 200, "{:?}", reply.answer.body);
+    let stored = &world.stored(user)[0];
+    assert_eq!(stored.sign_count, 6);
+    assert_eq!(stored.last_used_at, Some(at));
+    assert!(stored.backed_up);
+}
+
+#[test]
+fn pky_10_with_the_setting_a_backward_counter_of_a_deleted_passkey_gives_no_session() {
+    let world = World::with(|config| config.permit_backward_counter = true);
+    let mut authenticator = Authenticator::new(1);
+    authenticator.count = 5;
+    let user = registered(&world, &authenticator);
+    let before = sessions(&world, user);
+    let id = world.stored(user)[0].id;
+    let store = world.ports.store.clone();
+    world.hooks.before_use(move || {
+        let deleted = now_or_never(store.delete_passkey(user, id)).unwrap();
+        assert_eq!(deleted, Ok(true));
+    });
+    let reply = world.passkey_sign_in(&authenticator, user);
+    assert_eq!(reply.answer.code(), INVALID_CREDENTIALS);
+    assert_eq!(sessions(&world, user), before);
+}
+
 #[test]
 fn pky_10_a_passkey_deleted_before_the_session_write_gives_no_session() {
     let world = World::new();

@@ -190,7 +190,7 @@
     <li>The server does all the checks and verifies the signature. Then it claims the challenge, and then it records the use of the passkey.</li>
     <li>An unknown credential, a different user handle, a wrong signature and a deleted user all give <code>invalid_credentials</code>. The response does not tell which check failed.</li>
     <li>A challenge that is unknown, used or expired gives <code>invalid_token</code>. A missing or different cookie gives <code>wrong_browser</code>, and the challenge stays open.</li>
-    <li>A counter that goes backward emits the event <code>passkey_clone_suspected</code> with the user as the subject. By default, the sign-in then fails with <code>invalid_credentials</code>. If the application permits it, the sign-in continues, and the stored counter does not change.</li>
+    <li>A counter that goes backward emits the event <code>passkey_clone_suspected</code> with the user as the subject. By default, the sign-in then fails with <code>invalid_credentials</code>. If the application permits it, the sign-in continues, and the stored counter does not change. The server still records the time of the use and the backed-up flag.</li>
   </ul>
   <p><strong>The session:</strong></p>
   <ul>

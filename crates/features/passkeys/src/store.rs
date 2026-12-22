@@ -269,6 +269,19 @@ pub trait PasskeyStore: MaybeSend + MaybeSync {
         now: Timestamp,
     ) -> BoxFuture<'_, Result<PasskeyUse, StoreError>>;
 
+    /// Records a use of the passkey `id` at `now` with the backed-up flag `backed_up`, and keeps
+    /// the stored signature counter (PKY-4, PKY-10). One batch (STO-3).
+    ///
+    /// The sign-in calls it when the application permits a counter that goes backward. The user
+    /// sees the time of the use and the flag in the list of the passkeys. Gives `false`, and
+    /// writes nothing, for a passkey that does not exist and for a deleted user (STO-19).
+    fn record_passkey_use_keeping_counter(
+        &self,
+        id: PasskeyId,
+        backed_up: bool,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
+
     /// Finds the challenge with the secret digest `digest` and the purpose
     /// `passkey_registration`, for a user that is not deleted (PKY-9, STO-19). One statement.
     ///

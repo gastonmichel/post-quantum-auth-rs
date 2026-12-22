@@ -55,6 +55,7 @@ pub const PASSKEYS_CASES: &[&str] = &[
     "pky_10_concurrent_deletions_of_the_last_two_ml_dsa_passkeys_keep_one",
     "pky_11_revoke_deletes_the_new_passkeys_and_the_sessions_and_ends_the_open_challenges",
     "sto_19_revoke_changes_nothing_for_a_deleted_user",
+    "pky_10_a_use_that_keeps_the_counter_writes_the_time_and_the_flag",
 ];
 
 fn passkey_id(n: u8) -> PasskeyId {
@@ -1152,4 +1153,31 @@ where
         rows: 1,
     };
     assert!(plan.contains(&passkeys), "{plan:?}");
+}
+
+/// PKY-4, PKY-10: a use that keeps the counter writes the time and the backed-up flag, and the
+/// counter stays. An unknown passkey and a passkey of a deleted user give `false`.
+pub async fn pky_10_a_use_that_keeps_the_counter_writes_the_time_and_the_flag<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let written = passkey(1, ada.id);
+    given_passkey(store, &written).await;
+    let used = store.record_passkey_use_keeping_counter(written.id, true, at(200));
+    assert_eq!(used.await, Ok(true));
+    let found = store.find_passkey(&written.credential_id).await.unwrap();
+    let expected = StoredPasskey {
+        backed_up: true,
+        last_used_at: Some(at(200)),
+        ..written.clone()
+    };
+    assert_eq!(found, Some(expected));
+    let unknown = store.record_passkey_use_keeping_counter(passkey_id(9), true, at(201));
+    assert_eq!(unknown.await, Ok(false));
+    case.mark_user_deleted(ada.id, at(202)).await;
+    let deleted = store.record_passkey_use_keeping_counter(written.id, false, at(203));
+    assert_eq!(deleted.await, Ok(false));
 }

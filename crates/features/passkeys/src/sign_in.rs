@@ -154,7 +154,11 @@ impl PasskeysFeature {
             return Err(invalid_token());
         }
         // With the setting, a counter that goes backward does not change the stored counter.
-        if !backward {
+        // The time of the use and the backed-up flag change.
+        if backward {
+            self.record_use_keeping_counter(cx, &passkey, &flags, claimed_at)
+                .await?;
+        } else {
             self.record_use(cx, &passkey, &flags, claimed_at).await?;
         }
 
@@ -237,12 +241,33 @@ impl PasskeysFeature {
             PasskeyUse::PossibleClone => {
                 record_event(cx, EventKind::PasskeyCloneSuspected, passkey).await;
                 if self.config.permit_backward_counter {
-                    return Ok(());
+                    return self
+                        .record_use_keeping_counter(cx, passkey, flags, at)
+                        .await;
                 }
                 Err(failed(cx, Some(passkey.user_id)).await)
             }
             _ => Err(failed(cx, Some(passkey.user_id)).await),
         }
+    }
+
+    /// Records the time of the use and the backed-up flag of `passkey`, and keeps the stored
+    /// counter (PKY-10). A passkey that is gone fails the sign-in.
+    async fn record_use_keeping_counter(
+        &self,
+        cx: &Cx<'_>,
+        passkey: &StoredPasskey,
+        flags: &AuthenticatorData,
+        at: Timestamp,
+    ) -> Result<(), AuthError> {
+        let used = self
+            .store
+            .record_passkey_use_keeping_counter(passkey.id, flags.backed_up(), at)
+            .await?;
+        if used {
+            return Ok(());
+        }
+        Err(failed(cx, Some(passkey.user_id)).await)
     }
 }
 

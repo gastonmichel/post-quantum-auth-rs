@@ -166,6 +166,21 @@ impl PasskeyStore for MemoryStore {
         ready(Ok(PasskeyUse::Accepted))
     }
 
+    fn record_passkey_use_keeping_counter(
+        &self,
+        id: PasskeyId,
+        backed_up: bool,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let Some(row) = state.live_passkey(id) else {
+            return ready(Ok(false));
+        };
+        row.backed_up = backed_up;
+        row.last_used_at = Some(now);
+        ready(Ok(true))
+    }
+
     fn find_registration_challenge<'a>(
         &'a self,
         digest: &'a TokenDigest,
