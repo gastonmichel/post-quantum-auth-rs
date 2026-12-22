@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks a passkey (PKY-4). The batch of record_passkey_use runs it after\n-- passkey_use_user_lock.sql, which locks the principal of the user. Thus two uses of one\n-- passkey run one after the other.\n-- Parameters: $1 the passkey.\nSELECT 1 AS \"passkey!\"\nFROM pqauth_passkeys\nWHERE id = $1\nFOR NO KEY UPDATE\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "passkey!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "834f7253431c8f4a5f8a4efa05048f6d50304caef4d0ce09bb7c2c0a85d97a9b"
+}

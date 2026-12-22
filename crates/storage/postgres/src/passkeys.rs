@@ -207,8 +207,17 @@ impl PasskeyStore for PgStore {
         now: Timestamp,
     ) -> BoxFuture<'_, Result<PasskeyUse, StoreError>> {
         Box::pin(async move {
-            // One batch: the lock of the passkey, then the conditional write (PKY-4, STO-3).
+            // One batch: the lock of the user, the lock of the passkey, then the conditional
+            // write (PKY-4, STO-3, STO-19).
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            let user =
+                sqlx::query_file_scalar!("sql/passkeys/passkey_use_user_lock.sql", uuid(id)?)
+                    .fetch_optional(&mut *transaction)
+                    .await
+                    .map_err(|e| store_error(&e))?;
+            if user.is_none() {
+                return Ok(PasskeyUse::NotFound);
+            }
             let locked = sqlx::query_file_scalar!("sql/passkeys/passkey_use_lock.sql", uuid(id)?)
                 .fetch_optional(&mut *transaction)
                 .await

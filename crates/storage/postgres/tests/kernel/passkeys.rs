@@ -19,6 +19,9 @@ use crate::support::{
 
 const CREATE_PASSKEY: &str = include_str!("../../sql/passkeys/passkey_create.sql");
 const LOCK_USER: &str = include_str!("../../sql/passkeys/user_lock.sql");
+const MARK_DELETED: &str = include_str!("../sql/user_mark_deleted.sql");
+const LOCK_PASSKEY: &str = include_str!("../sql/passkey_row_lock.sql");
+const LOCK_WAITS: &str = include_str!("../sql/lock_waits.sql");
 
 fn at(seconds: i64) -> Timestamp {
     Timestamp::from_unix_micros(1_796_460_191_000_000 + seconds * 1_000_000).unwrap()
@@ -165,6 +168,93 @@ fn pky_4_one_of_two_uses_with_one_counter_at_the_same_time_is_accepted() {
         assert_eq!(found, expected);
         let found = store.find_passkey(&written.credential_id).await.unwrap();
         assert_eq!(found.map(|found| found.sign_count), Some(8));
+    });
+}
+
+/// Waits until `count` connections wait for a lock, or until `task` ends. Gives `true` if the
+/// task ended.
+async fn wait_for_locks<T>(
+    pool: &sqlx::PgPool,
+    count: i64,
+    task: &tokio::task::JoinHandle<T>,
+) -> bool {
+    loop {
+        if task.is_finished() {
+            return true;
+        }
+        let waits: i64 = sqlx::query_scalar(LOCK_WAITS)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        if waits >= count {
+            return false;
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+/// Gives the signature counter of `passkey` after a restore of its user.
+async fn counter_after_restore(store: &PgStore, user: UserId, passkey: &StoredPasskey) -> u32 {
+    assert_eq!(store.restore_user(user).await, Ok(true));
+    let found = store.find_passkey(&passkey.credential_id).await.unwrap();
+    found.unwrap().sign_count
+}
+
+/// A deletion that started before the batch of the use locks the principal. The batch waits for
+/// the deletion, and the deleted user keeps an unchanged passkey (STO-19).
+#[test]
+fn sto_19_a_use_that_waits_for_the_deletion_of_the_user_changes_nothing() {
+    let database = TestDatabase::migrated("sto_19_use_after_delete");
+    run(async {
+        let (store, pool, user) = given_store(&database).await;
+        let written = passkey(1, user);
+        let created = store.create_passkey(&written, DEFAULT_MAX_PASSKEYS).await;
+        assert_eq!(created, Ok(PasskeyCreated::Created));
+        // The deletion marked the principal, and it did not commit.
+        let mut deletion = pool.begin().await.unwrap();
+        let mark = sqlx::query(MARK_DELETED).bind(uuid(user)).bind(time(at(1)));
+        mark.execute(&mut *deletion).await.unwrap();
+        let other = store.clone();
+        let id = written.id;
+        let batch = tokio::spawn(async move { other.record_passkey_use(id, 8, true, at(2)).await });
+        commit_when_a_connection_waits(&pool, deletion, &batch).await;
+        assert_eq!(batch.await.unwrap(), Ok(PasskeyUse::NotFound));
+        assert_eq!(counter_after_restore(&store, user, &written).await, 7);
+    });
+}
+
+/// The batch of the use locks the principal, and then it waits for the passkey row. A deletion
+/// that starts at this point waits for the batch. Thus the use comes before the deletion, and it
+/// is correct to accept it (STO-19).
+#[test]
+fn sto_19_a_deletion_that_starts_during_a_use_waits_for_the_use() {
+    let database = TestDatabase::migrated("sto_19_delete_during_use");
+    run(async {
+        let (store, pool, user) = given_store(&database).await;
+        let written = passkey(1, user);
+        let created = store.create_passkey(&written, DEFAULT_MAX_PASSKEYS).await;
+        assert_eq!(created, Ok(PasskeyCreated::Created));
+        let mut lock = pool.begin().await.unwrap();
+        let row = sqlx::query(LOCK_PASSKEY).bind(uuid(written.id));
+        row.execute(&mut *lock).await.unwrap();
+        let other = store.clone();
+        let id = written.id;
+        let batch = tokio::spawn(async move { other.record_passkey_use(id, 8, true, at(2)).await });
+        assert!(!wait_for_locks(&pool, 1, &batch).await);
+        let other = store.clone();
+        let deleted = tokio::spawn(async move { other.delete_user(user, at(1)).await });
+        let deleted_first = wait_for_locks(&pool, 2, &deleted).await;
+        lock.commit().await.unwrap();
+        let result = batch.await.unwrap();
+        assert_eq!(deleted.await.unwrap(), Ok(true));
+        let counter = counter_after_restore(&store, user, &written).await;
+        // A use after the deletion must change nothing.
+        assert!(
+            !deleted_first,
+            "the deletion did not wait: {result:?}, counter {counter}"
+        );
+        assert_eq!(result, Ok(PasskeyUse::Accepted));
+        assert_eq!(counter, 8);
     });
 }
 
