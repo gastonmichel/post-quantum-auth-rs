@@ -1718,3 +1718,39 @@ fn sto_3_ses_11_tfa_4_a_removal_of_factors_with_a_corrupt_mark_deletes_the_facto
         });
     }
 }
+
+impl World {
+    /// Writes the mark `mark` on the challenge `id` with no CHECK constraint.
+    async fn write_mark_of(&self, id: ChallengeId, mark: i64) {
+        let mut values = sqlx::sqlite::SqliteArguments::default();
+        sqlx::Arguments::add(&mut values, mark).unwrap();
+        sqlx::Arguments::add(&mut values, id.to_string()).unwrap();
+        assert!(self.write_mark(values).await);
+    }
+}
+
+/// SES-11: a different program wrote the mark 2 after a completed sign-in. The link "this was not
+/// me" does the full deny, as for the mark 1.
+#[test]
+fn ses_11_sto_3_a_deny_of_a_challenge_with_a_corrupt_mark_does_the_full_deny() {
+    given(|world| async move {
+        let (id, token) = world.confirmed_sign_in().await;
+        let anonymous = Cx::resolve(&world.auth, Caller::default()).await.unwrap();
+        let devices = world.store.list_devices(world.user.id, world.at(1)).await;
+        assert!(!devices.unwrap().is_empty());
+        assert!(world.sessions().await > 0);
+        world.write_mark_of(id, 2).await;
+        let sent = world.messages().await.len();
+
+        let denied = deny_sign_in(&anonymous, id, &DenySignInInput { token }).await;
+        denied.unwrap();
+        let messages = world.messages().await;
+        let messages = messages[sent..].iter().map(OutboundEmail::type_name);
+        assert_eq!(messages.collect::<Vec<_>>(), ["ForcedPasswordReset"]);
+        assert!(world.grant_is_revoked().await);
+        assert_eq!(world.sessions().await, 0);
+        let devices = world.store.list_devices(world.user.id, world.at(1)).await;
+        assert!(devices.unwrap().is_empty());
+        assert!(world.audit().contains(&EventKind::SignInDenied));
+    });
+}
