@@ -669,3 +669,66 @@ fn crd_6_ses_11_a_failed_read_after_a_change_keeps_no_session() {
     assert_ne!(response.status(), 200, "{}", world::text(&response));
     assert_eq!(world.ports.store.session_count(user), 0);
 }
+
+/// The Argon2id parameters of the rehash tests: stronger than [`world::SMALL`].
+const STRONGER: Argon2Params = Argon2Params {
+    memory_kib: 16,
+    iterations: 1,
+    lanes: 1,
+};
+
+/// Writes a new hash of [`GOOD`] for `user` with the conditional rehash, as a concurrent
+/// correct sign-in does (CRY-9, CRD-2).
+fn rehash_in_store(store: &pqauth_testkit::MemoryStore, user: pqauth_types::UserId) {
+    let old = now_or_never(store.find_password(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let hash = password::hash(
+        &STRONGER,
+        &Secret::new(String::from(GOOD)),
+        None,
+        &pqauth_testkit::FakeEntropy::with_seed(78),
+    )
+    .unwrap();
+    let new = pqauth_credentials::store::StoredPassword {
+        hash,
+        pepper_version: None,
+        reset_required_at: None,
+        updated_at: old.updated_at,
+    };
+    assert!(
+        now_or_never(store.rehash_password(user, &old.hash, &new))
+            .unwrap()
+            .unwrap()
+    );
+}
+
+#[test]
+fn crd_6_crd_2_a_rehash_by_a_concurrent_sign_in_keeps_the_session() {
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let world = World::with_config_and_store(
+        |mut config| {
+            config.argon2 = STRONGER;
+            config
+        },
+        {
+            let done = Arc::clone(&done);
+            move |memory| {
+                // Sign-in A rehashes the weak hash after sign-in B read it, one time. Thus
+                // the conditional rehash of B changes no row.
+                world::Hooked::new(memory, move |store, user| {
+                    if !done.swap(true, Ordering::SeqCst) {
+                        rehash_in_store(store, user);
+                    }
+                })
+            }
+        },
+    );
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.known_browser(user, 1);
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert!(done.load(Ordering::SeqCst));
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    assert_eq!(world.ports.store.session_count(user), 1);
+}

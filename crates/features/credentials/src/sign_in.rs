@@ -125,7 +125,17 @@ pub async fn sign_in(
                     return Err(error.into());
                 }
             };
-            if current.is_none_or(|row| row.hash != verified) {
+            // CRY-9: a concurrent correct sign-in can rehash the row. Thus the feature
+            // verifies the password again against a different hash.
+            let correct = match current {
+                Some(row) if row.hash == verified => true,
+                Some(row) => matches!(
+                    verify_password(cx.auth(), config.argon2, &row.hash, &password).await,
+                    Verdict::Match { .. }
+                ),
+                None => false,
+            };
+            if !correct {
                 let undone = undo_sign_in(cx, user.id, &outcome, now(cx.auth())?).await;
                 return match undone {
                     Err(error) if error.code() != ErrorCode::ChallengeConsumed => Err(error),

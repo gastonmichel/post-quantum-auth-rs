@@ -142,6 +142,34 @@ impl World {
         }
     }
 
+    /// A world in which `configure` changes the configuration and `wrap` makes the store of
+    /// the feature from the memory store of the ports.
+    pub fn with_config_and_store<S: pqauth_credentials::store::CredentialStore + 'static>(
+        configure: impl FnOnce(CredentialsConfig) -> CredentialsConfig,
+        wrap: impl FnOnce(pqauth_testkit::MemoryStore) -> S,
+    ) -> Self {
+        let ports = TestPorts::new();
+        let mut config = CredentialsConfig::default();
+        config.argon2 = SMALL;
+        let feature = Credentials::new(configure(config), wrap(ports.store.clone()));
+        let auth = pqauth_testkit::builder(&ports)
+            .unwrap()
+            .no_breach_check()
+            .feature(feature)
+            .build()
+            .unwrap();
+        let service = AuthService::builder(auth.clone())
+            .client_address(ClientAddressSource::Socket)
+            .bearer_transport(TrustedOrigins::default())
+            .build()
+            .unwrap();
+        Self {
+            ports,
+            auth,
+            service,
+        }
+    }
+
     /// Sends `request` from the peer address [`CLIENT`].
     pub fn send(&self, mut request: Request<Buffered>) -> Response<Buffered> {
         request
