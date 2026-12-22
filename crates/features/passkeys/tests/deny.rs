@@ -252,7 +252,7 @@ fn pky_10_pky_11_a_session_written_after_the_batch_of_a_deny_does_not_stay() {
     assert_eq!(reply.answer.code(), (401, "invalid_credentials"));
     let user = pqauth_testkit::fixtures::user_id(1);
     assert_eq!(world.ports.store.session_count(user), 0);
-    assert!(world.stored(user).is_empty());
+    assert_eq!(world.stored(user), []);
     assert_eq!(open_challenges(&world), []);
 }
 

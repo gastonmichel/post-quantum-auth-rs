@@ -263,16 +263,16 @@ impl SessionStore for PgStore {
 /// A batch calls it before it locks a challenge, a pending email change or a session of the
 /// user. Thus it waits for an exchange of a handoff code, and then it also deletes the new
 /// session. Two batches of one user then run one after the other, and they do not wait for
-/// each other in a cycle.
+/// each other in a cycle. Gives `false` for a user that does not exist or is deleted.
 pub(crate) async fn lock_user_sessions<'e>(
     executor: impl PgExecutor<'e>,
     user: UserId,
-) -> Result<(), StoreError> {
-    sqlx::query_file!("sql/kernel/user_sessions_lock.sql", uuid(user)?)
+) -> Result<bool, StoreError> {
+    let locked = sqlx::query_file!("sql/kernel/user_sessions_lock.sql", uuid(user)?)
         .fetch_optional(executor)
         .await
         .map_err(|e| store_error(&e))?;
-    Ok(())
+    Ok(locked.is_some())
 }
 
 /// Deletes one session of `user`, in the executor of the caller (SES-6, OAP-14, STO-14). Gives

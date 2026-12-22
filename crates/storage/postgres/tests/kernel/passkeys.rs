@@ -483,7 +483,7 @@ fn pky_11_a_registration_that_waits_for_the_batch_of_a_deny_writes_nothing() {
             Ok(PasskeyCreated::ChallengeNotClaimed)
         );
         let revoked = deny.await.unwrap().unwrap().unwrap();
-        assert!(revoked.passkeys.is_empty());
+        assert_eq!(revoked.passkeys, []);
         assert_eq!(revoked.sessions.len(), 1);
         assert_eq!(store.list_passkeys(user).await, Ok(Vec::new()));
     });

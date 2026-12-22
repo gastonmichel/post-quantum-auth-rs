@@ -377,9 +377,9 @@ fn pky_10_with_the_setting_a_use_at_the_same_time_still_records_the_time_and_the
     let id = world.stored(user)[0].id;
     let (store, at) = (world.ports.store.clone(), world.now());
     world.hooks.before_use(move || {
-        let used = now_or_never(store.record_passkey_use(id, 6, false, at));
+        let other = now_or_never(store.record_passkey_use(id, 6, false, at));
         assert_eq!(
-            used.unwrap(),
+            other.unwrap(),
             Ok(pqauth_passkeys::store::PasskeyUse::Accepted)
         );
     });

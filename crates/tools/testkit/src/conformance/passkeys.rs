@@ -1117,7 +1117,7 @@ pub async fn pky_11_revoke_deletes_the_new_passkeys_and_the_sessions_and_ends_th
     let left = store.list_passkeys(ada.id).await.unwrap();
     assert_eq!(left.iter().map(|p| p.id).collect::<Vec<_>>(), [old.id]);
     assert_eq!(store.list_passkeys(bob.id).await.unwrap().len(), 1);
-    assert!(store.list_sessions(ada.id, at(1)).await.unwrap().is_empty());
+    assert_eq!(store.list_sessions(ada.id, at(1)).await, Ok(Vec::new()));
     assert_eq!(store.list_sessions(bob.id, at(1)).await.unwrap().len(), 1);
     // The open registration of the user ends. A registration of a different user stays open.
     assert_eq!(claimed_at(store, 5).await, Some(at(5)));

@@ -157,12 +157,7 @@ impl PasskeyStore for PgStore {
             // One batch: the lock of the user, the lock of the passkey, then the conditional
             // write (PKY-4, STO-3, STO-19).
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
-            let user =
-                sqlx::query_file_scalar!("sql/passkeys/passkey_use_user_lock.sql", uuid(id)?)
-                    .fetch_optional(&mut *transaction)
-                    .await
-                    .map_err(|e| store_error(&e))?;
-            if user.is_none() {
+            if !lock_passkey_user(&mut transaction, id).await? {
                 return Ok(PasskeyUse::NotFound);
             }
             let locked = sqlx::query_file_scalar!("sql/passkeys/passkey_use_lock.sql", uuid(id)?)
@@ -200,12 +195,7 @@ impl PasskeyStore for PgStore {
             // One batch: the lock of the user, then the write with no change of the counter
             // (PKY-10, STO-3, STO-19).
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
-            let user =
-                sqlx::query_file_scalar!("sql/passkeys/passkey_use_user_lock.sql", uuid(id)?)
-                    .fetch_optional(&mut *transaction)
-                    .await
-                    .map_err(|e| store_error(&e))?;
-            if user.is_none() {
+            if !lock_passkey_user(&mut transaction, id).await? {
                 return Ok(false);
             }
             let result = sqlx::query_file!(
@@ -334,11 +324,7 @@ async fn revoke(
     now: Timestamp,
 ) -> Result<Revoked, StoreError> {
     let mut transaction = store.pool.begin().await.map_err(|e| store_error(&e))?;
-    let locked = sqlx::query_file_scalar!("sql/kernel/user_sessions_lock.sql", uuid(user)?)
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(|e| store_error(&e))?;
-    if locked.is_none() {
+    if !lock_user_sessions(&mut *transaction, user).await? {
         return Ok(Revoked::default());
     }
     deny_user_sign_ins(&mut *transaction, user, now).await?;
@@ -367,6 +353,20 @@ async fn revoke(
         passkeys: passkeys.into_iter().map(|(_, passkey)| passkey).collect(),
         sessions,
     })
+}
+
+/// Locks the principal of the user of the passkey `id` in `transaction`, if the user is not
+/// deleted (PKY-4, STO-19). Each batch that records a use runs it first. Gives `false` for an
+/// unknown passkey and for a deleted user.
+async fn lock_passkey_user(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: PasskeyId,
+) -> Result<bool, StoreError> {
+    let user = sqlx::query_file_scalar!("sql/passkeys/passkey_use_user_lock.sql", uuid(id)?)
+        .fetch_optional(&mut **transaction)
+        .await
+        .map_err(|e| store_error(&e))?;
+    Ok(user.is_some())
 }
 
 /// Counts the passkeys of the deleted user `user` and their transports (STO-19).

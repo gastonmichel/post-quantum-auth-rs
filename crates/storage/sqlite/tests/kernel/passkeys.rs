@@ -193,7 +193,7 @@ fn sto_3_pky_11_a_corrupt_session_row_does_not_stop_the_list_of_a_deny() {
         assert_eq!(rows, Err(StoreError::InvalidRow));
         let ids: Vec<PasskeyId> = revoked.passkeys.iter().map(|p| p.id).collect();
         assert_eq!(ids, [written.id]);
-        assert!(revoked.sessions.is_empty());
+        assert_eq!(revoked.sessions, []);
         assert_eq!(store.list_passkeys(user).await, Ok(Vec::new()));
         let left: i64 = sqlx::query_scalar(include_str!("../sql/sessions_count.sql"))
             .bind(user.to_string())
