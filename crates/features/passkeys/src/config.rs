@@ -58,6 +58,13 @@ pub struct PasskeysConfig {
     pub user_verification: UserVerification,
     /// The maximum count of passkeys of one user. The default is 50 (PKY-4).
     pub max_passkeys: u32,
+    /// `true` to let a sign-in continue when the signature counter goes backward (PKY-10). The
+    /// server then keeps the stored counter. The default is `false`: the sign-in fails with
+    /// `invalid_credentials`. In both cases, the server emits `passkey_clone_suspected`.
+    ///
+    /// Do not enable this setting without a reason. A counter that goes backward can show a
+    /// copy of the passkey.
+    pub permit_backward_counter: bool,
 }
 
 impl PasskeysConfig {
@@ -69,6 +76,7 @@ impl PasskeysConfig {
             origins: None,
             user_verification: UserVerification::default(),
             max_passkeys: DEFAULT_MAX_PASSKEYS,
+            permit_backward_counter: false,
         }
     }
 }

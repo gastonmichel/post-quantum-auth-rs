@@ -3,7 +3,7 @@
 
 use pqauth_codec::base64url;
 use pqauth_crypto::digest::sha256;
-use pqauth_crypto::sig::{self, SigningKey};
+use pqauth_crypto::sig::{self, SigContext, SigningKey};
 use pqauth_testkit::FakeEntropy;
 use serde_json::{Value, json};
 
@@ -102,6 +102,62 @@ impl Authenticator {
             },
             "authenticatorAttachment": "platform",
             "clientExtensionResults": {"credProps": {"rk": true}},
+        })
+    }
+
+    /// The authenticator data of an assertion: the digest of the relying-party id, the flags
+    /// and the counter.
+    pub fn assertion_data(&self) -> Vec<u8> {
+        let mut auth_data = sha256(self.rp_id.as_bytes()).to_vec();
+        auth_data.push(self.flags);
+        auth_data.extend(self.count.to_be_bytes());
+        auth_data
+    }
+
+    /// The client data of an assertion for the challenge `challenge` (base64url).
+    pub fn get_client_data(&self, challenge: &str) -> Vec<u8> {
+        format!(
+            r#"{{"type":"webauthn.get","challenge":"{challenge}","origin":"{}","crossOrigin":false}}"#,
+            self.origin
+        )
+        .into_bytes()
+    }
+
+    /// The assertion of the browser for the sign-in options `options`, with the user handle
+    /// `user_handle` (base64url), in the JSON form of WebAuthn (PKY-10).
+    pub fn get(&self, options: &Value, user_handle: Option<&str>) -> Value {
+        let challenge = options["challenge"].as_str().unwrap();
+        self.assertion(&self.get_client_data(challenge), user_handle)
+    }
+
+    /// The assertion of the browser with the client data `client_data`. The key of this
+    /// authenticator signs it.
+    pub fn assertion(&self, client_data: &[u8], user_handle: Option<&str>) -> Value {
+        let auth_data = self.assertion_data();
+        let message = [auth_data.as_slice(), &sha256(client_data)].concat();
+        let signature = sig::sign(
+            &self.key,
+            SigContext::WebAuthn,
+            &message,
+            &FakeEntropy::with_seed(9),
+        )
+        .unwrap();
+        let id = base64url::encode(&self.credential_id);
+        let mut response = json!({
+            "clientDataJSON": base64url::encode(client_data),
+            "authenticatorData": base64url::encode(&auth_data),
+            "signature": base64url::encode(signature.as_bytes()),
+        });
+        if let Some(handle) = user_handle {
+            response["userHandle"] = json!(handle);
+        }
+        json!({
+            "id": id,
+            "rawId": id,
+            "type": "public-key",
+            "response": response,
+            "authenticatorAttachment": "platform",
+            "clientExtensionResults": {},
         })
     }
 }

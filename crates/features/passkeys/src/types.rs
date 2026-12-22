@@ -219,6 +219,79 @@ webauthn! {
 }
 
 described! {
+    /// The input of `POST /v1/sign-in/passkey/options` (PKY-10). It has no member of its own.
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct SignInOptionsInput {}
+}
+
+webauthn! {
+    /// The request options of a passkey sign-in: `PublicKeyCredentialRequestOptionsJSON`
+    /// (PKY-10).
+    #[derive(Debug, Clone, Serialize)]
+    pub struct RequestOptions {
+        /// The challenge: 32 random bytes in base64url.
+        challenge: String = "challenge",
+        /// The relying-party id.
+        rp_id: String = "rpId",
+        /// The time limit in milliseconds.
+        timeout: u64 = "timeout",
+        /// `preferred` or `required`, from the configuration.
+        user_verification: String = "userVerification",
+        /// Always empty, because the credentials are discoverable.
+        allow_credentials: Vec<CredentialDescriptor> = "allowCredentials",
+    }
+}
+
+/// The default of `remember_me` (SES-2).
+const fn remember() -> bool {
+    true
+}
+
+described! {
+    /// The input of `POST /v1/sign-in/passkey/verify` (PKY-10).
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct SignInInput {
+        /// The assertion of the browser in the JSON form of WebAuthn.
+        pub credential: AssertionCredential,
+        /// `false` for "do not remember me" (SES-2). The default is `true`.
+        #[serde(default = "remember")]
+        pub remember_me: bool,
+    }
+}
+
+webauthn! {
+    /// The assertion of the browser: `AuthenticationResponseJSON` (PKY-10). The server ignores
+    /// each other member.
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct AssertionCredential {
+        /// The credential identifier in base64url.
+        id: String = "id",
+        /// The credential identifier in base64url, again.
+        raw_id: String = "rawId",
+        /// Must be `public-key`.
+        kind: String = "type",
+        /// The response of the authenticator.
+        response: AssertionResponse = "response",
+    }
+}
+
+webauthn! {
+    /// The response of the authenticator: `AuthenticatorAssertionResponseJSON` (PKY-10).
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct AssertionResponse {
+        /// The exact bytes of the client data in base64url.
+        client_data: String = "clientDataJSON",
+        /// The exact bytes of the authenticator data in base64url.
+        authenticator_data: String = "authenticatorData",
+        /// The signature in base64url.
+        signature: String = "signature",
+        /// The user handle in base64url. The server refuses an assertion without it.
+        #[serde(default)]
+        user_handle: Option<String> = "userHandle" absent,
+    }
+}
+
+described! {
     /// A passkey of the user (PKY-9). It never has the public key or the credential identifier.
     #[derive(Debug, Clone, Serialize)]
     pub struct PasskeyOutput {

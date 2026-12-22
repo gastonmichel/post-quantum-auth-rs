@@ -7,9 +7,10 @@ use pqauth_core::contracts::Contracts;
 use pqauth_core::events::EventKind;
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::mail::PasskeyAction;
-use pqauth_core::operation::{Effects, Operation, OperationId};
+use pqauth_core::operation::{Effects, Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
+use pqauth_core::sign_in::SignInOutput;
 use pqauth_core::{AuthError, ConfigProblem, Cx, ErrorCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -18,7 +19,8 @@ use crate::config::{PasskeysConfig, RelyingParty, problems};
 use crate::store::PasskeyStore;
 use crate::support::{internal, notify_change, record_event};
 use crate::types::{
-    CreationOptions, IdInput, PasskeyList, PasskeyOutput, RenameInput, VerifyInput,
+    CreationOptions, IdInput, PasskeyList, PasskeyOutput, RenameInput, RequestOptions, SignInInput,
+    SignInOptionsInput, VerifyInput,
 };
 
 /// The feature of the passkeys (PKY-9).
@@ -82,7 +84,16 @@ operation! {
     DeletePasskey = "passkeys.delete": IdInput => ()
 }
 
-static ROUTES: [Route; 5] = [
+operation! {
+    /// The operation of `POST /v1/sign-in/passkey/options`.
+    PasskeySignInOptions = "passkeys.sign_in_options": SignInOptionsInput => RequestOptions
+}
+operation! {
+    /// The operation of `POST /v1/sign-in/passkey/verify`.
+    PasskeySignInVerify = "passkeys.sign_in_verify": SignInInput => SignInOutput
+}
+
+static ROUTES: [Route; 7] = [
     Route {
         method: Method::Post,
         path: "/v1/passkeys/registration/options",
@@ -168,6 +179,46 @@ static ROUTES: [Route; 5] = [
             )
         },
     },
+    Route {
+        method: Method::Post,
+        path: "/v1/sign-in/passkey/options",
+        operation: PasskeySignInOptions::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Default,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<PasskeySignInOptions>(
+                "Gives the request options of a passkey sign-in. A browser also gets the challenge in a cookie.",
+                &[ErrorCode::MalformedRequest, ErrorCode::ValidationFailed],
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/sign-in/passkey/verify",
+        operation: PasskeySignInVerify::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Credential,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<PasskeySignInVerify>(
+                "Verifies the assertion of the browser and signs the user in.",
+                &[
+                    ErrorCode::MalformedRequest,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::InvalidToken,
+                    ErrorCode::WrongBrowser,
+                    ErrorCode::InvalidCredentials,
+                    ErrorCode::AccountDisabled,
+                    ErrorCode::RateLimited,
+                ],
+            )
+            .runs_hooks()
+            .issues_session()
+        },
+    },
 ];
 
 impl Feature for PasskeysFeature {
@@ -217,6 +268,11 @@ impl PasskeysFeature {
                 notify(cx, PasskeyAction::Added, &passkey.name);
                 reply(&output)
             }
+            PasskeySignInOptions::ID => {
+                let SignInOptionsInput {} = decode(input)?;
+                encode(self.sign_in_options(cx).await?)
+            }
+            PasskeySignInVerify::ID => encode(self.sign_in_verify(cx, decode(input)?).await?),
             ListPasskeys::ID => reply(&self.list(cx).await?),
             RenamePasskey::ID => {
                 let passkey = self.rename(cx, decode(input)?).await?;
@@ -251,6 +307,13 @@ fn decode<T: DeserializeOwned>(input: RawInput<'_>) -> Result<T, AuthError> {
         } else {
             ErrorCode::MalformedRequest
         })
+    })
+}
+
+fn encode<T: Serialize>(reply: Reply<T>) -> Result<RawReply, AuthError> {
+    Ok(RawReply {
+        body: serde_json::to_vec(&reply.body).map_err(|_| internal())?,
+        effects: reply.effects,
     })
 }
 

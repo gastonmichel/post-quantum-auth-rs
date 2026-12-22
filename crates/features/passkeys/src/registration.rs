@@ -245,7 +245,7 @@ impl PasskeysFeature {
 }
 
 /// Gives the digest of the bytes of a challenge, as the store keeps it.
-fn digest(bytes: &[u8]) -> TokenDigest {
+pub(crate) fn digest(bytes: &[u8]) -> TokenDigest {
     TokenDigest::from_bytes(sha256(bytes))
 }
 
@@ -255,7 +255,7 @@ fn limit_reached() -> AuthError {
 }
 
 /// Decodes a base64url member of the response.
-fn decode(text: &str, member: &'static str) -> Result<Vec<u8>, AuthError> {
+pub(crate) fn decode(text: &str, member: &'static str) -> Result<Vec<u8>, AuthError> {
     base64url::decode(text).map_err(|_| {
         AuthError::new(ErrorCode::ValidationFailed)
             .with_detail(format!("{member} is not base64url without padding"))
@@ -263,7 +263,7 @@ fn decode(text: &str, member: &'static str) -> Result<Vec<u8>, AuthError> {
 }
 
 /// Gives the 16 bytes of the text form of a user identifier (PKY-9).
-fn user_handle(text: &str) -> Result<Vec<u8>, AuthError> {
+pub(crate) fn user_handle(text: &str) -> Result<Vec<u8>, AuthError> {
     let hex: Vec<u8> = text.bytes().filter(|byte| *byte != b'-').collect();
     let nibble = |byte: u8| {
         char::from(byte)

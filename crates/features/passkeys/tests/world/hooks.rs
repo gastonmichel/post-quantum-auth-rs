@@ -19,6 +19,7 @@ pub struct Hooks {
     before_write: Arc<Mutex<Option<Step>>>,
     after_find_challenge: Arc<Mutex<Option<Step>>>,
     after_rename: Arc<Mutex<Option<Step>>>,
+    after_use: Arc<Mutex<Option<Step>>>,
 }
 
 impl Hooks {
@@ -27,7 +28,8 @@ impl Hooks {
         set(&self.before_write, step);
     }
 
-    /// Runs `step` one time, immediately after the next find of a registration challenge.
+    /// Runs `step` one time, immediately after the next find of a registration challenge or of
+    /// a sign-in challenge.
     pub fn after_find_challenge(&self, step: impl FnOnce() + Send + 'static) {
         set(&self.after_find_challenge, step);
     }
@@ -35,6 +37,11 @@ impl Hooks {
     /// Runs `step` one time, immediately after the next new name of a passkey.
     pub fn after_rename(&self, step: impl FnOnce() + Send + 'static) {
         set(&self.after_rename, step);
+    }
+
+    /// Runs `step` one time, immediately after the next record of a use of a passkey.
+    pub fn after_use(&self, step: impl FnOnce() + Send + 'static) {
+        set(&self.after_use, step);
     }
 }
 
@@ -114,8 +121,13 @@ impl PasskeyStore for HookedStore {
         backed_up: bool,
         now: Timestamp,
     ) -> BoxFuture<'_, Result<PasskeyUse, StoreError>> {
-        self.inner
-            .record_passkey_use(id, sign_count, backed_up, now)
+        let used = pqauth_testkit::now_or_never(
+            self.inner
+                .record_passkey_use(id, sign_count, backed_up, now),
+        );
+        let used = used.expect("the memory store waits for nothing");
+        run(&self.hooks.after_use);
+        Box::pin(async move { used })
     }
 
     fn find_registration_challenge<'a>(

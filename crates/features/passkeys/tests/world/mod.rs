@@ -7,8 +7,10 @@ pub mod hooks;
 
 use core::time::Duration;
 
-use http::header::{CONTENT_TYPE, COOKIE, ORIGIN};
+use http::header::{CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE};
 use http::{Method, Request, Response};
+use pqauth_codec::base64url;
+use pqauth_codec::origin::TrustedOrigins;
 use pqauth_core::events::AuditEvent;
 use pqauth_core::mail::{DeliveryError, Mailer, OutboundEmail};
 use pqauth_core::ports::{BoxFuture, Clock as _};
@@ -80,6 +82,7 @@ impl World {
         let auth = builder.feature(feature).build().unwrap();
         let service = AuthService::builder(auth.clone())
             .client_address(ClientAddressSource::Socket)
+            .bearer_transport(TrustedOrigins::default())
             .mount("/auth")
             .build()
             .unwrap();
@@ -179,6 +182,95 @@ impl World {
             .extensions_mut()
             .insert(PeerAddress("192.0.2.10".parse().unwrap()));
         now_or_never(self.service.handle(request)).expect("the request waits for nothing")
+    }
+}
+
+/// Gives the user handle of `user` in base64url: the 16 bytes of its identifier (PKY-9).
+pub fn user_handle(user: UserId) -> String {
+    let hex = user.to_string().replace('-', "");
+    let bytes: Vec<u8> = (0..16)
+        .map(|n| u8::from_str_radix(hex.get(2 * n..2 * n + 2).unwrap(), 16).unwrap())
+        .collect();
+    base64url::encode(&bytes)
+}
+
+/// The response of a request with no session: the status, the body and each `Set-Cookie`.
+#[derive(Debug, Clone)]
+pub struct Anonymous {
+    pub answer: Answer,
+    pub cookies: Vec<String>,
+}
+
+impl Anonymous {
+    /// Gives the value of the cookie `name` that the response sets, if it sets one.
+    pub fn cookie(&self, name: &str) -> Option<String> {
+        let prefix = format!("{name}=");
+        self.cookies.iter().find_map(|cookie| {
+            let value = cookie.strip_prefix(&prefix)?;
+            Some(value.split(';').next().unwrap_or_default().to_owned())
+        })
+    }
+}
+
+impl World {
+    /// Sends a POST request with no session, as a browser of the application does. `cookie`
+    /// is the value of the header `Cookie`.
+    pub fn anonymous(&self, path: &str, body: &Value, cookie: Option<&str>) -> Anonymous {
+        let mut request = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/auth{path}"))
+            .header(CONTENT_TYPE, "application/json")
+            .header(ORIGIN, fixtures::BASE_URL)
+            .header("sec-fetch-site", "same-origin");
+        if let Some(cookie) = cookie {
+            request = request.header(COOKIE, cookie);
+        }
+        let body = Buffered::from(body.to_string().into_bytes());
+        let response = self.send(request.body(body).unwrap());
+        let cookies = response.headers().get_all(SET_COOKIE).iter();
+        Anonymous {
+            answer: Answer::of(&response),
+            cookies: cookies.map(|v| v.to_str().unwrap().to_owned()).collect(),
+        }
+    }
+
+    /// Sends a POST request of a native client: no `Origin`, no fetch metadata and no cookie
+    /// (API-5).
+    pub fn native(&self, path: &str, body: &Value) -> Anonymous {
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/auth{path}"))
+            .header(CONTENT_TYPE, "application/json");
+        let body = Buffered::from(body.to_string().into_bytes());
+        let response = self.send(request.body(body).unwrap());
+        let cookies = response.headers().get_all(SET_COOKIE).iter();
+        Anonymous {
+            answer: Answer::of(&response),
+            cookies: cookies.map(|v| v.to_str().unwrap().to_owned()).collect(),
+        }
+    }
+
+    /// Asks for the options of a passkey sign-in (PKY-10).
+    pub fn sign_in_options(&self) -> Anonymous {
+        self.anonymous("/v1/sign-in/passkey/options", &json!({}), None)
+    }
+
+    /// Sends the assertion `credential` with the passkey cookie `cookie` (PKY-10).
+    pub fn sign_in_verify(&self, credential: &Value, cookie: Option<&str>) -> Anonymous {
+        let cookie = cookie.map(|value| format!("__Host-pqauth.passkey={value}"));
+        let body = json!({"credential": credential});
+        self.anonymous("/v1/sign-in/passkey/verify", &body, cookie.as_deref())
+    }
+
+    /// Signs in with a passkey of `authenticator` for `user` in a browser, and gives the
+    /// response of the verify route.
+    pub fn passkey_sign_in(&self, authenticator: &Authenticator, user: UserId) -> Anonymous {
+        let options = self.sign_in_options();
+        assert_eq!(options.answer.status, 200, "{:?}", options.answer.body);
+        let cookie = options.cookie("__Host-pqauth.passkey");
+        let handle = user_handle(user);
+        let credential = authenticator.get(&options.answer.body, Some(&handle));
+        self.sign_in_verify(&credential, cookie.as_deref())
     }
 }
 
