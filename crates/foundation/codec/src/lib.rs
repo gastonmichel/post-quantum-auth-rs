@@ -8,6 +8,7 @@
 //! - Base64url without padding, for JOSE (CRY-8).
 //! - Standard base64 with padding, for the KMS services (CRY-13).
 //! - Email addresses (CRD-1).
+//! - A strict subset of CBOR, for WebAuthn (PKY-5).
 //!
 //! Each parser refuses input that is ambiguous. No parser panics on any input.
 //! The established crates `url`, `form_urlencoded`, `percent-encoding` and `base64ct` do the standard formats (DEP-2).
@@ -23,6 +24,7 @@
 
 pub mod base64;
 pub mod base64url;
+pub mod cbor;
 pub mod cookie;
 pub mod email;
 mod error;
