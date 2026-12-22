@@ -67,6 +67,8 @@
     <li>No attestation formats (packed, TPM, Android key, Apple). No metadata service. No enterprise attestation. No extensions, but the server reads <code>credProps</code>.</li>
   </ul>
   <p>We parse these items: the client data JSON, the attestation object (a CBOR map), the authenticator data (a fixed binary layout) and the COSE public key (a CBOR map). All four have fuzz tests (<a href="../09-assurance.html#QA-2">QA-2</a>).</p>
+  <p>A credential id has a maximum of 1,023 bytes, as WebAuthn says. An ML-DSA key contains only the key type 7 (AKP), the algorithm and the public key. The length of the public key must agree with the algorithm (RFC 9964).</p>
+  <p>pqauth refuses a key with another parameter, for example <code>kid</code>. The example keys of RFC 9964 contain such parameters, and thus pqauth does not accept them. The client data must be correct JSON in each member, also in a member that pqauth ignores.</p>
 </article>
 
 <article class="decision" id="PKY-2">
@@ -99,6 +101,8 @@
   <ul>
     <li>A challenge is 32 random bytes in the challenge store of the kernel. Each challenge has a purpose tag, thus an assertion cannot answer a registration challenge. A challenge has a lifetime of five minutes. A <code>__Host-</code> cookie binds the challenge to the browser.</li>
     <li>The relying-party id and the permitted origins come from the configuration, never from the request.</li>
+    <li>The server refuses client data with <code>crossOrigin: true</code> or with a <code>topOrigin</code> of any value. pqauth has no sign-in in a frame of a different site.</li>
+    <li>The user-presence flag must be set. The server refuses a credential that is backed up but not backup-eligible. An assertion must not contain credential data.</li>
     <li>Registration must create a discoverable credential. Thus sign-in operates without a username and works with browser autofill.</li>
     <li>User verification is <code>preferred</code> by default. If the authenticator reports user verification, the sign-in gets assurance 2. If not, the sign-in gets assurance 1, and the second-factor gate applies. These rules are for an ML-DSA passkey. A classical passkey cannot start a sign-in (<a href="#PKY-8">PKY-8</a>).</li>
     <li>Signature counter: if a counter goes backward, the server logs a possible clone. By default, the server also refuses the sign-in. The server accepts counters that always stay at zero (synced passkeys).</li>

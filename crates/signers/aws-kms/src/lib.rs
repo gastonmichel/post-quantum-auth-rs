@@ -349,9 +349,11 @@ impl Signer for AwsKmsSigner {
         Box::pin(async move {
             let key = key_id(key)?;
             // KMS gives no field for the context string, and it uses the empty string. A new
-            // context that is not empty must go through the external mu.
+            // context that is not empty must go through the external mu. A service key never
+            // signs a WebAuthn assertion (CRY-8).
             match input.context() {
                 SigContext::Jws => {}
+                SigContext::WebAuthn => return Err(SignerError::Refused),
             }
             let (kind, message) = if input.message().len() <= MAX_RAW_MESSAGE {
                 ("RAW", base64::encode(input.message()))

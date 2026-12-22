@@ -40,6 +40,7 @@ members = [
     "crates/features/admin",
     "crates/features/oauth-provider",
     "crates/features/organizations",
+    "crates/features/passkeys",
 ]
 
 [workspace.package]
