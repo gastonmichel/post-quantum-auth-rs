@@ -108,6 +108,13 @@ fn assert_one(events: &[AuditEvent], challenge: &str, method: AuthMethod, subjec
     assert_eq!(event.subject, subject.map(Into::into));
 }
 
+/// Gives the body of `response` with no `request_id`, which is different for each request.
+fn body(response: &http::Response<pqauth_http::Buffered>) -> serde_json::Value {
+    let mut body = json(response);
+    body.as_object_mut().unwrap().remove("request_id");
+    body
+}
+
 /// Gives a six-digit code that is not `code`.
 fn wrong(code: &str) -> String {
     let digit = (code.as_bytes()[0] - b'0' + 1) % 10;
@@ -293,4 +300,57 @@ fn plt_2_an_answer_to_a_used_challenge_records_no_event() {
         (410, String::from("challenge_consumed"))
     );
     assert_eq!(failed(&sink), []);
+}
+
+#[test]
+fn plt_2_qa_7_a_wrong_answer_gives_the_same_reply_and_calls_with_and_without_an_account() {
+    let gate = Gate::default();
+    let (world, sink) = held(&gate);
+    world.user(1);
+    let mut replies = Vec::new();
+    for email in ["user1@example.com", "nobody@example.com"] {
+        let mut browser = Browser::default();
+        let challenge = ask(&world, &mut browser, email);
+        let before = gate.failures.load(Ordering::SeqCst);
+        let response = browser.type_code(&world, &challenge, "000000");
+        let counted = gate.failures.load(Ordering::SeqCst) - before;
+        replies.push((response.status(), body(&response), counted));
+    }
+    assert_eq!(replies[0], replies[1]);
+    assert_eq!(replies[0].2, 1);
+    let methods: Vec<_> = failed(&sink).iter().map(|event| event.method).collect();
+    assert_eq!(methods, [Some(AuthMethod::EmailCode); 2]);
+}
+
+#[test]
+fn plt_2_qa_7_a_link_in_the_wrong_browser_gives_the_same_reply_with_and_without_an_account() {
+    let (world, _sink) = listening(true);
+    world.user(1);
+    let mut replies = Vec::new();
+    for email in ["user1@example.com", "nobody@example.com"] {
+        ask(&world, &mut Browser::default(), email);
+        let response = Browser::default().open_link(&world, &world.link_token());
+        replies.push((response.status(), body(&response)));
+    }
+    assert_eq!(replies[0], replies[1]);
+}
+
+#[test]
+fn plt_2_the_challenge_failed_event_has_no_address_no_code_and_no_token() {
+    let (world, sink) = listening(true);
+    world.user(1);
+    for email in ["user1@example.com", "nobody@example.com"] {
+        let mut browser = Browser::default();
+        let challenge = ask(&world, &mut browser, email);
+        let message = world.last_link();
+        let token = world.link_token();
+        let typed = wrong(&message.code);
+        browser.type_code(&world, &challenge, &typed);
+        Browser::default().open_link(&world, &token);
+        let text = serde_json::to_string(&sink.events()).unwrap();
+        for secret in [email, &message.code, &typed, &token] {
+            assert!(!text.contains(secret), "an event contains {secret}");
+        }
+    }
+    assert_eq!(failed(&sink).len(), 4);
 }
