@@ -203,7 +203,7 @@
   </ul>
   <p><strong>The passkey as a sign-in method:</strong></p>
   <ul>
-    <li>A user with an ML-DSA passkey has a sign-in method. Thus the user can unlink the last provider, and the invitation of an administrator sends no link for a first password (<a href="admin.html#ADM-4">ADM-4</a>).</li>
+    <li>A user with an ML-DSA passkey has a sign-in method. Thus the user can unlink the last provider, and the invitation of an administrator sends no link for a first password (<a href="organizations.html#ADM-4">ADM-4</a>).</li>
     <li>The server refuses the deletion of the last sign-in method with <code>last_sign_in_method</code>, as <a href="oauth-client.html#OAC-5">OAC-5</a> does for a provider. The statement that deletes a passkey examines the other passkeys of the user.</li>
     <li>Cost to know: two requests of the same user can delete the last passkey and the last provider at the same time. The user can then use an email link or a password reset.</li>
     <li><code>GET /v1/user/sign-in-methods</code> gives the number of the passkeys that can sign in.</li>
@@ -223,7 +223,7 @@
     <li>A password reset and a password change keep all passkeys. The message <code>PasswordChanged</code> gives the number of the passkeys. The user can then delete a passkey that the user does not know.</li>
   </ul>
   <p><strong>Cost to know.</strong> An attacker who has the session for a long time can add a passkey, and no deny comes for that sign-in. The notice of the new passkey is the protection for this case.</p>
-  <p class="rej"><b>Rejected</b> To keep all passkeys with only a notice, as for API keys. To delete all passkeys at each reset and each deny.</p>
+  <p class="alt"><b>Rejected</b> To keep all passkeys with only a notice, as for API keys. To delete all passkeys at each reset and each deny.</p>
 </article>
 
 <article class="decision" id="PKY-5">
